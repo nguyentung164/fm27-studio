@@ -23,10 +23,10 @@ using UnityEngine;
 
 namespace FM27StudioBridge
 {
-    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "5.0.1")]
+    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "5.1.0")]
     public class Plugin : BasePlugin
     {
-        internal const string BridgeVersion = "5.0.1";
+        internal const string BridgeVersion = "5.1.0";
         internal static readonly string[] BridgeCapabilities = new[]
         {
             "date", "color", "dynamic_ref", "batch_set", "reactive_readback",
@@ -601,6 +601,68 @@ namespace FM27StudioBridge
             if (maxVal.HasValue) return maxVal.Value;
             if (minVal.HasValue) return minVal.Value;
             return null;
+        }
+
+        // FM27 returns out-of-range sentinel values (e.g. 108) for non-player hidden attrs.
+        // Reject any value outside the valid 0..20 FM attribute scale.
+        public static long? SanitizeAttrNullable(long? raw)
+        {
+            if (!raw.HasValue) return null;
+            long v = raw.Value;
+            if (v < 0 || v > 20) return null;
+            return v;
+        }
+
+        public static long SanitizeAttrOrZero(long? raw, bool allowValue = true)
+        {
+            if (!allowValue) return 0;
+            return SanitizeAttrNullable(raw) ?? 0;
+        }
+    }
+
+    internal static class LeafSettleHelper
+    {
+        public const int LeafPlaceholderSettleMs = 95;
+
+        public static bool IsPlaceholderDateIso(string isoDate)
+        {
+            if (string.IsNullOrWhiteSpace(isoDate)) return true;
+            string s = isoDate.Trim();
+            return string.Equals(s, "1946-05-14", StringComparison.Ordinal)
+                || string.Equals(s, "1900-01-01", StringComparison.Ordinal)
+                || string.Equals(s, "0001-01-01", StringComparison.Ordinal);
+        }
+
+        public static bool IsPlaceholderNumber(long value)
+        {
+            return value == 0L || value == -1L || value == 1L;
+        }
+
+        public static bool IsPlaceholderDouble(double value)
+        {
+            if (double.IsNaN(value) || double.IsInfinity(value)) return true;
+            return Math.Abs(value) < 1e-9 || Math.Abs(value + 1.0) < 1e-9 || Math.Abs(value - 1.0) < 1e-9;
+        }
+
+        public static bool IsPlaceholderString(string s)
+        {
+            if (string.IsNullOrWhiteSpace(s)) return true;
+            string t = s.Trim();
+            if (t == "0" || t == "-1" || t == "1" || t == "-" || t == "N/A" || t == "None")
+                return true;
+            return IsPlaceholderDateIso(t);
+        }
+
+        public static bool IsPlaceholderBool(bool value)
+        {
+            return !value;
+        }
+
+        public static bool ShouldMarkSettledOnCallback(bool isBaseSettled, bool isLikelyPlaceholder, int callbackIndex)
+        {
+            if (!isBaseSettled) return false;
+            if (callbackIndex <= 1 && isLikelyPlaceholder) return false;
+            return true;
         }
     }
 
@@ -1252,6 +1314,54 @@ namespace FM27StudioBridge
         public static bool IsNativeSearchSupported(int tableType)
         {
             return NativeSearchTableTypes.Contains(tableType);
+        }
+
+        public static bool TryGetDirectSearchBucketProp(int tableType, out string bucketProp)
+        {
+            switch (tableType)
+            {
+                case (int)DatabaseTableType.Person:
+                    bucketProp = "PersonList";
+                    return true;
+                case (int)DatabaseTableType.Club:
+                    bucketProp = "Clubs";
+                    return true;
+                case (int)DatabaseTableType.Comp:
+                    bucketProp = "Competitions";
+                    return true;
+                case (int)DatabaseTableType.Nation:
+                    bucketProp = "Nations";
+                    return true;
+                case (int)DatabaseTableType.NationalTeamContainer:
+                    bucketProp = "NationalTeamContainers";
+                    return true;
+                default:
+                    bucketProp = null;
+                    return false;
+            }
+        }
+
+        public static bool TryGetFallbackWaveScanLimit(int tableType, out int maxScan)
+        {
+            switch (tableType)
+            {
+                case (int)DatabaseTableType.Nation:
+                case (int)DatabaseTableType.NationalTeamContainer:
+                case (int)DatabaseTableType.Language:
+                case (int)DatabaseTableType.Continent:
+                case (int)DatabaseTableType.Region:
+                    maxScan = 512;
+                    return true;
+                case (int)DatabaseTableType.Club:
+                case (int)DatabaseTableType.Comp:
+                case (int)DatabaseTableType.Stadium:
+                case (int)DatabaseTableType.Award:
+                    maxScan = 1200;
+                    return true;
+                default:
+                    maxScan = 0;
+                    return false;
+            }
         }
 
         public static bool IsValidDbTableType(int tableType)
@@ -2564,7 +2674,7 @@ namespace FM27StudioBridge
         private volatile bool _disposed;
 
         public long SessionId { get; }
-        public string CanonicalId { get; }
+        public string CanonicalId { get; internal set; }
         public BindingScope Scope { get; }
         public bool IsDisposed => _disposed || Scope.IsDisposed;
 
@@ -4755,6 +4865,11 @@ namespace FM27StudioBridge
 
         private long? TvToAttrInt(TypedValue tv)
         {
+            return DynamicValueHelper.SanitizeAttrNullable(TvToAttrIntRaw(tv));
+        }
+
+        private long? TvToAttrIntRaw(TypedValue tv)
+        {
             if (tv == null || tv.IsNull) return null;
             try
             {
@@ -5040,6 +5155,69 @@ namespace FM27StudioBridge
             catch { }
 
             return true;
+        }
+
+        private bool IsLikelyLeafPlaceholder(TypedValue tv)
+        {
+            if (tv == null || tv.IsNull) return true;
+            try
+            {
+                var ntv = tv.TryCast<NumericTypedValue>();
+                if (ntv != null)
+                {
+                    var dn = ntv.Value;
+                    if (dn.Kind == DynamicNumber.NumberKind.FloatingPoint)
+                        return LeafSettleHelper.IsPlaceholderDouble(dn.GetDouble());
+                    var l = TvToLong(tv);
+                    return !l.HasValue || LeafSettleHelper.IsPlaceholderNumber(l.Value);
+                }
+            }
+            catch { }
+
+            string dtName = "";
+            try { dtName = tv.DataType != null ? (tv.DataType.Name ?? "") : ""; } catch { }
+
+            if (dtName == "Boolean")
+                return LeafSettleHelper.IsPlaceholderBool(TvToBool(tv));
+
+            if (dtName == "String")
+                return LeafSettleHelper.IsPlaceholderString(TvToStr(tv));
+
+            if (dtName == "GameDate" || dtName == "DateTime")
+            {
+                if (TryReadGameDate(tv, out string iso))
+                    return LeafSettleHelper.IsPlaceholderDateIso(iso);
+                return true;
+            }
+
+            if (dtName == "Color32")
+            {
+                if (TryReadColor32(tv, out string hex))
+                    return string.Equals(hex, "#000000", StringComparison.OrdinalIgnoreCase);
+                return true;
+            }
+
+            if (dtName == "DynamicReference")
+            {
+                try
+                {
+                    var dynRef = tv.Get()?.TryCast<DynamicReference>();
+                    if (dynRef == null) return true;
+                    uint pvId = GetCachedPropertyId("PropertyValue");
+                    uint dvId = GetCachedPropertyId("DisplayValue");
+                    TypedValue pvTv = null;
+                    TypedValue dvTv = null;
+                    bool hasPv = pvId != 0 && dynRef.TryGetValue(pvId, out pvTv) && pvTv != null && !pvTv.IsNull;
+                    bool hasDv = dvId != 0 && dynRef.TryGetValue(dvId, out dvTv) && dvTv != null && !dvTv.IsNull;
+                    if (!hasPv && !hasDv) return true;
+                    if (hasPv && !IsLikelyLeafPlaceholder(pvTv)) return false;
+                    if (hasDv && !IsLikelyLeafPlaceholder(dvTv)) return false;
+                    return true;
+                }
+                catch { return true; }
+            }
+
+            return false;
         }
 
         private void BindPathAsync(
@@ -7368,10 +7546,11 @@ namespace FM27StudioBridge
                                 bool isFemale = TvToBool(vals.GetValueOrDefault("IsPersonFemale"));
 
                                 long wage = TvToLongOrDyn(vals.GetValueOrDefault("ContextContractWeeklyWage")) ?? 0;
-                                long consistency = TvToAttrInt(vals.GetValueOrDefault("Consistency")) ?? 0;
-                                long impMatches = TvToAttrInt(vals.GetValueOrDefault("ImportantMatches")) ?? 0;
-                                long injProne = TvToAttrInt(vals.GetValueOrDefault("InjuryProneness")) ?? 0;
-                                long prof = TvToAttrInt(vals.GetValueOrDefault("AttributeProfessionalism")) ?? 0;
+                                // FM27 returns sentinel 108 (>20) on non-player Consistency/ImportantMatches/InjuryProneness.
+                                long consistency = DynamicValueHelper.SanitizeAttrOrZero(TvToAttrInt(vals.GetValueOrDefault("Consistency")), isPlayer);
+                                long impMatches = DynamicValueHelper.SanitizeAttrOrZero(TvToAttrInt(vals.GetValueOrDefault("ImportantMatches")), isPlayer);
+                                long injProne = DynamicValueHelper.SanitizeAttrOrZero(TvToAttrInt(vals.GetValueOrDefault("InjuryProneness")), isPlayer);
+                                long prof = DynamicValueHelper.SanitizeAttrOrZero(TvToAttrInt(vals.GetValueOrDefault("AttributeProfessionalism")));
 
                                 if (ScoutFilterHelper.MatchesPersonExtended(
                                     filter, dbIdx, uid, name, effCa, effPa, age, pos, nat, natsAll,
@@ -7529,7 +7708,7 @@ namespace FM27StudioBridge
                                                 {
                                                     string an = requestedAttrProps[ai];
                                                     var atv = av.GetValueOrDefault(an);
-                                                    long val = TvToAttrInt(atv) ?? TvToLongOrDyn(atv) ?? 0;
+                                                    long val = DynamicValueHelper.SanitizeAttrOrZero(TvToAttrInt(atv) ?? TvToLongOrDyn(atv));
                                                     map[an] = val;
                                                 }
                                                 resolvedAttrs = map;
@@ -7617,26 +7796,114 @@ namespace FM27StudioBridge
 
         private void RunNativeSearchInternal(string q, int limit, Func<bool> isCancelled, Action<string> onDone)
         {
-            BindPathAsync("game.Search", 450, false, (_, stv) =>
+            var searchScope = new BindingScope();
+            Action<string> completeWithCleanup = json =>
+            {
+                try { searchScope.Dispose(_bindings); } catch { }
+                onDone(json);
+            };
+
+            BindPathAsync("game.Search", 450, true, (_, stv) =>
             {
                 if (isCancelled != null && isCancelled())
                 {
-                    onDone("{\"ok\":false,\"error\":\"Search cancelled\",\"count\":0,\"results\":[]}");
+                    completeWithCleanup("{\"ok\":false,\"error\":\"Search cancelled\",\"count\":0,\"results\":[]}");
                     return;
                 }
 
                 var searchRef = stv?.Get()?.TryCast<InteropReference>();
                 if (searchRef == null)
                 {
-                    onDone("{\"ok\":false,\"error\":\"game.Search reference unavailable\",\"count\":0,\"results\":[]}");
+                    completeWithCleanup("{\"ok\":false,\"error\":\"game.Search reference unavailable\",\"count\":0,\"results\":[]}");
                     return;
                 }
 
-                var searchScope = new BindingScope();
                 int phaseDone = 0;
+                int sawSearchingFalse = 0;
                 DelayedTask maxTimer = null;
                 DelayedTask settleTimer = null;
                 long querySentTicks = 0;
+                Bindings.Key nameKey = default;
+                bool hasNameKey = false;
+
+                Action<List<(InteropReference srRef, EntityCategory fallbackCat)>> resolveSearchItems = rawItems =>
+                {
+                    if (rawItems == null || rawItems.Count == 0)
+                    {
+                        completeWithCleanup($"{{\"ok\":true,\"query\":{MiniJson.Esc(q)},\"count\":0,\"results\":[]}}");
+                        return;
+                    }
+
+                    var resultJsons = new string[rawItems.Count];
+                    int rem = rawItems.Count;
+                    // [CRITICAL-1] RowData (0x526F7744) is the actual matched database record; LinkedRecord is only a related secondary entity!
+                    var srProps = new List<string> { "Name", "DatabaseRecordType", "RowData" };
+
+                    Action emitSearchIfDone = () =>
+                    {
+                        if (Interlocked.Decrement(ref rem) == 0)
+                        {
+                            var valid = resultJsons.Where(x => x != null).ToList();
+                            completeWithCleanup($"{{\"ok\":true,\"query\":{MiniJson.Esc(q)},\"count\":{MiniJson.Num(valid.Count)},\"results\":[{string.Join(",", valid)}]}}");
+                        }
+                    };
+
+                    for (int i = 0; i < rawItems.Count; i++)
+                    {
+                        int idx = i;
+                        var entry = rawItems[i];
+                        BindObjProps(entry.srRef, srProps, 400, false, (srVals, ___) =>
+                        {
+                            bool delegatedUid = false;
+                            try
+                            {
+                                string srName = TvToStr(srVals.GetValueOrDefault("Name"));
+                                string dbTypeStr = TvToStr(srVals.GetValueOrDefault("DatabaseRecordType"));
+                                var rowRef = srVals.GetValueOrDefault("RowData")?.Get()?.TryCast<InteropReference>();
+                                if (rowRef != null)
+                                {
+                                    CaptureSaveGuid(rowRef);
+                                    EntityCategory cat = DetectEntityCategory(rowRef);
+                                    if (cat == EntityCategory.Other) cat = entry.fallbackCat;
+                                    int dbIdx = ExtractCategoryDbIndex(rowRef, cat);
+
+                                    delegatedUid = true;
+                                    BindObjProps(rowRef, new List<string> { "UniqueId", "Name" }, 250, false, (rv, ____) =>
+                                    {
+                                        try
+                                        {
+                                            long uid = TvToLong(rv.GetValueOrDefault("UniqueId")) ?? 0;
+                                            string finalName = !string.IsNullOrEmpty(srName) ? srName : TvToStr(rv.GetValueOrDefault("Name"));
+                                            string refKey = RefKeyHelper.BuildRefKey(cat, uid, dbIdx, $"sr_{MiniJson.Num(Interlocked.Increment(ref _tempCounter))}");
+                                            CacheEntity(refKey, rowRef);
+                                            if (uid > 0) CacheEntity($"{RefKeyHelper.CategoryPrefix(cat)}_{MiniJson.Num(uid)}", rowRef);
+
+                                            string kindStr = RefKeyHelper.CategoryKindString(cat);
+                                            if (string.IsNullOrEmpty(dbTypeStr)) dbTypeStr = kindStr;
+                                            resultJsons[idx] = $"{{\"refKey\":{MiniJson.Esc(refKey)},\"uid\":{MiniJson.Num(uid)},\"name\":{MiniJson.Esc(finalName)},\"kind\":{MiniJson.Esc(kindStr)},\"category\":{MiniJson.Esc(kindStr)},\"dbType\":{MiniJson.Esc(dbTypeStr)}}}";
+                                        }
+                                        catch (Exception ex)
+                                        {
+                                            Plugin.WriteLog($"HandleSearch rowData[{idx}] error: {ex.Message}");
+                                        }
+                                        finally
+                                        {
+                                            emitSearchIfDone();
+                                        }
+                                    });
+                                }
+                            }
+                            catch (Exception ex)
+                            {
+                                Plugin.WriteLog($"HandleSearch item[{idx}] error: {ex.Message}");
+                            }
+                            finally
+                            {
+                                if (!delegatedUid) emitSearchIfDone();
+                            }
+                        });
+                    }
+                };
 
                 Action readSearchResults = () =>
                 {
@@ -7644,15 +7911,15 @@ namespace FM27StudioBridge
                     if (maxTimer != null) maxTimer.Cancelled = true;
                     var ps = Interlocked.Exchange(ref settleTimer, null);
                     if (ps != null) ps.Cancelled = true;
-                    searchScope.Dispose(_bindings);
 
                     if (isCancelled != null && isCancelled())
                     {
-                        onDone("{\"ok\":false,\"error\":\"Search cancelled\",\"count\":0,\"results\":[]}");
+                        completeWithCleanup("{\"ok\":false,\"error\":\"Search cancelled\",\"count\":0,\"results\":[]}");
                         return;
                     }
 
-                    var bucketProps = new List<string> { "PersonList", "Clubs", "Competitions", "Nations", "NationalTeamContainers" };
+                    // Keep searchScope ALIVE while reading buckets and resolving SearchResultReference rows!
+                    var bucketProps = new List<string> { "Clubs", "PersonList", "Competitions", "Nations", "NationalTeamContainers" };
                     BindObjProps(searchRef, bucketProps, 500, false, (bVals, __) =>
                     {
                         try
@@ -7660,8 +7927,8 @@ namespace FM27StudioBridge
                             var rawItems = new List<(InteropReference srRef, EntityCategory fallbackCat)>();
                             var buckets = new (string prop, EntityCategory cat)[]
                             {
-                                ("PersonList", EntityCategory.Person),
                                 ("Clubs", EntityCategory.Club),
+                                ("PersonList", EntityCategory.Person),
                                 ("Competitions", EntityCategory.Competition),
                                 ("Nations", EntityCategory.Nation),
                                 ("NationalTeamContainers", EntityCategory.NationalTeam)
@@ -7680,91 +7947,46 @@ namespace FM27StudioBridge
                                 if (rawItems.Count >= limit) break;
                             }
 
-                            if (rawItems.Count == 0)
+                            if (rawItems.Count > 0)
                             {
-                                onDone($"{{\"ok\":true,\"query\":{MiniJson.Esc(q)},\"count\":0,\"results\":[]}}");
+                                resolveSearchItems(rawItems);
                                 return;
                             }
 
-                            var resultJsons = new string[rawItems.Count];
-                            int rem = rawItems.Count;
-                            // [CRITICAL-1] RowData (0x526F7744) is the actual matched database record; LinkedRecord is only a related secondary entity!
-                            var srProps = new List<string> { "Name", "DatabaseRecordType", "RowData" };
-
-                            Action emitSearchIfDone = () =>
+                            // Fallback to unified Results list if all 5 typed buckets are empty
+                            BindObjProps(searchRef, new List<string> { "Results" }, 400, false, (rVals, ___) =>
                             {
-                                if (Interlocked.Decrement(ref rem) == 0)
+                                try
                                 {
-                                    var valid = resultJsons.Where(x => x != null).ToList();
-                                    onDone($"{{\"ok\":true,\"query\":{MiniJson.Esc(q)},\"count\":{MiniJson.Num(valid.Count)},\"results\":[{string.Join(",", valid)}]}}");
-                                }
-                            };
-
-                            for (int i = 0; i < rawItems.Count; i++)
-                            {
-                                int idx = i;
-                                var entry = rawItems[i];
-                                BindObjProps(entry.srRef, srProps, 400, false, (srVals, ___) =>
-                                {
-                                    bool delegatedUid = false;
-                                    try
+                                    var fallbackItems = new List<(InteropReference srRef, EntityCategory fallbackCat)>();
+                                    var resList = rVals.GetValueOrDefault("Results")?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>();
+                                    if (resList != null)
                                     {
-                                        string srName = TvToStr(srVals.GetValueOrDefault("Name"));
-                                        string dbTypeStr = TvToStr(srVals.GetValueOrDefault("DatabaseRecordType"));
-                                        var rowRef = srVals.GetValueOrDefault("RowData")?.Get()?.TryCast<InteropReference>();
-                                        if (rowRef != null)
+                                        int take = Math.Min(resList.Count, limit);
+                                        for (int i = 0; i < take; i++)
                                         {
-                                            CaptureSaveGuid(rowRef);
-                                            EntityCategory cat = DetectEntityCategory(rowRef);
-                                            if (cat == EntityCategory.Other) cat = entry.fallbackCat;
-                                            int dbIdx = ExtractCategoryDbIndex(rowRef, cat);
-
-                                            delegatedUid = true;
-                                            BindObjProps(rowRef, new List<string> { "UniqueId", "Name" }, 250, false, (rv, ____) =>
-                                            {
-                                                try
-                                                {
-                                                    long uid = TvToLong(rv.GetValueOrDefault("UniqueId")) ?? 0;
-                                                    string finalName = !string.IsNullOrEmpty(srName) ? srName : TvToStr(rv.GetValueOrDefault("Name"));
-                                                    string refKey = RefKeyHelper.BuildRefKey(cat, uid, dbIdx, $"sr_{MiniJson.Num(Interlocked.Increment(ref _tempCounter))}");
-                                                    CacheEntity(refKey, rowRef);
-                                                    if (uid > 0) CacheEntity($"{RefKeyHelper.CategoryPrefix(cat)}_{MiniJson.Num(uid)}", rowRef);
-
-                                                    string kindStr = RefKeyHelper.CategoryKindString(cat);
-                                                    if (string.IsNullOrEmpty(dbTypeStr)) dbTypeStr = kindStr;
-                                                    resultJsons[idx] = $"{{\"refKey\":{MiniJson.Esc(refKey)},\"uid\":{MiniJson.Num(uid)},\"name\":{MiniJson.Esc(finalName)},\"kind\":{MiniJson.Esc(kindStr)},\"category\":{MiniJson.Esc(kindStr)},\"dbType\":{MiniJson.Esc(dbTypeStr)}}}";
-                                                }
-                                                catch (Exception ex)
-                                                {
-                                                    Plugin.WriteLog($"HandleSearch rowData[{idx}] error: {ex.Message}");
-                                                }
-                                                finally
-                                                {
-                                                    emitSearchIfDone();
-                                                }
-                                            });
+                                            var sr = resList[i]?.Get()?.TryCast<InteropReference>();
+                                            if (sr != null) fallbackItems.Add((sr, EntityCategory.Other));
                                         }
                                     }
-                                    catch (Exception ex)
-                                    {
-                                        Plugin.WriteLog($"HandleSearch item[{idx}] error: {ex.Message}");
-                                    }
-                                    finally
-                                    {
-                                        if (!delegatedUid) emitSearchIfDone();
-                                    }
-                                });
-                            }
+                                    resolveSearchItems(fallbackItems);
+                                }
+                                catch (Exception ex)
+                                {
+                                    Plugin.WriteLog("HandleSearch Results fallback error: " + ex);
+                                    completeWithCleanup($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"count\":0,\"results\":[]}}");
+                                }
+                            });
                         }
                         catch (Exception ex)
                         {
                             Plugin.WriteLog("HandleSearch buckets error: " + ex);
-                            onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"count\":0,\"results\":[]}}");
+                            completeWithCleanup($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"count\":0,\"results\":[]}}");
                         }
                     });
                 };
 
-                // Mount searchRef and watch SearchIsFinished
+                // Mount searchRef and bind writable Name (0x6E616D65) + SearchIsFinished inside searchScope
                 try
                 {
                     string rootName = $"fm27s_srch_{Interlocked.Increment(ref _tempCounter)}";
@@ -7772,20 +7994,32 @@ namespace FM27StudioBridge
                     var rootKey = _bindings.Set(ref rootSpan, TypedValue.Create(searchRef), Bindings.NodeFlags.None, Bindings.SetFlags.Default);
                     searchScope.AddRoot(rootKey);
 
+                    Bindings.ValueChangedCallback nameCb = (Bindings.ValueChangedCallback)new Action<Bindings.Key, TypedValue>((k, v) => { });
+                    var relName = Il2CppSystem.MemoryExtensions.AsSpan("Name");
+                    nameKey = _bindings.Bind(ref rootKey, ref relName, _ownerToken, nameCb);
+                    hasNameKey = true;
+                    searchScope.AddHandle(nameKey, nameCb);
+
                     Bindings.ValueChangedCallback finCb = (Bindings.ValueChangedCallback)new Action<Bindings.Key, TypedValue>((k, v) =>
                     {
                         if (Volatile.Read(ref phaseDone) != 0) return;
                         long sentAt = Volatile.Read(ref querySentTicks);
                         if (sentAt == 0) return;
-                        if (TvToBool(v))
+                        if (!TvToBool(v))
                         {
-                            long elapsedMs = (System.DateTime.UtcNow.Ticks - sentAt) / TimeSpan.TicksPerMillisecond;
-                            int waitAfter = elapsedMs < 100 ? (int)(120 - elapsedMs) : 80;
-                            var next = RunDelayed(waitAfter, readSearchResults);
-                            var prev = Interlocked.Exchange(ref settleTimer, next);
-                            if (prev != null) prev.Cancelled = true;
-                            if (Volatile.Read(ref phaseDone) != 0) next.Cancelled = true;
+                            Volatile.Write(ref sawSearchingFalse, 1);
+                            var prevF = Interlocked.Exchange(ref settleTimer, null);
+                            if (prevF != null) prevF.Cancelled = true;
+                            return;
                         }
+                        long elapsedMs = (System.DateTime.UtcNow.Ticks - sentAt) / TimeSpan.TicksPerMillisecond;
+                        int waitAfter = Volatile.Read(ref sawSearchingFalse) != 0
+                            ? 60
+                            : (elapsedMs < 80 ? 180 : 80);
+                        var next = RunDelayed(waitAfter, readSearchResults);
+                        var prev = Interlocked.Exchange(ref settleTimer, next);
+                        if (prev != null) prev.Cancelled = true;
+                        if (Volatile.Read(ref phaseDone) != 0) next.Cancelled = true;
                     });
 
                     var relFin = Il2CppSystem.MemoryExtensions.AsSpan("SearchIsFinished");
@@ -7794,7 +8028,7 @@ namespace FM27StudioBridge
                 }
                 catch (Exception ex)
                 {
-                    Plugin.WriteLog("HandleSearch bind SearchIsFinished warning: " + ex.Message);
+                    Plugin.WriteLog("HandleSearch bind Name/SearchIsFinished warning: " + ex.Message);
                 }
 
                 try
@@ -7805,23 +8039,43 @@ namespace FM27StudioBridge
                 {
                     Plugin.WriteLog("EventFmxSearchReset warning: " + ex.Message);
                 }
+                if (hasNameKey)
+                {
+                    try
+                    {
+                        var resetKey = nameKey;
+                        _bindings.Set(ref resetKey, TypedValue.Create(""), Bindings.SetFlags.UpdateHandler | Bindings.SetFlags.ForceUpdateValue);
+                    }
+                    catch { }
+                }
 
                 RunDelayed(40, () =>
                 {
                     if (Volatile.Read(ref phaseDone) != 0) return;
+                    if (isCancelled != null && isCancelled())
+                    {
+                        if (Interlocked.Exchange(ref phaseDone, 1) == 0)
+                            completeWithCleanup("{\"ok\":false,\"error\":\"Search cancelled\",\"count\":0,\"results\":[]}");
+                        return;
+                    }
+                    if (!hasNameKey)
+                    {
+                        if (Interlocked.Exchange(ref phaseDone, 1) == 0)
+                            completeWithCleanup("{\"ok\":false,\"error\":\"game.Search Name property could not be bound\",\"count\":0,\"results\":[]}");
+                        return;
+                    }
                     try
                     {
+                        Volatile.Write(ref sawSearchingFalse, 0);
                         Volatile.Write(ref querySentTicks, System.DateTime.UtcNow.Ticks);
-                        _interop.SendEvent((uint)InteropEventIDs.EventFmxSearchSetName, searchRef, TypedValue.Create(q));
+                        var qk = nameKey;
+                        _bindings.Set(ref qk, TypedValue.Create(q), Bindings.SetFlags.UpdateHandler | Bindings.SetFlags.ForceUpdateValue);
                     }
                     catch (Exception ex)
                     {
-                        Plugin.WriteLog("EventFmxSearchSetName error: " + ex.Message);
+                        Plugin.WriteLog("HandleSearch Set Name error: " + ex.Message);
                         if (Interlocked.Exchange(ref phaseDone, 1) == 0)
-                        {
-                            searchScope.Dispose(_bindings);
-                            onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"count\":0,\"results\":[]}}");
-                        }
+                            completeWithCleanup($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"count\":0,\"results\":[]}}");
                         return;
                     }
 
@@ -7829,7 +8083,7 @@ namespace FM27StudioBridge
                     maxTimer = RunDelayed(2500, readSearchResults);
                     if (Volatile.Read(ref phaseDone) != 0) maxTimer.Cancelled = true;
                 });
-            });
+            }, searchScope);
         }
 
         // ==================== /api/db-search (Database Record Picker Search) ====================
@@ -7909,26 +8163,35 @@ namespace FM27StudioBridge
 
         private void RunNativeDbTableSearchInternal(int tableType, string q, int limit, Func<bool> isCancelled, Action<string> onDone)
         {
-            BindPathAsync("game.Search", 450, false, (_, stv) =>
+            var searchScope = new BindingScope();
+            Action<string> completeWithCleanup = json =>
+            {
+                try { searchScope.Dispose(_bindings); } catch { }
+                onDone(json);
+            };
+
+            BindPathAsync("game.Search", 450, true, (_, stv) =>
             {
                 if (isCancelled != null && isCancelled())
                 {
-                    onDone($"{{\"ok\":false,\"error\":\"Search cancelled\",\"tableType\":{MiniJson.Num(tableType)},\"count\":0,\"results\":[]}}");
+                    completeWithCleanup($"{{\"ok\":false,\"error\":\"Search cancelled\",\"tableType\":{MiniJson.Num(tableType)},\"count\":0,\"results\":[]}}");
                     return;
                 }
 
                 var searchRef = stv?.Get()?.TryCast<InteropReference>();
                 if (searchRef == null)
                 {
-                    onDone($"{{\"ok\":false,\"error\":\"game.Search reference unavailable\",\"tableType\":{MiniJson.Num(tableType)},\"count\":0,\"results\":[]}}");
+                    completeWithCleanup($"{{\"ok\":false,\"error\":\"game.Search reference unavailable\",\"tableType\":{MiniJson.Num(tableType)},\"count\":0,\"results\":[]}}");
                     return;
                 }
 
-                var searchScope = new BindingScope();
                 int phaseDone = 0;
+                int sawSearchingFalse = 0;
                 DelayedTask maxTimer = null;
                 DelayedTask settleTimer = null;
                 long querySentTicks = 0;
+                Bindings.Key nameKey = default;
+                bool hasNameKey = false;
 
                 Action readResults = () =>
                 {
@@ -7936,21 +8199,26 @@ namespace FM27StudioBridge
                     if (maxTimer != null) maxTimer.Cancelled = true;
                     var ps = Interlocked.Exchange(ref settleTimer, null);
                     if (ps != null) ps.Cancelled = true;
-                    searchScope.Dispose(_bindings);
 
                     if (isCancelled != null && isCancelled())
                     {
-                        onDone($"{{\"ok\":false,\"error\":\"Search cancelled\",\"tableType\":{MiniJson.Num(tableType)},\"count\":0,\"results\":[]}}");
+                        completeWithCleanup($"{{\"ok\":false,\"error\":\"Search cancelled\",\"tableType\":{MiniJson.Num(tableType)},\"count\":0,\"results\":[]}}");
                         return;
                     }
 
+                    // Keep searchScope ALIVE while reading DatabaseTableTypeSearchResult (and direct bucket fallback)!
                     var extraCtx = new Dictionary<string, TypedValue>
                     {
                         ["DatabaseTableType"] = TypedValue.Create((int)tableType)
                     };
+                    var readProps = new List<string> { "DatabaseTableTypeSearchResult" };
+                    string directBucketProp = null;
+                    if (DbTableTypeHelper.TryGetDirectSearchBucketProp(tableType, out directBucketProp))
+                        readProps.Add(directBucketProp);
+
                     BindObjPropsWithContextCore(
                         searchRef,
-                        new List<string> { "DatabaseTableTypeSearchResult" },
+                        readProps,
                         500,
                         false,
                         _cachedMgrRef,
@@ -7964,9 +8232,20 @@ namespace FM27StudioBridge
                             try
                             {
                                 var list = bVals.GetValueOrDefault("DatabaseTableTypeSearchResult")?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>();
+                                if ((list == null || list.Count == 0) && !string.IsNullOrEmpty(directBucketProp))
+                                {
+                                    list = bVals.GetValueOrDefault(directBucketProp)?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>();
+                                }
+
                                 if (list == null || list.Count == 0)
                                 {
-                                    onDone($"{{\"ok\":true,\"tableType\":{MiniJson.Num(tableType)},\"query\":{MiniJson.Esc(q)},\"count\":0,\"results\":[]}}");
+                                    if (!string.IsNullOrEmpty(q) && DbTableTypeHelper.TryGetFallbackWaveScanLimit(tableType, out int fallbackMaxScan))
+                                    {
+                                        try { searchScope.Dispose(_bindings); } catch { }
+                                        RunBoundedDbTableWaveScan(tableType, q, limit, fallbackMaxScan, isCancelled, onDone);
+                                        return;
+                                    }
+                                    completeWithCleanup($"{{\"ok\":true,\"tableType\":{MiniJson.Num(tableType)},\"query\":{MiniJson.Esc(q)},\"count\":0,\"results\":[]}}");
                                     return;
                                 }
 
@@ -7980,7 +8259,13 @@ namespace FM27StudioBridge
                                     if (Interlocked.Decrement(ref rem) == 0)
                                     {
                                         var valid = resultJsons.Where(x => x != null).ToList();
-                                        onDone($"{{\"ok\":true,\"tableType\":{MiniJson.Num(tableType)},\"query\":{MiniJson.Esc(q)},\"count\":{MiniJson.Num(valid.Count)},\"results\":[{string.Join(",", valid)}]}}");
+                                        if (valid.Count == 0 && !string.IsNullOrEmpty(q) && DbTableTypeHelper.TryGetFallbackWaveScanLimit(tableType, out int fbMax))
+                                        {
+                                            try { searchScope.Dispose(_bindings); } catch { }
+                                            RunBoundedDbTableWaveScan(tableType, q, limit, fbMax, isCancelled, onDone);
+                                            return;
+                                        }
+                                        completeWithCleanup($"{{\"ok\":true,\"tableType\":{MiniJson.Num(tableType)},\"query\":{MiniJson.Esc(q)},\"count\":{MiniJson.Num(valid.Count)},\"results\":[{string.Join(",", valid)}]}}");
                                     }
                                 };
 
@@ -8027,7 +8312,7 @@ namespace FM27StudioBridge
                             }
                             catch (Exception ex)
                             {
-                                onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"tableType\":{MiniJson.Num(tableType)},\"count\":0,\"results\":[]}}");
+                                completeWithCleanup($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"tableType\":{MiniJson.Num(tableType)},\"count\":0,\"results\":[]}}");
                             }
                         });
                 };
@@ -8036,79 +8321,153 @@ namespace FM27StudioBridge
                 {
                     string rootName = $"fm27s_dbsrch_{Interlocked.Increment(ref _tempCounter)}";
                     var rootSpan = Il2CppSystem.MemoryExtensions.AsSpan(rootName);
-                    var rootKey = _bindings.Set(ref rootSpan, TypedValue.Create(searchRef), Bindings.NodeFlags.None, Bindings.SetFlags.Default);
-                    searchScope.AddRoot(rootKey);
+                    var containerKey = _bindings.Create(ref rootSpan, Bindings.NodeFlags.None);
+                    searchScope.AddRoot(containerKey);
+
+                    var dbttSpan = Il2CppSystem.MemoryExtensions.AsSpan("DatabaseTableType");
+                    searchScope.AddRoot(_bindings.Set(ref containerKey, ref dbttSpan, TypedValue.Create((int)tableType), Bindings.NodeFlags.None, Bindings.SetFlags.Default));
+                    if (_cachedMgrRef != null)
+                    {
+                        var hSpan = Il2CppSystem.MemoryExtensions.AsSpan("human");
+                        searchScope.AddRoot(_bindings.Set(ref containerKey, ref hSpan, TypedValue.Create(_cachedMgrRef), Bindings.NodeFlags.None, Bindings.SetFlags.Default));
+                    }
+                    if (_cachedTeamRef != null)
+                    {
+                        var tSpan = Il2CppSystem.MemoryExtensions.AsSpan("team");
+                        searchScope.AddRoot(_bindings.Set(ref containerKey, ref tSpan, TypedValue.Create(_cachedTeamRef), Bindings.NodeFlags.None, Bindings.SetFlags.Default));
+                    }
+                    if (_cachedClubRef != null)
+                    {
+                        var cSpan = Il2CppSystem.MemoryExtensions.AsSpan("club");
+                        searchScope.AddRoot(_bindings.Set(ref containerKey, ref cSpan, TypedValue.Create(_cachedClubRef), Bindings.NodeFlags.None, Bindings.SetFlags.Default));
+                    }
+
+                    var targetSpan = Il2CppSystem.MemoryExtensions.AsSpan("target");
+                    var targetKey = _bindings.Set(ref containerKey, ref targetSpan, TypedValue.Create(searchRef), Bindings.NodeFlags.None, Bindings.SetFlags.Default);
+                    searchScope.AddRoot(targetKey);
+
+                    Bindings.ValueChangedCallback nameCb = (Bindings.ValueChangedCallback)new Action<Bindings.Key, TypedValue>((k, v) => { });
+                    var relName = Il2CppSystem.MemoryExtensions.AsSpan("Name");
+                    nameKey = _bindings.Bind(ref targetKey, ref relName, _ownerToken, nameCb);
+                    hasNameKey = true;
+                    searchScope.AddHandle(nameKey, nameCb);
 
                     Bindings.ValueChangedCallback finCb = (Bindings.ValueChangedCallback)new Action<Bindings.Key, TypedValue>((k, v) =>
                     {
                         if (Volatile.Read(ref phaseDone) != 0) return;
                         long sentAt = Volatile.Read(ref querySentTicks);
                         if (sentAt == 0) return;
-                        if (TvToBool(v))
+                        if (!TvToBool(v))
                         {
-                            long elapsedMs = (System.DateTime.UtcNow.Ticks - sentAt) / TimeSpan.TicksPerMillisecond;
-                            int waitAfter = elapsedMs < 100 ? (int)(120 - elapsedMs) : 80;
-                            var next = RunDelayed(waitAfter, readResults);
-                            var prev = Interlocked.Exchange(ref settleTimer, next);
-                            if (prev != null) prev.Cancelled = true;
-                            if (Volatile.Read(ref phaseDone) != 0) next.Cancelled = true;
+                            Volatile.Write(ref sawSearchingFalse, 1);
+                            var prevF = Interlocked.Exchange(ref settleTimer, null);
+                            if (prevF != null) prevF.Cancelled = true;
+                            return;
                         }
+                        long elapsedMs = (System.DateTime.UtcNow.Ticks - sentAt) / TimeSpan.TicksPerMillisecond;
+                        int waitAfter = Volatile.Read(ref sawSearchingFalse) != 0
+                            ? 60
+                            : (elapsedMs < 80 ? 180 : 80);
+                        var next = RunDelayed(waitAfter, readResults);
+                        var prev = Interlocked.Exchange(ref settleTimer, next);
+                        if (prev != null) prev.Cancelled = true;
+                        if (Volatile.Read(ref phaseDone) != 0) next.Cancelled = true;
                     });
 
                     var relFin = Il2CppSystem.MemoryExtensions.AsSpan("SearchIsFinished");
-                    var finKey = _bindings.Bind(ref rootKey, ref relFin, _ownerToken, finCb);
+                    var finKey = _bindings.Bind(ref targetKey, ref relFin, _ownerToken, finCb);
                     searchScope.AddHandle(finKey, finCb);
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    Plugin.WriteLog("HandleDbSearch bind Name/SearchIsFinished warning: " + ex.Message);
+                }
 
                 try { _interop.SendEvent((uint)InteropEventIDs.EventFmxSearchReset, searchRef, TypedValue.Null); } catch { }
+                if (hasNameKey)
+                {
+                    try
+                    {
+                        var resetKey = nameKey;
+                        _bindings.Set(ref resetKey, TypedValue.Create(""), Bindings.SetFlags.UpdateHandler | Bindings.SetFlags.ForceUpdateValue);
+                    }
+                    catch { }
+                }
 
                 RunDelayed(40, () =>
                 {
                     if (Volatile.Read(ref phaseDone) != 0) return;
+                    if (isCancelled != null && isCancelled())
+                    {
+                        if (Interlocked.Exchange(ref phaseDone, 1) == 0)
+                            completeWithCleanup($"{{\"ok\":false,\"error\":\"Search cancelled\",\"tableType\":{MiniJson.Num(tableType)},\"count\":0,\"results\":[]}}");
+                        return;
+                    }
+                    if (!hasNameKey)
+                    {
+                        if (Interlocked.Exchange(ref phaseDone, 1) == 0)
+                        {
+                            if (!string.IsNullOrEmpty(q) && DbTableTypeHelper.TryGetFallbackWaveScanLimit(tableType, out int fbMax))
+                            {
+                                try { searchScope.Dispose(_bindings); } catch { }
+                                RunBoundedDbTableWaveScan(tableType, q, limit, fbMax, isCancelled, onDone);
+                                return;
+                            }
+                            completeWithCleanup($"{{\"ok\":false,\"error\":\"game.Search Name property could not be bound\",\"tableType\":{MiniJson.Num(tableType)},\"count\":0,\"results\":[]}}");
+                        }
+                        return;
+                    }
                     try
                     {
+                        Volatile.Write(ref sawSearchingFalse, 0);
                         Volatile.Write(ref querySentTicks, System.DateTime.UtcNow.Ticks);
-                        _interop.SendEvent((uint)InteropEventIDs.EventFmxSearchSetName, searchRef, TypedValue.Create(q));
+                        var qk = nameKey;
+                        _bindings.Set(ref qk, TypedValue.Create(q), Bindings.SetFlags.UpdateHandler | Bindings.SetFlags.ForceUpdateValue);
                     }
                     catch (Exception ex)
                     {
                         if (Interlocked.Exchange(ref phaseDone, 1) == 0)
-                        {
-                            searchScope.Dispose(_bindings);
-                            onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"tableType\":{MiniJson.Num(tableType)},\"count\":0,\"results\":[]}}");
-                        }
+                            completeWithCleanup($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"tableType\":{MiniJson.Num(tableType)},\"count\":0,\"results\":[]}}");
                         return;
                     }
 
                     maxTimer = RunDelayed(2500, readResults);
                     if (Volatile.Read(ref phaseDone) != 0) maxTimer.Cancelled = true;
                 });
-            });
+            }, searchScope);
         }
 
         private void RunNativeTeamSearchInternal(string q, int limit, Func<bool> isCancelled, Action<string> onDone)
         {
-            BindPathAsync("game.Search", 450, false, (_, stv) =>
+            var searchScope = new BindingScope();
+            Action<string> completeWithCleanup = json =>
+            {
+                try { searchScope.Dispose(_bindings); } catch { }
+                onDone(json);
+            };
+
+            BindPathAsync("game.Search", 450, true, (_, stv) =>
             {
                 if (isCancelled != null && isCancelled())
                 {
-                    onDone($"{{\"ok\":false,\"error\":\"Search cancelled\",\"tableType\":24,\"count\":0,\"results\":[]}}");
+                    completeWithCleanup($"{{\"ok\":false,\"error\":\"Search cancelled\",\"tableType\":24,\"count\":0,\"results\":[]}}");
                     return;
                 }
 
                 var searchRef = stv?.Get()?.TryCast<InteropReference>();
                 if (searchRef == null)
                 {
-                    onDone("{\"ok\":false,\"error\":\"game.Search reference unavailable\",\"tableType\":24,\"count\":0,\"results\":[]}");
+                    completeWithCleanup("{\"ok\":false,\"error\":\"game.Search reference unavailable\",\"tableType\":24,\"count\":0,\"results\":[]}");
                     return;
                 }
 
-                var searchScope = new BindingScope();
                 int phaseDone = 0;
+                int sawSearchingFalse = 0;
                 DelayedTask maxTimer = null;
                 DelayedTask settleTimer = null;
                 long querySentTicks = 0;
+                Bindings.Key nameKey = default;
+                bool hasNameKey = false;
 
                 Action readClubs = () =>
                 {
@@ -8116,8 +8475,14 @@ namespace FM27StudioBridge
                     if (maxTimer != null) maxTimer.Cancelled = true;
                     var ps = Interlocked.Exchange(ref settleTimer, null);
                     if (ps != null) ps.Cancelled = true;
-                    searchScope.Dispose(_bindings);
 
+                    if (isCancelled != null && isCancelled())
+                    {
+                        completeWithCleanup($"{{\"ok\":false,\"error\":\"Search cancelled\",\"tableType\":24,\"count\":0,\"results\":[]}}");
+                        return;
+                    }
+
+                    // Keep searchScope ALIVE while reading Clubs and resolving team rows!
                     BindObjProps(searchRef, new List<string> { "Clubs" }, 500, false, (bVals, __) =>
                     {
                         try
@@ -8125,7 +8490,13 @@ namespace FM27StudioBridge
                             var list = bVals.GetValueOrDefault("Clubs")?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>();
                             if (list == null || list.Count == 0)
                             {
-                                onDone($"{{\"ok\":true,\"tableType\":24,\"query\":{MiniJson.Esc(q)},\"count\":0,\"results\":[]}}");
+                                if (!string.IsNullOrEmpty(q))
+                                {
+                                    try { searchScope.Dispose(_bindings); } catch { }
+                                    RunBoundedDbTableWaveScan((int)DatabaseTableType.Team, q, limit, 1200, isCancelled, onDone);
+                                    return;
+                                }
+                                completeWithCleanup($"{{\"ok\":true,\"tableType\":24,\"query\":{MiniJson.Esc(q)},\"count\":0,\"results\":[]}}");
                                 return;
                             }
 
@@ -8138,7 +8509,13 @@ namespace FM27StudioBridge
                                 if (Interlocked.Decrement(ref rem) == 0)
                                 {
                                     var valid = resultJsons.Where(x => x != null).ToList();
-                                    onDone($"{{\"ok\":true,\"tableType\":24,\"query\":{MiniJson.Esc(q)},\"count\":{MiniJson.Num(valid.Count)},\"results\":[{string.Join(",", valid)}]}}");
+                                    if (valid.Count == 0 && !string.IsNullOrEmpty(q))
+                                    {
+                                        try { searchScope.Dispose(_bindings); } catch { }
+                                        RunBoundedDbTableWaveScan((int)DatabaseTableType.Team, q, limit, 1200, isCancelled, onDone);
+                                        return;
+                                    }
+                                    completeWithCleanup($"{{\"ok\":true,\"tableType\":24,\"query\":{MiniJson.Esc(q)},\"count\":{MiniJson.Num(valid.Count)},\"results\":[{string.Join(",", valid)}]}}");
                                 }
                             };
 
@@ -8181,7 +8558,7 @@ namespace FM27StudioBridge
                         }
                         catch (Exception ex)
                         {
-                            onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"tableType\":24,\"count\":0,\"results\":[]}}");
+                            completeWithCleanup($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"tableType\":24,\"count\":0,\"results\":[]}}");
                         }
                     });
                 };
@@ -8193,50 +8570,88 @@ namespace FM27StudioBridge
                     var rootKey = _bindings.Set(ref rootSpan, TypedValue.Create(searchRef), Bindings.NodeFlags.None, Bindings.SetFlags.Default);
                     searchScope.AddRoot(rootKey);
 
+                    Bindings.ValueChangedCallback nameCb = (Bindings.ValueChangedCallback)new Action<Bindings.Key, TypedValue>((k, v) => { });
+                    var relName = Il2CppSystem.MemoryExtensions.AsSpan("Name");
+                    nameKey = _bindings.Bind(ref rootKey, ref relName, _ownerToken, nameCb);
+                    hasNameKey = true;
+                    searchScope.AddHandle(nameKey, nameCb);
+
                     Bindings.ValueChangedCallback finCb = (Bindings.ValueChangedCallback)new Action<Bindings.Key, TypedValue>((k, v) =>
                     {
                         if (Volatile.Read(ref phaseDone) != 0) return;
                         long sentAt = Volatile.Read(ref querySentTicks);
                         if (sentAt == 0) return;
-                        if (TvToBool(v))
+                        if (!TvToBool(v))
                         {
-                            long elapsedMs = (System.DateTime.UtcNow.Ticks - sentAt) / TimeSpan.TicksPerMillisecond;
-                            int waitAfter = elapsedMs < 100 ? (int)(120 - elapsedMs) : 80;
-                            var next = RunDelayed(waitAfter, readClubs);
-                            var prev = Interlocked.Exchange(ref settleTimer, next);
-                            if (prev != null) prev.Cancelled = true;
-                            if (Volatile.Read(ref phaseDone) != 0) next.Cancelled = true;
+                            Volatile.Write(ref sawSearchingFalse, 1);
+                            var prevF = Interlocked.Exchange(ref settleTimer, null);
+                            if (prevF != null) prevF.Cancelled = true;
+                            return;
                         }
+                        long elapsedMs = (System.DateTime.UtcNow.Ticks - sentAt) / TimeSpan.TicksPerMillisecond;
+                        int waitAfter = Volatile.Read(ref sawSearchingFalse) != 0
+                            ? 60
+                            : (elapsedMs < 80 ? 180 : 80);
+                        var next = RunDelayed(waitAfter, readClubs);
+                        var prev = Interlocked.Exchange(ref settleTimer, next);
+                        if (prev != null) prev.Cancelled = true;
+                        if (Volatile.Read(ref phaseDone) != 0) next.Cancelled = true;
                     });
                     var relFin = Il2CppSystem.MemoryExtensions.AsSpan("SearchIsFinished");
                     var finKey = _bindings.Bind(ref rootKey, ref relFin, _ownerToken, finCb);
                     searchScope.AddHandle(finKey, finCb);
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    Plugin.WriteLog("HandleTeamSearch bind Name/SearchIsFinished warning: " + ex.Message);
+                }
 
                 try { _interop.SendEvent((uint)InteropEventIDs.EventFmxSearchReset, searchRef, TypedValue.Null); } catch { }
+                if (hasNameKey)
+                {
+                    try
+                    {
+                        var resetKey = nameKey;
+                        _bindings.Set(ref resetKey, TypedValue.Create(""), Bindings.SetFlags.UpdateHandler | Bindings.SetFlags.ForceUpdateValue);
+                    }
+                    catch { }
+                }
 
                 RunDelayed(40, () =>
                 {
                     if (Volatile.Read(ref phaseDone) != 0) return;
+                    if (isCancelled != null && isCancelled())
+                    {
+                        if (Interlocked.Exchange(ref phaseDone, 1) == 0)
+                            completeWithCleanup("{\"ok\":false,\"error\":\"Search cancelled\",\"tableType\":24,\"count\":0,\"results\":[]}");
+                        return;
+                    }
+                    if (!hasNameKey)
+                    {
+                        if (Interlocked.Exchange(ref phaseDone, 1) == 0)
+                        {
+                            try { searchScope.Dispose(_bindings); } catch { }
+                            RunBoundedDbTableWaveScan((int)DatabaseTableType.Team, q, limit, 1200, isCancelled, onDone);
+                        }
+                        return;
+                    }
                     try
                     {
+                        Volatile.Write(ref sawSearchingFalse, 0);
                         Volatile.Write(ref querySentTicks, System.DateTime.UtcNow.Ticks);
-                        _interop.SendEvent((uint)InteropEventIDs.EventFmxSearchSetName, searchRef, TypedValue.Create(q));
+                        var qk = nameKey;
+                        _bindings.Set(ref qk, TypedValue.Create(q), Bindings.SetFlags.UpdateHandler | Bindings.SetFlags.ForceUpdateValue);
                     }
                     catch (Exception ex)
                     {
                         if (Interlocked.Exchange(ref phaseDone, 1) == 0)
-                        {
-                            searchScope.Dispose(_bindings);
-                            onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"tableType\":24,\"count\":0,\"results\":[]}}");
-                        }
+                            completeWithCleanup($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"tableType\":24,\"count\":0,\"results\":[]}}");
                         return;
                     }
                     maxTimer = RunDelayed(2500, readClubs);
                     if (Volatile.Read(ref phaseDone) != 0) maxTimer.Cancelled = true;
                 });
-            });
+            }, searchScope);
         }
 
         private void RunBoundedDbTableWaveScan(int tableType, string q, int limit, int maxScan, Func<bool> isCancelled, Action<string> onDone)
@@ -8749,9 +9164,20 @@ namespace FM27StudioBridge
                             break;
                     }
 
-                    BindObjProps(ownerRef, metaProps, 550, false, (metaVals, _) =>
+                    // [v5.1.0] Create session & BindingScope BEFORE binding ownerRef.Editor so
+                    // ownerRef.Editor -> editorRef.*Sections -> secRef.Fields stay continuously pinned
+                    // in session.Scope (preventing FM27's C++ reactive IGE engine from tearing down
+                    // EditorObject and resetting leaf fields to 0/1/1946-05-14/null) with ZERO leaks!
+                    long sessionId = Interlocked.Increment(ref _entitySessionCounter);
+                    string pid = SafePersistentId(ownerRef);
+                    string initialCanonicalId = !string.IsNullOrEmpty(pid) ? $"pid:{pid}" : $"session:{MiniJson.Num(sessionId)}";
+                    var scope = new BindingScope();
+                    var session = new EntitySession(sessionId, initialCanonicalId, scope);
+                    onSessionCreated(session);
+
+                    BindObjProps(ownerRef, metaProps, 550, true, (metaVals, _) =>
                     {
-                        if (isAborted()) { onDone("{\"error\":\"Entity load aborted\"}"); return; }
+                        if (isAborted() || session.IsDisposed) { onDone("{\"error\":\"Entity load aborted\"}"); return; }
                         try
                         {
                             if (Volatile.Read(ref _saveGeneration) != loadSaveGen)
@@ -8780,16 +9206,9 @@ namespace FM27StudioBridge
                                 return;
                             }
 
-                            // [C-2] Keep session LOCAL until EmitEntityJson succeeds; DO NOT RegisterSession yet!
-                            long sessionId = Interlocked.Increment(ref _entitySessionCounter);
-                            string pid = SafePersistentId(ownerRef);
-                            string canonicalId = uid > 0
-                                ? $"{RefKeyHelper.CategoryKindString(cat)}:{MiniJson.Num(uid)}"
-                                : (!string.IsNullOrEmpty(pid) ? $"pid:{pid}" : $"session:{MiniJson.Num(sessionId)}");
-
-                            var scope = new BindingScope();
-                            var session = new EntitySession(sessionId, canonicalId, scope);
-                            onSessionCreated(session);
+                            // Refine CanonicalId once UID is known (session remains uncommitted until EmitEntityJson!)
+                            if (uid > 0)
+                                session.CanonicalId = $"{RefKeyHelper.CategoryKindString(cat)}:{MiniJson.Num(uid)}";
 
                             try
                             {
@@ -8797,7 +9216,7 @@ namespace FM27StudioBridge
                             }
                             catch (Exception ex) { Plugin.WriteLog("RefreshIgeProperties warning: " + ex.Message); }
 
-                            RunDelayed(250, () =>
+                            RunDelayed(300, () =>
                             {
                                 if (isAborted()) { onDone("{\"error\":\"Entity load aborted\"}"); return; }
                                 try
@@ -8848,8 +9267,8 @@ namespace FM27StudioBridge
 
                                     bool multiGroup = secProps.Count > 1;
 
-                                    // [H-4] pin: false for structural Editor.*Sections reads!
-                                    BindObjProps(editorRef, secProps, 600, false, (edVals, __) =>
+                                    // [v5.1.0] Keep editorRef.*Sections pinned in session.Scope so FM27's C++ EditorObject stays live!
+                                    BindObjProps(editorRef, secProps, 600, true, (edVals, __) =>
                                     {
                                         if (isAborted()) { onDone("{\"error\":\"Entity load aborted\"}"); return; }
                                         if (session.IsDisposed || Volatile.Read(ref _saveGeneration) != loadSaveGen)
@@ -8926,7 +9345,7 @@ namespace FM27StudioBridge
                                             Plugin.WriteLog("HandleLoadEntityInternal sections error: " + ex);
                                             onDone($"{{\"error\":{MiniJson.Esc(ex.Message)}}}");
                                         }
-                                    }, null, SectionsSettleDebounceMs);
+                                    }, session.Scope, SectionsSettleDebounceMs);
                                 }
                                 catch (Exception ex)
                                 {
@@ -8940,7 +9359,7 @@ namespace FM27StudioBridge
                             Plugin.WriteLog("HandleLoadEntityInternal meta error: " + ex);
                             onDone($"{{\"error\":{MiniJson.Esc(ex.Message)}}}");
                         }
-                    });
+                    }, session.Scope);
                 });
             });
         }
@@ -8966,7 +9385,8 @@ namespace FM27StudioBridge
                 return;
             }
 
-            BindObjProps(tableRef, new List<string> { "AllowSort", "Columns", "Rows" }, 350, false, (tVals, _) =>
+            // [v5.1.0] Pin table summary structural props in session.Scope so columns/rows stay alive while session is open
+            BindObjProps(tableRef, new List<string> { "AllowSort", "Columns", "Rows" }, 350, true, (tVals, _) =>
             {
                 if (session.IsDisposed || isAborted()) { onDone(); return; }
                 bool delegatedCols = false;
@@ -9038,7 +9458,7 @@ namespace FM27StudioBridge
                 {
                     if (!delegatedCols) onDone();
                 }
-            });
+            }, session.Scope);
         }
 
         private void WalkSectionsCollect(
@@ -9091,8 +9511,9 @@ namespace FM27StudioBridge
                 string spid = sectionsToWalk[i].spid;
                 try
                 {
-                    // [H-4] pin: false for structural section properties (all 0-ctx on EditorFieldReference!)
-                    BindObjProps(secRef, new List<string> { "Name", "Fields", "Sections", "SegmentedSections", "EditorSection", "Type", "DatabaseTableType", "IsReadOnly" }, 450, false, (vals, _) =>
+                    // [v5.1.0] Pin section structural properties in session.Scope so FM27's C++ reactive tree
+                    // does not reset child EditorFieldReference leaves before BindLeafField reads/writes them!
+                    BindObjProps(secRef, new List<string> { "Name", "Fields", "Sections", "SegmentedSections", "EditorSection", "Type", "DatabaseTableType", "IsReadOnly" }, 450, true, (vals, _) =>
                     {
                         bool sectionDelegated = false;
                         try
@@ -9198,7 +9619,7 @@ namespace FM27StudioBridge
                         {
                             if (!sectionDelegated) sectionDone();
                         }
-                    });
+                    }, session.Scope);
                 }
                 catch (Exception ex)
                 {
@@ -9336,6 +9757,7 @@ namespace FM27StudioBridge
             var vals = new Dictionary<string, TypedValue>(Phase1PropCount);
             var settled = new HashSet<string>(StringComparer.Ordinal);
             var delivered = new HashSet<string>(StringComparer.Ordinal);
+            int propCbCount = 0;
             int phase1Finished = 0;
             int failedCount = 0;
             bool setupDone = false;
@@ -9629,10 +10051,13 @@ namespace FM27StudioBridge
                 var childSync = new object();
                 TypedValue childPvVal = directPv;
                 TypedValue childDvVal = directDv;
-                bool childPvSettled = !hasPvKey || IsSettledValue(directPv);
-                bool childDvSettled = !hasDvKey || IsSettledValue(directDv);
+                // [v5.1.0] Never treat placeholder directPv/directDv (0/-1/1/1946-05-14/""/null) as settled!
+                bool childPvSettled = !hasPvKey || (IsSettledValue(directPv) && !IsLikelyLeafPlaceholder(directPv));
+                bool childDvSettled = !hasDvKey || (IsSettledValue(directDv) && !IsLikelyLeafPlaceholder(directDv));
                 bool childPvDelivered = !hasPvKey;
                 bool childDvDelivered = !hasDvKey;
+                int childPvCbCount = 0;
+                int childDvCbCount = 0;
                 DelayedTask childMaxTimer = null;
                 DelayedTask childSettleTimer = null;
 
@@ -9761,21 +10186,28 @@ namespace FM27StudioBridge
                             // [HIGH-7] Never trigger NotifyChanged() from child echo; only propCb signals real C++ roundtrip!
                             return;
                         }
+                        bool baseSettled = IsSettledValue(v);
+                        bool likelyPlaceholder = IsLikelyLeafPlaceholder(v);
                         bool readyStrict, readyDeliv;
                         lock (childSync)
                         {
                             if (Volatile.Read(ref childPhaseDone) != 0) return;
                             childPvDelivered = true;
+                            childPvCbCount++;
                             if (v != null && !v.IsNull)
                             {
                                 childPvVal = v;
-                                childPvSettled = IsSettledValue(v);
+                                childPvSettled = LeafSettleHelper.ShouldMarkSettledOnCallback(baseSettled, likelyPlaceholder, childPvCbCount);
+                            }
+                            else
+                            {
+                                childPvSettled = false;
                             }
                             readyStrict = childPvSettled && childDvSettled;
                             readyDeliv = (childPvSettled || childPvDelivered) && (childDvSettled || childDvDelivered);
                         }
                         if (readyStrict) scheduleChildSettle(SettleDebounceMs);
-                        else if (readyDeliv) scheduleChildSettle(EmptyCallbackSettleMs);
+                        else if (readyDeliv) scheduleChildSettle(LeafSettleHelper.LeafPlaceholderSettleMs);
                     });
 
                     try
@@ -9786,10 +10218,12 @@ namespace FM27StudioBridge
                         var immPv = _bindings.Get(ref innerPvKey);
                         if (immPv != null && !immPv.IsNull)
                         {
+                            // [v5.1.0] Do NOT treat synchronous immPv placeholder (-1/0/1/1946-05-14/""/null) as childPvSettled!
+                            bool immReal = IsSettledValue(immPv) && !IsLikelyLeafPlaceholder(immPv);
                             lock (childSync)
                             {
-                                childPvVal = immPv;
-                                if (IsSettledValue(immPv)) childPvSettled = true;
+                                if (childPvCbCount == 0) childPvVal = immPv;
+                                if (immReal) childPvSettled = true;
                             }
                         }
                     }
@@ -9809,21 +10243,28 @@ namespace FM27StudioBridge
                             // [HIGH-7] Never trigger NotifyChanged() from child echo; only propCb signals real C++ roundtrip!
                             return;
                         }
+                        bool baseSettled = IsSettledValue(v);
+                        bool likelyPlaceholder = IsLikelyLeafPlaceholder(v);
                         bool readyStrict, readyDeliv;
                         lock (childSync)
                         {
                             if (Volatile.Read(ref childPhaseDone) != 0) return;
                             childDvDelivered = true;
+                            childDvCbCount++;
                             if (v != null && !v.IsNull)
                             {
                                 childDvVal = v;
-                                childDvSettled = IsSettledValue(v);
+                                childDvSettled = LeafSettleHelper.ShouldMarkSettledOnCallback(baseSettled, likelyPlaceholder, childDvCbCount);
+                            }
+                            else
+                            {
+                                childDvSettled = false;
                             }
                             readyStrict = childPvSettled && childDvSettled;
                             readyDeliv = (childPvSettled || childPvDelivered) && (childDvSettled || childDvDelivered);
                         }
                         if (readyStrict) scheduleChildSettle(SettleDebounceMs);
-                        else if (readyDeliv) scheduleChildSettle(EmptyCallbackSettleMs);
+                        else if (readyDeliv) scheduleChildSettle(LeafSettleHelper.LeafPlaceholderSettleMs);
                     });
 
                     try
@@ -9834,10 +10275,11 @@ namespace FM27StudioBridge
                         var immDv = _bindings.Get(ref innerDvKey);
                         if (immDv != null && !immDv.IsNull)
                         {
+                            bool immReal = IsSettledValue(immDv) && !IsLikelyLeafPlaceholder(immDv);
                             lock (childSync)
                             {
-                                childDvVal = immDv;
-                                if (IsSettledValue(immDv)) childDvSettled = true;
+                                if (childDvCbCount == 0) childDvVal = immDv;
+                                if (immReal) childDvSettled = true;
                             }
                         }
                     }
@@ -9848,11 +10290,23 @@ namespace FM27StudioBridge
                     }
                 }
 
-                bool childReadyNow;
-                lock (childSync) { childReadyNow = childPvSettled && childDvSettled; }
-                if (childReadyNow || (!hasInnerPvKey && !hasInnerDvKey))
+                bool childReadyStrict, childReadyDeliv;
+                lock (childSync)
                 {
-                    scheduleChildSettle(hasInnerPvKey || hasInnerDvKey ? SettleDebounceMs : 0);
+                    childReadyStrict = childPvSettled && childDvSettled;
+                    childReadyDeliv = (childPvSettled || childPvDelivered) && (childDvSettled || childDvDelivered);
+                }
+                if (!hasInnerPvKey && !hasInnerDvKey)
+                {
+                    scheduleChildSettle(0);
+                }
+                else if (childReadyStrict)
+                {
+                    scheduleChildSettle(SettleDebounceMs);
+                }
+                else if (childReadyDeliv)
+                {
+                    scheduleChildSettle(LeafSettleHelper.LeafPlaceholderSettleMs);
                 }
 
                 childMaxTimer = RunDelayed(350, finishChildPhase);
@@ -9871,17 +10325,28 @@ namespace FM27StudioBridge
             Action<string, TypedValue> onPhase1Prop = (p, v) =>
             {
                 if (Volatile.Read(ref phase1Finished) != 0) return;
+                bool isPropVal = string.Equals(p, "PropertyValue", StringComparison.Ordinal);
+                bool baseSettled = IsSettledValue(v);
+                bool likelyPlaceholder = isPropVal && IsLikelyLeafPlaceholder(v);
                 bool allStrict = false;
                 bool allDeliv = false;
                 lock (sync)
                 {
                     if (Volatile.Read(ref phase1Finished) != 0) return;
                     delivered.Add(p);
+                    if (isPropVal) propCbCount++;
                     if (v != null && !v.IsNull)
                     {
                         vals[p] = v;
-                        if (IsSettledValue(v)) settled.Add(p);
+                        bool shouldSettle = isPropVal
+                            ? LeafSettleHelper.ShouldMarkSettledOnCallback(baseSettled, likelyPlaceholder, propCbCount)
+                            : baseSettled;
+                        if (shouldSettle) settled.Add(p);
                         else settled.Remove(p);
+                    }
+                    else
+                    {
+                        settled.Remove(p);
                     }
                     if (setupDone)
                     {
@@ -9898,7 +10363,7 @@ namespace FM27StudioBridge
                     }
                 }
                 if (allStrict) schedulePhase1Settle(SettleDebounceMs);
-                else if (allDeliv) schedulePhase1Settle(EmptyCallbackSettleMs);
+                else if (allDeliv) schedulePhase1Settle(LeafSettleHelper.LeafPlaceholderSettleMs);
             };
 
             nameCb = (Bindings.ValueChangedCallback)new Action<Bindings.Key, TypedValue>((k, v) => onPhase1Prop("Name", v));
@@ -9944,7 +10409,8 @@ namespace FM27StudioBridge
                 propKey = _bindings.Bind(ref rootKey, ref rel, _ownerToken, propCb);
                 hasPropKey = true;
                 var imm = _bindings.Get(ref propKey);
-                if (imm != null && !imm.IsNull) { lock (sync) { vals["PropertyValue"] = imm; if (IsSettledValue(imm)) settled.Add("PropertyValue"); } }
+                // [v5.1.0] Store T=0 synchronous imm ONLY as fallback; NEVER add PropertyValue to settled from imm!
+                if (imm != null && !imm.IsNull) { lock (sync) { if (!vals.ContainsKey("PropertyValue")) vals["PropertyValue"] = imm; } }
             }
             catch { lock (sync) { failedCount++; } }
 
@@ -9993,7 +10459,7 @@ namespace FM27StudioBridge
                 return;
             }
             if (readyStrictNow) schedulePhase1Settle(SettleDebounceMs);
-            else if (readyDelivNow) schedulePhase1Settle(EmptyCallbackSettleMs);
+            else if (readyDelivNow) schedulePhase1Settle(LeafSettleHelper.LeafPlaceholderSettleMs);
 
             maxTimer = RunDelayed(450, finishPhase1);
             if (Volatile.Read(ref phase1Finished) != 0) maxTimer.Cancelled = true;
@@ -10241,9 +10707,10 @@ namespace FM27StudioBridge
                     onDone($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"error\":\"Table load cancelled or superseded\"}}");
             };
 
-            // [HIGH-1] Removed unused "NameField" from tProps to avoid unnecessary bind stall
+            // [v5.1.0] Keep tableRec.FieldRef (Rows/Columns) and rowRef (Fields) pinned in detailScope
+            // while the table detail view is open so cell EditorFieldReferences stay live & populated!
             var tProps = new List<string> { "Rows", "Columns", "AllowSort", "DatabaseTableType", "IsReadOnly" };
-            BindObjProps(tableRec.FieldRef, tProps, 500, false, (vals, _) =>
+            BindObjProps(tableRec.FieldRef, tProps, 500, true, (vals, _) =>
             {
                 if (isAborted())
                 {
@@ -10375,7 +10842,7 @@ namespace FM27StudioBridge
                                 }
                             }
 
-                            BindObjProps(rowRef, rProps, 450, false, (rv, __) =>
+                            BindObjProps(rowRef, rProps, 450, true, (rv, __) =>
                             {
                                 bool delegatedCells = false;
                                 try
@@ -10486,7 +10953,7 @@ namespace FM27StudioBridge
                                 {
                                     if (!delegatedCells && Interlocked.Decrement(ref rRem) == 0) branchDone();
                                 }
-                            });
+                            }, detailScope);
                         }
                     }
                 }
@@ -10499,7 +10966,7 @@ namespace FM27StudioBridge
                         DisposeTableDetail(tableRec);
                     onDone($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"error\":{MiniJson.Esc(ex.Message)}}}");
                 }
-            });
+            }, detailScope);
         }
 
         // ==================== /api/table/row (Dynamic IGE Table Row Mutation) ====================

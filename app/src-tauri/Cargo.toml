@@ -1,6 +1,6 @@
 [package]
 name = "fm27-studio"
-version = "5.0.1"
+version = "5.1.0"
 description = "FM27 Studio - Real-Time Editor for Football Manager 27"
 authors = ["NQT"]
 edition = "2021"

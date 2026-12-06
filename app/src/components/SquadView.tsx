@@ -53,6 +53,7 @@ import {
   formatPotentialBadge,
   formatWeeklyWage,
   isValidIsoDate,
+  normalizeFitnessPct,
 } from "../utils/fieldMeta";
 import { BUILT_IN_PRESETS } from "../utils/presets";
 import { matchesQuery, normalizeSearch } from "../utils/text";
@@ -198,14 +199,6 @@ function getPositionBadgeClass(line: PositionLine, dark: boolean): string {
     default:
       return "surface-elevated ink-secondary";
   }
-}
-
-function normalizeFitnessPct(val?: number): number | null {
-  if (typeof val !== "number" || Number.isNaN(val) || !Number.isFinite(val) || val < 0) {
-    return null;
-  }
-  const pct = val > 100 ? Math.round(val / 100) : Math.round(val);
-  return Math.max(0, Math.min(100, pct));
 }
 
 function getFitnessBarColor(pct: number, dark: boolean): string {
@@ -801,12 +794,15 @@ export const SquadView: React.FC<SquadViewProps> = ({
 
   const hasFitnessData = useMemo(
     () =>
-      squad.some(
-        (p) =>
-          (typeof p.condition === "number" && p.condition > 0) ||
-          (typeof p.sharpness === "number" && p.sharpness > 0) ||
+      squad.some((p) => {
+        const condPct = normalizeFitnessPct(p.condition);
+        const sharpPct = normalizeFitnessPct(p.sharpness);
+        return (
+          (condPct !== null && condPct > 0) ||
+          (sharpPct !== null && sharpPct > 0) ||
           Boolean(p.moraleText && p.moraleText.trim())
-      ),
+        );
+      }),
     [squad]
   );
 
@@ -3553,51 +3549,61 @@ export const SquadView: React.FC<SquadViewProps> = ({
                           </div>
                         </td>
 
-                        {/* Condition / Sharpness / Morale (Bridge v3.0) */}
+                        {/* Condition / Sharpness / Morale (Bridge v3.0+) */}
                         {hasFitnessData && (
                           <td className="py-2.5 px-3">
                             {isZeroFitnessSentinel ||
                             (condPct === null &&
                               sharpPct === null &&
                               !p.moraleText?.trim()) ? (
-                              <span className="text-[12px] ink-muted">—</span>
+                              <span
+                                className="text-[12px] ink-muted"
+                                title="Thể lực không khả dụng"
+                              >
+                                —
+                              </span>
                             ) : (
                               <div className="space-y-1">
-                                {(condPct !== null || sharpPct !== null) && (
-                                  <div className="flex items-center gap-2">
-                                    {condPct !== null && (
-                                      <div
-                                        className="flex items-center gap-1.5 flex-1 min-w-0"
-                                        title={`Thể lực: ${condPct}%${
-                                          sharpPct !== null
-                                            ? ` · Độ bén: ${sharpPct}%`
-                                            : ""
-                                        }`}
-                                      >
-                                        <div className="flex-1 h-[4px] rounded-full surface-well overflow-hidden min-w-[38px]">
-                                          <div
-                                            className={`h-full rounded-full ${getFitnessBarColor(
-                                              condPct,
-                                              dark
-                                            )}`}
-                                            style={{ width: `${condPct}%` }}
-                                          />
-                                        </div>
-                                        <span className="text-[11px] font-semibold tabular-nums ink-primary shrink-0">
-                                          {condPct}%
-                                        </span>
+                                <div className="flex items-center gap-2">
+                                  {condPct !== null ? (
+                                    <div
+                                      className="flex items-center gap-1.5 flex-1 min-w-0"
+                                      title={`Thể lực: ${condPct}%${
+                                        sharpPct !== null
+                                          ? ` · Độ bén: ${sharpPct}%`
+                                          : ""
+                                      }`}
+                                    >
+                                      <div className="flex-1 h-[4px] rounded-full surface-well overflow-hidden min-w-[38px]">
+                                        <div
+                                          className={`h-full rounded-full ${getFitnessBarColor(
+                                            condPct,
+                                            dark
+                                          )}`}
+                                          style={{ width: `${condPct}%` }}
+                                        />
                                       </div>
-                                    )}
-                                    {sharpPct !== null && (
-                                      <span
-                                        title={`Độ bén trận đấu: ${sharpPct}%`}
-                                        className="text-[10.5px] font-medium tabular-nums ink-muted shrink-0"
-                                      >
-                                        ĐB {sharpPct}%
+                                      <span className="text-[11px] font-semibold tabular-nums ink-primary shrink-0">
+                                        {condPct}%
                                       </span>
-                                    )}
-                                  </div>
-                                )}
+                                    </div>
+                                  ) : (
+                                    <span
+                                      className="text-[11px] font-medium tabular-nums ink-muted flex-1"
+                                      title="Thể lực không khả dụng"
+                                    >
+                                      —
+                                    </span>
+                                  )}
+                                  {sharpPct !== null && (
+                                    <span
+                                      title={`Độ bén trận đấu: ${sharpPct}%`}
+                                      className="text-[10.5px] font-medium tabular-nums ink-muted shrink-0"
+                                    >
+                                      ĐB {sharpPct}%
+                                    </span>
+                                  )}
+                                </div>
 
                                 {p.moraleText?.trim() && (
                                   <div>

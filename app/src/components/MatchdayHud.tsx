@@ -13,7 +13,7 @@ import {
   Zap,
 } from "lucide-react";
 import type { SquadPlayer, StatusResponse } from "../types";
-import { formatIsoDateDisplay } from "../utils/fieldMeta";
+import { formatIsoDateDisplay, normalizeFitnessPct } from "../utils/fieldMeta";
 
 export interface MatchdayHudProps {
   status: StatusResponse | null;
@@ -41,13 +41,6 @@ type WatchMode = "watch" | "all";
 
 function isPlayerInjured(p: SquadPlayer): boolean {
   return Boolean(p.isInjured) || Boolean(p.injuryText?.trim());
-}
-
-function getConditionPct(condition?: number): number | null {
-  if (condition === undefined || !Number.isFinite(condition) || condition <= 0) {
-    return null;
-  }
-  return Math.max(0, Math.min(100, Math.round(condition / 100)));
 }
 
 function getConditionBadgeClass(pct: number | null, dark: boolean): string {
@@ -239,15 +232,18 @@ export function MatchdayHud({
       const injured = isPlayerInjured(p);
       const banned = (p.suspensions ?? 0) > 0;
       const fatigued = (p.fatigue ?? 0) >= 220;
-      const lowCond = (p.condition ?? 0) > 0 && (p.condition ?? 0) < 8500;
+      const condPct = normalizeFitnessPct(p.condition);
+      const lowCond = condPct !== null && condPct > 0 && condPct < 85;
       return injured || banned || fatigued || lowCond;
     });
 
     return filtered.sort((a, b) => {
       const tierDiff = urgencyTier(a) - urgencyTier(b);
       if (tierDiff !== 0) return tierDiff;
-      const condA = (a.condition ?? 0) > 0 ? (a.condition as number) : 10000;
-      const condB = (b.condition ?? 0) > 0 ? (b.condition as number) : 10000;
+      const rawCondA = normalizeFitnessPct(a.condition);
+      const rawCondB = normalizeFitnessPct(b.condition);
+      const condA = rawCondA !== null && rawCondA > 0 ? rawCondA : 100;
+      const condB = rawCondB !== null && rawCondB > 0 ? rawCondB : 100;
       if (condA !== condB) return condA - condB;
       const fatDiff = (b.fatigue ?? 0) - (a.fatigue ?? 0);
       if (fatDiff !== 0) return fatDiff;
@@ -546,7 +542,8 @@ export function MatchdayHud({
               const injured = isPlayerInjured(p);
               const banned = (p.suspensions ?? 0) > 0;
               const fatigued = (p.fatigue ?? 0) >= 220;
-              const condPct = getConditionPct(p.condition);
+              const rawCondPct = normalizeFitnessPct(p.condition);
+              const condPct = rawCondPct !== null && rawCondPct > 0 ? rawCondPct : null;
               const rowBusy = playerBusy[p.refKey];
 
               return (

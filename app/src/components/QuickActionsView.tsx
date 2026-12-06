@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -19,6 +19,7 @@ import {
   Loader2,
   Plane,
   Save,
+  Search,
   ShieldCheck,
   Shirt,
   Smile,
@@ -34,6 +35,7 @@ import {
 import { bridgeApi, desktopApi } from "../api";
 import type { PresetEntry, PresetItem, ToastMsg } from "../types";
 import { BUILT_IN_PRESETS, normalizePresetCategory } from "../utils/presets";
+import { matchesQuery } from "../utils/text";
 
 export interface QuickActionsViewProps {
   onRunQuickAction: (action: string, target: string, label: string) => Promise<void>;
@@ -60,6 +62,8 @@ export interface QuickActionsViewProps {
     payloadType?: "string" | "int" | "bool"
   ) => Promise<void>;
 }
+
+type FilterCategory = "all" | "squad" | "game" | "admin" | "presets";
 
 interface ActionSpec {
   action: string;
@@ -341,6 +345,19 @@ function getCategoryBadgeCls(category: string, dark: boolean): string {
     : "bg-sky-500/12 text-sky-700";
 }
 
+function matchesActionQuery(spec: ActionSpec, query: string): boolean {
+  if (!query.trim()) return true;
+  return matchesQuery(
+    `${spec.title} ${spec.desc} ${spec.action} ${spec.warningNote ?? ""}`,
+    query
+  );
+}
+
+function matchesPresetQuery(p: PresetItem, query: string): boolean {
+  if (!query.trim()) return true;
+  return matchesQuery(`${p.name} ${p.category} ${p.description}`, query);
+}
+
 export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
   onRunQuickAction,
   onRunAction,
@@ -354,6 +371,8 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
 }) => {
   const isOffline = connected === false;
 
+  const [activeCategory, setActiveCategory] = useState<FilterCategory>("all");
+  const [searchQuery, setSearchQuery] = useState("");
   const [runningMap, setRunningMap] = useState<Record<string, boolean>>({});
   const [appliedMap, setAppliedMap] = useState<Record<string, boolean>>({});
   const [confirmAction, setConfirmAction] = useState<string | null>(null);
@@ -385,6 +404,26 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
       setConfirmAction(null);
     }
   }, [isOffline]);
+
+  useEffect(() => {
+    if (!confirmAction && !confirmDeleteId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (confirmTimerRef.current) {
+          clearTimeout(confirmTimerRef.current);
+          confirmTimerRef.current = null;
+        }
+        if (deleteConfirmTimerRef.current) {
+          clearTimeout(deleteConfirmTimerRef.current);
+          deleteConfirmTimerRef.current = null;
+        }
+        setConfirmAction(null);
+        setConfirmDeleteId(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [confirmAction, confirmDeleteId]);
 
   const clearConfirm = () => {
     if (confirmTimerRef.current) {
@@ -762,7 +801,80 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
     }
   };
 
-  const renderActionCard = (spec: ActionSpec) => {
+  // Filtered collections
+  const filteredSquad = useMemo(
+    () => SQUAD_ACTIONS.filter((a) => matchesActionQuery(a, searchQuery)),
+    [searchQuery]
+  );
+  const filteredGame = useMemo(
+    () => GAME_FLOW_TEAM_ACTIONS.filter((a) => matchesActionQuery(a, searchQuery)),
+    [searchQuery]
+  );
+  const filteredAdmin = useMemo(
+    () => IGE_ADMIN_ACTIONS.filter((a) => matchesActionQuery(a, searchQuery)),
+    [searchQuery]
+  );
+  const filteredBuiltInPresets = useMemo(
+    () => BUILT_IN_PRESETS.filter((p) => matchesPresetQuery(p, searchQuery)),
+    [searchQuery]
+  );
+  const filteredUserPresets = useMemo(
+    () => presets.filter((p) => matchesPresetQuery(p, searchQuery)),
+    [presets, searchQuery]
+  );
+
+  const filteredPresetsTotal =
+    filteredBuiltInPresets.length + filteredUserPresets.length;
+  const filteredActionsTotal =
+    filteredSquad.length + filteredGame.length + filteredAdmin.length;
+
+  const categoryPills: Array<{
+    id: FilterCategory;
+    label: string;
+    count: number;
+  }> = [
+    {
+      id: "all",
+      label: "Tất cả",
+      count: filteredActionsTotal + filteredPresetsTotal,
+    },
+    { id: "squad", label: "Đội hình", count: filteredSquad.length },
+    { id: "game", label: "Trận đấu & Save", count: filteredGame.length },
+    { id: "admin", label: "HLV & CLB", count: filteredAdmin.length },
+    { id: "presets", label: "Presets", count: filteredPresetsTotal },
+  ];
+
+  const visibleSections = [
+    {
+      id: "squad" as const,
+      label: "Đội hình",
+      items: filteredSquad,
+      show: activeCategory === "all" || activeCategory === "squad",
+    },
+    {
+      id: "game" as const,
+      label: "Trận đấu & Thời gian",
+      items: filteredGame,
+      show: activeCategory === "all" || activeCategory === "game",
+    },
+    {
+      id: "admin" as const,
+      label: "HLV & Câu lạc bộ",
+      items: filteredAdmin,
+      show: activeCategory === "all" || activeCategory === "admin",
+    },
+  ].filter((sec) => sec.show && sec.items.length > 0);
+
+  const showPresetsSection =
+    activeCategory === "all" || activeCategory === "presets";
+  const hasVisiblePresets =
+    filteredBuiltInPresets.length > 0 ||
+    filteredUserPresets.length > 0 ||
+    (!searchQuery.trim() && showPresetsSection);
+  const hasAnyVisibleContent =
+    visibleSections.length > 0 || (showPresetsSection && hasVisiblePresets);
+
+  const renderActionTile = (spec: ActionSpec) => {
     const Icon = spec.icon;
     const isRunning = Boolean(runningMap[spec.action]);
     const isApplied = Boolean(appliedMap[spec.action]);
@@ -774,364 +886,454 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
         role="button"
         aria-disabled={isOffline}
         tabIndex={isOffline ? -1 : 0}
-        title={isOffline ? "Cần kết nối FM27 đang chạy để thực thi lệnh" : undefined}
+        title={
+          isOffline
+            ? "Cần kết nối FM27 đang chạy để thực thi lệnh"
+            : spec.warningNote
+            ? `${spec.desc} (${spec.warningNote})`
+            : spec.desc
+        }
         onClick={() => {
-          if (isOffline || isConfirming) return;
-          executeAction(spec);
+          if (isOffline || isConfirming || isRunning) return;
+          void executeAction(spec);
         }}
         onKeyDown={(e) => {
-          if (isOffline || e.target !== e.currentTarget || isConfirming) return;
+          if (
+            isOffline ||
+            e.target !== e.currentTarget ||
+            isConfirming ||
+            isRunning
+          ) {
+            return;
+          }
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
-            executeAction(spec);
+            void executeAction(spec);
           }
         }}
-        className={`rounded-[15px] p-4 text-left flex flex-col justify-between gap-3 select-none transition-all duration-150 ${
+        className={`group rounded-xl px-3 py-2.5 flex items-center justify-between gap-2.5 select-none transition-colors duration-150 min-w-0 ${
           isOffline
-            ? "surface-card opacity-50 cursor-not-allowed"
+            ? "surface-card opacity-55 cursor-not-allowed"
             : isConfirming
             ? "surface-elevated"
-            : "surface-card-interactive cursor-pointer"
+            : "bg-[var(--bg-card)] shadow-[var(--shadow-card)] hover:bg-[var(--bg-elevated)] cursor-pointer"
         }`}
       >
-        <div>
-          <div className="flex items-start justify-between gap-2 mb-3">
-            <div
-              className={`w-9 h-9 rounded-[10px] flex items-center justify-center shrink-0 ${
-                dark ? spec.tintDark : spec.tintLight
-              }`}
-            >
-              {isRunning ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Icon className="w-4 h-4" />
+        {/* Left: Colored Icon + 1-Line Title & 1-Line Subtitle */}
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          <div
+            className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+              dark ? spec.tintDark : spec.tintLight
+            }`}
+          >
+            <Icon className="w-4 h-4" />
+          </div>
+
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1 min-w-0">
+              <span className="text-[12.5px] font-bold leading-tight ink-primary truncate">
+                {spec.title}
+              </span>
+              {spec.confirm && !isConfirming && (
+                <AlertTriangle
+                  className={`w-3 h-3 shrink-0 ${
+                    dark ? "text-amber-400/80" : "text-amber-600/80"
+                  }`}
+                  aria-label={spec.warningNote || "Xác nhận 2 bước"}
+                />
               )}
             </div>
-
-            {isOffline ? (
-              <span className="surface-well inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ink-muted">
-                Ngoại tuyến
-              </span>
-            ) : isRunning ? (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-accent-soft text-accent">
-                Đang chạy...
-              </span>
-            ) : isApplied ? (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-accent-soft text-accent">
-                <Check className="w-3 h-3" />
-                Đã áp dụng ✓
-              </span>
-            ) : spec.confirm ? (
-              <span
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                  dark
-                    ? "bg-amber-500/15 text-amber-300"
-                    : "bg-amber-500/14 text-amber-700"
-                }`}
-              >
-                Xác nhận 2 bước
-              </span>
-            ) : spec.execType === "event" ? (
-              <span className="surface-well inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ink-muted">
-                Engine Event
-              </span>
-            ) : null}
-          </div>
-
-          <div className="text-[13.5px] font-semibold ink-primary mb-1">
-            {spec.title}
-          </div>
-          <div className="text-[12px] leading-relaxed ink-secondary">
-            {spec.desc}
+            <div
+              className="text-[11px] leading-snug ink-muted line-clamp-1 mt-0.5"
+              title={spec.desc}
+            >
+              {spec.desc}
+            </div>
           </div>
         </div>
 
-        {isConfirming && (
-          <div
-            className="flex items-center justify-between gap-2 pt-1"
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => e.stopPropagation()}
-          >
+        {/* Right: Compact Action Button / Confirm / Spinner / Applied */}
+        <div
+          className="shrink-0 flex items-center gap-1"
+          onClick={(e) => e.stopPropagation()}
+          onKeyDown={(e) => e.stopPropagation()}
+        >
+          {isRunning ? (
+            <span className="h-7 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center justify-center bg-accent-soft text-accent">
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            </span>
+          ) : isApplied ? (
+            <span
+              className={`h-7 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1 whitespace-nowrap ${
+                dark
+                  ? "bg-emerald-500/18 text-emerald-300"
+                  : "bg-emerald-500/14 text-emerald-700"
+              }`}
+            >
+              <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+              <span>Xong</span>
+            </span>
+          ) : isConfirming ? (
+            <>
+              <button
+                type="button"
+                disabled={isRunning || isOffline}
+                onClick={() => void executeAction(spec)}
+                title={
+                  spec.warningNote
+                    ? `${spec.warningNote} — bấm để xác nhận`
+                    : "Bấm lần nữa để xác nhận thực thi"
+                }
+                className={`h-7 px-2.5 rounded-lg text-[11.5px] font-bold inline-flex items-center cursor-pointer animate-pulse transition-colors whitespace-nowrap disabled:opacity-50 ${
+                  dark
+                    ? "bg-amber-500/28 text-amber-200 hover:bg-amber-500/38"
+                    : "bg-amber-500/24 text-amber-900 hover:bg-amber-500/34"
+                }`}
+              >
+                Xác nhận?
+              </button>
+              <button
+                type="button"
+                onClick={clearConfirm}
+                title="Hủy"
+                aria-label="Hủy xác nhận"
+                className="btn-ghost h-7 w-7 rounded-lg inline-flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </>
+          ) : (
             <button
               type="button"
-              disabled={isRunning || isOffline}
-              onClick={() => executeAction(spec)}
-              className="btn-primary flex-1 h-8 px-3 rounded-[9px] text-[12px] cursor-pointer disabled:opacity-50"
+              disabled={isOffline}
+              onClick={() => void executeAction(spec)}
+              className={`h-7 px-2.5 rounded-lg text-[11.5px] font-semibold transition-colors whitespace-nowrap ${
+                isOffline
+                  ? "surface-well ink-muted cursor-not-allowed"
+                  : "bg-accent-soft text-accent hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] cursor-pointer"
+              }`}
             >
-              Xác nhận thực thi
+              Chạy
             </button>
-            <button
-              type="button"
-              onClick={clearConfirm}
-              className="btn-tonal h-8 px-2.5 rounded-[9px] text-[12px] cursor-pointer inline-flex items-center gap-1"
-            >
-              <X className="w-3.5 h-3.5" />
-              Hủy
-            </button>
-          </div>
-        )}
-
-        {!isConfirming && spec.warningNote && (
-          <div className="text-[10.5px] ink-muted flex items-center gap-1">
-            <AlertTriangle className="w-3 h-3 opacity-70 shrink-0" />
-            <span>{spec.warningNote}</span>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     );
   };
 
-  const totalNativeCommands =
-    SQUAD_ACTIONS.length +
-    GAME_FLOW_TEAM_ACTIONS.length +
-    IGE_ADMIN_ACTIONS.length;
-
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 className="text-[20px] font-bold tracking-tight ink-primary">
-            Bộ lệnh nhanh 1-Click
-          </h2>
-          <p className="text-[12.5px] ink-secondary mt-0.5">
-            Gọi trực tiếp ActionID & Engine Event native bên trong nhân C++ của FM27 — phản hồi tức thì, tự ghi lịch sử thao tác.
-          </p>
-        </div>
-        <span className="surface-elevated px-3 py-1 rounded-full text-[11.5px] font-semibold ink-secondary tabular-nums">
-          {totalNativeCommands} lệnh Native FM27
-        </span>
-      </div>
+    <div className="space-y-4 pb-6 min-w-0 animate-enter">
+      {/* Hidden JSON Preset File Input (always mounted) */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".json,application/json"
+        onChange={handleImportFile}
+        className="hidden"
+      />
 
-      {/* Offline Banner [M8] */}
+      {/* Slim Single-Row Header Bar */}
+      <header className="surface-card rounded-2xl py-3 px-4 flex flex-wrap items-center gap-2.5 min-w-0">
+        <div className="flex items-center gap-2 shrink-0">
+          <h2 className="text-[15px] font-bold tracking-tight ink-primary whitespace-nowrap">
+            1-Click Cheats &amp; Presets
+          </h2>
+          {isOffline && (
+            <span
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold whitespace-nowrap ${
+                dark
+                  ? "bg-amber-500/16 text-amber-300"
+                  : "bg-amber-500/15 text-amber-800"
+              }`}
+              title="Cần kết nối FM27 đang chạy để thực thi lệnh"
+            >
+              <WifiOff className="w-3 h-3 shrink-0" />
+              Ngoại tuyến
+            </span>
+          )}
+        </div>
+
+        {/* Category Filter Pills */}
+        <nav
+          aria-label="Lọc danh mục lệnh"
+          className="surface-well p-0.5 rounded-xl flex flex-wrap items-center gap-0.5 min-w-0"
+        >
+          {categoryPills.map((pill) => {
+            const active = activeCategory === pill.id;
+            return (
+              <button
+                key={pill.id}
+                type="button"
+                onClick={() => setActiveCategory(pill.id)}
+                className={`h-7 px-2.5 rounded-[9px] text-[11.5px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors tabular-nums ${
+                  active
+                    ? dark
+                      ? "surface-elevated text-accent"
+                      : "surface-card text-accent"
+                    : "ink-secondary hover:ink-primary"
+                }`}
+              >
+                <span>{pill.label}</span>
+                <span className="text-[10.5px] opacity-70">{pill.count}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Quick Search Filter Input */}
+        <div className="surface-well rounded-xl h-8 px-2.5 flex items-center gap-1.5 w-full sm:w-48 lg:w-56 ml-auto min-w-0">
+          <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Tìm lệnh nhanh..."
+            aria-label="Tìm kiếm lệnh nhanh hoặc preset"
+            className="w-full min-w-0 bg-transparent text-[12px] ink-primary placeholder:text-[var(--ink-muted)] placeholder:opacity-70 focus:outline-none"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery("")}
+              aria-label="Xóa từ khóa tìm kiếm"
+              className="btn-ghost rounded-md p-0.5 shrink-0 cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
+        </div>
+      </header>
+
+      {/* Compact Offline Notice */}
       {isOffline && (
         <div
-          className={`rounded-[15px] px-4 py-3.5 flex flex-wrap items-center gap-3 ${
+          className={`rounded-xl px-3.5 py-2 flex items-center gap-2.5 text-[12px] ${
             dark
               ? "bg-amber-500/14 text-amber-200"
-              : "bg-amber-500/14 text-amber-800"
+              : "bg-amber-500/14 text-amber-900"
           }`}
         >
-          <div
-            className={`w-9 h-9 rounded-[10px] flex items-center justify-center shrink-0 ${
-              dark
-                ? "bg-amber-500/20 text-amber-300"
-                : "bg-amber-600/15 text-amber-700"
-            }`}
-          >
-            <WifiOff className="w-4 h-4" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="text-[13.5px] font-bold leading-snug">
-              Cần kết nối FM27 đang chạy để thực thi lệnh
-            </div>
-            <div className="text-[12px] opacity-85 mt-0.5">
-              Hãy mở Football Manager 27 và nạp file Save để kích hoạt các lệnh trực tiếp. Bạn vẫn có thể quản lý Thư viện Preset ở bên dưới.
-            </div>
-          </div>
+          <WifiOff className="w-3.5 h-3.5 shrink-0 opacity-85" />
+          <span className="min-w-0 truncate">
+            <strong>Cần kết nối FM27 đang chạy</strong> để thực thi lệnh trực tiếp. Bạn vẫn có thể quản lý và xuất/nhập Preset bên dưới.
+          </span>
         </div>
       )}
 
-      {/* Section 1: Đội hình & Phong độ (8) */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="text-[13px] font-semibold tracking-wide ink-secondary uppercase">
-            Đội hình & Phong độ ({SQUAD_ACTIONS.length})
-          </h3>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-          {SQUAD_ACTIONS.map(renderActionCard)}
-        </div>
-      </section>
+      {/* Dense 3-Column Action Sections */}
+      {visibleSections.map((section) => (
+        <section key={section.id} className="space-y-2 min-w-0">
+          <div className="flex items-center gap-1.5 px-1">
+            <h3 className="text-[11px] font-bold uppercase tracking-wider ink-muted">
+              {section.label}
+            </h3>
+            <span className="text-[10.5px] font-semibold tabular-nums ink-muted opacity-70">
+              ({section.items.length})
+            </span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
+            {section.items.map(renderActionTile)}
+          </div>
+        </section>
+      ))}
 
-      {/* Section 2: Điều phối Game & Vận hành Đội bóng (6) */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="text-[13px] font-semibold tracking-wide ink-secondary uppercase">
-            Điều phối Game & Vận hành Đội ({GAME_FLOW_TEAM_ACTIONS.length})
-          </h3>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-          {GAME_FLOW_TEAM_ACTIONS.map(renderActionCard)}
-        </div>
-      </section>
-
-      {/* Section 3: Quyền năng IGE & Quản trị (8) */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="text-[13px] font-semibold tracking-wide ink-secondary uppercase">
-            Quyền năng IGE & Quản trị ({IGE_ADMIN_ACTIONS.length})
-          </h3>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-          {IGE_ADMIN_ACTIONS.map(renderActionCard)}
-        </div>
-      </section>
-
-      {/* Preset Library */}
-      <section className="surface-card rounded-[16px] p-5 space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-[9px] bg-accent-soft text-accent flex items-center justify-center">
-              <Bookmark className="w-4 h-4" />
-            </div>
-            <div>
-              <h3 className="text-[15px] font-bold ink-primary">
-                Thư viện Preset ({BUILT_IN_PRESETS.length + presets.length})
+      {/* Compact Presets Section */}
+      {showPresetsSection && hasVisiblePresets && (
+        <section className="space-y-2.5 min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Bookmark className="w-3.5 h-3.5 text-accent shrink-0" />
+              <h3 className="text-[11px] font-bold uppercase tracking-wider ink-muted">
+                Presets
               </h3>
-              <p className="text-[11.5px] ink-secondary">
-                Áp dụng nhanh trong Trình sửa hoặc Sửa hàng loạt Đội hình.
-              </p>
+              <span className="text-[10.5px] font-semibold tabular-nums ink-muted opacity-70">
+                ({filteredPresetsTotal})
+              </span>
+              <span className="hidden sm:inline text-[11px] ink-muted opacity-75 truncate">
+                · Áp dụng nhanh trong Trình sửa hoặc Sửa hàng loạt
+              </span>
             </div>
-          </div>
 
-          <div className="flex items-center gap-2">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".json,application/json"
-              onChange={handleImportFile}
-              className="hidden"
-            />
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] cursor-pointer"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              Nhập JSON
-            </button>
-            <button
-              type="button"
-              onClick={handleExportPresets}
-              className="btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" />
-              Xuất JSON
-            </button>
-          </div>
-        </div>
-
-        {/* Built-in Presets */}
-        <div className="space-y-2.5">
-          <div className="text-[11.5px] font-semibold ink-muted uppercase tracking-wide">
-            Mẫu sẵn có ({BUILT_IN_PRESETS.length})
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {BUILT_IN_PRESETS.map((p) => (
-              <div
-                key={p.id}
-                className="surface-elevated rounded-[12px] p-3.5 space-y-1.5"
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="btn-tonal inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] cursor-pointer"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="text-[13px] font-semibold ink-primary truncate">
-                    {p.name}
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${getCategoryBadgeCls(
-                        p.category,
-                        dark
-                      )}`}
-                    >
-                      {p.category}
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-accent-soft text-accent">
-                      Mẫu sẵn có
-                    </span>
-                  </div>
-                </div>
-                <p className="text-[11.5px] ink-secondary leading-relaxed">
-                  {p.description}
-                </p>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* User Custom Presets */}
-        <div className="space-y-2.5">
-          <div className="text-[11.5px] font-semibold ink-muted uppercase tracking-wide">
-            Preset cá nhân của bạn ({presets.length})
-          </div>
-          {presets.length === 0 ? (
-            <div className="surface-well rounded-[12px] px-4 py-6 text-center text-[12.5px] ink-secondary">
-              Chưa có Preset cá nhân nào. Khi mở Cầu thủ, HLV hoặc CLB trong Trình sửa, bấm{" "}
-              <span className="font-semibold ink-primary">&ldquo;Lưu Preset&rdquo;</span>{" "}
-              hoặc nhập tệp JSON ở nút phía trên.
+                <Upload className="w-3 h-3" />
+                <span>Nhập JSON</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportPresets}
+                className="btn-tonal inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] cursor-pointer"
+              >
+                <Download className="w-3 h-3" />
+                <span>Xuất JSON</span>
+              </button>
             </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {presets.map((p) => {
-                const confirming = confirmDeleteId === p.id;
-                const deleting = deletingId === p.id;
-                return (
-                  <div
-                    key={p.id}
-                    className="surface-elevated rounded-[12px] px-3.5 py-3 flex items-center justify-between gap-3"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="text-[13px] font-semibold ink-primary truncate">
-                          {p.name}
-                        </span>
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${getCategoryBadgeCls(
-                            p.category,
-                            dark
-                          )}`}
-                        >
-                          {p.category}
-                        </span>
-                      </div>
-                      <div className="text-[11.5px] ink-secondary mt-0.5 truncate">
-                        {getPresetFieldCount(p)} chỉ số · {p.description}
-                      </div>
-                    </div>
+          </div>
 
-                    {confirming ? (
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          disabled={deleting}
-                          onClick={() => handleConfirmDelete(p.id)}
-                          className={`h-7 px-2.5 rounded-[8px] text-[11.5px] font-semibold cursor-pointer ${
-                            dark
-                              ? "bg-rose-500/25 text-rose-200 hover:bg-rose-500/35"
-                              : "bg-rose-500/18 text-rose-700 hover:bg-rose-500/28"
-                          }`}
-                        >
-                          {deleting ? "..." : "Xóa"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={clearDeleteConfirm}
-                          className="btn-ghost h-7 px-2 rounded-[8px] text-[11.5px] cursor-pointer"
-                        >
-                          Hủy
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => armDeleteConfirm(p.id)}
-                        className={`p-2 rounded-[9px] transition cursor-pointer shrink-0 ${
+          {/* Built-in Presets Grid */}
+          {filteredBuiltInPresets.length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
+              {filteredBuiltInPresets.map((p) => (
+                <div
+                  key={p.id}
+                  className="surface-card rounded-xl px-3 py-2.5 flex flex-col justify-between gap-1 min-w-0"
+                >
+                  <div className="flex items-center justify-between gap-2 min-w-0">
+                    <span
+                      className="text-[12.5px] font-bold ink-primary truncate"
+                      title={p.name}
+                    >
+                      {p.name}
+                    </span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <span
+                        className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold ${getCategoryBadgeCls(
+                          p.category,
                           dark
-                            ? "text-rose-400 hover:bg-rose-500/15"
-                            : "text-rose-600 hover:bg-rose-500/12"
-                        }`}
-                        title="Xóa Preset"
+                        )}`}
                       >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    )}
+                        {p.category}
+                      </span>
+                      <span className="surface-well ink-secondary px-1.5 py-0.5 rounded-md text-[10px] font-semibold tabular-nums">
+                        {getPresetFieldCount(p)} chỉ số
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-accent-soft text-accent">
+                        Sẵn có
+                      </span>
+                    </div>
                   </div>
-                );
-              })}
+                  <p
+                    className="text-[11px] ink-muted line-clamp-1 leading-snug"
+                    title={p.description}
+                  >
+                    {p.description}
+                  </p>
+                </div>
+              ))}
             </div>
           )}
+
+          {/* Custom User Presets */}
+          {filteredUserPresets.length > 0 ? (
+            <div className="space-y-1.5">
+              <div className="text-[10.5px] font-bold uppercase tracking-wider ink-muted px-1">
+                Preset cá nhân ({filteredUserPresets.length})
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
+                {filteredUserPresets.map((p) => {
+                  const confirming = confirmDeleteId === p.id;
+                  const deleting = deletingId === p.id;
+                  return (
+                    <div
+                      key={p.id}
+                      className="surface-card rounded-xl px-3 py-2.5 flex items-center justify-between gap-2.5 min-w-0"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className="text-[12.5px] font-bold ink-primary truncate"
+                            title={p.name}
+                          >
+                            {p.name}
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold shrink-0 ${getCategoryBadgeCls(
+                              p.category,
+                              dark
+                            )}`}
+                          >
+                            {p.category}
+                          </span>
+                          <span className="surface-well ink-secondary px-1.5 py-0.5 rounded-md text-[10px] font-semibold tabular-nums shrink-0">
+                            {getPresetFieldCount(p)} chỉ số
+                          </span>
+                        </div>
+                        <div
+                          className="text-[11px] ink-muted line-clamp-1 mt-0.5"
+                          title={p.description}
+                        >
+                          {p.description}
+                        </div>
+                      </div>
+
+                      {confirming ? (
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={deleting}
+                            onClick={() => void handleConfirmDelete(p.id)}
+                            className={`h-7 px-2 rounded-lg text-[11px] font-bold cursor-pointer ${
+                              dark
+                                ? "bg-rose-500/25 text-rose-200 hover:bg-rose-500/35"
+                                : "bg-rose-500/18 text-rose-700 hover:bg-rose-500/28"
+                            }`}
+                          >
+                            {deleting ? "..." : "Xóa?"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={clearDeleteConfirm}
+                            aria-label="Hủy xóa Preset"
+                            className="btn-ghost h-7 w-7 rounded-lg inline-flex items-center justify-center cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => armDeleteConfirm(p.id)}
+                          className={`h-7 w-7 rounded-lg inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                            dark
+                              ? "text-rose-400 hover:bg-rose-500/15"
+                              : "text-rose-600 hover:bg-rose-500/12"
+                          }`}
+                          title="Xóa Preset"
+                          aria-label={`Xóa Preset ${p.name}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            !searchQuery.trim() && (
+              <div className="surface-well rounded-xl px-3.5 py-2.5 text-[11.5px] ink-secondary flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  Chưa có Preset cá nhân. Mở Cầu thủ/CLB trong Trình sửa rồi bấm{" "}
+                  <strong className="ink-primary">&ldquo;Lưu Preset&rdquo;</strong> hoặc nhập từ tệp JSON.
+                </span>
+              </div>
+            )
+          )}
+        </section>
+      )}
+
+      {/* Empty Search State */}
+      {!hasAnyVisibleContent && (
+        <div className="surface-card rounded-2xl px-4 py-8 text-center space-y-2">
+          <div className="text-[13px] font-semibold ink-primary">
+            Không tìm thấy lệnh hoặc Preset khớp &ldquo;{searchQuery.trim()}&rdquo;
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setSearchQuery("");
+              setActiveCategory("all");
+            }}
+            className="btn-tonal h-7.5 px-3 rounded-lg text-[11.5px] font-semibold cursor-pointer"
+          >
+            Xóa bộ lọc
+          </button>
         </div>
-      </section>
+      )}
     </div>
   );
 };

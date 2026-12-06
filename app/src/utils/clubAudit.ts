@@ -3,6 +3,7 @@ import {
   effectivePotential,
   formatIsoDateDisplay,
   formatPotentialBadge,
+  normalizeFitnessPct,
 } from "./fieldMeta";
 import { formatMoney, normalizeSearch } from "./text";
 
@@ -110,8 +111,8 @@ function adaptFallbackSquad(squad: SquadPlayer[]): ClubAuditPlayer[] {
     position: sp.position ?? "",
     ca: typeof sp.ca === "number" ? sp.ca : 0,
     pa: typeof sp.pa === "number" ? sp.pa : 0,
-    condition: typeof sp.condition === "number" ? sp.condition : 10000,
-    sharpness: typeof sp.sharpness === "number" ? sp.sharpness : 10000,
+    condition: typeof sp.condition === "number" ? sp.condition : -1,
+    sharpness: typeof sp.sharpness === "number" ? sp.sharpness : -1,
     fatigue: typeof sp.fatigue === "number" ? sp.fatigue : 0,
     morale: typeof sp.morale === "number" ? sp.morale : 15,
     moraleText: sp.moraleText ?? "",
@@ -293,23 +294,23 @@ export function computeClubAuditReport(
 
     // 3. Fatigue, Overload & Injury Proneness Risk (fit players only)
     if (!p.isInjured) {
-      const condPct =
-        p.condition > 0 ? Math.round(Math.min(100, p.condition / 100)) : 100;
-      const sharpPct =
-        p.sharpness > 0 ? Math.round(Math.min(100, p.sharpness / 100)) : 100;
+      const condPct = normalizeFitnessPct(p.condition);
+      const sharpPct = normalizeFitnessPct(p.sharpness);
+      const hasCondition = condPct !== null && condPct > 0;
+      const hasSharpness = sharpPct !== null && sharpPct > 0;
       const highFatigue = p.fatigue >= 450;
-      const lowCondition = p.condition > 0 && p.condition < 7200;
+      const lowCondition = hasCondition && condPct < 72;
       const fragileUnderLoad =
         p.injuryProneness >= 15 &&
-        (p.fatigue >= 200 || (p.condition > 0 && p.condition < 8200));
+        (p.fatigue >= 200 || (hasCondition && condPct < 82));
 
       if (highFatigue || lowCondition || fragileUnderLoad) {
         const severe =
           p.fatigue >= 500 ||
-          (p.condition > 0 && p.condition < 6500) ||
+          (hasCondition && condPct < 65) ||
           (p.injuryProneness >= 15 && p.fatigue >= 300);
         const parts: string[] = [];
-        if (p.condition > 0 && p.condition < 8500) {
+        if (hasCondition && condPct < 85) {
           parts.push(`Thể lực ${condPct}%`);
         }
         if (p.fatigue >= 200) {
@@ -343,7 +344,7 @@ export function computeClubAuditReport(
           detail: `Chỉ số dễ chấn thương ẩn ở mức ${p.injuryProneness}/20 — nên xoay tua hợp lý.`,
           quickAction: "open_editor",
         });
-      } else if (p.sharpness > 0 && p.sharpness < 6000 && p.ca >= 125) {
+      } else if (hasSharpness && sharpPct < 60 && p.ca >= 125) {
         issues.push({
           id: `injury_risk::${p.uid}::sharpness`,
           category: "injury_risk",

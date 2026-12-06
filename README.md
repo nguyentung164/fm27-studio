@@ -4,7 +4,7 @@ Real-time In-Game Editor, Pro Tactical Intelligence Suite, Advanced Genie Scout 
 
 ![FM27 Studio v5.0 — Save Health & Club Audit Dashboard (Obsidian Dark)](docs/screenshots/club-audit-dashboard.png)
 
-## UI Showcase (v5.0.1 — Pro Intelligence & Matchday Suite)
+## UI Showcase (v5.1.0 — Pro Intelligence & Matchday Suite)
 
 | Coaching 5★ Optimizer (11 FM27 Training Categories) | Player Development Tracker (`gameDate` Timeline & Diff) |
 | :---: | :---: |
@@ -26,7 +26,7 @@ Real-time In-Game Editor, Pro Tactical Intelligence Suite, Advanced Genie Scout 
 
 ```text
 fm27-studio/
-├── bridge/                  # BepInEx 6 IL2CPP plugin (FM27StudioBridge v5.0.1)
+├── bridge/                  # BepInEx 6 IL2CPP plugin (FM27StudioBridge v5.1.0)
 │   ├── Plugin.cs            # Live IL2CPP bindings, HTTP API on 127.0.0.1:27027
 │   └── build.ps1            # Compile (/warn:4 /warnaserror+) & atomic -Deploy
 ├── app/                     # Tauri v2 + React 19 + Tailwind CSS v4 desktop app
@@ -36,9 +36,9 @@ fm27-studio/
 └── Launch-FM27Studio.ps1    # Quick desktop launcher
 ```
 
-## Key Features (v5.0.1 — Pro Intelligence & Matchday Suite)
+## Key Features (v5.1.0 — Pro Intelligence & Matchday Suite)
 
-### New in v5.0.1
+### New in v5.1.0
 - **Coaching 5★ Optimizer**: Calculates exact FM27 0.5★–5.0★ training ratings across all 11 categories (GK Shot Stopping/Handling, Fitness Quickness/Strength, Defending/Possession/Attacking Tactical & Technical, Set Pieces) using official DDM + primary/secondary formulas, excludes Board/Scouts/Physios, balances workload on tied star tiers, and offers 1-click **"Nâng 5★"** / **"Tối ưu tất cả mục yếu (< 4.5★)"** with full Vault backup & Freeze sync.
 - **Save Health & Squad Audit ("Bác sĩ CLB")**: Live club diagnostic panel on the Dashboard (`GET /api/club/audit`) computing a 0–100 Health Score (`A+..D`) across 6 risk domains — expiring contracts & Bosman risk, injuries & bans, fatigue/overload & hidden injury proneness, low release clauses vs market value, unhappiness & morale drops, and overpaid wage mismatches — with 1-click remediation actions.
 - **Player Development Tracker (`Tăng trưởng`)**: Persistent per-`saveGuid` snapshots (`dev_snapshots.json`) auto-captured per in-game `gameDate` (up to 60 snapshots/player, 200 players/save), interactive SVG growth timeline (`CA / PA` & `Tech / Mental / Physical / Overall` averages), snapshot pair comparator (`+N` emerald / `-N` rose attribute diffs), manual capture, delete, and native JSON export.

@@ -148,6 +148,21 @@ export function formatWeeklyWage(
 }
 
 // ---------------------------------------------------------------------------
+// Live FM27 Fitness Scale Normalizer (PersonReference 0..100/-1 vs IGE 0..10000)
+// ---------------------------------------------------------------------------
+
+/**
+ * Normalizes FM27 Condition/Sharpness values across both live PersonReference (0..100, -1 = unavailable)
+ * and IGE EditorField / mock (0..10000) scales into a clean 0..100 percentage, or `null` when unavailable.
+ */
+export function normalizeFitnessPct(raw: number | undefined | null): number | null {
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0) return null;
+  if (raw === 0) return 0;
+  if (raw > 100) return Math.max(0, Math.min(100, Math.round(raw / 100)));
+  return Math.max(0, Math.min(100, Math.round(raw)));
+}
+
+// ---------------------------------------------------------------------------
 // ISO Date & Hex Color Utilities (Bridge v3.0 native date / color support)
 // ---------------------------------------------------------------------------
 

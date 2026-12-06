@@ -1,4 +1,5 @@
 import type { OppositionPlayer, OppositionScoutResponse } from "../types";
+import { normalizeFitnessPct } from "./fieldMeta";
 import { normalizeSearch } from "./text";
 
 // ---------------------------------------------------------------------------
@@ -112,8 +113,10 @@ function isPlayerAvailable(p: OppositionPlayer): boolean {
 
 function compareMatchStrength(a: OppositionPlayer, b: OppositionPlayer): number {
   if ((b.ca ?? 0) !== (a.ca ?? 0)) return (b.ca ?? 0) - (a.ca ?? 0);
-  const condA = a.condition > 0 ? a.condition : 10000;
-  const condB = b.condition > 0 ? b.condition : 10000;
+  const rawCondA = normalizeFitnessPct(a.condition);
+  const rawCondB = normalizeFitnessPct(b.condition);
+  const condA = rawCondA !== null && rawCondA > 0 ? rawCondA : 100;
+  const condB = rawCondB !== null && rawCondB > 0 ? rawCondB : 100;
   if (condB !== condA) return condB - condA;
   return (a.name ?? "").localeCompare(b.name ?? "");
 }
@@ -503,7 +506,8 @@ function computeAlerts(players: OppositionPlayer[]): OppositionAlerts {
       continue;
     }
 
-    if (p.fatigue >= 220 || (p.condition > 0 && p.condition < 8200)) {
+    const condPct = normalizeFitnessPct(p.condition);
+    if (p.fatigue >= 220 || (condPct !== null && condPct > 0 && condPct < 82)) {
       fatigued.push(p);
     }
 
@@ -515,12 +519,14 @@ function computeAlerts(players: OppositionPlayer[]): OppositionAlerts {
   absentees.sort((a, b) => (b.player.ca ?? 0) - (a.player.ca ?? 0));
 
   fatigued.sort((a, b) => {
+    const condA = normalizeFitnessPct(a.condition);
+    const condB = normalizeFitnessPct(b.condition);
     const strainA =
       Math.max(0, a.fatigue) +
-      (a.condition > 0 ? Math.max(0, 10000 - a.condition) / 5 : 0);
+      (condA !== null && condA > 0 ? Math.max(0, 100 - condA) * 20 : 0);
     const strainB =
       Math.max(0, b.fatigue) +
-      (b.condition > 0 ? Math.max(0, 10000 - b.condition) / 5 : 0);
+      (condB !== null && condB > 0 ? Math.max(0, 100 - condB) * 20 : 0);
     return strainB - strainA;
   });
 
@@ -612,12 +618,14 @@ export function analyzeOpposition(
       : 0;
   const threatBonus = Math.min(10, Math.max(0, (topThreatAvg - 45) * 0.25));
 
-  const fatiguedInXI = bestXI.filter(
-    (s) =>
-      s.isAvailable &&
-      (s.player.fatigue >= 220 ||
-        (s.player.condition > 0 && s.player.condition < 8200))
-  ).length;
+  const fatiguedInXI = bestXI.filter((s) => {
+    if (!s.isAvailable) return false;
+    const condPct = normalizeFitnessPct(s.player.condition);
+    return (
+      s.player.fatigue >= 220 ||
+      (condPct !== null && condPct > 0 && condPct < 82)
+    );
+  }).length;
   const keyAbsentCount = alerts.absentees.filter(
     (a) => a.player.ca >= bestXIAvgCa - 5
   ).length;

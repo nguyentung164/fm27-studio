@@ -28,6 +28,7 @@ import type {
   OppositionPlayer,
   OppositionScoutResponse,
 } from "../types";
+import { normalizeFitnessPct } from "../utils/fieldMeta";
 import {
   analyzeOpposition,
   oppositionPlayerKey,
@@ -105,8 +106,8 @@ function getLineBadgeClass(line: OppositionLine, dark: boolean): string {
 }
 
 function getConditionPct(condition: number): number | null {
-  if (!Number.isFinite(condition) || condition <= 0) return null;
-  return Math.max(0, Math.min(100, Math.round(condition / 100)));
+  const pct = normalizeFitnessPct(condition);
+  return pct !== null && pct > 0 ? pct : null;
 }
 
 function getConditionPillClass(pct: number | null, dark: boolean): string {
