@@ -56,7 +56,97 @@ interface FieldNameTemplateEntry {
   kind: string;
 }
 
+const FIELD_SCHEMA_STORAGE_KEY = "fm27_field_schema_v2";
+const LIVE_ENTITY_COOLDOWN_MS = 4500;
 const entityFieldTemplateCache = new Map<string, FieldNameTemplateEntry[]>();
+let fieldSchemaLoadedFromStorage = false;
+let lastEntityFetchFinishedAt = 0;
+let lastEntityFetchDurationMs = 0;
+
+function ensureFieldSchemaCacheLoaded(): void {
+  if (fieldSchemaLoadedFromStorage) return;
+  fieldSchemaLoadedFromStorage = true;
+  if (typeof window === "undefined" || !window.localStorage) return;
+  try {
+    const raw = window.localStorage.getItem(FIELD_SCHEMA_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+    for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!Array.isArray(val) || val.length === 0) continue;
+      const entries: FieldNameTemplateEntry[] = [];
+      let valid = true;
+      for (const item of val) {
+        if (
+          item &&
+          typeof item === "object" &&
+          typeof (item as FieldNameTemplateEntry).name === "string" &&
+          (item as FieldNameTemplateEntry).name.trim()
+        ) {
+          entries.push({
+            name: (item as FieldNameTemplateEntry).name.trim(),
+            kind:
+              typeof (item as FieldNameTemplateEntry).kind === "string"
+                ? (item as FieldNameTemplateEntry).kind
+                : "unknown",
+          });
+        } else {
+          valid = false;
+          break;
+        }
+      }
+      if (valid && entries.length > 0) {
+        entityFieldTemplateCache.set(key, entries);
+      }
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+}
+
+function persistFieldSchemaCache(): void {
+  if (typeof window === "undefined" || !window.localStorage) return;
+  try {
+    const out: Record<string, FieldNameTemplateEntry[]> = {};
+    let count = 0;
+    for (const [k, v] of entityFieldTemplateCache.entries()) {
+      if (count >= 240) break;
+      out[k] = v;
+      count += 1;
+    }
+    window.localStorage.setItem(FIELD_SCHEMA_STORAGE_KEY, JSON.stringify(out));
+  } catch {
+    // Ignore quota/storage errors
+  }
+}
+
+function normalizeBucketPath(path: string): string {
+  return path
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLowerCase()
+    .trim();
+}
+
+/**
+ * FM27 dynamically reorders certain Person sections per entity (e.g. placing a player's
+ * natural positions at the top of "Chỉ số > Vị trí", or varying field order in "Chi tiết",
+ * "Thể lực", "Đặc điểm cầu thủ", and "Quốc gia/Khu vực"). Never apply positional
+ * cross-entity name hydration to dynamic-order sections so fields can never be mislabeled.
+ */
+function isDynamicOrderBucket(kind: RawEntityResponse["kind"], path: string): boolean {
+  if (kind !== "person") return false;
+  const norm = normalizeBucketPath(path);
+  return (
+    norm === "chi tiet" ||
+    norm === "details" ||
+    /(vi tri|position|the luc|fitness|condition|dac diem|trait|preferred move|quoc gia|khu vuc|nation|region)/i.test(
+      norm
+    )
+  );
+}
 
 function getEntitySchemaPrefix(raw: RawEntityResponse): string {
   if (raw.kind === "person") {
@@ -81,6 +171,7 @@ function hydrateUnnamedEntityFields(raw: RawEntityResponse): {
   raw: RawEntityResponse;
   unnamedRemaining: number;
 } {
+  ensureFieldSchemaCacheLoaded();
   if (!raw || !Array.isArray(raw.fields) || raw.fields.length === 0) {
     return { raw, unnamedRemaining: 0 };
   }
@@ -88,7 +179,7 @@ function hydrateUnnamedEntityFields(raw: RawEntityResponse): {
   const prefix = getEntitySchemaPrefix(raw);
   const buckets = new Map<
     string,
-    { wildcardKey: string; indices: number[] }
+    { wildcardKey: string; path: string; indices: number[] }
   >();
 
   for (let i = 0; i < raw.fields.length; i += 1) {
@@ -99,14 +190,16 @@ function hydrateUnnamedEntityFields(raw: RawEntityResponse): {
     const wildcardKey = `${prefix}::*::${pth}`;
     let entry = buckets.get(exactKey);
     if (!entry) {
-      entry = { wildcardKey, indices: [] };
+      entry = { wildcardKey, path: pth, indices: [] };
       buckets.set(exactKey, entry);
     }
     entry.indices.push(i);
   }
 
-  // Pass 1: Learn templates from every cleanly-named section bucket
-  for (const [exactKey, { wildcardKey, indices }] of buckets) {
+  // Pass 1: Learn templates ONLY from cleanly-named, invariant-order section buckets
+  let learnedNewTemplate = false;
+  for (const [exactKey, { wildcardKey, path: bucketPath, indices }] of buckets) {
+    if (isDynamicOrderBucket(raw.kind, bucketPath)) continue;
     let namedInBucket = 0;
     for (const idx of indices) {
       if ((raw.fields[idx].name ?? "").trim()) namedInBucket += 1;
@@ -116,21 +209,37 @@ function hydrateUnnamedEntityFields(raw: RawEntityResponse): {
         name: (raw.fields![idx].name ?? "").trim(),
         kind: raw.fields![idx].kind ?? "unknown",
       }));
+      const prev = entityFieldTemplateCache.get(exactKey);
+      if (
+        !prev ||
+        prev.length !== tpl.length ||
+        prev.some((p, i) => p.name !== tpl[i].name || p.kind !== tpl[i].kind)
+      ) {
+        learnedNewTemplate = true;
+      }
       entityFieldTemplateCache.set(exactKey, tpl);
       entityFieldTemplateCache.set(wildcardKey, tpl);
     }
   }
+  if (learnedNewTemplate) {
+    persistFieldSchemaCache();
+  }
 
-  // Pass 2: Hydrate any unnamed fields from matching schema templates
+  // Pass 2: Hydrate unnamed fields ONLY on invariant-order sections
   let nextFields: RawFieldItem[] | null = null;
   let unnamedRemaining = 0;
 
-  for (const [exactKey, { wildcardKey, indices }] of buckets) {
+  for (const [exactKey, { wildcardKey, path: bucketPath, indices }] of buckets) {
     let bucketUnnamed = 0;
     for (const idx of indices) {
       if (!(raw.fields[idx].name ?? "").trim()) bucketUnnamed += 1;
     }
     if (bucketUnnamed === 0) continue;
+
+    if (isDynamicOrderBucket(raw.kind, bucketPath)) {
+      unnamedRemaining += bucketUnnamed;
+      continue;
+    }
 
     const tpl =
       entityFieldTemplateCache.get(exactKey) ??
@@ -377,22 +486,48 @@ export const bridgeApi = {
     // Default to "details" (Sections) — avoids Bridge v1.0.0's duplicate walks & dropped GK attrs and doubles speed
     qs.set("sections", params.sections ?? "details");
 
+    // FM27 C++ IGE teardown guard: consecutive live /api/entity calls within ~3.8s
+    // return empty field names across all sections (including dynamically-ordered
+    // Vị trí / Thể lực / Chi tiết). Wait out only the remaining cooldown window
+    // before issuing the next live request so FM27 returns 100% genuine labels on
+    // the first call without ever resetting its cooldown timer.
+    if (lastEntityFetchFinishedAt > 0 && lastEntityFetchDurationMs >= 100) {
+      const elapsed = Date.now() - lastEntityFetchFinishedAt;
+      if (elapsed < LIVE_ENTITY_COOLDOWN_MS) {
+        await new Promise((resolve) =>
+          setTimeout(resolve, LIVE_ENTITY_COOLDOWN_MS - elapsed)
+        );
+      }
+    }
+
+    const fetchStart = Date.now();
     const raw = await fetchJson<RawEntityResponse>(
       `/api/entity?${qs.toString()}`
     );
+    lastEntityFetchFinishedAt = Date.now();
+    lastEntityFetchDurationMs = lastEntityFetchFinishedAt - fetchStart;
     if (raw.error) throw new Error(raw.error);
 
     let hydrated = hydrateUnnamedEntityFields(raw);
-    if (
-      hydrated.unnamedRemaining > 0 &&
-      Array.isArray(raw.fields) &&
-      raw.fields.length >= 4 &&
-      hydrated.unnamedRemaining >= Math.ceil(raw.fields.length * 0.35)
-    ) {
-      await new Promise((resolve) => setTimeout(resolve, 4200));
+    const retryDelays = [4600, 5600];
+    for (const delayMs of retryDelays) {
+      const totalFields = Array.isArray(hydrated.raw.fields)
+        ? hydrated.raw.fields.length
+        : 0;
+      if (
+        hydrated.unnamedRemaining <= 0 ||
+        totalFields < 4 ||
+        hydrated.unnamedRemaining < Math.ceil(totalFields * 0.35)
+      ) {
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      const retryStart = Date.now();
       const retryRaw = await fetchJson<RawEntityResponse>(
         `/api/entity?${qs.toString()}`
       );
+      lastEntityFetchFinishedAt = Date.now();
+      lastEntityFetchDurationMs = lastEntityFetchFinishedAt - retryStart;
       if (!retryRaw.error && Array.isArray(retryRaw.fields)) {
         const retryHydrated = hydrateUnnamedEntityFields(retryRaw);
         if (retryHydrated.unnamedRemaining <= hydrated.unnamedRemaining) {
@@ -1133,12 +1268,23 @@ export const bridgeApi = {
     clubRefKey: string
   ): Promise<OppositionScoutResponse> => {
     const qs = new URLSearchParams({ clubRefKey });
-    const res = await fetchJson<Partial<OppositionScoutResponse>>(
+    let res = await fetchJson<Partial<OppositionScoutResponse>>(
       `/api/opposition?${qs.toString()}`
     );
-    const players: OppositionPlayer[] = Array.isArray(res.players)
+    let players: OppositionPlayer[] = Array.isArray(res.players)
       ? res.players
       : [];
+    // Guard against transient FM27 MainTeam.Players binding cold-miss on first scout
+    if ((res.ok ?? !res.error) && players.length === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 650));
+      const retry = await fetchJson<Partial<OppositionScoutResponse>>(
+        `/api/opposition?${qs.toString()}`
+      );
+      if (Array.isArray(retry.players) && retry.players.length > 0) {
+        res = retry;
+        players = retry.players;
+      }
+    }
     return {
       ok: res.ok ?? !res.error,
       club: res.club ?? {

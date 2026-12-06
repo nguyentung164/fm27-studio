@@ -1024,22 +1024,31 @@ export const CompareView: React.FC<CompareViewProps> = ({
     [uidToRefKey]
   );
 
+  const defaultAutoPool = useMemo(
+    () => (squadSorted.length > 0 ? squadSorted : allPlayers),
+    [squadSorted, allPlayers]
+  );
+
   const [refA, setRefA] = useState<string>(() => {
     if (initialPlayers[0]?.refKey) {
       return resolveCanonicalRef(initialPlayers[0]);
     }
-    return allPlayers[0]?.refKey ?? "";
+    return defaultAutoPool[0]?.refKey ?? allPlayers[0]?.refKey ?? "";
   });
 
   const [refB, setRefB] = useState<string>(() => {
     const first = initialPlayers[0]?.refKey
       ? resolveCanonicalRef(initialPlayers[0])
-      : allPlayers[0]?.refKey ?? "";
+      : defaultAutoPool[0]?.refKey ?? allPlayers[0]?.refKey ?? "";
     if (initialPlayers[1]?.refKey) {
       const second = resolveCanonicalRef(initialPlayers[1]);
       if (second && second !== first) return second;
     }
-    return allPlayers.find((p) => p.refKey !== first)?.refKey ?? "";
+    return (
+      defaultAutoPool.find((p) => p.refKey !== first)?.refKey ??
+      allPlayers.find((p) => p.refKey !== first)?.refKey ??
+      ""
+    );
   });
 
   const hasEnoughPlayers = Boolean(refA && refB);
@@ -1079,22 +1088,27 @@ export const CompareView: React.FC<CompareViewProps> = ({
     }
   }, [initialPlayers, allPlayers, resolveCanonicalRef]);
 
-  // Auto-pick top 2 by CA if squad arrives after initial mount
+  // Auto-pick top 2 by CA from user's squad first (never hijack default pair with view-only scouted players)
   useEffect(() => {
     if (allPlayers.length === 0) return;
     if (!refA || !allPlayers.some((p) => p.refKey === refA)) {
-      const first = allPlayers[0]?.refKey ?? "";
+      const first = defaultAutoPool[0]?.refKey ?? allPlayers[0]?.refKey ?? "";
       setRefA(first);
       if (!refB || refB === first) {
         const second =
-          allPlayers.find((p) => p.refKey !== first)?.refKey ?? "";
+          defaultAutoPool.find((p) => p.refKey !== first)?.refKey ??
+          allPlayers.find((p) => p.refKey !== first)?.refKey ??
+          "";
         setRefB(second);
       }
     } else if (!refB || !allPlayers.some((p) => p.refKey === refB)) {
-      const second = allPlayers.find((p) => p.refKey !== refA)?.refKey ?? "";
+      const second =
+        defaultAutoPool.find((p) => p.refKey !== refA)?.refKey ??
+        allPlayers.find((p) => p.refKey !== refA)?.refKey ??
+        "";
       if (second) setRefB(second);
     }
-  }, [allPlayers, refA, refB]);
+  }, [allPlayers, defaultAutoPool, refA, refB]);
 
   const playerA = useMemo(
     () => allPlayers.find((p) => p.refKey === refA) ?? null,
@@ -1241,10 +1255,13 @@ export const CompareView: React.FC<CompareViewProps> = ({
             if (!cancelled) {
               setLoadingA(false);
               setLoadingB(false);
-              const msg =
+              const rawMsg =
                 err instanceof Error
                   ? err.message
                   : "Lỗi tải dữ liệu cầu thủ A";
+              const msg = /EditorReference not available/i.test(rawMsg)
+                ? "FM27 không hỗ trợ mở hồ sơ chi tiết (EditorReference) cho cầu thủ này — thường gặp ở giải đấu chỉ-xem hoặc chưa nạp đầy đủ. Hãy chọn cầu thủ khác."
+                : rawMsg;
               setLoadError(msg);
               onToastRef.current("Không thể tải Cầu thủ A", msg, "error");
             }
@@ -1289,10 +1306,13 @@ export const CompareView: React.FC<CompareViewProps> = ({
               if (!cancelled) {
                 setLoadingA(false);
                 setLoadingB(false);
-                const msg =
+                const rawMsg =
                   err instanceof Error
                     ? err.message
                     : "Lỗi tải dữ liệu cầu thủ B";
+                const msg = /EditorReference not available/i.test(rawMsg)
+                  ? "FM27 không hỗ trợ mở hồ sơ chi tiết (EditorReference) cho cầu thủ này — thường gặp ở giải đấu chỉ-xem hoặc chưa nạp đầy đủ. Hãy chọn cầu thủ khác."
+                  : rawMsg;
                 setLoadError(msg);
                 onToastRef.current("Không thể tải Cầu thủ B", msg, "error");
               }

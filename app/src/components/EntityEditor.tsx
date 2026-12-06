@@ -3460,7 +3460,6 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              {renderCardBadges(f, val, vaultRec, freezeRule)}
               <input
                 type="text"
                 inputMode="numeric"
@@ -3472,6 +3471,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 onBlur={() => handleNumericInputBlur(f, val, minVal, maxVal)}
                 className="surface-well w-28 h-6.5 px-2 rounded-md text-[12px] font-mono-code font-semibold tabular-nums text-right ink-primary outline-none disabled:opacity-55"
               />
+              {renderCardBadges(f, val, vaultRec, freezeRule)}
             </div>
           </div>
 
@@ -3533,7 +3533,6 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              {renderCardBadges(f, val, vaultRec, freezeRule)}
               <input
                 type="text"
                 inputMode="numeric"
@@ -3545,6 +3544,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 onBlur={() => handleNumericInputBlur(f, val, minVal, maxVal)}
                 className="surface-well w-28 h-6.5 px-2 rounded-md text-[12px] font-mono-code font-semibold tabular-nums text-right ink-primary outline-none disabled:opacity-55"
               />
+              {renderCardBadges(f, val, vaultRec, freezeRule)}
             </div>
           </div>
 

@@ -1136,11 +1136,12 @@ export function enrichEntity(
   const indexByKey = new Map<string, number>();
 
   for (const field of raw.fields) {
-    const key = `${(field.path ?? "").trim().toLowerCase()}::${(
-      field.name ?? ""
-    )
-      .trim()
-      .toLowerCase()}`;
+    const trimmedPath = (field.path ?? "").trim().toLowerCase();
+    const trimmedName = (field.name ?? "").trim().toLowerCase();
+    // Never collapse distinct unnamed fields into a single slot if FM27 returned empty labels
+    const key = trimmedName
+      ? `${trimmedPath}::${trimmedName}`
+      : `${trimmedPath}::__unnamed::${field.id}`;
     const existingIdx = indexByKey.get(key);
     if (existingIdx === undefined) {
       indexByKey.set(key, deduped.length);
