@@ -2,6 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   ArchiveRestore,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   ArrowUpRight,
   Ban,
   Brain,
@@ -48,8 +51,21 @@ import {
   type ClubAuditIssue,
 } from "../utils/clubAudit";
 import { formatMoney, normalizeSearch } from "../utils/text";
-import type { ClubAuditResponse, NavTab, SquadPlayer, StatusResponse } from "../types";
+import type {
+  ClubAuditPlayer,
+  ClubAuditResponse,
+  NavTab,
+  SquadPlayer,
+  StatusResponse,
+} from "../types";
 import { AbilityRing } from "./AbilityRing";
+import {
+  parseContractExpirySortValue,
+  parseWageSortValue,
+  TableColumnPicker,
+  usePersistedColumns,
+  type TableColumnDef,
+} from "./TableColumnPicker";
 
 export interface DashboardViewProps {
   status: StatusResponse | null;
@@ -108,6 +124,134 @@ const AUDIT_CATEGORY_ORDER: readonly AuditIssueCategory[] = [
   "morale",
   "wage",
 ];
+
+type AuditColumnId =
+  | "severity"
+  | "category"
+  | "player"
+  | "position"
+  | "ca"
+  | "pa"
+  | "age"
+  | "wage"
+  | "contractExpiry"
+  | "issue";
+
+type AuditSortKey = AuditColumnId | "action";
+
+const AUDIT_TABLE_COLUMNS: readonly TableColumnDef<AuditColumnId>[] = [
+  {
+    id: "severity",
+    label: "Mức độ",
+    group: "core",
+    defaultVisible: true,
+    minimal: true,
+  },
+  {
+    id: "category",
+    label: "Nhóm vấn đề",
+    shortLabel: "Nhóm",
+    group: "core",
+    defaultVisible: true,
+    minimal: true,
+  },
+  {
+    id: "player",
+    label: "Cầu thủ",
+    group: "core",
+    defaultVisible: true,
+    minimal: true,
+    locked: true,
+  },
+  {
+    id: "position",
+    label: "Vị trí",
+    group: "core",
+    defaultVisible: true,
+  },
+  {
+    id: "issue",
+    label: "Vấn đề & Chi tiết",
+    shortLabel: "Vấn đề",
+    group: "core",
+    defaultVisible: true,
+    minimal: true,
+    locked: true,
+  },
+  {
+    id: "ca",
+    label: "CA (Năng lực)",
+    shortLabel: "CA",
+    group: "extra",
+    defaultVisible: false,
+  },
+  {
+    id: "pa",
+    label: "PA (Tiềm năng)",
+    shortLabel: "PA",
+    group: "extra",
+    defaultVisible: false,
+  },
+  {
+    id: "age",
+    label: "Tuổi",
+    group: "extra",
+    defaultVisible: false,
+  },
+  {
+    id: "wage",
+    label: "Lương tuần",
+    group: "extra",
+    defaultVisible: false,
+  },
+  {
+    id: "contractExpiry",
+    label: "Hạn hợp đồng",
+    shortLabel: "Hạn HĐ",
+    group: "extra",
+    defaultVisible: false,
+  },
+];
+
+const AUDIT_SEVERITY_WEIGHT: Readonly<Record<AuditIssueSeverity, number>> = {
+  critical: 3,
+  warning: 2,
+  info: 1,
+};
+
+const AUDIT_CATEGORY_PRIORITY: Readonly<Record<AuditIssueCategory, number>> = {
+  medical: 0,
+  contract: 1,
+  clause: 2,
+  injury_risk: 3,
+  morale: 4,
+  wage: 5,
+};
+
+function getPositionSortRank(position?: string, isGk?: boolean): number {
+  if (isGk) return 0;
+  const norm = normalizeSearch(position || "");
+  if (!norm) return 4;
+  const primary = norm.split(/[,/]/)[0]?.trim() || norm;
+  if (/^(gk|tm|goalkeeper|thu mon)\b/.test(primary)) return 0;
+  if (/^(d|dc|dl|dr|wb|wbl|wbr|sw|def|defender|hau ve|trung ve)\b/.test(primary)) {
+    return 1;
+  }
+  if (/^(dm|m|mc|ml|mr|am|amc|aml|amr|mid|midfielder|tien ve)\b/.test(primary)) {
+    return 2;
+  }
+  if (/^(st|sc|cf|fc|fw|s|f|striker|forward|tien dao)\b/.test(primary)) return 3;
+  return 4;
+}
+
+interface AuditPlayerMeta {
+  ca: number;
+  pa: number;
+  age: number;
+  wage: number;
+  contractExpiry: string;
+  isGoalkeeper?: boolean;
+}
 
 function getHealthScoreTone(score: number, dark: boolean): {
   stroke: string;
@@ -331,7 +475,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const runningActionsRef = useRef<Record<string, boolean>>({});
   const [severityFilter, setSeverityFilter] = useState<"all" | AuditIssueSeverity>("all");
   const [categoryFilter, setCategoryFilter] = useState<"all" | AuditIssueCategory>("all");
+  const [auditSortBy, setAuditSortBy] = useState<AuditSortKey>("severity");
+  const [auditSortDesc, setAuditSortDesc] = useState(true);
   const [showCategoryMenu, setShowCategoryMenu] = useState(false);
+  const auditCols = usePersistedColumns<AuditColumnId>(
+    "fm27.cols.dashboard.audit.v1",
+    AUDIT_TABLE_COLUMNS
+  );
+  const showAuditCol = (id: AuditColumnId) => auditCols.visibleSet.has(id);
   const categoryMenuRef = useRef<HTMLDivElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [showAllAudit, setShowAllAudit] = useState(false);
@@ -470,6 +621,74 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     };
   }, [showCategoryMenu]);
 
+  const auditPlayerLookup = useMemo(() => {
+    const byRefKey = new Map<string, AuditPlayerMeta>();
+    const byUid = new Map<number, AuditPlayerMeta>();
+
+    const register = (
+      refKey: string | undefined,
+      uid: number | undefined,
+      meta: AuditPlayerMeta
+    ) => {
+      if (refKey) byRefKey.set(refKey, meta);
+      if (typeof uid === "number" && uid > 0) byUid.set(uid, meta);
+    };
+
+    for (const p of effectiveSquad) {
+      register(p.refKey, p.uid, {
+        ca: typeof p.ca === "number" ? p.ca : 0,
+        pa: typeof p.pa === "number" ? p.pa : 0,
+        age: typeof p.age === "number" ? p.age : 0,
+        wage: parseWageSortValue(p.wage),
+        contractExpiry: p.contractExpiry ?? "",
+        isGoalkeeper: p.isGoalkeeper,
+      });
+    }
+
+    const auditPlayers: ClubAuditPlayer[] = isReady ? clubAudit?.players ?? [] : [];
+    for (const p of auditPlayers) {
+      const existing = byRefKey.get(p.refKey) ?? byUid.get(p.uid);
+      register(p.refKey, p.uid, {
+        ca: p.ca > 0 ? p.ca : existing?.ca ?? 0,
+        pa: p.pa !== 0 ? p.pa : existing?.pa ?? 0,
+        age: p.age > 0 ? p.age : existing?.age ?? 0,
+        wage: p.wage > 0 ? p.wage : existing?.wage ?? -1,
+        contractExpiry: p.contractExpiry?.trim() || existing?.contractExpiry || "",
+        isGoalkeeper: existing?.isGoalkeeper,
+      });
+    }
+
+    return { byRefKey, byUid };
+  }, [effectiveSquad, isReady, clubAudit]);
+
+  const toggleAuditSort = (key: AuditSortKey) => {
+    if (auditSortBy === key) {
+      setAuditSortDesc((prev) => !prev);
+      return;
+    }
+    setAuditSortBy(key);
+    const defaultDesc =
+      key === "severity" ||
+      key === "ca" ||
+      key === "pa" ||
+      key === "wage" ||
+      key === "action";
+    setAuditSortDesc(defaultDesc);
+  };
+
+  const renderAuditSortIcon = (key: AuditSortKey) => {
+    if (auditSortBy === key) {
+      return auditSortDesc ? (
+        <ArrowDown className="w-3.5 h-3.5 text-accent shrink-0" />
+      ) : (
+        <ArrowUp className="w-3.5 h-3.5 text-accent shrink-0" />
+      );
+    }
+    return (
+      <ArrowUpDown className="w-3 h-3 opacity-35 group-hover/sort:opacity-75 transition-opacity shrink-0" />
+    );
+  };
+
   const filteredAuditIssues = useMemo(
     () =>
       auditReport.issues.filter((issue) => {
@@ -480,31 +699,116 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     [auditReport.issues, severityFilter, categoryFilter]
   );
 
+  const sortedAuditIssues = useMemo(() => {
+    const getMeta = (issue: ClubAuditIssue): AuditPlayerMeta | undefined =>
+      auditPlayerLookup.byRefKey.get(issue.playerRefKey) ??
+      auditPlayerLookup.byUid.get(issue.playerUid);
+
+    return [...filteredAuditIssues].sort((a, b) => {
+      const aMeta = getMeta(a);
+      const bMeta = getMeta(b);
+      const fallback = () =>
+        AUDIT_SEVERITY_WEIGHT[b.severity] - AUDIT_SEVERITY_WEIGHT[a.severity] ||
+        AUDIT_CATEGORY_PRIORITY[a.category] - AUDIT_CATEGORY_PRIORITY[b.category] ||
+        (bMeta?.ca ?? 0) - (aMeta?.ca ?? 0) ||
+        a.playerName.localeCompare(b.playerName, "vi") ||
+        a.title.localeCompare(b.title, "vi");
+
+      const comparePositiveNum = (aVal: number, bVal: number): number => {
+        const aHas = Number.isFinite(aVal) && aVal > 0;
+        const bHas = Number.isFinite(bVal) && bVal > 0;
+        if (!aHas && !bHas) return fallback();
+        if (!aHas) return 1;
+        if (!bHas) return -1;
+        const d = aVal - bVal;
+        return d !== 0 ? (auditSortDesc ? -d : d) : fallback();
+      };
+
+      switch (auditSortBy) {
+        case "severity": {
+          const d = AUDIT_SEVERITY_WEIGHT[a.severity] - AUDIT_SEVERITY_WEIGHT[b.severity];
+          return d !== 0 ? (auditSortDesc ? -d : d) : fallback();
+        }
+        case "category": {
+          const d = AUDIT_CATEGORY_LABELS[a.category].localeCompare(
+            AUDIT_CATEGORY_LABELS[b.category],
+            "vi"
+          );
+          return d !== 0 ? (auditSortDesc ? -d : d) : fallback();
+        }
+        case "player": {
+          const d = a.playerName.localeCompare(b.playerName, "vi");
+          return d !== 0 ? (auditSortDesc ? -d : d) : fallback();
+        }
+        case "position": {
+          const aRank = getPositionSortRank(a.position, aMeta?.isGoalkeeper);
+          const bRank = getPositionSortRank(b.position, bMeta?.isGoalkeeper);
+          const rankDiff = aRank - bRank;
+          if (rankDiff !== 0) return auditSortDesc ? -rankDiff : rankDiff;
+          const posDiff = (a.position || "").localeCompare(b.position || "", "vi");
+          return posDiff !== 0 ? (auditSortDesc ? -posDiff : posDiff) : fallback();
+        }
+        case "ca":
+          return comparePositiveNum(aMeta?.ca ?? 0, bMeta?.ca ?? 0);
+        case "pa":
+          return comparePositiveNum(
+            aMeta ? effectivePotential(aMeta.pa) : 0,
+            bMeta ? effectivePotential(bMeta.pa) : 0
+          );
+        case "age":
+          return comparePositiveNum(aMeta?.age ?? 0, bMeta?.age ?? 0);
+        case "wage":
+          return comparePositiveNum(aMeta?.wage ?? -1, bMeta?.wage ?? -1);
+        case "contractExpiry":
+          return comparePositiveNum(
+            parseContractExpirySortValue(aMeta?.contractExpiry),
+            parseContractExpirySortValue(bMeta?.contractExpiry)
+          );
+        case "issue": {
+          const titleDiff = a.title.localeCompare(b.title, "vi");
+          if (titleDiff !== 0) return auditSortDesc ? -titleDiff : titleDiff;
+          const detailDiff = a.detail.localeCompare(b.detail, "vi");
+          return detailDiff !== 0 ? (auditSortDesc ? -detailDiff : detailDiff) : fallback();
+        }
+        case "action": {
+          const aAct = getAuditQuickActionMeta(a.quickAction, dark);
+          const bAct = getAuditQuickActionMeta(b.quickAction, dark);
+          const fixDiff = (aAct.isDirectFix ? 1 : 0) - (bAct.isDirectFix ? 1 : 0);
+          if (fixDiff !== 0) return auditSortDesc ? -fixDiff : fixDiff;
+          const labelDiff = aAct.label.localeCompare(bAct.label, "vi");
+          return labelDiff !== 0 ? (auditSortDesc ? -labelDiff : labelDiff) : fallback();
+        }
+        default:
+          return fallback();
+      }
+    });
+  }, [filteredAuditIssues, auditPlayerLookup, auditSortBy, auditSortDesc, dark]);
+
   const visibleAuditIssues = useMemo(
-    () => (showAllAudit ? filteredAuditIssues : filteredAuditIssues.slice(0, 8)),
-    [filteredAuditIssues, showAllAudit]
+    () => (showAllAudit ? sortedAuditIssues : sortedAuditIssues.slice(0, 8)),
+    [sortedAuditIssues, showAllAudit]
   );
 
   const fixableAuditIssues = useMemo(
     () =>
-      filteredAuditIssues.filter(
+      sortedAuditIssues.filter(
         (issue) =>
           Boolean(issue.quickAction) &&
           issue.quickAction !== "open_editor" &&
           Boolean(issue.playerRefKey)
       ),
-    [filteredAuditIssues]
+    [sortedAuditIssues]
   );
 
   const manualOnlyAuditIssues = useMemo(
     () =>
-      filteredAuditIssues.filter(
+      sortedAuditIssues.filter(
         (issue) =>
           !issue.quickAction ||
           issue.quickAction === "open_editor" ||
           !issue.playerRefKey
       ),
-    [filteredAuditIssues]
+    [sortedAuditIssues]
   );
 
   const selectedFixAllIssues = useMemo(
@@ -1340,139 +1644,154 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
             </div>
 
-            {/* Right: Sleek Custom Tonal Category Dropdown */}
-            {activeAuditCategories.length > 0 && (
-              <div
-                ref={categoryMenuRef}
-                className="relative shrink-0 inline-flex items-center gap-1"
-              >
-                <button
-                  type="button"
-                  onClick={() => setShowCategoryMenu((open) => !open)}
-                  aria-haspopup="menu"
-                  aria-expanded={showCategoryMenu}
-                  title="Lọc cảnh báo theo nhóm vấn đề"
-                  className={`h-7.5 px-2.5 rounded-lg text-[11.5px] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap tabular-nums transition ${
-                    categoryFilter !== "all"
-                      ? "bg-accent-soft text-accent font-semibold hover:brightness-110"
-                      : showCategoryMenu
-                      ? "bg-accent-soft text-accent font-semibold"
-                      : "btn-tonal font-semibold"
-                  }`}
+            {/* Right: Category Filter + Column Picker */}
+            <div className="shrink-0 inline-flex items-center gap-1.5">
+              {activeAuditCategories.length > 0 && (
+                <div
+                  ref={categoryMenuRef}
+                  className="relative shrink-0 inline-flex items-center gap-1"
                 >
-                  <span className="truncate max-w-[190px]">
-                    {categoryFilter === "all"
-                      ? "Nhóm: Tất cả"
-                      : `Nhóm: ${AUDIT_CATEGORY_LABELS[categoryFilter]} · ${auditCategoryCounts[categoryFilter]}`}
-                  </span>
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 shrink-0 opacity-75 transition-transform ${
-                      showCategoryMenu ? "rotate-180" : ""
-                    }`}
-                  />
-                </button>
-
-                {categoryFilter !== "all" && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setCategoryFilter("all");
-                      setShowCategoryMenu(false);
-                    }}
-                    title="Xóa lọc nhóm"
-                    aria-label="Xóa lọc nhóm"
-                    className="btn-ghost h-7.5 w-7 rounded-lg inline-flex items-center justify-center cursor-pointer transition shrink-0"
+                    onClick={() => setShowCategoryMenu((open) => !open)}
+                    aria-haspopup="menu"
+                    aria-expanded={showCategoryMenu}
+                    title="Lọc cảnh báo theo nhóm vấn đề"
+                    className={`h-7.5 px-2.5 rounded-lg text-[11.5px] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap tabular-nums transition ${
+                      categoryFilter !== "all"
+                        ? "bg-accent-soft text-accent font-semibold hover:brightness-110"
+                        : showCategoryMenu
+                        ? "bg-accent-soft text-accent font-semibold"
+                        : "btn-tonal font-semibold"
+                    }`}
                   >
-                    <X className="w-3.5 h-3.5" />
+                    <span className="truncate max-w-[190px]">
+                      {categoryFilter === "all"
+                        ? "Nhóm: Tất cả"
+                        : `Nhóm: ${AUDIT_CATEGORY_LABELS[categoryFilter]} · ${auditCategoryCounts[categoryFilter]}`}
+                    </span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 shrink-0 opacity-75 transition-transform ${
+                        showCategoryMenu ? "rotate-180" : ""
+                      }`}
+                    />
                   </button>
-                )}
 
-                {showCategoryMenu && (
-                  <div
-                    role="menu"
-                    aria-label="Lọc theo nhóm cảnh báo"
-                    className="surface-modal absolute right-0 top-8.5 z-40 w-[240px] max-w-[calc(100vw-2rem)] rounded-2xl p-1.5 animate-enter"
-                  >
-                    <div className="px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
-                      Nhóm chẩn đoán
-                    </div>
-                    <div className="space-y-0.5">
-                      <button
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={categoryFilter === "all"}
-                        onClick={() => {
-                          setCategoryFilter("all");
-                          setShowCategoryMenu(false);
-                        }}
-                        className={`w-full text-left px-2.5 py-1.5 rounded-[10px] text-[12px] font-semibold flex items-center justify-between gap-2 transition cursor-pointer ${
-                          categoryFilter === "all"
-                            ? "bg-accent-soft text-accent"
-                            : "row-interactive ink-primary"
-                        }`}
-                      >
-                        <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
-                          <Check
-                            className={`w-3.5 h-3.5 shrink-0 ${
-                              categoryFilter === "all" ? "opacity-100" : "opacity-0"
-                            }`}
-                          />
-                          <span className="truncate">Mọi nhóm</span>
-                        </span>
-                        <span
-                          className={`px-1.5 py-0.5 rounded-md text-[10.5px] font-bold tabular-nums leading-none shrink-0 ${
+                  {categoryFilter !== "all" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCategoryFilter("all");
+                        setShowCategoryMenu(false);
+                      }}
+                      title="Xóa lọc nhóm"
+                      aria-label="Xóa lọc nhóm"
+                      className="btn-ghost h-7.5 w-7 rounded-lg inline-flex items-center justify-center cursor-pointer transition shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+
+                  {showCategoryMenu && (
+                    <div
+                      role="menu"
+                      aria-label="Lọc theo nhóm cảnh báo"
+                      className="surface-modal absolute right-0 top-8.5 z-40 w-[240px] max-w-[calc(100vw-2rem)] rounded-2xl p-1.5 animate-enter"
+                    >
+                      <div className="px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
+                        Nhóm chẩn đoán
+                      </div>
+                      <div className="space-y-0.5">
+                        <button
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={categoryFilter === "all"}
+                          onClick={() => {
+                            setCategoryFilter("all");
+                            setShowCategoryMenu(false);
+                          }}
+                          className={`w-full text-left px-2.5 py-1.5 rounded-[10px] text-[12px] font-semibold flex items-center justify-between gap-2 transition cursor-pointer ${
                             categoryFilter === "all"
                               ? "bg-accent-soft text-accent"
-                              : "surface-well ink-secondary"
+                              : "row-interactive ink-primary"
                           }`}
                         >
-                          {auditReport.issues.length}
-                        </span>
-                      </button>
-
-                      {activeAuditCategories.map((cat) => {
-                        const active = categoryFilter === cat;
-                        return (
-                          <button
-                            key={cat}
-                            type="button"
-                            role="menuitemradio"
-                            aria-checked={active}
-                            onClick={() => {
-                              setCategoryFilter(cat);
-                              setShowCategoryMenu(false);
-                            }}
-                            className={`w-full text-left px-2.5 py-1.5 rounded-[10px] text-[12px] font-semibold flex items-center justify-between gap-2 transition cursor-pointer ${
-                              active
+                          <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                            <Check
+                              className={`w-3.5 h-3.5 shrink-0 ${
+                                categoryFilter === "all" ? "opacity-100" : "opacity-0"
+                              }`}
+                            />
+                            <span className="truncate">Mọi nhóm</span>
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded-md text-[10.5px] font-bold tabular-nums leading-none shrink-0 ${
+                              categoryFilter === "all"
                                 ? "bg-accent-soft text-accent"
-                                : "row-interactive ink-primary"
+                                : "surface-well ink-secondary"
                             }`}
                           >
-                            <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
-                              <Check
-                                className={`w-3.5 h-3.5 shrink-0 ${
-                                  active ? "opacity-100" : "opacity-0"
-                                }`}
-                              />
-                              <span className="truncate">{AUDIT_CATEGORY_LABELS[cat]}</span>
-                            </span>
-                            <span
-                              className={`px-1.5 py-0.5 rounded-md text-[10.5px] font-bold tabular-nums leading-none shrink-0 ${
+                            {auditReport.issues.length}
+                          </span>
+                        </button>
+
+                        {activeAuditCategories.map((cat) => {
+                          const active = categoryFilter === cat;
+                          return (
+                            <button
+                              key={cat}
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={active}
+                              onClick={() => {
+                                setCategoryFilter(cat);
+                                setShowCategoryMenu(false);
+                              }}
+                              className={`w-full text-left px-2.5 py-1.5 rounded-[10px] text-[12px] font-semibold flex items-center justify-between gap-2 transition cursor-pointer ${
                                 active
                                   ? "bg-accent-soft text-accent"
-                                  : "surface-well ink-secondary"
+                                  : "row-interactive ink-primary"
                               }`}
                             >
-                              {auditCategoryCounts[cat]}
-                            </span>
-                          </button>
-                        );
-                      })}
+                              <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                                <Check
+                                  className={`w-3.5 h-3.5 shrink-0 ${
+                                    active ? "opacity-100" : "opacity-0"
+                                  }`}
+                                />
+                                <span className="truncate">{AUDIT_CATEGORY_LABELS[cat]}</span>
+                              </span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded-md text-[10.5px] font-bold tabular-nums leading-none shrink-0 ${
+                                  active
+                                    ? "bg-accent-soft text-accent"
+                                    : "surface-well ink-secondary"
+                                }`}
+                              >
+                                {auditCategoryCounts[cat]}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
-                )}
-              </div>
-            )}
+                  )}
+                </div>
+              )}
+
+              <TableColumnPicker
+                columns={AUDIT_TABLE_COLUMNS}
+                visibleSet={auditCols.visibleSet}
+                onToggle={auditCols.toggleColumn}
+                onResetDefaults={auditCols.setDefaults}
+                onShowAll={auditCols.showAll}
+                onSetMinimal={auditCols.setMinimal}
+                visibleCount={auditCols.visibleCount}
+                totalCount={auditCols.totalCount}
+                dark={dark}
+                compact
+              />
+            </div>
           </div>
         )}
 
@@ -1523,92 +1842,416 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
           )
         ) : (
-          <div className="space-y-1">
-            {visibleAuditIssues.map((issue) => {
-              const sev = getAuditSeverityMeta(issue.severity, dark);
-              const actionMeta = getAuditQuickActionMeta(issue.quickAction, dark);
-              const ActionIcon = actionMeta.icon;
-              const isFixing = fixingIssueId === issue.id;
-
-              return (
-                <div
-                  key={issue.id}
-                  className="group row-zebra row-interactive rounded-xl px-3 py-2 flex items-center justify-between gap-3 min-w-0"
-                >
-                  {/* Single-Line Compact Issue Summary */}
-                  <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                    <span
-                      className={`px-1.5 py-0.5 rounded-[5px] text-[10px] font-bold leading-none shrink-0 ${sev.cls}`}
-                    >
-                      {sev.label}
-                    </span>
-                    <span className="surface-well ink-secondary px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold leading-none shrink-0 hidden sm:inline">
-                      {AUDIT_CATEGORY_LABELS[issue.category]}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleOpenAuditPlayer(issue)}
-                      className="text-[12.5px] font-bold ink-primary hover:text-accent transition truncate max-w-[160px] cursor-pointer text-left shrink-0"
-                      title={`Mở ${issue.playerName} trong Trình chỉnh sửa`}
-                    >
-                      {issue.playerName}
-                    </button>
-                    {issue.position && (
-                      <span
-                        className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-bold tracking-tight leading-none shrink-0 ${getPositionBadgeClass(
-                          issue.position,
-                          undefined,
-                          dark
-                        )}`}
-                      >
-                        {issue.position}
-                      </span>
-                    )}
-                    <span
-                      className="text-[11.5px] ink-secondary truncate min-w-0 flex-1"
-                      title={`${issue.title} — ${issue.detail}`}
-                    >
-                      <span className="font-semibold ink-primary">{issue.title}</span>
-                      <span className="ink-muted mx-1">·</span>
-                      <span>{issue.detail}</span>
-                    </span>
-                  </div>
-
-                  {/* Right Fixed-Width Ghost-to-Pill Action Column (Option 1: Straight Vertical Axis) */}
-                  <div className="w-[148px] shrink-0 flex items-center justify-end">
-                    <button
-                      type="button"
-                      disabled={isFixing || fixingIssueId !== null || fixingAll || !isReady}
-                      title={
-                        !isReady
-                          ? "Cần kết nối và nạp Save FM27"
-                          : `${actionMeta.label} cho ${issue.playerName}`
-                      }
-                      onClick={() => handleAuditQuickFix(issue)}
-                      className={
-                        actionMeta.isDirectFix
-                          ? "w-full h-7 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center justify-start gap-2 whitespace-nowrap cursor-pointer transition ink-primary group-hover:bg-[var(--bg-elevated)] hover:bg-[var(--accent-soft)]! hover:text-[var(--accent-ink)]! disabled:opacity-45 disabled:cursor-not-allowed"
-                          : "w-full h-7 px-2.5 rounded-lg text-[11.5px] font-medium inline-flex items-center justify-start gap-2 whitespace-nowrap cursor-pointer transition ink-muted group-hover:ink-secondary hover:ink-primary! hover:bg-[var(--bg-elevated)] disabled:opacity-45 disabled:cursor-not-allowed"
-                      }
-                    >
-                      {isFixing ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-accent" />
-                      ) : (
-                        <ActionIcon
-                          className={`w-3.5 h-3.5 shrink-0 ${actionMeta.iconCls}`}
-                        />
+          <div className="space-y-2">
+            <div className="rounded-xl overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left">
+                  <thead>
+                    <tr className="surface-elevated text-[10.5px] font-semibold uppercase tracking-[0.04em] ink-muted">
+                      {showAuditCol("severity") && (
+                        <th className="py-2 pl-3 pr-2 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => toggleAuditSort("severity")}
+                            className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                              auditSortBy === "severity"
+                                ? "text-accent"
+                                : "hover:text-[var(--ink-primary)]"
+                            }`}
+                          >
+                            <span>Mức độ</span>
+                            {renderAuditSortIcon("severity")}
+                          </button>
+                        </th>
                       )}
-                      <span className="truncate">
-                        {isFixing ? "Đang xử lý..." : actionMeta.label}
-                      </span>
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+
+                      {showAuditCol("category") && (
+                        <th className="py-2 px-2 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => toggleAuditSort("category")}
+                            className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                              auditSortBy === "category"
+                                ? "text-accent"
+                                : "hover:text-[var(--ink-primary)]"
+                            }`}
+                          >
+                            <span>Nhóm</span>
+                            {renderAuditSortIcon("category")}
+                          </button>
+                        </th>
+                      )}
+
+                      <th
+                        className={`py-2 whitespace-nowrap ${
+                          !showAuditCol("severity") && !showAuditCol("category")
+                            ? "pl-3 pr-2"
+                            : "px-2"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => toggleAuditSort("player")}
+                          className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                            auditSortBy === "player"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Cầu thủ</span>
+                          {renderAuditSortIcon("player")}
+                        </button>
+                      </th>
+
+                      {showAuditCol("position") && (
+                        <th className="py-2 px-2 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => toggleAuditSort("position")}
+                            className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                              auditSortBy === "position"
+                                ? "text-accent"
+                                : "hover:text-[var(--ink-primary)]"
+                            }`}
+                          >
+                            <span>Vị trí</span>
+                            {renderAuditSortIcon("position")}
+                          </button>
+                        </th>
+                      )}
+
+                      <th className="py-2 px-2.5 w-full min-w-[180px] whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleAuditSort("issue")}
+                          className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                            auditSortBy === "issue"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Vấn đề</span>
+                          {renderAuditSortIcon("issue")}
+                        </button>
+                      </th>
+
+                      {showAuditCol("ca") && (
+                        <th className="py-2 px-2 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => toggleAuditSort("ca")}
+                            className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
+                              auditSortBy === "ca"
+                                ? "text-accent"
+                                : "hover:text-[var(--ink-primary)]"
+                            }`}
+                          >
+                            <span>CA</span>
+                            {renderAuditSortIcon("ca")}
+                          </button>
+                        </th>
+                      )}
+
+                      {showAuditCol("pa") && (
+                        <th className="py-2 px-2 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => toggleAuditSort("pa")}
+                            className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
+                              auditSortBy === "pa"
+                                ? "text-accent"
+                                : "hover:text-[var(--ink-primary)]"
+                            }`}
+                          >
+                            <span>PA</span>
+                            {renderAuditSortIcon("pa")}
+                          </button>
+                        </th>
+                      )}
+
+                      {showAuditCol("age") && (
+                        <th className="py-2 px-2 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => toggleAuditSort("age")}
+                            className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
+                              auditSortBy === "age"
+                                ? "text-accent"
+                                : "hover:text-[var(--ink-primary)]"
+                            }`}
+                          >
+                            <span>Tuổi</span>
+                            {renderAuditSortIcon("age")}
+                          </button>
+                        </th>
+                      )}
+
+                      {showAuditCol("wage") && (
+                        <th className="py-2 px-2 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => toggleAuditSort("wage")}
+                            className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
+                              auditSortBy === "wage"
+                                ? "text-accent"
+                                : "hover:text-[var(--ink-primary)]"
+                            }`}
+                          >
+                            <span>Lương tuần</span>
+                            {renderAuditSortIcon("wage")}
+                          </button>
+                        </th>
+                      )}
+
+                      {showAuditCol("contractExpiry") && (
+                        <th className="py-2 px-2 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => toggleAuditSort("contractExpiry")}
+                            className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
+                              auditSortBy === "contractExpiry"
+                                ? "text-accent"
+                                : "hover:text-[var(--ink-primary)]"
+                            }`}
+                          >
+                            <span>Hạn HĐ</span>
+                            {renderAuditSortIcon("contractExpiry")}
+                          </button>
+                        </th>
+                      )}
+
+                      <th className="py-2 pl-[18px] pr-2.5 w-[166px] whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleAuditSort("action")}
+                          className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                            auditSortBy === "action"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Thao tác</span>
+                          {renderAuditSortIcon("action")}
+                        </button>
+                      </th>
+                    </tr>
+                  </thead>
+
+                  <tbody>
+                    {visibleAuditIssues.map((issue) => {
+                      const sev = getAuditSeverityMeta(issue.severity, dark);
+                      const actionMeta = getAuditQuickActionMeta(issue.quickAction, dark);
+                      const ActionIcon = actionMeta.icon;
+                      const isFixing = fixingIssueId === issue.id;
+                      const meta =
+                        auditPlayerLookup.byRefKey.get(issue.playerRefKey) ??
+                        auditPlayerLookup.byUid.get(issue.playerUid);
+                      const paBadge =
+                        meta && meta.pa !== 0 ? formatPotentialBadge(meta.pa) : null;
+                      const expiryRaw = meta?.contractExpiry?.trim() || "";
+                      const expiryDisplay = expiryRaw
+                        ? isValidIsoDate(expiryRaw)
+                          ? formatIsoDateDisplay(expiryRaw)
+                          : expiryRaw
+                        : "";
+
+                      return (
+                        <tr
+                          key={issue.id}
+                          onClick={() => handleOpenAuditPlayer(issue)}
+                          className="group row-zebra row-interactive cursor-pointer"
+                        >
+                          {showAuditCol("severity") && (
+                            <td className="py-1.5 pl-3 pr-2 whitespace-nowrap align-middle">
+                              <span
+                                className={`inline-flex items-center px-1.5 py-0.5 rounded-[5px] text-[10px] font-bold leading-none ${sev.cls}`}
+                              >
+                                {sev.label}
+                              </span>
+                            </td>
+                          )}
+
+                          {showAuditCol("category") && (
+                            <td className="py-1.5 px-2 whitespace-nowrap align-middle">
+                              <span className="surface-well ink-secondary inline-flex items-center px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold leading-none">
+                                {AUDIT_CATEGORY_LABELS[issue.category]}
+                              </span>
+                            </td>
+                          )}
+
+                          <td
+                            className={`py-1.5 whitespace-nowrap align-middle ${
+                              !showAuditCol("severity") && !showAuditCol("category")
+                                ? "pl-3 pr-2"
+                                : "px-2"
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleOpenAuditPlayer(issue);
+                              }}
+                              className="text-[12.5px] font-bold ink-primary hover:text-accent transition truncate max-w-[175px] block cursor-pointer text-left"
+                              title={`Mở ${issue.playerName} trong Trình chỉnh sửa`}
+                            >
+                              {issue.playerName}
+                            </button>
+                          </td>
+
+                          {showAuditCol("position") && (
+                            <td className="py-1.5 px-2 whitespace-nowrap align-middle">
+                              {issue.position ? (
+                                <span
+                                  className={`inline-flex items-center px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-bold tracking-tight leading-none ${getPositionBadgeClass(
+                                    issue.position,
+                                    meta?.isGoalkeeper,
+                                    dark
+                                  )}`}
+                                >
+                                  {issue.position}
+                                </span>
+                              ) : (
+                                <span className="text-[11px] ink-muted">—</span>
+                              )}
+                            </td>
+                          )}
+
+                          <td className="py-1.5 px-2.5 max-w-0 align-middle">
+                            <div
+                              className="text-[11.5px] ink-secondary truncate"
+                              title={`${issue.title} — ${issue.detail}`}
+                            >
+                              <span className="font-semibold ink-primary">
+                                {issue.title}
+                              </span>
+                              <span className="ink-muted mx-1">·</span>
+                              <span>{issue.detail}</span>
+                            </div>
+                          </td>
+
+                          {showAuditCol("ca") && (
+                            <td className="py-1.5 px-2 text-right whitespace-nowrap align-middle tabular-nums">
+                              {meta && meta.ca > 0 ? (
+                                <span className="text-[12px] font-bold text-accent">
+                                  {meta.ca}
+                                </span>
+                              ) : (
+                                <span className="text-[11px] ink-muted">—</span>
+                              )}
+                            </td>
+                          )}
+
+                          {showAuditCol("pa") && (
+                            <td className="py-1.5 px-2 text-right whitespace-nowrap align-middle tabular-nums">
+                              {paBadge ? (
+                                paBadge.isDynamic ? (
+                                  <span
+                                    title={
+                                      paBadge.rangeText
+                                        ? `Tiềm năng động: ${paBadge.rangeText}`
+                                        : `PA động ${meta!.pa}`
+                                    }
+                                    className={`inline-flex items-center px-1.5 py-0.5 rounded-[5px] text-[10.5px] font-bold leading-none ${
+                                      dark
+                                        ? "bg-violet-400/16 text-violet-300"
+                                        : "bg-violet-500/14 text-violet-700"
+                                    }`}
+                                  >
+                                    {meta!.pa}
+                                  </span>
+                                ) : (
+                                  <span
+                                    className={`text-[12px] font-semibold ${
+                                      dark ? "text-sky-400" : "text-sky-600"
+                                    }`}
+                                  >
+                                    {paBadge.label}
+                                  </span>
+                                )
+                              ) : (
+                                <span className="text-[11px] ink-muted">—</span>
+                              )}
+                            </td>
+                          )}
+
+                          {showAuditCol("age") && (
+                            <td className="py-1.5 px-2 text-right whitespace-nowrap align-middle tabular-nums">
+                              <span className="text-[11.5px] font-medium ink-secondary">
+                                {meta && meta.age > 0 ? meta.age : "—"}
+                              </span>
+                            </td>
+                          )}
+
+                          {showAuditCol("wage") && (
+                            <td className="py-1.5 px-2 text-right whitespace-nowrap align-middle tabular-nums">
+                              <span className="text-[11.5px] font-medium ink-secondary">
+                                {meta && meta.wage > 0
+                                  ? `${formatMoney(meta.wage, currency)}/w`
+                                  : "—"}
+                              </span>
+                            </td>
+                          )}
+
+                          {showAuditCol("contractExpiry") && (
+                            <td className="py-1.5 px-2 text-right whitespace-nowrap align-middle tabular-nums">
+                              <span className="text-[11.5px] font-medium ink-secondary">
+                                {expiryDisplay || "—"}
+                              </span>
+                            </td>
+                          )}
+
+                          <td
+                            className="py-1.5 pl-2 pr-2.5 whitespace-nowrap align-middle"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <div className="w-[148px] ml-auto flex items-center justify-end">
+                              <button
+                                type="button"
+                                disabled={
+                                  isFixing ||
+                                  fixingIssueId !== null ||
+                                  fixingAll ||
+                                  !isReady
+                                }
+                                title={
+                                  !isReady
+                                    ? "Cần kết nối và nạp Save FM27"
+                                    : `${actionMeta.label} cho ${issue.playerName}`
+                                }
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleAuditQuickFix(issue);
+                                }}
+                                className={
+                                  actionMeta.isDirectFix
+                                    ? "w-full h-7 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center justify-start gap-2 whitespace-nowrap cursor-pointer transition ink-primary group-hover:bg-[var(--bg-elevated)] hover:bg-[var(--accent-soft)]! hover:text-[var(--accent-ink)]! disabled:opacity-45 disabled:cursor-not-allowed"
+                                    : "w-full h-7 px-2.5 rounded-lg text-[11.5px] font-medium inline-flex items-center justify-start gap-2 whitespace-nowrap cursor-pointer transition ink-muted group-hover:ink-secondary hover:ink-primary! hover:bg-[var(--bg-elevated)] disabled:opacity-45 disabled:cursor-not-allowed"
+                                }
+                              >
+                                {isFixing ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-accent" />
+                                ) : (
+                                  <ActionIcon
+                                    className={`w-3.5 h-3.5 shrink-0 ${actionMeta.iconCls}`}
+                                  />
+                                )}
+                                <span className="truncate">
+                                  {isFixing ? "Đang xử lý..." : actionMeta.label}
+                                </span>
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
 
             {/* Expand / Collapse Toggle when > 8 Issues */}
-            {filteredAuditIssues.length > 8 && (
+            {sortedAuditIssues.length > 8 && (
               <div className="pt-0.5 flex justify-center">
                 <button
                   type="button"
@@ -1622,7 +2265,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     </>
                   ) : (
                     <>
-                      <span>Xem thêm {filteredAuditIssues.length - 8} cảnh báo</span>
+                      <span>Xem thêm {sortedAuditIssues.length - 8} cảnh báo</span>
                       <ChevronDown className="w-3.5 h-3.5" />
                     </>
                   )}
