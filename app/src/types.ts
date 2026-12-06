@@ -6,6 +6,7 @@ export type NavTab =
   | "manager"
   | "database"
   | "compare"
+  | "opposition"
   | "vault"
   | "freeze"
   | "actions";
@@ -164,6 +165,24 @@ export interface TeamsResponse {
   error?: string;
 }
 
+export interface StaffCoachingAttrs {
+  attacking: number;
+  defending: number;
+  fitness: number;
+  goalkeeping: number;
+  gkShotStopping?: number;
+  gkHandling?: number;
+  tactical: number;
+  technical: number;
+  possession: number;
+  setPieces: number;
+  determination: number;
+  discipline: number;
+  motivating: number;
+  peopleManagement?: number;
+  workingWithYoungsters?: number;
+}
+
 export interface StaffMember {
   refKey: string;
   uid: number;
@@ -176,6 +195,7 @@ export interface StaffMember {
   reputation: number;
   wage?: string | number;
   isBoard?: boolean;
+  coaching?: StaffCoachingAttrs;
 }
 
 export interface StaffResponse {
@@ -695,4 +715,138 @@ export interface MassEditTarget {
   isStaff?: boolean;
   ca?: number;
   pa?: number;
+}
+
+// ---------------------------------------------------------------------------
+// FM27 Studio v5.0 Types (Club Audit, Similar Players, Opposition, Dev Tracker)
+// ---------------------------------------------------------------------------
+
+export interface ClubAuditPlayer {
+  refKey: string;
+  uid: number;
+  name: string;
+  age: number;
+  position: string;
+  ca: number;
+  pa: number;
+  condition: number;
+  sharpness: number;
+  fatigue: number;
+  morale: number;
+  moraleText: string;
+  isInjured: boolean;
+  injuryText: string;
+  suspensions: number;
+  injuryProneness: number;
+  wage: number;
+  marketValue: number;
+  valueText: string;
+  releaseClause: number;
+  contractExpiry: string;
+  contractMonthsLeft: number;
+  willLeave: boolean;
+  unhappy: boolean;
+}
+
+export interface ClubAuditResponse {
+  ok: boolean;
+  clubName: string;
+  gameDate: string;
+  count: number;
+  players: ClubAuditPlayer[];
+  error?: string;
+}
+
+export interface SimilarPlayerMatch {
+  refKey: string;
+  uid: number;
+  name: string;
+  age: number;
+  position: string;
+  nationality: string;
+  clubName: string;
+  ca: number;
+  pa: number;
+  wage: number | string;
+  value: string;
+  contractExpiry: string;
+  similarityPct: number;
+  topMatchingAttrs: Array<{ key: string; sourceVal: number; targetVal: number }>;
+}
+
+export interface SimilarPlayersResponse {
+  ok: boolean;
+  source: {
+    refKey: string;
+    uid: number;
+    name: string;
+    age: number;
+    position: string;
+    isGoalkeeper: boolean;
+    ca: number;
+    pa: number;
+  };
+  scanned: number;
+  count: number;
+  matches: SimilarPlayerMatch[];
+  error?: string;
+}
+
+export interface OppositionPlayer {
+  refKey: string;
+  uid: number;
+  name: string;
+  age: number;
+  position: string;
+  isGoalkeeper: boolean;
+  ca: number;
+  pa: number;
+  condition: number;
+  sharpness: number;
+  fatigue: number;
+  morale: number;
+  moraleText: string;
+  isInjured: boolean;
+  injuryText: string;
+  suspensions: number;
+  composure: number;
+  bravery: number;
+  concentration: number;
+  anticipation: number;
+  pace: number;
+  acceleration: number;
+  finishing: number;
+  importantMatches: number;
+  consistency: number;
+  dirtiness: number;
+  injuryProneness: number;
+}
+
+export interface OppositionScoutResponse {
+  ok: boolean;
+  club: {
+    refKey: string;
+    uid: number;
+    name: string;
+    reputation: number;
+    managerName: string;
+    managerCa: number;
+  };
+  count: number;
+  players: OppositionPlayer[];
+  error?: string;
+}
+
+export interface DevSnapshot {
+  id: string;
+  saveGuid: number;
+  uid: number;
+  refKey: string;
+  name: string;
+  gameDate: string;
+  capturedAt: number;
+  ca: number;
+  pa: number;
+  age?: number;
+  attrs: Record<string, number>;
 }

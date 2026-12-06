@@ -10,6 +10,7 @@ import {
   Briefcase,
   CalendarPlus,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Flame,
@@ -25,13 +26,27 @@ import {
   SlidersHorizontal,
   Smile,
   Sparkles,
+  Star,
   TrendingUp,
   Users,
   WifiOff,
   X,
   Zap,
 } from "lucide-react";
-import type { PresetItem, SquadPlayer, StaffMember, TeamSummary } from "../types";
+import type {
+  PresetItem,
+  SquadPlayer,
+  StaffCoachingAttrs,
+  StaffMember,
+  TeamSummary,
+} from "../types";
+import {
+  formatCoachingStars,
+  isEligibleCoachingStaff,
+  optimizeCoachingStaff,
+  type CoachingCategoryId,
+  type CoachingSlotResult,
+} from "../utils/coachingCalc";
 import {
   effectivePotential,
   formatIsoDateDisplay,
@@ -89,6 +104,15 @@ export interface SquadViewProps {
   staff?: StaffMember[];
   staffLoading?: boolean;
   onOpenStaff?: (member: StaffMember) => void;
+  onOptimizeCoach?: (
+    coach: StaffMember,
+    categoryId: CoachingCategoryId
+  ) => Promise<void>;
+  onOptimizeAllWeakCoaches?: (
+    assignments: Array<{ coach: StaffMember; categoryId: CoachingCategoryId }>
+  ) => Promise<void>;
+  initialStaffMode?: "list" | "optimizer";
+  onStaffViewModeChange?: (mode: "list" | "optimizer") => void;
 }
 
 type SortKey = "squadNumber" | "name" | "age" | "ca" | "pa" | "gap" | "condition";
@@ -225,6 +249,203 @@ function formatContractDate(raw?: string): string {
   return isValidIsoDate(trimmed) ? formatIsoDateDisplay(trimmed) : trimmed;
 }
 
+const COACHING_GROUP_LABELS: Readonly<Record<string, string>> = {
+  goalkeeping: "Thủ môn",
+  fitness: "Thể lực",
+  defending: "Phòng ngự",
+  possession: "Kiểm soát",
+  attacking: "Tấn công",
+  set_pieces: "Cố định",
+};
+
+const COACHING_ATTR_META: Readonly<
+  Record<keyof StaffCoachingAttrs, { code: string; label: string }>
+> = {
+  attacking: { code: "TC", label: "Tấn công" },
+  defending: { code: "PN", label: "Phòng ngự" },
+  fitness: { code: "TL", label: "Thể lực" },
+  goalkeeping: { code: "TM", label: "Thủ môn" },
+  gkShotStopping: { code: "TM", label: "Thủ môn — Chặn sút" },
+  gkHandling: { code: "TM", label: "Thủ môn — Xử lý bóng" },
+  tactical: { code: "ChTh", label: "Chiến thuật" },
+  technical: { code: "KTh", label: "Kỹ thuật" },
+  possession: { code: "KS", label: "Kiểm soát" },
+  setPieces: { code: "CĐ", label: "Tình huống cố định" },
+  determination: { code: "QT", label: "Quyết tâm (DDM)" },
+  discipline: { code: "KL", label: "Kỷ luật (DDM)" },
+  motivating: { code: "ĐV", label: "Động viên (DDM)" },
+  peopleManagement: { code: "QL", label: "Quản lý nhân sự" },
+  workingWithYoungsters: { code: "ĐT", label: "Đào tạo trẻ" },
+};
+
+function getCoachingGroupPillClass(accent: string, dark: boolean): string {
+  switch (accent) {
+    case "amber":
+      return dark
+        ? "bg-amber-400/16 text-amber-300"
+        : "bg-amber-500/15 text-amber-700";
+    case "emerald":
+      return dark
+        ? "bg-emerald-400/16 text-emerald-300"
+        : "bg-emerald-500/15 text-emerald-700";
+    case "sky":
+      return dark
+        ? "bg-sky-400/16 text-sky-300"
+        : "bg-sky-500/15 text-sky-700";
+    case "violet":
+      return dark
+        ? "bg-violet-400/16 text-violet-300"
+        : "bg-violet-500/15 text-violet-700";
+    case "rose":
+      return dark
+        ? "bg-rose-400/16 text-rose-300"
+        : "bg-rose-500/15 text-rose-700";
+    case "cyan":
+      return dark
+        ? "bg-cyan-400/16 text-cyan-300"
+        : "bg-cyan-500/15 text-cyan-700";
+    default:
+      return "surface-elevated ink-secondary";
+  }
+}
+
+function clampCoachStat(val?: number): number {
+  if (typeof val !== "number" || !Number.isFinite(val)) return 0;
+  return Math.max(0, Math.min(20, Math.round(val)));
+}
+
+function getSlotAttrPills(
+  slot: CoachingSlotResult
+): Array<{ code: string; label: string; value: number; isCore: boolean }> {
+  const c = slot.bestCoach?.coaching;
+  if (!c) return [];
+
+  const pills: Array<{ code: string; label: string; value: number; isCore: boolean }> =
+    [];
+  const { category } = slot;
+
+  if (category.formulaKind === "goalkeeping") {
+    const spec =
+      category.id === "gk_shot"
+        ? clampCoachStat(c.gkShotStopping)
+        : clampCoachStat(c.gkHandling);
+    const val = spec > 0 ? spec : clampCoachStat(c.goalkeeping);
+    const meta = COACHING_ATTR_META[category.primaryKey];
+    pills.push({ code: meta.code, label: meta.label, value: val, isCore: true });
+  } else {
+    const pMeta = COACHING_ATTR_META[category.primaryKey];
+    pills.push({
+      code: pMeta.code,
+      label: pMeta.label,
+      value: clampCoachStat(c[category.primaryKey]),
+      isCore: true,
+    });
+    if (category.secondaryKey) {
+      const sMeta = COACHING_ATTR_META[category.secondaryKey];
+      pills.push({
+        code: sMeta.code,
+        label: sMeta.label,
+        value: clampCoachStat(c[category.secondaryKey]),
+        isCore: true,
+      });
+    }
+  }
+
+  pills.push(
+    {
+      code: COACHING_ATTR_META.determination.code,
+      label: COACHING_ATTR_META.determination.label,
+      value: clampCoachStat(c.determination),
+      isCore: false,
+    },
+    {
+      code: COACHING_ATTR_META.discipline.code,
+      label: COACHING_ATTR_META.discipline.label,
+      value: clampCoachStat(c.discipline),
+      isCore: false,
+    },
+    {
+      code: COACHING_ATTR_META.motivating.code,
+      label: COACHING_ATTR_META.motivating.label,
+      value: clampCoachStat(c.motivating),
+      isCore: false,
+    }
+  );
+
+  return pills;
+}
+
+function getCoachingAttrPillClass(
+  value: number,
+  isCore: boolean,
+  dark: boolean
+): string {
+  if (value >= 18) {
+    return dark
+      ? "bg-emerald-400/18 text-emerald-300"
+      : "bg-emerald-500/15 text-emerald-700";
+  }
+  if (value >= 15) {
+    return dark
+      ? "bg-sky-400/16 text-sky-300"
+      : "bg-sky-500/14 text-sky-700";
+  }
+  if (value >= 11) {
+    return isCore
+      ? dark
+        ? "bg-amber-400/14 text-amber-300"
+        : "bg-amber-500/14 text-amber-700"
+      : "surface-well ink-secondary";
+  }
+  return dark
+    ? "bg-rose-400/16 text-rose-300"
+    : "bg-rose-500/14 text-rose-700";
+}
+
+function getSlotCardTintStyle(slot: CoachingSlotResult, dark: boolean): React.CSSProperties {
+  if (slot.bestStars >= 5) {
+    return {
+      backgroundImage: dark
+        ? "radial-gradient(340px 140px at 100% 0%, rgba(16, 185, 129, 0.14), transparent 72%)"
+        : "radial-gradient(340px 140px at 100% 0%, rgba(16, 185, 129, 0.09), transparent 72%)",
+    };
+  }
+  if (slot.needsUpgrade) {
+    return {
+      backgroundImage: dark
+        ? "radial-gradient(340px 140px at 100% 0%, rgba(244, 63, 94, 0.13), transparent 72%)"
+        : "radial-gradient(340px 140px at 100% 0%, rgba(244, 63, 94, 0.08), transparent 72%)",
+    };
+  }
+  return {
+    backgroundImage: dark
+      ? "radial-gradient(340px 140px at 100% 0%, rgba(245, 158, 11, 0.12), transparent 72%)"
+      : "radial-gradient(340px 140px at 100% 0%, rgba(245, 158, 11, 0.08), transparent 72%)",
+  };
+}
+
+function getSlotBarColorClass(slot: CoachingSlotResult, dark: boolean): string {
+  if (slot.bestStars >= 5) return dark ? "bg-emerald-400" : "bg-emerald-500";
+  if (slot.needsUpgrade) return dark ? "bg-rose-400" : "bg-rose-500";
+  return dark ? "bg-amber-400" : "bg-amber-500";
+}
+
+function getSlotStarBadgeClass(slot: CoachingSlotResult, dark: boolean): string {
+  if (slot.bestStars >= 5) {
+    return dark
+      ? "bg-emerald-400/18 text-emerald-300"
+      : "bg-emerald-500/15 text-emerald-700";
+  }
+  if (slot.needsUpgrade) {
+    return dark
+      ? "bg-rose-400/18 text-rose-300"
+      : "bg-rose-500/15 text-rose-700";
+  }
+  return dark
+    ? "bg-amber-400/18 text-amber-300"
+    : "bg-amber-500/16 text-amber-700";
+}
+
 export const SquadView: React.FC<SquadViewProps> = ({
   squad,
   loading,
@@ -252,6 +473,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
   staff,
   staffLoading = false,
   onOpenStaff,
+  onOptimizeCoach,
+  onOptimizeAllWeakCoaches,
+  initialStaffMode,
+  onStaffViewModeChange,
 }) => {
   const [sortBy, setSortBy] = useState<SortKey>("ca");
   const [desc, setDesc] = useState(true);
@@ -263,7 +488,12 @@ export const SquadView: React.FC<SquadViewProps> = ({
   const [presetPopoverPos, setPresetPopoverPos] = useState<PresetPopoverPos | null>(null);
   const [portalAccent, setPortalAccent] = useState<string | undefined>(undefined);
 
-  // Staff directory state
+  // Staff directory & Coaching 5★ Optimizer state
+  const [staffViewMode, setStaffViewMode] = useState<"list" | "optimizer">(
+    initialStaffMode ?? "list"
+  );
+  const [optimizingSlotId, setOptimizingSlotId] = useState<string | null>(null);
+  const [optimizingAll, setOptimizingAll] = useState(false);
   const [staffSearch, setStaffSearch] = useState("");
   const [staffRoleFilter, setStaffRoleFilter] = useState<StaffRoleFilter>("all");
   const [staffSortBy, setStaffSortBy] = useState<StaffSortKey>("ca");
@@ -344,18 +574,41 @@ export const SquadView: React.FC<SquadViewProps> = ({
     }
   }, [selectedKeys.size, connected, isStaffScope, massBusy]);
 
-  // Close staff preset menu when staff selection clears, disconnected, non-staff scope, or busy
+  // Sync staff view mode when initialStaffMode changes (e.g. shortcut from Dashboard)
+  useEffect(() => {
+    if (initialStaffMode) {
+      setStaffViewMode(initialStaffMode);
+    }
+  }, [initialStaffMode]);
+
+  const handleStaffViewModeChange = useCallback(
+    (nextMode: "list" | "optimizer") => {
+      setStaffViewMode(nextMode);
+      onStaffViewModeChange?.(nextMode);
+    },
+    [onStaffViewModeChange]
+  );
+
+  // Close staff preset menu when staff selection clears, disconnected, non-staff scope, optimizer mode, or busy
   useEffect(() => {
     if (
       selectedStaffKeys.size === 0 ||
       !connected ||
       !isStaffScope ||
+      staffViewMode !== "list" ||
       !staffSelectable ||
       massBusy
     ) {
       setStaffPresetMenuOpen(false);
     }
-  }, [selectedStaffKeys.size, connected, isStaffScope, staffSelectable, massBusy]);
+  }, [
+    selectedStaffKeys.size,
+    connected,
+    isStaffScope,
+    staffViewMode,
+    staffSelectable,
+    massBusy,
+  ]);
 
   // Keep quickRoleFilter consistent if parent tier prop changes externally
   useEffect(() => {
@@ -705,6 +958,62 @@ export const SquadView: React.FC<SquadViewProps> = ({
 
   // Staff directory calculations
   const staffList = useMemo(() => staff ?? [], [staff]);
+
+  const coachingOpt = useMemo(() => optimizeCoachingStaff(staffList), [staffList]);
+
+  const eligibleCoachCount = useMemo(
+    () => staffList.filter(isEligibleCoachingStaff).length,
+    [staffList]
+  );
+
+  const weakCoachAssignments = useMemo(() => {
+    if (!coachingOpt.hasCoachingData) return [];
+    const items: Array<{ coach: StaffMember; categoryId: CoachingCategoryId }> = [];
+    for (const slot of coachingOpt.slots) {
+      if (slot.bestCoach && slot.bestStars < 4.5) {
+        items.push({ coach: slot.bestCoach, categoryId: slot.category.id });
+      }
+    }
+    return items;
+  }, [coachingOpt]);
+
+  const handleOptimizeSlot = async (slot: CoachingSlotResult) => {
+    if (
+      !onOptimizeCoach ||
+      !slot.bestCoach ||
+      !connected ||
+      optimizingSlotId !== null ||
+      optimizingAll ||
+      massBusy
+    ) {
+      return;
+    }
+    setOptimizingSlotId(slot.category.id);
+    try {
+      await onOptimizeCoach(slot.bestCoach, slot.category.id);
+    } finally {
+      setOptimizingSlotId(null);
+    }
+  };
+
+  const handleOptimizeAllWeak = async () => {
+    if (
+      !onOptimizeAllWeakCoaches ||
+      !connected ||
+      weakCoachAssignments.length === 0 ||
+      optimizingAll ||
+      optimizingSlotId !== null ||
+      massBusy
+    ) {
+      return;
+    }
+    setOptimizingAll(true);
+    try {
+      await onOptimizeAllWeakCoaches(weakCoachAssignments);
+    } finally {
+      setOptimizingAll(false);
+    }
+  };
 
   // Prune staff selections that no longer exist or when onMassEditStaff is absent
   useEffect(() => {
@@ -1215,8 +1524,593 @@ export const SquadView: React.FC<SquadViewProps> = ({
       {/* =================================================================== */}
       {isStaffScope ? (
         <>
-          {/* 4 Tonal Summary Cards for Staff */}
-          <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          {/* Staff Sub-mode Segmented Switcher (Directory vs Coaching 5★ Optimizer) */}
+          <section className="flex flex-wrap items-center justify-between gap-3">
+            <div
+              role="tablist"
+              aria-label="Chế độ xem Ban huấn luyện"
+              className="surface-well p-1 rounded-[12px] inline-flex flex-wrap items-center gap-1"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={staffViewMode === "list"}
+                onClick={() => handleStaffViewModeChange("list")}
+                className={`h-8 px-3 rounded-[9px] text-[12px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
+                  staffViewMode === "list"
+                    ? dark
+                      ? "surface-elevated ink-primary shadow-sm"
+                      : "surface-card ink-primary shadow-sm"
+                    : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                }`}
+              >
+                <Briefcase className="w-3.5 h-3.5 opacity-80 shrink-0" />
+                <span>Danh sách nhân sự</span>
+                <span className="px-1.5 py-0.5 rounded-full text-[10.5px] font-bold tabular-nums leading-none surface-well ink-muted">
+                  {staffList.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={staffViewMode === "optimizer"}
+                onClick={() => handleStaffViewModeChange("optimizer")}
+                className={`h-8 px-3 rounded-[9px] text-[12px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
+                  staffViewMode === "optimizer"
+                    ? dark
+                      ? "surface-elevated text-accent shadow-sm"
+                      : "surface-card text-accent shadow-sm"
+                    : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                }`}
+              >
+                <Star
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    dark ? "text-amber-400 fill-amber-400" : "text-amber-500 fill-amber-500"
+                  }`}
+                />
+                <span>Tối ưu HLV 5★</span>
+                {coachingOpt.hasCoachingData && (
+                  <span
+                    title={
+                      coachingOpt.weakSlotCount > 0
+                        ? `${coachingOpt.fiveStarCount}/${coachingOpt.slots.length} mục đạt 5★ · ${coachingOpt.weakSlotCount} mục dưới 4★`
+                        : `${coachingOpt.fiveStarCount}/${coachingOpt.slots.length} mục đạt 5★`
+                    }
+                    className={`px-1.5 py-0.5 rounded-full text-[10.5px] font-bold tabular-nums leading-none ${
+                      coachingOpt.fiveStarCount === coachingOpt.slots.length
+                        ? dark
+                          ? "bg-emerald-400/20 text-emerald-300"
+                          : "bg-emerald-500/18 text-emerald-700"
+                        : coachingOpt.weakSlotCount > 0
+                        ? dark
+                          ? "bg-amber-400/20 text-amber-300"
+                          : "bg-amber-500/18 text-amber-700"
+                        : "bg-accent-soft text-accent"
+                    }`}
+                  >
+                    {coachingOpt.fiveStarCount}/{coachingOpt.slots.length}
+                  </span>
+                )}
+              </button>
+            </div>
+
+            {staffViewMode === "optimizer" && (
+              <div className="text-[11.5px] ink-muted">
+                Công thức chuẩn FM27 · Phân bổ tối ưu 11 hạng mục huấn luyện
+              </div>
+            )}
+          </section>
+
+          {staffViewMode === "optimizer" ? (
+            <>
+              {/* Coaching 5★ Optimizer KPI Strip */}
+              <section className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+                {[
+                  {
+                    label: "Trung bình số sao",
+                    value: coachingOpt.hasCoachingData
+                      ? `${coachingOpt.avgStars.toFixed(2)}★`
+                      : "—",
+                    sub: "Điểm trung bình toàn 11 hạng mục",
+                    cls: dark ? "text-amber-400" : "text-amber-600",
+                  },
+                  {
+                    label: "Đạt chuẩn 5★",
+                    value: `${coachingOpt.fiveStarCount} / ${coachingOpt.slots.length}`,
+                    sub: "Hạng mục đạt chất lượng tối đa",
+                    cls: dark ? "text-emerald-400" : "text-emerald-600",
+                  },
+                  {
+                    label: "Hạng mục cần nâng (< 4★)",
+                    value: coachingOpt.hasCoachingData ? coachingOpt.weakSlotCount : "—",
+                    sub: !coachingOpt.hasCoachingData
+                      ? "Chưa có dữ liệu chỉ số HLV"
+                      : coachingOpt.weakSlotCount > 0
+                      ? "Nên nâng chỉ số hoặc tuyển thêm HLV"
+                      : "Không có hạng mục yếu dưới 4★",
+                    cls: !coachingOpt.hasCoachingData
+                      ? "ink-muted"
+                      : coachingOpt.weakSlotCount > 0
+                      ? dark
+                        ? "text-rose-400"
+                        : "text-rose-600"
+                      : dark
+                      ? "text-emerald-400"
+                      : "text-emerald-600",
+                  },
+                  {
+                    label: "HLV đủ điều kiện",
+                    value: coachingOpt.hasCoachingData ? eligibleCoachCount : 0,
+                    sub: `Trong tổng số ${staffList.length} nhân sự CLB`,
+                    cls: dark ? "text-sky-400" : "text-sky-600",
+                  },
+                ].map((card) => (
+                  <div
+                    key={card.label}
+                    className="surface-card rounded-[16px] px-4 py-3.5 min-w-0"
+                  >
+                    <div className="text-[11.5px] font-medium ink-secondary truncate">
+                      {card.label}
+                    </div>
+                    <div
+                      className={`text-[24px] leading-tight font-extrabold tracking-[-0.03em] tabular-nums mt-1 ${card.cls}`}
+                    >
+                      {card.value}
+                    </div>
+                    <div className="text-[11px] ink-muted mt-0.5 truncate">
+                      {card.sub}
+                    </div>
+                  </div>
+                ))}
+              </section>
+
+              {/* Coaching Optimizer Action Bar */}
+              <section className="surface-card rounded-[15px] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  <div
+                    className={`w-8 h-8 rounded-[10px] shrink-0 flex items-center justify-center ${
+                      coachingOpt.hasCoachingData && weakCoachAssignments.length === 0
+                        ? dark
+                          ? "bg-emerald-400/16 text-emerald-300"
+                          : "bg-emerald-500/15 text-emerald-700"
+                        : dark
+                        ? "bg-amber-400/16 text-amber-300"
+                        : "bg-amber-500/15 text-amber-700"
+                    }`}
+                  >
+                    <Sparkles className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-bold ink-primary truncate">
+                      {!coachingOpt.hasCoachingData
+                        ? "Chưa phát hiện chỉ số huấn luyện từ BHL"
+                        : weakCoachAssignments.length > 0
+                        ? `${weakCoachAssignments.length} hạng mục dưới 4.5★ sẵn sàng nâng 5★`
+                        : "Tất cả 11 hạng mục đều đã đạt từ 4.5★ trở lên"}
+                    </div>
+                    <div className="text-[11.5px] ink-muted truncate mt-0.5">
+                      Tự động chọn HLV tối ưu từng mảng và cân bằng khối lượng công việc khi đồng sao
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={
+                      !connected ||
+                      !onOptimizeAllWeakCoaches ||
+                      weakCoachAssignments.length === 0 ||
+                      optimizingAll ||
+                      optimizingSlotId !== null ||
+                      massBusy
+                    }
+                    title={
+                      !connected
+                        ? "Chưa kết nối FM27"
+                        : !onOptimizeAllWeakCoaches
+                        ? "Tính năng tối ưu hàng loạt chưa sẵn sàng"
+                        : weakCoachAssignments.length === 0
+                        ? "Không có hạng mục nào dưới 4.5★"
+                        : `Nâng các HLV phụ trách ${weakCoachAssignments.length} mục dưới 4.5★ lên chuẩn 5★`
+                    }
+                    onClick={handleOptimizeAllWeak}
+                    className="btn-primary inline-flex items-center gap-1.5 h-9 px-3.5 rounded-[10px] text-[12px] cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
+                  >
+                    {optimizingAll ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>
+                      {optimizingAll
+                        ? "Đang tối ưu HLV..."
+                        : `Tối ưu tất cả mục yếu (< 4.5★)${
+                            weakCoachAssignments.length > 0
+                              ? ` · ${weakCoachAssignments.length}`
+                              : ""
+                          }`}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onRefresh}
+                    disabled={staffLoading || optimizingAll || massBusy}
+                    className="btn-tonal inline-flex items-center gap-1.5 h-9 px-3 rounded-[10px] text-[12px] cursor-pointer whitespace-nowrap disabled:opacity-60"
+                    title="Làm mới dữ liệu Ban huấn luyện"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 shrink-0 ${staffLoading ? "animate-spin" : ""}`}
+                    />
+                    <span>Làm mới</span>
+                  </button>
+                </div>
+              </section>
+
+              {/* Inline Progress Bar when Mass Coaching Optimization runs */}
+              {massProgress?.active && (
+                <section className="surface-card rounded-[14px] px-4.5 py-3.5 animate-enter">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Loader2 className="w-4 h-4 text-accent animate-spin shrink-0" />
+                      <span className="text-[12.5px] font-semibold ink-primary truncate">
+                        {massProgress.label}
+                      </span>
+                    </div>
+                    <span className="text-[12px] font-bold tabular-nums text-accent shrink-0">
+                      {massProgress.current} / {massProgress.total} ({massPct}%)
+                    </span>
+                  </div>
+                  <div className="h-1.5 rounded-full surface-well overflow-hidden mt-2.5">
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{
+                        width: `${massPct}%`,
+                        backgroundColor: "var(--accent)",
+                      }}
+                    />
+                  </div>
+                </section>
+              )}
+
+              {/* Empty State vs 11 FM27 Training Category Cards */}
+              {!coachingOpt.hasCoachingData ? (
+                <section className="surface-card rounded-[18px] py-14 px-6 text-center">
+                  {staffLoading ? (
+                    <div className="flex flex-col items-center justify-center gap-2.5">
+                      <div className="w-11 h-11 rounded-[14px] surface-elevated flex items-center justify-center">
+                        <Loader2 className="w-5 h-5 text-accent animate-spin" />
+                      </div>
+                      <div className="text-[14px] font-semibold ink-primary">
+                        Đang phân tích chỉ số huấn luyện từ FM27...
+                      </div>
+                      <p className="text-[12px] ink-muted max-w-md">
+                        Đọc các chỉ số chuyên môn và DDM (Quyết tâm · Kỷ luật · Động viên) của toàn bộ Ban huấn luyện.
+                      </p>
+                    </div>
+                  ) : !connected ? (
+                    <div className="flex flex-col items-center justify-center gap-2.5">
+                      <div
+                        className={`w-11 h-11 rounded-[14px] flex items-center justify-center ${
+                          dark
+                            ? "bg-rose-400/14 text-rose-300"
+                            : "bg-rose-500/12 text-rose-600"
+                        }`}
+                      >
+                        <WifiOff className="w-5 h-5" />
+                      </div>
+                      <div className="text-[14px] font-semibold ink-primary">
+                        Chưa kết nối FM27
+                      </div>
+                      <p className="text-[12px] ink-muted max-w-md">
+                        Mở Football Manager 27 và nạp Save để tự động đọc chỉ số Ban huấn luyện và tính sao 5★.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={onRefresh}
+                        className="btn-tonal mt-1 inline-flex items-center gap-1.5 h-8.5 px-3.5 rounded-[9px] text-[12px] cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        Thử kết nối lại
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col items-center justify-center gap-2.5">
+                      <div
+                        className={`w-11 h-11 rounded-[14px] flex items-center justify-center ${
+                          dark
+                            ? "bg-amber-400/14 text-amber-300"
+                            : "bg-amber-500/15 text-amber-700"
+                        }`}
+                      >
+                        <Star className="w-5 h-5" />
+                      </div>
+                      <div className="text-[14px] font-semibold ink-primary">
+                        Chưa có dữ liệu chỉ số huấn luyện cho Ban huấn luyện
+                      </div>
+                      <p className="text-[12px] ink-muted max-w-md leading-relaxed">
+                        Danh sách nhân sự hiện tại chưa có thông số huấn luyện (Tấn công, Phòng ngự, Thể lực, DDM...) hoặc FM27 Bridge cần nâng cấp lên phiên bản v5.0+ để trích xuất chỉ số HLV.
+                      </p>
+                      <div className="flex flex-wrap items-center justify-center gap-2 mt-1.5">
+                        <button
+                          type="button"
+                          onClick={onRefresh}
+                          className="btn-primary inline-flex items-center gap-1.5 h-8.5 px-3.5 rounded-[9px] text-[12px] cursor-pointer"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          Làm mới
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleStaffViewModeChange("list")}
+                          className="btn-tonal inline-flex items-center gap-1.5 h-8.5 px-3.5 rounded-[9px] text-[12px] cursor-pointer"
+                        >
+                          <Briefcase className="w-3.5 h-3.5 opacity-80" />
+                          Xem danh sách nhân sự
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </section>
+              ) : (
+                <section className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                  {coachingOpt.slots.map((slot) => {
+                    const pct =
+                      slot.category.maxScore > 0
+                        ? Math.min(
+                            100,
+                            Math.max(
+                              0,
+                              Math.round((slot.score / slot.category.maxScore) * 100)
+                            )
+                          )
+                        : 0;
+                    const attrPills = getSlotAttrPills(slot);
+                    const isOptimizingThis = optimizingSlotId === slot.category.id;
+                    const groupLabel =
+                      COACHING_GROUP_LABELS[slot.category.group] ?? slot.category.group;
+
+                    return (
+                      <article
+                        key={slot.category.id}
+                        style={getSlotCardTintStyle(slot, dark)}
+                        className="surface-card rounded-[16px] p-4 flex flex-col gap-3 min-w-0"
+                      >
+                        {/* Top Row: Category Title + 5-Star Rating */}
+                        <div className="flex items-start justify-between gap-3 min-w-0">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`px-2 py-0.5 rounded-[6px] text-[10px] font-bold tracking-wide shrink-0 ${getCoachingGroupPillClass(
+                                  slot.category.accent,
+                                  dark
+                                )}`}
+                              >
+                                {groupLabel}
+                              </span>
+                              <h3 className="text-[13.5px] font-bold ink-primary truncate">
+                                {slot.category.label}
+                              </h3>
+                            </div>
+                            <div className="text-[11px] ink-muted truncate mt-0.5">
+                              {slot.category.enLabel}
+                            </div>
+                          </div>
+
+                          <div className="shrink-0 flex flex-col items-end gap-1">
+                            {/* 5 Visual Stars (Full / Half / Empty) */}
+                            <div
+                              className="flex items-center gap-0.5"
+                              aria-label={`Đánh giá ${formatCoachingStars(slot.bestStars)}`}
+                            >
+                              {[1, 2, 3, 4, 5].map((idx) => {
+                                const isFull = slot.bestStars >= idx;
+                                const isHalf = !isFull && slot.bestStars >= idx - 0.5;
+                                if (isFull) {
+                                  return (
+                                    <Star
+                                      key={idx}
+                                      className={`w-3.5 h-3.5 shrink-0 ${
+                                        dark
+                                          ? "text-amber-400 fill-amber-400"
+                                          : "text-amber-500 fill-amber-500"
+                                      }`}
+                                    />
+                                  );
+                                }
+                                if (isHalf) {
+                                  return (
+                                    <span
+                                      key={idx}
+                                      className="relative inline-flex w-3.5 h-3.5 shrink-0"
+                                    >
+                                      <Star
+                                        className={`w-3.5 h-3.5 ${
+                                          dark ? "text-white/15" : "text-slate-900/15"
+                                        }`}
+                                      />
+                                      <span className="absolute inset-y-0 left-0 w-1/2 overflow-hidden">
+                                        <Star
+                                          className={`w-3.5 h-3.5 shrink-0 ${
+                                            dark
+                                              ? "text-amber-400 fill-amber-400"
+                                              : "text-amber-500 fill-amber-500"
+                                          }`}
+                                        />
+                                      </span>
+                                    </span>
+                                  );
+                                }
+                                return (
+                                  <Star
+                                    key={idx}
+                                    className={`w-3.5 h-3.5 shrink-0 ${
+                                      dark ? "text-white/15" : "text-slate-900/15"
+                                    }`}
+                                  />
+                                );
+                              })}
+                            </div>
+
+                            <div className="flex items-center gap-1.5 tabular-nums">
+                              <span
+                                className={`px-1.5 py-0.5 rounded-[6px] text-[11px] font-extrabold leading-none ${getSlotStarBadgeClass(
+                                  slot,
+                                  dark
+                                )}`}
+                              >
+                                {formatCoachingStars(slot.bestStars)}
+                              </span>
+                              <span className="text-[11px] font-medium ink-muted">
+                                {slot.score}/{slot.category.maxScore}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Thin Progress Bar */}
+                        <div className="h-1.5 rounded-full surface-well overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all duration-300 ${getSlotBarColorClass(
+                              slot,
+                              dark
+                            )}`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+
+                        {/* Assigned Best Coach Block */}
+                        {slot.bestCoach ? (
+                          <div className="surface-elevated rounded-[12px] p-3 space-y-2.5 min-w-0">
+                            <div className="flex items-center justify-between gap-2.5 min-w-0">
+                              <div className="min-w-0 flex-1">
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenStaff?.(slot.bestCoach!)}
+                                  disabled={!onOpenStaff}
+                                  className="text-[13px] font-bold ink-primary hover:text-accent transition truncate block max-w-full text-left cursor-pointer disabled:cursor-default"
+                                  title="Mở hồ sơ HLV trong Trình chỉnh sửa"
+                                >
+                                  {slot.bestCoach.name}
+                                </button>
+                                <div className="flex items-center gap-1.5 text-[11px] ink-muted mt-0.5 min-w-0">
+                                  <span className="truncate ink-secondary">
+                                    {slot.bestCoach.job || "Huấn luyện viên"}
+                                  </span>
+                                  <span className="shrink-0">·</span>
+                                  <span className="shrink-0 font-semibold tabular-nums ink-primary">
+                                    CA {slot.bestCoach.ca > 0 ? slot.bestCoach.ca : "—"}
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div className="shrink-0">
+                                {slot.bestStars >= 5 ? (
+                                  <span
+                                    className={`inline-flex items-center gap-1 px-2.5 h-7 rounded-[8px] text-[11px] font-bold whitespace-nowrap ${
+                                      dark
+                                        ? "bg-emerald-400/18 text-emerald-300"
+                                        : "bg-emerald-500/16 text-emerald-700"
+                                    }`}
+                                  >
+                                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                    <span>Đạt 5★</span>
+                                  </span>
+                                ) : onOptimizeCoach ? (
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      !connected ||
+                                      optimizingSlotId !== null ||
+                                      optimizingAll ||
+                                      massBusy
+                                    }
+                                    title={
+                                      !connected
+                                        ? "Chưa kết nối FM27"
+                                        : `Nâng chỉ số ${slot.bestCoach.name} để đạt 5★ cho mục ${slot.category.label}`
+                                    }
+                                    onClick={() => handleOptimizeSlot(slot)}
+                                    className={`inline-flex items-center gap-1.5 h-7.5 px-2.5 rounded-[8px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed ${
+                                      slot.needsUpgrade
+                                        ? "btn-primary"
+                                        : dark
+                                        ? "bg-amber-400/18 text-amber-200 hover:bg-amber-400/26"
+                                        : "bg-amber-500/18 text-amber-800 hover:bg-amber-500/26"
+                                    }`}
+                                  >
+                                    {isOptimizingThis ? (
+                                      <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                                    ) : (
+                                      <Sparkles className="w-3 h-3 shrink-0" />
+                                    )}
+                                    <span>{isOptimizingThis ? "Đang nâng..." : "Nâng 5★"}</span>
+                                  </button>
+                                ) : null}
+                              </div>
+                            </div>
+
+                            {/* Relevant Coaching Stats + DDM Pill Row */}
+                            {attrPills.length > 0 && (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {attrPills.map((pill) => (
+                                  <span
+                                    key={`${slot.category.id}-${pill.code}`}
+                                    title={`${pill.label}: ${pill.value}/20`}
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] text-[10.5px] font-semibold tabular-nums ${getCoachingAttrPillClass(
+                                      pill.value,
+                                      pill.isCore,
+                                      dark
+                                    )}`}
+                                  >
+                                    <span className="opacity-80">{pill.code}</span>
+                                    <span className="font-bold">{pill.value}</span>
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="surface-well rounded-[12px] px-3 py-2.5 text-[11.5px] ink-muted">
+                            Chưa có HLV phù hợp cho hạng mục này.
+                          </div>
+                        )}
+
+                        {/* Runner-up Line */}
+                        {slot.runnerUp && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenStaff?.(slot.runnerUp!.coach)}
+                            disabled={!onOpenStaff}
+                            className="group/runner flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[9px] row-interactive text-left min-w-0 cursor-pointer disabled:cursor-default"
+                            title="Mở hồ sơ HLV dự bị trong Trình chỉnh sửa"
+                          >
+                            <div className="flex items-center gap-1.5 text-[11.5px] min-w-0">
+                              <span className="ink-muted shrink-0">Dự bị:</span>
+                              <span className="font-semibold ink-secondary group-hover/runner:text-accent transition truncate">
+                                {slot.runnerUp.coach.name}
+                              </span>
+                              <span className="font-bold tabular-nums ink-muted shrink-0">
+                                ({formatCoachingStars(slot.runnerUp.stars)})
+                              </span>
+                            </div>
+                            {onOpenStaff && (
+                              <ChevronRight className="w-3.5 h-3.5 text-[var(--ink-muted)] group-hover/runner:text-[var(--accent)] group-hover/runner:translate-x-0.5 transition shrink-0" />
+                            )}
+                          </button>
+                        )}
+                      </article>
+                    );
+                  })}
+                </section>
+              )}
+            </>
+          ) : (
+            <>
+              {/* 4 Tonal Summary Cards for Staff */}
+              <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             {[
               {
                 label: "Tổng nhân sự",
@@ -2001,6 +2895,8 @@ export const SquadView: React.FC<SquadViewProps> = ({
                 </button>
               </div>
             </div>
+          )}
+            </>
           )}
         </>
       ) : (

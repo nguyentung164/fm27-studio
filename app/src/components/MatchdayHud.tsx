@@ -1,0 +1,695 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  FastForward,
+  HeartPulse,
+  Loader2,
+  Maximize2,
+  RefreshCw,
+  Save,
+  ShieldCheck,
+  Sparkles,
+  WifiOff,
+  Zap,
+} from "lucide-react";
+import type { SquadPlayer, StatusResponse } from "../types";
+import { formatIsoDateDisplay } from "../utils/fieldMeta";
+
+export interface MatchdayHudProps {
+  status: StatusResponse | null;
+  squad: SquadPlayer[];
+  connected: boolean;
+  dark: boolean;
+  onExitHud: () => void;
+  onRefresh: () => void;
+  onRunQuickAction: (
+    action: string,
+    target: string,
+    label: string
+  ) => Promise<void>;
+  onRunEvent: (
+    event: string,
+    label: string,
+    target: string
+  ) => Promise<void>;
+  onHealPlayer: (player: SquadPlayer) => Promise<void>;
+  onMaxFitnessPlayer: (player: SquadPlayer) => Promise<void>;
+  onOpenPlayerFull: (player: SquadPlayer) => void;
+}
+
+type WatchMode = "watch" | "all";
+
+function isPlayerInjured(p: SquadPlayer): boolean {
+  return Boolean(p.isInjured) || Boolean(p.injuryText?.trim());
+}
+
+function getConditionPct(condition?: number): number | null {
+  if (condition === undefined || !Number.isFinite(condition) || condition <= 0) {
+    return null;
+  }
+  return Math.max(0, Math.min(100, Math.round(condition / 100)));
+}
+
+function getConditionBadgeClass(pct: number | null, dark: boolean): string {
+  if (pct === null) return "surface-card ink-muted";
+  if (pct >= 85) {
+    return dark
+      ? "bg-emerald-500/16 text-emerald-300"
+      : "bg-emerald-500/14 text-emerald-700";
+  }
+  if (pct >= 75) {
+    return dark
+      ? "bg-amber-500/16 text-amber-300"
+      : "bg-amber-500/14 text-amber-700";
+  }
+  return dark ? "bg-rose-500/18 text-rose-300" : "bg-rose-500/14 text-rose-700";
+}
+
+function urgencyTier(p: SquadPlayer): number {
+  if (isPlayerInjured(p)) return 0;
+  if ((p.suspensions ?? 0) > 0) return 1;
+  return 2;
+}
+
+export function MatchdayHud({
+  status,
+  squad,
+  connected,
+  dark,
+  onExitHud,
+  onRefresh,
+  onRunQuickAction,
+  onRunEvent,
+  onHealPlayer,
+  onMaxFitnessPlayer,
+  onOpenPlayerFull,
+}: MatchdayHudProps) {
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [armedInstant, setArmedInstant] = useState(false);
+  const [mode, setMode] = useState<WatchMode>("watch");
+  const [refreshPulse, setRefreshPulse] = useState(false);
+  const [playerBusy, setPlayerBusy] = useState<
+    Record<string, "heal" | "fit">
+  >({});
+  const [fitnessBusyKey, setFitnessBusyKey] = useState<string | null>(null);
+
+  const armedTimerRef = useRef<number | null>(null);
+  const refreshTimerRef = useRef<number | null>(null);
+  const playerBusyRef = useRef<Record<string, boolean>>({});
+  const fitnessBusyRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (armedTimerRef.current !== null) {
+        window.clearTimeout(armedTimerRef.current);
+      }
+      if (refreshTimerRef.current !== null) {
+        window.clearTimeout(refreshTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!connected && armedInstant) {
+      setArmedInstant(false);
+      if (armedTimerRef.current !== null) {
+        window.clearTimeout(armedTimerRef.current);
+        armedTimerRef.current = null;
+      }
+    }
+  }, [connected, armedInstant]);
+
+  useEffect(() => {
+    if (!armedInstant) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (armedTimerRef.current !== null) {
+          window.clearTimeout(armedTimerRef.current);
+          armedTimerRef.current = null;
+        }
+        setArmedInstant(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [armedInstant]);
+
+  const disarmInstant = () => {
+    if (armedTimerRef.current !== null) {
+      window.clearTimeout(armedTimerRef.current);
+      armedTimerRef.current = null;
+    }
+    setArmedInstant(false);
+  };
+
+  const runControl = async (key: string, fn: () => Promise<void>) => {
+    if (!connected || busyKey !== null) return;
+    disarmInstant();
+    setBusyKey(key);
+    try {
+      await fn();
+    } finally {
+      if (mountedRef.current) {
+        setBusyKey(null);
+      }
+    }
+  };
+
+  const handleInstantResultClick = () => {
+    if (!connected || busyKey !== null) return;
+    if (!armedInstant) {
+      setArmedInstant(true);
+      if (armedTimerRef.current !== null) {
+        window.clearTimeout(armedTimerRef.current);
+      }
+      armedTimerRef.current = window.setTimeout(() => {
+        if (mountedRef.current) {
+          setArmedInstant(false);
+        }
+        armedTimerRef.current = null;
+      }, 4000);
+      return;
+    }
+
+    void runControl("instant-result", () =>
+      onRunEvent(
+        "EventFmxRequestInstantResult",
+        "Đấu nhanh — Instant Result",
+        "game"
+      )
+    );
+  };
+
+  const handleRefreshClick = () => {
+    if (!connected) return;
+    setRefreshPulse(true);
+    if (refreshTimerRef.current !== null) {
+      window.clearTimeout(refreshTimerRef.current);
+    }
+    refreshTimerRef.current = window.setTimeout(() => {
+      if (mountedRef.current) setRefreshPulse(false);
+      refreshTimerRef.current = null;
+    }, 650);
+    onRefresh();
+  };
+
+  const handlePlayerAction = async (
+    player: SquadPlayer,
+    kind: "heal" | "fit"
+  ) => {
+    if (!connected || playerBusyRef.current[player.refKey]) return;
+    if (kind === "fit" && fitnessBusyRef.current) return;
+    playerBusyRef.current[player.refKey] = true;
+    if (kind === "fit") {
+      fitnessBusyRef.current = true;
+      setFitnessBusyKey(player.refKey);
+    }
+    setPlayerBusy((prev) => ({ ...prev, [player.refKey]: kind }));
+    try {
+      if (kind === "heal") {
+        await onHealPlayer(player);
+      } else {
+        await onMaxFitnessPlayer(player);
+      }
+    } finally {
+      delete playerBusyRef.current[player.refKey];
+      if (kind === "fit") {
+        fitnessBusyRef.current = false;
+        if (mountedRef.current) {
+          setFitnessBusyKey(null);
+        }
+      }
+      if (mountedRef.current) {
+        setPlayerBusy((prev) => {
+          const next = { ...prev };
+          delete next[player.refKey];
+          return next;
+        });
+      }
+    }
+  };
+
+  const watchlist = useMemo(() => {
+    const filtered = squad.filter((p) => {
+      const injured = isPlayerInjured(p);
+      const banned = (p.suspensions ?? 0) > 0;
+      const fatigued = (p.fatigue ?? 0) >= 220;
+      const lowCond = (p.condition ?? 0) > 0 && (p.condition ?? 0) < 8500;
+      return injured || banned || fatigued || lowCond;
+    });
+
+    return filtered.sort((a, b) => {
+      const tierDiff = urgencyTier(a) - urgencyTier(b);
+      if (tierDiff !== 0) return tierDiff;
+      const condA = (a.condition ?? 0) > 0 ? (a.condition as number) : 10000;
+      const condB = (b.condition ?? 0) > 0 ? (b.condition as number) : 10000;
+      if (condA !== condB) return condA - condB;
+      const fatDiff = (b.fatigue ?? 0) - (a.fatigue ?? 0);
+      if (fatDiff !== 0) return fatDiff;
+      return (b.ca ?? 0) - (a.ca ?? 0);
+    });
+  }, [squad]);
+
+  const allSorted = useMemo(
+    () =>
+      [...squad].sort(
+        (a, b) =>
+          (b.ca ?? 0) - (a.ca ?? 0) || a.name.localeCompare(b.name, "vi")
+      ),
+    [squad]
+  );
+
+  const visiblePlayers = mode === "watch" ? watchlist : allSorted;
+
+  const formattedDate = status?.gameDate
+    ? formatIsoDateDisplay(status.gameDate)
+    : connected
+    ? "Đang đồng bộ FM27"
+    : "Ngoại tuyến";
+
+  return (
+    <div className="h-screen w-full flex flex-col surface-canvas overflow-hidden select-none">
+      {/* 1. Draggable Top Bar */}
+      <header
+        data-tauri-drag-region
+        className="px-3 py-2.5 surface-card flex items-center justify-between gap-2 shrink-0 min-w-0"
+      >
+        <div
+          data-tauri-drag-region
+          className="min-w-0 flex-1 flex items-center gap-2"
+        >
+          <span className="relative flex h-2.5 w-2.5 shrink-0">
+            {connected && (
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-70" />
+            )}
+            <span
+              className={`relative inline-flex rounded-full h-2.5 w-2.5 ${
+                connected ? "bg-emerald-500" : "bg-rose-500"
+              }`}
+            />
+          </span>
+
+          <div data-tauri-drag-region className="min-w-0 flex-1">
+            <div
+              data-tauri-drag-region
+              className="flex items-center gap-1.5 min-w-0"
+            >
+              <span className="text-[9.5px] font-extrabold tracking-wider uppercase px-1.5 py-0.5 rounded-md bg-accent-soft text-accent shrink-0">
+                MATCHDAY HUD
+              </span>
+              <span className="text-xs font-bold ink-primary truncate">
+                {status?.club?.name || "FM27"}
+              </span>
+            </div>
+            <div
+              data-tauri-drag-region
+              className="text-[10.5px] ink-muted tabular-nums truncate mt-0.5"
+            >
+              {formattedDate}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            data-tauri-drag-region="false"
+            onClick={handleRefreshClick}
+            disabled={!connected}
+            title="Làm mới đội hình"
+            aria-label="Làm mới đội hình"
+            className="btn-tonal rounded-lg p-1.5 disabled:opacity-45 disabled:cursor-not-allowed"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${refreshPulse ? "animate-spin" : ""}`}
+            />
+          </button>
+
+          <button
+            type="button"
+            data-tauri-drag-region="false"
+            onClick={onExitHud}
+            title="Quay lại giao diện đầy đủ (Ctrl+Shift+H)"
+            className="btn-tonal rounded-lg px-2 py-1.5 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0"
+          >
+            <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+            <span>Mở rộng</span>
+          </button>
+        </div>
+      </header>
+
+      {/* 2. 4 Instant Matchday Controls */}
+      <section className="px-3 pt-2.5 pb-2 grid grid-cols-2 gap-2 shrink-0 min-w-0">
+        {/* Button 1: Heal All Injuries */}
+        <button
+          type="button"
+          disabled={!connected || busyKey !== null}
+          onClick={() =>
+            void runControl("heal-team", () =>
+              onRunQuickAction(
+                "TeamRemoveAllInjuries",
+                "team",
+                "Chữa chấn thương cả đội"
+              )
+            )
+          }
+          className={`rounded-xl px-2.5 py-2 flex items-center gap-2 text-left transition-all active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed min-w-0 ${
+            dark
+              ? "bg-emerald-500/14 hover:bg-emerald-500/22 text-emerald-300"
+              : "bg-emerald-500/12 hover:bg-emerald-500/20 text-emerald-700"
+          }`}
+        >
+          {busyKey === "heal-team" ? (
+            <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+          ) : (
+            <HeartPulse className="w-4 h-4 shrink-0" />
+          )}
+          <span className="text-[11.5px] font-bold truncate">
+            Chữa chấn thương
+          </span>
+        </button>
+
+        {/* Button 2: Max Morale */}
+        <button
+          type="button"
+          disabled={!connected || busyKey !== null}
+          onClick={() =>
+            void runControl("morale-team", () =>
+              onRunQuickAction(
+                "TeamChangeAllMorale",
+                "team",
+                "Kéo tinh thần cả đội lên Max"
+              )
+            )
+          }
+          className={`rounded-xl px-2.5 py-2 flex items-center gap-2 text-left transition-all active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed min-w-0 ${
+            dark
+              ? "bg-sky-500/14 hover:bg-sky-500/22 text-sky-300"
+              : "bg-sky-500/12 hover:bg-sky-500/20 text-sky-700"
+          }`}
+        >
+          {busyKey === "morale-team" ? (
+            <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+          ) : (
+            <Sparkles className="w-4 h-4 shrink-0" />
+          )}
+          <span className="text-[11.5px] font-bold truncate">
+            Max tinh thần
+          </span>
+        </button>
+
+        {/* Button 3: Instant Result (2-click safety confirm) */}
+        <button
+          type="button"
+          disabled={!connected || busyKey !== null}
+          onClick={handleInstantResultClick}
+          title={
+            armedInstant
+              ? "Nhấn lần nữa để thực thi Đấu nhanh ngay lập tức"
+              : "Đấu nhanh trận đấu hiện tại (xác nhận 2 bước)"
+          }
+          className={`rounded-xl px-2.5 py-2 flex items-center gap-2 text-left transition-all active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed min-w-0 ${
+            armedInstant
+              ? dark
+                ? "bg-amber-500/30 text-amber-200 animate-pulse shadow-sm"
+                : "bg-amber-500/26 text-amber-900 animate-pulse shadow-sm"
+              : dark
+              ? "bg-amber-500/14 hover:bg-amber-500/22 text-amber-300"
+              : "bg-amber-500/14 hover:bg-amber-500/22 text-amber-700"
+          }`}
+        >
+          {busyKey === "instant-result" ? (
+            <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+          ) : armedInstant ? (
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+          ) : (
+            <FastForward className="w-4 h-4 shrink-0" />
+          )}
+          <span className="text-[11.5px] font-bold truncate">
+            {armedInstant ? "Xác nhận đấu?" : "Đấu nhanh"}
+          </span>
+        </button>
+
+        {/* Button 4: Quick Save */}
+        <button
+          type="button"
+          disabled={!connected || busyKey !== null}
+          onClick={() =>
+            void runControl("quick-save", () =>
+              onRunEvent("EventFmxSaveGame", "Lưu game nhanh", "game")
+            )
+          }
+          className={`rounded-xl px-2.5 py-2 flex items-center gap-2 text-left transition-all active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed min-w-0 ${
+            dark
+              ? "bg-violet-500/16 hover:bg-violet-500/24 text-violet-300"
+              : "bg-violet-500/12 hover:bg-violet-500/20 text-violet-700"
+          }`}
+        >
+          {busyKey === "quick-save" ? (
+            <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+          ) : (
+            <Save className="w-4 h-4 shrink-0" />
+          )}
+          <span className="text-[11.5px] font-bold truncate">Lưu nhanh</span>
+        </button>
+      </section>
+
+      {/* 3. Live Matchday Watchlist */}
+      <section className="flex-1 min-h-0 flex flex-col px-3 pb-3 min-w-0">
+        {/* Segmented Sub-Header */}
+        <div className="pb-2 shrink-0">
+          <div className="surface-well rounded-xl p-1 grid grid-cols-2 gap-1">
+            <button
+              type="button"
+              onClick={() => setMode("watch")}
+              className={`rounded-lg px-2 py-1.5 text-[11px] transition-all flex items-center justify-center gap-1 min-w-0 ${
+                mode === "watch"
+                  ? "surface-card ink-primary font-bold shadow-sm"
+                  : "ink-secondary hover:ink-primary font-medium"
+              }`}
+            >
+              <span className="truncate">Cần chú ý</span>
+              <span
+                className={`tabular-nums text-[10px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
+                  watchlist.length > 0
+                    ? dark
+                      ? "bg-amber-500/18 text-amber-300"
+                      : "bg-amber-500/16 text-amber-700"
+                    : "opacity-75"
+                }`}
+              >
+                {watchlist.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMode("all")}
+              className={`rounded-lg px-2 py-1.5 text-[11px] transition-all flex items-center justify-center gap-1 min-w-0 ${
+                mode === "all"
+                  ? "surface-card ink-primary font-bold shadow-sm"
+                  : "ink-secondary hover:ink-primary font-medium"
+              }`}
+            >
+              <span className="truncate">Toàn đội</span>
+              <span className="tabular-nums text-[10px] opacity-80 shrink-0">
+                ({squad.length})
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* Scrollable Player List */}
+        <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-0.5 min-w-0">
+          {!connected ? (
+            <div className="surface-elevated rounded-xl p-4 text-center space-y-1.5">
+              <div
+                className={`mx-auto h-8 w-8 rounded-xl flex items-center justify-center ${
+                  dark
+                    ? "bg-rose-500/16 text-rose-300"
+                    : "bg-rose-500/12 text-rose-600"
+                }`}
+              >
+                <WifiOff className="w-4 h-4" />
+              </div>
+              <p className="text-xs font-bold ink-primary">
+                Chưa kết nối FM27 Bridge
+              </p>
+              <p className="text-[11px] ink-muted leading-snug">
+                Mở Football Manager 2027 để kích hoạt điều khiển Matchday trực tiếp.
+              </p>
+            </div>
+          ) : mode === "watch" && watchlist.length === 0 ? (
+            <div
+              className={`rounded-xl px-3 py-3.5 flex items-center gap-2.5 text-xs font-semibold leading-snug ${
+                dark
+                  ? "bg-emerald-500/14 text-emerald-300"
+                  : "bg-emerald-500/12 text-emerald-700"
+              }`}
+            >
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+              <span>
+                Toàn đội đang sung sức — không ai chấn thương hay quá tải!
+              </span>
+            </div>
+          ) : visiblePlayers.length === 0 ? (
+            <div className="surface-elevated rounded-xl p-4 text-center text-xs ink-muted">
+              Chưa có cầu thủ nào trong danh sách đội hình.
+            </div>
+          ) : (
+            visiblePlayers.map((p) => {
+              const injured = isPlayerInjured(p);
+              const banned = (p.suspensions ?? 0) > 0;
+              const fatigued = (p.fatigue ?? 0) >= 220;
+              const condPct = getConditionPct(p.condition);
+              const rowBusy = playerBusy[p.refKey];
+
+              return (
+                <div
+                  key={p.refKey}
+                  className="surface-elevated rounded-xl px-2.5 py-2 flex items-center justify-between gap-2 min-w-0"
+                >
+                  {/* Left: Player Name + Micro Status Badges */}
+                  <div className="min-w-0 flex-1">
+                    <button
+                      type="button"
+                      onClick={() => onOpenPlayerFull(p)}
+                      title={`Mở ${p.name} trong giao diện đầy đủ`}
+                      className="block max-w-full truncate text-xs font-semibold ink-primary hover:underline text-left"
+                    >
+                      {p.name}
+                    </button>
+
+                    <div className="flex flex-wrap items-center gap-1 mt-1">
+                      <span
+                        className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md max-w-[74px] truncate ${
+                          dark
+                            ? "bg-white/[0.06] ink-secondary"
+                            : "bg-black/[0.05] ink-secondary"
+                        }`}
+                        title={p.position || (p.isGoalkeeper ? "GK" : "—")}
+                      >
+                        {p.position || (p.isGoalkeeper ? "GK" : "—")}
+                      </span>
+
+                      {condPct !== null && (
+                        <span
+                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md tabular-nums ${getConditionBadgeClass(
+                            condPct,
+                            dark
+                          )}`}
+                          title="Thể lực hiện tại"
+                        >
+                          {condPct}%
+                        </span>
+                      )}
+
+                      {injured && (
+                        <span
+                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
+                            dark
+                              ? "bg-rose-500/20 text-rose-300"
+                              : "bg-rose-500/14 text-rose-700"
+                          }`}
+                          title={p.injuryText || "Đang chấn thương"}
+                        >
+                          CT
+                        </span>
+                      )}
+
+                      {banned && (
+                        <span
+                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md tabular-nums ${
+                            dark
+                              ? "bg-amber-500/20 text-amber-300"
+                              : "bg-amber-500/16 text-amber-700"
+                          }`}
+                          title={`Treo giò ${p.suspensions} trận`}
+                        >
+                          TG {p.suspensions}
+                        </span>
+                      )}
+
+                      {fatigued && (
+                        <span
+                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md tabular-nums ${
+                            (p.fatigue ?? 0) >= 400
+                              ? dark
+                                ? "bg-rose-500/18 text-rose-300"
+                                : "bg-rose-500/14 text-rose-700"
+                              : dark
+                              ? "bg-amber-500/16 text-amber-300"
+                              : "bg-amber-500/14 text-amber-700"
+                          }`}
+                          title={`Độ mệt mỏi ${p.fatigue}`}
+                        >
+                          Mệt {p.fatigue}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Right: Per-player Quick Action Pills */}
+                  <div className="flex items-center gap-1 shrink-0">
+                    {injured && (
+                      <button
+                        type="button"
+                        disabled={!connected || Boolean(rowBusy)}
+                        onClick={() => void handlePlayerAction(p, "heal")}
+                        title="Chữa chấn thương ngay"
+                        className={`rounded-lg px-2 py-1 text-[10.5px] font-bold inline-flex items-center gap-1 transition-all active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed ${
+                          dark
+                            ? "bg-rose-500/18 hover:bg-rose-500/28 text-rose-300"
+                            : "bg-rose-500/14 hover:bg-rose-500/24 text-rose-700"
+                        }`}
+                      >
+                        {rowBusy === "heal" ? (
+                          <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                        ) : (
+                          <HeartPulse className="w-3 h-3 shrink-0" />
+                        )}
+                        <span>Chữa</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={
+                        !connected ||
+                        Boolean(rowBusy) ||
+                        fitnessBusyKey !== null
+                      }
+                      onClick={() => void handlePlayerAction(p, "fit")}
+                      title={
+                        fitnessBusyKey !== null && fitnessBusyKey !== p.refKey
+                          ? "Đang hồi phục thể lực cầu thủ khác..."
+                          : "Hồi phục 100% thể lực & sắc bén"
+                      }
+                      className={`rounded-lg px-2 py-1 text-[10.5px] font-bold inline-flex items-center gap-1 transition-all active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed ${
+                        dark
+                          ? "bg-emerald-500/16 hover:bg-emerald-500/26 text-emerald-300"
+                          : "bg-emerald-500/14 hover:bg-emerald-500/24 text-emerald-700"
+                      }`}
+                    >
+                      {rowBusy === "fit" || fitnessBusyKey === p.refKey ? (
+                        <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                      ) : (
+                        <Zap className="w-3 h-3 shrink-0" />
+                      )}
+                      <span>100%</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}

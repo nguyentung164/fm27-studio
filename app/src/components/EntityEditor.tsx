@@ -23,6 +23,7 @@ import {
   Repeat,
   RotateCcw,
   Save,
+  ScanSearch,
   Search,
   ShieldAlert,
   Snowflake,
@@ -31,11 +32,13 @@ import {
   Table2,
   Tag,
   Trash2,
+  TrendingUp,
   Wand2,
   X,
 } from "lucide-react";
 import type {
   DbSearchResult,
+  DevSnapshot,
   EditorTableDetail,
   EntityKind,
   EntityResponse,
@@ -47,6 +50,8 @@ import type {
   MovePersonRequest,
   PersonSeasonStats,
   PresetItem,
+  SimilarPlayerMatch,
+  SimilarPlayersResponse,
   SwapPlayersRequest,
   TableRowMutationRequest,
   VaultRecord,
@@ -84,10 +89,12 @@ import {
   normalizeSearch,
 } from "../utils/text";
 import { AttributeRadar } from "./AttributeRadar";
+import { DevelopmentTrackerPanel } from "./DevelopmentTrackerPanel";
 import { DynamicTablesPanel } from "./DynamicTablesPanel";
 import { canAllowIncreaseOnlyRule } from "./FreezeView";
 import { PitchVisualizer } from "./PitchVisualizer";
 import { SeasonStatsPanel } from "./SeasonStatsPanel";
+import { SimilarPlayersModal } from "./SimilarPlayersModal";
 
 export interface EntityEditorProps {
   entity: EntityResponse | null;
@@ -184,6 +191,27 @@ export interface EntityEditorProps {
     kind: EntityKind,
     name: string,
     uid?: number
+  ) => void;
+  devSnapshots?: DevSnapshot[];
+  onCaptureDevSnapshot?: (entity: EntityResponse) => Promise<void>;
+  onDeleteDevSnapshot?: (snapshotId: string) => Promise<void>;
+  onExportDevSnapshots?: (
+    entity: EntityResponse,
+    snapshots: DevSnapshot[]
+  ) => Promise<void>;
+  onFindSimilarPlayers?: (
+    refKey: string,
+    opts?: {
+      maxAge?: number;
+      minPa?: number;
+      freeAgent?: boolean;
+      contractMonths?: number;
+      limit?: number;
+    }
+  ) => Promise<SimilarPlayersResponse>;
+  onCompareSimilarPlayer?: (
+    source: EntityResponse,
+    match: SimilarPlayerMatch
   ) => void;
 }
 
@@ -703,6 +731,12 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   onLoadPersonStats,
   onLoadYouthIntake,
   onOpenRelatedEntity,
+  devSnapshots,
+  onCaptureDevSnapshot,
+  onDeleteDevSnapshot,
+  onExportDevSnapshots,
+  onFindSimilarPlayers,
+  onCompareSimilarPlayer,
 }) => {
   const isClub = entity?.kind === "club";
   const isCompetition = entity?.kind === "competition";
@@ -778,6 +812,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         ...(hasStatsTab
           ? [{ id: "stats", key: "stats", label: "Thống kê mùa" }]
           : []),
+        { id: "growth", key: "growth", label: "Tăng trưởng" },
         ...tablesTab,
         { id: "all", key: "all", label: "Tất cả" },
       ];
@@ -915,6 +950,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   const [nicknameError, setNicknameError] = useState<string | null>(null);
   const [submittingNickname, setSubmittingNickname] = useState(false);
   const submittingNicknameRef = useRef(false);
+
+  // Similar Players ("Tìm truyền nhân / Bản sao") Modal state
+  const [similarModalOpen, setSimilarModalOpen] = useState(false);
 
   const refYear = useMemo(() => {
     const trimmed = (gameDate ?? "").trim();
@@ -1061,12 +1099,19 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     setShowNicknameModal(false);
     setNicknameInput("");
     setNicknameError(null);
+    setSimilarModalOpen(false);
 
     const matched = initialSubTab
       ? tabsRef.current.find((t) => t.id === initialSubTab || t.key === initialSubTab)
       : undefined;
     setSubTab(matched ? matched.id : "primary");
   }, [entity?.refKey, entity?.kind, isPlayer, initialSubTab]);
+
+  useEffect(() => {
+    if (!isPlayer && subTab === "growth") {
+      setSubTab("primary");
+    }
+  }, [isPlayer, subTab]);
 
   useEffect(() => {
     if (!connected && showMoreActions) {
@@ -1656,6 +1701,8 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       tabCounts[t.id] = tableCount;
     } else if (t.key === "stats") {
       tabCounts[t.id] = 0;
+    } else if (t.key === "growth") {
+      tabCounts[t.id] = devSnapshots?.length ?? 0;
     } else {
       tabCounts[t.id] = allDisplayableFields.filter(
         (f) => classifyEditorTab(f, entity.kind, isPlayer) === t.key
@@ -4809,6 +4856,27 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                       </button>
                     )}
 
+                    {onFindSimilarPlayers && (
+                      <button
+                        type="button"
+                        disabled={!connected}
+                        title={
+                          !connected
+                            ? "Chưa kết nối FM27"
+                            : "Tìm truyền nhân / bản sao có chỉ số tương đồng nhất"
+                        }
+                        onClick={() => {
+                          if (!connected) return;
+                          setShowMoreActions(false);
+                          setSimilarModalOpen(true);
+                        }}
+                        className="btn-tonal inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[10px] text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                      >
+                        <ScanSearch className="w-3.5 h-3.5 text-accent" />
+                        Tìm truyền nhân
+                      </button>
+                    )}
+
                     {/* Extended FM27 Actions Popover (right-0 aligned) */}
                     {renderExtendedActionsMenu()}
                   </>
@@ -5099,18 +5167,33 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 {t.key === "stats" && (
                   <BarChart3 className={`w-3.5 h-3.5 ${active ? "text-accent" : "opacity-70"}`} />
                 )}
+                {t.key === "growth" && (
+                  <TrendingUp className={`w-3.5 h-3.5 ${active ? "text-accent" : "opacity-70"}`} />
+                )}
                 {t.key === "tables" && (
                   <Table2 className={`w-3.5 h-3.5 ${active ? "text-accent" : "opacity-70"}`} />
                 )}
                 <span>{t.label}</span>
-                {t.key !== "stats" && (
-                  <span
-                    className={`text-[10.5px] tabular-nums ${
-                      active ? "text-accent font-bold" : "ink-muted"
-                    }`}
-                  >
-                    {tabCounts[t.id] ?? 0}
-                  </span>
+                {t.key === "growth" ? (
+                  (devSnapshots?.length ?? 0) > 0 && (
+                    <span
+                      className={`text-[10.5px] tabular-nums ${
+                        active ? "text-accent font-bold" : "ink-muted"
+                      }`}
+                    >
+                      {devSnapshots?.length ?? 0}
+                    </span>
+                  )
+                ) : (
+                  t.key !== "stats" && (
+                    <span
+                      className={`text-[10.5px] tabular-nums ${
+                        active ? "text-accent font-bold" : "ink-muted"
+                      }`}
+                    >
+                      {tabCounts[t.id] ?? 0}
+                    </span>
+                  )
                 )}
               </button>
             );
@@ -5157,6 +5240,22 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
           dark={dark}
           connected={connected}
           onLoadPersonStats={onLoadPersonStats}
+        />
+      ) : activeTabObj.key === "growth" && isPlayer && !isSearching ? (
+        <DevelopmentTrackerPanel
+          entity={entity}
+          snapshots={devSnapshots ?? []}
+          gameDate={gameDate}
+          dark={dark}
+          onCaptureSnapshot={
+            onCaptureDevSnapshot ? () => onCaptureDevSnapshot(entity) : undefined
+          }
+          onDeleteSnapshot={onDeleteDevSnapshot}
+          onExportSnapshots={
+            onExportDevSnapshots
+              ? () => onExportDevSnapshots(entity, devSnapshots ?? [])
+              : undefined
+          }
         />
       ) : activeTabObj.key === "tables" && hasTables && !isSearching ? (
         <DynamicTablesPanel
@@ -6643,6 +6742,24 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* =================================================================
+          SIMILAR PLAYERS MODAL ("Tìm truyền nhân / Bản sao" — Portal)
+         ================================================================= */}
+      {isPlayer && onFindSimilarPlayers && (
+        <SimilarPlayersModal
+          open={similarModalOpen}
+          entity={entity}
+          dark={dark}
+          currencySymbol={currencySymbol}
+          onClose={() => setSimilarModalOpen(false)}
+          onFindSimilar={onFindSimilarPlayers}
+          onOpenMatch={(m) =>
+            onOpenRelatedEntity?.(m.refKey, "person", m.name, m.uid)
+          }
+          onCompareMatch={(m) => onCompareSimilarPlayer?.(entity, m)}
+        />
       )}
     </div>
   );

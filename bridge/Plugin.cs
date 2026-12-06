@@ -23,10 +23,19 @@ using UnityEngine;
 
 namespace FM27StudioBridge
 {
-    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "4.0.1")]
+    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "5.0.1")]
     public class Plugin : BasePlugin
     {
-        internal const string BridgeVersion = "4.0.1";
+        internal const string BridgeVersion = "5.0.1";
+        internal static readonly string[] BridgeCapabilities = new[]
+        {
+            "date", "color", "dynamic_ref", "batch_set", "reactive_readback",
+            "nations", "teams", "staff", "search", "field_meta", "field_optional",
+            "event", "move", "national_team", "tables", "dbrecord_picker",
+            "future_transfer", "loan_clauses", "swap", "canonical_action",
+            "person_stats", "youth_intake", "shortlists", "scout_pro",
+            "coaching_stars", "club_audit", "similar_players", "opposition_scout"
+        };
         private const long MaxLogFileBytes = 2L * 1024L * 1024L;
         internal static ManualLogSource Logger;
         internal static string LogFilePath;
@@ -481,6 +490,20 @@ namespace FM27StudioBridge
 
             cleanDate = s;
             return true;
+        }
+
+        public const long GameDateCacheTtlMs = 3000L;
+
+        public static bool IsCachedGameDateFresh(
+            string cachedIso,
+            long cachedAtMs,
+            long nowMs,
+            long ttlMs = GameDateCacheTtlMs)
+        {
+            if (string.IsNullOrEmpty(cachedIso)) return false;
+            if (cachedAtMs <= 0L || ttlMs <= 0L) return false;
+            long ageMs = nowMs - cachedAtMs;
+            return ageMs >= 0L && ageMs < ttlMs;
         }
     }
 
@@ -1765,6 +1788,699 @@ namespace FM27StudioBridge
                     return false;
             }
             return true;
+        }
+    }
+
+    internal static class CoachingAttrHelper
+    {
+        // Verified 13 zero-context FM27 PersonReference staff coaching attributes
+        // (FM27 unifies GK coaching into GoalkeepingCoaching; gkShotStopping/gkHandling map from it when separate props are absent)
+        public static readonly string[] StaffCoachingProps = new[]
+        {
+            "Attacking",
+            "Defending",
+            "CoachingFitness",
+            "GoalkeepingCoaching",
+            "Tactical",
+            "Technical",
+            "Possession",
+            "SetPieces",
+            "Determination",
+            "Authority",
+            "PeopleManagement",
+            "Motivating",
+            "WorkingWithYoungster"
+        };
+
+        public static int ClampAttr(long? raw)
+        {
+            if (!raw.HasValue) return 0;
+            long v = raw.Value;
+            if (v < 0) return 0;
+            if (v > 20) return 20;
+            return (int)v;
+        }
+
+        public static int ResolveGkSubAttr(int? specific, int goalkeepingFallback)
+        {
+            int gk = ClampAttr(goalkeepingFallback);
+            if (specific.HasValue && specific.Value > 0)
+                return ClampAttr(specific.Value);
+            return gk;
+        }
+
+        public static string BuildCoachingJson(
+            int attacking,
+            int defending,
+            int fitness,
+            int goalkeeping,
+            int tactical,
+            int technical,
+            int possession,
+            int setPieces,
+            int determination,
+            int discipline,
+            int motivating,
+            int peopleManagement,
+            int workingWithYoungsters,
+            int? gkShotStopping = null,
+            int? gkHandling = null)
+        {
+            int gk = ClampAttr(goalkeeping);
+            int shot = ResolveGkSubAttr(gkShotStopping, gk);
+            int hand = ResolveGkSubAttr(gkHandling, gk);
+
+            var sb = new StringBuilder(280);
+            sb.Append("{");
+            sb.Append($"\"attacking\":{MiniJson.Num(ClampAttr(attacking))},");
+            sb.Append($"\"defending\":{MiniJson.Num(ClampAttr(defending))},");
+            sb.Append($"\"fitness\":{MiniJson.Num(ClampAttr(fitness))},");
+            sb.Append($"\"goalkeeping\":{MiniJson.Num(gk)},");
+            sb.Append($"\"gkShotStopping\":{MiniJson.Num(shot)},");
+            sb.Append($"\"gkHandling\":{MiniJson.Num(hand)},");
+            sb.Append($"\"tactical\":{MiniJson.Num(ClampAttr(tactical))},");
+            sb.Append($"\"technical\":{MiniJson.Num(ClampAttr(technical))},");
+            sb.Append($"\"possession\":{MiniJson.Num(ClampAttr(possession))},");
+            sb.Append($"\"setPieces\":{MiniJson.Num(ClampAttr(setPieces))},");
+            sb.Append($"\"determination\":{MiniJson.Num(ClampAttr(determination))},");
+            sb.Append($"\"discipline\":{MiniJson.Num(ClampAttr(discipline))},");
+            sb.Append($"\"motivating\":{MiniJson.Num(ClampAttr(motivating))},");
+            sb.Append($"\"peopleManagement\":{MiniJson.Num(ClampAttr(peopleManagement))},");
+            sb.Append($"\"workingWithYoungsters\":{MiniJson.Num(ClampAttr(workingWithYoungsters))}");
+            sb.Append("}");
+            return sb.ToString();
+        }
+    }
+
+    internal static class ClubAuditHelper
+    {
+        public const int MaxAuditPlayers = 45;
+
+        public static readonly string[] AuditPlayerProps = new[]
+        {
+            "UniqueId", "Name", "NameSortOrder", "Age",
+            "PositionCombinedString", "NaturalPositionShortString", "IsGoalkeeper",
+            "PlayerCurrentAbility", "PlayerPotentialAbility",
+            "Condition", "Sharpness", "Fatigue",
+            "Morale", "MoraleString",
+            "IsInjured", "CurrentInjury", "SuspensionsCount", "InjuryProneness",
+            "ContextContractWeeklyWage", "TransferValueRange", "FullContract",
+            "HierarchyOverallHappinessLevel", "HappinessNegativesCount"
+        };
+
+        public static readonly string[] AuditContractProps = new[]
+        {
+            "EndDate", "EndDateShortText",
+            "MinimumFeeReleaseClauseValue",
+            "WillLeaveAtEndOfContract",
+            "IsContractExpiringSoon"
+        };
+
+        public static int ClampPlayerCount(int rawCount)
+        {
+            if (rawCount <= 0) return 0;
+            return rawCount > MaxAuditPlayers ? MaxAuditPlayers : rawCount;
+        }
+
+        public static long ParseMoneyValue(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return 0;
+            string s = DynamicValueHelper.SanitizeText(raw);
+            if (string.IsNullOrEmpty(s)) return 0;
+
+            string trimmed = s.Trim();
+            if (trimmed == "-" || trimmed == "--" || trimmed.Equals("none", StringComparison.OrdinalIgnoreCase)
+                || trimmed.Equals("n/a", StringComparison.OrdinalIgnoreCase)
+                || trimmed.IndexOf("not for sale", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return 0;
+            }
+
+            double multiplier = 1.0;
+            string work = trimmed.Replace("\u00A0", " ").Trim();
+
+            int slashIdx = work.IndexOf('/');
+            if (slashIdx > 0) work = work.Substring(0, slashIdx).Trim();
+
+            int numStart = -1;
+            int numEnd = -1;
+            bool isNeg = false;
+            for (int i = 0; i < work.Length; i++)
+            {
+                char c = work[i];
+                if (c >= '0' && c <= '9')
+                {
+                    if (numStart < 0)
+                    {
+                        numStart = i;
+                        if (i > 0 && work[i - 1] == '-') isNeg = true;
+                    }
+                    numEnd = i;
+                }
+                else if (numStart >= 0 && (c == '.' || c == ','))
+                {
+                    if (i + 1 < work.Length && work[i + 1] >= '0' && work[i + 1] <= '9')
+                        numEnd = i;
+                    else
+                        break;
+                }
+                else if (numStart >= 0)
+                {
+                    break;
+                }
+            }
+
+            if (numStart < 0 || numEnd < numStart || isNeg) return 0;
+
+            string numPart = work.Substring(numStart, numEnd - numStart + 1);
+            int afterIdx = numEnd + 1;
+            while (afterIdx < work.Length && work[afterIdx] == ' ') afterIdx++;
+            if (afterIdx < work.Length)
+            {
+                char suf = char.ToUpperInvariant(work[afterIdx]);
+                if (suf == 'B') multiplier = 1_000_000_000.0;
+                else if (suf == 'M') multiplier = 1_000_000.0;
+                else if (suf == 'K') multiplier = 1_000.0;
+            }
+
+            int lastComma = numPart.LastIndexOf(',');
+            int lastDot = numPart.LastIndexOf('.');
+            if (lastComma >= 0 && lastDot >= 0)
+            {
+                if (lastComma > lastDot)
+                    numPart = numPart.Replace(".", "").Replace(',', '.');
+                else
+                    numPart = numPart.Replace(",", "");
+            }
+            else if (lastComma >= 0)
+            {
+                int digitsAfter = numPart.Length - lastComma - 1;
+                int commaCount = 0;
+                for (int i = 0; i < numPart.Length; i++) if (numPart[i] == ',') commaCount++;
+                if (commaCount == 1 && digitsAfter <= 2 && multiplier > 1.0)
+                    numPart = numPart.Replace(',', '.');
+                else
+                    numPart = numPart.Replace(",", "");
+            }
+            else if (lastDot >= 0)
+            {
+                int digitsAfter = numPart.Length - lastDot - 1;
+                int dotCount = 0;
+                for (int i = 0; i < numPart.Length; i++) if (numPart[i] == '.') dotCount++;
+                if (dotCount > 1 || (dotCount == 1 && digitsAfter == 3 && multiplier == 1.0))
+                    numPart = numPart.Replace(".", "");
+            }
+
+            if (!double.TryParse(numPart, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed)
+                || double.IsNaN(parsed) || double.IsInfinity(parsed) || parsed <= 0.0)
+            {
+                return 0;
+            }
+
+            double scaled = parsed * multiplier;
+            if (scaled >= (double)long.MaxValue) return long.MaxValue;
+            return (long)Math.Round(scaled);
+        }
+
+        public static long ParseTransferValueMax(string rangeText)
+        {
+            if (string.IsNullOrWhiteSpace(rangeText)) return 0;
+            string s = DynamicValueHelper.SanitizeText(rangeText);
+            if (string.IsNullOrEmpty(s)) return 0;
+            if (s.IndexOf("not for sale", StringComparison.OrdinalIgnoreCase) >= 0) return 0;
+
+            string[] parts = s.Split(new[] { '-', '\u2013', '\u2014' }, StringSplitOptions.RemoveEmptyEntries);
+            long maxVal = 0;
+            for (int i = 0; i < parts.Length; i++)
+            {
+                long v = ParseMoneyValue(parts[i]);
+                if (v > maxVal) maxVal = v;
+            }
+            return maxVal;
+        }
+
+        public static int ComputeContractMonthsLeft(string contractExpiryRaw, string gameDateRaw, bool isExpiringSoonFallback = false)
+        {
+            if (!string.IsNullOrWhiteSpace(contractExpiryRaw)
+                && !string.IsNullOrWhiteSpace(gameDateRaw)
+                && GameDateFormatHelper.TryParseToIsoDate(contractExpiryRaw, out string endIso)
+                && GameDateFormatHelper.TryParseToIsoDate(gameDateRaw, out string gameIso)
+                && DateWriteHelper.TryParseIsoDate(endIso, out int ey, out int em, out int ed, out _)
+                && DateWriteHelper.TryParseIsoDate(gameIso, out int gy, out int gm, out int gd, out _))
+            {
+                int months = (ey - gy) * 12 + (em - gm);
+                if (ed < gd) months--;
+                return months < 0 ? 0 : months;
+            }
+
+            return isExpiringSoonFallback ? 6 : -1;
+        }
+
+        public static bool ComputeIsUnhappy(long? hierarchyHappinessLevel, long happinessNegativesCount, long morale)
+        {
+            if (happinessNegativesCount > 0) return true;
+            if (hierarchyHappinessLevel.HasValue && hierarchyHappinessLevel.Value < 0) return true;
+            if (morale > 0 && morale <= 5) return true;
+            return false;
+        }
+    }
+
+    internal sealed class SimilarAttrMatch
+    {
+        public string Key;
+        public int SourceVal;
+        public int TargetVal;
+    }
+
+    internal static class SimilarityHelper
+    {
+        public const int DefaultMaxAge = 23;
+        public const int MinMaxAge = 14;
+        public const int MaxMaxAge = 55;
+        public const int UnlimitedAge = 99;
+        public const int DefaultLimit = 15;
+        public const int MaxLimit = 25;
+        public const int DefaultScanLimit = 420;
+        public const int MinScanLimit = 60;
+        public const int MaxScanLimit = 900;
+        public const int MaxPhase2Candidates = 60;
+        public const int WaveSize = 60;
+        public const int MaxContractCheckCandidates = 240;
+        public const int ContractCheckWaveSize = 40;
+        public const int ExpandedMaxRawRows = 2400;
+        public const int EarlyStopWideCandidates = 240;
+        public const int EarlyStopStandardCandidates = 90;
+        public const int TopMatchCount = 4;
+
+        // Verified 16 GK archetype attributes on FM.UI.PersonReference (ctx=[human])
+        public static readonly string[] GkAttrKeys = new[]
+        {
+            "AttributeReflexes",
+            "AttributeHandling",
+            "AttributeOneOnOnes",
+            "AttributeAerialReach",
+            "AttributeCommandOfArea",
+            "AttributeCommunication",
+            "AttributeKicking",
+            "AttributeThrowing",
+            "AttributePositioning",
+            "AttributeDecisions",
+            "AttributeAnticipation",
+            "AttributeConcentration",
+            "AttributeAgility",
+            "AttributeJumpingReach",
+            "AttributeFirstTouch",
+            "AttributePassing"
+        };
+
+        // Verified 16 Outfield archetype attributes on FM.UI.PersonReference (ctx=[human])
+        public static readonly string[] OutfieldAttrKeys = new[]
+        {
+            "AttributeFinishing",
+            "AttributeDribbling",
+            "AttributePassing",
+            "AttributeTechnique",
+            "AttributeFirstTouch",
+            "AttributeVision",
+            "AttributeDecisions",
+            "AttributeMovement",
+            "AttributeAnticipation",
+            "AttributeComposure",
+            "AttributePace",
+            "AttributeAcceleration",
+            "AttributeStamina",
+            "AttributeStrength",
+            "AttributeTackling",
+            "AttributeMarking"
+        };
+
+        public static int ClampMaxAge(int? raw)
+        {
+            if (!raw.HasValue) return DefaultMaxAge;
+            if (raw.Value <= 0) return UnlimitedAge;
+            if (raw.Value < MinMaxAge) return MinMaxAge;
+            if (raw.Value > MaxMaxAge) return MaxMaxAge;
+            return raw.Value;
+        }
+
+        public static int ClampMinPa(int? raw)
+        {
+            if (!raw.HasValue || raw.Value <= 0) return 0;
+            return raw.Value > 200 ? 200 : raw.Value;
+        }
+
+        public static int ClampContractMonths(int? raw)
+        {
+            if (!raw.HasValue || raw.Value <= 0) return 0;
+            return raw.Value > 120 ? 120 : raw.Value;
+        }
+
+        public static int ResolveEffectiveContractMonths(bool freeAgentOnly, int? contractMonthsRaw)
+        {
+            if (freeAgentOnly) return 0;
+            return ClampContractMonths(contractMonthsRaw);
+        }
+
+        public static int ComputeMaxRawRows(int scanLimit, bool sourceIsGk, int contractMonths, bool freeAgentOnly)
+        {
+            int clamped = ClampScanLimit(scanLimit);
+            if (sourceIsGk || contractMonths > 0 || freeAgentOnly)
+            {
+                int expanded = clamped * 4;
+                return expanded > ExpandedMaxRawRows ? ExpandedMaxRawRows : expanded;
+            }
+            return clamped;
+        }
+
+        public static int ComputePhase1EarlyStopTarget(bool sourceIsGk, int contractMonths, bool freeAgentOnly)
+        {
+            if (sourceIsGk || contractMonths > 0)
+                return EarlyStopWideCandidates;
+            if (freeAgentOnly)
+                return EarlyStopStandardCandidates;
+            return 0;
+        }
+
+        public static int ClampLimit(int? raw)
+        {
+            int v = raw ?? DefaultLimit;
+            if (v < 1) return 1;
+            if (v > MaxLimit) return MaxLimit;
+            return v;
+        }
+
+        public static int ClampScanLimit(int? raw)
+        {
+            int v = raw ?? DefaultScanLimit;
+            if (v < MinScanLimit) return MinScanLimit;
+            if (v > MaxScanLimit) return MaxScanLimit;
+            return v;
+        }
+
+        public static HashSet<string> ExtractPositionTokens(string rawPos)
+        {
+            var tokens = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (string.IsNullOrWhiteSpace(rawPos)) return tokens;
+
+            string[] clauses = rawPos.Split(new[] { ',', ';', '|' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < clauses.Length; i++)
+            {
+                string clause = clauses[i].Trim();
+                if (clause.Length == 0) continue;
+
+                string sides = "";
+                string basePart = clause;
+                int openParen = clause.IndexOf('(');
+                int closeParen = openParen >= 0 ? clause.IndexOf(')', openParen + 1) : -1;
+                if (openParen >= 0 && closeParen > openParen)
+                {
+                    sides = clause.Substring(openParen + 1, closeParen - openParen - 1).Trim().ToUpperInvariant();
+                    basePart = clause.Substring(0, openParen).Trim();
+                }
+
+                string[] roles = basePart.Split(new[] { '/', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                for (int r = 0; r < roles.Length; r++)
+                {
+                    string role = roles[r].Trim().ToUpperInvariant();
+                    if (role.Length == 0) continue;
+
+                    if (role == "GK" || role == "TM") { tokens.Add("GK"); continue; }
+                    if (role == "ST" || role == "STC" || role == "SC" || role == "FC" || role == "CF") { tokens.Add("ST"); continue; }
+                    if (role == "DM" || role == "DMC") { tokens.Add("DM"); continue; }
+                    if (role == "DC" || role == "CB") { tokens.Add("DC"); continue; }
+                    if (role == "DL" || role == "LB") { tokens.Add("DL"); continue; }
+                    if (role == "DR" || role == "RB") { tokens.Add("DR"); continue; }
+                    if (role == "WBL" || role == "LWB") { tokens.Add("WBL"); continue; }
+                    if (role == "WBR" || role == "RWB") { tokens.Add("WBR"); continue; }
+                    if (role == "MC" || role == "CM") { tokens.Add("MC"); continue; }
+                    if (role == "ML" || role == "LM") { tokens.Add("ML"); continue; }
+                    if (role == "MR" || role == "RM") { tokens.Add("MR"); continue; }
+                    if (role == "AMC" || role == "CAM") { tokens.Add("AMC"); continue; }
+                    if (role == "AML" || role == "LW") { tokens.Add("AML"); continue; }
+                    if (role == "AMR" || role == "RW") { tokens.Add("AMR"); continue; }
+
+                    if (role == "D" || role == "WB" || role == "M" || role == "AM")
+                    {
+                        if (sides.Length > 0)
+                        {
+                            for (int sIdx = 0; sIdx < sides.Length; sIdx++)
+                            {
+                                char sc = sides[sIdx];
+                                if (sc == 'R' || sc == 'L' || sc == 'C')
+                                    tokens.Add(role + sc);
+                            }
+                        }
+                        else
+                        {
+                            tokens.Add(role);
+                        }
+                    }
+                    else
+                    {
+                        tokens.Add(role);
+                    }
+                }
+            }
+            return tokens;
+        }
+
+        private static HashSet<string> ExtractZones(HashSet<string> tokens)
+        {
+            var zones = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var t in tokens)
+            {
+                switch (t.ToUpperInvariant())
+                {
+                    case "GK":
+                        zones.Add("GK");
+                        break;
+                    case "D":
+                    case "DC":
+                    case "DL":
+                    case "DR":
+                        zones.Add("DEF");
+                        break;
+                    case "WB":
+                    case "WBL":
+                    case "WBR":
+                        zones.Add("DEF");
+                        zones.Add("MID");
+                        break;
+                    case "DM":
+                    case "M":
+                    case "MC":
+                        zones.Add("MID");
+                        break;
+                    case "ML":
+                    case "MR":
+                    case "AM":
+                    case "AMC":
+                        zones.Add("MID");
+                        zones.Add("ATT");
+                        break;
+                    case "AML":
+                    case "AMR":
+                    case "ST":
+                        zones.Add("ATT");
+                        break;
+                }
+            }
+            return zones;
+        }
+
+        public static double ComputePositionCompatibility(string sourcePos, string targetPos)
+        {
+            var srcTokens = ExtractPositionTokens(sourcePos);
+            var tgtTokens = ExtractPositionTokens(targetPos);
+            if (srcTokens.Count == 0 || tgtTokens.Count == 0) return -1.0;
+
+            foreach (var tok in srcTokens)
+            {
+                if (tgtTokens.Contains(tok)) return 1.0;
+            }
+
+            var srcZones = ExtractZones(srcTokens);
+            var tgtZones = ExtractZones(tgtTokens);
+            foreach (var z in srcZones)
+            {
+                if (tgtZones.Contains(z)) return 0.5;
+            }
+
+            return 0.0;
+        }
+
+        public static int ComputeSimilarity(
+            int[] sourceVec,
+            int[] targetVec,
+            string sourcePos,
+            string targetPos)
+        {
+            return ComputeSimilarity(sourceVec, targetVec, sourcePos, targetPos, null, out _);
+        }
+
+        public static int ComputeSimilarity(
+            int[] sourceVec,
+            int[] targetVec,
+            string sourcePos,
+            string targetPos,
+            string[] attrKeys,
+            out List<SimilarAttrMatch> topMatchingAttrs)
+        {
+            topMatchingAttrs = new List<SimilarAttrMatch>();
+            if (sourceVec == null || targetVec == null || sourceVec.Length == 0 || sourceVec.Length != targetVec.Length)
+                return 0;
+
+            int n = sourceVec.Length;
+            double dot = 0.0;
+            double normA = 0.0;
+            double normB = 0.0;
+            double weightedDiffSum = 0.0;
+            double weightSum = 0.0;
+
+            var scoredAttrs = new List<(double score, int diff, int sVal, int tVal, int idx, string key)>(n);
+
+            for (int i = 0; i < n; i++)
+            {
+                int sInt = sourceVec[i] < 0 ? 0 : (sourceVec[i] > 20 ? 20 : sourceVec[i]);
+                int tInt = targetVec[i] < 0 ? 0 : (targetVec[i] > 20 ? 20 : targetVec[i]);
+                double s = sInt;
+                double t = tInt;
+
+                dot += s * t;
+                normA += s * s;
+                normB += t * t;
+
+                double w = 0.5 + (s / 20.0);
+                weightedDiffSum += w * (Math.Abs(s - t) / 20.0);
+                weightSum += w;
+
+                if (sInt > 0 || tInt > 0)
+                {
+                    int diff = Math.Abs(sInt - tInt);
+                    double attrScore = (20.0 - diff) * 1.5 + Math.Min(sInt, tInt);
+                    string key = (attrKeys != null && i < attrKeys.Length && !string.IsNullOrEmpty(attrKeys[i]))
+                        ? attrKeys[i]
+                        : $"attr_{MiniJson.Num(i)}";
+                    scoredAttrs.Add((attrScore, diff, sInt, tInt, i, key));
+                }
+            }
+
+            if (normA <= 0.0 || normB <= 0.0 || weightSum <= 0.0)
+                return 0;
+
+            double cosSim = dot / (Math.Sqrt(normA) * Math.Sqrt(normB));
+            if (cosSim < 0.0) cosSim = 0.0;
+            if (cosSim > 1.0) cosSim = 1.0;
+
+            double wL1Sim = 1.0 - (weightedDiffSum / weightSum);
+            if (wL1Sim < 0.0) wL1Sim = 0.0;
+            if (wL1Sim > 1.0) wL1Sim = 1.0;
+
+            double rawBase = (0.35 * cosSim + 0.65 * wL1Sim) * (0.30 + 0.70 * wL1Sim);
+            double pct = rawBase * 100.0;
+
+            if (rawBase > 0.0001)
+            {
+                double posCompat = ComputePositionCompatibility(sourcePos, targetPos);
+                if (posCompat >= 0.99) pct += 5.0;
+                else if (posCompat >= 0.49) pct += 2.0;
+                else if (posCompat >= 0.0) pct -= 5.0;
+            }
+
+            scoredAttrs.Sort((a, b) =>
+            {
+                int cmp = b.score.CompareTo(a.score);
+                if (cmp != 0) return cmp;
+                cmp = a.diff.CompareTo(b.diff);
+                if (cmp != 0) return cmp;
+                cmp = b.sVal.CompareTo(a.sVal);
+                if (cmp != 0) return cmp;
+                return a.idx.CompareTo(b.idx);
+            });
+
+            int take = Math.Min(TopMatchCount, scoredAttrs.Count);
+            for (int i = 0; i < take; i++)
+            {
+                var it = scoredAttrs[i];
+                topMatchingAttrs.Add(new SimilarAttrMatch
+                {
+                    Key = it.key,
+                    SourceVal = it.sVal,
+                    TargetVal = it.tVal
+                });
+            }
+
+            int finalPct = (int)Math.Round(pct);
+            if (finalPct < 0) return 0;
+            if (finalPct > 100) return 100;
+            return finalPct;
+        }
+    }
+
+    internal static class OppositionHelper
+    {
+        public const int MaxOppositionPlayers = 35;
+
+        public static readonly string[] OppositionClubProps = new[]
+        {
+            "UniqueId", "Name", "Reputation", "MainTeam", "Teams"
+        };
+
+        public static readonly string[] OppositionTeamProps = new[]
+        {
+            "Players", "Manager"
+        };
+
+        public static readonly string[] OppositionManagerProps = new[]
+        {
+            "UniqueId", "Name", "NameSortOrder", "NonPlayerCurrentAbility"
+        };
+
+        public static readonly string[] OppositionPlayerProps = new[]
+        {
+            "UniqueId", "Name", "NameSortOrder", "Age",
+            "PositionCombinedString", "NaturalPositionShortString", "IsGoalkeeper",
+            "PlayerCurrentAbility", "PlayerPotentialAbility",
+            "Condition", "Sharpness", "Fatigue",
+            "Morale", "MoraleString",
+            "IsInjured", "CurrentInjury", "SuspensionsCount",
+            "AttributeComposure", "AttributeBravery", "AttributeConcentration", "AttributeAnticipation",
+            "AttributePace", "AttributeAcceleration", "AttributeFinishing",
+            "ImportantMatches", "Consistency", "Dirtiness", "InjuryProneness"
+        };
+
+        public static int ClampAttr(long? raw)
+        {
+            if (!raw.HasValue) return 0;
+            long v = raw.Value;
+            if (v < 0) return 0;
+            if (v > 20) return 20;
+            return (int)v;
+        }
+
+        public static int ClampPlayerCount(int rawCount)
+        {
+            if (rawCount <= 0) return 0;
+            return rawCount > MaxOppositionPlayers ? MaxOppositionPlayers : rawCount;
+        }
+
+        public static bool IsWeakLink(
+            int composure,
+            int bravery,
+            int concentration,
+            int importantMatches,
+            int consistency,
+            int dirtiness,
+            long condition,
+            long morale)
+        {
+            if (condition > 0 && condition < 7500) return true;
+            if (morale > 0 && morale <= 6) return true;
+            if (dirtiness >= 15) return true;
+            if (importantMatches > 0 && importantMatches <= 8) return true;
+            if (composure > 0 && bravery > 0 && composure <= 9 && bravery <= 9) return true;
+            if (concentration > 0 && consistency > 0 && concentration <= 9 && consistency <= 9) return true;
+            return false;
         }
     }
 
@@ -3174,6 +3890,33 @@ namespace FM27StudioBridge
         private InteropReference _cachedTeamRef = null;
         private InteropReference _cachedClubRef = null;
         private string _cachedGameDateIso = "";
+        private static long _cachedGameDateTickMs = 0L;
+
+        private static long GetGameDateTickMs()
+        {
+            long t = Environment.TickCount64;
+            return t > 0L ? t : 1L;
+        }
+
+        private void SetCachedGameDateIso(string iso)
+        {
+            if (!string.IsNullOrEmpty(iso))
+            {
+                _cachedGameDateIso = iso;
+                _cachedGameDateTickMs = GetGameDateTickMs();
+            }
+            else
+            {
+                _cachedGameDateIso = "";
+                _cachedGameDateTickMs = 0L;
+            }
+        }
+
+        private void ClearCachedGameDateIso()
+        {
+            _cachedGameDateIso = "";
+            _cachedGameDateTickMs = 0L;
+        }
 
         private string _nationsCacheJson = null;
         private int _nationsCacheSaveGuid = 0;
@@ -3206,7 +3949,7 @@ namespace FM27StudioBridge
             _cachedMgrRef = null;
             _cachedTeamRef = null;
             _cachedClubRef = null;
-            _cachedGameDateIso = "";
+            ClearCachedGameDateIso();
             _nationsCacheJson = null;
             _nationsCacheSaveGuid = 0;
             lock (_delayedLock) { _delayed.Clear(); }
@@ -3439,7 +4182,7 @@ namespace FM27StudioBridge
             _cachedMgrRef = null;
             _cachedTeamRef = null;
             _cachedClubRef = null;
-            _cachedGameDateIso = "";
+            ClearCachedGameDateIso();
             // NEVER reset _fieldCounter, _tableCounter, _rowCounter or _entitySessionCounter so stale IDs never collide!
         }
 
@@ -3934,6 +4677,80 @@ namespace FM27StudioBridge
             }
             catch { }
             return DynamicValueHelper.SanitizeText(TvToStr(tv));
+        }
+
+        private long TvToMoneyLong(TypedValue tv)
+        {
+            if (tv == null || tv.IsNull) return 0;
+            var direct = TvToLong(tv);
+            if (direct.HasValue) return direct.Value > 0 ? direct.Value : 0;
+            try
+            {
+                var dynRef = tv.Get()?.TryCast<DynamicReference>();
+                if (dynRef != null)
+                {
+                    var keys = new[] { "SortValue", "PropertyValue", "Value", "DisplayValue" };
+                    for (int i = 0; i < keys.Length; i++)
+                    {
+                        uint pid = GetCachedPropertyId(keys[i]);
+                        if (pid != 0 && dynRef.TryGetValue(pid, out var inner) && inner != null && !inner.IsNull)
+                        {
+                            var lv = TvToLong(inner);
+                            if (lv.HasValue) return lv.Value > 0 ? lv.Value : 0;
+                            long parsed = ClubAuditHelper.ParseMoneyValue(TvToStr(inner));
+                            if (parsed > 0) return parsed;
+                        }
+                    }
+                    return 0;
+                }
+            }
+            catch { }
+            return ClubAuditHelper.ParseMoneyValue(TvToStr(tv));
+        }
+
+        private long TvToTransferValueMax(TypedValue tv, string fallbackRangeText)
+        {
+            if (tv != null && !tv.IsNull)
+            {
+                try
+                {
+                    var dynRef = tv.Get()?.TryCast<DynamicReference>();
+                    if (dynRef != null)
+                    {
+                        uint maxId = GetCachedPropertyId("TransferValueRangeMaxValue");
+                        if (maxId != 0 && dynRef.TryGetValue(maxId, out var maxTv) && maxTv != null && !maxTv.IsNull)
+                        {
+                            long parsedMax = TvToMoneyLong(maxTv);
+                            if (parsedMax > 0) return parsedMax;
+                        }
+                    }
+                }
+                catch { }
+            }
+            return ClubAuditHelper.ParseTransferValueMax(fallbackRangeText);
+        }
+
+        private string ExtractSyncInjuryText(TypedValue injTv, out InteropReference asyncInjuryRef)
+        {
+            asyncInjuryRef = null;
+            if (injTv == null || injTv.IsNull) return "";
+            try
+            {
+                var injDyn = injTv.Get()?.TryCast<DynamicReference>();
+                if (injDyn != null)
+                {
+                    uint injDescId = GetCachedPropertyId("InjuryDescription");
+                    string text = "";
+                    if (injDescId != 0 && injDyn.TryGetValue(injDescId, out var descTv) && descTv != null && !descTv.IsNull)
+                        text = TvToStrOrDyn(descTv);
+                    if (string.IsNullOrEmpty(text))
+                        text = TvToStrOrDyn(injTv);
+                    return text;
+                }
+                asyncInjuryRef = injTv.Get()?.TryCast<InteropReference>();
+            }
+            catch { }
+            return "";
         }
 
         private long? TvToAttrInt(TypedValue tv)
@@ -5207,7 +6024,7 @@ namespace FM27StudioBridge
             if (GameDateFormatHelper.IsRawRecordDump(finalGameDate))
                 finalGameDate = "";
             if (!string.IsNullOrEmpty(finalGameDate) && GameDateFormatHelper.TryParseToIsoDate(finalGameDate, out string gdIso))
-                _cachedGameDateIso = gdIso;
+                SetCachedGameDateIso(gdIso);
 
             string viewedType = "";
             if (viewedRef != null)
@@ -5228,7 +6045,13 @@ namespace FM27StudioBridge
             sb.Append($"\"gameStartDate\":{MiniJson.Esc(FormatDateOrStr(res.GetValueOrDefault("gameStart")))},");
             sb.Append($"\"gameDate\":{MiniJson.Esc(finalGameDate)},");
             sb.Append($"\"squadCount\":{MiniJson.Num(squadCount)},");
-            sb.Append("\"capabilities\":[\"date\",\"color\",\"dynamic_ref\",\"batch_set\",\"reactive_readback\",\"nations\",\"teams\",\"staff\",\"search\",\"field_meta\",\"field_optional\",\"event\",\"move\",\"national_team\",\"tables\",\"dbrecord_picker\",\"future_transfer\",\"loan_clauses\",\"swap\",\"canonical_action\",\"person_stats\",\"youth_intake\",\"shortlists\",\"scout_pro\"],");
+            sb.Append("\"capabilities\":[");
+            for (int ci = 0; ci < Plugin.BridgeCapabilities.Length; ci++)
+            {
+                if (ci > 0) sb.Append(",");
+                sb.Append(MiniJson.Esc(Plugin.BridgeCapabilities[ci]));
+            }
+            sb.Append("],");
             sb.Append("\"club\":{");
             sb.Append($"\"name\":{MiniJson.Esc(TvToStr(res.GetValueOrDefault("clubName")))},");
             sb.Append($"\"uid\":{MiniJson.Num(clubUid)},");
@@ -5748,6 +6571,7 @@ namespace FM27StudioBridge
                             "JobString", "NonPlayerCurrentAbility", "NonPlayerPotentialAbility",
                             "NonPlayerWorldReputation", "ContextContractWeeklyWage", "IsNonPlayer"
                         };
+                        props.AddRange(CoachingAttrHelper.StaffCoachingProps);
 
                         var parsed = new (long uid, string json, bool isBoard)[snapshot.Count];
                         int rem = snapshot.Count;
@@ -5758,7 +6582,7 @@ namespace FM27StudioBridge
                             var item = snapshot[i];
                             CaptureSaveGuid(item.pref);
                             // [CRITICAL-3] JobString requires [team, human] sibling contexts!
-                            BindObjPropsWithContext(item.pref, props, 500, false, _cachedMgrRef, effTeamCtx, effClubCtx, (vals, _) =>
+                            BindObjPropsWithContext(item.pref, props, 550, false, _cachedMgrRef, effTeamCtx, effClubCtx, (vals, _) =>
                             {
                                 try
                                 {
@@ -5778,9 +6602,29 @@ namespace FM27StudioBridge
                                     long rep = TvToLongOrDyn(vals.GetValueOrDefault("NonPlayerWorldReputation")) ?? 0;
                                     long wage = TvToLongOrDyn(vals.GetValueOrDefault("ContextContractWeeklyWage")) ?? 0;
 
+                                    int cAttacking = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("Attacking")));
+                                    int cDefending = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("Defending")));
+                                    int cFitness = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("CoachingFitness")));
+                                    int cGoalkeeping = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("GoalkeepingCoaching")));
+                                    int cTactical = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("Tactical")));
+                                    int cTechnical = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("Technical")));
+                                    int cPossession = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("Possession")));
+                                    int cSetPieces = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("SetPieces")));
+                                    int cDetermination = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("Determination")));
+                                    int cDiscipline = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("Authority")));
+                                    int cMotivating = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("Motivating")));
+                                    int cPeopleMgmt = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("PeopleManagement")));
+                                    int cYoungsters = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("WorkingWithYoungster")));
+
+                                    string coachingJson = CoachingAttrHelper.BuildCoachingJson(
+                                        cAttacking, cDefending, cFitness, cGoalkeeping,
+                                        cTactical, cTechnical, cPossession, cSetPieces,
+                                        cDetermination, cDiscipline, cMotivating,
+                                        cPeopleMgmt, cYoungsters);
+
                                     if (uid > 0 || !string.IsNullOrEmpty(name))
                                     {
-                                        string json = $"{{\"refKey\":{MiniJson.Esc(refKey)},\"uid\":{MiniJson.Num(uid)},\"name\":{MiniJson.Esc(name)},\"age\":{MiniJson.Num(age)},\"nationality\":{MiniJson.Esc(nat)},\"job\":{MiniJson.Esc(job)},\"ca\":{MiniJson.Num(ca)},\"pa\":{MiniJson.Num(pa)},\"reputation\":{MiniJson.Num(rep)},\"wage\":{MiniJson.Num(wage)},\"isBoard\":{(item.isBoard ? "true" : "false")}}}";
+                                        string json = $"{{\"refKey\":{MiniJson.Esc(refKey)},\"uid\":{MiniJson.Num(uid)},\"name\":{MiniJson.Esc(name)},\"age\":{MiniJson.Num(age)},\"nationality\":{MiniJson.Esc(nat)},\"job\":{MiniJson.Esc(job)},\"ca\":{MiniJson.Num(ca)},\"pa\":{MiniJson.Num(pa)},\"reputation\":{MiniJson.Num(rep)},\"wage\":{MiniJson.Num(wage)},\"isBoard\":{(item.isBoard ? "true" : "false")},\"coaching\":{coachingJson}}}";
                                         parsed[idx] = (uid, json, item.isBoard);
                                     }
                                 }
@@ -6295,7 +7139,7 @@ namespace FM27StudioBridge
 
         private void EnsureGameDateIsoThen(Action<string> onReady)
         {
-            if (!string.IsNullOrEmpty(_cachedGameDateIso))
+            if (GameDateFormatHelper.IsCachedGameDateFresh(_cachedGameDateIso, _cachedGameDateTickMs, GetGameDateTickMs()))
             {
                 onReady(_cachedGameDateIso);
                 return;
@@ -6309,7 +7153,7 @@ namespace FM27StudioBridge
                     if (GameDateFormatHelper.TryParseToIsoDate(raw, out string parsed))
                     {
                         iso = parsed;
-                        _cachedGameDateIso = parsed;
+                        SetCachedGameDateIso(parsed);
                     }
                 }
                 catch { }
@@ -6323,7 +7167,7 @@ namespace FM27StudioBridge
                 try { gameRef = GameReference.Instance; } catch { }
                 if (gameRef == null)
                 {
-                    onReady("");
+                    onReady(_cachedGameDateIso ?? "");
                     return;
                 }
                 var fmtCtx = new Dictionary<string, TypedValue>
@@ -6351,11 +7195,11 @@ namespace FM27StudioBridge
                                 && GameDateFormatHelper.TryParseToIsoDate(clean, out string iso2))
                             {
                                 parsed2 = iso2;
-                                _cachedGameDateIso = iso2;
+                                SetCachedGameDateIso(iso2);
                             }
                         }
                         catch { }
-                        onReady(parsed2);
+                        onReady(!string.IsNullOrEmpty(parsed2) ? parsed2 : (_cachedGameDateIso ?? ""));
                     });
             });
         }
@@ -6366,7 +7210,7 @@ namespace FM27StudioBridge
             EnsureSaveGuidThen(
                 () => EnsureContextRefsThen(() =>
                 {
-                    if (filter != null && filter.ContractExpiringMonths.HasValue && filter.ContractExpiringMonths.Value > 0 && string.IsNullOrEmpty(_cachedGameDateIso))
+                    if (filter != null && filter.ContractExpiringMonths.HasValue && filter.ContractExpiringMonths.Value > 0)
                     {
                         EnsureGameDateIsoThen(_ => RunScanInternal(kind, startIdx, count, filter, onDone));
                     }
@@ -12462,6 +13306,1059 @@ namespace FM27StudioBridge
             });
         }
 
+        // ==================== /api/club/audit (v5.0 Save Health & Squad Audit) ====================
+        private void HandleClubAudit(string clubRefKey, Action<string> onDone)
+        {
+            if (!EnsureSubsystems(out var err))
+            {
+                onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(err)},\"clubName\":\"\",\"gameDate\":\"\",\"count\":0,\"players\":[]}}");
+                return;
+            }
+
+            EnsureContextRefsThen(() =>
+            {
+                EnsureGameDateIsoThen(gameDate =>
+                {
+                    ResolveEntity("club", clubRefKey, (clubRef, rErr) =>
+                    {
+                        if (clubRef == null)
+                        {
+                            onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(rErr ?? "No active club found")},\"clubName\":\"\",\"gameDate\":{MiniJson.Esc(gameDate ?? "")},\"count\":0,\"players\":[]}}");
+                            return;
+                        }
+                        CaptureSaveGuid(clubRef);
+
+                        bool isManagedClub = string.IsNullOrWhiteSpace(clubRefKey);
+                        var clubProps = new List<string> { "Name", "UniqueId", "MainTeam", "Teams" };
+                        BindObjPropsWithContext(clubRef, clubProps, 500, false, _cachedMgrRef, _cachedTeamRef, clubRef, (cVals, _) =>
+                        {
+                            try
+                            {
+                                string clubName = TvToStr(cVals.GetValueOrDefault("Name"));
+                                var teamRef = cVals.GetValueOrDefault("MainTeam")?.Get()?.TryCast<InteropReference>();
+                                if (teamRef == null)
+                                {
+                                    var teams = cVals.GetValueOrDefault("Teams")?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>();
+                                    if (teams != null && teams.Count > 0)
+                                        teamRef = teams[0]?.Get()?.TryCast<InteropReference>();
+                                }
+                                if (teamRef == null && isManagedClub) teamRef = _cachedTeamRef;
+
+                                if (teamRef == null)
+                                {
+                                    onDone($"{{\"ok\":true,\"clubName\":{MiniJson.Esc(clubName)},\"gameDate\":{MiniJson.Esc(gameDate ?? "")},\"count\":0,\"players\":[]}}");
+                                    return;
+                                }
+
+                                BindObjPropsWithContext(teamRef, new List<string> { "Players" }, 550, false, _cachedMgrRef, teamRef, clubRef, (tVals, __) =>
+                                {
+                                    try
+                                    {
+                                        var list = tVals.GetValueOrDefault("Players")?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>();
+                                        int rawCount = list != null ? list.Count : 0;
+                                        int count = ClubAuditHelper.ClampPlayerCount(rawCount);
+                                        if (count == 0)
+                                        {
+                                            onDone($"{{\"ok\":true,\"clubName\":{MiniJson.Esc(clubName)},\"gameDate\":{MiniJson.Esc(gameDate ?? "")},\"count\":0,\"players\":[]}}");
+                                            return;
+                                        }
+
+                                        var items = new string[count];
+                                        int rem = count;
+                                        var pProps = new List<string>(ClubAuditHelper.AuditPlayerProps);
+                                        var cProps = new List<string>(ClubAuditHelper.AuditContractProps);
+
+                                        Action finishAuditIfDone = () =>
+                                        {
+                                            if (Interlocked.Decrement(ref rem) == 0)
+                                            {
+                                                var valid = items.Where(x => x != null).ToList();
+                                                onDone($"{{\"ok\":true,\"clubName\":{MiniJson.Esc(clubName)},\"gameDate\":{MiniJson.Esc(gameDate ?? "")},\"count\":{MiniJson.Num(valid.Count)},\"players\":[{string.Join(",", valid)}]}}");
+                                            }
+                                        };
+
+                                        for (int i = 0; i < count; i++)
+                                        {
+                                            int idx = i;
+                                            InteropReference pref = null;
+                                            try { pref = list[i]?.Get()?.TryCast<InteropReference>(); } catch { }
+                                            if (pref == null)
+                                            {
+                                                finishAuditIfDone();
+                                                continue;
+                                            }
+                                            CaptureSaveGuid(pref);
+
+                                            BindObjPropsWithContext(pref, pProps, 550, false, _cachedMgrRef, teamRef, clubRef, (vals, ___) =>
+                                            {
+                                                try
+                                                {
+                                                    long uid = TvToLong(vals.GetValueOrDefault("UniqueId")) ?? 0;
+                                                    int dbIdx = ExtractCategoryDbIndex(pref, EntityCategory.Person);
+                                                    string refKey = RefKeyHelper.BuildRefKey(EntityCategory.Person, uid, dbIdx, $"audit_{MiniJson.Num(idx)}");
+                                                    CacheEntity(refKey, pref);
+                                                    if (uid > 0) CacheEntity($"p_{MiniJson.Num(uid)}", pref);
+
+                                                    string name = TvToStr(vals.GetValueOrDefault("Name"));
+                                                    if (string.IsNullOrEmpty(name)) name = TvToStr(vals.GetValueOrDefault("NameSortOrder"));
+                                                    long age = TvToLong(vals.GetValueOrDefault("Age")) ?? 0;
+                                                    string pos = TvToStr(vals.GetValueOrDefault("PositionCombinedString"));
+                                                    if (string.IsNullOrEmpty(pos)) pos = TvToStr(vals.GetValueOrDefault("NaturalPositionShortString"));
+                                                    bool isGk = TvToBool(vals.GetValueOrDefault("IsGoalkeeper"));
+
+                                                    long ca = TvToLong(vals.GetValueOrDefault("PlayerCurrentAbility")) ?? 0;
+                                                    long pa = TvToLong(vals.GetValueOrDefault("PlayerPotentialAbility")) ?? 0;
+                                                    long condition = TvToLongOrDyn(vals.GetValueOrDefault("Condition")) ?? 0;
+                                                    long sharpness = TvToLongOrDyn(vals.GetValueOrDefault("Sharpness")) ?? 0;
+                                                    long fatigue = TvToLongOrDyn(vals.GetValueOrDefault("Fatigue")) ?? 0;
+                                                    long morale = TvToLongOrDyn(vals.GetValueOrDefault("Morale")) ?? 0;
+                                                    string moraleText = TvToStrOrDyn(vals.GetValueOrDefault("MoraleString"));
+                                                    if (string.IsNullOrEmpty(moraleText)) moraleText = TvToStrOrDyn(vals.GetValueOrDefault("Morale"));
+                                                    bool isInjured = TvToBool(vals.GetValueOrDefault("IsInjured"));
+                                                    long suspensions = TvToLong(vals.GetValueOrDefault("SuspensionsCount")) ?? 0;
+                                                    int injuryProneness = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("InjuryProneness")));
+                                                    long wage = TvToLongOrDyn(vals.GetValueOrDefault("ContextContractWeeklyWage")) ?? 0;
+
+                                                    var tvrTv = vals.GetValueOrDefault("TransferValueRange");
+                                                    string valueText = TvToTransferValueRange(tvrTv);
+                                                    long marketValue = TvToTransferValueMax(tvrTv, valueText);
+
+                                                    long? hierHappiness = TvToLongOrDyn(vals.GetValueOrDefault("HierarchyOverallHappinessLevel"));
+                                                    long negCount = TvToLongOrDyn(vals.GetValueOrDefault("HappinessNegativesCount")) ?? 0;
+                                                    bool unhappy = ClubAuditHelper.ComputeIsUnhappy(hierHappiness, negCount, morale);
+
+                                                    var contractRef = vals.GetValueOrDefault("FullContract")?.Get()?.TryCast<InteropReference>();
+                                                    InteropReference injuryRef = null;
+                                                    string syncInjuryText = isInjured
+                                                        ? ExtractSyncInjuryText(vals.GetValueOrDefault("CurrentInjury"), out injuryRef)
+                                                        : "";
+
+                                                    Action<string, int, long, bool, string> emitAuditPlayer = (contractExpiry, contractMonthsLeft, releaseClause, willLeave, injuryText) =>
+                                                    {
+                                                        var sb = new StringBuilder(512);
+                                                        sb.Append("{");
+                                                        sb.Append($"\"refKey\":{MiniJson.Esc(refKey)},");
+                                                        sb.Append($"\"uid\":{MiniJson.Num(uid)},");
+                                                        sb.Append($"\"name\":{MiniJson.Esc(name)},");
+                                                        sb.Append($"\"age\":{MiniJson.Num(age)},");
+                                                        sb.Append($"\"position\":{MiniJson.Esc(pos)},");
+                                                        sb.Append($"\"isGoalkeeper\":{(isGk ? "true" : "false")},");
+                                                        sb.Append($"\"ca\":{MiniJson.Num(ca)},");
+                                                        sb.Append($"\"pa\":{MiniJson.Num(pa)},");
+                                                        sb.Append($"\"condition\":{MiniJson.Num(condition)},");
+                                                        sb.Append($"\"sharpness\":{MiniJson.Num(sharpness)},");
+                                                        sb.Append($"\"fatigue\":{MiniJson.Num(fatigue)},");
+                                                        sb.Append($"\"morale\":{MiniJson.Num(morale)},");
+                                                        sb.Append($"\"moraleText\":{MiniJson.Esc(moraleText)},");
+                                                        sb.Append($"\"isInjured\":{(isInjured ? "true" : "false")},");
+                                                        sb.Append($"\"injuryText\":{MiniJson.Esc(injuryText ?? "")},");
+                                                        sb.Append($"\"suspensions\":{MiniJson.Num(suspensions)},");
+                                                        sb.Append($"\"injuryProneness\":{MiniJson.Num(injuryProneness)},");
+                                                        sb.Append($"\"wage\":{MiniJson.Num(wage)},");
+                                                        sb.Append($"\"marketValue\":{MiniJson.Num(marketValue)},");
+                                                        sb.Append($"\"valueText\":{MiniJson.Esc(valueText)},");
+                                                        sb.Append($"\"releaseClause\":{MiniJson.Num(releaseClause)},");
+                                                        sb.Append($"\"contractExpiry\":{MiniJson.Esc(contractExpiry ?? "")},");
+                                                        sb.Append($"\"contractMonthsLeft\":{MiniJson.Num(contractMonthsLeft)},");
+                                                        sb.Append($"\"willLeave\":{(willLeave ? "true" : "false")},");
+                                                        sb.Append($"\"unhappy\":{(unhappy ? "true" : "false")}");
+                                                        sb.Append("}");
+                                                        items[idx] = sb.ToString();
+                                                        finishAuditIfDone();
+                                                    };
+
+                                                    int subPending = (contractRef != null ? 1 : 0) + (injuryRef != null ? 1 : 0);
+                                                    if (subPending == 0)
+                                                    {
+                                                        emitAuditPlayer("", -1, 0, false, syncInjuryText);
+                                                        return;
+                                                    }
+
+                                                    string resolvedExpiry = "";
+                                                    int resolvedMonthsLeft = -1;
+                                                    long resolvedReleaseClause = 0;
+                                                    bool resolvedWillLeave = false;
+                                                    string resolvedInjText = syncInjuryText;
+
+                                                    Action subDone = () =>
+                                                    {
+                                                        if (Interlocked.Decrement(ref subPending) == 0)
+                                                            emitAuditPlayer(resolvedExpiry, resolvedMonthsLeft, resolvedReleaseClause, resolvedWillLeave, resolvedInjText);
+                                                    };
+
+                                                    if (contractRef != null)
+                                                    {
+                                                        BindObjPropsWithContext(contractRef, cProps, 280, false, _cachedMgrRef, teamRef, clubRef, (cv, ____) =>
+                                                        {
+                                                            try
+                                                            {
+                                                                string endRaw = FormatDateOrStr(cv.GetValueOrDefault("EndDate"));
+                                                                string shortText = TvToStrOrDyn(cv.GetValueOrDefault("EndDateShortText"));
+                                                                if (GameDateFormatHelper.TryParseToIsoDate(endRaw, out string parsedEndIso))
+                                                                    resolvedExpiry = parsedEndIso;
+                                                                else if (GameDateFormatHelper.TryParseToIsoDate(shortText, out string parsedShortIso))
+                                                                    resolvedExpiry = parsedShortIso;
+                                                                else
+                                                                    resolvedExpiry = !string.IsNullOrEmpty(shortText) ? shortText : endRaw;
+
+                                                                bool expSoon = TvToBool(cv.GetValueOrDefault("IsContractExpiringSoon"));
+                                                                resolvedMonthsLeft = ClubAuditHelper.ComputeContractMonthsLeft(resolvedExpiry, gameDate, expSoon);
+                                                                resolvedReleaseClause = TvToMoneyLong(cv.GetValueOrDefault("MinimumFeeReleaseClauseValue"));
+                                                                resolvedWillLeave = TvToBool(cv.GetValueOrDefault("WillLeaveAtEndOfContract"));
+                                                            }
+                                                            catch { }
+                                                            subDone();
+                                                        });
+                                                    }
+
+                                                    if (injuryRef != null)
+                                                    {
+                                                        BindObjPropsWithContext(injuryRef, new List<string> { "InjuryDescription" }, 220, false, _cachedMgrRef, teamRef, clubRef, (iv, ____) =>
+                                                        {
+                                                            try { resolvedInjText = TvToStrOrDyn(iv.GetValueOrDefault("InjuryDescription")); } catch { }
+                                                            subDone();
+                                                        });
+                                                    }
+                                                }
+                                                catch (Exception ex)
+                                                {
+                                                    Plugin.WriteLog($"HandleClubAudit player[{idx}] error: {ex.Message}");
+                                                    items[idx] = null;
+                                                    finishAuditIfDone();
+                                                }
+                                            });
+                                        }
+                                    }
+                                    catch (Exception ex)
+                                    {
+                                        Plugin.WriteLog("HandleClubAudit players error: " + ex);
+                                        onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"clubName\":{MiniJson.Esc(clubName)},\"gameDate\":{MiniJson.Esc(gameDate ?? "")},\"count\":0,\"players\":[]}}");
+                                    }
+                                });
+                            }
+                            catch (Exception ex)
+                            {
+                                Plugin.WriteLog("HandleClubAudit club error: " + ex);
+                                onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"clubName\":\"\",\"gameDate\":{MiniJson.Esc(gameDate ?? "")},\"count\":0,\"players\":[]}}");
+                            }
+                        });
+                    });
+                });
+            });
+        }
+
+        private sealed class SimilarCandidate
+        {
+            public int DbIdx;
+            public InteropReference PersonRef;
+            public string RefKey;
+            public long Uid;
+            public string Name;
+            public long Age;
+            public string Position;
+            public string Nationality;
+            public long Ca;
+            public long Pa;
+            public long EffectivePa;
+            public long Wage;
+            public string ValueRange;
+            public InteropReference ClubRef;
+            public InteropReference ContractRef;
+            public double PosCompat;
+            // Phase 2 fields
+            public string ClubName = "";
+            public string ContractExpiry = "";
+            public int SimilarityPct;
+            public List<SimilarAttrMatch> TopMatchingAttrs;
+            public bool ContractChecked;
+            public bool PassedContractFilter = true;
+        }
+
+        // ==================== /api/similar (v5.0 Find Similar Players) ====================
+        private void HandleSimilar(
+            string refKey,
+            int? maxAgeRaw,
+            int? minPaRaw,
+            bool freeAgentOnly,
+            int? contractMonthsRaw,
+            int? limitRaw,
+            int? scanLimitRaw,
+            int startIdxRaw,
+            Func<bool> isCancelled,
+            Action<string> onDone)
+        {
+            if (!EnsureSubsystems(out var err))
+            {
+                onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(err)},\"scanned\":0,\"count\":0,\"matches\":[]}}");
+                return;
+            }
+            if (string.IsNullOrWhiteSpace(refKey))
+            {
+                onDone("{\"ok\":false,\"error\":\"Missing 'refKey' query parameter\",\"scanned\":0,\"count\":0,\"matches\":[]}");
+                return;
+            }
+
+            int maxAge = SimilarityHelper.ClampMaxAge(maxAgeRaw);
+            int minPa = SimilarityHelper.ClampMinPa(minPaRaw);
+            int contractMonths = SimilarityHelper.ResolveEffectiveContractMonths(freeAgentOnly, contractMonthsRaw);
+            int limit = SimilarityHelper.ClampLimit(limitRaw);
+            int scanLimit = SimilarityHelper.ClampScanLimit(scanLimitRaw);
+            int startIdx = Math.Max(0, Math.Min(startIdxRaw, RefKeyHelper.MaxDbIndex));
+
+            EnsureSaveGuidThen(
+                () => EnsureContextRefsThen(() =>
+                {
+                    Action<string> runWithGameDate = gameDateIso =>
+                    {
+                        ResolveEntity("person", refKey, (sourceRef, rErr) =>
+                        {
+                            if (sourceRef == null)
+                            {
+                                onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(rErr ?? $"Person not found: '{refKey}'")},\"scanned\":0,\"count\":0,\"matches\":[]}}");
+                                return;
+                            }
+                            CaptureSaveGuid(sourceRef);
+
+                            var srcMetaProps = new List<string>
+                            {
+                                "UniqueId", "Name", "NameSortOrder", "Age",
+                                "IsGoalkeeper", "PositionCombinedString", "NaturalPositionShortString",
+                                "PlayerCurrentAbility", "PlayerPotentialAbility"
+                            };
+
+                            BindObjPropsWithContext(sourceRef, srcMetaProps, 500, false, _cachedMgrRef, _cachedTeamRef, _cachedClubRef, (srcMeta, _) =>
+                            {
+                                try
+                                {
+                                    long srcUid = TvToLong(srcMeta.GetValueOrDefault("UniqueId")) ?? 0;
+                                    int srcDbIdx = ExtractCategoryDbIndex(sourceRef, EntityCategory.Person);
+                                    string srcRefKey = RefKeyHelper.BuildRefKey(EntityCategory.Person, srcUid, srcDbIdx, refKey.Trim());
+                                    CacheEntity(srcRefKey, sourceRef);
+                                    if (srcUid > 0) CacheEntity($"p_{MiniJson.Num(srcUid)}", sourceRef);
+
+                                    string srcName = TvToStr(srcMeta.GetValueOrDefault("Name"));
+                                    if (string.IsNullOrEmpty(srcName)) srcName = TvToStr(srcMeta.GetValueOrDefault("NameSortOrder"));
+                                    long srcAge = TvToLong(srcMeta.GetValueOrDefault("Age")) ?? 0;
+                                    bool srcIsGk = TvToBool(srcMeta.GetValueOrDefault("IsGoalkeeper"));
+                                    string srcPos = TvToStr(srcMeta.GetValueOrDefault("PositionCombinedString"));
+                                    if (string.IsNullOrEmpty(srcPos)) srcPos = TvToStr(srcMeta.GetValueOrDefault("NaturalPositionShortString"));
+                                    long srcCa = TvToLong(srcMeta.GetValueOrDefault("PlayerCurrentAbility")) ?? 0;
+                                    long srcPa = TvToLong(srcMeta.GetValueOrDefault("PlayerPotentialAbility")) ?? 0;
+
+                                    string[] attrKeys = srcIsGk ? SimilarityHelper.GkAttrKeys : SimilarityHelper.OutfieldAttrKeys;
+                                    var attrProps = new List<string>(attrKeys);
+
+                                    string sourceJson = $"{{\"refKey\":{MiniJson.Esc(srcRefKey)},\"uid\":{MiniJson.Num(srcUid)},\"name\":{MiniJson.Esc(srcName)},\"age\":{MiniJson.Num(srcAge)},\"position\":{MiniJson.Esc(srcPos)},\"isGoalkeeper\":{(srcIsGk ? "true" : "false")},\"ca\":{MiniJson.Num(srcCa)},\"pa\":{MiniJson.Num(srcPa)}}}";
+
+                                    // Step 2: Read source's 16 archetype attributes (ctx=[human])
+                                    BindObjPropsWithContext(sourceRef, attrProps, 450, false, _cachedMgrRef, _cachedTeamRef, _cachedClubRef, (srcAttrVals, __) =>
+                                    {
+                                        try
+                                        {
+                                            var sourceVec = new int[attrKeys.Length];
+                                            for (int ai = 0; ai < attrKeys.Length; ai++)
+                                            {
+                                                var atv = srcAttrVals.GetValueOrDefault(attrKeys[ai]);
+                                                sourceVec[ai] = CoachingAttrHelper.ClampAttr(TvToAttrInt(atv) ?? TvToLongOrDyn(atv));
+                                            }
+
+                                            // Phase 1: wave scan DatabaseTableType.Person
+                                            var phase1Props = new List<string>
+                                            {
+                                                "UniqueId", "Name", "NameSortOrder", "Age",
+                                                "IsPlayer", "IsGoalkeeper", "IsUnemployed",
+                                                "PositionCombinedString", "NaturalPositionShortString",
+                                                "PlayerCurrentAbility", "PlayerPotentialAbility",
+                                                "NationalityText", "ContextContractWeeklyWage",
+                                                "TransferValueRange", "ContractClub", "FullContract"
+                                            };
+
+                                            var candLock = new object();
+                                            var seenUids = new HashSet<long>();
+                                            var phase1Candidates = new List<SimilarCandidate>();
+                                            int totalScanned = 0;
+
+                                            int maxRawRows = SimilarityHelper.ComputeMaxRawRows(scanLimit, srcIsGk, contractMonths, freeAgentOnly);
+                                            if (startIdx + maxRawRows - 1 > RefKeyHelper.MaxDbIndex)
+                                                maxRawRows = Math.Max(1, RefKeyHelper.MaxDbIndex - startIdx + 1);
+                                            int earlyStopTarget = SimilarityHelper.ComputePhase1EarlyStopTarget(srcIsGk, contractMonths, freeAgentOnly);
+
+                                            Comparison<SimilarCandidate> comparePhase1 = (a, b) =>
+                                            {
+                                                double scoreA = (a.PosCompat >= 0.99 ? 40.0 : (a.PosCompat >= 0.49 ? 20.0 : 0.0)) + a.EffectivePa;
+                                                double scoreB = (b.PosCompat >= 0.99 ? 40.0 : (b.PosCompat >= 0.49 ? 20.0 : 0.0)) + b.EffectivePa;
+                                                int cmp = scoreB.CompareTo(scoreA);
+                                                if (cmp != 0) return cmp;
+                                                cmp = b.Ca.CompareTo(a.Ca);
+                                                if (cmp != 0) return cmp;
+                                                return a.Uid.CompareTo(b.Uid);
+                                            };
+
+                                            Action<List<SimilarCandidate>> runPhase2 = candidates =>
+                                            {
+                                                if (isCancelled != null && isCancelled())
+                                                {
+                                                    onDone("{\"ok\":false,\"error\":\"Request timed out\",\"scanned\":0,\"count\":0,\"matches\":[]}");
+                                                    return;
+                                                }
+
+                                                candidates.Sort(comparePhase1);
+                                                int cap = Math.Min(SimilarityHelper.MaxPhase2Candidates, candidates.Count);
+                                                var shortlist = candidates.GetRange(0, cap);
+
+                                                if (shortlist.Count == 0)
+                                                {
+                                                    onDone($"{{\"ok\":true,\"source\":{sourceJson},\"scanned\":{MiniJson.Num(totalScanned)},\"count\":0,\"matches\":[]}}");
+                                                    return;
+                                                }
+
+                                                int p2Rem = shortlist.Count;
+                                                var cProps = contractMonths > 0
+                                                    ? new List<string> { "EndDate", "EndDateShortText", "IsContractExpiringSoon" }
+                                                    : new List<string> { "EndDateShortText", "EndDate" };
+
+                                                Action finishPhase2IfDone = () =>
+                                                {
+                                                    if (Interlocked.Decrement(ref p2Rem) != 0) return;
+
+                                                    var ranked = shortlist
+                                                        .Where(c => c.PassedContractFilter && c.SimilarityPct > 0)
+                                                        .OrderByDescending(c => c.SimilarityPct)
+                                                        .ThenByDescending(c => c.EffectivePa)
+                                                        .ThenByDescending(c => c.Ca)
+                                                        .ThenBy(c => c.Uid)
+                                                        .Take(limit)
+                                                        .ToList();
+
+                                                    var matchJsons = new List<string>(ranked.Count);
+                                                    for (int ri = 0; ri < ranked.Count; ri++)
+                                                    {
+                                                        var m = ranked[ri];
+                                                        CacheEntity(m.RefKey, m.PersonRef);
+                                                        if (m.Uid > 0) CacheEntity($"p_{MiniJson.Num(m.Uid)}", m.PersonRef);
+
+                                                        var msb = new StringBuilder(384);
+                                                        msb.Append("{");
+                                                        msb.Append($"\"refKey\":{MiniJson.Esc(m.RefKey)},");
+                                                        msb.Append($"\"uid\":{MiniJson.Num(m.Uid)},");
+                                                        msb.Append($"\"name\":{MiniJson.Esc(m.Name)},");
+                                                        msb.Append($"\"age\":{MiniJson.Num(m.Age)},");
+                                                        msb.Append($"\"position\":{MiniJson.Esc(m.Position)},");
+                                                        msb.Append($"\"nationality\":{MiniJson.Esc(m.Nationality)},");
+                                                        msb.Append($"\"clubName\":{MiniJson.Esc(m.ClubName ?? "")},");
+                                                        msb.Append($"\"ca\":{MiniJson.Num(m.Ca)},");
+                                                        msb.Append($"\"pa\":{MiniJson.Num(m.Pa)},");
+                                                        msb.Append($"\"wage\":{MiniJson.Num(m.Wage)},");
+                                                        msb.Append($"\"value\":{MiniJson.Esc(m.ValueRange ?? "")},");
+                                                        msb.Append($"\"contractExpiry\":{MiniJson.Esc(m.ContractExpiry ?? "")},");
+                                                        msb.Append($"\"similarityPct\":{MiniJson.Num(m.SimilarityPct)},");
+                                                        msb.Append("\"topMatchingAttrs\":[");
+                                                        if (m.TopMatchingAttrs != null)
+                                                        {
+                                                            for (int ti = 0; ti < m.TopMatchingAttrs.Count; ti++)
+                                                            {
+                                                                if (ti > 0) msb.Append(",");
+                                                                var ta = m.TopMatchingAttrs[ti];
+                                                                msb.Append($"{{\"key\":{MiniJson.Esc(ta.Key)},\"sourceVal\":{MiniJson.Num(ta.SourceVal)},\"targetVal\":{MiniJson.Num(ta.TargetVal)}}}");
+                                                            }
+                                                        }
+                                                        msb.Append("]}");
+                                                        matchJsons.Add(msb.ToString());
+                                                    }
+
+                                                    onDone($"{{\"ok\":true,\"source\":{sourceJson},\"scanned\":{MiniJson.Num(totalScanned)},\"count\":{MiniJson.Num(matchJsons.Count)},\"matches\":[{string.Join(",", matchJsons)}]}}");
+                                                };
+
+                                                for (int ci = 0; ci < shortlist.Count; ci++)
+                                                {
+                                                    var cand = shortlist[ci];
+                                                    bool needContractBind = cand.ContractRef != null && !cand.ContractChecked;
+                                                    int subPending = 1 + (cand.ClubRef != null ? 1 : 0) + (needContractBind ? 1 : 0);
+                                                    var candVec = new int[attrKeys.Length];
+                                                    bool expiringSoon = false;
+                                                    string contractIso = "";
+
+                                                    Action candSubDone = () =>
+                                                    {
+                                                        if (Interlocked.Decrement(ref subPending) != 0) return;
+                                                        try
+                                                        {
+                                                            if (contractMonths > 0 && !cand.ContractChecked)
+                                                            {
+                                                                cand.PassedContractFilter = ScoutFilterHelper.IsContractExpiringWithinMonths(
+                                                                    !string.IsNullOrEmpty(contractIso) ? contractIso : cand.ContractExpiry,
+                                                                    expiringSoon,
+                                                                    gameDateIso,
+                                                                    contractMonths);
+                                                                cand.ContractChecked = true;
+                                                            }
+                                                            if (cand.PassedContractFilter)
+                                                            {
+                                                                cand.SimilarityPct = SimilarityHelper.ComputeSimilarity(
+                                                                    sourceVec,
+                                                                    candVec,
+                                                                    srcPos,
+                                                                    cand.Position,
+                                                                    attrKeys,
+                                                                    out var topAttrs);
+                                                                cand.TopMatchingAttrs = topAttrs;
+                                                            }
+                                                        }
+                                                        catch (Exception ex)
+                                                        {
+                                                            Plugin.WriteLog($"HandleSimilar phase2[{cand.DbIdx}] error: {ex.Message}");
+                                                            cand.PassedContractFilter = false;
+                                                        }
+                                                        finally
+                                                        {
+                                                            finishPhase2IfDone();
+                                                        }
+                                                    };
+
+                                                    // Bind candidate's 16 archetype attributes (ctx=[human])
+                                                    BindObjPropsWithContext(cand.PersonRef, attrProps, 400, false, _cachedMgrRef, _cachedTeamRef, _cachedClubRef, (av, ___) =>
+                                                    {
+                                                        try
+                                                        {
+                                                            for (int ai = 0; ai < attrKeys.Length; ai++)
+                                                            {
+                                                                var atv = av.GetValueOrDefault(attrKeys[ai]);
+                                                                candVec[ai] = CoachingAttrHelper.ClampAttr(TvToAttrInt(atv) ?? TvToLongOrDyn(atv));
+                                                            }
+                                                        }
+                                                        catch { }
+                                                        candSubDone();
+                                                    });
+
+                                                    if (cand.ClubRef != null)
+                                                    {
+                                                        BindObjProps(cand.ClubRef, new List<string> { "Name" }, 220, false, (cv, ___) =>
+                                                        {
+                                                            try { cand.ClubName = TvToStr(cv.GetValueOrDefault("Name")); } catch { }
+                                                            candSubDone();
+                                                        });
+                                                    }
+
+                                                    if (needContractBind)
+                                                    {
+                                                        BindObjPropsWithContext(cand.ContractRef, cProps, 250, false, _cachedMgrRef, _cachedTeamRef, _cachedClubRef, (cv, ___) =>
+                                                        {
+                                                            try
+                                                            {
+                                                                string endRaw = FormatDateOrStr(cv.GetValueOrDefault("EndDate"));
+                                                                string shortText = TvToStrOrDyn(cv.GetValueOrDefault("EndDateShortText"));
+                                                                if (GameDateFormatHelper.TryParseToIsoDate(endRaw, out string parsedEndIso))
+                                                                    contractIso = parsedEndIso;
+                                                                else if (GameDateFormatHelper.TryParseToIsoDate(shortText, out string parsedShortIso))
+                                                                    contractIso = parsedShortIso;
+                                                                cand.ContractExpiry = !string.IsNullOrEmpty(contractIso)
+                                                                    ? contractIso
+                                                                    : (!string.IsNullOrEmpty(shortText) ? shortText : endRaw);
+                                                                if (contractMonths > 0)
+                                                                    expiringSoon = TvToBool(cv.GetValueOrDefault("IsContractExpiringSoon"));
+                                                            }
+                                                            catch { }
+                                                            candSubDone();
+                                                        });
+                                                    }
+                                                }
+                                            };
+
+                                            Action runAfterPhase1 = () =>
+                                            {
+                                                if (isCancelled != null && isCancelled())
+                                                {
+                                                    onDone("{\"ok\":false,\"error\":\"Request timed out\",\"scanned\":0,\"count\":0,\"matches\":[]}");
+                                                    return;
+                                                }
+
+                                                List<SimilarCandidate> snapshot;
+                                                lock (candLock)
+                                                {
+                                                    snapshot = new List<SimilarCandidate>(phase1Candidates);
+                                                }
+
+                                                if (contractMonths <= 0 || snapshot.Count == 0)
+                                                {
+                                                    runPhase2(snapshot);
+                                                    return;
+                                                }
+
+                                                // Pre-slice contract-expiry filter wave (waves of 40 across up to 240 candidates)
+                                                snapshot.Sort(comparePhase1);
+                                                int poolCap = Math.Min(SimilarityHelper.MaxContractCheckCandidates, snapshot.Count);
+                                                var contractPool = snapshot.GetRange(0, poolCap);
+                                                var contractCheckProps = new List<string> { "EndDate", "EndDateShortText", "IsContractExpiringSoon" };
+                                                int passedCount = 0;
+
+                                                Action<int> runContractWave = null;
+                                                runContractWave = offset =>
+                                                {
+                                                    if (isCancelled != null && isCancelled())
+                                                    {
+                                                        onDone("{\"ok\":false,\"error\":\"Request timed out\",\"scanned\":0,\"count\":0,\"matches\":[]}");
+                                                        return;
+                                                    }
+
+                                                    if (offset >= contractPool.Count || Volatile.Read(ref passedCount) >= SimilarityHelper.MaxPhase2Candidates)
+                                                    {
+                                                        var expiring = contractPool
+                                                            .Where(c => c.ContractChecked && c.PassedContractFilter)
+                                                            .ToList();
+                                                        runPhase2(expiring);
+                                                        return;
+                                                    }
+
+                                                    int batchCount = Math.Min(SimilarityHelper.ContractCheckWaveSize, contractPool.Count - offset);
+                                                    int batchRem = batchCount;
+
+                                                    Action finishContractSlot = () =>
+                                                    {
+                                                        if (Interlocked.Decrement(ref batchRem) == 0)
+                                                            runContractWave(offset + batchCount);
+                                                    };
+
+                                                    for (int bi = 0; bi < batchCount; bi++)
+                                                    {
+                                                        var cand = contractPool[offset + bi];
+                                                        if (cand.ContractRef == null)
+                                                        {
+                                                            cand.ContractChecked = true;
+                                                            cand.PassedContractFilter = false;
+                                                            finishContractSlot();
+                                                            continue;
+                                                        }
+
+                                                        BindObjPropsWithContext(cand.ContractRef, contractCheckProps, 250, false, _cachedMgrRef, _cachedTeamRef, _cachedClubRef, (cv, ___) =>
+                                                        {
+                                                            try
+                                                            {
+                                                                string endRaw = FormatDateOrStr(cv.GetValueOrDefault("EndDate"));
+                                                                string shortText = TvToStrOrDyn(cv.GetValueOrDefault("EndDateShortText"));
+                                                                string contractIso = "";
+                                                                if (GameDateFormatHelper.TryParseToIsoDate(endRaw, out string parsedEndIso))
+                                                                    contractIso = parsedEndIso;
+                                                                else if (GameDateFormatHelper.TryParseToIsoDate(shortText, out string parsedShortIso))
+                                                                    contractIso = parsedShortIso;
+                                                                cand.ContractExpiry = !string.IsNullOrEmpty(contractIso)
+                                                                    ? contractIso
+                                                                    : (!string.IsNullOrEmpty(shortText) ? shortText : endRaw);
+                                                                bool expiringSoon = TvToBool(cv.GetValueOrDefault("IsContractExpiringSoon"));
+                                                                bool passed = ScoutFilterHelper.IsContractExpiringWithinMonths(
+                                                                    !string.IsNullOrEmpty(contractIso) ? contractIso : cand.ContractExpiry,
+                                                                    expiringSoon,
+                                                                    gameDateIso,
+                                                                    contractMonths);
+                                                                cand.PassedContractFilter = passed;
+                                                                cand.ContractChecked = true;
+                                                                if (passed)
+                                                                    Interlocked.Increment(ref passedCount);
+                                                            }
+                                                            catch (Exception ex)
+                                                            {
+                                                                Plugin.WriteLog($"HandleSimilar contractWave[{cand.DbIdx}] error: {ex.Message}");
+                                                                cand.PassedContractFilter = false;
+                                                                cand.ContractChecked = true;
+                                                            }
+                                                            finally
+                                                            {
+                                                                finishContractSlot();
+                                                            }
+                                                        });
+                                                    }
+                                                };
+
+                                                runContractWave(0);
+                                            };
+
+                                            Action<int> runWave = null;
+                                            runWave = waveOffset =>
+                                            {
+                                                if (isCancelled != null && isCancelled())
+                                                {
+                                                    onDone("{\"ok\":false,\"error\":\"Request timed out\",\"scanned\":0,\"count\":0,\"matches\":[]}");
+                                                    return;
+                                                }
+                                                if (waveOffset >= maxRawRows)
+                                                {
+                                                    runAfterPhase1();
+                                                    return;
+                                                }
+                                                if (earlyStopTarget > 0)
+                                                {
+                                                    int currentCount;
+                                                    lock (candLock) currentCount = phase1Candidates.Count;
+                                                    if (currentCount >= earlyStopTarget)
+                                                    {
+                                                        runAfterPhase1();
+                                                        return;
+                                                    }
+                                                }
+
+                                                int waveCount = Math.Min(SimilarityHelper.WaveSize, maxRawRows - waveOffset);
+                                                int waveRem = waveCount;
+
+                                                Action finishSlot = () =>
+                                                {
+                                                    if (Interlocked.Decrement(ref waveRem) == 0)
+                                                    {
+                                                        totalScanned += waveCount;
+                                                        runWave(waveOffset + waveCount);
+                                                    }
+                                                };
+
+                                                for (int i = 0; i < waveCount; i++)
+                                                {
+                                                    int dbIdx = startIdx + waveOffset + i;
+                                                    InteropReference pref;
+                                                    try
+                                                    {
+                                                        pref = CreateDbRef(EntityCategory.Person, dbIdx);
+                                                    }
+                                                    catch
+                                                    {
+                                                        finishSlot();
+                                                        continue;
+                                                    }
+
+                                                    BindObjPropsWithContext(pref, phase1Props, 360, false, _cachedMgrRef, _cachedTeamRef, _cachedClubRef, (vals, ___) =>
+                                                    {
+                                                        try
+                                                        {
+                                                            long uid = TvToLong(vals.GetValueOrDefault("UniqueId")) ?? 0;
+                                                            string name = TvToStr(vals.GetValueOrDefault("Name"));
+                                                            if (string.IsNullOrEmpty(name)) name = TvToStr(vals.GetValueOrDefault("NameSortOrder"));
+
+                                                            if (uid > 0 && uid != srcUid && !string.IsNullOrEmpty(name))
+                                                            {
+                                                                long ca = TvToLong(vals.GetValueOrDefault("PlayerCurrentAbility")) ?? 0;
+                                                                long pa = TvToLong(vals.GetValueOrDefault("PlayerPotentialAbility")) ?? 0;
+                                                                bool isPlayer = TvToBool(vals.GetValueOrDefault("IsPlayer")) || IsPlayerAbilities(ca, pa);
+                                                                bool isGk = TvToBool(vals.GetValueOrDefault("IsGoalkeeper"));
+                                                                long age = TvToLong(vals.GetValueOrDefault("Age")) ?? 0;
+                                                                long effPa = ScoutFilterHelper.EffectivePotential(pa);
+
+                                                                if (isPlayer && isGk == srcIsGk && age > 0 && age <= maxAge && effPa >= minPa)
+                                                                {
+                                                                    var clubRef = vals.GetValueOrDefault("ContractClub")?.Get()?.TryCast<InteropReference>();
+                                                                    var contractRef = vals.GetValueOrDefault("FullContract")?.Get()?.TryCast<InteropReference>();
+                                                                    bool isUnemployed = TvToBool(vals.GetValueOrDefault("IsUnemployed")) || clubRef == null;
+
+                                                                    bool passFree = !freeAgentOnly || isUnemployed;
+                                                                    bool passContractPresence = contractMonths <= 0 || contractRef != null;
+
+                                                                    if (passFree && passContractPresence)
+                                                                    {
+                                                                        string pos = TvToStr(vals.GetValueOrDefault("PositionCombinedString"));
+                                                                        if (string.IsNullOrEmpty(pos)) pos = TvToStr(vals.GetValueOrDefault("NaturalPositionShortString"));
+                                                                        string nat = TvToStr(vals.GetValueOrDefault("NationalityText"));
+                                                                        long wage = TvToLongOrDyn(vals.GetValueOrDefault("ContextContractWeeklyWage")) ?? 0;
+                                                                        string valRange = TvToTransferValueRange(vals.GetValueOrDefault("TransferValueRange"));
+                                                                        string candRefKey = RefKeyHelper.BuildRefKey(EntityCategory.Person, uid, dbIdx);
+
+                                                                        lock (candLock)
+                                                                        {
+                                                                            if (seenUids.Add(uid))
+                                                                            {
+                                                                                phase1Candidates.Add(new SimilarCandidate
+                                                                                {
+                                                                                    DbIdx = dbIdx,
+                                                                                    PersonRef = pref,
+                                                                                    RefKey = candRefKey,
+                                                                                    Uid = uid,
+                                                                                    Name = name,
+                                                                                    Age = age,
+                                                                                    Position = pos,
+                                                                                    Nationality = nat,
+                                                                                    Ca = ca,
+                                                                                    Pa = pa,
+                                                                                    EffectivePa = effPa,
+                                                                                    Wage = wage,
+                                                                                    ValueRange = valRange,
+                                                                                    ClubRef = clubRef,
+                                                                                    ContractRef = contractRef,
+                                                                                    PosCompat = SimilarityHelper.ComputePositionCompatibility(srcPos, pos)
+                                                                                });
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                        catch (Exception ex)
+                                                        {
+                                                            Plugin.WriteLog($"HandleSimilar wave[{dbIdx}] error: {ex.Message}");
+                                                        }
+                                                        finally
+                                                        {
+                                                            finishSlot();
+                                                        }
+                                                    });
+                                                }
+                                            };
+
+                                            runWave(0);
+                                        }
+                                        catch (Exception ex)
+                                        {
+                                            Plugin.WriteLog("HandleSimilar srcAttrs error: " + ex);
+                                            onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"scanned\":0,\"count\":0,\"matches\":[]}}");
+                                        }
+                                    });
+                                }
+                                catch (Exception ex)
+                                {
+                                    Plugin.WriteLog("HandleSimilar srcMeta error: " + ex);
+                                    onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"scanned\":0,\"count\":0,\"matches\":[]}}");
+                                }
+                            });
+                        });
+                    };
+
+                    if (contractMonths > 0)
+                        EnsureGameDateIsoThen(gd => runWithGameDate(gd ?? ""));
+                    else
+                        runWithGameDate(_cachedGameDateIso ?? "");
+                }),
+                guidErr => onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(guidErr)},\"scanned\":0,\"count\":0,\"matches\":[]}}"));
+        }
+
+        // ==================== /api/opposition (v5.0 Opposition Scout) ====================
+        private void HandleOpposition(string clubRefKey, Action<string> onDone)
+        {
+            if (!EnsureSubsystems(out var err))
+            {
+                onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(err)},\"count\":0,\"players\":[]}}");
+                return;
+            }
+
+            EnsureContextRefsThen(() =>
+            {
+                ResolveEntity("club", clubRefKey, (oppClubRef, rErr) =>
+                {
+                    if (oppClubRef == null)
+                    {
+                        onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(rErr ?? "Club not found")},\"count\":0,\"players\":[]}}");
+                        return;
+                    }
+                    CaptureSaveGuid(oppClubRef);
+
+                    var clubProps = new List<string>(OppositionHelper.OppositionClubProps);
+                    BindObjPropsWithContext(oppClubRef, clubProps, 500, false, _cachedMgrRef, _cachedTeamRef, oppClubRef, (cVals, _) =>
+                    {
+                        try
+                        {
+                            long clubUid = TvToLong(cVals.GetValueOrDefault("UniqueId")) ?? 0;
+                            string clubName = TvToStr(cVals.GetValueOrDefault("Name"));
+                            long clubRep = TvToLongOrDyn(cVals.GetValueOrDefault("Reputation")) ?? 0;
+                            int clubDbIdx = ExtractCategoryDbIndex(oppClubRef, EntityCategory.Club);
+                            string resolvedClubRefKey = RefKeyHelper.BuildRefKey(EntityCategory.Club, clubUid, clubDbIdx, string.IsNullOrWhiteSpace(clubRefKey) ? "club" : clubRefKey.Trim());
+                            CacheEntity(resolvedClubRefKey, oppClubRef);
+                            if (clubUid > 0) CacheEntity($"c_{MiniJson.Num(clubUid)}", oppClubRef);
+
+                            var oppMainTeam = cVals.GetValueOrDefault("MainTeam")?.Get()?.TryCast<InteropReference>();
+                            if (oppMainTeam == null)
+                            {
+                                var teams = cVals.GetValueOrDefault("Teams")?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>();
+                                if (teams != null && teams.Count > 0)
+                                    oppMainTeam = teams[0]?.Get()?.TryCast<InteropReference>();
+                            }
+
+                            if (oppMainTeam == null)
+                            {
+                                string emptyClubJson = $"{{\"refKey\":{MiniJson.Esc(resolvedClubRefKey)},\"uid\":{MiniJson.Num(clubUid)},\"name\":{MiniJson.Esc(clubName)},\"reputation\":{MiniJson.Num(clubRep)},\"managerName\":\"\",\"managerCa\":0}}";
+                                onDone($"{{\"ok\":true,\"club\":{emptyClubJson},\"count\":0,\"players\":[]}}");
+                                return;
+                            }
+
+                            var teamProps = new List<string>(OppositionHelper.OppositionTeamProps);
+                            BindObjPropsWithContext(oppMainTeam, teamProps, 550, false, _cachedMgrRef, oppMainTeam, oppClubRef, (tVals, __) =>
+                            {
+                                try
+                                {
+                                    var mgrRef = tVals.GetValueOrDefault("Manager")?.Get()?.TryCast<InteropReference>();
+                                    var list = tVals.GetValueOrDefault("Players")?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>();
+                                    int count = OppositionHelper.ClampPlayerCount(list != null ? list.Count : 0);
+
+                                    string managerName = "";
+                                    long managerCa = 0;
+                                    var playerJsons = new string[count];
+
+                                    int totalPending = (mgrRef != null ? 1 : 0) + count;
+                                    Action emitOpposition = () =>
+                                    {
+                                        var valid = playerJsons.Where(x => x != null).ToList();
+                                        string clubJson = $"{{\"refKey\":{MiniJson.Esc(resolvedClubRefKey)},\"uid\":{MiniJson.Num(clubUid)},\"name\":{MiniJson.Esc(clubName)},\"reputation\":{MiniJson.Num(clubRep)},\"managerName\":{MiniJson.Esc(managerName)},\"managerCa\":{MiniJson.Num(managerCa)}}}";
+                                        onDone($"{{\"ok\":true,\"club\":{clubJson},\"count\":{MiniJson.Num(valid.Count)},\"players\":[{string.Join(",", valid)}]}}");
+                                    };
+
+                                    if (totalPending == 0)
+                                    {
+                                        emitOpposition();
+                                        return;
+                                    }
+
+                                    Action partDone = () =>
+                                    {
+                                        if (Interlocked.Decrement(ref totalPending) == 0)
+                                            emitOpposition();
+                                    };
+
+                                    if (mgrRef != null)
+                                    {
+                                        var mgrProps = new List<string>(OppositionHelper.OppositionManagerProps);
+                                        BindObjPropsWithContext(mgrRef, mgrProps, 400, false, _cachedMgrRef, oppMainTeam, oppClubRef, (mv, ___) =>
+                                        {
+                                            try
+                                            {
+                                                long mUid = TvToLong(mv.GetValueOrDefault("UniqueId")) ?? 0;
+                                                string mName = TvToStr(mv.GetValueOrDefault("Name"));
+                                                if (string.IsNullOrEmpty(mName)) mName = TvToStr(mv.GetValueOrDefault("NameSortOrder"));
+                                                managerName = mName;
+                                                managerCa = TvToLong(mv.GetValueOrDefault("NonPlayerCurrentAbility")) ?? 0;
+                                                int mDbIdx = ExtractCategoryDbIndex(mgrRef, EntityCategory.Person);
+                                                if (mDbIdx >= 0) CacheEntity(RefKeyHelper.BuildRefKey(EntityCategory.Person, mUid, mDbIdx), mgrRef);
+                                                if (mUid > 0) CacheEntity($"p_{MiniJson.Num(mUid)}", mgrRef);
+                                            }
+                                            catch { }
+                                            finally { partDone(); }
+                                        });
+                                    }
+
+                                    var pProps = new List<string>(OppositionHelper.OppositionPlayerProps);
+                                    for (int i = 0; i < count; i++)
+                                    {
+                                        int idx = i;
+                                        InteropReference pref = null;
+                                        try { pref = list[i]?.Get()?.TryCast<InteropReference>(); } catch { }
+                                        if (pref == null)
+                                        {
+                                            partDone();
+                                            continue;
+                                        }
+                                        CaptureSaveGuid(pref);
+
+                                        BindObjPropsWithContext(pref, pProps, 550, false, _cachedMgrRef, oppMainTeam, oppClubRef, (vals, ___) =>
+                                        {
+                                            try
+                                            {
+                                                long uid = TvToLong(vals.GetValueOrDefault("UniqueId")) ?? 0;
+                                                int dbIdx = ExtractCategoryDbIndex(pref, EntityCategory.Person);
+                                                string pRefKey = RefKeyHelper.BuildRefKey(EntityCategory.Person, uid, dbIdx, $"opp_{MiniJson.Num(idx)}");
+                                                CacheEntity(pRefKey, pref);
+                                                if (uid > 0) CacheEntity($"p_{MiniJson.Num(uid)}", pref);
+
+                                                string name = TvToStr(vals.GetValueOrDefault("Name"));
+                                                if (string.IsNullOrEmpty(name)) name = TvToStr(vals.GetValueOrDefault("NameSortOrder"));
+                                                long age = TvToLong(vals.GetValueOrDefault("Age")) ?? 0;
+                                                string pos = TvToStr(vals.GetValueOrDefault("PositionCombinedString"));
+                                                if (string.IsNullOrEmpty(pos)) pos = TvToStr(vals.GetValueOrDefault("NaturalPositionShortString"));
+                                                bool isGk = TvToBool(vals.GetValueOrDefault("IsGoalkeeper"));
+
+                                                long ca = TvToLong(vals.GetValueOrDefault("PlayerCurrentAbility")) ?? 0;
+                                                long pa = TvToLong(vals.GetValueOrDefault("PlayerPotentialAbility")) ?? 0;
+                                                long condition = TvToLongOrDyn(vals.GetValueOrDefault("Condition")) ?? 0;
+                                                long sharpness = TvToLongOrDyn(vals.GetValueOrDefault("Sharpness")) ?? 0;
+                                                long fatigue = TvToLongOrDyn(vals.GetValueOrDefault("Fatigue")) ?? 0;
+                                                long morale = TvToLongOrDyn(vals.GetValueOrDefault("Morale")) ?? 0;
+                                                string moraleText = TvToStrOrDyn(vals.GetValueOrDefault("MoraleString"));
+                                                if (string.IsNullOrEmpty(moraleText)) moraleText = TvToStrOrDyn(vals.GetValueOrDefault("Morale"));
+                                                bool isInjured = TvToBool(vals.GetValueOrDefault("IsInjured"));
+                                                long suspensions = TvToLong(vals.GetValueOrDefault("SuspensionsCount")) ?? 0;
+
+                                                int composure = OppositionHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("AttributeComposure")));
+                                                int bravery = OppositionHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("AttributeBravery")));
+                                                int concentration = OppositionHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("AttributeConcentration")));
+                                                int anticipation = OppositionHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("AttributeAnticipation")));
+                                                int pace = OppositionHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("AttributePace")));
+                                                int acceleration = OppositionHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("AttributeAcceleration")));
+                                                int finishing = OppositionHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("AttributeFinishing")));
+                                                int importantMatches = OppositionHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("ImportantMatches")));
+                                                int consistency = OppositionHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("Consistency")));
+                                                int dirtiness = OppositionHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("Dirtiness")));
+                                                int injuryProneness = OppositionHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("InjuryProneness")));
+
+                                                InteropReference injuryRef = null;
+                                                string syncInjText = isInjured
+                                                    ? ExtractSyncInjuryText(vals.GetValueOrDefault("CurrentInjury"), out injuryRef)
+                                                    : "";
+
+                                                Action<string> emitOppPlayer = injuryText =>
+                                                {
+                                                    var sb = new StringBuilder(512);
+                                                    sb.Append("{");
+                                                    sb.Append($"\"refKey\":{MiniJson.Esc(pRefKey)},");
+                                                    sb.Append($"\"uid\":{MiniJson.Num(uid)},");
+                                                    sb.Append($"\"name\":{MiniJson.Esc(name)},");
+                                                    sb.Append($"\"age\":{MiniJson.Num(age)},");
+                                                    sb.Append($"\"position\":{MiniJson.Esc(pos)},");
+                                                    sb.Append($"\"isGoalkeeper\":{(isGk ? "true" : "false")},");
+                                                    sb.Append($"\"ca\":{MiniJson.Num(ca)},");
+                                                    sb.Append($"\"pa\":{MiniJson.Num(pa)},");
+                                                    sb.Append($"\"condition\":{MiniJson.Num(condition)},");
+                                                    sb.Append($"\"sharpness\":{MiniJson.Num(sharpness)},");
+                                                    sb.Append($"\"fatigue\":{MiniJson.Num(fatigue)},");
+                                                    sb.Append($"\"morale\":{MiniJson.Num(morale)},");
+                                                    sb.Append($"\"moraleText\":{MiniJson.Esc(moraleText)},");
+                                                    sb.Append($"\"isInjured\":{(isInjured ? "true" : "false")},");
+                                                    sb.Append($"\"injuryText\":{MiniJson.Esc(injuryText ?? "")},");
+                                                    sb.Append($"\"suspensions\":{MiniJson.Num(suspensions)},");
+                                                    sb.Append($"\"composure\":{MiniJson.Num(composure)},");
+                                                    sb.Append($"\"bravery\":{MiniJson.Num(bravery)},");
+                                                    sb.Append($"\"concentration\":{MiniJson.Num(concentration)},");
+                                                    sb.Append($"\"anticipation\":{MiniJson.Num(anticipation)},");
+                                                    sb.Append($"\"pace\":{MiniJson.Num(pace)},");
+                                                    sb.Append($"\"acceleration\":{MiniJson.Num(acceleration)},");
+                                                    sb.Append($"\"finishing\":{MiniJson.Num(finishing)},");
+                                                    sb.Append($"\"importantMatches\":{MiniJson.Num(importantMatches)},");
+                                                    sb.Append($"\"consistency\":{MiniJson.Num(consistency)},");
+                                                    sb.Append($"\"dirtiness\":{MiniJson.Num(dirtiness)},");
+                                                    sb.Append($"\"injuryProneness\":{MiniJson.Num(injuryProneness)}");
+                                                    sb.Append("}");
+                                                    playerJsons[idx] = sb.ToString();
+                                                    partDone();
+                                                };
+
+                                                if (injuryRef != null)
+                                                {
+                                                    BindObjPropsWithContext(injuryRef, new List<string> { "InjuryDescription" }, 220, false, _cachedMgrRef, oppMainTeam, oppClubRef, (iv, ____) =>
+                                                    {
+                                                        string txt = syncInjText;
+                                                        try { txt = TvToStrOrDyn(iv.GetValueOrDefault("InjuryDescription")); } catch { }
+                                                        emitOppPlayer(txt);
+                                                    });
+                                                }
+                                                else
+                                                {
+                                                    emitOppPlayer(syncInjText);
+                                                }
+                                            }
+                                            catch (Exception ex)
+                                            {
+                                                Plugin.WriteLog($"HandleOpposition player[{idx}] error: {ex.Message}");
+                                                playerJsons[idx] = null;
+                                                partDone();
+                                            }
+                                        });
+                                    }
+                                }
+                                catch (Exception ex)
+                                {
+                                    Plugin.WriteLog("HandleOpposition team error: " + ex);
+                                    onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"count\":0,\"players\":[]}}");
+                                }
+                            });
+                        }
+                        catch (Exception ex)
+                        {
+                            Plugin.WriteLog("HandleOpposition club error: " + ex);
+                            onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"count\":0,\"players\":[]}}");
+                        }
+                    });
+                });
+            });
+        }
+
         // ==================== HTTP Server ====================
         private void StartHttpServer()
         {
@@ -12706,6 +14603,22 @@ namespace FM27StudioBridge
                             case "/api/shortlists":
                                 int? slIdx = int.TryParse(qs["index"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int sli) ? sli : (int?)null;
                                 HandleShortlists(qs["kind"] ?? "player", slIdx, isCancelled, res => tcs.TrySetResult(res));
+                                break;
+                            case "/api/club/audit":
+                                HandleClubAudit(qs["clubRefKey"] ?? qs["refKey"], res => tcs.TrySetResult(res));
+                                break;
+                            case "/api/similar":
+                                int? simMaxAge = int.TryParse(qs["maxAge"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int sma) ? sma : (int?)null;
+                                int? simMinPa = int.TryParse(qs["minPa"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int smpa) ? smpa : (int?)null;
+                                bool simFree = ScoutFilterHelper.ParseBoolFlag(qs["freeAgent"]);
+                                int? simContractMonths = int.TryParse(qs["contractMonths"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int scm) ? scm : (int?)null;
+                                int? simLimit = int.TryParse(qs["limit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int slm) ? slm : (int?)null;
+                                int? simScanLimit = int.TryParse(qs["scanLimit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int ssl) ? ssl : (int?)null;
+                                int simStart = int.TryParse(qs["start"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int sst) ? sst : 0;
+                                HandleSimilar(qs["refKey"], simMaxAge, simMinPa, simFree, simContractMonths, simLimit, simScanLimit, simStart, isCancelled, res => tcs.TrySetResult(res));
+                                break;
+                            case "/api/opposition":
+                                HandleOpposition(qs["clubRefKey"] ?? qs["refKey"], res => tcs.TrySetResult(res));
                                 break;
                             default:
                                 tcs.TrySetResult("{\"ok\":false,\"error\":\"Unknown endpoint\"}");

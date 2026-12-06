@@ -4,7 +4,10 @@ import type {
   AppSettings,
   BatchSetFieldResultItem,
   BatchSetFieldsResponse,
+  ClubAuditPlayer,
+  ClubAuditResponse,
   DbSearchResponse,
+  DevSnapshot,
   EditorTableDetail,
   EditorTableRow,
   EntityResponse,
@@ -15,6 +18,8 @@ import type {
   MovePersonRequest,
   MovePersonResponse,
   NationsResponse,
+  OppositionPlayer,
+  OppositionScoutResponse,
   PersonSeasonStats,
   PresetItem,
   RawEditorTableDetail,
@@ -23,6 +28,8 @@ import type {
   ScanItem,
   SetFieldResponse,
   ShortlistResponse,
+  SimilarPlayerMatch,
+  SimilarPlayersResponse,
   SquadPlayer,
   StaffResponse,
   StatusResponse,
@@ -48,6 +55,7 @@ const STORAGE_KEYS = {
   actionLog: "fm27_action_log",
   freezes: "fm27_freezes",
   settings: "fm27_settings",
+  devSnapshots: "fm27_dev_snapshots",
 } as const;
 
 const VALID_ACCENTS = new Set<ThemeAccent>([
@@ -768,6 +776,112 @@ export const bridgeApi = {
       error: res.error,
     };
   },
+
+  // ---- v5.0 Club Audit, Similar Player Finder, Opposition Scout ----
+
+  getClubAudit: async (): Promise<ClubAuditResponse> => {
+    const res = await fetchJson<Partial<ClubAuditResponse>>("/api/club/audit");
+    const players: ClubAuditPlayer[] = Array.isArray(res.players)
+      ? res.players
+      : [];
+    return {
+      ok: res.ok ?? !res.error,
+      clubName: res.clubName ?? "",
+      gameDate: res.gameDate ?? "",
+      count: typeof res.count === "number" ? res.count : players.length,
+      players,
+      error: res.error,
+    };
+  },
+
+  findSimilarPlayers: async (
+    refKey: string,
+    opts?: {
+      maxAge?: number;
+      minPa?: number;
+      freeAgent?: boolean;
+      contractMonths?: number;
+      limit?: number;
+      scanLimit?: number;
+    }
+  ): Promise<SimilarPlayersResponse> => {
+    const qs = new URLSearchParams({ refKey });
+    if (opts?.maxAge !== undefined && Number.isFinite(opts.maxAge)) {
+      qs.set("maxAge", String(opts.maxAge));
+    }
+    if (opts?.minPa !== undefined && Number.isFinite(opts.minPa)) {
+      qs.set("minPa", String(opts.minPa));
+    }
+    if (opts?.freeAgent) {
+      qs.set("freeAgent", "true");
+    }
+    if (
+      opts?.contractMonths !== undefined &&
+      Number.isFinite(opts.contractMonths)
+    ) {
+      qs.set("contractMonths", String(opts.contractMonths));
+    }
+    if (opts?.limit !== undefined && Number.isFinite(opts.limit)) {
+      qs.set("limit", String(opts.limit));
+    }
+    if (opts?.scanLimit !== undefined && Number.isFinite(opts.scanLimit)) {
+      qs.set("scanLimit", String(opts.scanLimit));
+    }
+    const res = await fetchJson<Partial<SimilarPlayersResponse>>(
+      `/api/similar?${qs.toString()}`
+    );
+    const matches: SimilarPlayerMatch[] = Array.isArray(res.matches)
+      ? res.matches.map((m) => ({
+          ...m,
+          topMatchingAttrs: Array.isArray(m.topMatchingAttrs)
+            ? m.topMatchingAttrs
+            : [],
+        }))
+      : [];
+    return {
+      ok: res.ok ?? !res.error,
+      source: res.source ?? {
+        refKey,
+        uid: 0,
+        name: "",
+        age: 0,
+        position: "",
+        isGoalkeeper: false,
+        ca: 0,
+        pa: 0,
+      },
+      scanned: typeof res.scanned === "number" ? res.scanned : 0,
+      count: typeof res.count === "number" ? res.count : matches.length,
+      matches,
+      error: res.error,
+    };
+  },
+
+  getOppositionScout: async (
+    clubRefKey: string
+  ): Promise<OppositionScoutResponse> => {
+    const qs = new URLSearchParams({ clubRefKey });
+    const res = await fetchJson<Partial<OppositionScoutResponse>>(
+      `/api/opposition?${qs.toString()}`
+    );
+    const players: OppositionPlayer[] = Array.isArray(res.players)
+      ? res.players
+      : [];
+    return {
+      ok: res.ok ?? !res.error,
+      club: res.club ?? {
+        refKey: clubRefKey,
+        uid: 0,
+        name: "",
+        reputation: 0,
+        managerName: "",
+        managerCa: 0,
+      },
+      count: typeof res.count === "number" ? res.count : players.length,
+      players,
+      error: res.error,
+    };
+  },
 };
 
 // ---------------------------------------------------------------------------
@@ -1055,5 +1169,46 @@ export const desktopApi = {
 
   async saveSettings(settings: AppSettings): Promise<void> {
     await saveJsonStore("save_settings", STORAGE_KEYS.settings, settings);
+  },
+
+  // ---- v5.0 Development Snapshots & HUD Window Mode ----
+  async loadDevSnapshots(): Promise<DevSnapshot[]> {
+    try {
+      return await loadJsonArray<DevSnapshot>(
+        "load_dev_snapshots",
+        STORAGE_KEYS.devSnapshots
+      );
+    } catch {
+      const local = readLocalJson<unknown>(STORAGE_KEYS.devSnapshots, []);
+      return Array.isArray(local) ? (local as DevSnapshot[]) : [];
+    }
+  },
+
+  async saveDevSnapshots(items: DevSnapshot[]): Promise<void> {
+    try {
+      await saveJsonStore(
+        "save_dev_snapshots",
+        STORAGE_KEYS.devSnapshots,
+        items
+      );
+    } catch {
+      writeLocalJson(STORAGE_KEYS.devSnapshots, items);
+    }
+  },
+
+  async setHudWindowMode(
+    enabled: boolean,
+    restoreAlwaysOnTop?: boolean
+  ): Promise<void> {
+    if (!isTauriEnv()) return;
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke<void>("set_hud_window_mode", {
+        enabled,
+        ...(restoreAlwaysOnTop !== undefined ? { restoreAlwaysOnTop } : {}),
+      });
+    } catch {
+      // Ignore if running on older native shell
+    }
   },
 };

@@ -1,0 +1,742 @@
+import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import {
+  AlertTriangle,
+  Building2,
+  Calendar,
+  ExternalLink,
+  GitCompareArrows,
+  Globe,
+  Loader2,
+  RefreshCw,
+  RotateCcw,
+  ScanSearch,
+  Sparkles,
+  X,
+} from "lucide-react";
+import type {
+  EntityResponse,
+  SimilarPlayerMatch,
+  SimilarPlayersResponse,
+} from "../types";
+import {
+  formatIsoDateDisplay,
+  formatPotentialBadge,
+  formatWeeklyWage,
+} from "../utils/fieldMeta";
+
+export interface SimilarPlayersModalProps {
+  open: boolean;
+  entity: EntityResponse;
+  dark: boolean;
+  currencySymbol?: string;
+  onClose: () => void;
+  onFindSimilar: (
+    refKey: string,
+    opts?: {
+      maxAge?: number;
+      minPa?: number;
+      freeAgent?: boolean;
+      contractMonths?: number;
+      limit?: number;
+    }
+  ) => Promise<SimilarPlayersResponse>;
+  onOpenMatch: (match: SimilarPlayerMatch) => void;
+  onCompareMatch: (match: SimilarPlayerMatch) => void;
+}
+
+type ContractFilter = "all" | "free" | "expiring12";
+
+const AGE_FILTER_OPTIONS: ReadonlyArray<{
+  label: string;
+  value: number | undefined;
+}> = [
+  { label: "Mọi tuổi", value: undefined },
+  { label: "≤ 21t", value: 21 },
+  { label: "≤ 23t", value: 23 },
+  { label: "≤ 25t", value: 25 },
+  { label: "≤ 28t", value: 28 },
+];
+
+const MIN_PA_OPTIONS: ReadonlyArray<{
+  label: string;
+  value: number | undefined;
+}> = [
+  { label: "Mọi PA", value: undefined },
+  { label: "PA 140+", value: 140 },
+  { label: "PA 160+", value: 160 },
+  { label: "PA 175+", value: 175 },
+];
+
+const CONTRACT_OPTIONS: ReadonlyArray<{
+  label: string;
+  value: ContractFilter;
+}> = [
+  { label: "Tất cả", value: "all" },
+  { label: "Tự do", value: "free" },
+  { label: "Sắp hết HĐ (≤12th)", value: "expiring12" },
+];
+
+const ATTR_KEY_VI_MAP: Readonly<Record<string, string>> = {
+  vision: "Tầm nhìn",
+  passing: "Chuyền bóng",
+  finishing: "Dứt điểm",
+  pace: "Tốc độ",
+  acceleration: "Tăng tốc",
+  dribbling: "Rê bóng",
+  firsttouch: "Bước một",
+  technique: "Kỹ thuật",
+  composure: "Bình tĩnh",
+  decisions: "Quyết định",
+  anticipation: "Phán đoán",
+  offtheball: "Chạy chỗ",
+  movement: "Chạy chỗ",
+  tackling: "Tắc bóng",
+  marking: "Kèm người",
+  positioning: "Chọn vị trí",
+  strength: "Sức mạnh",
+  stamina: "Sức bền",
+  workrate: "Năng nổ",
+  reflexes: "Phản xạ",
+  handling: "Bắt bóng",
+  aerialreach: "Tầm với",
+  oneonones: "1 đối 1",
+  commandofarea: "Chỉ huy vòng cấm",
+  kicking: "Phát bóng",
+  communication: "Giao tiếp",
+  throwing: "Ném bóng",
+  concentration: "Tập trung",
+  agility: "Khéo léo",
+  jumpingreach: "Bật nhảy",
+  jumping: "Bật nhảy",
+  balance: "Thăng bằng",
+  naturalfitness: "Thể lực tự nhiên",
+  crossing: "Tạt bóng",
+  heading: "Đánh đầu",
+  longshots: "Sút xa",
+  corners: "Phạt góc",
+  freekicks: "Đá phạt",
+  freekicktaking: "Đá phạt",
+  penaltytaking: "Phạt đền",
+  penalties: "Phạt đền",
+  longthrows: "Ném biên",
+  aggression: "Quyết liệt",
+  bravery: "Dũng cảm",
+  determination: "Quyết tâm",
+  flair: "Ngẫu hứng",
+  leadership: "Lãnh đạo",
+  teamwork: "Đồng đội",
+  punching: "Đấm bóng",
+  punchingtendency: "Đấm bóng",
+  rushingout: "Băng ra",
+  rushingouttendency: "Băng ra",
+  eccentricity: "Độ lập dị",
+};
+
+function translateAttrKey(rawKey: string): string {
+  const trimmed = (rawKey ?? "").trim();
+  if (!trimmed) return "—";
+  const withoutPrefix = trimmed.replace(/^Attribute/i, "");
+  const normalized = withoutPrefix.replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
+  return ATTR_KEY_VI_MAP[normalized] ?? (withoutPrefix || trimmed);
+}
+
+function similarityTone(pct: number, dark: boolean): string {
+  if (pct >= 90) {
+    return dark
+      ? "bg-emerald-500/18 text-emerald-300"
+      : "bg-emerald-500/15 text-emerald-700";
+  }
+  if (pct >= 80) {
+    return dark ? "bg-sky-500/18 text-sky-300" : "bg-sky-500/15 text-sky-700";
+  }
+  return dark
+    ? "bg-amber-500/18 text-amber-300"
+    : "bg-amber-500/16 text-amber-800";
+}
+
+export function SimilarPlayersModal({
+  open,
+  entity,
+  dark,
+  currencySymbol = "£",
+  onClose,
+  onFindSimilar,
+  onOpenMatch,
+  onCompareMatch,
+}: SimilarPlayersModalProps) {
+  const [maxAge, setMaxAge] = useState<number | undefined>(undefined);
+  const [minPa, setMinPa] = useState<number | undefined>(undefined);
+  const [contractFilter, setContractFilter] = useState<ContractFilter>("all");
+  const [reloadNonce, setReloadNonce] = useState(0);
+
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<SimilarPlayersResponse | null>(null);
+
+  const reqIdRef = useRef(0);
+  const onFindSimilarRef = useRef(onFindSimilar);
+  onFindSimilarRef.current = onFindSimilar;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  // Reset cached results when source player changes
+  useEffect(() => {
+    reqIdRef.current += 1;
+    setResult(null);
+    setError(null);
+    setLoading(false);
+  }, [entity.refKey]);
+
+  // Close on Escape key while open
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onCloseRef.current();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown, true);
+    return () => document.removeEventListener("keydown", handleKeyDown, true);
+  }, [open]);
+
+  // Auto-fetch on open, entity change, filter change, or manual re-scan
+  useEffect(() => {
+    if (!open) {
+      reqIdRef.current += 1;
+      setLoading(false);
+      return;
+    }
+
+    const seq = ++reqIdRef.current;
+    setLoading(true);
+    setError(null);
+
+    const opts: {
+      maxAge?: number;
+      minPa?: number;
+      freeAgent?: boolean;
+      contractMonths?: number;
+      limit?: number;
+    } = {
+      // Passing 0 for "Mọi tuổi" ensures Bridge uses UnlimitedAge (99) instead of its 23yo default
+      maxAge: maxAge ?? 0,
+      ...(minPa !== undefined ? { minPa } : {}),
+      ...(contractFilter === "free" ? { freeAgent: true } : {}),
+      ...(contractFilter === "expiring12" ? { contractMonths: 12 } : {}),
+      limit: 20,
+    };
+
+    let active = true;
+    void (async () => {
+      try {
+        const res = await onFindSimilarRef.current(entity.refKey, opts);
+        if (!active || reqIdRef.current !== seq) return;
+        if (!res || !res.ok) {
+          setResult(null);
+          setError(
+            res?.error?.trim() ||
+              "Không thể quét cầu thủ tương đồng từ FM27 Bridge."
+          );
+          return;
+        }
+        setResult(res);
+      } catch (err) {
+        if (!active || reqIdRef.current !== seq) return;
+        setResult(null);
+        setError(
+          err instanceof Error && err.message.trim()
+            ? err.message.trim()
+            : "Lỗi kết nối khi tìm bản sao cầu thủ."
+        );
+      } finally {
+        if (active && reqIdRef.current === seq) {
+          setLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      active = false;
+      reqIdRef.current += 1;
+    };
+  }, [open, entity.refKey, maxAge, minPa, contractFilter, reloadNonce]);
+
+  if (!open) return null;
+
+  const sourceCa =
+    result?.source?.ca ??
+    (typeof entity.ca === "number" && entity.ca > 0 ? entity.ca : undefined);
+  const sourcePa =
+    result?.source?.pa ??
+    (typeof entity.pa === "number" && entity.pa !== 0 ? entity.pa : undefined);
+  const sourcePaText =
+    sourcePa !== undefined ? formatPotentialBadge(sourcePa).label : "—";
+  const hasActiveFilter =
+    maxAge !== undefined || minPa !== undefined || contractFilter !== "all";
+
+  const handleResetFilters = () => {
+    setMaxAge(undefined);
+    setMinPa(undefined);
+    setContractFilter("all");
+  };
+
+  const pillClass = (selected: boolean) =>
+    `h-7 px-2.5 rounded-[8px] text-[11.5px] font-semibold transition whitespace-nowrap cursor-pointer ${
+      selected
+        ? "bg-accent text-[var(--accent-fg)]"
+        : dark
+        ? "bg-white/[0.05] ink-secondary hover:bg-white/[0.09] hover:text-[var(--ink-primary)]"
+        : "bg-black/[0.05] ink-secondary hover:bg-black/[0.09] hover:text-[var(--ink-primary)]"
+    }`;
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Tìm truyền nhân / Bản sao"
+    >
+      <div className="surface-modal rounded-[20px] w-full max-w-[820px] max-h-[86vh] flex flex-col overflow-hidden animate-enter min-w-0">
+        {/* ===============================================================
+            MODAL HEADER
+           =============================================================== */}
+        <div className="px-5 pt-5 pb-3.5 flex items-start justify-between gap-3 shrink-0">
+          <div className="min-w-0 space-y-1.5">
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-accent">
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              Radar Tuyển trạch AI · FM27
+            </div>
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <ScanSearch className="w-5 h-5 text-accent shrink-0" />
+              <h2 className="text-[18px] font-bold ink-primary tracking-tight">
+                Tìm truyền nhân / Bản sao
+              </h2>
+            </div>
+
+            {/* Source Player Badge Strip */}
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11.5px]">
+              <span className="surface-elevated px-2.5 py-0.5 rounded-full font-bold ink-primary max-w-[260px] truncate">
+                {entity.name}
+              </span>
+              {result?.source?.position && (
+                <span className="bg-accent-soft text-accent px-2 py-0.5 rounded-full font-bold">
+                  {result.source.position}
+                </span>
+              )}
+              <span
+                className={`px-2 py-0.5 rounded-full font-bold tabular-nums ${
+                  dark
+                    ? "bg-emerald-500/16 text-emerald-300"
+                    : "bg-emerald-500/14 text-emerald-700"
+                }`}
+              >
+                CA {sourceCa ?? "—"}
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded-full font-bold tabular-nums ${
+                  dark
+                    ? "bg-sky-500/16 text-sky-300"
+                    : "bg-sky-500/14 text-sky-700"
+                }`}
+              >
+                PA {sourcePaText}
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Đóng cửa sổ"
+            className="btn-ghost w-8 h-8 rounded-full flex items-center justify-center cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* ===============================================================
+            FILTER CONTROLS BAR (ZERO BORDERS, PURE PILL ELEVATION)
+           =============================================================== */}
+        <div
+          className={`px-5 py-3 space-y-2.5 shrink-0 ${
+            dark ? "bg-white/[0.03]" : "bg-black/[0.03]"
+          }`}
+        >
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            {/* Age Filter */}
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="text-[10.5px] font-bold uppercase tracking-wider ink-muted mr-1">
+                Tuổi
+              </span>
+              {AGE_FILTER_OPTIONS.map((opt) => (
+                <button
+                  key={opt.label}
+                  type="button"
+                  onClick={() => setMaxAge(opt.value)}
+                  className={pillClass(maxAge === opt.value)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Min PA Filter */}
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="text-[10.5px] font-bold uppercase tracking-wider ink-muted mr-1">
+                Tiềm năng
+              </span>
+              {MIN_PA_OPTIONS.map((opt) => (
+                <button
+                  key={opt.label}
+                  type="button"
+                  onClick={() => setMinPa(opt.value)}
+                  className={pillClass(minPa === opt.value)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Contract Filter */}
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="text-[10.5px] font-bold uppercase tracking-wider ink-muted mr-1">
+                Hợp đồng
+              </span>
+              {CONTRACT_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setContractFilter(opt.value)}
+                  className={pillClass(contractFilter === opt.value)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Scan Status + Rescan Action */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <div className="text-[11.5px] ink-secondary flex items-center gap-2 min-w-0">
+              {loading ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-accent shrink-0" />
+                  <span className="truncate">
+                    Đang quét cơ sở dữ liệu cầu thủ để so khớp 16 chỉ số cốt lõi...
+                  </span>
+                </>
+              ) : result ? (
+                <span className="tabular-nums truncate">
+                  Đã quét{" "}
+                  <strong className="ink-primary">
+                    {result.scanned.toLocaleString()}
+                  </strong>{" "}
+                  cầu thủ ·{" "}
+                  <strong className="text-accent">
+                    {result.matches.length}
+                  </strong>{" "}
+                  bản sao phù hợp
+                </span>
+              ) : (
+                <span className="ink-muted">
+                  Sẵn sàng quét hồ sơ cầu thủ tương đồng
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {hasActiveFilter && (
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={handleResetFilters}
+                  className="btn-ghost inline-flex items-center gap-1 h-7 px-2.5 rounded-[8px] text-[11.5px] font-semibold cursor-pointer disabled:opacity-45"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  Đặt lại
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => setReloadNonce((n) => n + 1)}
+                className="btn-tonal inline-flex items-center gap-1.5 h-7 px-3 rounded-[8px] text-[11.5px] font-semibold cursor-pointer disabled:opacity-45"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`}
+                />
+                Quét lại
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* ===============================================================
+            SCROLLABLE BODY: LOADING / ERROR / EMPTY / MATCH CARDS
+           =============================================================== */}
+        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-2.5 min-h-[260px]">
+          {loading && (
+            <div className="space-y-2.5" aria-busy="true">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div
+                  key={i}
+                  className="skeleton rounded-[15px] h-[112px] w-full"
+                />
+              ))}
+            </div>
+          )}
+
+          {!loading && error && (
+            <div
+              className={`rounded-[15px] p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 ${
+                dark
+                  ? "bg-rose-500/14 text-rose-200"
+                  : "bg-rose-500/12 text-rose-800"
+              }`}
+            >
+              <div className="flex items-start gap-3 min-w-0">
+                <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
+                <div className="min-w-0 space-y-0.5">
+                  <div className="text-[13.5px] font-bold">
+                    Không thể tìm bản sao lúc này
+                  </div>
+                  <div className="text-[12px] opacity-90 break-words">
+                    {error}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReloadNonce((n) => n + 1)}
+                className="btn-primary inline-flex items-center gap-1.5 h-8 px-3.5 rounded-[10px] text-[12px] whitespace-nowrap cursor-pointer shrink-0"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Thử lại
+              </button>
+            </div>
+          )}
+
+          {!loading && !error && result && result.matches.length === 0 && (
+            <div className="py-10 px-4 flex flex-col items-center text-center gap-3">
+              <div className="w-12 h-12 rounded-[15px] bg-accent-soft text-accent flex items-center justify-center">
+                <ScanSearch className="w-6 h-6" />
+              </div>
+              <div className="max-w-md space-y-1">
+                <div className="text-[14.5px] font-bold ink-primary">
+                  Không tìm thấy bản sao phù hợp với bộ lọc hiện tại
+                </div>
+                <p className="text-[12px] ink-secondary leading-relaxed">
+                  Đã quét {result.scanned.toLocaleString()} cầu thủ nhưng chưa
+                  có ứng viên nào đạt đủ điều kiện độ tuổi, PA và hợp đồng. Hãy
+                  nới lỏng bộ lọc để mở rộng phạm vi tìm kiếm.
+                </p>
+              </div>
+              {hasActiveFilter && (
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="btn-primary inline-flex items-center gap-1.5 h-8 px-3.5 rounded-[10px] text-[12px] cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Xóa toàn bộ bộ lọc
+                </button>
+              )}
+            </div>
+          )}
+
+          {!loading &&
+            !error &&
+            result &&
+            result.matches.map((match) => {
+              const simPct = Math.round(match.similarityPct);
+              const wageText = formatWeeklyWage(match.wage, currencySymbol);
+              const paBadge = formatPotentialBadge(match.pa);
+              const isFreeAgent = !match.clubName || !match.clubName.trim();
+              const contractDisplay = match.contractExpiry
+                ? formatIsoDateDisplay(match.contractExpiry)
+                : "";
+
+              return (
+                <div
+                  key={`${match.refKey}-${match.uid}`}
+                  className={`rounded-[15px] p-4 space-y-3 transition ${
+                    dark
+                      ? "bg-white/[0.04] hover:bg-white/[0.065]"
+                      : "bg-black/[0.03] hover:bg-black/[0.055]"
+                  }`}
+                >
+                  <div className="flex flex-wrap sm:flex-nowrap items-start gap-3.5">
+                    {/* Similarity % Badge */}
+                    <div
+                      className={`w-[78px] shrink-0 rounded-[13px] py-2.5 px-2 text-center flex flex-col items-center justify-center ${similarityTone(
+                        simPct,
+                        dark
+                      )}`}
+                    >
+                      <span className="text-[21px] font-extrabold leading-none tabular-nums">
+                        {simPct}%
+                      </span>
+                      <span className="text-[9.5px] font-semibold mt-1 opacity-90 leading-tight">
+                        Độ tương đồng
+                      </span>
+                    </div>
+
+                    {/* Player Identity & Key Numbers */}
+                    <div className="flex-1 min-w-0 space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                        <span className="text-[14.5px] font-bold ink-primary truncate max-w-full">
+                          {match.name}
+                        </span>
+                        <span className="surface-elevated px-2 py-0.5 rounded-full text-[11px] font-semibold ink-secondary tabular-nums">
+                          {match.age}t
+                        </span>
+                        {match.position && (
+                          <span className="bg-accent-soft text-accent px-2 py-0.5 rounded-full text-[11px] font-bold">
+                            {match.position}
+                          </span>
+                        )}
+                        {match.nationality && (
+                          <span className="inline-flex items-center gap-1 text-[11.5px] ink-muted truncate">
+                            <Globe className="w-3 h-3 shrink-0" />
+                            <span className="truncate">{match.nationality}</span>
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] ink-secondary">
+                        <span
+                          className={`inline-flex items-center gap-1 font-semibold truncate max-w-[220px] ${
+                            isFreeAgent
+                              ? dark
+                                ? "text-emerald-300"
+                                : "text-emerald-700"
+                              : "ink-primary"
+                          }`}
+                        >
+                          <Building2 className="w-3 h-3 shrink-0 opacity-75" />
+                          <span className="truncate">
+                            {isFreeAgent ? "Cầu thủ tự do" : match.clubName}
+                          </span>
+                        </span>
+
+                        <span className="tabular-nums font-bold ink-primary">
+                          CA {match.ca}{" "}
+                          <span className="ink-muted font-normal">/</span> PA{" "}
+                          <span
+                            className={
+                              paBadge.isDynamic
+                                ? dark
+                                  ? "text-amber-300"
+                                  : "text-amber-700"
+                                : dark
+                                ? "text-sky-300"
+                                : "text-sky-700"
+                            }
+                          >
+                            {paBadge.label}
+                          </span>
+                        </span>
+
+                        <span className="tabular-nums">
+                          Giá trị:{" "}
+                          <strong className="ink-primary">
+                            {match.value?.trim() || "—"}
+                          </strong>
+                        </span>
+
+                        {wageText && (
+                          <span className="tabular-nums">
+                            Lương:{" "}
+                            <strong className="ink-primary">{wageText}</strong>
+                          </span>
+                        )}
+
+                        {contractDisplay && contractDisplay !== "—" && (
+                          <span className="inline-flex items-center gap-1 tabular-nums ink-muted">
+                            <Calendar className="w-3 h-3 shrink-0" />
+                            HĐ {contractDisplay}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Actions */}
+                    <div className="flex sm:flex-col items-center sm:items-stretch gap-1.5 shrink-0 w-full sm:w-auto pt-1 sm:pt-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onOpenMatch(match);
+                          onClose();
+                        }}
+                        className="btn-primary flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-[9px] text-[11.5px] whitespace-nowrap cursor-pointer"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        Mở Trình sửa
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onCompareMatch(match);
+                          onClose();
+                        }}
+                        className="btn-tonal flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-[9px] text-[11.5px] whitespace-nowrap cursor-pointer"
+                      >
+                        <GitCompareArrows className="w-3.5 h-3.5 text-accent" />
+                        So sánh A vs B
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Top Matching Attributes Strip */}
+                  {match.topMatchingAttrs &&
+                    match.topMatchingAttrs.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        <span className="text-[10.5px] font-semibold uppercase tracking-wider ink-muted mr-0.5">
+                          Tương đồng nổi bật:
+                        </span>
+                        {match.topMatchingAttrs.map((attr) => {
+                          const label = translateAttrKey(attr.key);
+                          return (
+                            <span
+                              key={attr.key}
+                              title={`${label}: Nguồn ${attr.sourceVal} vs Bản sao ${attr.targetVal}`}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-[8px] text-[11px] tabular-nums ${
+                                dark
+                                  ? "bg-white/[0.06] ink-secondary"
+                                  : "bg-black/[0.055] ink-secondary"
+                              }`}
+                            >
+                              <span className="font-semibold ink-primary">
+                                {label}
+                              </span>
+                              <span className="font-bold text-accent">
+                                {attr.sourceVal}
+                              </span>
+                              <span className="ink-muted text-[10px]">vs</span>
+                              <span className="font-bold ink-primary">
+                                {attr.targetVal}
+                              </span>
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
+                </div>
+              );
+            })}
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+}

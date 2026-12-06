@@ -604,38 +604,63 @@ export const CompareView: React.FC<CompareViewProps> = ({
   onLoadEntity,
   cacheVersion,
 }) => {
-  // Build allPlayers with fresh `squad` FIRST (up-to-date CA/PA wins!) and `initialPlayers` only as fallback
-  const allPlayers = useMemo(() => {
+  // Build allPlayers with fresh `squad` FIRST (up-to-date CA/PA wins!) and `initialPlayers` only as fallback.
+  // Deduplicate by `uid` (when uid > 0) alongside `refKey` so stale/alternate refKeys never duplicate rows.
+  const { allPlayers, uidToRefKey } = useMemo(() => {
     const map = new Map<string, SquadPlayer>();
+    const byUid = new Map<number, string>();
     for (const p of squad) {
-      if (p?.refKey) map.set(p.refKey, p);
+      if (!p?.refKey) continue;
+      if (p.uid > 0 && byUid.has(p.uid)) continue;
+      map.set(p.refKey, p);
+      if (p.uid > 0) byUid.set(p.uid, p.refKey);
     }
     for (const p of initialPlayers) {
-      if (p?.refKey && !map.has(p.refKey)) {
-        map.set(p.refKey, p);
-      }
+      if (!p?.refKey) continue;
+      if (map.has(p.refKey)) continue;
+      if (p.uid > 0 && byUid.has(p.uid)) continue;
+      map.set(p.refKey, p);
+      if (p.uid > 0) byUid.set(p.uid, p.refKey);
     }
-    return Array.from(map.values()).sort(
+    const sorted = Array.from(map.values()).sort(
       (a, b) =>
         b.ca - a.ca ||
         effectivePotential(b.pa) - effectivePotential(a.pa) ||
         a.name.localeCompare(b.name, "vi")
     );
+    return { allPlayers: sorted, uidToRefKey: byUid };
   }, [squad, initialPlayers]);
+
+  const resolveCanonicalRef = useCallback(
+    (p?: SquadPlayer): string => {
+      if (!p?.refKey) return "";
+      if (p.uid > 0) {
+        const canonical = uidToRefKey.get(p.uid);
+        if (canonical) return canonical;
+      }
+      return p.refKey;
+    },
+    [uidToRefKey]
+  );
 
   const hasEnoughPlayers = allPlayers.length >= 2;
 
   const [refA, setRefA] = useState<string>(() => {
-    if (initialPlayers[0]?.refKey) return initialPlayers[0].refKey;
-    const top = [...squad].sort((a, b) => b.ca - a.ca);
-    return top[0]?.refKey ?? "";
+    if (initialPlayers[0]?.refKey) {
+      return resolveCanonicalRef(initialPlayers[0]);
+    }
+    return allPlayers[0]?.refKey ?? "";
   });
 
   const [refB, setRefB] = useState<string>(() => {
-    if (initialPlayers[1]?.refKey) return initialPlayers[1].refKey;
-    const top = [...squad].sort((a, b) => b.ca - a.ca);
-    const first = initialPlayers[0]?.refKey ?? top[0]?.refKey ?? "";
-    return top.find((p) => p.refKey !== first)?.refKey ?? "";
+    const first = initialPlayers[0]?.refKey
+      ? resolveCanonicalRef(initialPlayers[0])
+      : allPlayers[0]?.refKey ?? "";
+    if (initialPlayers[1]?.refKey) {
+      const second = resolveCanonicalRef(initialPlayers[1]);
+      if (second && second !== first) return second;
+    }
+    return allPlayers.find((p) => p.refKey !== first)?.refKey ?? "";
   });
 
   const refBRef = useRef(refB);
@@ -661,8 +686,8 @@ export const CompareView: React.FC<CompareViewProps> = ({
     const sig = initialPlayers.map((p) => p.refKey).join("|");
     if (sig && sig !== prevInitialSigRef.current) {
       prevInitialSigRef.current = sig;
-      const firstKey = initialPlayers[0]?.refKey;
-      const secondKey = initialPlayers[1]?.refKey;
+      const firstKey = resolveCanonicalRef(initialPlayers[0]);
+      const secondKey = resolveCanonicalRef(initialPlayers[1]);
       if (firstKey) setRefA(firstKey);
       if (secondKey && secondKey !== firstKey) {
         setRefB(secondKey);
@@ -671,7 +696,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
         if (alt) setRefB(alt.refKey);
       }
     }
-  }, [initialPlayers, allPlayers]);
+  }, [initialPlayers, allPlayers, resolveCanonicalRef]);
 
   // Auto-pick top 2 by CA if squad arrives after initial mount
   useEffect(() => {

@@ -351,7 +351,9 @@ const FITNESS10K_EXPLICIT_RX =
   /\b(condition|sharpness|match sharpness|match fitness|tinh trang the luc|the trang chung|the trang tran dau|do ben tran dau|do ben|do sac ben|sac ben|cam giac bong|the luc tran dau)\b/i;
 
 const FITNESS10K_CONTEXT_NAME_RX = /^(tinh trang|the trang|fitness)$/i;
-const FITNESS10K_EXCLUDE_PATH_RX = /(the chat|physical|huan luyen|coaching)/i;
+const FITNESS10K_EXCLUDE_PATH_RX =
+  /(the chat|physical|huan luyen|coaching|nhan vien|staff)/i;
+const STAFF_FITNESS_PATH_RX = /(nhan vien|staff|huan luyen|coaching)/i;
 
 const CAPACITY_NAME_RX =
   /\b(capacity|suc chua|attendance|khan gia|cho ngoi|seated|seating|expansion capacity|ve mua|season ticket holders)\b/i;
@@ -491,7 +493,10 @@ function isPlainNumericDisplay(disp: string): boolean {
   return /^[+-]?[\d,.\s]+%?$/.test(disp);
 }
 
-export function classifyFieldMeta(f: RawFieldItem): ClassificationResult {
+export function classifyFieldMeta(
+  f: RawFieldItem,
+  opts?: { isPlayer?: boolean }
+): ClassificationResult {
   const rawName = (f.name ?? "").trim();
   const rawPath = (f.path ?? "").trim();
   const rawVal = (f.value ?? "").trim();
@@ -889,7 +894,23 @@ export function classifyFieldMeta(f: RawFieldItem): ClassificationResult {
     };
   }
 
-  // 4. Condition / Sharpness (0..10000, step 100) — never matches Stamina or Coaching Fitness
+  // 4. Condition / Sharpness (0..10000, step 100) — never matches Stamina or Staff/Coaching Fitness
+  const isStaffFitnessField =
+    FITNESS10K_CONTEXT_NAME_RX.test(normName) &&
+    (opts?.isPlayer === false || STAFF_FITNESS_PATH_RX.test(normPath));
+
+  if (isStaffFitnessField) {
+    return {
+      kind: "number",
+      value: rawVal,
+      displayValue: rawDisp || rawVal,
+      semanticType: "attr20",
+      min: 0,
+      max: 20,
+      step: 1,
+    };
+  }
+
   if (
     FITNESS10K_EXPLICIT_RX.test(normName) ||
     (FITNESS10K_CONTEXT_NAME_RX.test(normName) &&
@@ -1116,7 +1137,13 @@ export function enrichEntity(
     }
   }
 
-  const enrichedFields: FieldItem[] = deduped.map((f) => enrichField(f));
+  const fieldOpts =
+    raw.kind === "person" && typeof raw.isPlayer === "boolean"
+      ? { isPlayer: raw.isPlayer }
+      : undefined;
+  const enrichedFields: FieldItem[] = deduped.map((f) =>
+    enrichField(f, fieldOpts)
+  );
 
   return {
     ...raw,
@@ -1127,8 +1154,11 @@ export function enrichEntity(
 
 export const classifyField = classifyFieldMeta;
 
-export function enrichField(f: RawFieldItem): FieldItem {
-  const meta = classifyFieldMeta(f);
+export function enrichField(
+  f: RawFieldItem,
+  opts?: { isPlayer?: boolean }
+): FieldItem {
+  const meta = classifyFieldMeta(f, opts);
   const stableKey = `${f.path}::${f.name}`;
   return {
     id: f.id,

@@ -1,61 +1,61 @@
 # FM27 Studio
 
-Real-time In-Game Editor, Advanced Genie Scout & Universal Mass Editor desktop suite for **Football Manager 27**, built with **Tauri v2 (Rust)**, **React 19 + TypeScript + Tailwind CSS v4**, and a **BepInEx 6 IL2CPP C# Bridge** (`127.0.0.1:27027`).
+Real-time In-Game Editor, Pro Tactical Intelligence Suite, Advanced Genie Scout & Universal Mass Editor for **Football Manager 27**, built with **Tauri v2 (Rust)**, **React 19 + TypeScript + Tailwind CSS v4**, and a **BepInEx 6 IL2CPP C# Bridge** (`127.0.0.1:27027`).
 
-![FM27 Studio — Player Editor & Season Report Card (Obsidian Dark)](docs/screenshots/player-season-stats-dark.png)
+![FM27 Studio v5.0 — Save Health & Club Audit Dashboard (Obsidian Dark)](docs/screenshots/club-audit-dashboard.png)
 
-## UI Showcase
+## UI Showcase (v5.0.1 — Pro Intelligence & Matchday Suite)
 
-| Multi-Squad, U21/U18 & Club Staff Directory | Club Editor & Editable Dynamic Tables (Affiliates, Sponsors, Relations) |
+| Coaching 5★ Optimizer (11 FM27 Training Categories) | Player Development Tracker (`gameDate` Timeline & Diff) |
 | :---: | :---: |
-| ![Multi-Squad & Staff Directory](docs/screenshots/squad-multi-team.png) | ![Club Editable Dynamic Tables](docs/screenshots/club-dynamic-tables.png) |
+| ![Coaching 5★ Optimizer](docs/screenshots/coaching-5star-optimizer.png) | ![Player Development Tracker](docs/screenshots/player-dev-tracker.png) |
 
-| Direct Swap Players (`A ⇄ B`) & Future Transfers | Advanced Genie Scout & Wonderkids (Porcelain Light Mode) |
+| Find Similar Players ("Tìm truyền nhân / Bản sao") | Opposition Scout ("Soi đối thủ" — Best XI & Weak Links) |
 | :---: | :---: |
-| ![Swap Players Modal](docs/screenshots/swap-players-modal.png) | ![Genie Scout Porcelain Light Mode](docs/screenshots/genie-scout-light.png) |
+| ![Find Similar Players](docs/screenshots/similar-players-radar.png) | ![Opposition Scout](docs/screenshots/opposition-scout-dark.png) |
 
-| Season Analytics & Report Card (Porcelain Light Mode) |
-| :---: |
-| ![Season Analytics Porcelain Light Mode](docs/screenshots/season-stats-light.png) |
+| Mini Floating Matchday HUD (`388×470` Always-On-Top) | Club Editor & Editable Dynamic Tables (Affiliates, Sponsors, Relations) |
+| :---: | :---: |
+| ![Mini Floating Matchday HUD](docs/screenshots/matchday-hud-floating.png) | ![Club Editable Dynamic Tables](docs/screenshots/club-dynamic-tables.png) |
+
+| Player Season Report Card (Obsidian Dark) | Advanced Genie Scout & Wonderkids (Porcelain Light Mode) |
+| :---: | :---: |
+| ![Player Season Report Card](docs/screenshots/player-season-stats-dark.png) | ![Genie Scout Porcelain Light Mode](docs/screenshots/genie-scout-light.png) |
 
 ## Architecture
 
 ```text
 fm27-studio/
-├── bridge/                  # BepInEx 6 IL2CPP plugin (FM27StudioBridge v4.0.1)
+├── bridge/                  # BepInEx 6 IL2CPP plugin (FM27StudioBridge v5.0.1)
 │   ├── Plugin.cs            # Live IL2CPP bindings, HTTP API on 127.0.0.1:27027
 │   └── build.ps1            # Compile (/warn:4 /warnaserror+) & atomic -Deploy
 ├── app/                     # Tauri v2 + React 19 + Tailwind CSS v4 desktop app
-│   ├── src/                 # Frontend views, Dynamic Tables, Season Stats, Genie Scout, Vault, Freeze
-│   └── src-tauri/           # Rust HTTP/1.1 client, async atomic storage & window shell
+│   ├── src/                 # Frontend views, v5 Analytics Engines, Vault, Freeze, HUD
+│   └── src-tauri/           # Rust HTTP/1.1 client, async atomic storage & HUD window manager
 ├── docs/screenshots/        # UI showcase screenshots (Obsidian Dark & Porcelain Light)
 └── Launch-FM27Studio.ps1    # Quick desktop launcher
 ```
 
-## Key Features (v4.0.1 — FMRTE Parity Edition)
+## Key Features (v5.0.1 — Pro Intelligence & Matchday Suite)
 
+### New in v5.0.1
+- **Coaching 5★ Optimizer**: Calculates exact FM27 0.5★–5.0★ training ratings across all 11 categories (GK Shot Stopping/Handling, Fitness Quickness/Strength, Defending/Possession/Attacking Tactical & Technical, Set Pieces) using official DDM + primary/secondary formulas, excludes Board/Scouts/Physios, balances workload on tied star tiers, and offers 1-click **"Nâng 5★"** / **"Tối ưu tất cả mục yếu (< 4.5★)"** with full Vault backup & Freeze sync.
+- **Save Health & Squad Audit ("Bác sĩ CLB")**: Live club diagnostic panel on the Dashboard (`GET /api/club/audit`) computing a 0–100 Health Score (`A+..D`) across 6 risk domains — expiring contracts & Bosman risk, injuries & bans, fatigue/overload & hidden injury proneness, low release clauses vs market value, unhappiness & morale drops, and overpaid wage mismatches — with 1-click remediation actions.
+- **Player Development Tracker (`Tăng trưởng`)**: Persistent per-`saveGuid` snapshots (`dev_snapshots.json`) auto-captured per in-game `gameDate` (up to 60 snapshots/player, 200 players/save), interactive SVG growth timeline (`CA / PA` & `Tech / Mental / Physical / Overall` averages), snapshot pair comparator (`+N` emerald / `-N` rose attribute diffs), manual capture, delete, and native JSON export.
+- **Find Similar Players ("Tìm truyền nhân / Bản sao")**: Hybrid cosine + weighted L1 similarity search across 16 GK/Outfield archetype attributes (`GET /api/similar`) with age (`Mọi tuổi` / `≤21` / `≤23` / `≤25` / `≤28`), Min PA, Free Agent, and Expiring Contract (`≤12m`) filters, similarity `%` badges, top matching attributes, and 1-click jump to **Entity Editor** or side-by-side **Compare A vs B**.
+- **Opposition Scout ("Soi đối thủ")**: Pre-match tactical dossier for any club (`GET /api/opposition`) generating a calibrated Danger Score (`0–100`), dynamic Vietnamese tactical tips, projected 4-line Best XI (`1-4-3-3`), **Pressing Targets** (low Composure/Concentration/Bravery weak links), **Top 5 Key Threats**, and **Medical / Bans / Fatigue / Card-Prone** alerts.
+- **Mini Floating Matchday HUD (`Ctrl+Shift+H`)**: Ultra-compact `388×470` draggable Always-On-Top floating window backed by native Rust multi-monitor/HiDPI geometry save & restore, 4 instant controls (Heal All, Max Morale, 2-click armed Instant Result, Quick Save), and a live urgency-sorted player watchlist with 1-click per-player Heal & 100% Fitness.
+
+### Core FMRTE Parity & Genie Scout Suite
 - **Real-Time Entity Editor**: Edit Players, Goalkeepers, Staff, Clubs, Competitions, Nations, and National Teams (`NationalTeamContainer`) with Batch Mode (`Ctrl+S` / `Ctrl+Z` multi-step undo) and debounced Instant Mode.
-- **Editable Dynamic IGE Tables (`Rows/Columns`, non-Kit)**: View, add (plain or DB-keyed), edit cells inline, duplicate, reorder, sort, delete, and clear dynamic FM27 tables across Players, Staff, Clubs, Competitions, Nations, and National Teams (Relations, Affiliates, Rivals, Sponsors, Debts/Loans, Spoken Languages, Second Nationalities, Contract Clauses, Injuries, Bans, Playing History).
-- **Database Record Picker (`dbrecord`)**: Change linked FM27 database records directly (Club Stadium / City / Nation, Player Second Nationality / Birth City, table row entities) with full Vault restore support.
-- **Native Engine Field Types & Analytics**:
-  - `GameDate` Date Picker (Date of Birth, Contract Expiry, Join Date) with quick year-shift chips and exact FM27 `gameDate` month/day age calculation.
-  - `Color32` + `RgbRed/Green/Blue` dual-write Color Picker for Club, Stadium Seat, and Competition colors.
-  - Lazy-loaded searchable Enum Dropdowns (`/api/field/meta`) & Optional field toggles.
-  - Interactive 2D Pitch Position & Preferred Foot visualizer + live CA/Role balance advisor (`Khớp CA & PA`).
-  - **Player Season Stats & Report Card (`A+..F`)**: 6-axis SVG percentile radar, Last 5 Matches form strip, Highlights/Concerns, and full Season/Career/International breakdown.
-  - **Club Youth Intake Preview**: Days remaining, intake date, grade, setup category, candidates count, and scout forecast.
-- **Transfers, Future Transfers, Advanced Loans, Swap Players & Human Manager Move**:
-  - Permanent & Future Transfers (`transferDate`, buy-back price, sell-on %), full Loan clauses (`loanEndDate`, monthly fee, wage %, buy clause, recall/cup/parent-club toggles), **Swap Players (`A ⇄ B`)**, and **Human Manager Move** to any Club or National Team.
-- **Advanced Genie Scout Pro & In-Game Shortlists**:
-  - Instant C++ global search (`game.Search`) in Database & `Ctrl+K` Spotlight.
-  - Natural-language Quick Scout parser (`"wonderkid ST pace>15 fin>=14 pa>165 age<=21 exp<=12m"`), 27+ individual attribute filters (`Attribute*`), contract expiry, max wage, nationality, gender, hidden attributes, and live ~230-nation DB mapping (`/api/nations`).
-  - Live **In-Game Shortlists (`HumanShortlists`)** browser for Players and Staff.
-- **Universal Mass Edit**: Multi-select bulk editing across **First Team / U21 / U18 Squads**, **Club Staff & Board**, **Database Scout Results (Players, Staff & Clubs)**, and **In-Game Shortlists** (`+5 CA/PA`, `PA 190+`, `Max Thể lực`, `Gia hạn HĐ +2 năm`, `Chữa chấn thương`, `Gỡ thẻ`, `+100M Ngân sách`, custom `Presets`).
-- **Original Values Vault & Smart Auto-Freeze**:
-  - Save-isolated (`saveGuid`) automatic original value capture with 1-click single/entity/all restore & JSON backup export.
-  - Attribute Freeze with **`↑ Chỉ chặn giảm` (`allowIncreaseOnly`)** growth-floor mode (plus native FM27 C++ `PersonFreezeAttributes`).
-- **22 Native 1-Click & Canonical Career Actions**: Heal injuries, clear bans/unhappiness, team morale/cohesion/tactics, resolve group unhappiness & player concerns, cancel future transfers, recall from loan, retirement persuasion, work permits, coaching/leadership/language courses, Quick Save, Instant Result, and Holiday controls.
-- **Pure No-Border Tonal UI**: Obsidian Dark & Porcelain Light themes with 4 accent palettes and native OS window controls.
+- **Editable Dynamic IGE Tables (`Rows/Columns`, non-Kit)**: View, add (plain or DB-keyed), edit cells inline, duplicate, reorder, sort, delete, and clear dynamic FM27 tables (Relations, Affiliates, Rivals, Sponsors, Debts/Loans, Spoken Languages, Second Nationalities, Contract Clauses, Injuries, Bans, Playing History).
+- **Database Record Picker (`dbrecord`)**: Change linked FM27 database records directly with full Vault restore support.
+- **Native Engine Field Types & Analytics**: `GameDate` Date Picker, `Color32` + RGB dual-write Color Picker, lazy searchable Enum Dropdowns, 2D Pitch Position Visualizer, **Player Season Stats & Report Card (`A+..F`)**, and **Club Youth Intake Preview**.
+- **Transfers, Future Transfers, Advanced Loans, Swap Players (`A ⇄ B`) & Human Manager Move**.
+- **Advanced Genie Scout Pro & In-Game Shortlists**: Instant C++ global search (`Ctrl+K`), natural-language Quick Scout query parser, 27+ attribute & hidden-attribute filters, live ~230-nation DB mapping, and In-Game Shortlists browser.
+- **Universal Mass Edit**: Multi-select bulk editing across First Team/U21/U18 Squads, Staff & Board, Database Scout Results, and Shortlists.
+- **Original Values Vault & Smart Auto-Freeze**: Save-isolated original value capture with 1-click restore, plus Attribute Freeze with **`↑ Chỉ chặn giảm` (`allowIncreaseOnly`)** growth-floor mode.
+- **22 Native 1-Click & Canonical Career Actions** & **Pure No-Border Tonal UI** (Obsidian Dark & Porcelain Light, 4 accents, native OS window controls).
 
 ## Development & Build
 

@@ -1,25 +1,33 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArchiveRestore,
   ArrowUpRight,
+  Ban,
   Brain,
   Briefcase,
   Building2,
   Calendar,
+  CalendarPlus,
+  CheckCircle2,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   Crown,
   Eye,
   HeartPulse,
   Layers,
   Loader2,
   PlugZap,
+  RefreshCw,
   ShieldCheck,
   Smile,
   Snowflake,
   Sparkles,
+  Star,
   User,
   Users,
   WifiOff,
+  Zap,
 } from "lucide-react";
 import {
   effectivePotential,
@@ -27,8 +35,16 @@ import {
   formatPotentialBadge,
   isValidIsoDate,
 } from "../utils/fieldMeta";
+import {
+  AUDIT_CATEGORY_LABELS,
+  computeClubAuditReport,
+  type AuditIssueCategory,
+  type AuditIssueSeverity,
+  type AuditQuickAction,
+  type ClubAuditIssue,
+} from "../utils/clubAudit";
 import { formatMoney, normalizeSearch } from "../utils/text";
-import type { NavTab, SquadPlayer, StatusResponse } from "../types";
+import type { ClubAuditResponse, NavTab, SquadPlayer, StatusResponse } from "../types";
 import { AbilityRing } from "./AbilityRing";
 
 export interface DashboardViewProps {
@@ -45,6 +61,11 @@ export interface DashboardViewProps {
   teamsCount?: number;
   gameDate?: string;
   onOpenStaffScope?: () => void;
+  clubAudit?: ClubAuditResponse | null;
+  clubAuditLoading?: boolean;
+  onRefreshClubAudit?: () => Promise<void>;
+  onAuditQuickFix?: (issue: ClubAuditIssue) => Promise<void>;
+  onOpenCoachingOptimizer?: () => void;
 }
 
 function getPositionBadgeClass(position?: string, isGk?: boolean, dark?: boolean): string {
@@ -69,6 +90,141 @@ function getPositionBadgeClass(position?: string, isGk?: boolean, dark?: boolean
     return dark ? "bg-rose-400/16 text-rose-300" : "bg-rose-500/15 text-rose-700";
   }
   return "surface-elevated ink-secondary";
+}
+
+const AUDIT_CATEGORY_ORDER: readonly AuditIssueCategory[] = [
+  "contract",
+  "medical",
+  "injury_risk",
+  "clause",
+  "morale",
+  "wage",
+];
+
+function getHealthScoreTone(score: number, dark: boolean): {
+  stroke: string;
+  badgeCls: string;
+  textCls: string;
+} {
+  if (score >= 80) {
+    return {
+      stroke: dark ? "#34d399" : "#10b981",
+      badgeCls: dark
+        ? "bg-emerald-400/18 text-emerald-300"
+        : "bg-emerald-500/15 text-emerald-700",
+      textCls: dark ? "text-emerald-400" : "text-emerald-600",
+    };
+  }
+  if (score >= 65) {
+    return {
+      stroke: dark ? "#38bdf8" : "#0ea5e9",
+      badgeCls: dark ? "bg-sky-400/18 text-sky-300" : "bg-sky-500/15 text-sky-700",
+      textCls: dark ? "text-sky-400" : "text-sky-600",
+    };
+  }
+  if (score >= 50) {
+    return {
+      stroke: dark ? "#fbbf24" : "#f59e0b",
+      badgeCls: dark
+        ? "bg-amber-400/18 text-amber-300"
+        : "bg-amber-500/16 text-amber-700",
+      textCls: dark ? "text-amber-400" : "text-amber-600",
+    };
+  }
+  return {
+    stroke: dark ? "#fb7185" : "#f43f5e",
+    badgeCls: dark
+      ? "bg-rose-400/18 text-rose-300"
+      : "bg-rose-500/15 text-rose-700",
+    textCls: dark ? "text-rose-400" : "text-rose-600",
+  };
+}
+
+function getAuditSeverityMeta(
+  severity: AuditIssueSeverity,
+  dark: boolean
+): { label: string; cls: string } {
+  switch (severity) {
+    case "critical":
+      return {
+        label: "Nguy cấp",
+        cls: dark
+          ? "bg-rose-400/18 text-rose-300"
+          : "bg-rose-500/15 text-rose-700",
+      };
+    case "warning":
+      return {
+        label: "Cảnh báo",
+        cls: dark
+          ? "bg-amber-400/18 text-amber-300"
+          : "bg-amber-500/16 text-amber-700",
+      };
+    case "info":
+    default:
+      return {
+        label: "Lưu ý",
+        cls: dark ? "bg-sky-400/18 text-sky-300" : "bg-sky-500/15 text-sky-700",
+      };
+  }
+}
+
+function getAuditQuickActionMeta(
+  action: AuditQuickAction | undefined,
+  dark: boolean
+): {
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  btnCls: string;
+} {
+  switch (action) {
+    case "extend_contract":
+      return {
+        label: "Gia hạn +2 năm",
+        icon: CalendarPlus,
+        btnCls: dark
+          ? "bg-violet-400/18 text-violet-200 hover:bg-violet-400/26"
+          : "bg-violet-500/15 text-violet-700 hover:bg-violet-500/24",
+      };
+    case "peak_fitness":
+      return {
+        label: "Hồi thể lực",
+        icon: Zap,
+        btnCls: dark
+          ? "bg-sky-400/18 text-sky-200 hover:bg-sky-400/26"
+          : "bg-sky-500/15 text-sky-700 hover:bg-sky-500/24",
+      };
+    case "heal_injury":
+      return {
+        label: "Chữa chấn thương",
+        icon: HeartPulse,
+        btnCls: dark
+          ? "bg-emerald-400/18 text-emerald-200 hover:bg-emerald-400/26"
+          : "bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/24",
+      };
+    case "remove_ban":
+      return {
+        label: "Gỡ treo giò",
+        icon: Ban,
+        btnCls: dark
+          ? "bg-amber-400/18 text-amber-200 hover:bg-amber-400/26"
+          : "bg-amber-500/16 text-amber-800 hover:bg-amber-500/25",
+      };
+    case "clear_unhappiness":
+      return {
+        label: "Xóa bất mãn",
+        icon: Smile,
+        btnCls: dark
+          ? "bg-teal-400/18 text-teal-200 hover:bg-teal-400/26"
+          : "bg-teal-500/15 text-teal-700 hover:bg-teal-500/24",
+      };
+    case "open_editor":
+    default:
+      return {
+        label: "Mở Trình sửa",
+        icon: ArrowUpRight,
+        btnCls: "btn-tonal",
+      };
+  }
 }
 
 interface QuickActionDef {
@@ -143,9 +299,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   teamsCount,
   gameDate,
   onOpenStaffScope,
+  clubAudit,
+  clubAuditLoading = false,
+  onRefreshClubAudit,
+  onAuditQuickFix,
+  onOpenCoachingOptimizer,
 }) => {
   const [runningActions, setRunningActions] = useState<Record<string, boolean>>({});
   const runningActionsRef = useRef<Record<string, boolean>>({});
+  const [severityFilter, setSeverityFilter] = useState<"all" | AuditIssueSeverity>("all");
+  const [categoryFilter, setCategoryFilter] = useState<"all" | AuditIssueCategory>("all");
+  const [showAllAudit, setShowAllAudit] = useState(false);
+  const [fixingIssueId, setFixingIssueId] = useState<string | null>(null);
 
   const isConnected = Boolean(status?.connected);
   const isReady = Boolean(status?.connected && status?.ready);
@@ -204,6 +369,107 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   );
 
   const mgrPaBadge = effectiveMgr ? formatPotentialBadge(effectiveMgr.pa) : null;
+
+  // Club Audit ("Bác sĩ CLB") diagnostics
+  const auditReport = useMemo(
+    () =>
+      computeClubAuditReport(
+        isReady ? clubAudit?.players ?? [] : [],
+        effectiveSquad,
+        currency
+      ),
+    [isReady, clubAudit, effectiveSquad, currency]
+  );
+
+  const auditCategoryCounts = useMemo(() => {
+    const counts: Record<AuditIssueCategory, number> = {
+      contract: 0,
+      medical: 0,
+      injury_risk: 0,
+      clause: 0,
+      morale: 0,
+      wage: 0,
+    };
+    for (const issue of auditReport.issues) {
+      counts[issue.category] += 1;
+    }
+    return counts;
+  }, [auditReport.issues]);
+
+  const activeAuditCategories = useMemo(
+    () => AUDIT_CATEGORY_ORDER.filter((cat) => auditCategoryCounts[cat] > 0),
+    [auditCategoryCounts]
+  );
+
+  useEffect(() => {
+    if (categoryFilter !== "all" && auditCategoryCounts[categoryFilter] === 0) {
+      setCategoryFilter("all");
+    }
+  }, [categoryFilter, auditCategoryCounts]);
+
+  const filteredAuditIssues = useMemo(
+    () =>
+      auditReport.issues.filter((issue) => {
+        if (severityFilter !== "all" && issue.severity !== severityFilter) return false;
+        if (categoryFilter !== "all" && issue.category !== categoryFilter) return false;
+        return true;
+      }),
+    [auditReport.issues, severityFilter, categoryFilter]
+  );
+
+  const visibleAuditIssues = useMemo(
+    () => (showAllAudit ? filteredAuditIssues : filteredAuditIssues.slice(0, 8)),
+    [filteredAuditIssues, showAllAudit]
+  );
+
+  const squadLookup = useMemo(() => {
+    const byRefKey = new Map<string, SquadPlayer>();
+    const byUid = new Map<number, SquadPlayer>();
+    for (const p of effectiveSquad) {
+      if (p.refKey) byRefKey.set(p.refKey, p);
+      if (p.uid > 0) byUid.set(p.uid, p);
+    }
+    return { byRefKey, byUid };
+  }, [effectiveSquad]);
+
+  const handleAuditQuickFix = async (issue: ClubAuditIssue) => {
+    if (fixingIssueId !== null || !isReady) return;
+    if (!onAuditQuickFix) {
+      const matched =
+        squadLookup.byRefKey.get(issue.playerRefKey) ??
+        squadLookup.byUid.get(issue.playerUid);
+      if (matched) onOpenPlayer(matched);
+      return;
+    }
+    setFixingIssueId(issue.id);
+    try {
+      await onAuditQuickFix(issue);
+    } finally {
+      setFixingIssueId(null);
+    }
+  };
+
+  const handleOpenAuditPlayer = (issue: ClubAuditIssue) => {
+    const matched =
+      squadLookup.byRefKey.get(issue.playerRefKey) ??
+      squadLookup.byUid.get(issue.playerUid);
+    if (matched) {
+      onOpenPlayer(matched);
+      return;
+    }
+    if (onAuditQuickFix && isReady) {
+      void handleAuditQuickFix({ ...issue, quickAction: "open_editor" });
+    }
+  };
+
+  const healthTone = getHealthScoreTone(auditReport.healthScore, dark);
+  const healthRingSize = 58;
+  const healthRingStroke = 5;
+  const healthRingCenter = healthRingSize / 2;
+  const healthRingR = (healthRingSize - healthRingStroke * 2) / 2;
+  const healthRingCirc = 2 * Math.PI * healthRingR;
+  const healthRingDash =
+    healthRingCirc * Math.max(0, Math.min(1, auditReport.healthScore / 100));
 
   const clubInitials = useMemo(() => {
     const raw = (effectiveClub?.name || "FM").trim();
@@ -662,6 +928,403 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
           </button>
         ))}
+      </section>
+
+      {/* Bác sĩ CLB — Save Health & Squad Audit */}
+      <section className="surface-card rounded-[18px] p-5 space-y-4">
+        {/* Audit Header Row */}
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5 min-w-0 flex-1">
+            {/* Circular SVG Health Ring (58px) */}
+            <div
+              className="relative flex items-center justify-center shrink-0"
+              style={{ width: healthRingSize, height: healthRingSize }}
+              title={`Điểm sức khỏe CLB: ${auditReport.healthScore}/100 (Hạng ${auditReport.grade})`}
+            >
+              <svg width={healthRingSize} height={healthRingSize}>
+                <circle
+                  cx={healthRingCenter}
+                  cy={healthRingCenter}
+                  r={healthRingR}
+                  fill="none"
+                  stroke={dark ? "rgba(255,255,255,0.08)" : "rgba(15,23,42,0.08)"}
+                  strokeWidth={healthRingStroke}
+                />
+                <circle
+                  cx={healthRingCenter}
+                  cy={healthRingCenter}
+                  r={healthRingR}
+                  fill="none"
+                  stroke={isReady ? healthTone.stroke : dark ? "rgba(255,255,255,0.18)" : "rgba(15,23,42,0.18)"}
+                  strokeWidth={healthRingStroke}
+                  strokeLinecap="round"
+                  strokeDasharray={`${isReady ? healthRingDash : 0} ${healthRingCirc}`}
+                  transform={`rotate(-90 ${healthRingCenter} ${healthRingCenter})`}
+                  style={{
+                    transition: "stroke-dasharray 0.55s cubic-bezier(0.22, 1, 0.36, 1)",
+                  }}
+                />
+              </svg>
+              <div className="absolute inset-0 flex items-center justify-center">
+                <span
+                  className={`text-[15px] leading-none font-extrabold tabular-nums ${
+                    isReady ? healthTone.textCls : "ink-muted"
+                  }`}
+                >
+                  {isReady ? auditReport.healthScore : "—"}
+                </span>
+              </div>
+            </div>
+
+            {/* Title + Grade + Summary Subtitle */}
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-[15.5px] font-bold tracking-[-0.015em] ink-primary">
+                  Bác sĩ CLB — Sức khỏe Đội hình
+                </h2>
+                {isReady && (
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold tracking-tight shrink-0 ${healthTone.badgeCls}`}
+                  >
+                    Hạng {auditReport.grade}
+                  </span>
+                )}
+              </div>
+
+              <div className="text-[12px] ink-secondary mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
+                {!isReady ? (
+                  <span className="ink-muted">
+                    Kết nối FM27 và nạp Save để chẩn đoán hợp đồng, y tế, thể lực &amp; phòng thay đồ
+                  </span>
+                ) : (
+                  <>
+                    <span>{auditReport.summary.totalPlayers} cầu thủ được quét</span>
+                    <span className="ink-muted">·</span>
+                    <span
+                      className={
+                        auditReport.summary.critical > 0
+                          ? dark
+                            ? "text-rose-400 font-semibold"
+                            : "text-rose-600 font-semibold"
+                          : "ink-muted"
+                      }
+                    >
+                      {auditReport.summary.critical} nguy cấp
+                    </span>
+                    <span className="ink-muted">·</span>
+                    <span
+                      className={
+                        auditReport.summary.warning > 0
+                          ? dark
+                            ? "text-amber-400 font-semibold"
+                            : "text-amber-600 font-semibold"
+                          : "ink-muted"
+                      }
+                    >
+                      {auditReport.summary.warning} cảnh báo
+                    </span>
+                    <span className="ink-muted">·</span>
+                    <span
+                      className={
+                        auditReport.summary.info > 0
+                          ? dark
+                            ? "text-sky-400 font-semibold"
+                            : "text-sky-600 font-semibold"
+                          : "ink-muted"
+                      }
+                    >
+                      {auditReport.summary.info} lưu ý
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Right Action Buttons */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onOpenCoachingOptimizer && (
+              <button
+                type="button"
+                onClick={onOpenCoachingOptimizer}
+                className="btn-tonal inline-flex items-center gap-1.5 h-8.5 px-3 rounded-[10px] text-[12px] font-semibold cursor-pointer whitespace-nowrap"
+                title="Mở bộ tối ưu 5★ cho Ban huấn luyện"
+              >
+                <Star
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    dark ? "text-amber-400 fill-amber-400" : "text-amber-500 fill-amber-500"
+                  }`}
+                />
+                <span>Tối ưu HLV 5★</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              disabled={!isReady || clubAuditLoading || !onRefreshClubAudit}
+              onClick={() => {
+                void onRefreshClubAudit?.();
+              }}
+              title={
+                !isReady
+                  ? "Cần kết nối và nạp Save FM27"
+                  : "Quét lại toàn bộ đội hình"
+              }
+              className="btn-tonal inline-flex items-center gap-1.5 h-8.5 px-3 rounded-[10px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 shrink-0 ${clubAuditLoading ? "animate-spin" : ""}`}
+              />
+              <span>Quét lại</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Filter Strip (Severity + Categories) */}
+        {isReady && auditReport.issues.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Severity Pills */}
+            <div className="surface-well p-1 rounded-[10px] inline-flex flex-wrap items-center gap-0.5">
+              {(
+                [
+                  { id: "all", label: "Tất cả", count: auditReport.issues.length },
+                  {
+                    id: "critical",
+                    label: "Nguy cấp",
+                    count: auditReport.summary.critical,
+                  },
+                  {
+                    id: "warning",
+                    label: "Cảnh báo",
+                    count: auditReport.summary.warning,
+                  },
+                  { id: "info", label: "Lưu ý", count: auditReport.summary.info },
+                ] as const
+              ).map((item) => {
+                const active = severityFilter === item.id;
+                const activeTone =
+                  item.id === "critical"
+                    ? dark
+                      ? "bg-rose-400/20 text-rose-300"
+                      : "bg-rose-500/18 text-rose-700"
+                    : item.id === "warning"
+                    ? dark
+                      ? "bg-amber-400/20 text-amber-300"
+                      : "bg-amber-500/18 text-amber-700"
+                    : item.id === "info"
+                    ? dark
+                      ? "bg-sky-400/20 text-sky-300"
+                      : "bg-sky-500/18 text-sky-700"
+                    : dark
+                    ? "surface-elevated ink-primary"
+                    : "surface-card ink-primary";
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setSeverityFilter(item.id)}
+                    className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1 tabular-nums ${
+                      active
+                        ? activeTone
+                        : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                    }`}
+                  >
+                    <span>{item.label}</span>
+                    <span className="opacity-75">({item.count})</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Category Pills */}
+            {activeAuditCategories.length > 0 && (
+              <div className="surface-well p-1 rounded-[10px] inline-flex flex-wrap items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => setCategoryFilter("all")}
+                  className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                    categoryFilter === "all"
+                      ? dark
+                        ? "surface-elevated ink-primary"
+                        : "surface-card ink-primary"
+                      : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                  }`}
+                >
+                  Mọi nhóm
+                </button>
+                {activeAuditCategories.map((cat) => {
+                  const active = categoryFilter === cat;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setCategoryFilter(cat)}
+                      className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1 tabular-nums ${
+                        active
+                          ? dark
+                            ? "surface-elevated text-accent"
+                            : "surface-card text-accent"
+                          : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                      }`}
+                    >
+                      <span>{AUDIT_CATEGORY_LABELS[cat]}</span>
+                      <span className="opacity-70">({auditCategoryCounts[cat]})</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Audit Issue List / States */}
+        {!isReady ? (
+          <div className="surface-well rounded-[14px] px-4 py-5 flex items-center gap-3">
+            <HeartPulse className="w-4.5 h-4.5 ink-muted shrink-0" />
+            <p className="text-[12px] ink-muted">
+              Khi Save FM27 sẵn sàng, Bác sĩ CLB sẽ tự động phát hiện hợp đồng sắp hết hạn, chấn thương, quá tải thể lực, điều khoản giải phóng thấp, bất mãn và lương vượt năng lực.
+            </p>
+          </div>
+        ) : clubAuditLoading && auditReport.summary.totalPlayers === 0 ? (
+          <div className="surface-well rounded-[14px] px-4 py-6 flex items-center justify-center gap-2.5">
+            <Loader2 className="w-4 h-4 text-accent animate-spin shrink-0" />
+            <span className="text-[12.5px] font-semibold ink-secondary">
+              Đang chẩn đoán sức khỏe đội hình...
+            </span>
+          </div>
+        ) : filteredAuditIssues.length === 0 ? (
+          auditReport.issues.length === 0 ? (
+            <div
+              className={`rounded-[14px] px-4 py-3.5 flex items-center gap-3 ${
+                dark
+                  ? "bg-emerald-400/12 text-emerald-300"
+                  : "bg-emerald-500/12 text-emerald-800"
+              }`}
+            >
+              <CheckCircle2 className="w-5 h-5 shrink-0" />
+              <span className="text-[13px] font-semibold">
+                Đội hình đang rất khỏe mạnh — không phát hiện rủi ro hợp đồng, thể lực hay bất mãn!
+              </span>
+            </div>
+          ) : (
+            <div className="surface-well rounded-[14px] px-4 py-5 flex flex-wrap items-center justify-between gap-3">
+              <span className="text-[12.5px] ink-muted">
+                Không có mục nào khớp bộ lọc hiện tại.
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setSeverityFilter("all");
+                  setCategoryFilter("all");
+                }}
+                className="btn-tonal h-7.5 px-3 rounded-[8px] text-[11.5px] font-semibold cursor-pointer"
+              >
+                Xóa bộ lọc
+              </button>
+            </div>
+          )
+        ) : (
+          <div className="space-y-2">
+            {visibleAuditIssues.map((issue) => {
+              const sev = getAuditSeverityMeta(issue.severity, dark);
+              const actionMeta = getAuditQuickActionMeta(issue.quickAction, dark);
+              const ActionIcon = actionMeta.icon;
+              const isFixing = fixingIssueId === issue.id;
+
+              return (
+                <div
+                  key={issue.id}
+                  className="surface-elevated rounded-xl px-3.5 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3"
+                >
+                  <div className="min-w-0 flex-1">
+                    {/* Top Line: Severity + Category + Player Name + Position */}
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                      <span
+                        className={`px-2 py-0.5 rounded-[6px] text-[10.5px] font-bold leading-none shrink-0 ${sev.cls}`}
+                      >
+                        {sev.label}
+                      </span>
+                      <span className="surface-well ink-secondary px-2 py-0.5 rounded-[6px] text-[10.5px] font-semibold leading-none shrink-0">
+                        {AUDIT_CATEGORY_LABELS[issue.category]}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenAuditPlayer(issue)}
+                        className="text-[13px] font-bold ink-primary hover:text-accent transition truncate max-w-[220px] cursor-pointer text-left"
+                        title={`Mở ${issue.playerName} trong Trình chỉnh sửa`}
+                      >
+                        {issue.playerName}
+                      </button>
+                      {issue.position && (
+                        <span
+                          className={`px-1.5 py-0.5 rounded-[6px] text-[10px] font-bold tracking-tight shrink-0 ${getPositionBadgeClass(
+                            issue.position,
+                            undefined,
+                            dark
+                          )}`}
+                        >
+                          {issue.position}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Bottom Line: Issue Title + Detail */}
+                    <div className="mt-1 text-[12px] leading-snug min-w-0 break-words">
+                      <span className="font-semibold ink-primary">{issue.title}</span>
+                      <span className="ink-muted mx-1.5">·</span>
+                      <span className="ink-secondary">{issue.detail}</span>
+                    </div>
+                  </div>
+
+                  {/* Right 1-Click Quick Fix Action Button */}
+                  <div className="shrink-0">
+                    <button
+                      type="button"
+                      disabled={isFixing || fixingIssueId !== null || !isReady}
+                      title={
+                        !isReady
+                          ? "Cần kết nối và nạp Save FM27"
+                          : `${actionMeta.label} cho ${issue.playerName}`
+                      }
+                      onClick={() => handleAuditQuickFix(issue)}
+                      className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed ${actionMeta.btnCls}`}
+                    >
+                      {isFixing ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      ) : (
+                        <ActionIcon className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span>{isFixing ? "Đang xử lý..." : actionMeta.label}</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+
+            {/* Expand / Collapse Toggle when > 8 Issues */}
+            {filteredAuditIssues.length > 8 && (
+              <div className="pt-1 flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => setShowAllAudit((prev) => !prev)}
+                  className="btn-tonal inline-flex items-center gap-1.5 h-8 px-3.5 rounded-[9px] text-[12px] font-semibold cursor-pointer"
+                >
+                  {showAllAudit ? (
+                    <>
+                      <span>Thu gọn</span>
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    </>
+                  ) : (
+                    <>
+                      <span>Xem thêm {filteredAuditIssues.length - 8} cảnh báo</span>
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
       {/* Compact Safety & Protection Strip */}
