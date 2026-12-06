@@ -4,6 +4,9 @@ import type {
   AppSettings,
   BatchSetFieldResultItem,
   BatchSetFieldsResponse,
+  DbSearchResponse,
+  EditorTableDetail,
+  EditorTableRow,
   EntityResponse,
   ExportJsonResult,
   FieldMetaResponse,
@@ -12,20 +15,27 @@ import type {
   MovePersonRequest,
   MovePersonResponse,
   NationsResponse,
+  PersonSeasonStats,
   PresetItem,
+  RawEditorTableDetail,
   RawEntityResponse,
   ScanEntityType,
   ScanItem,
   SetFieldResponse,
+  ShortlistResponse,
   SquadPlayer,
   StaffResponse,
   StatusResponse,
+  SwapPlayersRequest,
+  SwapPlayersResponse,
+  TableRowMutationRequest,
   TeamsResponse,
   ThemeAccent,
   VaultRecord,
   ViewedEntity,
+  YouthIntakeInfo,
 } from "./types";
-import { enrichEntity } from "./utils/fieldMeta";
+import { enrichEntity, enrichField } from "./utils/fieldMeta";
 
 export { extractCurrencySymbol, formatMoney } from "./utils/text";
 
@@ -263,9 +273,19 @@ export const bridgeApi = {
     maxPa?: number;
     minAge?: number;
     maxAge?: number;
+    minGap?: number;
+    maxWage?: number;
+    contractExpiringMonths?: number;
+    nationality?: string;
+    gender?: string;
     freeAgent?: boolean;
     role?: "player" | "staff" | "gk";
     position?: string;
+    minConsistency?: number;
+    minImportantMatches?: number;
+    minProfessionalism?: number;
+    maxInjuryProneness?: number;
+    attrs?: string;
   }): Promise<{ start: number; count: number; items: ScanItem[] }> => {
     const qs = new URLSearchParams({
       type: params.type,
@@ -291,6 +311,28 @@ export const bridgeApi = {
     if (params.maxAge !== undefined && Number.isFinite(params.maxAge)) {
       qs.set("maxAge", String(params.maxAge));
     }
+    if (params.minGap !== undefined && Number.isFinite(params.minGap)) {
+      qs.set("minGap", String(params.minGap));
+    }
+    if (params.maxWage !== undefined && Number.isFinite(params.maxWage)) {
+      qs.set("maxWage", String(params.maxWage));
+    }
+    if (
+      params.contractExpiringMonths !== undefined &&
+      Number.isFinite(params.contractExpiringMonths)
+    ) {
+      qs.set("contractExpiringMonths", String(params.contractExpiringMonths));
+    }
+    if (params.nationality && params.nationality.trim()) {
+      qs.set("nationality", params.nationality.trim());
+    }
+    if (
+      params.gender &&
+      params.gender.trim() &&
+      params.gender.trim().toLowerCase() !== "all"
+    ) {
+      qs.set("gender", params.gender.trim().toLowerCase());
+    }
     if (params.freeAgent) {
       qs.set("freeAgent", "true");
     }
@@ -299,6 +341,33 @@ export const bridgeApi = {
     }
     if (params.position) {
       qs.set("position", params.position);
+    }
+    if (
+      params.minConsistency !== undefined &&
+      Number.isFinite(params.minConsistency)
+    ) {
+      qs.set("minConsistency", String(params.minConsistency));
+    }
+    if (
+      params.minImportantMatches !== undefined &&
+      Number.isFinite(params.minImportantMatches)
+    ) {
+      qs.set("minImportantMatches", String(params.minImportantMatches));
+    }
+    if (
+      params.minProfessionalism !== undefined &&
+      Number.isFinite(params.minProfessionalism)
+    ) {
+      qs.set("minProfessionalism", String(params.minProfessionalism));
+    }
+    if (
+      params.maxInjuryProneness !== undefined &&
+      Number.isFinite(params.maxInjuryProneness)
+    ) {
+      qs.set("maxInjuryProneness", String(params.maxInjuryProneness));
+    }
+    if (params.attrs && params.attrs.trim()) {
+      qs.set("attrs", params.attrs.trim());
     }
     const res = await fetchJson<{
       start?: number;
@@ -375,12 +444,36 @@ export const bridgeApi = {
   runAction: async (
     action: string,
     target: string,
-    refKey?: string
+    refKey?: string,
+    payload?: string | number | boolean | Record<string, unknown>,
+    options?: { canonical?: boolean; choiceIndex?: number }
   ): Promise<ActionResponse> => {
+    const body: Record<string, unknown> = {
+      action,
+      target,
+      refKey: refKey ?? "",
+    };
+    if (payload !== undefined) {
+      if (typeof payload === "object" && payload !== null) {
+        body.payload = JSON.stringify(payload);
+      } else {
+        body.payload = String(payload);
+        body.value = String(payload);
+      }
+    }
+    if (options?.canonical !== undefined) {
+      body.canonical = Boolean(options.canonical);
+    }
+    if (
+      options?.choiceIndex !== undefined &&
+      Number.isFinite(options.choiceIndex)
+    ) {
+      body.choiceIndex = Math.trunc(options.choiceIndex);
+    }
     return fetchJson<ActionResponse>("/api/action", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action, target, refKey: refKey ?? "" }),
+      body: JSON.stringify(body),
     });
   },
 
@@ -410,6 +503,270 @@ export const bridgeApi = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(req),
     });
+  },
+
+  // ---- v4.0 Live Tables, DBRecordPicker, Swap, Stats, Youth Intake, Shortlists ----
+
+  getTable: async (id: string): Promise<EditorTableDetail> => {
+    const qs = new URLSearchParams({ id });
+    const raw = await fetchJson<RawEditorTableDetail>(
+      `/api/table?${qs.toString()}`
+    );
+    const rows: EditorTableRow[] = Array.isArray(raw.rows)
+      ? raw.rows.map((row, idx) => ({
+          rowId: row.rowId ?? String(idx),
+          index: typeof row.index === "number" ? row.index : idx,
+          rowName: row.rowName ?? "",
+          rowString: row.rowString ?? "",
+          ...(row.rowRecordRefKey !== undefined
+            ? { rowRecordRefKey: row.rowRecordRefKey }
+            : {}),
+          ...(row.rowRecordTableType !== undefined
+            ? { rowRecordTableType: row.rowRecordTableType }
+            : {}),
+          isReadOnly: Boolean(row.isReadOnly),
+          cells: Array.isArray(row.cells)
+            ? row.cells.map((cell) => enrichField(cell))
+            : [],
+        }))
+      : [];
+    return {
+      ok: raw.ok ?? !raw.error,
+      id: raw.id ?? id,
+      code: raw.code,
+      name: raw.name ?? "",
+      path: raw.path ?? "",
+      dbTableType: typeof raw.dbTableType === "number" ? raw.dbTableType : -1,
+      allowSort: Boolean(raw.allowSort),
+      isReadOnly: Boolean(raw.isReadOnly),
+      columns: Array.isArray(raw.columns) ? raw.columns : [],
+      rows,
+      error: raw.error,
+    };
+  },
+
+  mutateTableRow: async (
+    req: TableRowMutationRequest
+  ): Promise<{ ok: boolean; code?: string; error?: string }> => {
+    return fetchJson<{ ok: boolean; code?: string; error?: string }>(
+      "/api/table/row",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(req),
+      }
+    );
+  },
+
+  searchDbRecords: async (
+    tableType: number,
+    query: string,
+    limit?: number
+  ): Promise<DbSearchResponse> => {
+    const qs = new URLSearchParams({
+      tableType: String(tableType),
+      q: query ?? "",
+    });
+    if (limit !== undefined && Number.isFinite(limit)) {
+      qs.set("limit", String(limit));
+    }
+    const res = await fetchJson<DbSearchResponse>(
+      `/api/db-search?${qs.toString()}`
+    );
+    const results = Array.isArray(res.results) ? res.results : [];
+    return {
+      ...res,
+      ok: res.ok ?? !res.error,
+      tableType: typeof res.tableType === "number" ? res.tableType : tableType,
+      query: res.query ?? query,
+      count: res.count ?? results.length,
+      results,
+    };
+  },
+
+  setDbRecordField: async (
+    id: string,
+    params: {
+      recordRefKey?: string;
+      clear?: boolean;
+      dbTableType?: number;
+      dbIndex?: number;
+    }
+  ): Promise<SetFieldResponse> => {
+    const res = await fetchJson<SetFieldResponse>("/api/field/set-record", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id,
+        ...(params.recordRefKey !== undefined
+          ? { recordRefKey: params.recordRefKey }
+          : {}),
+        ...(params.clear !== undefined ? { clear: Boolean(params.clear) } : {}),
+        ...(params.dbTableType !== undefined && Number.isFinite(params.dbTableType)
+          ? { dbTableType: params.dbTableType }
+          : {}),
+        ...(params.dbIndex !== undefined && Number.isFinite(params.dbIndex)
+          ? { dbIndex: params.dbIndex }
+          : {}),
+      }),
+    });
+    return {
+      ...res,
+      code: res.code,
+      value:
+        res.value !== undefined
+          ? normalizeReadbackValue(res.value)
+          : undefined,
+      displayValue:
+        res.displayValue !== undefined ? String(res.displayValue) : undefined,
+    };
+  },
+
+  swapPlayers: async (
+    req: SwapPlayersRequest
+  ): Promise<SwapPlayersResponse> => {
+    return fetchJson<SwapPlayersResponse>("/api/swap", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(req),
+    });
+  },
+
+  getPersonStats: async (refKey: string): Promise<PersonSeasonStats> => {
+    const qs = new URLSearchParams({ refKey });
+    const res = await fetchJson<Partial<PersonSeasonStats>>(
+      `/api/person/stats?${qs.toString()}`
+    );
+    return {
+      ok: res.ok ?? !res.error,
+      uid: typeof res.uid === "number" ? res.uid : 0,
+      name: res.name ?? "",
+      isGoalkeeper: Boolean(res.isGoalkeeper),
+      season: {
+        apps: 0,
+        starts: 0,
+        subs: 0,
+        minutes: 0,
+        goals: 0,
+        assists: 0,
+        avgRating: 0,
+        xg: 0,
+        xa: 0,
+        goalsPer90: 0,
+        assistsPer90: 0,
+        potm: 0,
+        yellowCards: 0,
+        redCards: 0,
+        passPct: 0,
+        shotOnTargetPct: 0,
+        tacklePct: 0,
+        headerPct: 0,
+        keyPasses: 0,
+        chancesCreated: 0,
+        dribbles: 0,
+        interceptions: 0,
+        clearances: 0,
+        cleanSheets: 0,
+        conceded: 0,
+        totalSaves: 0,
+        savePct: 0,
+        xgPrevented: 0,
+        penaltiesScored: 0,
+        penaltiesSaved: 0,
+        ...(res.season ?? {}),
+      },
+      lastFive: {
+        rating: 0,
+        goals: 0,
+        assists: 0,
+        cleanSheets: 0,
+        ...(res.lastFive ?? {}),
+      },
+      career: {
+        apps: 0,
+        goals: 0,
+        intlCaps: 0,
+        intlGoals: 0,
+        seasonIntlApps: 0,
+        seasonIntlGoals: 0,
+        ...(res.career ?? {}),
+      },
+      error: res.error,
+    };
+  },
+
+  getYouthIntake: async (refKey?: string): Promise<YouthIntakeInfo> => {
+    const qs = new URLSearchParams();
+    if (refKey && refKey.trim()) {
+      qs.set("refKey", refKey.trim());
+    }
+    const path = qs.toString()
+      ? `/api/youth-intake?${qs.toString()}`
+      : "/api/youth-intake";
+    const res = await fetchJson<Partial<YouthIntakeInfo>>(path);
+    return {
+      ok: res.ok ?? !res.error,
+      clubName: res.clubName ?? "",
+      daysUntilIntake:
+        typeof res.daysUntilIntake === "number" ? res.daysUntilIntake : -1,
+      intakeDate: res.intakeDate ?? "",
+      feedback: res.feedback ?? "",
+      level: typeof res.level === "number" ? res.level : 0,
+      rating: typeof res.rating === "number" ? res.rating : 0,
+      setupCategory: res.setupCategory ?? "",
+      candidatesCount:
+        typeof res.candidatesCount === "number" ? res.candidatesCount : 0,
+      grade: res.grade ?? "",
+      status: res.status ?? "",
+      previewTitle: res.previewTitle ?? "",
+      previewDescription: res.previewDescription ?? "",
+      error: res.error,
+    };
+  },
+
+  getShortlists: async (
+    kind?: "player" | "staff",
+    index?: number
+  ): Promise<ShortlistResponse> => {
+    const qs = new URLSearchParams();
+    if (kind) qs.set("kind", kind);
+    if (index !== undefined && Number.isFinite(index)) {
+      qs.set("index", String(index));
+    }
+    const path = qs.toString()
+      ? `/api/shortlists?${qs.toString()}`
+      : "/api/shortlists";
+    const res = await fetchJson<Partial<ShortlistResponse>>(path);
+    const resKind: "player" | "staff" = res.kind ?? kind ?? "player";
+    const shortlists = Array.isArray(res.shortlists) ? res.shortlists : [];
+    const rawItems = Array.isArray(res.items) ? res.items : [];
+    const items: ScanItem[] = rawItems.map((it) => {
+      const normalizedKind: ScanItem["kind"] =
+        it.kind ||
+        (it.isPlayer
+          ? "player"
+          : resKind === "staff" || it.isNonPlayer
+          ? "staff"
+          : "player");
+      return {
+        ...it,
+        kind: normalizedKind,
+        index:
+          typeof it.index === "number" && Number.isFinite(it.index)
+            ? it.index
+            : -1,
+      };
+    });
+    return {
+      ok: res.ok ?? !res.error,
+      kind: resKind,
+      shortlists,
+      selectedIndex:
+        typeof res.selectedIndex === "number" ? res.selectedIndex : index ?? 0,
+      count: res.count ?? items.length,
+      items,
+      error: res.error,
+    };
   },
 };
 

@@ -43,31 +43,40 @@ import type {
   ActionLogEntry,
   BatchSetFieldResultItem,
   BatchSetFieldsResponse,
+  DbSearchResult,
+  EditorTableDetail,
   EntityKind,
   EntityResponse,
   FieldItem,
   FieldMetaResponse,
   FreezeRule,
   GlobalSearchResult,
+  MassEditTarget,
   MovePersonRequest,
   NavTab,
+  PersonSeasonStats,
   PresetCategory,
   PresetItem,
   ScanEntityType,
   ScanItem,
   SetFieldResponse,
+  ShortlistResponse,
   SquadPlayer,
   StaffMember,
   StatusResponse,
+  SwapPlayersRequest,
+  TableRowMutationRequest,
   TeamSummary,
   ThemeAccent,
   ToastMsg,
   VaultRecord,
+  YouthIntakeInfo,
 } from "./types";
 import {
   formatFieldDisplay,
   getDynamicPaCeiling,
   getEntityCategory,
+  isContractExpiryField,
   isCorePlayerAttr20,
   isPresetEligibleField,
   isRecommendedCaField,
@@ -75,6 +84,7 @@ import {
   normalizeComparableValue,
   normalizeHexColor,
   setLiveNationMap,
+  shiftIsoDateYears,
 } from "./utils/fieldMeta";
 import { matchPresetToFields, normalizePresetCategory } from "./utils/presets";
 import {
@@ -94,6 +104,10 @@ type MassEditMode =
   | { type: "boost_ca_pa"; delta: number }
   | { type: "pa_190" }
   | { type: "peak_fitness" }
+  | { type: "extend_contract"; years: number }
+  | { type: "heal_injuries" }
+  | { type: "remove_bans" }
+  | { type: "club_boost_budget"; amount: number }
   | { type: "preset"; preset: PresetItem };
 
 type TeamScopeState = {
@@ -156,6 +170,135 @@ function isColorField(f: FieldItem): boolean {
   return f.kind === "color" || f.semanticType === "color";
 }
 
+function isClubBalanceField(f: FieldItem): boolean {
+  if (f.semanticType !== "currency" && f.kind !== "cash") return false;
+  const normName = normalizeSearch(f.name);
+  return (
+    /\b(so du|overall balance|balance)\b/i.test(normName) &&
+    !/transfer|chuyen nhuong|wage|luong/i.test(normName) &&
+    !BUDGET_EXCLUDE_RX.test(normName)
+  );
+}
+
+function isClubTransferBudgetField(f: FieldItem): boolean {
+  if (f.semanticType !== "currency" && f.kind !== "cash") return false;
+  const normName = normalizeSearch(f.name);
+  return (
+    /\b(ngan sach chuyen nhuong|transfer budget)\b/i.test(normName) &&
+    !BUDGET_EXCLUDE_RX.test(normName)
+  );
+}
+
+const INVERSE_FREEZE_FIELD_RX =
+  /(fatigue|met moi|injury proneness|kha nang chan thuong|dirtiness|choi ban|controversy|gay tranh cai)/i;
+
+function isInverseFreezeField(
+  rule: Pick<FreezeRule, "fieldName"> & { fieldSemanticType?: string },
+  liveField?: Pick<FieldItem, "semanticType" | "name">
+): boolean {
+  const sem = liveField?.semanticType ?? rule.fieldSemanticType;
+  if (sem === "fatigue") return true;
+  return (
+    INVERSE_FREEZE_FIELD_RX.test(normalizeSearch(rule.fieldName)) ||
+    (liveField?.name
+      ? INVERSE_FREEZE_FIELD_RX.test(normalizeSearch(liveField.name))
+      : false)
+  );
+}
+
+function findRemappedTableCell(
+  table: EditorTableDetail,
+  cell: FieldItem,
+  meta?: { rowIndex?: number; cellIndex?: number; cellName?: string }
+): { rowIdx: number; cellIdx: number; field: FieldItem } | null {
+  const desiredName = meta?.cellName || cell.name;
+  const normDesired = desiredName ? normalizeSearch(desiredName) : "";
+
+  if (typeof meta?.rowIndex === "number" && meta.rowIndex >= 0) {
+    let rowIdx = -1;
+    if (
+      meta.rowIndex < table.rows.length &&
+      table.rows[meta.rowIndex]?.index === meta.rowIndex
+    ) {
+      rowIdx = meta.rowIndex;
+    } else {
+      const byIndexProp = table.rows.findIndex(
+        (r) => r.index === meta.rowIndex
+      );
+      if (byIndexProp >= 0) {
+        rowIdx = byIndexProp;
+      } else if (meta.rowIndex < table.rows.length) {
+        rowIdx = meta.rowIndex;
+      }
+    }
+
+    if (rowIdx >= 0) {
+      const row = table.rows[rowIdx];
+      if (
+        typeof meta.cellIndex === "number" &&
+        meta.cellIndex >= 0 &&
+        meta.cellIndex < row.cells.length
+      ) {
+        const byIdx = row.cells[meta.cellIndex];
+        if (
+          byIdx &&
+          (!normDesired || normalizeSearch(byIdx.name) === normDesired)
+        ) {
+          return { rowIdx, cellIdx: meta.cellIndex, field: byIdx };
+        }
+      }
+      if (desiredName) {
+        const byExactName = row.cells.findIndex(
+          (c) =>
+            c.name === desiredName ||
+            (cell.stableKey && c.stableKey === cell.stableKey)
+        );
+        if (byExactName >= 0) {
+          return {
+            rowIdx,
+            cellIdx: byExactName,
+            field: row.cells[byExactName],
+          };
+        }
+        const byNormName = row.cells.findIndex(
+          (c) => normalizeSearch(c.name) === normDesired
+        );
+        if (byNormName >= 0) {
+          return {
+            rowIdx,
+            cellIdx: byNormName,
+            field: row.cells[byNormName],
+          };
+        }
+      }
+      if (
+        typeof meta.cellIndex === "number" &&
+        meta.cellIndex >= 0 &&
+        meta.cellIndex < row.cells.length
+      ) {
+        return {
+          rowIdx,
+          cellIdx: meta.cellIndex,
+          field: row.cells[meta.cellIndex],
+        };
+      }
+    }
+  }
+
+  for (let ri = 0; ri < table.rows.length; ri++) {
+    const row = table.rows[ri];
+    const ci = row.cells.findIndex(
+      (c) =>
+        c.id === cell.id ||
+        (cell.stableKey && c.stableKey === cell.stableKey)
+    );
+    if (ci >= 0) {
+      return { rowIdx: ri, cellIdx: ci, field: row.cells[ci] };
+    }
+  }
+  return null;
+}
+
 function isSessionEvictedError(code?: string, err?: unknown): boolean {
   if (code === "session_evicted") return true;
   const msg = (
@@ -171,7 +314,9 @@ function isSessionEvictedError(code?: string, err?: unknown): boolean {
     msg.includes("session_evicted") ||
     msg.includes("session expired") ||
     msg.includes("unknown field id") ||
-    msg.includes("stale field id")
+    msg.includes("stale field id") ||
+    msg.includes("unknown table id") ||
+    msg.includes("stale table id")
   );
 }
 
@@ -527,6 +672,7 @@ export default function App() {
     total: number;
     label: string;
   } | null>(null);
+  const [massBusy, setMassBusy] = useState(false);
   const [massProgress, setMassProgress] = useState<{
     active: boolean;
     current: number;
@@ -2027,6 +2173,11 @@ export default function App() {
                 record: VaultRecord;
                 field: FieldItem;
               }> = [];
+              const dbRecordRestores: Array<{
+                id: string;
+                record: VaultRecord;
+                field: FieldItem;
+              }> = [];
 
               for (const rec of group.records) {
                 const liveField = findMatchingLiveField(
@@ -2034,7 +2185,17 @@ export default function App() {
                   rec.fieldPath,
                   rec.fieldName
                 );
-                if (liveField && !liveField.isReadOnly) {
+                if (!liveField || liveField.isReadOnly) continue;
+                if (
+                  rec.fieldKind === "dbrecord" ||
+                  liveField.kind === "dbrecord"
+                ) {
+                  dbRecordRestores.push({
+                    id: liveField.id,
+                    record: rec,
+                    field: liveField,
+                  });
+                } else {
                   batchEdits.push({
                     id: liveField.id,
                     value: rec.originalValue,
@@ -2044,53 +2205,184 @@ export default function App() {
                 }
               }
 
-              if (batchEdits.length === 0) {
+              if (batchEdits.length === 0 && dbRecordRestores.length === 0) {
                 if (!useOpenEntity && matchesOpen) {
                   adoptFreshOpenEntity(liveEntity);
                 }
                 continue;
               }
 
-              // Fix [C6]: Re-check saveGuid right before batchSetFields
-              if (startSaveGuid > 0 && getActiveSaveGuid() !== startSaveGuid) {
-                abortedSaveSwitch = true;
-                pushToast(
-                  "Đã chuyển file save",
-                  "Dừng tiến trình khôi phục hàng loạt để bảo vệ dữ liệu.",
-                  "warning"
-                );
-                break;
-              }
-
-              const res = await bridgeApi.batchSetFields(
-                batchEdits.map((b) => ({ id: b.id, value: b.value }))
-              );
-
-              const resultById = new Map(res.results.map((r) => [r.id, r]));
               const restoredFieldMap = new Map<string, FieldItem>();
               const restoredStableKeys = new Set<string>();
               const now = new Date().toISOString();
 
-              for (const item of batchEdits) {
-                const r = resultById.get(item.id);
-                if (r?.ok) {
-                  const finalVal =
-                    r.value !== undefined && r.value !== ""
-                      ? r.value
-                      : item.value;
-                  const updatedField = applyWrittenFieldState(
-                    item.field,
-                    finalVal,
-                    r.displayValue
+              if (batchEdits.length > 0) {
+                // Fix [C6]: Re-check saveGuid right before batchSetFields
+                if (startSaveGuid > 0 && getActiveSaveGuid() !== startSaveGuid) {
+                  abortedSaveSwitch = true;
+                  pushToast(
+                    "Đã chuyển file save",
+                    "Dừng tiến trình khôi phục hàng loạt để bảo vệ dữ liệu.",
+                    "warning"
                   );
-                  totalSucceeded += 1;
-                  succeededRecordUpdates.set(item.record.id, {
-                    value: updatedField.value,
-                    restoredAt: now,
-                    record: item.record,
-                  });
-                  restoredFieldMap.set(item.id, updatedField);
-                  restoredStableKeys.add(item.field.stableKey);
+                  break;
+                }
+
+                const res = await bridgeApi.batchSetFields(
+                  batchEdits.map((b) => ({ id: b.id, value: b.value }))
+                );
+
+                const resultById = new Map(res.results.map((r) => [r.id, r]));
+
+                for (const item of batchEdits) {
+                  const r = resultById.get(item.id);
+                  if (r?.ok) {
+                    const finalVal =
+                      r.value !== undefined && r.value !== ""
+                        ? r.value
+                        : item.value;
+                    const updatedField = applyWrittenFieldState(
+                      item.field,
+                      finalVal,
+                      r.displayValue
+                    );
+                    totalSucceeded += 1;
+                    succeededRecordUpdates.set(item.record.id, {
+                      value: updatedField.value,
+                      restoredAt: now,
+                      record: item.record,
+                    });
+                    restoredFieldMap.set(item.id, updatedField);
+                    restoredStableKeys.add(item.field.stableKey);
+                  }
+                }
+              }
+
+              // Fix [CRITICAL-4]: Restore entity-level dbrecord Vault records via setDbRecordField / searchDbRecords
+              if (dbRecordRestores.length > 0) {
+                const emptyDbValRx = /^(none|null|\(none\)|chưa chọn|—)$/i;
+                const refKeyPattern = /^[a-z]+_\d+(?:_.*)?$/i;
+
+                for (const item of dbRecordRestores) {
+                  if (
+                    startSaveGuid > 0 &&
+                    getActiveSaveGuid() !== startSaveGuid
+                  ) {
+                    abortedSaveSwitch = true;
+                    pushToast(
+                      "Đã chuyển file save",
+                      "Dừng tiến trình khôi phục hàng loạt để bảo vệ dữ liệu.",
+                      "warning"
+                    );
+                    break;
+                  }
+
+                  const rawOrig = (item.record.originalValue ?? "").trim();
+                  const origDisp = (item.record.originalDisplay ?? "").trim();
+                  const isClear = rawOrig === "" || emptyDbValRx.test(rawOrig);
+
+                  try {
+                    let r: SetFieldResponse | null = null;
+
+                    if (isClear) {
+                      r = await bridgeApi.setDbRecordField(item.id, {
+                        clear: true,
+                      });
+                    } else {
+                      const tableType = item.field.dbTableType;
+                      if (
+                        typeof tableType === "number" &&
+                        Number.isFinite(tableType) &&
+                        tableType >= 0
+                      ) {
+                        const searchRes = await bridgeApi.searchDbRecords(
+                          tableType,
+                          rawOrig,
+                          10
+                        );
+                        const rawLower = rawOrig.toLowerCase();
+                        let match = searchRes.ok
+                          ? searchRes.results.find(
+                              (cand) =>
+                                cand.name.trim().toLowerCase() === rawLower
+                            )
+                          : undefined;
+
+                        if (
+                          !match &&
+                          origDisp &&
+                          origDisp.toLowerCase() !== rawLower &&
+                          !emptyDbValRx.test(origDisp)
+                        ) {
+                          const dispRes = await bridgeApi.searchDbRecords(
+                            tableType,
+                            origDisp,
+                            10
+                          );
+                          const dispLower = origDisp.toLowerCase();
+                          match = dispRes.ok
+                            ? dispRes.results.find(
+                                (cand) =>
+                                  cand.name.trim().toLowerCase() === dispLower
+                              )
+                            : undefined;
+                        }
+
+                        if (match) {
+                          r = await bridgeApi.setDbRecordField(item.id, {
+                            recordRefKey: match.refKey,
+                            dbTableType: match.tableType,
+                            dbIndex: match.dbIndex,
+                          });
+                        } else if (refKeyPattern.test(rawOrig)) {
+                          r = await bridgeApi.setDbRecordField(item.id, {
+                            recordRefKey: rawOrig,
+                            dbTableType: tableType,
+                          });
+                        }
+                      } else if (refKeyPattern.test(rawOrig)) {
+                        r = await bridgeApi.setDbRecordField(item.id, {
+                          recordRefKey: rawOrig,
+                        });
+                      }
+                    }
+
+                    if (r?.ok) {
+                      const finalVal =
+                        r.value !== undefined && r.value !== ""
+                          ? r.value
+                          : isClear
+                          ? ""
+                          : r.displayValue || rawOrig;
+                      const finalDisplay =
+                        r.displayValue !== undefined
+                          ? r.displayValue
+                          : isClear
+                          ? ""
+                          : origDisp || finalVal;
+                      const updatedField: FieldItem = {
+                        ...item.field,
+                        value: finalVal,
+                        displayValue: finalDisplay,
+                      };
+                      totalSucceeded += 1;
+                      succeededRecordUpdates.set(item.record.id, {
+                        value: updatedField.value,
+                        restoredAt: now,
+                        record: item.record,
+                      });
+                      restoredFieldMap.set(item.id, updatedField);
+                      restoredStableKeys.add(item.field.stableKey);
+                    }
+                  } catch (err) {
+                    if (isConnectionOrTimeoutError(err)) {
+                      throw err;
+                    }
+                  }
+                }
+
+                if (abortedSaveSwitch) {
+                  break;
                 }
               }
 
@@ -3658,7 +3950,9 @@ export default function App() {
       target: string,
       label: string,
       refKey?: string,
-      rethrow = false
+      rethrow = false,
+      options?: { canonical?: boolean; choiceIndex?: number },
+      payload?: string | number | boolean | Record<string, unknown>
     ): Promise<void> => {
       if (!statusRef.current?.ready) {
         const msg = "Hãy mở game FM27 và nạp file save trước khi thực thi lệnh.";
@@ -3683,7 +3977,13 @@ export default function App() {
 
       try {
         await runExclusiveBridgeJob(async () => {
-          const res = await bridgeApi.runAction(action, target, refKey);
+          const res = await bridgeApi.runAction(
+            action,
+            target,
+            refKey,
+            payload,
+            options
+          );
           if (!res.ok) throw new Error(res.error || "Action failed");
 
           await hydrationPromiseRef.current;
@@ -4167,6 +4467,1051 @@ export default function App() {
     ]
   );
 
+  // =========================================================================
+  // Bridge v4.0 Handlers (Live Tables, DBRecordPicker, Swap, Stats, Intake, Shortlists)
+  // =========================================================================
+
+  const handleLoadTable = useCallback(
+    async (tableId: string): Promise<EditorTableDetail> => {
+      const summary = entityRef.current?.tables?.find((t) => t.id === tableId);
+      const emptyTable = (error?: string): EditorTableDetail => ({
+        ok: false,
+        id: tableId,
+        name: summary?.name ?? "",
+        path: summary?.path ?? "",
+        dbTableType: summary?.dbTableType ?? -1,
+        allowSort: summary?.allowSort ?? false,
+        isReadOnly: summary?.isReadOnly ?? true,
+        columns: summary?.columns ?? [],
+        rows: [],
+        error,
+      });
+
+      if (!statusRef.current?.ready || !tableId) {
+        return emptyTable("Chưa kết nối FM27 Bridge");
+      }
+
+      const startSeq = entityRequestSeq.current;
+      const targetPath = summary?.path;
+      const targetName = summary?.name;
+
+      return runExclusiveBridgeJob(async () => {
+        if (entityRequestSeq.current !== startSeq) {
+          return emptyTable("Phiên Editor đã đổi đối tượng");
+        }
+        try {
+          if (editorScopeDirtyRef.current && entityRef.current) {
+            await refreshOpenEntityIfDirty({ allowPendingInstant: true });
+          }
+          if (entityRequestSeq.current !== startSeq) {
+            return emptyTable("Phiên Editor đã đổi đối tượng");
+          }
+
+          const resolveLiveTableId = (): string => {
+            const tables = entityRef.current?.tables;
+            if (!tables || tables.length === 0) return tableId;
+            if (targetPath !== undefined && targetName !== undefined) {
+              const matched = tables.find(
+                (t) => t.path === targetPath && t.name === targetName
+              );
+              if (matched) return matched.id;
+            }
+            return tables.find((t) => t.id === tableId)?.id ?? tableId;
+          };
+
+          const liveId = resolveLiveTableId();
+          let res: EditorTableDetail | null = null;
+          let evictedOnFirstTry = false;
+
+          try {
+            res = await bridgeApi.getTable(liveId);
+            if (!res.ok && isSessionEvictedError(res.code, res.error)) {
+              evictedOnFirstTry = true;
+            }
+          } catch (err) {
+            if (isSessionEvictedError(undefined, err)) {
+              evictedOnFirstTry = true;
+            } else {
+              throw err;
+            }
+          }
+
+          if (evictedOnFirstTry && entityRef.current) {
+            await refreshOpenEntityIfDirty({
+              force: true,
+              allowPendingInstant: true,
+            });
+            if (entityRequestSeq.current !== startSeq) {
+              return emptyTable("Phiên Editor đã đổi đối tượng");
+            }
+            const retryId = resolveLiveTableId();
+            res = await bridgeApi.getTable(retryId);
+          }
+
+          return res ?? emptyTable("Không thể tải bảng dữ liệu từ FM27 Bridge");
+        } catch (e) {
+          return emptyTable(e instanceof Error ? e.message : String(e));
+        }
+      });
+    },
+    [refreshOpenEntityIfDirty, runExclusiveBridgeJob]
+  );
+
+  const handleMutateTableRow = useCallback(
+    async (req: TableRowMutationRequest): Promise<boolean> => {
+      if (!statusRef.current?.ready) {
+        pushToast(
+          "Chưa kết nối FM27 / Chưa nạp Save",
+          "Hãy mở game FM27 và nạp file save trước khi chỉnh sửa bảng.",
+          "warning"
+        );
+        return false;
+      }
+
+      const capturedOpenEnt = entityRef.current;
+      const matchedSummary = capturedOpenEnt?.tables?.find(
+        (t) => t.id === req.tableId
+      );
+      const tableName = matchedSummary?.name || "Bảng dữ liệu";
+      const opLabelMap: Record<TableRowMutationRequest["op"], string> = {
+        add: "Đã thêm dòng mới",
+        add_record: "Đã thêm bản ghi vào bảng",
+        delete: "Đã xóa dòng",
+        duplicate: "Đã nhân bản dòng",
+        move_up: "Đã di chuyển dòng lên",
+        move_down: "Đã di chuyển dòng xuống",
+        sort: "Đã sắp xếp bảng",
+        clear: "Đã xóa toàn bộ bảng",
+      };
+      const label = opLabelMap[req.op] ?? "Đã cập nhật bảng";
+      const startSeq = entityRequestSeq.current;
+      const isRowTargetedDestructiveOp =
+        req.op === "delete" || req.op === "duplicate";
+
+      return runExclusiveBridgeJob(async () => {
+        try {
+          let effectiveReq = req;
+          if (
+            editorScopeDirtyRef.current &&
+            entityRef.current &&
+            entityRequestSeq.current === startSeq
+          ) {
+            await refreshOpenEntityIfDirty({ allowPendingInstant: true });
+            // Fix [HIGH-4]: Never blindly resend stale rowId for delete/duplicate after session refresh
+            if (isRowTargetedDestructiveOp) {
+              pushToast(
+                "Phiên bảng vừa làm mới — hãy tải lại bảng và xác nhận lại thao tác để tránh xóa nhầm dòng.",
+                capturedOpenEnt
+                  ? `${tableName} · ${capturedOpenEnt.name}`
+                  : tableName,
+                "warning"
+              );
+              return false;
+            }
+            if (matchedSummary) {
+              const remapped = entityRef.current?.tables?.find(
+                (t) =>
+                  t.path === matchedSummary.path &&
+                  t.name === matchedSummary.name
+              );
+              if (remapped) {
+                effectiveReq = { ...req, tableId: remapped.id };
+              }
+            }
+          }
+
+          let res: { ok: boolean; code?: string; error?: string } | null = null;
+          let evictedOnFirstTry = false;
+          try {
+            res = await bridgeApi.mutateTableRow(effectiveReq);
+            if (!res.ok && isSessionEvictedError(res.code, res.error)) {
+              evictedOnFirstTry = true;
+            }
+          } catch (err) {
+            if (isSessionEvictedError(undefined, err)) {
+              evictedOnFirstTry = true;
+            } else {
+              throw err;
+            }
+          }
+
+          if (
+            evictedOnFirstTry &&
+            entityRef.current &&
+            entityRequestSeq.current === startSeq
+          ) {
+            await refreshOpenEntityIfDirty({
+              force: true,
+              allowPendingInstant: true,
+            });
+            // Fix [HIGH-4]: Never blindly resend stale rowId for delete/duplicate after session_evicted refresh
+            if (isRowTargetedDestructiveOp) {
+              pushToast(
+                "Phiên bảng vừa làm mới — hãy tải lại bảng và xác nhận lại thao tác để tránh xóa nhầm dòng.",
+                capturedOpenEnt
+                  ? `${tableName} · ${capturedOpenEnt.name}`
+                  : tableName,
+                "warning"
+              );
+              return false;
+            }
+            if (matchedSummary) {
+              const remapped = entityRef.current?.tables?.find(
+                (t) =>
+                  t.path === matchedSummary.path &&
+                  t.name === matchedSummary.name
+              );
+              if (remapped) {
+                effectiveReq = { ...req, tableId: remapped.id };
+                res = await bridgeApi.mutateTableRow(effectiveReq);
+              }
+            }
+          }
+
+          if (!res || !res.ok) {
+            pushToast(
+              `Lỗi thao tác bảng (${tableName})`,
+              res?.error || "FM27 Bridge từ chối thay đổi dòng bảng.",
+              "error"
+            );
+            return false;
+          }
+
+          await hydrationPromiseRef.current;
+
+          const entry: ActionLogEntry = {
+            id: `tbl_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            saveGuid: getActiveSaveGuid(),
+            action: `TableRow:${req.op}`,
+            label: `${label} (${tableName})`,
+            target: "table",
+            entityName: capturedOpenEnt?.name || tableName,
+            entityUid: capturedOpenEnt?.uid,
+            timestamp: new Date().toISOString(),
+          };
+          const nextLog = [entry, ...actionLogRef.current].slice(0, 200);
+          actionLogRef.current = nextLog;
+          setActionLog(nextLog);
+          desktopApi.saveActionLog(nextLog).catch(() => {});
+
+          bumpCompareCache();
+          pushToast(
+            label,
+            capturedOpenEnt ? `${tableName} · ${capturedOpenEnt.name}` : tableName,
+            "success"
+          );
+          refreshStatus();
+          if (capturedOpenEnt?.kind === "person") {
+            refreshActiveSquadOrStaff();
+          }
+          return true;
+        } catch (e) {
+          pushToast(
+            `Lỗi thao tác bảng (${tableName})`,
+            e instanceof Error ? e.message : String(e),
+            "error"
+          );
+          return false;
+        }
+      });
+    },
+    [
+      bumpCompareCache,
+      getActiveSaveGuid,
+      pushToast,
+      refreshActiveSquadOrStaff,
+      refreshOpenEntityIfDirty,
+      refreshStatus,
+      runExclusiveBridgeJob,
+    ]
+  );
+
+  // Fix [CRITICAL-1 & CRITICAL-3]: Dedicated table-cell writer (sanitized, exclusive queue, session_evicted remap, ActionLog-only)
+  const handleSetTableCellField = useCallback(
+    async (
+      tableId: string,
+      cell: FieldItem,
+      value: string,
+      meta?: { rowIndex?: number; cellIndex?: number }
+    ): Promise<{
+      ok: boolean;
+      value?: string;
+      displayValue?: string;
+      error?: string;
+      reloadedTable?: EditorTableDetail;
+    }> => {
+      if (!statusRef.current?.ready) {
+        const msg = "Chưa kết nối FM27.";
+        pushToast(
+          "Chưa kết nối FM27 / Chưa nạp Save",
+          "Hãy mở game FM27 và nạp file save trước khi sửa ô bảng.",
+          "warning"
+        );
+        return { ok: false, error: msg };
+      }
+      if (cell.isReadOnly) {
+        const msg = "Ô dữ liệu hiện ở trạng thái chỉ đọc.";
+        pushToast(`Không thể sửa ${cell.name}`, msg, "error");
+        return { ok: false, error: msg };
+      }
+
+      const sanitized = sanitizeOutgoingFieldValue(cell, value);
+      if (!sanitized.ok) {
+        const msg = "Giá trị trống hoặc không hợp lệ.";
+        pushToast(`Giá trị không hợp lệ: ${cell.name}`, msg, "error");
+        return { ok: false, error: msg };
+      }
+      const sanitizedVal = sanitized.value;
+
+      const startSeq = entityRequestSeq.current;
+      const capturedOpenEnt = entityRef.current;
+      const matchedSummary = capturedOpenEnt?.tables?.find(
+        (t) => t.id === tableId
+      );
+      const tableName = matchedSummary?.name || "Bảng dữ liệu";
+
+      return runExclusiveBridgeJob(async () => {
+        if (!statusRef.current?.ready) {
+          const msg = "Chưa kết nối FM27.";
+          pushToast("Mất kết nối FM27 Bridge", msg, "error");
+          return { ok: false, error: msg };
+        }
+        if (entityRequestSeq.current !== startSeq) {
+          return { ok: false, error: "Phiên Editor đã đổi đối tượng." };
+        }
+
+        const refreshAndReloadTable = async (
+          forceRefresh: boolean
+        ): Promise<EditorTableDetail | null> => {
+          if (!entityRef.current) return null;
+          await refreshOpenEntityIfDirty({
+            force: forceRefresh,
+            allowPendingInstant: true,
+          });
+          if (entityRequestSeq.current !== startSeq || !entityRef.current) {
+            return null;
+          }
+          const tables = entityRef.current.tables ?? [];
+          const remappedSummary = matchedSummary
+            ? tables.find(
+                (t) =>
+                  t.path === matchedSummary.path &&
+                  t.name === matchedSummary.name
+              ) ?? tables.find((t) => t.id === tableId)
+            : tables.find((t) => t.id === tableId);
+          const nextTableId = remappedSummary?.id ?? tableId;
+          const tbl = await bridgeApi.getTable(nextTableId);
+          return tbl.ok ? tbl : null;
+        };
+
+        try {
+          let reloadedTable: EditorTableDetail | undefined;
+          let liveCell: FieldItem = cell;
+          let liveRowIdx: number | null = null;
+          let liveCellIdx: number | null = null;
+
+          if (editorScopeDirtyRef.current && entityRef.current) {
+            const freshTable = await refreshAndReloadTable(false);
+            if (entityRequestSeq.current !== startSeq) {
+              return { ok: false, error: "Phiên Editor đã đổi đối tượng." };
+            }
+            if (freshTable) {
+              reloadedTable = freshTable;
+              const found = findRemappedTableCell(freshTable, cell, meta);
+              if (!found) {
+                throw new Error(
+                  "Không tìm thấy ô dữ liệu sau khi làm mới phiên bảng."
+                );
+              }
+              if (found.field.isReadOnly) {
+                throw new Error("Ô dữ liệu hiện ở trạng thái chỉ đọc.");
+              }
+              liveCell = found.field;
+              liveRowIdx = found.rowIdx;
+              liveCellIdx = found.cellIdx;
+            }
+          }
+
+          let res: SetFieldResponse | null = null;
+          let evictedOnFirstTry = false;
+          try {
+            res = await bridgeApi.setField(liveCell.id, sanitizedVal);
+            if (!res.ok && isSessionEvictedError(res.code, res.error)) {
+              evictedOnFirstTry = true;
+            }
+          } catch (err) {
+            if (isSessionEvictedError(undefined, err)) {
+              evictedOnFirstTry = true;
+            } else {
+              throw err;
+            }
+          }
+
+          if (
+            evictedOnFirstTry &&
+            entityRequestSeq.current === startSeq &&
+            entityRef.current
+          ) {
+            const freshTable = await refreshAndReloadTable(true);
+            if (entityRequestSeq.current !== startSeq) {
+              return { ok: false, error: "Phiên Editor đã đổi đối tượng." };
+            }
+            if (freshTable) {
+              reloadedTable = freshTable;
+              const found = findRemappedTableCell(freshTable, cell, meta);
+              if (!found) {
+                throw new Error(
+                  "Không tìm thấy ô dữ liệu sau khi làm mới phiên bảng."
+                );
+              }
+              if (found.field.isReadOnly) {
+                throw new Error("Ô dữ liệu hiện ở trạng thái chỉ đọc.");
+              }
+              liveCell = found.field;
+              liveRowIdx = found.rowIdx;
+              liveCellIdx = found.cellIdx;
+              res = await bridgeApi.setField(liveCell.id, sanitizedVal);
+            }
+          }
+
+          if (!res || !res.ok) {
+            throw new Error(
+              res?.error || "FM27 Bridge từ chối cập nhật ô bảng."
+            );
+          }
+
+          const finalVal =
+            res.value !== undefined && res.value !== ""
+              ? res.value
+              : sanitizedVal;
+          const updatedCell = applyWrittenFieldState(
+            liveCell,
+            finalVal,
+            res.displayValue
+          );
+          const currencySym = getActiveCurrencySymbol();
+          const displayValue =
+            res.displayValue !== undefined
+              ? res.displayValue
+              : formatFieldDisplay(updatedCell, updatedCell.value, currencySym);
+
+          if (
+            reloadedTable &&
+            liveRowIdx !== null &&
+            liveCellIdx !== null &&
+            reloadedTable.rows[liveRowIdx]?.cells[liveCellIdx]
+          ) {
+            reloadedTable = {
+              ...reloadedTable,
+              rows: reloadedTable.rows.map((r, ri) =>
+                ri !== liveRowIdx
+                  ? r
+                  : {
+                      ...r,
+                      cells: r.cells.map((c, ci) =>
+                        ci !== liveCellIdx
+                          ? c
+                          : {
+                              ...c,
+                              value: updatedCell.value,
+                              displayValue: updatedCell.displayValue,
+                            }
+                      ),
+                    }
+              ),
+            };
+          }
+
+          await hydrationPromiseRef.current;
+
+          const logDisplay = displayValue || updatedCell.value || "Trống";
+          const entry: ActionLogEntry = {
+            id: `tcell_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            saveGuid: getActiveSaveGuid(),
+            action: "SetTableCellField",
+            label: `Sửa ô bảng: ${cell.name} → ${logDisplay}`,
+            target: "table",
+            entityName: capturedOpenEnt?.name || tableName,
+            entityUid: capturedOpenEnt?.uid,
+            timestamp: new Date().toISOString(),
+          };
+          const nextLog = [entry, ...actionLogRef.current].slice(0, 200);
+          actionLogRef.current = nextLog;
+          setActionLog(nextLog);
+          desktopApi.saveActionLog(nextLog).catch(() => {});
+
+          bumpCompareCache();
+          if (entityRequestSeq.current === startSeq) {
+            pushToast(
+              `Đã sửa ô bảng: ${cell.name}`,
+              `${tableName} → ${logDisplay}`,
+              "success"
+            );
+          }
+          refreshStatus();
+          if (capturedOpenEnt?.kind === "person") {
+            refreshActiveSquadOrStaff();
+          }
+
+          return {
+            ok: true,
+            value: updatedCell.value,
+            displayValue,
+            ...(reloadedTable ? { reloadedTable } : {}),
+          };
+        } catch (e) {
+          const errMsg = e instanceof Error ? e.message : String(e);
+          if (entityRequestSeq.current === startSeq) {
+            pushToast(`Lỗi sửa ô bảng: ${cell.name}`, errMsg, "error");
+          }
+          return { ok: false, error: errMsg };
+        }
+      });
+    },
+    [
+      bumpCompareCache,
+      getActiveCurrencySymbol,
+      getActiveSaveGuid,
+      pushToast,
+      refreshActiveSquadOrStaff,
+      refreshOpenEntityIfDirty,
+      refreshStatus,
+      runExclusiveBridgeJob,
+    ]
+  );
+
+  const handleSearchDbRecords = useCallback(
+    async (tableType: number, query: string): Promise<DbSearchResult[]> => {
+      if (!statusRef.current?.ready) {
+        throw new Error("Chưa kết nối FM27 đang chạy.");
+      }
+      try {
+        const res = await bridgeApi.searchDbRecords(tableType, query.trim(), 40);
+        if (!res.ok) {
+          const errMsg = res.error || "Tìm kiếm bản ghi DB thất bại.";
+          if (/404|not found|unknown/i.test(errMsg)) {
+            throw new Error(
+              "Tìm kiếm bản ghi DB cần Bridge v4.0.0+ (FM27StudioBridge.dll)."
+            );
+          }
+          throw new Error(errMsg);
+        }
+        return res.results;
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        if (/404|not found|unknown/i.test(msg)) {
+          throw new Error(
+            "Tìm kiếm bản ghi DB cần Bridge v4.0.0+ (FM27StudioBridge.dll)."
+          );
+        }
+        throw e instanceof Error
+          ? e
+          : new Error(msg || "Tìm kiếm bản ghi DB thất bại.");
+      }
+    },
+    []
+  );
+
+  const handleSetDbRecordField = useCallback(
+    async (
+      field: FieldItem,
+      params: {
+        recordRefKey?: string;
+        clear?: boolean;
+        dbTableType?: number;
+        dbIndex?: number;
+        tableContext?: {
+          tableId: string;
+          rowIndex?: number;
+          cellIndex?: number;
+          cellName?: string;
+        };
+      }
+    ): Promise<void> => {
+      if (!statusRef.current?.ready) {
+        const msg =
+          "Hãy kiểm tra kết nối FM27 Bridge trước khi gán bản ghi DB.";
+        pushToast("Chưa kết nối FM27 / Chưa nạp Save", msg, "warning");
+        throw new Error(msg);
+      }
+
+      const startSeq = entityRequestSeq.current;
+      const targetStableKey = field.stableKey;
+      const capturedOpenEnt = entityRef.current;
+      const tableCtx = params.tableContext;
+      const isTableCell = Boolean(tableCtx);
+      const matchedTableSummary = tableCtx
+        ? capturedOpenEnt?.tables?.find((t) => t.id === tableCtx.tableId)
+        : undefined;
+      const bridgeParams = {
+        ...(params.recordRefKey !== undefined
+          ? { recordRefKey: params.recordRefKey }
+          : {}),
+        ...(params.clear !== undefined ? { clear: params.clear } : {}),
+        ...(params.dbTableType !== undefined
+          ? { dbTableType: params.dbTableType }
+          : {}),
+        ...(params.dbIndex !== undefined ? { dbIndex: params.dbIndex } : {}),
+      };
+
+      await runExclusiveBridgeJob(async () => {
+        if (entityRequestSeq.current !== startSeq) return;
+
+        const remapTableCellAfterRefresh = async (
+          forceRefresh: boolean
+        ): Promise<FieldItem | null> => {
+          if (!tableCtx || !entityRef.current) return null;
+          await refreshOpenEntityIfDirty({
+            force: forceRefresh,
+            allowPendingInstant: true,
+          });
+          if (entityRequestSeq.current !== startSeq || !entityRef.current) {
+            return null;
+          }
+          const tables = entityRef.current.tables ?? [];
+          const remappedSummary = matchedTableSummary
+            ? tables.find(
+                (t) =>
+                  t.path === matchedTableSummary.path &&
+                  t.name === matchedTableSummary.name
+              ) ?? tables.find((t) => t.id === tableCtx.tableId)
+            : tables.find((t) => t.id === tableCtx.tableId);
+          const nextTableId = remappedSummary?.id ?? tableCtx.tableId;
+          const tbl = await bridgeApi.getTable(nextTableId);
+          if (!tbl.ok) return null;
+          const found = findRemappedTableCell(tbl, field, tableCtx);
+          return found ? found.field : null;
+        };
+
+        try {
+          let liveField: FieldItem = field;
+
+          if (editorScopeDirtyRef.current && entityRef.current) {
+            if (isTableCell) {
+              const remappedCell = await remapTableCellAfterRefresh(false);
+              if (entityRequestSeq.current !== startSeq) return;
+              if (!remappedCell) {
+                throw new Error(
+                  "Không tìm thấy ô bản ghi DB sau khi làm mới phiên bảng."
+                );
+              }
+              liveField = remappedCell;
+            } else {
+              await refreshOpenEntityIfDirty({ allowPendingInstant: true });
+              if (entityRequestSeq.current !== startSeq) return;
+              liveField =
+                entityRef.current?.fields.find(
+                  (f) => f.stableKey === targetStableKey
+                ) ?? field;
+            }
+          } else if (!isTableCell) {
+            const activeEntity = entityRef.current ?? capturedOpenEnt;
+            liveField =
+              activeEntity?.fields.find(
+                (f) => f.stableKey === targetStableKey
+              ) ?? field;
+          }
+
+          const origField = liveField;
+
+          let res: SetFieldResponse | null = null;
+          let evictedOnFirstTry = false;
+          try {
+            res = await bridgeApi.setDbRecordField(liveField.id, bridgeParams);
+            if (!res.ok && isSessionEvictedError(res.code, res.error)) {
+              evictedOnFirstTry = true;
+            }
+          } catch (err) {
+            if (isSessionEvictedError(undefined, err)) {
+              evictedOnFirstTry = true;
+            } else {
+              throw err;
+            }
+          }
+
+          if (evictedOnFirstTry && entityRef.current) {
+            if (isTableCell) {
+              const retryCell = await remapTableCellAfterRefresh(true);
+              if (entityRequestSeq.current !== startSeq) return;
+              if (retryCell) {
+                liveField = retryCell;
+                res = await bridgeApi.setDbRecordField(
+                  retryCell.id,
+                  bridgeParams
+                );
+              }
+            } else {
+              await refreshOpenEntityIfDirty({
+                force: true,
+                allowPendingInstant: true,
+              });
+              if (entityRequestSeq.current !== startSeq) return;
+              const retryField = entityRef.current?.fields.find(
+                (f) => f.stableKey === targetStableKey
+              );
+              if (retryField) {
+                liveField = retryField;
+                res = await bridgeApi.setDbRecordField(
+                  retryField.id,
+                  bridgeParams
+                );
+              }
+            }
+          }
+
+          if (!res || !res.ok) {
+            throw new Error(
+              res?.error || "FM27 Bridge từ chối cập nhật bản ghi DB"
+            );
+          }
+
+          const activeEntity = entityRef.current ?? capturedOpenEnt;
+
+          const finalVal =
+            res.value !== undefined && res.value !== ""
+              ? res.value
+              : params.clear
+              ? ""
+              : res.displayValue !== undefined && res.displayValue !== ""
+              ? res.displayValue
+              : params.recordRefKey ?? "";
+          const finalDisplay =
+            res.displayValue !== undefined
+              ? res.displayValue
+              : params.clear
+              ? ""
+              : finalVal;
+
+          const updatedField: FieldItem = {
+            ...liveField,
+            value: finalVal,
+            displayValue: finalDisplay,
+          };
+
+          const prevRawValue = origField.value || origField.displayValue || "";
+          const origVaultField: FieldItem = {
+            ...origField,
+            value: prevRawValue,
+            displayValue: origField.displayValue || prevRawValue,
+          };
+
+          // Fix [CRITICAL-4]: Only record Vault for entity-level dbrecord fields (restorable via searchDbRecords/setDbRecordField);
+          // skip Vault for table-cell dbrecords since table cells live outside entity.fields.
+          const isEntityField =
+            !isTableCell &&
+            Boolean(
+              activeEntity?.fields.some((f) => f.stableKey === targetStableKey)
+            );
+          if (isEntityField && activeEntity) {
+            await recordVaultEdits(activeEntity, [
+              {
+                field: origVaultField,
+                updatedField,
+                prevValue: prevRawValue,
+                newValue: updatedField.value,
+              },
+            ]);
+          }
+
+          await hydrationPromiseRef.current;
+
+          const displayLabel =
+            finalDisplay ||
+            (params.clear ? "Chưa chọn" : finalVal || "Đã cập nhật");
+          const entry: ActionLogEntry = {
+            id: `dbr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            saveGuid: getActiveSaveGuid(),
+            action: params.clear ? "ClearDbRecordField" : "SetDbRecordField",
+            label: `${field.name} → ${displayLabel}`,
+            target: isTableCell ? "table" : "ref",
+            entityName: activeEntity?.name || "Đối tượng hiện tại",
+            entityUid: activeEntity?.uid,
+            timestamp: new Date().toISOString(),
+          };
+          const nextLog = [entry, ...actionLogRef.current].slice(0, 200);
+          actionLogRef.current = nextLog;
+          setActionLog(nextLog);
+          desktopApi.saveActionLog(nextLog).catch(() => {});
+
+          bumpCompareCache();
+
+          if (entityRequestSeq.current !== startSeq) return;
+
+          if (!isTableCell) {
+            setEntity((prev) => {
+              if (!prev) return prev;
+              if (!prev.fields.some((f) => f.stableKey === targetStableKey)) {
+                return prev;
+              }
+              const nextFields = prev.fields.map((f) =>
+                f.stableKey === targetStableKey
+                  ? {
+                      ...f,
+                      value: updatedField.value,
+                      displayValue: updatedField.displayValue,
+                    }
+                  : f
+              );
+              const synced = syncEntitySummary(prev, nextFields);
+              entityRef.current = synced;
+              return synced;
+            });
+          }
+
+          pushToast(
+            params.clear
+              ? `Đã xóa liên kết: ${field.name}`
+              : `Đã gán ${field.name}`,
+            params.clear ? activeEntity?.name : `→ ${displayLabel}`,
+            "success"
+          );
+          refreshStatus();
+          if (activeEntity?.kind === "person") {
+            refreshActiveSquadOrStaff();
+          }
+        } catch (e) {
+          if (entityRequestSeq.current === startSeq) {
+            pushToast(
+              `Lỗi cập nhật ${field.name}`,
+              e instanceof Error ? e.message : String(e),
+              "error"
+            );
+          }
+          throw e;
+        }
+      });
+    },
+    [
+      bumpCompareCache,
+      getActiveSaveGuid,
+      pushToast,
+      recordVaultEdits,
+      refreshActiveSquadOrStaff,
+      refreshOpenEntityIfDirty,
+      refreshStatus,
+      runExclusiveBridgeJob,
+    ]
+  );
+
+  const handleSwapPlayers = useCallback(
+    async (req: SwapPlayersRequest): Promise<boolean> => {
+      if (!statusRef.current?.ready) {
+        pushToast(
+          "Không thể đổi ngang cầu thủ",
+          "Chưa kết nối FM27 / Chưa nạp Save.",
+          "warning"
+        );
+        return false;
+      }
+
+      const capturedOpenEnt = entityRef.current;
+
+      return runExclusiveBridgeJob(async () => {
+        try {
+          const res = await bridgeApi.swapPlayers(req);
+          if (!res.ok) {
+            pushToast(
+              "Đổi ngang cầu thủ thất bại",
+              res.error || "FM27 Bridge từ chối hoán đổi cầu thủ.",
+              "error"
+            );
+            return false;
+          }
+
+          await hydrationPromiseRef.current;
+
+          const nameA =
+            res.personAName || capturedOpenEnt?.name || req.personARefKey;
+          const nameB = res.personBName || req.personBRefKey;
+          const clubsDetail =
+            res.clubAName && res.clubBName
+              ? `${res.clubAName} ⇄ ${res.clubBName}`
+              : undefined;
+
+          const entry: ActionLogEntry = {
+            id: `swp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            saveGuid: getActiveSaveGuid(),
+            action: "SwapPlayers",
+            label: `Đổi ngang ${nameA} ⇄ ${nameB}`,
+            target: "ref",
+            entityName: nameA,
+            entityUid: capturedOpenEnt?.uid,
+            timestamp: new Date().toISOString(),
+          };
+          const nextLog = [entry, ...actionLogRef.current].slice(0, 200);
+          actionLogRef.current = nextLog;
+          setActionLog(nextLog);
+          desktopApi.saveActionLog(nextLog).catch(() => {});
+
+          bumpCompareCache();
+          pushToast(`Đã đổi ngang ${nameA} ⇄ ${nameB}`, clubsDetail, "success");
+
+          if (
+            entityRef.current &&
+            (entityRef.current.refKey === req.personARefKey ||
+              entityRef.current.refKey === req.personBRefKey ||
+              (capturedOpenEnt && entityRef.current.uid === capturedOpenEnt.uid))
+          ) {
+            if (
+              Object.keys(draftsRef.current).length === 0 &&
+              Object.keys(instantTimers.current).length === 0
+            ) {
+              editorScopeDirtyRef.current = true;
+              await refreshOpenEntityIfDirty();
+            } else {
+              editorScopeDirtyRef.current = true;
+            }
+          }
+
+          refreshStatus();
+          await refreshActiveSquadOrStaff();
+          if (
+            activeTeamScopeRef.current.scope !== "first" ||
+            (activeTeamScopeRef.current.teamIndex ?? 0) !== 0
+          ) {
+            void refreshFirstTeamSquadBackground();
+          }
+          return true;
+        } catch (e) {
+          pushToast(
+            "Lỗi đổi ngang cầu thủ",
+            e instanceof Error ? e.message : String(e),
+            "error"
+          );
+          return false;
+        }
+      });
+    },
+    [
+      bumpCompareCache,
+      getActiveSaveGuid,
+      pushToast,
+      refreshActiveSquadOrStaff,
+      refreshFirstTeamSquadBackground,
+      refreshOpenEntityIfDirty,
+      refreshStatus,
+      runExclusiveBridgeJob,
+    ]
+  );
+
+  const handleLoadPersonStats = useCallback(
+    async (refKey: string): Promise<PersonSeasonStats> => {
+      if (!statusRef.current?.ready) {
+        throw new Error("Chưa kết nối FM27 đang chạy.");
+      }
+      if (!refKey || !refKey.trim()) {
+        throw new Error("Thiếu định danh cầu thủ (refKey).");
+      }
+      return runExclusiveBridgeJob(async () => {
+        if (!statusRef.current?.ready) {
+          throw new Error("Chưa kết nối FM27 đang chạy.");
+        }
+        try {
+          const res = await bridgeApi.getPersonStats(refKey.trim());
+          if (!res.ok) {
+            const errMsg = res.error || "Không thể tải thống kê mùa giải.";
+            if (/404|not found|unknown/i.test(errMsg)) {
+              throw new Error(
+                "Thống kê mùa giải cần Bridge v4.0.0+ (FM27StudioBridge.dll)."
+              );
+            }
+            throw new Error(errMsg);
+          }
+          return res;
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          if (/404|not found|unknown/i.test(msg)) {
+            throw new Error(
+              "Thống kê mùa giải cần Bridge v4.0.0+ (FM27StudioBridge.dll)."
+            );
+          }
+          throw e instanceof Error
+            ? e
+            : new Error(msg || "Không thể tải thống kê mùa giải.");
+        }
+      });
+    },
+    [runExclusiveBridgeJob]
+  );
+
+  const handleLoadYouthIntake = useCallback(
+    async (refKey?: string): Promise<YouthIntakeInfo> => {
+      if (!statusRef.current?.ready) {
+        throw new Error("Chưa kết nối FM27 đang chạy.");
+      }
+      return runExclusiveBridgeJob(async () => {
+        if (!statusRef.current?.ready) {
+          throw new Error("Chưa kết nối FM27 đang chạy.");
+        }
+        try {
+          const res = await bridgeApi.getYouthIntake(refKey);
+          if (!res.ok) {
+            const errMsg =
+              res.error || "Không thể tải thông tin Lò đào tạo trẻ.";
+            if (/404|not found|unknown/i.test(errMsg)) {
+              throw new Error(
+                "Xem trước Lò đào tạo trẻ cần Bridge v4.0.0+ (FM27StudioBridge.dll)."
+              );
+            }
+            throw new Error(errMsg);
+          }
+          return res;
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          if (/404|not found|unknown/i.test(msg)) {
+            throw new Error(
+              "Xem trước Lò đào tạo trẻ cần Bridge v4.0.0+ (FM27StudioBridge.dll)."
+            );
+          }
+          throw e instanceof Error
+            ? e
+            : new Error(msg || "Không thể tải thông tin Lò đào tạo trẻ.");
+        }
+      });
+    },
+    [runExclusiveBridgeJob]
+  );
+
+  const handleLoadShortlists = useCallback(
+    async (
+      kind: "player" | "staff",
+      index?: number
+    ): Promise<ShortlistResponse> => {
+      if (!statusRef.current?.ready) {
+        throw new Error("Chưa kết nối FM27 đang chạy.");
+      }
+      return runExclusiveBridgeJob(async () => {
+        if (!statusRef.current?.ready) {
+          throw new Error("Chưa kết nối FM27 đang chạy.");
+        }
+        try {
+          const res = await bridgeApi.getShortlists(kind, index);
+          if (!res.ok) {
+            const errMsg = res.error || "Không thể tải Shortlist trong game.";
+            if (/404|not found|unknown/i.test(errMsg)) {
+              throw new Error(
+                "Shortlist trong game cần Bridge v4.0.0+ (FM27StudioBridge.dll)."
+              );
+            }
+            throw new Error(errMsg);
+          }
+          return res;
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          if (/404|not found|unknown/i.test(msg)) {
+            throw new Error(
+              "Shortlist trong game cần Bridge v4.0.0+ (FM27StudioBridge.dll)."
+            );
+          }
+          throw e instanceof Error
+            ? e
+            : new Error(msg || "Không thể tải Shortlist trong game.");
+        }
+      });
+    },
+    [runExclusiveBridgeJob]
+  );
+
   // Fix [C3]: Exclusive Bridge loader for CompareView
   const handleLoadCompareEntity = useCallback(
     async (refKey: string): Promise<EntityResponse> => {
@@ -4598,6 +5943,31 @@ export default function App() {
     await desktopApi.saveFreezes(next).catch(() => {});
   }, []);
 
+  const handleToggleFreezeAllowIncrease = useCallback(
+    async (ruleId: string) => {
+      await hydrationPromiseRef.current;
+      const target = freezesRef.current.find((r) => r.id === ruleId);
+      if (!target) return;
+      const nextAllow = !target.allowIncreaseOnly;
+      const next = freezesRef.current.map((r) =>
+        r.id === ruleId ? { ...r, allowIncreaseOnly: nextAllow } : r
+      );
+      freezesRef.current = next;
+      setFreezes(next);
+      await desktopApi.saveFreezes(next).catch(() => {});
+      pushToast(
+        nextAllow
+          ? `Bật "Chỉ chặn giảm": ${target.fieldName}`
+          : `Khóa cố định tuyệt đối: ${target.fieldName}`,
+        nextAllow
+          ? `${target.entityName} — cho phép tăng tự nhiên và tự nâng sàn mới.`
+          : `${target.entityName} — giữ cố định ở mức ${target.displayValue}.`,
+        "info"
+      );
+    },
+    [pushToast]
+  );
+
   const handleDeleteFreezeRule = useCallback(
     async (id: string) => {
       await hydrationPromiseRef.current;
@@ -4702,7 +6072,12 @@ export default function App() {
 
         const groupList = Array.from(groups.values());
         const enforcedTimestamps = new Map<string, string>();
+        const raisedFloors = new Map<
+          string,
+          { targetValue: string; displayValue: string; enforcedAt: string }
+        >();
         let driftedFixedCount = 0;
+        let raisedFloorCount = 0;
         let verifiedRules = 0;
         let failedGroups = 0;
         let failedWrites = 0;
@@ -4814,6 +6189,62 @@ export default function App() {
                   liveRule.targetValue
                 );
 
+                if (liveRule.allowIncreaseOnly) {
+                  const rawLiveStr = (liveField.value ?? "").trim();
+                  const rawTargetStr = (liveRule.targetValue ?? "").trim();
+                  const liveNum =
+                    rawLiveStr !== "" ? Number(rawLiveStr) : Number.NaN;
+                  const targetNum =
+                    rawTargetStr !== "" ? Number(rawTargetStr) : Number.NaN;
+                  const fieldSem =
+                    liveField.semanticType ??
+                    (liveRule as FreezeRule & { fieldSemanticType?: string })
+                      .fieldSemanticType;
+                  // Fix [HIGH-6]: Never raise growth floor on inverse (lower-is-better) stats or negative dynamic PA (-10/-9/...)
+                  const canRaiseGrowthFloor =
+                    !isInverseFreezeField(liveRule, liveField) &&
+                    !(fieldSem === "ability200" && targetNum < 0);
+
+                  if (
+                    canRaiseGrowthFloor &&
+                    Number.isFinite(liveNum) &&
+                    Number.isFinite(targetNum)
+                  ) {
+                    if (liveNum > targetNum) {
+                      const nextTargetVal = String(liveField.value);
+                      const nextDisplayVal =
+                        liveField.displayValue ||
+                        formatFieldDisplay(
+                          liveField,
+                          nextTargetVal,
+                          getActiveCurrencySymbol()
+                        ) ||
+                        nextTargetVal;
+                      raisedFloors.set(liveRule.id, {
+                        targetValue: nextTargetVal,
+                        displayValue: nextDisplayVal,
+                        enforcedAt: now,
+                      });
+                      enforcedTimestamps.set(liveRule.id, now);
+                      raisedFloorCount += 1;
+                      verifiedRules += 1;
+                      continue;
+                    }
+                    if (liveNum < targetNum) {
+                      toWrite.push({
+                        id: liveField.id,
+                        value: liveRule.targetValue,
+                        rule: liveRule,
+                        field: liveField,
+                      });
+                      continue;
+                    }
+                    verifiedRules += 1;
+                    enforcedTimestamps.set(liveRule.id, now);
+                    continue;
+                  }
+                }
+
                 if (liveVal !== targetVal) {
                   toWrite.push({
                     id: liveField.id,
@@ -4915,12 +6346,21 @@ export default function App() {
             }
           }
 
-          if (enforcedTimestamps.size > 0) {
-            const nextFreezes = freezesRef.current.map((r) =>
-              enforcedTimestamps.has(r.id)
+          if (enforcedTimestamps.size > 0 || raisedFloors.size > 0) {
+            const nextFreezes = freezesRef.current.map((r) => {
+              const raised = raisedFloors.get(r.id);
+              if (raised) {
+                return {
+                  ...r,
+                  targetValue: raised.targetValue,
+                  displayValue: raised.displayValue,
+                  lastEnforcedAt: raised.enforcedAt,
+                };
+              }
+              return enforcedTimestamps.has(r.id)
                 ? { ...r, lastEnforcedAt: enforcedTimestamps.get(r.id)! }
-                : r
-            );
+                : r;
+            });
             freezesRef.current = nextFreezes;
             setFreezes(nextFreezes);
             await desktopApi.saveFreezes(nextFreezes).catch(() => {});
@@ -4935,6 +6375,10 @@ export default function App() {
           if (abortedSaveSwitch) {
             // Save switch warning toast already emitted
           } else if (driftedFixedCount > 0) {
+            const raisedNote =
+              raisedFloorCount > 0
+                ? ` · Nâng sàn ${raisedFloorCount} chỉ số tăng tự nhiên`
+                : "";
             if (failedGroups > 0 || failedWrites > 0) {
               pushToast(
                 `Đã khóa lại ${driftedFixedCount} chỉ số bị trôi (có lỗi)`,
@@ -4942,13 +6386,21 @@ export default function App() {
                   failedGroups > 0
                     ? `${failedGroups} đối tượng lỗi kết nối`
                     : `${failedWrites} chỉ số ghi thất bại`
-                } · Đã xác minh ${verifiedRules} quy tắc.`,
+                } · Đã xác minh ${verifiedRules} quy tắc${raisedNote}.`,
                 "warning"
               );
             } else {
               pushToast(
                 `Đã khóa lại ${driftedFixedCount} chỉ số bị trôi`,
-                `Đã xác minh ${verifiedRules} quy tắc đóng băng trực tiếp từ RAM FM27.`,
+                `Đã xác minh ${verifiedRules} quy tắc trực tiếp từ RAM FM27${raisedNote}.`,
+                "success"
+              );
+            }
+          } else if (raisedFloorCount > 0 && failedGroups === 0 && failedWrites === 0) {
+            if (!silent) {
+              pushToast(
+                `Đã nâng sàn ${raisedFloorCount} chỉ số tăng tự nhiên`,
+                `Giữ nguyên đà phát triển và xác minh ${verifiedRules} quy tắc từ RAM FM27.`,
                 "success"
               );
             }
@@ -4996,6 +6448,7 @@ export default function App() {
     [
       adoptFreshOpenEntity,
       bumpCompareCache,
+      getActiveCurrencySymbol,
       getActiveSaveGuid,
       markBackgroundBridgeEntityLoad,
       pushToast,
@@ -5112,22 +6565,22 @@ export default function App() {
   ]);
 
   // =========================================================================
-  // Mass Squad Editor & Compare Attribute Cloning
+  // Universal Mass Edit Engine (Squad + Staff + Database Scout + Shortlists)
   // =========================================================================
 
-  const handleMassEditSquad = useCallback(
-    async (players: SquadPlayer[], mode: MassEditMode) => {
+  const runMassEditTargets = useCallback(
+    async (targets: MassEditTarget[], mode: MassEditMode) => {
       if (!statusRef.current?.ready) {
         pushToast(
           "Chưa kết nối FM27 / Chưa nạp Save",
-          "Hãy mở game FM27 và nạp file save trước khi sửa hàng loạt đội hình.",
+          "Hãy mở game FM27 và nạp file save trước khi sửa hàng loạt.",
           "warning"
         );
         return;
       }
-      if (players.length === 0 || massEditingRef.current) return;
+      if (targets.length === 0 || massEditingRef.current) return;
 
-      // Fix [M1]: Cancel & rollback pending instant timers before mass edit
+      // Cancel & rollback pending instant timers before mass edit
       clearAllInstantTimers(true);
       const startSaveGuid = getActiveSaveGuid();
 
@@ -5151,23 +6604,39 @@ export default function App() {
         }
 
         massEditingRef.current = true;
+        setMassBusy(true);
         setMassProgress({
           active: true,
           current: 0,
-          total: players.length,
-          label: players[0]?.name || "",
+          total: targets.length,
+          label: targets[0]?.name || "",
         });
 
-        let playersUpdated = 0;
-        let totalFieldsUpdated = 0;
-        let failedPlayers = 0;
+        const isActionMode =
+          mode.type === "heal_injuries" || mode.type === "remove_bans";
+        const allClubs = targets.every((t) => t.kind === "club");
+        const allStaff = targets.every((t) => t.kind === "person" && t.isStaff);
+        const allPlayers = targets.every(
+          (t) => t.kind === "person" && !t.isStaff
+        );
+        const targetNoun = allClubs
+          ? "CLB"
+          : allStaff
+          ? "HLV / nhân sự"
+          : allPlayers
+          ? "cầu thủ"
+          : "đối tượng";
+
+        let succeededTargets = 0;
+        let failedTargets = 0;
+        let totalFieldsWritten = 0;
         let failedFieldWrites = 0;
         let abortedConnection = false;
         let abortedSaveSwitch = false;
         let lastErrorMsg = "";
 
         try {
-          for (let i = 0; i < players.length; i++) {
+          for (let i = 0; i < targets.length; i++) {
             // Fix [C6]: Abort loop immediately if FM27 save switched
             if (startSaveGuid > 0 && getActiveSaveGuid() !== startSaveGuid) {
               abortedSaveSwitch = true;
@@ -5179,17 +6648,78 @@ export default function App() {
               break;
             }
 
-            const p = players[i];
+            const target = targets[i];
             setMassProgress({
               active: true,
               current: i + 1,
-              total: players.length,
-              label: p.name,
+              total: targets.length,
+              label: target.name,
             });
 
             try {
+              if (isActionMode) {
+                if (target.kind !== "person" || !target.refKey) {
+                  continue;
+                }
+                const actionName =
+                  mode.type === "heal_injuries"
+                    ? "PlayerRemoveAllInjuries"
+                    : "PlayerRemoveAllBans";
+                const actionRes = await bridgeApi.runAction(
+                  actionName,
+                  "ref",
+                  target.refKey
+                );
+                if (actionRes.ok) {
+                  succeededTargets += 1;
+                  totalFieldsWritten += 1;
+                  if (
+                    entityRef.current &&
+                    entityRef.current.kind === "person" &&
+                    ((target.uid > 0 && entityRef.current.uid === target.uid) ||
+                      entityRef.current.refKey === target.refKey)
+                  ) {
+                    editorScopeDirtyRef.current = true;
+                  }
+                } else {
+                  failedTargets += 1;
+                  failedFieldWrites += 1;
+                  if (actionRes.error) lastErrorMsg = actionRes.error;
+                }
+                continue;
+              }
+
+              // Skip targets whose entity kind does not apply to the requested mode
+              if (
+                mode.type === "club_boost_budget" &&
+                target.kind !== "club"
+              ) {
+                continue;
+              }
+              if (
+                (mode.type === "boost_ca_pa" ||
+                  mode.type === "pa_190" ||
+                  mode.type === "peak_fitness" ||
+                  mode.type === "extend_contract") &&
+                target.kind !== "person"
+              ) {
+                continue;
+              }
+
+              const params =
+                resolveEntityLoadParams(
+                  target.kind,
+                  target.uid,
+                  target.refKey
+                ) ?? (target.refKey ? { refKey: target.refKey } : null);
+              if (!params) {
+                failedTargets += 1;
+                lastErrorMsg = `Thiếu refKey cho ${target.name}`;
+                continue;
+              }
+
               const liveEntity = await bridgeApi.loadEntity({
-                refKey: p.refKey,
+                ...params,
                 sections: "details",
               });
               markBackgroundBridgeEntityLoad(liveEntity);
@@ -5204,9 +6734,13 @@ export default function App() {
                 );
                 break;
               }
-              if (p.uid > 0 && liveEntity.uid > 0 && liveEntity.uid !== p.uid) {
-                failedPlayers += 1;
-                lastErrorMsg = `UID không khớp cho ${p.name}`;
+              if (
+                target.uid > 0 &&
+                liveEntity.uid > 0 &&
+                liveEntity.uid !== target.uid
+              ) {
+                failedTargets += 1;
+                lastErrorMsg = `UID không khớp cho ${target.name}`;
                 continue;
               }
 
@@ -5238,7 +6772,7 @@ export default function App() {
                 }
 
                 if (paField) {
-                  // Fix [H8]: Protect ALL dynamic negative PA values (-10..-1 and half-steps -95..-15)
+                  // Protect ALL dynamic negative PA values (-10..-1 and half-steps -95..-15)
                   const dynCeiling = getDynamicPaCeiling(curPa);
                   if (dynCeiling !== null) {
                     if (nextCa > dynCeiling) {
@@ -5256,7 +6790,7 @@ export default function App() {
                   }
                 }
               } else if (mode.type === "pa_190") {
-                // Fix [H1]: Never downgrade players who already have PA >= 190!
+                // Never downgrade players/staff who already have PA >= 190
                 const paField = liveEntity.fields.find(
                   (f) => !f.isReadOnly && isPotentialAbilityField(f)
                 );
@@ -5271,8 +6805,57 @@ export default function App() {
                   if (f.isReadOnly) continue;
                   if (f.semanticType === "fitness10k" && f.value !== "10000") {
                     edits.push({ field: f, value: "10000" });
-                  } else if (f.semanticType === "fatigue" && f.value !== "-500") {
-                    edits.push({ field: f, value: "-500" });
+                  } else if (f.semanticType === "fatigue") {
+                    const curFatigue = Number(f.value);
+                    if (Number.isNaN(curFatigue) || curFatigue > 0) {
+                      edits.push({ field: f, value: "0" });
+                    }
+                  }
+                }
+              } else if (mode.type === "extend_contract") {
+                const deltaYears = Math.trunc(mode.years);
+                if (deltaYears !== 0) {
+                  for (const f of liveEntity.fields) {
+                    if (!isContractExpiryField(f)) continue;
+                    const curDate = (f.value ?? "").trim();
+                    if (!isWritableGameDate(curDate)) continue;
+                    const nextDate = shiftIsoDateYears(curDate, deltaYears);
+                    if (
+                      nextDate &&
+                      nextDate !== curDate &&
+                      isWritableGameDate(nextDate)
+                    ) {
+                      edits.push({ field: f, value: nextDate });
+                    }
+                  }
+                }
+              } else if (mode.type === "club_boost_budget") {
+                if (
+                  liveEntity.kind === "club" &&
+                  Number.isFinite(mode.amount) &&
+                  mode.amount !== 0
+                ) {
+                  const balanceField = liveEntity.fields.find(
+                    (f) => !f.isReadOnly && isClubBalanceField(f)
+                  );
+                  const transferField = liveEntity.fields.find(
+                    (f) => !f.isReadOnly && isClubTransferBudgetField(f)
+                  );
+                  for (const moneyField of [balanceField, transferField]) {
+                    if (!moneyField) continue;
+                    const curNum = Number(moneyField.value);
+                    if (!Number.isFinite(curNum)) continue;
+                    const clamped = parseAndClampNumericField(
+                      moneyField,
+                      String(curNum + mode.amount)
+                    );
+                    if (
+                      clamped.ok &&
+                      normalizeComparableValue(moneyField, clamped.value) !==
+                        normalizeComparableValue(moneyField, moneyField.value)
+                    ) {
+                      edits.push({ field: moneyField, value: clamped.value });
+                    }
                   }
                 }
               } else if (mode.type === "preset") {
@@ -5281,7 +6864,6 @@ export default function App() {
                   liveEntity.fields
                 );
                 for (const m of matched) {
-                  // Fix [M1]: Sanitize numeric & normalize booleans/dates/colors on preset mode
                   const sanitized = sanitizeOutgoingFieldValue(m.field, m.value);
                   if (!sanitized.ok) continue;
                   const val = sanitized.value;
@@ -5350,14 +6932,14 @@ export default function App() {
                 }
               }
 
-              // Fix [M1]: Count player as failed when edits were attempted but zero succeeded
               if (edits.length > 0 && vaultEdits.length === 0) {
-                failedPlayers += 1;
+                failedTargets += 1;
                 if (!lastErrorMsg && res.error) lastErrorMsg = res.error;
               } else if (vaultEdits.length > 0) {
-                playersUpdated += 1;
-                totalFieldsUpdated += vaultEdits.length;
+                succeededTargets += 1;
+                totalFieldsWritten += vaultEdits.length;
                 await recordVaultEdits(liveEntity, vaultEdits);
+                await syncFreezeRulesForCommittedEdits(liveEntity, vaultEdits);
               }
 
               if (
@@ -5377,7 +6959,7 @@ export default function App() {
                 );
               }
             } catch (err) {
-              failedPlayers += 1;
+              failedTargets += 1;
               lastErrorMsg = err instanceof Error ? err.message : String(err);
               if (isConnectionOrTimeoutError(err)) {
                 abortedConnection = true;
@@ -5386,10 +6968,52 @@ export default function App() {
             }
           }
 
-          if (totalFieldsUpdated > 0) {
+          if (isActionMode && succeededTargets > 0) {
+            await hydrationPromiseRef.current;
+            const actionName =
+              mode.type === "heal_injuries"
+                ? "PlayerRemoveAllInjuries"
+                : "PlayerRemoveAllBans";
+            const actionLabel =
+              mode.type === "heal_injuries"
+                ? `Chữa chấn thương hàng loạt (${succeededTargets} cầu thủ)`
+                : `Gỡ án treo giò hàng loạt (${succeededTargets} cầu thủ)`;
+            const entry: ActionLogEntry = {
+              id: `mass_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+              saveGuid: getActiveSaveGuid(),
+              action: actionName,
+              label: actionLabel,
+              target: "ref",
+              entityName: `${succeededTargets} ${targetNoun}`,
+              timestamp: new Date().toISOString(),
+            };
+            const nextLog = [entry, ...actionLogRef.current].slice(0, 200);
+            actionLogRef.current = nextLog;
+            setActionLog(nextLog);
+            desktopApi.saveActionLog(nextLog).catch(() => {});
+          }
+
+          if (totalFieldsWritten > 0 || succeededTargets > 0) {
             bumpCompareCache();
           }
+
+          const touchedStaff = targets.some(
+            (t) => t.kind === "person" && t.isStaff
+          );
+          const touchedPlayers = targets.some(
+            (t) => t.kind === "person" && !t.isStaff
+          );
           await refreshActiveSquadOrStaff();
+          if (touchedStaff && activeTeamScopeRef.current.scope !== "staff") {
+            void refreshStaff(true);
+          }
+          if (
+            touchedPlayers &&
+            (activeTeamScopeRef.current.scope !== "first" ||
+              (activeTeamScopeRef.current.teamIndex ?? 0) !== 0)
+          ) {
+            void refreshFirstTeamSquadBackground();
+          }
           refreshStatus();
 
           if (abortedSaveSwitch) {
@@ -5397,46 +7021,66 @@ export default function App() {
           } else if (abortedConnection) {
             pushToast(
               "Mất kết nối FM27 Bridge giữa chừng",
-              `Đã cập nhật ${playersUpdated}/${players.length} cầu thủ trước khi dừng (${lastErrorMsg}).`,
+              `Đã xử lý ${succeededTargets}/${targets.length} ${targetNoun} trước khi dừng (${lastErrorMsg}).`,
               "error"
             );
           } else if (
-            totalFieldsUpdated > 0 &&
-            failedPlayers === 0 &&
+            totalFieldsWritten > 0 &&
+            failedTargets === 0 &&
             failedFieldWrites === 0
           ) {
-            pushToast(
-              `Đã sửa hàng loạt ${playersUpdated}/${players.length} cầu thủ`,
-              `Cập nhật ${totalFieldsUpdated} chỉ số · Toàn bộ giá trị gốc đã lưu vào Kho gốc.`,
-              "success"
-            );
-          } else if (totalFieldsUpdated > 0) {
-            const detailParts = [`Cập nhật ${totalFieldsUpdated} chỉ số`];
-            if (failedPlayers > 0) detailParts.push(`${failedPlayers} cầu thủ lỗi`);
-            if (failedFieldWrites > 0) {
+            if (mode.type === "heal_injuries") {
+              pushToast(
+                `Đã chữa chấn thương cho ${succeededTargets}/${targets.length} ${targetNoun}`,
+                "Thực thi trực tiếp qua FM27 Bridge thành công.",
+                "success"
+              );
+            } else if (mode.type === "remove_bans") {
+              pushToast(
+                `Đã gỡ án treo giò cho ${succeededTargets}/${targets.length} ${targetNoun}`,
+                "Thực thi trực tiếp qua FM27 Bridge thành công.",
+                "success"
+              );
+            } else {
+              pushToast(
+                `Đã sửa hàng loạt ${succeededTargets}/${targets.length} ${targetNoun}`,
+                `Cập nhật ${totalFieldsWritten} chỉ số · Toàn bộ giá trị gốc đã lưu vào Kho gốc.`,
+                "success"
+              );
+            }
+          } else if (totalFieldsWritten > 0) {
+            const detailParts = isActionMode
+              ? [`Thành công ${succeededTargets}/${targets.length} ${targetNoun}`]
+              : [`Cập nhật ${totalFieldsWritten} chỉ số`];
+            if (failedTargets > 0) {
+              detailParts.push(`${failedTargets} ${targetNoun} lỗi`);
+            }
+            if (!isActionMode && failedFieldWrites > 0) {
               detailParts.push(`${failedFieldWrites} chỉ số ghi thất bại`);
             }
             if (lastErrorMsg) detailParts.push(lastErrorMsg);
             pushToast(
-              `Đã sửa ${playersUpdated}/${players.length} cầu thủ (có lỗi một phần)`,
+              `Đã xử lý ${succeededTargets}/${targets.length} ${targetNoun} (có lỗi một phần)`,
               detailParts.join(" · "),
               "warning"
             );
-          } else if (failedPlayers > 0 || failedFieldWrites > 0) {
+          } else if (failedTargets > 0 || failedFieldWrites > 0) {
             pushToast(
-              `Sửa hàng loạt thất bại (${failedPlayers}/${players.length} cầu thủ)`,
-              lastErrorMsg || "Bridge từ chối ghi chỉ số hoặc kết nối không ổn định.",
+              `Sửa hàng loạt thất bại (${failedTargets}/${targets.length} ${targetNoun})`,
+              lastErrorMsg ||
+                "Bridge từ chối ghi chỉ số hoặc kết nối không ổn định.",
               "error"
             );
           } else {
             pushToast(
               "Không có thay đổi nào cần áp dụng",
-              "Các cầu thủ đã chọn đã đạt giá trị mục tiêu.",
+              `Các ${targetNoun} đã chọn đều đã đạt mục tiêu hoặc không có trường tương ứng.`,
               "info"
             );
           }
         } finally {
           massEditingRef.current = false;
+          setMassBusy(false);
           setMassProgress(null);
           if (editorScopeDirtyRef.current && entityRef.current) {
             await refreshOpenEntityIfDirty();
@@ -5453,10 +7097,53 @@ export default function App() {
       pushToast,
       recordVaultEdits,
       refreshActiveSquadOrStaff,
+      refreshFirstTeamSquadBackground,
       refreshOpenEntityIfDirty,
+      refreshStaff,
       refreshStatus,
+      resolveEntityLoadParams,
       runExclusiveBridgeJob,
+      syncFreezeRulesForCommittedEdits,
     ]
+  );
+
+  const handleMassEditTargets = useCallback(
+    async (targets: MassEditTarget[], mode: MassEditMode) => {
+      await runMassEditTargets(targets, mode);
+    },
+    [runMassEditTargets]
+  );
+
+  const handleMassEditSquad = useCallback(
+    async (players: SquadPlayer[], mode: MassEditMode) => {
+      const targets: MassEditTarget[] = players.map((p) => ({
+        refKey: p.refKey,
+        uid: p.uid,
+        name: p.name,
+        kind: "person",
+        isStaff: false,
+        ca: p.ca,
+        pa: p.pa,
+      }));
+      await runMassEditTargets(targets, mode);
+    },
+    [runMassEditTargets]
+  );
+
+  const handleMassEditStaff = useCallback(
+    async (members: StaffMember[], mode: MassEditMode) => {
+      const targets: MassEditTarget[] = members.map((s) => ({
+        refKey: s.refKey,
+        uid: s.uid,
+        name: s.name,
+        kind: "person",
+        isStaff: true,
+        ca: s.ca,
+        pa: s.pa,
+      }));
+      await runMassEditTargets(targets, mode);
+    },
+    [runMassEditTargets]
   );
 
   // Fix [M3]: Reload source live too, clamp numeric values, report partial failures accurately
@@ -5621,6 +7308,7 @@ export default function App() {
 
           if (vaultEdits.length > 0) {
             await recordVaultEdits(liveTarget, vaultEdits);
+            await syncFreezeRulesForCommittedEdits(liveTarget, vaultEdits);
             bumpCompareCache();
             if (
               isOpenTarget &&
@@ -5673,6 +7361,7 @@ export default function App() {
       refreshStatus,
       resolveEntityLoadParams,
       runExclusiveBridgeJob,
+      syncFreezeRulesForCommittedEdits,
     ]
   );
 
@@ -5802,7 +7491,12 @@ export default function App() {
   }, []);
 
   const handleQuickActionSimple = useCallback(
-    (a: string, t: string, l: string) => handleRunQuickAction(a, t, l),
+    (
+      a: string,
+      t: string,
+      l: string,
+      options?: { canonical?: boolean; choiceIndex?: number }
+    ) => handleRunQuickAction(a, t, l, undefined, false, options),
     [handleRunQuickAction]
   );
 
@@ -5817,6 +7511,18 @@ export default function App() {
   }, [handleChangeTeamScope]);
 
   const draftCount = Object.keys(drafts).length;
+
+  const dbMassProgress = useMemo(
+    () =>
+      massProgress
+        ? {
+            done: massProgress.current,
+            total: massProgress.total,
+            currentName: massProgress.label,
+          }
+        : null,
+    [massProgress]
+  );
 
   const navPrimary: Array<{
     id: NavTab;
@@ -6299,6 +8005,7 @@ export default function App() {
                 onRunQuickAction={handleQuickActionSimple}
                 onComparePlayers={handleComparePlayers}
                 onMassEdit={handleMassEditSquad}
+                onMassEditStaff={handleMassEditStaff}
                 dark={dark}
               />
             )}
@@ -6325,8 +8032,47 @@ export default function App() {
                 onReload={() =>
                   loadEntityIntoEditor(entityParams, tab, editorInitialSubTab)
                 }
-                onRunEntityAction={(action, label) =>
-                  handleRunQuickAction(action, "ref", label, entity?.refKey)
+                onRunEntityAction={(
+                  action: string,
+                  label: string,
+                  options?: { canonical?: boolean; choiceIndex?: number }
+                ) =>
+                  handleRunQuickAction(
+                    action,
+                    "ref",
+                    label,
+                    entity?.refKey,
+                    false,
+                    options
+                  )
+                }
+                isManager={
+                  tab === "manager" ||
+                  Boolean(
+                    entity &&
+                      entity.kind === "person" &&
+                      status?.manager?.uid &&
+                      entity.uid === status.manager.uid
+                  )
+                }
+                managerUid={status?.manager?.uid}
+                onRunAction={(
+                  action,
+                  label,
+                  target,
+                  refKey,
+                  payload,
+                  options
+                ) =>
+                  handleRunQuickAction(
+                    action,
+                    target,
+                    label,
+                    refKey,
+                    true,
+                    options,
+                    payload
+                  )
                 }
                 onRunEvent={(
                   event: string,
@@ -6350,6 +8096,22 @@ export default function App() {
                 onToggleOptionalField={handleToggleOptionalField}
                 onGlobalSearch={handleGlobalSearch}
                 onMovePerson={handleMovePerson}
+                onLoadTable={handleLoadTable}
+                onMutateTableRow={handleMutateTableRow}
+                onSetTableCellField={handleSetTableCellField}
+                onSearchDbRecords={handleSearchDbRecords}
+                onSetDbRecordField={handleSetDbRecordField}
+                onSwapPlayers={handleSwapPlayers}
+                onLoadPersonStats={handleLoadPersonStats}
+                onLoadYouthIntake={handleLoadYouthIntake}
+                onOpenRelatedEntity={(
+                  refKey: string,
+                  kind: EntityKind,
+                  name?: string,
+                  uid?: number
+                ) => {
+                  void handleOpenRef(refKey, kind, name, uid);
+                }}
                 onUpdateFreezeTarget={handleUpdateFreezeTarget}
                 onSavePreset={handleSavePreset}
                 onApplyPreset={handleApplyPreset}
@@ -6369,6 +8131,7 @@ export default function App() {
                 connected={isReady}
                 saveGuid={currentSaveGuid || undefined}
                 currencySymbol={currencySymbol}
+                presets={presets}
                 scanKind={scanKind}
                 onScanKindChange={setScanKind}
                 startIdx={scanStartIdx}
@@ -6382,6 +8145,10 @@ export default function App() {
                 lastScannedEnd={dbLastScannedEnd}
                 onLastScannedEndChange={setDbLastScannedEnd}
                 onGlobalSearch={handleGlobalSearch}
+                onLoadShortlists={handleLoadShortlists}
+                onMassEditTargets={handleMassEditTargets}
+                massBusy={massBusy}
+                massProgress={dbMassProgress}
                 onOpenRef={handleOpenRef}
                 onLoadViewed={handleLoadViewed}
                 onToast={pushToast}
@@ -6433,6 +8200,7 @@ export default function App() {
                 onToggleAuto={setFreezeAutoEnabled}
                 onChangeInterval={setFreezeIntervalSec}
                 onToggleRule={handleToggleFreezeRule}
+                onToggleAllowIncrease={handleToggleFreezeAllowIncrease}
                 onDeleteRule={handleDeleteFreezeRule}
                 onEnforceNow={() => handleEnforceFreezes(false)}
                 onOpenEntity={handleOpenRef}
@@ -6445,6 +8213,24 @@ export default function App() {
                 connected={isReady}
                 onRunQuickAction={(a, t, l) =>
                   handleRunQuickAction(a, t, l, undefined, true)
+                }
+                onRunAction={(
+                  action,
+                  label,
+                  target,
+                  refKey,
+                  payload,
+                  options
+                ) =>
+                  handleRunQuickAction(
+                    action,
+                    target,
+                    label,
+                    refKey,
+                    true,
+                    options,
+                    payload
+                  )
                 }
                 onRunEvent={(
                   ev,

@@ -11,7 +11,9 @@ import {
   Eye,
   FastForward,
   GraduationCap,
+  Handshake,
   Hash,
+  HeartHandshake,
   HeartPulse,
   Home,
   Loader2,
@@ -35,6 +37,14 @@ import { BUILT_IN_PRESETS, normalizePresetCategory } from "../utils/presets";
 
 export interface QuickActionsViewProps {
   onRunQuickAction: (action: string, target: string, label: string) => Promise<void>;
+  onRunAction?: (
+    action: string,
+    label: string,
+    target: string,
+    refKey?: string,
+    payload?: string,
+    options?: { canonical?: boolean; choiceIndex?: number }
+  ) => Promise<void>;
   presets: PresetItem[];
   onDeletePreset: (id: string) => Promise<void>;
   onImportPresets: (items: PresetItem[]) => Promise<void>;
@@ -55,6 +65,8 @@ interface ActionSpec {
   action: string;
   execType?: "action" | "event";
   target: "team" | "manager" | "club" | "game";
+  canonical?: boolean;
+  choiceIndex?: number;
   title: string;
   desc: string;
   icon: React.ElementType;
@@ -91,6 +103,26 @@ const SQUAD_ACTIONS: ActionSpec[] = [
     icon: Smile,
     tintDark: "text-sky-300 bg-sky-500/15",
     tintLight: "text-sky-700 bg-sky-500/12",
+  },
+  {
+    action: "TeamResolveGroupUnhappiness",
+    target: "team",
+    canonical: true,
+    title: "Giải quyết bất mãn nhóm",
+    desc: "Hóa giải xung đột tập thể và các nhóm cầu thủ đang gây sức ép trong phòng thay đồ.",
+    icon: Handshake,
+    tintDark: "text-cyan-300 bg-cyan-500/15",
+    tintLight: "text-cyan-700 bg-cyan-500/12",
+  },
+  {
+    action: "TeamResolvePlayerConcerns",
+    target: "team",
+    canonical: true,
+    title: "Xử lý lo ngại cầu thủ",
+    desc: "Dập tắt nhanh mọi lo ngại cá nhân về vai trò thi đấu, lời hứa hoặc tương lai tại CLB.",
+    icon: HeartHandshake,
+    tintDark: "text-indigo-300 bg-indigo-500/15",
+    tintLight: "text-indigo-700 bg-indigo-500/12",
   },
   {
     action: "TeamChangeAllMorale",
@@ -311,6 +343,7 @@ function getCategoryBadgeCls(category: string, dark: boolean): string {
 
 export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
   onRunQuickAction,
+  onRunAction,
   presets,
   onDeletePreset,
   onImportPresets,
@@ -415,6 +448,39 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
             "success"
           );
         }
+      } else if (spec.canonical || spec.choiceIndex !== undefined) {
+        const actionOpts: { canonical?: boolean; choiceIndex?: number } = {
+          ...(spec.canonical !== undefined ? { canonical: spec.canonical } : {}),
+          ...(spec.choiceIndex !== undefined
+            ? { choiceIndex: spec.choiceIndex }
+            : {}),
+        };
+        if (onRunAction) {
+          await onRunAction(
+            spec.action,
+            spec.title,
+            spec.target,
+            undefined,
+            undefined,
+            actionOpts
+          );
+        } else {
+          const res = await bridgeApi.runAction(
+            spec.action,
+            spec.target,
+            undefined,
+            undefined,
+            actionOpts
+          );
+          if (!res.ok) {
+            throw new Error(res.error || "Không thể thực thi lệnh tới FM27");
+          }
+          onToast(
+            `Đã thực thi: ${spec.title}`,
+            res.message || `ActionID: ${spec.action}`,
+            "success"
+          );
+        }
       } else {
         await onRunQuickAction(spec.action, spec.target, spec.title);
       }
@@ -431,8 +497,13 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
         });
       }, 2500);
     } catch (err) {
-      // Only show fallback toast if direct bridgeApi.runEvent failed (App displays toast for onRunQuickAction / onRunEvent)
-      if (spec.execType === "event" && !onRunEvent) {
+      // Only show fallback toast if direct bridgeApi fallback failed (App displays toast for onRunQuickAction / onRunAction / onRunEvent)
+      const usedDirectEventFallback = spec.execType === "event" && !onRunEvent;
+      const usedDirectActionFallback =
+        spec.execType !== "event" &&
+        (Boolean(spec.canonical) || spec.choiceIndex !== undefined) &&
+        !onRunAction;
+      if (usedDirectEventFallback || usedDirectActionFallback) {
         onToast(
           `Không thể thực thi: ${spec.title}`,
           err instanceof Error ? err.message : String(err),
@@ -861,7 +932,7 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
         </div>
       )}
 
-      {/* Section 1: Đội hình & Phong độ (6) */}
+      {/* Section 1: Đội hình & Phong độ (8) */}
       <section className="space-y-3">
         <div className="flex items-center justify-between">
           <h3 className="text-[13px] font-semibold tracking-wide ink-secondary uppercase">

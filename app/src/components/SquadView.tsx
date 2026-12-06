@@ -8,6 +8,7 @@ import {
   ArrowUpDown,
   Ban,
   Briefcase,
+  CalendarPlus,
   Check,
   ChevronDown,
   ChevronRight,
@@ -46,6 +47,21 @@ export type TeamScopeState = {
   teamIndex?: number;
 };
 
+export type SquadMassEditMode =
+  | { type: "boost_ca_pa"; delta: number }
+  | { type: "pa_190" }
+  | { type: "peak_fitness" }
+  | { type: "preset"; preset: PresetItem }
+  | { type: "extend_contract"; years: number }
+  | { type: "heal_injuries" }
+  | { type: "remove_bans" };
+
+export type StaffMassEditMode =
+  | { type: "boost_ca_pa"; delta: number }
+  | { type: "pa_190" }
+  | { type: "extend_contract"; years: number }
+  | { type: "preset"; preset: PresetItem };
+
 export interface SquadViewProps {
   squad: SquadPlayer[];
   loading: boolean;
@@ -61,14 +77,8 @@ export interface SquadViewProps {
   onOpenPlayer: (p: SquadPlayer) => void;
   onRunQuickAction: (action: string, target: string, label: string) => Promise<void>;
   onComparePlayers: (players: SquadPlayer[]) => void;
-  onMassEdit: (
-    players: SquadPlayer[],
-    mode:
-      | { type: "boost_ca_pa"; delta: number }
-      | { type: "pa_190" }
-      | { type: "peak_fitness" }
-      | { type: "preset"; preset: PresetItem }
-  ) => Promise<void>;
+  onMassEdit(players: SquadPlayer[], mode: SquadMassEditMode): Promise<void>;
+  onMassEditStaff?(members: StaffMember[], mode: StaffMassEditMode): Promise<void>;
   dark: boolean;
   currencySymbol?: string;
   teams?: TeamSummary[];
@@ -231,6 +241,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
   onRunQuickAction,
   onComparePlayers,
   onMassEdit,
+  onMassEditStaff,
   dark,
   currencySymbol = "£",
   teams,
@@ -257,15 +268,23 @@ export const SquadView: React.FC<SquadViewProps> = ({
   const [staffRoleFilter, setStaffRoleFilter] = useState<StaffRoleFilter>("all");
   const [staffSortBy, setStaffSortBy] = useState<StaffSortKey>("ca");
   const [staffSortDesc, setStaffSortDesc] = useState(true);
+  const [selectedStaffKeys, setSelectedStaffKeys] = useState<Set<string>>(() => new Set());
+  const [staffPresetMenuOpen, setStaffPresetMenuOpen] = useState(false);
+  const [staffPresetPopoverPos, setStaffPresetPopoverPos] = useState<PresetPopoverPos | null>(null);
+  const [staffPortalAccent, setStaffPortalAccent] = useState<string | undefined>(undefined);
 
   const presetMenuRef = useRef<HTMLDivElement | null>(null);
   const presetTriggerRef = useRef<HTMLButtonElement | null>(null);
   const presetDropdownRef = useRef<HTMLDivElement | null>(null);
+  const staffPresetMenuRef = useRef<HTMLDivElement | null>(null);
+  const staffPresetTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const staffPresetDropdownRef = useRef<HTMLDivElement | null>(null);
   const runningMassRef = useRef(false);
   const runningActionsRef = useRef<Record<string, boolean>>({});
 
   const currentScope: TeamScopeState = activeTeamScope ?? { scope: "first", teamIndex: 0 };
   const isStaffScope = currentScope.scope === "staff";
+  const staffSelectable = Boolean(onMassEditStaff);
   const scopeSignature = `${currentScope.scope}:${currentScope.teamIndex ?? 0}`;
   const massBusy = Boolean(massProgress?.active || runningMass);
   const massDisabled = !connected || massBusy;
@@ -301,7 +320,9 @@ export const SquadView: React.FC<SquadViewProps> = ({
   // Clear selections and transient filters when active save changes
   useEffect(() => {
     setSelectedKeys(new Set());
+    setSelectedStaffKeys(new Set());
     setPresetMenuOpen(false);
+    setStaffPresetMenuOpen(false);
     setQuickRoleFilter("none");
     setStaffSearch("");
     setStaffRoleFilter("all");
@@ -310,7 +331,9 @@ export const SquadView: React.FC<SquadViewProps> = ({
   // Reset selection and preset menu when switching team/staff scope
   useEffect(() => {
     setSelectedKeys(new Set());
+    setSelectedStaffKeys(new Set());
     setPresetMenuOpen(false);
+    setStaffPresetMenuOpen(false);
     setQuickRoleFilter("none");
   }, [scopeSignature]);
 
@@ -320,6 +343,19 @@ export const SquadView: React.FC<SquadViewProps> = ({
       setPresetMenuOpen(false);
     }
   }, [selectedKeys.size, connected, isStaffScope, massBusy]);
+
+  // Close staff preset menu when staff selection clears, disconnected, non-staff scope, or busy
+  useEffect(() => {
+    if (
+      selectedStaffKeys.size === 0 ||
+      !connected ||
+      !isStaffScope ||
+      !staffSelectable ||
+      massBusy
+    ) {
+      setStaffPresetMenuOpen(false);
+    }
+  }, [selectedStaffKeys.size, connected, isStaffScope, staffSelectable, massBusy]);
 
   // Keep quickRoleFilter consistent if parent tier prop changes externally
   useEffect(() => {
@@ -419,6 +455,84 @@ export const SquadView: React.FC<SquadViewProps> = ({
       window.removeEventListener("scroll", onScroll, true);
     };
   }, [presetMenuOpen, updatePresetPopoverPosition]);
+
+  // Compute safe fixed viewport position for the Staff Preset dropdown
+  const updateStaffPresetPopoverPosition = useCallback(() => {
+    const btn = staffPresetTriggerRef.current;
+    if (!btn) return;
+    const accentHost = btn.closest("[data-accent]");
+    setStaffPortalAccent(accentHost?.getAttribute("data-accent") || undefined);
+    const rect = btn.getBoundingClientRect();
+    const viewportW = window.innerWidth;
+    const viewportH = window.innerHeight;
+    const menuWidth = 288; // w-72
+    const topSafeMargin = 60;
+    const bottomSafeMargin = 16;
+    const spaceAbove = rect.top - topSafeMargin;
+    const spaceBelow = viewportH - rect.bottom - bottomSafeMargin;
+    const rawRight = Math.max(16, viewportW - rect.right);
+    const clampedRight =
+      viewportW > menuWidth + 32
+        ? Math.min(viewportW - menuWidth - 16, rawRight)
+        : 16;
+
+    if (spaceAbove >= 200 || spaceAbove >= spaceBelow) {
+      setStaffPresetPopoverPos({
+        bottom: Math.max(bottomSafeMargin, viewportH - rect.top + 8),
+        right: clampedRight,
+        maxHeight: Math.max(120, Math.min(240, Math.floor(spaceAbove))),
+      });
+    } else {
+      setStaffPresetPopoverPos({
+        top: Math.min(viewportH - 136, rect.bottom + 8),
+        right: clampedRight,
+        maxHeight: Math.max(120, Math.min(240, Math.floor(spaceBelow))),
+      });
+    }
+  }, []);
+
+  // Close staff preset dropdown on outside click / Escape and keep position synced on resize/scroll
+  useEffect(() => {
+    if (!staffPresetMenuOpen) return;
+    updateStaffPresetPopoverPosition();
+
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      const inTrigger =
+        staffPresetMenuRef.current && staffPresetMenuRef.current.contains(target);
+      const inDropdown =
+        staffPresetDropdownRef.current &&
+        staffPresetDropdownRef.current.contains(target);
+      if (!inTrigger && !inDropdown) {
+        setStaffPresetMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setStaffPresetMenuOpen(false);
+    };
+    const onResize = () => updateStaffPresetPopoverPosition();
+    const onScroll = (e: Event) => {
+      if (
+        staffPresetDropdownRef.current &&
+        e.target instanceof Node &&
+        staffPresetDropdownRef.current.contains(e.target)
+      ) {
+        return;
+      }
+      updateStaffPresetPopoverPosition();
+    };
+
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("resize", onResize);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [staffPresetMenuOpen, updateStaffPresetPopoverPosition]);
 
   const injuredCount = useMemo(
     () => squad.filter((p) => isPlayerInjured(p)).length,
@@ -592,6 +706,25 @@ export const SquadView: React.FC<SquadViewProps> = ({
   // Staff directory calculations
   const staffList = useMemo(() => staff ?? [], [staff]);
 
+  // Prune staff selections that no longer exist or when onMassEditStaff is absent
+  useEffect(() => {
+    if (!staffSelectable) {
+      setSelectedStaffKeys((prev) => (prev.size > 0 ? new Set() : prev));
+      return;
+    }
+    setSelectedStaffKeys((prev) => {
+      if (prev.size === 0) return prev;
+      const valid = new Set(staffList.map((m) => m.refKey));
+      let changed = false;
+      const next = new Set<string>();
+      prev.forEach((k) => {
+        if (valid.has(k)) next.add(k);
+        else changed = true;
+      });
+      return changed ? next : prev;
+    });
+  }, [staffList, staffSelectable]);
+
   const { coachingCount, boardCount, avgStaffCa } = useMemo(() => {
     let coaching = 0;
     let board = 0;
@@ -666,6 +799,44 @@ export const SquadView: React.FC<SquadViewProps> = ({
     };
   }, [presets]);
 
+  const { customStaffPresets, builtInStaffPresets } = useMemo(() => {
+    const builtInIds = new Set(
+      BUILT_IN_PRESETS.filter((p) => p.category.toLowerCase() === "staff").map(
+        (p) => p.id
+      )
+    );
+    const customList = presets.filter(
+      (p) => p.category.toLowerCase() === "staff" && !p.builtIn && !builtInIds.has(p.id)
+    );
+    const builtInList = BUILT_IN_PRESETS.filter(
+      (p) => p.category.toLowerCase() === "staff"
+    );
+    return {
+      customStaffPresets: customList,
+      builtInStaffPresets: builtInList,
+    };
+  }, [presets]);
+
+  const selectedStaff = useMemo(
+    () => staffList.filter((m) => selectedStaffKeys.has(m.refKey)),
+    [staffList, selectedStaffKeys]
+  );
+
+  const visibleSelectedStaffCount = useMemo(
+    () => staffRows.filter((m) => selectedStaffKeys.has(m.refKey)).length,
+    [staffRows, selectedStaffKeys]
+  );
+
+  const hiddenSelectedStaffCount = Math.max(
+    0,
+    selectedStaff.length - visibleSelectedStaffCount
+  );
+
+  const allFilteredStaffSelected =
+    staffRows.length > 0 && staffRows.every((m) => selectedStaffKeys.has(m.refKey));
+  const someFilteredStaffSelected =
+    staffRows.some((m) => selectedStaffKeys.has(m.refKey)) && !allFilteredStaffSelected;
+
   const selectedPlayers = useMemo(
     () => squad.filter((p) => selectedKeys.has(p.refKey)),
     [squad, selectedKeys]
@@ -723,6 +894,41 @@ export const SquadView: React.FC<SquadViewProps> = ({
     });
   };
 
+  const toggleSelectOneStaff = (refKey: string) => {
+    if (massBusy || !connected || !staffSelectable) return;
+    setSelectedStaffKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(refKey)) next.delete(refKey);
+      else next.add(refKey);
+      return next;
+    });
+  };
+
+  const toggleSelectAllFilteredStaff = () => {
+    if (massBusy || !connected || !staffSelectable) return;
+    setSelectedStaffKeys((prev) => {
+      const next = new Set(prev);
+      if (allFilteredStaffSelected) {
+        staffRows.forEach((m) => next.delete(m.refKey));
+      } else {
+        staffRows.forEach((m) => next.add(m.refKey));
+      }
+      return next;
+    });
+  };
+
+  const keepOnlyVisibleSelectedStaff = () => {
+    if (massBusy) return;
+    setSelectedStaffKeys((prev) => {
+      const visible = new Set(staffRows.map((m) => m.refKey));
+      const next = new Set<string>();
+      prev.forEach((k) => {
+        if (visible.has(k)) next.add(k);
+      });
+      return next;
+    });
+  };
+
   const handleQuickAction = async (action: string, target: string, label: string) => {
     if (!connected || massBusy || runningActionsRef.current[action]) return;
     runningActionsRef.current[action] = true;
@@ -735,13 +941,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
     }
   };
 
-  const handleMassEdit = async (
-    mode:
-      | { type: "boost_ca_pa"; delta: number }
-      | { type: "pa_190" }
-      | { type: "peak_fitness" }
-      | { type: "preset"; preset: PresetItem }
-  ) => {
+  const handleMassEdit = async (mode: SquadMassEditMode) => {
     if (
       !connected ||
       selectedPlayers.length === 0 ||
@@ -755,6 +955,27 @@ export const SquadView: React.FC<SquadViewProps> = ({
     setRunningMass(true);
     try {
       await onMassEdit(selectedPlayers, mode);
+    } finally {
+      runningMassRef.current = false;
+      setRunningMass(false);
+    }
+  };
+
+  const handleMassEditStaff = async (mode: StaffMassEditMode) => {
+    if (
+      !onMassEditStaff ||
+      !connected ||
+      selectedStaff.length === 0 ||
+      runningMassRef.current ||
+      massProgress?.active
+    ) {
+      return;
+    }
+    runningMassRef.current = true;
+    setStaffPresetMenuOpen(false);
+    setRunningMass(true);
+    try {
+      await onMassEditStaff(selectedStaff, mode);
     } finally {
       runningMassRef.current = false;
       setRunningMass(false);
@@ -1136,7 +1357,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
               <button
                 type="button"
                 onClick={onRefresh}
-                disabled={staffLoading}
+                disabled={staffLoading || massBusy}
                 className="btn-tonal w-9 h-9 rounded-[10px] flex items-center justify-center cursor-pointer disabled:opacity-60"
                 title="Làm mới danh sách nhân sự"
               >
@@ -1147,13 +1368,67 @@ export const SquadView: React.FC<SquadViewProps> = ({
             </div>
           </section>
 
+          {/* Inline Mass Edit Progress Bar (Staff Scope) */}
+          {massProgress?.active && (
+            <section className="surface-card rounded-[14px] px-4.5 py-3.5 animate-enter">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Loader2 className="w-4 h-4 text-accent animate-spin shrink-0" />
+                  <span className="text-[12.5px] font-semibold ink-primary truncate">
+                    {massProgress.label}
+                  </span>
+                </div>
+                <span className="text-[12px] font-bold tabular-nums text-accent shrink-0">
+                  {massProgress.current} / {massProgress.total} ({massPct}%)
+                </span>
+              </div>
+              <div className="h-1.5 rounded-full surface-well overflow-hidden mt-2.5">
+                <div
+                  className="h-full rounded-full transition-all duration-300"
+                  style={{
+                    width: `${massPct}%`,
+                    backgroundColor: "var(--accent)",
+                  }}
+                />
+              </div>
+            </section>
+          )}
+
           {/* Clean Tonal Staff & Board Directory Table */}
           <section className="surface-card rounded-[18px] overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left">
                 <thead>
                   <tr className="surface-elevated text-[11px] font-semibold uppercase tracking-[0.04em] ink-muted">
-                    <th className="py-3 pl-4 pr-3">
+                    {staffSelectable && (
+                      <th className="py-3 pl-4 pr-2 w-11">
+                        <button
+                          type="button"
+                          onClick={toggleSelectAllFilteredStaff}
+                          disabled={staffRows.length === 0 || massBusy || !connected}
+                          title={!connected ? "Chưa kết nối FM27" : undefined}
+                          aria-label={
+                            allFilteredStaffSelected
+                              ? "Bỏ chọn tất cả nhân sự đang hiển thị"
+                              : "Chọn tất cả nhân sự đang hiển thị"
+                          }
+                          className={`w-5 h-5 rounded-[7px] flex items-center justify-center transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                            allFilteredStaffSelected
+                              ? "bg-accent"
+                              : someFilteredStaffSelected
+                              ? "bg-accent-soft text-accent"
+                              : "bg-[var(--bg-well)] hover:bg-[var(--bg-elevated-hover)]"
+                          }`}
+                        >
+                          {allFilteredStaffSelected ? (
+                            <Check className="w-3 h-3 stroke-[3]" />
+                          ) : someFilteredStaffSelected ? (
+                            <Minus className="w-3 h-3 stroke-[3]" />
+                          ) : null}
+                        </button>
+                      </th>
+                    )}
+                    <th className={`py-3 ${staffSelectable ? "px-3" : "pl-4 pr-3"}`}>
                       <button
                         type="button"
                         onClick={() => toggleStaffSort("name")}
@@ -1220,16 +1495,62 @@ export const SquadView: React.FC<SquadViewProps> = ({
                   {staffRows.map((m) => {
                     const effPa = effectivePotential(m.pa);
                     const paBadge = formatPotentialBadge(m.pa);
+                    const isStaffSelected =
+                      staffSelectable && selectedStaffKeys.has(m.refKey);
                     return (
                       <tr
                         key={m.refKey}
-                        onClick={() => onOpenStaff?.(m)}
-                        className={`group row-zebra row-interactive ${
-                          onOpenStaff ? "cursor-pointer" : ""
+                        onClick={() => {
+                          if (!massBusy) onOpenStaff?.(m);
+                        }}
+                        className={`group ${
+                          massBusy
+                            ? "pointer-events-none opacity-60 cursor-wait"
+                            : onOpenStaff
+                            ? "cursor-pointer"
+                            : ""
+                        } ${
+                          isStaffSelected
+                            ? "bg-accent-soft transition-colors"
+                            : "row-zebra row-interactive"
                         }`}
                       >
+                        {staffSelectable && (
+                          <td
+                            className="py-3 pl-4 pr-2"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (!massBusy && connected) {
+                                toggleSelectOneStaff(m.refKey);
+                              }
+                            }}
+                          >
+                            <button
+                              type="button"
+                              disabled={massBusy || !connected}
+                              title={!connected ? "Chưa kết nối FM27" : undefined}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (!massBusy && connected) {
+                                  toggleSelectOneStaff(m.refKey);
+                                }
+                              }}
+                              aria-label={`Chọn ${m.name}`}
+                              className={`w-5 h-5 rounded-[7px] flex items-center justify-center transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                                isStaffSelected
+                                  ? "bg-accent"
+                                  : "bg-[var(--bg-well)] group-hover:bg-[var(--bg-elevated)]"
+                              }`}
+                            >
+                              {isStaffSelected && (
+                                <Check className="w-3 h-3 stroke-[3]" />
+                              )}
+                            </button>
+                          </td>
+                        )}
+
                         {/* Name + Job + Board Badge */}
-                        <td className="py-3 pl-4 pr-3">
+                        <td className={`py-3 ${staffSelectable ? "px-3" : "pl-4 pr-3"}`}>
                           <div className="flex items-center gap-2 min-w-0">
                             <span className="text-[13.5px] font-semibold ink-primary truncate">
                               {m.name}
@@ -1338,7 +1659,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                   {/* Empty / Loading / Disconnected States */}
                   {staffRows.length === 0 && (
                     <tr>
-                      <td colSpan={8} className="py-16 px-6 text-center">
+                      <td
+                        colSpan={staffSelectable ? 9 : 8}
+                        className="py-16 px-6 text-center"
+                      >
                         {staffLoading ? (
                           <div className="flex flex-col items-center justify-center gap-2.5">
                             <div className="w-11 h-11 rounded-[14px] surface-elevated flex items-center justify-center">
@@ -1437,6 +1761,247 @@ export const SquadView: React.FC<SquadViewProps> = ({
               </table>
             </div>
           </section>
+
+          {/* Sticky Tonal Floating Action Bar (Staff Mass Edit) */}
+          {staffSelectable && selectedStaff.length > 0 && (
+            <div className="sticky bottom-4 z-30 flex justify-center pointer-events-none">
+              <div className="pointer-events-auto surface-dock rounded-[16px] px-3.5 py-2.5 flex flex-wrap items-center justify-center gap-2 animate-enter max-w-full">
+                {/* Selection Count & Hidden-Selection Safety Indicator */}
+                {hiddenSelectedStaffCount > 0 ? (
+                  <div className="inline-flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded-[10px] text-[11.5px] font-bold tabular-nums ${
+                        dark
+                          ? "bg-amber-400/18 text-amber-300"
+                          : "bg-amber-500/16 text-amber-800"
+                      }`}
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {selectedStaff.length} đã chọn ({hiddenSelectedStaffCount} đang ẩn bởi bộ lọc)
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      disabled={massBusy}
+                      onClick={keepOnlyVisibleSelectedStaff}
+                      className={`inline-flex items-center h-8 px-2.5 rounded-[9px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed ${
+                        dark
+                          ? "bg-amber-400/12 text-amber-200 hover:bg-amber-400/22"
+                          : "bg-amber-500/12 text-amber-800 hover:bg-amber-500/20"
+                      }`}
+                    >
+                      Chỉ chọn đang hiển thị
+                    </button>
+                  </div>
+                ) : (
+                  <div className="inline-flex items-center gap-2 px-3 h-8 rounded-[10px] bg-accent-soft text-accent text-[12px] font-bold tabular-nums">
+                    <span>Đã chọn {selectedStaff.length} nhân sự</span>
+                  </div>
+                )}
+
+                {/* Progress Display During Mass Busy */}
+                {massBusy && (
+                  <div className="inline-flex items-center gap-1.5 px-2.5 h-8 rounded-[9px] surface-well text-[11.5px] font-semibold ink-primary tabular-nums max-w-[260px]">
+                    <Loader2 className="w-3.5 h-3.5 text-accent animate-spin shrink-0" />
+                    <span className="truncate">
+                      {massProgress?.active
+                        ? `${massProgress.label || "Đang xử lý"} (${massProgress.current}/${massProgress.total} · ${massPct}%)`
+                        : "Đang áp dụng thay đổi..."}
+                    </span>
+                  </div>
+                )}
+
+                {/* Staff Mass Boost +5 CA/PA */}
+                <button
+                  type="button"
+                  disabled={massDisabled}
+                  title={!connected ? "Chưa kết nối FM27" : "Tăng +5 CA và PA cho nhân sự đã chọn"}
+                  onClick={() => handleMassEditStaff({ type: "boost_ca_pa", delta: 5 })}
+                  className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                    massBusy ? "disabled:cursor-wait" : "disabled:cursor-not-allowed"
+                  }`}
+                >
+                  <TrendingUp className="w-3.5 h-3.5 text-accent" />
+                  +5 CA/PA
+                </button>
+
+                {/* Staff Mass PA 190+ */}
+                <button
+                  type="button"
+                  disabled={massDisabled}
+                  title={!connected ? "Chưa kết nối FM27" : "Nâng PA lên tối thiểu 190 cho nhân sự đã chọn"}
+                  onClick={() => handleMassEditStaff({ type: "pa_190" })}
+                  className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                    massBusy ? "disabled:cursor-wait" : "disabled:cursor-not-allowed"
+                  }`}
+                >
+                  <Flame
+                    className={`w-3.5 h-3.5 ${
+                      dark ? "text-amber-400" : "text-amber-600"
+                    }`}
+                  />
+                  PA 190+
+                </button>
+
+                {/* Staff Mass Extend Contract +2 Years */}
+                <button
+                  type="button"
+                  disabled={massDisabled}
+                  title={
+                    !connected
+                      ? "Chưa kết nối FM27"
+                      : "Gia hạn hợp đồng thêm 2 năm cho nhân sự đã chọn"
+                  }
+                  onClick={() =>
+                    handleMassEditStaff({ type: "extend_contract", years: 2 })
+                  }
+                  className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                    massBusy ? "disabled:cursor-wait" : "disabled:cursor-not-allowed"
+                  }`}
+                >
+                  <CalendarPlus
+                    className={`w-3.5 h-3.5 ${
+                      dark ? "text-violet-400" : "text-violet-600"
+                    }`}
+                  />
+                  Gia hạn HĐ +2 năm
+                </button>
+
+                {/* Staff Preset Selector Dropdown (Viewport-Safe Fixed Overlay) */}
+                <div ref={staffPresetMenuRef} className="relative">
+                  <button
+                    ref={staffPresetTriggerRef}
+                    type="button"
+                    disabled={massDisabled}
+                    title={!connected ? "Chưa kết nối FM27" : undefined}
+                    onClick={() => {
+                      if (!staffPresetMenuOpen) updateStaffPresetPopoverPosition();
+                      setStaffPresetMenuOpen((o) => !o);
+                    }}
+                    className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                      massBusy ? "disabled:cursor-wait" : "disabled:cursor-not-allowed"
+                    }`}
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-accent" />
+                    <span>Áp Preset HLV</span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 ink-muted transition-transform ${
+                        staffPresetMenuOpen ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
+
+                  {staffPresetMenuOpen &&
+                    staffPresetPopoverPos &&
+                    typeof document !== "undefined" &&
+                    createPortal(
+                      <div
+                        ref={staffPresetDropdownRef}
+                        data-accent={staffPortalAccent}
+                        style={{
+                          position: "fixed",
+                          top: staffPresetPopoverPos.top,
+                          bottom: staffPresetPopoverPos.bottom,
+                          right: staffPresetPopoverPos.right,
+                        }}
+                        className="surface-modal w-72 rounded-[14px] p-2 z-50 animate-enter"
+                      >
+                        <div
+                          className="max-h-60 overflow-y-auto space-y-2"
+                          style={{
+                            maxHeight: `${staffPresetPopoverPos.maxHeight}px`,
+                          }}
+                        >
+                          {customStaffPresets.length > 0 && (
+                            <div>
+                              <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider ink-muted">
+                                Preset HLV cá nhân
+                              </div>
+                              <div className="space-y-0.5">
+                                {customStaffPresets.map((preset) => (
+                                  <button
+                                    key={preset.id}
+                                    type="button"
+                                    onClick={() =>
+                                      handleMassEditStaff({
+                                        type: "preset",
+                                        preset,
+                                      })
+                                    }
+                                    className="row-interactive w-full text-left px-2.5 py-2 rounded-[10px] cursor-pointer"
+                                  >
+                                    <div className="text-[12.5px] font-semibold ink-primary truncate">
+                                      {preset.name}
+                                    </div>
+                                    {preset.description && (
+                                      <div className="text-[11px] ink-muted line-clamp-1 mt-0.5">
+                                        {preset.description}
+                                      </div>
+                                    )}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {builtInStaffPresets.length > 0 ? (
+                            <div>
+                              <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider ink-muted">
+                                Preset HLV có sẵn
+                              </div>
+                              <div className="space-y-0.5">
+                                {builtInStaffPresets.map((preset) => (
+                                  <button
+                                    key={preset.id}
+                                    type="button"
+                                    onClick={() =>
+                                      handleMassEditStaff({
+                                        type: "preset",
+                                        preset,
+                                      })
+                                    }
+                                    className="row-interactive w-full text-left px-2.5 py-2 rounded-[10px] cursor-pointer"
+                                  >
+                                    <div className="text-[12.5px] font-semibold ink-primary truncate">
+                                      {preset.name}
+                                    </div>
+                                    {preset.description && (
+                                      <div className="text-[11px] ink-muted line-clamp-1 mt-0.5">
+                                        {preset.description}
+                                      </div>
+                                    )}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          ) : customStaffPresets.length === 0 ? (
+                            <div className="px-3 py-4 text-center text-[12px] ink-muted">
+                              Chưa có Preset HLV nào.
+                            </div>
+                          ) : null}
+                        </div>
+                      </div>,
+                      document.body
+                    )}
+                </div>
+
+                {/* Deselect All Staff */}
+                <button
+                  type="button"
+                  disabled={massBusy}
+                  onClick={() => {
+                    setSelectedStaffKeys(new Set());
+                    setStaffPresetMenuOpen(false);
+                  }}
+                  className="btn-ghost inline-flex items-center gap-1 h-8 px-2.5 rounded-[9px] text-[12px] font-medium cursor-pointer whitespace-nowrap disabled:opacity-50"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  Bỏ chọn
+                </button>
+              </div>
+            </div>
+          )}
         </>
       ) : (
         <>
@@ -2425,6 +2990,74 @@ export const SquadView: React.FC<SquadViewProps> = ({
                     }`}
                   />
                   Max Thể lực
+                </button>
+
+                {/* Mass Extend Contract +2 Years */}
+                <button
+                  type="button"
+                  disabled={massDisabled}
+                  title={
+                    !connected
+                      ? "Chưa kết nối FM27"
+                      : "Gia hạn hợp đồng thêm 2 năm cho cầu thủ đã chọn"
+                  }
+                  onClick={() =>
+                    handleMassEdit({ type: "extend_contract", years: 2 })
+                  }
+                  className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                    massBusy ? "disabled:cursor-wait" : "disabled:cursor-not-allowed"
+                  }`}
+                >
+                  <CalendarPlus
+                    className={`w-3.5 h-3.5 ${
+                      dark ? "text-violet-400" : "text-violet-600"
+                    }`}
+                  />
+                  Gia hạn HĐ +2 năm
+                </button>
+
+                {/* Mass Heal Injuries */}
+                <button
+                  type="button"
+                  disabled={massDisabled}
+                  title={
+                    !connected
+                      ? "Chưa kết nối FM27"
+                      : "Chữa sạch chấn thương cho cầu thủ đã chọn"
+                  }
+                  onClick={() => handleMassEdit({ type: "heal_injuries" })}
+                  className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                    massBusy ? "disabled:cursor-wait" : "disabled:cursor-not-allowed"
+                  }`}
+                >
+                  <HeartPulse
+                    className={`w-3.5 h-3.5 ${
+                      dark ? "text-emerald-400" : "text-emerald-600"
+                    }`}
+                  />
+                  Chữa chấn thương
+                </button>
+
+                {/* Mass Remove Bans */}
+                <button
+                  type="button"
+                  disabled={massDisabled}
+                  title={
+                    !connected
+                      ? "Chưa kết nối FM27"
+                      : "Gỡ án treo giò và thẻ phạt cho cầu thủ đã chọn"
+                  }
+                  onClick={() => handleMassEdit({ type: "remove_bans" })}
+                  className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                    massBusy ? "disabled:cursor-wait" : "disabled:cursor-not-allowed"
+                  }`}
+                >
+                  <Ban
+                    className={`w-3.5 h-3.5 ${
+                      dark ? "text-amber-400" : "text-amber-600"
+                    }`}
+                  />
+                  Gỡ thẻ
                 </button>
 
                 {/* Player Preset Selector Dropdown (Viewport-Safe Fixed Overlay) */}

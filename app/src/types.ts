@@ -43,6 +43,7 @@ export type FieldKind =
   | "enum"
   | "date"
   | "color"
+  | "dbrecord"
   | "ref"
   | "null"
   | "unknown";
@@ -65,6 +66,7 @@ export type FieldSemanticType =
   | "date"
   | "color"
   | "nationId"
+  | "dbrecord"
   | "ref"
   | "null";
 
@@ -242,6 +244,17 @@ export interface MovePersonRequest {
   mode: "permanent" | "loan";
   fee?: number;
   squadNumber?: number;
+  targetKind?: "club" | "national_team";
+  transferDate?: string;
+  loanEndDate?: string;
+  loanMonthlyFee?: number;
+  wagePercent?: number;
+  feeToBuy?: number;
+  buyBackPrice?: number;
+  sellOnPercent?: number;
+  canBeRecalled?: boolean;
+  canPlayCupMatches?: boolean;
+  canPlayAgainstParentClub?: boolean;
 }
 
 export interface MovePersonResponse {
@@ -300,6 +313,9 @@ export interface ScanItem {
   importantMatches?: number;
   injuryProneness?: number;
   professionalism?: number;
+  contractExpiry?: string;
+  isFemale?: boolean;
+  attrValues?: Record<string, number>;
 }
 
 export type DatabaseScanItem = ScanItem;
@@ -315,6 +331,7 @@ export interface FieldItem {
   isReadOnly: boolean;
   isOptional?: boolean;
   isOptionalFieldTicked?: boolean;
+  dbTableType?: number;
   /** Stable identifier computed as `${path}::${name}` */
   stableKey: string;
   semanticType?: FieldSemanticType;
@@ -350,6 +367,7 @@ export interface EntityResponse {
   transferBudget?: number;
   wageBudget?: number;
   fields: FieldItem[];
+  tables?: EditorTableSummary[];
   error?: string;
 }
 
@@ -422,6 +440,7 @@ export interface FreezeRule {
   targetValue: string;
   displayValue: string;
   enabled: boolean;
+  allowIncreaseOnly?: boolean;
   createdAt: string;
   lastEnforcedAt?: string;
 }
@@ -473,4 +492,207 @@ export interface ToastMsg {
   title: string;
   detail?: string;
   tone: "success" | "error" | "info" | "warning";
+}
+
+// ---------------------------------------------------------------------------
+// FM27 Studio v4.0 Types (Tables, DB Record Picker, Swap, Stats, Intake, Scout)
+// ---------------------------------------------------------------------------
+
+export interface EditorTableSummary {
+  id: string;
+  path: string;
+  name: string;
+  dbTableType: number;
+  allowSort: boolean;
+  isReadOnly: boolean;
+  rowCount: number;
+  columns: string[];
+}
+
+export interface EditorTableRow {
+  rowId: string;
+  index: number;
+  rowName: string;
+  rowString: string;
+  rowRecordRefKey?: string;
+  rowRecordTableType?: number;
+  isReadOnly: boolean;
+  cells: FieldItem[];
+}
+
+export type RawEditorTableRow = Omit<EditorTableRow, "cells"> & {
+  cells?: RawFieldItem[];
+};
+
+export interface EditorTableDetail {
+  ok: boolean;
+  id: string;
+  code?: string;
+  name: string;
+  path: string;
+  dbTableType: number;
+  allowSort: boolean;
+  isReadOnly: boolean;
+  columns: string[];
+  rows: EditorTableRow[];
+  error?: string;
+}
+
+export type RawEditorTableDetail = Omit<EditorTableDetail, "rows"> & {
+  rows?: RawEditorTableRow[];
+};
+
+export type TableRowOp =
+  | "add"
+  | "add_record"
+  | "delete"
+  | "duplicate"
+  | "move_up"
+  | "move_down"
+  | "sort"
+  | "clear";
+
+export interface TableRowMutationRequest {
+  tableId: string;
+  op: TableRowOp;
+  rowId?: string;
+  rowIndex?: number;
+  recordRefKey?: string;
+  dbTableType?: number;
+  dbIndex?: number;
+}
+
+export interface DbSearchResult {
+  refKey: string;
+  uid: number;
+  name: string;
+  tableType: number;
+  dbIndex?: number;
+}
+
+export interface DbSearchResponse {
+  ok: boolean;
+  tableType: number;
+  query: string;
+  count: number;
+  results: DbSearchResult[];
+  error?: string;
+}
+
+export interface SwapPlayersRequest {
+  personARefKey: string;
+  personBRefKey: string;
+}
+
+export interface SwapPlayersResponse {
+  ok: boolean;
+  personAName?: string;
+  personBName?: string;
+  clubAName?: string;
+  clubBName?: string;
+  error?: string;
+}
+
+export interface PersonSeasonStats {
+  ok: boolean;
+  uid: number;
+  name: string;
+  isGoalkeeper: boolean;
+  season: {
+    apps: number;
+    starts: number;
+    subs: number;
+    minutes: number;
+    goals: number;
+    assists: number;
+    avgRating: number;
+    xg: number;
+    xa: number;
+    goalsPer90: number;
+    assistsPer90: number;
+    potm: number;
+    yellowCards: number;
+    redCards: number;
+    passPct: number;
+    shotOnTargetPct: number;
+    tacklePct: number;
+    headerPct: number;
+    keyPasses: number;
+    chancesCreated: number;
+    dribbles: number;
+    interceptions: number;
+    clearances: number;
+    cleanSheets: number;
+    conceded: number;
+    totalSaves: number;
+    savePct: number;
+    xgPrevented: number;
+    penaltiesScored: number;
+    penaltiesSaved: number;
+  };
+  lastFive: {
+    rating: number;
+    goals: number;
+    assists: number;
+    cleanSheets: number;
+  };
+  career: {
+    apps: number;
+    goals: number;
+    intlCaps: number;
+    intlGoals: number;
+    seasonIntlApps: number;
+    seasonIntlGoals: number;
+  };
+  error?: string;
+}
+
+export interface YouthIntakeInfo {
+  ok: boolean;
+  clubName: string;
+  daysUntilIntake: number;
+  intakeDate: string;
+  feedback: string;
+  level: number;
+  rating: number;
+  setupCategory: string;
+  candidatesCount: number;
+  grade: string;
+  status: string;
+  previewTitle: string;
+  previewDescription: string;
+  error?: string;
+}
+
+export interface ShortlistSummary {
+  index: number;
+  name: string;
+  countText: string;
+  isActive: boolean;
+  isDefault: boolean;
+}
+
+export interface ShortlistResponse {
+  ok: boolean;
+  kind: "player" | "staff";
+  shortlists: ShortlistSummary[];
+  selectedIndex: number;
+  count: number;
+  items: ScanItem[];
+  error?: string;
+}
+
+export interface AttrFilterRule {
+  attrKey: string;
+  min: number;
+}
+
+export interface MassEditTarget {
+  refKey: string;
+  uid: number;
+  name: string;
+  kind: "person" | "club";
+  isStaff?: boolean;
+  ca?: number;
+  pa?: number;
 }

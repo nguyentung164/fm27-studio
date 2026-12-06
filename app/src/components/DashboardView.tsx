@@ -942,7 +942,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               onClick={() => onNavigate("actions")}
               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[9px] bg-accent-soft text-accent text-[12px] font-semibold hover:brightness-110 transition cursor-pointer shrink-0"
             >
-              Tất cả (20)
+              Tất cả (22)
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
           </div>

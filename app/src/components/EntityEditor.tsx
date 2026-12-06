@@ -1,13 +1,15 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeftRight,
+  BarChart3,
   BookmarkPlus,
   Calendar,
   Check,
   ChevronDown,
   ChevronUp,
   Copy,
+  Database,
   HeartPulse,
   History,
   ListFilter,
@@ -18,17 +20,24 @@ import {
   Palette,
   Plus,
   RefreshCw,
+  Repeat,
   RotateCcw,
   Save,
   Search,
   ShieldAlert,
   Snowflake,
   Sparkles,
+  Sprout,
+  Table2,
   Tag,
+  Trash2,
   Wand2,
   X,
 } from "lucide-react";
 import type {
+  DbSearchResult,
+  EditorTableDetail,
+  EntityKind,
   EntityResponse,
   FieldItem,
   FieldMetaResponse,
@@ -36,8 +45,12 @@ import type {
   FreezeRule,
   GlobalSearchResult,
   MovePersonRequest,
+  PersonSeasonStats,
   PresetItem,
+  SwapPlayersRequest,
+  TableRowMutationRequest,
   VaultRecord,
+  YouthIntakeInfo,
 } from "../types";
 import {
   calcAgeFromIsoDate,
@@ -48,6 +61,7 @@ import {
   formatFieldDisplay,
   formatIsoDateDisplay,
   formatPotentialBadge,
+  getDbTableTypeLabel,
   getDynamicPaCeiling,
   isClubFacility20,
   isCorePlayerAttr20,
@@ -70,7 +84,10 @@ import {
   normalizeSearch,
 } from "../utils/text";
 import { AttributeRadar } from "./AttributeRadar";
+import { DynamicTablesPanel } from "./DynamicTablesPanel";
+import { canAllowIncreaseOnlyRule } from "./FreezeView";
 import { PitchVisualizer } from "./PitchVisualizer";
+import { SeasonStatsPanel } from "./SeasonStatsPanel";
 
 export interface EntityEditorProps {
   entity: EntityResponse | null;
@@ -116,6 +133,58 @@ export interface EntityEditorProps {
     newValue: string,
     displayValue?: string
   ) => void;
+  isManager?: boolean;
+  managerUid?: number;
+  onRunAction?: (
+    action: string,
+    label: string,
+    target: string,
+    refKey?: string,
+    payload?: string,
+    options?: { canonical?: boolean; choiceIndex?: number }
+  ) => Promise<void>;
+  onLoadTable?: (tableId: string) => Promise<EditorTableDetail>;
+  onMutateTableRow?: (req: TableRowMutationRequest) => Promise<boolean>;
+  onSearchDbRecords?: (
+    tableType: number,
+    query: string
+  ) => Promise<DbSearchResult[]>;
+  onSetDbRecordField?: (
+    field: FieldItem,
+    params: {
+      recordRefKey?: string;
+      clear?: boolean;
+      dbTableType?: number;
+      dbIndex?: number;
+      tableContext?: {
+        tableId: string;
+        rowIndex?: number;
+        cellIndex?: number;
+        cellName?: string;
+      };
+    }
+  ) => Promise<void>;
+  onSetTableCellField?: (
+    tableId: string,
+    cell: FieldItem,
+    value: string,
+    meta?: { rowIndex?: number; cellIndex?: number }
+  ) => Promise<{
+    ok: boolean;
+    value?: string;
+    displayValue?: string;
+    error?: string;
+    reloadedTable?: EditorTableDetail;
+  }>;
+  onSwapPlayers?: (req: SwapPlayersRequest) => Promise<boolean>;
+  onLoadPersonStats?: (refKey: string) => Promise<PersonSeasonStats>;
+  onLoadYouthIntake?: (refKey?: string) => Promise<YouthIntakeInfo>;
+  onOpenRelatedEntity?: (
+    refKey: string,
+    kind: EntityKind,
+    name: string,
+    uid?: number
+  ) => void;
 }
 
 interface EditorTabDef {
@@ -129,6 +198,8 @@ interface ExtendedActionDef {
   label: string;
   hint: string;
   danger?: boolean;
+  canonical?: boolean;
+  targetOverride?: "ref" | "manager";
   isNicknameModal?: boolean;
 }
 
@@ -170,7 +241,7 @@ const PLAYER_EXTENDED_ACTIONS: ExtendedActionDef[] = [
   },
   {
     action: "PlayerRemoveAllBans",
-    label: "Gỡ treo giò",
+    label: "Gỡ án treo giò",
     hint: "Xóa toàn bộ án phạt thẻ & cấm thi đấu",
   },
   {
@@ -180,7 +251,7 @@ const PLAYER_EXTENDED_ACTIONS: ExtendedActionDef[] = [
   },
   {
     action: "PlayerMaximiseTacticalUnderstanding",
-    label: "Max chiến thuật 100%",
+    label: "Max thông thạo chiến thuật",
     hint: "Đạt độ thuần thục chiến thuật tối đa ngay lập tức",
   },
   {
@@ -189,15 +260,70 @@ const PLAYER_EXTENDED_ACTIONS: ExtendedActionDef[] = [
     hint: "Hạ kỳ vọng tiền lương khi gia hạn hợp đồng",
   },
   {
+    action: "PlayerCancelFutureTransfer",
+    label: "Hủy chuyển nhượng tương lai",
+    hint: "Hủy thỏa thuận chuyển nhượng tương lai đã ký trước đó",
+    canonical: true,
+  },
+  {
+    action: "PersonRecallPlayerFromLoan",
+    label: "Gọi về từ cho mượn",
+    hint: "Kích hoạt gọi cầu thủ trở lại CLB chủ quản từ hợp đồng cho mượn",
+    canonical: true,
+  },
+  {
+    action: "PersonAskNotToRetire",
+    label: "Khuyên không giải nghệ",
+    hint: "Thuyết phục cầu thủ tiếp tục thi đấu, hoãn kế hoạch giải nghệ",
+    canonical: true,
+  },
+  {
+    action: "PersonAskReconsiderInternationalRetirement",
+    label: "Khuyên trở lại ĐTQG",
+    hint: "Thuyết phục cầu thủ cân nhắc quay lại khoác áo đội tuyển QG",
+    canonical: true,
+  },
+  {
     action: "PersonHasWorkPermit",
-    label: "Cấp Work Permit",
-    hint: "Cấp giấy phép lao động hợp lệ để thi đấu",
+    label: "Cấp giấy phép lao động",
+    hint: "Cấp ngay giấy phép lao động (Work Permit) hợp lệ để thi đấu",
+  },
+  {
+    action: "PersonApplyForWorkPermit",
+    label: "Xin giấy phép lao động",
+    hint: "Nộp đơn xin cấp giấy phép lao động chính thức trong FM27",
+    canonical: true,
+  },
+  {
+    action: "PersonCoachingCourse",
+    label: "Gửi học bằng HLV",
+    hint: "Cử cầu thủ tham gia khóa đào tạo lấy chứng chỉ huấn luyện",
+    canonical: true,
+  },
+  {
+    action: "PersonLeadershipCourse",
+    label: "Gửi học kỹ năng Lãnh đạo",
+    hint: "Cử cầu thủ tham gia khóa đào tạo kỹ năng lãnh đạo",
+    canonical: true,
+  },
+  {
+    action: "PersonSendOnIntensiveLanguageCourse",
+    label: "Gửi học ngôn ngữ",
+    hint: "Cử cầu thủ học khóa ngôn ngữ cấp tốc để hòa nhập nhanh hơn",
+    canonical: true,
   },
   {
     action: "EventFmxChangeNickname",
     label: "Đổi biệt danh",
     hint: "Đặt hoặc thay đổi biệt danh hiển thị trong FM27",
     isNicknameModal: true,
+  },
+  {
+    action: "PersonMutualTerminationContract",
+    label: "Chấm dứt HĐ đôi bên",
+    hint: "Đề nghị thanh lý hợp đồng theo thỏa thuận giữa hai bên",
+    danger: true,
+    canonical: true,
   },
   {
     action: "PersonReleaseClubFreeTransfer",
@@ -235,10 +361,41 @@ const STAFF_EXTENDED_ACTIONS: ExtendedActionDef[] = [
     hint: "Đưa nhân viên vào danh sách theo dõi (Shortlist)",
   },
   {
+    action: "PersonCoachingCourse",
+    label: "Gửi học bằng HLV",
+    hint: "Cử nhân viên tham gia khóa đào tạo lấy chứng chỉ HLV cao hơn",
+    canonical: true,
+  },
+  {
+    action: "PersonLeadershipCourse",
+    label: "Gửi học kỹ năng Lãnh đạo",
+    hint: "Cử nhân viên tham gia khóa học phát triển kỹ năng lãnh đạo",
+    canonical: true,
+  },
+  {
+    action: "PersonSendOnIntensiveLanguageCourse",
+    label: "Gửi học ngôn ngữ",
+    hint: "Cử nhân viên học khóa ngôn ngữ cấp tốc",
+    canonical: true,
+  },
+  {
+    action: "PersonAskNotToRetire",
+    label: "Khuyên không giải nghệ",
+    hint: "Thuyết phục nhân viên tiếp tục làm việc, hoãn giải nghệ",
+    canonical: true,
+  },
+  {
     action: "EventFmxChangeNickname",
     label: "Đổi biệt danh",
     hint: "Đặt hoặc thay đổi biệt danh hiển thị trong FM27",
     isNicknameModal: true,
+  },
+  {
+    action: "PersonMutualTerminationContract",
+    label: "Chấm dứt HĐ đôi bên",
+    hint: "Đề nghị chấm dứt hợp đồng theo thỏa thuận đôi bên",
+    danger: true,
+    canonical: true,
   },
   {
     action: "PersonReleaseClubFreeTransfer",
@@ -251,6 +408,54 @@ const STAFF_EXTENDED_ACTIONS: ExtendedActionDef[] = [
     label: "Kết thúc HĐ ĐTQG",
     hint: "Kết thúc hợp đồng với đội tuyển quốc gia",
     danger: true,
+  },
+];
+
+const MANAGER_EXTENDED_ACTIONS: ExtendedActionDef[] = [
+  {
+    action: "PersonFreezeAttributes",
+    label: "Đóng băng chỉ số Native FM27",
+    hint: "Đóng băng chỉ số HLV của bạn trực tiếp trong file save",
+  },
+  {
+    action: "PersonCoachingCourse",
+    label: "Gửi học bằng HLV",
+    hint: "Đăng ký khóa học nâng hạng bằng cấp HLV",
+    canonical: true,
+  },
+  {
+    action: "PersonLeadershipCourse",
+    label: "Gửi học kỹ năng Lãnh đạo",
+    hint: "Nâng cao kỹ năng lãnh đạo của HLV",
+    canonical: true,
+  },
+  {
+    action: "PersonSendOnIntensiveLanguageCourse",
+    label: "Gửi học ngôn ngữ",
+    hint: "Tham gia khóa học ngôn ngữ cấp tốc",
+    canonical: true,
+  },
+  {
+    action: "EventFmxChangeNickname",
+    label: "Đổi biệt danh",
+    hint: "Đặt hoặc thay đổi biệt danh hiển thị trong FM27",
+    isNicknameModal: true,
+  },
+  {
+    action: "HumanClubResign",
+    label: "Từ chức CLB",
+    hint: "Nộp đơn từ chức vị trí HLV trưởng CLB hiện tại",
+    danger: true,
+    canonical: true,
+    targetOverride: "manager",
+  },
+  {
+    action: "HumanNationResign",
+    label: "Từ chức ĐTQG",
+    hint: "Nộp đơn từ chức vị trí HLV trưởng Đội tuyển Quốc gia",
+    danger: true,
+    canonical: true,
+    targetOverride: "manager",
   },
 ];
 
@@ -486,6 +691,18 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   onMovePerson,
   onRunEvent,
   onUpdateFreezeTarget,
+  isManager: isManagerProp,
+  managerUid,
+  onRunAction,
+  onLoadTable,
+  onMutateTableRow,
+  onSearchDbRecords,
+  onSetDbRecordField,
+  onSetTableCellField,
+  onSwapPlayers,
+  onLoadPersonStats,
+  onLoadYouthIntake,
+  onOpenRelatedEntity,
 }) => {
   const isClub = entity?.kind === "club";
   const isCompetition = entity?.kind === "competition";
@@ -495,15 +712,32 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   const isPerson = entity?.kind === "person";
   const isPlayer = isPerson && Boolean(entity?.isPlayer);
   const isStaff = isPerson && !isPlayer;
+  const isManager = Boolean(
+    isStaff &&
+      (isManagerProp ||
+        (managerUid !== undefined &&
+          managerUid > 0 &&
+          entity?.uid === managerUid) ||
+        entity?.refKey === "manager")
+  );
+
+  const tableCount = entity?.tables?.length ?? 0;
+  const hasTables = tableCount > 0;
+  const hasStatsTab = Boolean(isPlayer && onLoadPersonStats);
 
   const isGk = useMemo(() => (entity ? isGoalkeeperEntity(entity) : false), [entity]);
 
   const tabs: EditorTabDef[] = useMemo(() => {
+    const tablesTab: EditorTabDef[] = hasTables
+      ? [{ id: "tables", key: "tables", label: "Bảng dữ liệu" }]
+      : [];
+
     if (isClub) {
       return [
         { id: "primary", key: "finances", label: "Tài chính" },
         { id: "facilities", key: "facilities", label: "Cơ sở vật chất & Sân" },
         { id: "details", key: "details", label: "Chi tiết & Danh tiếng" },
+        ...tablesTab,
         { id: "all", key: "all", label: "Tất cả" },
       ];
     }
@@ -512,6 +746,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         { id: "primary", key: "details", label: "Chi tiết & Danh tiếng" },
         { id: "finances", key: "finances", label: "Tài chính & Tiền thưởng" },
         { id: "rules", key: "rules", label: "Luật & Quy định" },
+        ...tablesTab,
         { id: "all", key: "all", label: "Tất cả" },
       ];
     }
@@ -520,6 +755,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         { id: "primary", key: "details", label: "Chi tiết & Danh tiếng" },
         { id: "youth", key: "youth", label: "Đội trẻ & Xếp hạng" },
         { id: "finances", key: "finances", label: "Tài chính & Liên đoàn" },
+        ...tablesTab,
         { id: "all", key: "all", label: "Tất cả" },
       ];
     }
@@ -528,6 +764,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         { id: "primary", key: "details", label: "Chi tiết & Danh tiếng" },
         { id: "youth", key: "youth", label: "Đào tạo trẻ & Xếp hạng" },
         { id: "finances", key: "finances", label: "Kinh tế & Tài chính" },
+        ...tablesTab,
         { id: "all", key: "all", label: "Tất cả" },
       ];
     }
@@ -538,6 +775,10 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         { id: "positions", key: "positions", label: "Vị trí & 2 Chân" },
         { id: "traits", key: "traits", label: "Thể lực & Traits" },
         { id: "details", key: "details", label: "Hồ sơ & Hợp đồng" },
+        ...(hasStatsTab
+          ? [{ id: "stats", key: "stats", label: "Thống kê mùa" }]
+          : []),
+        ...tablesTab,
         { id: "all", key: "all", label: "Tất cả" },
       ];
     }
@@ -546,9 +787,19 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       { id: "hidden", key: "hidden", label: "Chỉ số ẩn & Xu hướng" },
       { id: "roles", key: "roles", label: "Vai trò nhân viên" },
       { id: "details", key: "details", label: "Hồ sơ" },
+      ...tablesTab,
       { id: "all", key: "all", label: "Tất cả" },
     ];
-  }, [isClub, isCompetition, isNation, isNationalTeam, isPlayer, isGk]);
+  }, [
+    isClub,
+    isCompetition,
+    isNation,
+    isNationalTeam,
+    isPlayer,
+    isGk,
+    hasTables,
+    hasStatsTab,
+  ]);
 
   const [subTab, setSubTab] = useState<string>(() => {
     const matched = initialSubTab
@@ -599,9 +850,10 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   const activeEntityRefKeyRef = useRef<string | undefined>(entity?.refKey);
   activeEntityRefKeyRef.current = entity?.refKey;
 
-  // Transfer / Loan Modal state
+  // Transfer / Future Transfer / Advanced Loan / Manager Modal state
   const [showTransferModal, setShowTransferModal] = useState(false);
   const [transferMode, setTransferMode] = useState<"permanent" | "loan">("permanent");
+  const [transferTargetKind, setTransferTargetKind] = useState<"club" | "national_team">("club");
   const [transferClubQuery, setTransferClubQuery] = useState("");
   const [transferClubResults, setTransferClubResults] = useState<GlobalSearchResult[]>([]);
   const [transferSearching, setTransferSearching] = useState(false);
@@ -610,9 +862,52 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   const [selectedTransferClub, setSelectedTransferClub] = useState<GlobalSearchResult | null>(null);
   const [transferFee, setTransferFee] = useState("");
   const [transferSquadNumber, setTransferSquadNumber] = useState("");
+  const [transferDate, setTransferDate] = useState("");
+  const [showAdvancedClauses, setShowAdvancedClauses] = useState(false);
+  const [transferBuyBackPrice, setTransferBuyBackPrice] = useState("");
+  const [transferSellOnPercent, setTransferSellOnPercent] = useState("");
+  const [loanEndDate, setLoanEndDate] = useState("");
+  const [loanMonthlyFee, setLoanMonthlyFee] = useState("");
+  const [loanWagePercent, setLoanWagePercent] = useState("");
+  const [loanFeeToBuy, setLoanFeeToBuy] = useState("");
+  const [loanCanBeRecalled, setLoanCanBeRecalled] = useState(true);
+  const [loanCanPlayCupMatches, setLoanCanPlayCupMatches] = useState(true);
+  const [loanCanPlayAgainstParentClub, setLoanCanPlayAgainstParentClub] = useState(false);
   const [submittingTransfer, setSubmittingTransfer] = useState(false);
   const submittingTransferRef = useRef(false);
   const transferSearchSeqRef = useRef(0);
+
+  // Swap Players Modal state
+  const [showSwapModal, setShowSwapModal] = useState(false);
+  const [swapQuery, setSwapQuery] = useState("");
+  const [swapResults, setSwapResults] = useState<GlobalSearchResult[]>([]);
+  const [swapSearching, setSwapSearching] = useState(false);
+  const [swapSearchError, setSwapSearchError] = useState<string | null>(null);
+  const [selectedSwapPlayer, setSelectedSwapPlayer] = useState<GlobalSearchResult | null>(null);
+  const [swapFormError, setSwapFormError] = useState<string | null>(null);
+  const [submittingSwap, setSubmittingSwap] = useState(false);
+  const submittingSwapRef = useRef(false);
+  const swapSearchSeqRef = useRef(0);
+
+  // Database Record Picker Modal state (for dbrecord fields)
+  const [dbPickerField, setDbPickerField] = useState<FieldItem | null>(null);
+  const [dbPickerQuery, setDbPickerQuery] = useState("");
+  const [dbPickerResults, setDbPickerResults] = useState<DbSearchResult[]>([]);
+  const [dbPickerSearching, setDbPickerSearching] = useState(false);
+  const [dbPickerError, setDbPickerError] = useState<string | null>(null);
+  const [dbPickerSubmitError, setDbPickerSubmitError] = useState<string | null>(null);
+  const [dbPickerSubmitting, setDbPickerSubmitting] = useState(false);
+  const [clearingDbFieldKey, setClearingDbFieldKey] = useState<string | null>(null);
+  const dbPickerSeqRef = useRef(0);
+  const dbPickerSubmittingRef = useRef(false);
+
+  // Club Youth Intake Preview state
+  const [youthIntake, setYouthIntake] = useState<YouthIntakeInfo | null>(null);
+  const [youthIntakeLoading, setYouthIntakeLoading] = useState(false);
+  const [youthIntakeError, setYouthIntakeError] = useState<string | null>(null);
+  const youthIntakeSeqRef = useRef(0);
+  const youthIntakeLoadedRefKeyRef = useRef<string | null>(null);
+  const youthIntakeInFlightKeyRef = useRef<string | null>(null);
 
   // Nickname Modal state (EventFmxChangeNickname)
   const [showNicknameModal, setShowNicknameModal] = useState(false);
@@ -725,13 +1020,44 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     setOptionalTickedOverride({});
     setTogglingOptionalKey(null);
     setShowTransferModal(false);
+    setTransferMode("permanent");
+    setTransferTargetKind("club");
     setTransferClubQuery("");
     setTransferClubResults([]);
     setSelectedTransferClub(null);
     setTransferFee("");
     setTransferSquadNumber("");
+    setTransferDate("");
+    setShowAdvancedClauses(false);
+    setTransferBuyBackPrice("");
+    setTransferSellOnPercent("");
+    setLoanEndDate("");
+    setLoanMonthlyFee("");
+    setLoanWagePercent("");
+    setLoanFeeToBuy("");
+    setLoanCanBeRecalled(true);
+    setLoanCanPlayCupMatches(true);
+    setLoanCanPlayAgainstParentClub(false);
     setTransferSearchError(null);
     setTransferFormError(null);
+    setShowSwapModal(false);
+    setSwapQuery("");
+    setSwapResults([]);
+    setSelectedSwapPlayer(null);
+    setSwapSearchError(null);
+    setSwapFormError(null);
+    setDbPickerField(null);
+    setDbPickerQuery("");
+    setDbPickerResults([]);
+    setDbPickerError(null);
+    setDbPickerSubmitError(null);
+    setClearingDbFieldKey(null);
+    setYouthIntake(null);
+    setYouthIntakeError(null);
+    setYouthIntakeLoading(false);
+    youthIntakeLoadedRefKeyRef.current = null;
+    youthIntakeInFlightKeyRef.current = null;
+    youthIntakeSeqRef.current += 1;
     setShowNicknameModal(false);
     setNicknameInput("");
     setNicknameError(null);
@@ -841,9 +1167,11 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     };
   }, [showMoreActions]);
 
-  // Dismiss Preset tray, Diff preview, Enum dropdown, Transfer & Nickname modals on Escape ([L2])
+  // Dismiss Preset tray, Diff preview, Enum dropdown, Transfer, Swap, DB Picker & Nickname modals on Escape ([L2])
   const hasClosableOverlay =
     showTransferModal ||
+    showSwapModal ||
+    Boolean(dbPickerField) ||
     showNicknameModal ||
     Boolean(openEnumKey) ||
     showPresetModal ||
@@ -854,6 +1182,18 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return;
       if (e.key !== "Escape") return;
+      if (dbPickerField) {
+        if (!dbPickerSubmittingRef.current && !dbPickerSubmitting) {
+          setDbPickerField(null);
+        }
+        return;
+      }
+      if (showSwapModal) {
+        if (!submittingSwapRef.current && !submittingSwap) {
+          setShowSwapModal(false);
+        }
+        return;
+      }
       if (showTransferModal) {
         if (!submittingTransferRef.current && !submittingTransfer) {
           setShowTransferModal(false);
@@ -882,6 +1222,10 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [
     hasClosableOverlay,
+    dbPickerField,
+    dbPickerSubmitting,
+    showSwapModal,
+    submittingSwap,
     showTransferModal,
     showNicknameModal,
     openEnumKey,
@@ -891,13 +1235,20 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     submittingNickname,
   ]);
 
-  // Live debounced club search for Transfer / Loan modal
+  // Live debounced Club / National Team search for Transfer / Loan / Manager modal
   useEffect(() => {
     if (!showTransferModal || !onGlobalSearch) return;
+    const targetFilterKind: "club" | "national_team" = isManager
+      ? transferTargetKind
+      : "club";
     if (!connected) {
       transferSearchSeqRef.current += 1;
       setTransferSearching(false);
-      setTransferSearchError("Chưa kết nối FM27 — không thể tìm CLB.");
+      setTransferSearchError(
+        targetFilterKind === "national_team"
+          ? "Chưa kết nối FM27 — không thể tìm Đội tuyển QG."
+          : "Chưa kết nối FM27 — không thể tìm CLB."
+      );
       return;
     }
     const q = transferClubQuery.trim();
@@ -917,14 +1268,19 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       try {
         const res = await onGlobalSearch(q);
         if (transferSearchSeqRef.current !== seq) return;
-        const clubs = Array.isArray(res) ? res.filter((r) => r.kind === "club") : [];
-        setTransferClubResults(clubs);
+        const matched = Array.isArray(res)
+          ? res.filter((r) => r.kind === targetFilterKind)
+          : [];
+        setTransferClubResults(matched);
       } catch (err) {
         if (transferSearchSeqRef.current !== seq) return;
         setTransferClubResults([]);
         const msg = err instanceof Error && err.message.trim() ? err.message.trim() : "";
         setTransferSearchError(
-          msg || "Không thể tìm CLB lúc này — kiểm tra kết nối FM27 Bridge."
+          msg ||
+            (targetFilterKind === "national_team"
+              ? "Không thể tìm Đội tuyển QG lúc này — kiểm tra kết nối FM27 Bridge."
+              : "Không thể tìm CLB lúc này — kiểm tra kết nối FM27 Bridge.")
         );
       } finally {
         if (transferSearchSeqRef.current === seq) {
@@ -934,18 +1290,200 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     }, 220);
 
     return () => clearTimeout(timer);
-  }, [showTransferModal, transferClubQuery, onGlobalSearch, connected]);
+  }, [showTransferModal, transferClubQuery, transferTargetKind, isManager, onGlobalSearch, connected]);
 
-  // Cleanup timers on unmount
+  // Live debounced Player B search for Swap Players modal
+  useEffect(() => {
+    if (!showSwapModal || !onGlobalSearch) return;
+    if (!connected) {
+      swapSearchSeqRef.current += 1;
+      setSwapSearching(false);
+      setSwapSearchError("Chưa kết nối FM27 — không thể tìm cầu thủ.");
+      return;
+    }
+    const q = swapQuery.trim();
+    if (q.length < 2) {
+      swapSearchSeqRef.current += 1;
+      setSwapResults([]);
+      setSwapSearching(false);
+      setSwapSearchError(null);
+      return;
+    }
+
+    const seq = ++swapSearchSeqRef.current;
+    const currentUid = entity?.uid;
+    const currentRefKey = entity?.refKey;
+    setSwapSearching(true);
+    setSwapSearchError(null);
+
+    const timer = setTimeout(async () => {
+      try {
+        const res = await onGlobalSearch(q);
+        if (swapSearchSeqRef.current !== seq) return;
+        const people = Array.isArray(res)
+          ? res.filter(
+              (r) =>
+                r.kind === "person" &&
+                r.uid !== currentUid &&
+                r.refKey !== currentRefKey
+            )
+          : [];
+        setSwapResults(people);
+      } catch (err) {
+        if (swapSearchSeqRef.current !== seq) return;
+        setSwapResults([]);
+        const msg = err instanceof Error && err.message.trim() ? err.message.trim() : "";
+        setSwapSearchError(
+          msg || "Không thể tìm cầu thủ lúc này — kiểm tra kết nối FM27 Bridge."
+        );
+      } finally {
+        if (swapSearchSeqRef.current === seq) {
+          setSwapSearching(false);
+        }
+      }
+    }, 220);
+
+    return () => clearTimeout(timer);
+  }, [showSwapModal, swapQuery, onGlobalSearch, connected, entity?.uid, entity?.refKey]);
+
+  // Live debounced DB record search for dbrecord Field Picker modal
+  const onSearchDbRecordsRef = useRef(onSearchDbRecords);
+  onSearchDbRecordsRef.current = onSearchDbRecords;
+  const onLoadYouthIntakeRef = useRef(onLoadYouthIntake);
+  onLoadYouthIntakeRef.current = onLoadYouthIntake;
+
+  const runDbFieldSearch = useCallback(
+    async (tableType: number, query: string) => {
+      const searcher = onSearchDbRecordsRef.current;
+      if (!searcher) {
+        setDbPickerResults([]);
+        setDbPickerError("Chưa hỗ trợ tìm kiếm bản ghi DB.");
+        return;
+      }
+      if (!connected) {
+        setDbPickerResults([]);
+        setDbPickerError("Chưa kết nối FM27 — không thể tìm bản ghi DB.");
+        return;
+      }
+      const seq = ++dbPickerSeqRef.current;
+      setDbPickerSearching(true);
+      setDbPickerError(null);
+      try {
+        const res = await searcher(tableType, query.trim());
+        if (dbPickerSeqRef.current !== seq) return;
+        setDbPickerResults(Array.isArray(res) ? res : []);
+      } catch (err) {
+        if (dbPickerSeqRef.current !== seq) return;
+        setDbPickerResults([]);
+        setDbPickerError(
+          err instanceof Error && err.message.trim()
+            ? err.message.trim()
+            : "Không thể tìm bản ghi cơ sở dữ liệu từ FM27 Bridge."
+        );
+      } finally {
+        if (dbPickerSeqRef.current === seq) {
+          setDbPickerSearching(false);
+        }
+      }
+    },
+    [connected]
+  );
+
+  useEffect(() => {
+    if (!dbPickerField) return;
+    const tableType =
+      dbPickerField.dbTableType !== undefined && dbPickerField.dbTableType >= 0
+        ? dbPickerField.dbTableType
+        : 3;
+    const delay = dbPickerQuery.trim() === "" ? 40 : 220;
+    const timer = setTimeout(() => {
+      void runDbFieldSearch(tableType, dbPickerQuery);
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [dbPickerField, dbPickerQuery, runDbFieldSearch]);
+
+  // Club Youth Intake loader & auto-load when opening Facilities / All tab
+  const loadYouthIntake = useCallback(
+    async (targetRefKey?: string) => {
+      const loader = onLoadYouthIntakeRef.current;
+      if (!loader) return;
+      if (!connected) {
+        setYouthIntakeError("Chưa kết nối FM27 — không thể đọc dự báo lứa trẻ.");
+        return;
+      }
+      const key = targetRefKey || "__club__";
+      const seq = ++youthIntakeSeqRef.current;
+      youthIntakeInFlightKeyRef.current = key;
+      setYouthIntakeLoading(true);
+      setYouthIntakeError(null);
+      try {
+        const data = await loader(targetRefKey);
+        if (youthIntakeSeqRef.current !== seq) return;
+        if (!data || !data.ok) {
+          setYouthIntakeError(
+            data?.error?.trim() ||
+              "Không thể đọc thông tin lứa cầu thủ trẻ từ FM27 Bridge."
+          );
+          return;
+        }
+        setYouthIntake(data);
+        youthIntakeLoadedRefKeyRef.current = key;
+      } catch (err) {
+        if (youthIntakeSeqRef.current !== seq) return;
+        setYouthIntakeError(
+          err instanceof Error && err.message.trim()
+            ? err.message.trim()
+            : "Lỗi khi đọc dự báo lứa cầu thủ trẻ từ FM27 Bridge."
+        );
+      } finally {
+        if (youthIntakeSeqRef.current === seq) {
+          youthIntakeInFlightKeyRef.current = null;
+          setYouthIntakeLoading(false);
+        }
+      }
+    },
+    [connected]
+  );
+
+  const activeTabObj =
+    tabs.find((t) => t.id === subTab || t.key === subTab) ?? tabs[0];
+
+  const hasYouthIntakeHandler = Boolean(onLoadYouthIntake);
+  const hasEntity = Boolean(entity);
+  const entityRefKey = entity?.refKey;
+  useEffect(() => {
+    if (!hasEntity || !isClub || !hasYouthIntakeHandler || !connected) return;
+    if (activeTabObj.key !== "facilities" && activeTabObj.key !== "all") return;
+    const key = entityRefKey || "__club__";
+    if (
+      youthIntakeLoadedRefKeyRef.current === key ||
+      youthIntakeInFlightKeyRef.current === key
+    ) {
+      return;
+    }
+    void loadYouthIntake(entityRefKey);
+  }, [
+    hasEntity,
+    entityRefKey,
+    isClub,
+    hasYouthIntakeHandler,
+    connected,
+    activeTabObj.key,
+    loadYouthIntake,
+  ]);
+
+  // Cleanup timers and invalidate in-flight async requests on unmount
   useEffect(() => {
     return () => {
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
       if (colorCommitTimerRef.current) clearTimeout(colorCommitTimerRef.current);
+      youthIntakeSeqRef.current += 1;
+      youthIntakeInFlightKeyRef.current = null;
+      dbPickerSeqRef.current += 1;
+      transferSearchSeqRef.current += 1;
+      swapSearchSeqRef.current += 1;
     };
   }, []);
-
-  const activeTabObj =
-    tabs.find((t) => t.id === subTab || t.key === subTab) ?? tabs[0];
 
   const fieldById = useMemo(() => {
     const map = new Map<string, FieldItem>();
@@ -1072,6 +1610,18 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     if (!rule || !rule.enabled) return false;
     const trimmed = currentVal.trim();
     if (trimmed === "" || trimmed === "-" || trimmed === "+") return false;
+    if (rule.allowIncreaseOnly && canAllowIncreaseOnlyRule(rule)) {
+      const rawTarget = String(rule.targetValue ?? "").trim();
+      const liveNum = Number(trimmed);
+      const targetNum = rawTarget !== "" ? Number(rawTarget) : Number.NaN;
+      if (
+        Number.isFinite(liveNum) &&
+        Number.isFinite(targetNum) &&
+        liveNum >= targetNum
+      ) {
+        return false;
+      }
+    }
     return (
       normalizeComparableValue(f, trimmed) !==
       normalizeComparableValue(f, rule.targetValue)
@@ -1102,6 +1652,10 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   for (const t of tabs) {
     if (t.key === "all") {
       tabCounts[t.id] = allDisplayableFields.length;
+    } else if (t.key === "tables") {
+      tabCounts[t.id] = tableCount;
+    } else if (t.key === "stats") {
+      tabCounts[t.id] = 0;
     } else {
       tabCounts[t.id] = allDisplayableFields.filter(
         (f) => classifyEditorTab(f, entity.kind, isPlayer) === t.key
@@ -1165,6 +1719,8 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     ? isGk
       ? "Thủ môn"
       : "Cầu thủ"
+    : isManager
+    ? "HLV của bạn"
     : "HLV / Nhân viên";
 
   // Helper: copy UID to clipboard
@@ -1192,12 +1748,38 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     copyTimerRef.current = setTimeout(() => setCopiedUid(false), 1600);
   };
 
-  // Safe async entity action wrapper
-  const executeEntityAction = async (action: string, label: string) => {
+  // Safe async entity action wrapper (supports v4 canonical actions & manager target override)
+  const executeEntityAction = async (
+    action: string,
+    label: string,
+    options?: {
+      canonical?: boolean;
+      choiceIndex?: number;
+      targetOverride?: "ref" | "manager";
+    }
+  ) => {
     if (runningAction) return;
     setRunningAction(action);
     try {
-      await onRunEntityAction(action, label);
+      if (onRunAction) {
+        const target = options?.targetOverride ?? "ref";
+        const refKeyArg = target === "ref" ? entity.refKey : undefined;
+        await onRunAction(
+          action,
+          label,
+          target,
+          refKeyArg,
+          undefined,
+          options?.canonical !== undefined || options?.choiceIndex !== undefined
+            ? {
+                canonical: options?.canonical,
+                choiceIndex: options?.choiceIndex,
+              }
+            : undefined
+        );
+      } else {
+        await onRunEntityAction(action, label);
+      }
     } finally {
       setRunningAction(null);
     }
@@ -1503,6 +2085,31 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     }
   };
 
+  const openTransferModal = () => {
+    if (!connected) return;
+    setTransferMode("permanent");
+    setTransferTargetKind("club");
+    setSelectedTransferClub(null);
+    setTransferClubQuery("");
+    setTransferClubResults([]);
+    setTransferFee("");
+    setTransferSquadNumber("");
+    setTransferDate("");
+    setShowAdvancedClauses(false);
+    setTransferBuyBackPrice("");
+    setTransferSellOnPercent("");
+    setLoanEndDate("");
+    setLoanMonthlyFee("");
+    setLoanWagePercent("");
+    setLoanFeeToBuy("");
+    setLoanCanBeRecalled(true);
+    setLoanCanPlayCupMatches(true);
+    setLoanCanPlayAgainstParentClub(false);
+    setTransferSearchError(null);
+    setTransferFormError(null);
+    setShowTransferModal(true);
+  };
+
   const handleTransferSubmit = async () => {
     if (
       !onMovePerson ||
@@ -1524,18 +2131,121 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       parsedSquadNum = num;
     }
 
+    const effectiveMode: "permanent" | "loan" = isPlayer
+      ? transferMode
+      : "permanent";
+
+    // Validate Permanent future date & clauses (Players)
+    let validTransferDate: string | undefined;
+    let parsedBuyBack: number | undefined;
+    let parsedSellOn: number | undefined;
+    if (isPlayer && effectiveMode === "permanent") {
+      if (transferDate.trim() !== "") {
+        if (!isWritableGameDate(transferDate.trim())) {
+          setTransferFormError("Ngày chuyển nhượng tương lai không hợp lệ (1900–2150).");
+          return;
+        }
+        validTransferDate = transferDate.trim();
+      }
+      if (transferBuyBackPrice.trim() !== "") {
+        const bb = parseInt(transferBuyBackPrice.trim(), 10);
+        if (Number.isNaN(bb) || bb < 0) {
+          setTransferFormError("Giá mua lại phải là số không âm.");
+          return;
+        }
+        parsedBuyBack = bb;
+      }
+      if (transferSellOnPercent.trim() !== "") {
+        const so = parseInt(transferSellOnPercent.trim(), 10);
+        if (Number.isNaN(so) || so < 0 || so > 100) {
+          setTransferFormError("% Bán tiếp phải từ 0 đến 100.");
+          return;
+        }
+        if (so > 0) {
+          parsedSellOn = so;
+        }
+      }
+    }
+
+    // Validate Advanced Loan fields (Players)
+    let validLoanEndDate: string | undefined;
+    let parsedLoanMonthlyFee: number | undefined;
+    let parsedWagePercent: number | undefined;
+    let parsedFeeToBuy: number | undefined;
+    if (isPlayer && effectiveMode === "loan") {
+      if (loanEndDate.trim() !== "") {
+        if (!isWritableGameDate(loanEndDate.trim())) {
+          setTransferFormError("Hạn cho mượn không hợp lệ (1900–2150).");
+          return;
+        }
+        validLoanEndDate = loanEndDate.trim();
+      }
+      if (loanMonthlyFee.trim() !== "") {
+        const mf = parseInt(loanMonthlyFee.trim(), 10);
+        if (Number.isNaN(mf) || mf < 0) {
+          setTransferFormError("Phí mượn hàng tháng phải là số không âm.");
+          return;
+        }
+        parsedLoanMonthlyFee = mf;
+      }
+      if (loanWagePercent.trim() !== "") {
+        const wp = parseInt(loanWagePercent.trim(), 10);
+        if (Number.isNaN(wp) || wp < 0 || wp > 100) {
+          setTransferFormError("% Lương CLB mượn trả phải từ 0 đến 100.");
+          return;
+        }
+        parsedWagePercent = wp;
+      }
+      if (loanFeeToBuy.trim() !== "") {
+        const ftb = parseInt(loanFeeToBuy.trim(), 10);
+        if (Number.isNaN(ftb) || ftb < 0) {
+          setTransferFormError("Điều khoản mua đứt phải là số không âm.");
+          return;
+        }
+        parsedFeeToBuy = ftb;
+      }
+    }
+
     submittingTransferRef.current = true;
     setSubmittingTransfer(true);
     try {
       const feeNum =
-        transferFee.trim() !== "" ? parseInt(transferFee.trim(), 10) : undefined;
-      const ok = await onMovePerson({
+        !isManager &&
+        effectiveMode === "permanent" &&
+        transferFee.trim() !== ""
+          ? parseInt(transferFee.trim(), 10)
+          : undefined;
+
+      const req: MovePersonRequest = {
         personRefKey: entity.refKey,
         clubRefKey: selectedTransferClub.refKey,
-        mode: isPlayer ? transferMode : "permanent",
-        fee: feeNum !== undefined && !Number.isNaN(feeNum) ? feeNum : undefined,
-        squadNumber: parsedSquadNum,
-      });
+        mode: effectiveMode,
+        ...(isManager ? { targetKind: transferTargetKind } : {}),
+        ...(feeNum !== undefined && !Number.isNaN(feeNum) ? { fee: feeNum } : {}),
+        ...(parsedSquadNum !== undefined ? { squadNumber: parsedSquadNum } : {}),
+        ...(validTransferDate ? { transferDate: validTransferDate } : {}),
+        ...(parsedBuyBack !== undefined ? { buyBackPrice: parsedBuyBack } : {}),
+        ...(parsedSellOn !== undefined && parsedSellOn > 0
+          ? { sellOnPercent: parsedSellOn }
+          : {}),
+        ...(isPlayer && effectiveMode === "loan"
+          ? {
+              ...(validLoanEndDate ? { loanEndDate: validLoanEndDate } : {}),
+              ...(parsedLoanMonthlyFee !== undefined
+                ? { loanMonthlyFee: parsedLoanMonthlyFee }
+                : {}),
+              ...(parsedWagePercent !== undefined
+                ? { wagePercent: parsedWagePercent }
+                : {}),
+              ...(parsedFeeToBuy !== undefined ? { feeToBuy: parsedFeeToBuy } : {}),
+              canBeRecalled: loanCanBeRecalled,
+              canPlayCupMatches: loanCanPlayCupMatches,
+              canPlayAgainstParentClub: loanCanPlayAgainstParentClub,
+            }
+          : {}),
+      };
+
+      const ok = await onMovePerson(req);
       if (ok) {
         setShowTransferModal(false);
         setSelectedTransferClub(null);
@@ -1543,11 +2253,112 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         setTransferClubResults([]);
         setTransferFee("");
         setTransferSquadNumber("");
+        setTransferDate("");
+        setTransferBuyBackPrice("");
+        setTransferSellOnPercent("");
+        setLoanEndDate("");
+        setLoanMonthlyFee("");
+        setLoanWagePercent("");
+        setLoanFeeToBuy("");
         setTransferFormError(null);
+      } else {
+        setTransferFormError(
+          "Không thể thực hiện chuyển nhượng — kiểm tra điều kiện trong FM27."
+        );
       }
+    } catch (err) {
+      setTransferFormError(
+        err instanceof Error && err.message.trim()
+          ? err.message.trim()
+          : "Không thể chuyển nhượng lúc này — kiểm tra kết nối FM27 Bridge."
+      );
     } finally {
       submittingTransferRef.current = false;
       setSubmittingTransfer(false);
+    }
+  };
+
+  const handleSwapSubmit = async () => {
+    if (
+      !onSwapPlayers ||
+      !connected ||
+      !selectedSwapPlayer ||
+      submittingSwapRef.current
+    ) {
+      return;
+    }
+    submittingSwapRef.current = true;
+    setSubmittingSwap(true);
+    setSwapFormError(null);
+    try {
+      const ok = await onSwapPlayers({
+        personARefKey: entity.refKey,
+        personBRefKey: selectedSwapPlayer.refKey,
+      });
+      if (ok) {
+        setShowSwapModal(false);
+        setSelectedSwapPlayer(null);
+        setSwapQuery("");
+        setSwapResults([]);
+        setSwapFormError(null);
+      } else {
+        setSwapFormError(
+          "Không thể hoán đổi hai cầu thủ này — kiểm tra hợp đồng/CLB trong FM27."
+        );
+      }
+    } catch (err) {
+      setSwapFormError(
+        err instanceof Error && err.message.trim()
+          ? err.message.trim()
+          : "Không thể đổi cầu thủ lúc này — kiểm tra kết nối FM27 Bridge."
+      );
+    } finally {
+      submittingSwapRef.current = false;
+      setSubmittingSwap(false);
+    }
+  };
+
+  const handleSelectDbRecord = async (item: DbSearchResult) => {
+    if (
+      !dbPickerField ||
+      !onSetDbRecordField ||
+      !connected ||
+      dbPickerSubmittingRef.current
+    ) {
+      return;
+    }
+    dbPickerSubmittingRef.current = true;
+    setDbPickerSubmitting(true);
+    setDbPickerSubmitError(null);
+    try {
+      await onSetDbRecordField(dbPickerField, {
+        recordRefKey: item.refKey,
+        dbTableType: item.tableType ?? dbPickerField.dbTableType ?? 3,
+        dbIndex: item.dbIndex,
+      });
+      setDbPickerField(null);
+      setDbPickerQuery("");
+      setDbPickerResults([]);
+      setDbPickerSubmitError(null);
+    } catch (err) {
+      setDbPickerSubmitError(
+        err instanceof Error && err.message.trim()
+          ? err.message.trim()
+          : "Không thể cập nhật bản ghi cơ sở dữ liệu."
+      );
+    } finally {
+      dbPickerSubmittingRef.current = false;
+      setDbPickerSubmitting(false);
+    }
+  };
+
+  const handleClearDbRecordField = async (f: FieldItem) => {
+    if (!onSetDbRecordField || !connected || clearingDbFieldKey) return;
+    setClearingDbFieldKey(f.stableKey);
+    try {
+      await onSetDbRecordField(f, { clear: true });
+    } finally {
+      setClearingDbFieldKey((cur) => (cur === f.stableKey ? null : cur));
     }
   };
 
@@ -1589,6 +2400,8 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     setFieldMetaError({});
     setOpenEnumKey(null);
     setOptionalTickedOverride({});
+    youthIntakeLoadedRefKeyRef.current = null;
+    youthIntakeInFlightKeyRef.current = null;
     onReload();
   };
 
@@ -3166,6 +3979,101 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       );
     }
 
+    // 9.5 DBRECORD Card (Bridge v4.0 Database Record Picker Field)
+    if (f.kind === "dbrecord" || sem === "dbrecord") {
+      const hasVal = Boolean(
+        (f.displayValue && f.displayValue.trim()) || (val && val.trim())
+      );
+      const isClearing = clearingDbFieldKey === f.stableKey;
+      const dbTypeLabel = getDbTableTypeLabel(f.dbTableType);
+
+      return (
+        <div key={f.id} className={`${cardTone} p-4 flex flex-col gap-3`}>
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <Database className="w-3.5 h-3.5 text-accent shrink-0" />
+                <span
+                  className="text-[13px] font-semibold ink-primary truncate"
+                  title={f.name}
+                >
+                  {f.name}
+                </span>
+                {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+              </div>
+              {pathLabel && (
+                <div className="text-[10.5px] ink-muted truncate mt-0.5">
+                  {pathLabel}
+                </div>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+              {renderCardBadges(f, val, vaultRec, freezeRule)}
+              <span className="px-2 py-0.5 rounded-full surface-elevated text-[10.5px] font-semibold ink-secondary">
+                {dbTypeLabel}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <div
+              className={`surface-well flex-1 min-w-0 h-8 px-3 rounded-[9px] flex items-center text-[12.5px] font-semibold truncate ${
+                hasVal ? "ink-primary" : "ink-muted italic font-normal"
+              }`}
+              title={f.displayValue || val || "Chưa chọn"}
+            >
+              <span className="truncate">
+                {f.displayValue || val || "Chưa chọn"}
+              </span>
+            </div>
+
+            {!f.isReadOnly && onSetDbRecordField && (
+              <div className="flex items-center gap-1.5 shrink-0">
+                {onSearchDbRecords && (
+                  <button
+                    type="button"
+                    disabled={!connected || isClearing}
+                    title={!connected ? "Chưa kết nối FM27" : `Chọn ${dbTypeLabel}`}
+                    onClick={() => {
+                      setDbPickerQuery("");
+                      setDbPickerResults([]);
+                      setDbPickerError(null);
+                      setDbPickerSubmitError(null);
+                      setDbPickerField(f);
+                    }}
+                    className="btn-tonal inline-flex items-center gap-1 h-8 px-2.5 rounded-[9px] text-[11.5px] font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                  >
+                    <Search className="w-3 h-3 text-accent" />
+                    <span>Đổi...</span>
+                  </button>
+                )}
+                {hasVal && (
+                  <button
+                    type="button"
+                    disabled={!connected || isClearing}
+                    title={!connected ? "Chưa kết nối FM27" : "Xóa bản ghi hiện tại"}
+                    onClick={() => void handleClearDbRecordField(f)}
+                    className={`inline-flex items-center gap-1 h-8 px-2.5 rounded-[9px] text-[11.5px] font-semibold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                      dark
+                        ? "bg-rose-500/15 text-rose-300 hover:bg-rose-500/24"
+                        : "bg-rose-500/14 text-rose-700 hover:bg-rose-500/22"
+                    }`}
+                  >
+                    {isClearing ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <Trash2 className="w-3 h-3" />
+                    )}
+                    <span>Xóa</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
     // 10. NATION ID Card (Shows live resolveNationName pill right beside numeric input, supports -1 = Chưa chọn!)
     if (sem === "nationId") {
       const parsed = parseInt(val || "0", 10);
@@ -3509,7 +4417,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       f.semanticType === "fitness10k" ||
       f.semanticType === "fatigue" ||
       f.semanticType === "date" ||
-      f.semanticType === "color"
+      f.semanticType === "color" ||
+      f.semanticType === "dbrecord" ||
+      f.kind === "dbrecord"
   );
 
   const posNonNumericFields =
@@ -3518,7 +4428,11 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       : [];
 
   const activeExtendedActions = (
-    isPlayer ? PLAYER_EXTENDED_ACTIONS : STAFF_EXTENDED_ACTIONS
+    isPlayer
+      ? PLAYER_EXTENDED_ACTIONS
+      : isManager
+      ? MANAGER_EXTENDED_ACTIONS
+      : STAFF_EXTENDED_ACTIONS
   ).filter((item) => !item.isNicknameModal || Boolean(onRunEvent));
 
   const renderExtendedActionsMenu = () => (
@@ -3579,7 +4493,10 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                     }
                     setShowMoreActions(false);
                     setConfirmDangerAction(null);
-                    await executeEntityAction(item.action, item.label);
+                    await executeEntityAction(item.action, item.label, {
+                      canonical: item.canonical,
+                      targetOverride: item.targetOverride,
+                    });
                   }}
                   className={`w-full text-left px-2.5 py-2 rounded-[10px] transition cursor-pointer disabled:opacity-50 ${
                     isDangerConfirm
@@ -3863,22 +4780,32 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                         type="button"
                         disabled={!connected}
                         title={!connected ? "Chưa kết nối FM27" : undefined}
-                        onClick={() => {
-                          if (!connected) return;
-                          setTransferMode("permanent");
-                          setSelectedTransferClub(null);
-                          setTransferClubQuery("");
-                          setTransferClubResults([]);
-                          setTransferFee("");
-                          setTransferSquadNumber("");
-                          setTransferSearchError(null);
-                          setTransferFormError(null);
-                          setShowTransferModal(true);
-                        }}
+                        onClick={openTransferModal}
                         className="btn-tonal inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[10px] text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                       >
                         <ArrowLeftRight className="w-3.5 h-3.5 text-accent" />
                         Chuyển CLB / Cho mượn
+                      </button>
+                    )}
+
+                    {onSwapPlayers && onGlobalSearch && (
+                      <button
+                        type="button"
+                        disabled={!connected}
+                        title={!connected ? "Chưa kết nối FM27" : "Hoán đổi cầu thủ này với cầu thủ khác"}
+                        onClick={() => {
+                          if (!connected) return;
+                          setSwapQuery("");
+                          setSwapResults([]);
+                          setSelectedSwapPlayer(null);
+                          setSwapSearchError(null);
+                          setSwapFormError(null);
+                          setShowSwapModal(true);
+                        }}
+                        className="btn-tonal inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[10px] text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                      >
+                        <Repeat className="w-3.5 h-3.5 text-accent" />
+                        Đổi cầu thủ
                       </button>
                     )}
 
@@ -3971,22 +4898,11 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                         type="button"
                         disabled={!connected}
                         title={!connected ? "Chưa kết nối FM27" : undefined}
-                        onClick={() => {
-                          if (!connected) return;
-                          setTransferMode("permanent");
-                          setSelectedTransferClub(null);
-                          setTransferClubQuery("");
-                          setTransferClubResults([]);
-                          setTransferFee("");
-                          setTransferSquadNumber("");
-                          setTransferSearchError(null);
-                          setTransferFormError(null);
-                          setShowTransferModal(true);
-                        }}
+                        onClick={openTransferModal}
                         className="btn-tonal inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[10px] text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                       >
                         <ArrowLeftRight className="w-3.5 h-3.5 text-accent" />
-                        Chuyển CLB
+                        {isManager ? "Chuyển CLB / ĐTQG" : "Chuyển CLB"}
                       </button>
                     )}
 
@@ -4180,14 +5096,22 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                     : "ink-secondary hover:text-[var(--ink-primary)]"
                 }`}
               >
+                {t.key === "stats" && (
+                  <BarChart3 className={`w-3.5 h-3.5 ${active ? "text-accent" : "opacity-70"}`} />
+                )}
+                {t.key === "tables" && (
+                  <Table2 className={`w-3.5 h-3.5 ${active ? "text-accent" : "opacity-70"}`} />
+                )}
                 <span>{t.label}</span>
-                <span
-                  className={`text-[10.5px] tabular-nums ${
-                    active ? "text-accent font-bold" : "ink-muted"
-                  }`}
-                >
-                  {tabCounts[t.id] ?? 0}
-                </span>
+                {t.key !== "stats" && (
+                  <span
+                    className={`text-[10.5px] tabular-nums ${
+                      active ? "text-accent font-bold" : "ink-muted"
+                    }`}
+                  >
+                    {tabCounts[t.id] ?? 0}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -4225,7 +5149,30 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       {/* =================================================================
           MAIN EDITOR STAGE
          ================================================================= */}
-      {activeTabObj.key === "positions" && isPlayer && !isSearching ? (
+      {activeTabObj.key === "stats" && isPlayer && onLoadPersonStats && !isSearching ? (
+        <SeasonStatsPanel
+          entityRefKey={entity.refKey}
+          entityName={entity.name}
+          isGoalkeeper={isGk}
+          dark={dark}
+          connected={connected}
+          onLoadPersonStats={onLoadPersonStats}
+        />
+      ) : activeTabObj.key === "tables" && hasTables && !isSearching ? (
+        <DynamicTablesPanel
+          tables={entity.tables ?? []}
+          dark={dark}
+          connected={connected}
+          currencySymbol={currencySymbol}
+          onLoadTable={onLoadTable}
+          onMutateTableRow={onMutateTableRow}
+          onSearchDbRecords={onSearchDbRecords}
+          onSetDbRecordField={onSetDbRecordField}
+          onSetTableCellField={onSetTableCellField}
+          onChangeCellField={commitFieldChange}
+          onOpenRelatedEntity={onOpenRelatedEntity}
+        />
+      ) : activeTabObj.key === "positions" && isPlayer && !isSearching ? (
         <div className="space-y-4">
           <PitchVisualizer
             fields={visibleFields}
@@ -4339,32 +5286,207 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
           )}
         </div>
       ) : (
-        <div
-          className={`grid items-start gap-3 ${
-            hasWideCards
-              ? "grid-cols-1 md:grid-cols-2"
-              : "grid-cols-1 md:grid-cols-2 lg:grid-cols-3"
-          }`}
-        >
-          {visibleFields.map(renderGeneralFieldCard)}
-          {visibleFields.length === 0 && (
-            <div className="col-span-full surface-card rounded-[16px] py-14 text-center">
-              <div className="text-[13.5px] font-semibold ink-primary">
-                {isSearching
-                  ? `Không tìm thấy trường nào khớp "${filter}"`
-                  : "Không có trường dữ liệu nào trong mục này."}
+        <div className="space-y-4">
+          {/* Club Youth Intake Preview Card (Cơ sở vật chất & Sân / Tất cả) */}
+          {isClub &&
+            onLoadYouthIntake &&
+            !isSearching &&
+            (activeTabObj.key === "facilities" || activeTabObj.key === "all") && (
+              <section className="surface-card rounded-[16px] p-4 space-y-3 animate-enter">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-9 h-9 rounded-[11px] bg-accent-soft text-accent flex items-center justify-center shrink-0">
+                      <Sprout className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-[14px] font-bold ink-primary">
+                          Lứa cầu thủ trẻ (Youth Intake)
+                        </h3>
+                        {youthIntake?.grade && (
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${
+                              /^a/i.test(youthIntake.grade.trim())
+                                ? dark
+                                  ? "bg-emerald-500/18 text-emerald-300"
+                                  : "bg-emerald-500/15 text-emerald-700"
+                                : /^b/i.test(youthIntake.grade.trim())
+                                ? dark
+                                  ? "bg-sky-500/18 text-sky-300"
+                                  : "bg-sky-500/15 text-sky-700"
+                                : /^c/i.test(youthIntake.grade.trim())
+                                ? dark
+                                  ? "bg-amber-500/18 text-amber-300"
+                                  : "bg-amber-500/16 text-amber-800"
+                                : "surface-elevated ink-secondary"
+                            }`}
+                          >
+                            Hạng {youthIntake.grade}
+                          </span>
+                        )}
+                        {youthIntake?.setupCategory && (
+                          <span className="px-2 py-0.5 rounded-full surface-elevated text-[10.5px] font-semibold ink-secondary">
+                            {youthIntake.setupCategory}
+                          </span>
+                        )}
+                        {youthIntake?.status && (
+                          <span className="px-2 py-0.5 rounded-full surface-well text-[10.5px] font-semibold ink-muted">
+                            {youthIntake.status}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] ink-muted mt-0.5">
+                        Dự báo chất lượng và lịch trình khóa đào tạo trẻ sắp tới của{" "}
+                        {youthIntake?.clubName || entity.name}
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={!connected || youthIntakeLoading}
+                    onClick={() => void loadYouthIntake(entity.refKey)}
+                    className="btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[11.5px] font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${
+                        youthIntakeLoading ? "animate-spin text-accent" : ""
+                      }`}
+                    />
+                    <span>{youthIntake ? "Tải lại" : "Xem dự báo lứa trẻ"}</span>
+                  </button>
+                </div>
+
+                {youthIntakeLoading && !youthIntake ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div className="h-14 rounded-[11px] skeleton" />
+                    <div className="h-14 rounded-[11px] skeleton" />
+                    <div className="h-14 rounded-[11px] skeleton" />
+                  </div>
+                ) : youthIntakeError && !youthIntake ? (
+                  <div className="surface-well rounded-[12px] px-3.5 py-3 flex flex-wrap items-center justify-between gap-2">
+                    <span
+                      className={`text-[12px] font-medium ${
+                        dark ? "text-rose-400" : "text-rose-600"
+                      }`}
+                    >
+                      {youthIntakeError}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={!connected}
+                      onClick={() => void loadYouthIntake(entity.refKey)}
+                      className="btn-tonal h-7 px-3 rounded-[8px] text-[11.5px] font-semibold cursor-pointer disabled:opacity-45"
+                    >
+                      Thử lại
+                    </button>
+                  </div>
+                ) : youthIntake ? (
+                  <div className="space-y-2.5">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                      <div className="surface-well rounded-[11px] px-3 py-2">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider ink-muted">
+                          Đếm ngược
+                        </div>
+                        <div className="text-[15px] font-bold tabular-nums text-accent mt-0.5">
+                          {youthIntake.daysUntilIntake >= 0
+                            ? `${youthIntake.daysUntilIntake} ngày`
+                            : "Chưa rõ"}
+                        </div>
+                      </div>
+
+                      <div className="surface-well rounded-[11px] px-3 py-2">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider ink-muted">
+                          Ngày đón lứa trẻ
+                        </div>
+                        <div className="text-[14px] font-bold tabular-nums ink-primary mt-0.5 truncate">
+                          {youthIntake.intakeDate
+                            ? isValidIsoDate(youthIntake.intakeDate)
+                              ? formatIsoDateDisplay(youthIntake.intakeDate)
+                              : youthIntake.intakeDate
+                            : "—"}
+                        </div>
+                      </div>
+
+                      <div className="surface-well rounded-[11px] px-3 py-2">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider ink-muted">
+                          Ứng viên thử việc
+                        </div>
+                        <div className="text-[15px] font-bold tabular-nums ink-primary mt-0.5">
+                          {youthIntake.candidatesCount} cầu thủ
+                        </div>
+                      </div>
+
+                      <div className="surface-well rounded-[11px] px-3 py-2">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider ink-muted">
+                          Đánh giá / Cấp độ
+                        </div>
+                        <div className="text-[14px] font-bold tabular-nums ink-primary mt-0.5 truncate">
+                          {youthIntake.grade || "—"}
+                          {youthIntake.rating > 0
+                            ? ` · ${youthIntake.rating}`
+                            : ""}
+                        </div>
+                      </div>
+                    </div>
+
+                    {(youthIntake.previewTitle ||
+                      youthIntake.previewDescription ||
+                      youthIntake.feedback) && (
+                      <div className="surface-well rounded-[12px] p-3 space-y-1.5">
+                        {youthIntake.previewTitle && (
+                          <div className="text-[12.5px] font-bold ink-primary">
+                            {youthIntake.previewTitle}
+                          </div>
+                        )}
+                        {youthIntake.previewDescription && (
+                          <div className="text-[12px] ink-secondary leading-relaxed">
+                            {youthIntake.previewDescription}
+                          </div>
+                        )}
+                        {youthIntake.feedback && (
+                          <div className="text-[11.5px] text-accent font-medium pt-0.5">
+                            &ldquo;{youthIntake.feedback}&rdquo;
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="surface-well rounded-[12px] px-3.5 py-3 text-[12px] ink-muted">
+                    Bấm &ldquo;Xem dự báo lứa trẻ&rdquo; để đọc đánh giá học viện trực tiếp từ FM27.
+                  </div>
+                )}
+              </section>
+            )}
+
+          <div
+            className={`grid items-start gap-3 ${
+              hasWideCards
+                ? "grid-cols-1 md:grid-cols-2"
+                : "grid-cols-1 md:grid-cols-2 lg:grid-cols-3"
+            }`}
+          >
+            {visibleFields.map(renderGeneralFieldCard)}
+            {visibleFields.length === 0 && (
+              <div className="col-span-full surface-card rounded-[16px] py-14 text-center">
+                <div className="text-[13.5px] font-semibold ink-primary">
+                  {isSearching
+                    ? `Không tìm thấy trường nào khớp "${filter}"`
+                    : "Không có trường dữ liệu nào trong mục này."}
+                </div>
+                {isSearching && (
+                  <button
+                    type="button"
+                    onClick={() => setFilter("")}
+                    className="btn-tonal h-8 px-3.5 rounded-[10px] text-[12px] mt-3 cursor-pointer"
+                  >
+                    Xóa bộ lọc tìm kiếm
+                  </button>
+                )}
               </div>
-              {isSearching && (
-                <button
-                  type="button"
-                  onClick={() => setFilter("")}
-                  className="btn-tonal h-8 px-3.5 rounded-[10px] text-[12px] mt-3 cursor-pointer"
-                >
-                  Xóa bộ lọc tìm kiếm
-                </button>
-              )}
-            </div>
-          )}
+            )}
+          </div>
         </div>
       )}
 
@@ -4470,7 +5592,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       )}
 
       {/* =================================================================
-          TRANSFER / LOAN MODAL (Pure Tonal Elevation)
+          TRANSFER / FUTURE TRANSFER / ADVANCED LOAN / MANAGER MODAL
          ================================================================= */}
       {showTransferModal && (
         <div
@@ -4481,14 +5603,18 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
             }
           }}
         >
-          <div className="surface-modal rounded-[20px] w-full max-w-[490px] p-5 space-y-4 animate-enter">
+          <div className="surface-modal rounded-[20px] w-full max-w-[520px] max-h-[90vh] overflow-y-auto p-5 space-y-4 animate-enter">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-accent">
                   Chuyển nhượng trực tiếp FM27
                 </div>
                 <h2 className="text-[17px] font-bold ink-primary truncate mt-0.5">
-                  {isPlayer ? "Chuyển CLB / Cho mượn" : "Chuyển CLB"}
+                  {isPlayer
+                    ? "Chuyển CLB / Cho mượn"
+                    : isManager
+                    ? "Chuyển CLB / ĐTQG"
+                    : "Chuyển CLB"}
                 </h2>
                 <div className="text-[12px] ink-muted truncate mt-0.5">
                   {entity.name} · UID #{entity.uid}
@@ -4504,7 +5630,53 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
               </button>
             </div>
 
-            {/* Mode Segmented Toggle (Players only — Staff transfers are permanent only) */}
+            {/* Human Manager Target Kind Toggle: Club vs National Team */}
+            {isManager && (
+              <div className="surface-well p-1 rounded-[12px] grid grid-cols-2 gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (transferTargetKind !== "club") {
+                      setTransferTargetKind("club");
+                      setSelectedTransferClub(null);
+                      setTransferClubQuery("");
+                      setTransferClubResults([]);
+                      setTransferSearchError(null);
+                      setTransferFormError(null);
+                    }
+                  }}
+                  className={`h-8 rounded-[9px] text-[12px] font-semibold transition cursor-pointer ${
+                    transferTargetKind === "club"
+                      ? "surface-card ink-primary"
+                      : "ink-secondary hover:text-[var(--ink-primary)]"
+                  }`}
+                >
+                  Câu lạc bộ
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (transferTargetKind !== "national_team") {
+                      setTransferTargetKind("national_team");
+                      setSelectedTransferClub(null);
+                      setTransferClubQuery("");
+                      setTransferClubResults([]);
+                      setTransferSearchError(null);
+                      setTransferFormError(null);
+                    }
+                  }}
+                  className={`h-8 rounded-[9px] text-[12px] font-semibold transition cursor-pointer ${
+                    transferTargetKind === "national_team"
+                      ? "surface-card ink-primary"
+                      : "ink-secondary hover:text-[var(--ink-primary)]"
+                  }`}
+                >
+                  Đội tuyển QG
+                </button>
+              </div>
+            )}
+
+            {/* Mode Segmented Toggle (Players only — Staff/Manager transfers are permanent only) */}
             {isPlayer && (
               <div className="surface-well p-1 rounded-[12px] grid grid-cols-2 gap-1">
                 <button
@@ -4512,7 +5684,6 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                   onClick={() => {
                     if (transferMode !== "permanent") {
                       setTransferMode("permanent");
-                      setTransferFee("");
                       setTransferFormError(null);
                     }
                   }}
@@ -4522,14 +5693,13 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                       : "ink-secondary hover:text-[var(--ink-primary)]"
                   }`}
                 >
-                  Chuyển nhượng vĩnh viễn
+                  Chuyển nhượng ngay / Tương lai
                 </button>
                 <button
                   type="button"
                   onClick={() => {
                     if (transferMode !== "loan") {
                       setTransferMode("loan");
-                      setTransferFee("");
                       setTransferFormError(null);
                     }
                   }}
@@ -4544,10 +5714,12 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
               </div>
             )}
 
-            {/* Target Club Live Search */}
+            {/* Target Club / National Team Live Search */}
             <div className="space-y-2">
               <label className="block text-[11px] font-semibold uppercase tracking-wider ink-muted">
-                Tìm câu lạc bộ đích
+                {isManager && transferTargetKind === "national_team"
+                  ? "Tìm đội tuyển quốc gia đích"
+                  : "Tìm câu lạc bộ đích"}
               </label>
               <div className="surface-well flex items-center gap-2 h-9 px-3 rounded-[10px]">
                 {transferSearching ? (
@@ -4567,7 +5739,11 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                       e.preventDefault();
                     }
                   }}
-                  placeholder="Nhập tối thiểu 2 ký tự tên CLB (VD: Arsenal, Real Madrid)..."
+                  placeholder={
+                    isManager && transferTargetKind === "national_team"
+                      ? "Nhập tối thiểu 2 ký tự tên ĐTQG (VD: England, Vietnam, Brazil)..."
+                      : "Nhập tối thiểu 2 ký tự tên CLB (VD: Arsenal, Real Madrid)..."
+                  }
                   className="flex-1 bg-transparent outline-none text-[12.5px] ink-primary placeholder:text-[var(--ink-muted)] min-w-0"
                 />
                 {transferClubQuery && (
@@ -4587,7 +5763,10 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
               {selectedTransferClub && (
                 <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-[10px] bg-accent-soft text-accent text-[12px] font-semibold">
                   <span className="truncate">
-                    CLB đã chọn: {selectedTransferClub.name} (#{selectedTransferClub.uid})
+                    {isManager && transferTargetKind === "national_team"
+                      ? "ĐTQG đã chọn:"
+                      : "CLB đã chọn:"}{" "}
+                    {selectedTransferClub.name} (#{selectedTransferClub.uid})
                   </span>
                   <button
                     type="button"
@@ -4612,93 +5791,345 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
               {transferClubQuery.trim().length >= 2 &&
                 !transferSearching &&
                 !transferSearchError && (
-                <div className="surface-well rounded-[12px] p-1.5 max-h-[176px] overflow-y-auto space-y-0.5">
-                  {transferClubResults.length === 0 ? (
-                    <div className="py-4 text-center text-[11.5px] ink-muted">
-                      Không tìm thấy câu lạc bộ khớp &ldquo;{transferClubQuery}&rdquo;
+                  <div className="surface-well rounded-[12px] p-1.5 max-h-[168px] overflow-y-auto space-y-0.5">
+                    {transferClubResults.length === 0 ? (
+                      <div className="py-4 text-center text-[11.5px] ink-muted">
+                        {isManager && transferTargetKind === "national_team"
+                          ? `Không tìm thấy đội tuyển QG khớp "${transferClubQuery}"`
+                          : `Không tìm thấy câu lạc bộ khớp "${transferClubQuery}"`}
+                      </div>
+                    ) : (
+                      transferClubResults.map((club) => {
+                        const isSelected = selectedTransferClub?.refKey === club.refKey;
+                        return (
+                          <button
+                            key={club.refKey}
+                            type="button"
+                            onClick={() => setSelectedTransferClub(club)}
+                            className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[9px] text-left text-[12px] transition cursor-pointer ${
+                              isSelected
+                                ? "bg-accent-soft text-accent font-semibold"
+                                : "row-interactive ink-primary"
+                            }`}
+                          >
+                            <span className="truncate">{club.name}</span>
+                            <span className="inline-flex items-center gap-1.5 shrink-0 text-[10.5px] font-mono-code tabular-nums ink-muted">
+                              <span>#{club.uid}</span>
+                              {isSelected && <Check className="w-3.5 h-3.5 text-accent" />}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
+            </div>
+
+            {/* PERMANENT OPTIONS (Player & Non-Manager Staff) */}
+            {!isManager && (!isPlayer || transferMode === "permanent") && (
+              <div className="space-y-3">
+                <div className={`grid gap-3 ${isPlayer ? "grid-cols-2" : "grid-cols-1"}`}>
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-semibold uppercase tracking-wider ink-muted">
+                      Phí chuyển nhượng ({currencySymbol}) · tùy chọn
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={transferFee}
+                      onChange={(e) => {
+                        if (/^\d*$/.test(e.target.value)) setTransferFee(e.target.value);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                        if (e.key === "Enter" && selectedTransferClub) {
+                          e.preventDefault();
+                          void handleTransferSubmit();
+                        }
+                      }}
+                      placeholder="0 = Tự do"
+                      className="surface-well w-full h-9 px-3 rounded-[10px] text-[12.5px] font-mono-code font-semibold tabular-nums ink-primary outline-none placeholder:text-[var(--ink-muted)]"
+                    />
+                  </div>
+
+                  {isPlayer && (
+                    <div className="space-y-1.5">
+                      <label className="block text-[11px] font-semibold uppercase tracking-wider ink-muted">
+                        Số áo (1–99) · tùy chọn
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={transferSquadNumber}
+                        onChange={(e) => {
+                          if (/^\d{0,2}$/.test(e.target.value)) {
+                            setTransferSquadNumber(e.target.value);
+                            setTransferFormError(null);
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                          if (e.key === "Enter" && selectedTransferClub) {
+                            e.preventDefault();
+                            void handleTransferSubmit();
+                          }
+                        }}
+                        placeholder="Mặc định"
+                        className="surface-well w-full h-9 px-3 rounded-[10px] text-[12.5px] font-mono-code font-semibold tabular-nums ink-primary outline-none placeholder:text-[var(--ink-muted)]"
+                      />
                     </div>
-                  ) : (
-                    transferClubResults.map((club) => {
-                      const isSelected = selectedTransferClub?.refKey === club.refKey;
-                      return (
-                        <button
-                          key={club.refKey}
-                          type="button"
-                          onClick={() => setSelectedTransferClub(club)}
-                          className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[9px] text-left text-[12px] transition cursor-pointer ${
-                            isSelected
-                              ? "bg-accent-soft text-accent font-semibold"
-                              : "row-interactive ink-primary"
-                          }`}
-                        >
-                          <span className="truncate">{club.name}</span>
-                          <span className="inline-flex items-center gap-1.5 shrink-0 text-[10.5px] font-mono-code tabular-nums ink-muted">
-                            <span>#{club.uid}</span>
-                            {isSelected && <Check className="w-3.5 h-3.5 text-accent" />}
-                          </span>
-                        </button>
-                      );
-                    })
                   )}
                 </div>
-              )}
-            </div>
 
-            {/* Optional Fee & Squad Number (Squad Number hidden for Staff) */}
-            <div className={`grid gap-3 ${isPlayer ? "grid-cols-2" : "grid-cols-1"}`}>
-              <div className="space-y-1.5">
-                <label className="block text-[11px] font-semibold uppercase tracking-wider ink-muted">
-                  {isPlayer && transferMode === "loan"
-                    ? `Phí mượn hàng tháng (${currencySymbol}) · tùy chọn`
-                    : `Phí chuyển nhượng (${currencySymbol}) · tùy chọn`}
-                </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  value={transferFee}
-                  onChange={(e) => {
-                    if (/^\d*$/.test(e.target.value)) setTransferFee(e.target.value);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                    if (e.key === "Enter" && selectedTransferClub) {
-                      e.preventDefault();
-                      handleTransferSubmit();
-                    }
-                  }}
-                  placeholder="0 = Tự do"
-                  className="surface-well w-full h-9 px-3 rounded-[10px] text-[12.5px] font-mono-code font-semibold tabular-nums ink-primary outline-none placeholder:text-[var(--ink-muted)]"
-                />
+                {/* Future Transfer Date + Collapsible Advanced Clauses (Players only) */}
+                {isPlayer && (
+                  <>
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="block text-[11px] font-semibold uppercase tracking-wider ink-muted">
+                          Ngày chuyển nhượng tương lai · để trống = chuyển ngay
+                        </label>
+                        {transferDate && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTransferDate("");
+                              setTransferFormError(null);
+                            }}
+                            className="text-[11px] font-semibold text-accent cursor-pointer hover:underline"
+                          >
+                            Xóa ngày
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        type="date"
+                        min="1900-01-01"
+                        max="2150-12-31"
+                        value={transferDate}
+                        onChange={(e) => {
+                          setTransferDate(e.target.value);
+                          setTransferFormError(null);
+                        }}
+                        style={{ colorScheme: dark ? "dark" : "light" }}
+                        className="surface-well w-full h-9 px-3 rounded-[10px] text-[12.5px] font-mono-code font-semibold tabular-nums ink-primary outline-none"
+                      />
+                    </div>
+
+                    <div className="surface-well rounded-[12px] p-3 space-y-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setShowAdvancedClauses((v) => !v)}
+                        className="w-full flex items-center justify-between gap-2 text-[12px] font-semibold ink-primary cursor-pointer"
+                      >
+                        <span>Điều khoản nâng cao (Mua lại · % Bán tiếp)</span>
+                        <ChevronDown
+                          className={`w-4 h-4 ink-muted transition-transform ${
+                            showAdvancedClauses ? "rotate-180" : ""
+                          }`}
+                        />
+                      </button>
+
+                      {showAdvancedClauses && (
+                        <div className="grid grid-cols-2 gap-3 pt-1 animate-enter">
+                          <div className="space-y-1">
+                            <label className="block text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
+                              Giá mua lại ({currencySymbol})
+                            </label>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={transferBuyBackPrice}
+                              onChange={(e) => {
+                                if (/^\d*$/.test(e.target.value)) {
+                                  setTransferBuyBackPrice(e.target.value);
+                                  setTransferFormError(null);
+                                }
+                              }}
+                              placeholder="Không đặt"
+                              className="surface-card w-full h-8 px-2.5 rounded-[8px] text-[12px] font-mono-code font-semibold tabular-nums ink-primary outline-none placeholder:text-[var(--ink-muted)]"
+                            />
+                          </div>
+
+                          <div className="space-y-1">
+                            <label className="block text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
+                              % Bán tiếp (0–100)
+                            </label>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={transferSellOnPercent}
+                              onChange={(e) => {
+                                if (/^\d{0,3}$/.test(e.target.value)) {
+                                  setTransferSellOnPercent(e.target.value);
+                                  setTransferFormError(null);
+                                }
+                              }}
+                              placeholder="0–100%"
+                              className="surface-card w-full h-8 px-2.5 rounded-[8px] text-[12px] font-mono-code font-semibold tabular-nums ink-primary outline-none placeholder:text-[var(--ink-muted)]"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
               </div>
+            )}
 
-              {isPlayer && (
-                <div className="space-y-1.5">
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider ink-muted">
-                    Số áo (1–99) · tùy chọn
-                  </label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={transferSquadNumber}
-                    onChange={(e) => {
-                      if (/^\d{0,2}$/.test(e.target.value)) {
-                        setTransferSquadNumber(e.target.value);
+            {/* ADVANCED LOAN OPTIONS (Players only) */}
+            {isPlayer && transferMode === "loan" && (
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-semibold uppercase tracking-wider ink-muted">
+                      Hạn cho mượn · tùy chọn
+                    </label>
+                    <input
+                      type="date"
+                      min="1900-01-01"
+                      max="2150-12-31"
+                      value={loanEndDate}
+                      onChange={(e) => {
+                        setLoanEndDate(e.target.value);
                         setTransferFormError(null);
-                      }
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                      if (e.key === "Enter" && selectedTransferClub) {
-                        e.preventDefault();
-                        handleTransferSubmit();
-                      }
-                    }}
-                    placeholder="Mặc định"
-                    className="surface-well w-full h-9 px-3 rounded-[10px] text-[12.5px] font-mono-code font-semibold tabular-nums ink-primary outline-none placeholder:text-[var(--ink-muted)]"
-                  />
+                      }}
+                      style={{ colorScheme: dark ? "dark" : "light" }}
+                      className="surface-well w-full h-9 px-3 rounded-[10px] text-[12.5px] font-mono-code font-semibold tabular-nums ink-primary outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-semibold uppercase tracking-wider ink-muted">
+                      Phí mượn tháng ({currencySymbol})
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={loanMonthlyFee}
+                      onChange={(e) => {
+                        if (/^\d*$/.test(e.target.value)) {
+                          setLoanMonthlyFee(e.target.value);
+                          setTransferFormError(null);
+                        }
+                      }}
+                      placeholder="0"
+                      className="surface-well w-full h-9 px-3 rounded-[10px] text-[12.5px] font-mono-code font-semibold tabular-nums ink-primary outline-none placeholder:text-[var(--ink-muted)]"
+                    />
+                  </div>
                 </div>
-              )}
-            </div>
+
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div className="space-y-1.5">
+                    <label className="block text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
+                      % Lương (0–100)
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={loanWagePercent}
+                      onChange={(e) => {
+                        if (/^\d{0,3}$/.test(e.target.value)) {
+                          setLoanWagePercent(e.target.value);
+                          setTransferFormError(null);
+                        }
+                      }}
+                      placeholder="100"
+                      className="surface-well w-full h-9 px-2.5 rounded-[10px] text-[12.5px] font-mono-code font-semibold tabular-nums ink-primary outline-none placeholder:text-[var(--ink-muted)]"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
+                      Mua đứt ({currencySymbol})
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={loanFeeToBuy}
+                      onChange={(e) => {
+                        if (/^\d*$/.test(e.target.value)) {
+                          setLoanFeeToBuy(e.target.value);
+                          setTransferFormError(null);
+                        }
+                      }}
+                      placeholder="Không đặt"
+                      className="surface-well w-full h-9 px-2.5 rounded-[10px] text-[12.5px] font-mono-code font-semibold tabular-nums ink-primary outline-none placeholder:text-[var(--ink-muted)]"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
+                      Số áo (1–99)
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={transferSquadNumber}
+                      onChange={(e) => {
+                        if (/^\d{0,2}$/.test(e.target.value)) {
+                          setTransferSquadNumber(e.target.value);
+                          setTransferFormError(null);
+                        }
+                      }}
+                      placeholder="Mặc định"
+                      className="surface-well w-full h-9 px-2.5 rounded-[10px] text-[12.5px] font-mono-code font-semibold tabular-nums ink-primary outline-none placeholder:text-[var(--ink-muted)]"
+                    />
+                  </div>
+                </div>
+
+                {/* 3 Loan Condition Toggles */}
+                <div className="surface-well rounded-[12px] p-3 space-y-2">
+                  {(
+                    [
+                      {
+                        label: "Có thể gọi về (Can be recalled)",
+                        checked: loanCanBeRecalled,
+                        toggle: () => setLoanCanBeRecalled((v) => !v),
+                      },
+                      {
+                        label: "Được đá Cúp (Can play cup matches)",
+                        checked: loanCanPlayCupMatches,
+                        toggle: () => setLoanCanPlayCupMatches((v) => !v),
+                      },
+                      {
+                        label: "Được đá gặp CLB chủ quản",
+                        checked: loanCanPlayAgainstParentClub,
+                        toggle: () => setLoanCanPlayAgainstParentClub((v) => !v),
+                      },
+                    ] as const
+                  ).map((item) => (
+                    <div
+                      key={item.label}
+                      className="flex items-center justify-between gap-3"
+                    >
+                      <span className="text-[12px] font-medium ink-primary">
+                        {item.label}
+                      </span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={item.checked}
+                        onClick={item.toggle}
+                        className={`w-10 h-5 rounded-full p-0.5 transition-colors duration-150 cursor-pointer shrink-0 ${
+                          item.checked
+                            ? "bg-accent"
+                            : dark
+                            ? "bg-white/[0.14]"
+                            : "bg-slate-900/[0.16]"
+                        }`}
+                      >
+                        <div
+                          className={`w-4 h-4 rounded-full bg-white shadow-sm transition-transform duration-150 ${
+                            item.checked ? "translate-x-5" : "translate-x-0"
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {transferFormError && (
               <div
@@ -4723,7 +6154,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
               <button
                 type="button"
                 disabled={!connected || !selectedTransferClub || submittingTransfer}
-                onClick={handleTransferSubmit}
+                onClick={() => void handleTransferSubmit()}
                 className="btn-primary inline-flex items-center gap-1.5 h-9 px-4 rounded-[10px] text-[12px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 {submittingTransfer ? (
@@ -4733,7 +6164,386 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 )}
                 {isPlayer && transferMode === "loan"
                   ? "Xác nhận cho mượn"
+                  : isPlayer && transferDate.trim()
+                  ? "Xác nhận chuyển nhượng tương lai"
+                  : isManager && transferTargetKind === "national_team"
+                  ? "Xác nhận dẫn dắt ĐTQG"
                   : "Xác nhận chuyển nhượng"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================
+          SWAP PLAYERS MODAL ("Đổi cầu thủ ⇄" — Pure Tonal Elevation)
+         ================================================================= */}
+      {showSwapModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !submittingSwap) {
+              setShowSwapModal(false);
+            }
+          }}
+        >
+          <div className="surface-modal rounded-[20px] w-full max-w-[500px] p-5 space-y-4 animate-enter">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-accent">
+                  Hoán đổi trực tiếp FM27
+                </div>
+                <h2 className="text-[17px] font-bold ink-primary truncate mt-0.5">
+                  Đổi cầu thủ ⇄
+                </h2>
+                <div className="text-[12px] ink-muted truncate mt-0.5">
+                  Hoán đổi CLB & hợp đồng giữa hai cầu thủ trong save
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={submittingSwap}
+                onClick={() => setShowSwapModal(false)}
+                className="btn-ghost w-8 h-8 rounded-full flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Player A ⇄ Player B Pairing Preview */}
+            <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2.5">
+              <div className="surface-well rounded-[12px] p-3 min-w-0">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-accent">
+                  Cầu thủ A
+                </div>
+                <div className="text-[13px] font-bold ink-primary truncate mt-0.5">
+                  {entity.name}
+                </div>
+                <div className="text-[11px] font-mono-code ink-muted tabular-nums mt-0.5">
+                  #{entity.uid} · CA {liveCa}
+                </div>
+              </div>
+
+              <div className="w-8 h-8 rounded-full bg-accent-soft text-accent flex items-center justify-center shrink-0">
+                <Repeat className="w-4 h-4" />
+              </div>
+
+              <div className="surface-well rounded-[12px] p-3 min-w-0">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wider ink-muted">
+                    Cầu thủ B
+                  </span>
+                  {selectedSwapPlayer && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSwapPlayer(null)}
+                      className="w-4 h-4 rounded-full flex items-center justify-center ink-muted hover:text-[var(--ink-primary)] cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+                {selectedSwapPlayer ? (
+                  <>
+                    <div className="text-[13px] font-bold text-accent truncate mt-0.5">
+                      {selectedSwapPlayer.name}
+                    </div>
+                    <div className="text-[11px] font-mono-code ink-muted tabular-nums mt-0.5">
+                      UID #{selectedSwapPlayer.uid}
+                    </div>
+                  </>
+                ) : (
+                  <div className="text-[12px] ink-muted italic mt-1">
+                    Chưa chọn cầu thủ
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Search Player B */}
+            <div className="space-y-2">
+              <label className="block text-[11px] font-semibold uppercase tracking-wider ink-muted">
+                Tìm cầu thủ cần đổi
+              </label>
+              <div className="surface-well flex items-center gap-2 h-9 px-3 rounded-[10px]">
+                {swapSearching ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-accent shrink-0" />
+                ) : (
+                  <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
+                )}
+                <input
+                  type="text"
+                  autoFocus
+                  value={swapQuery}
+                  onChange={(e) => setSwapQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                    }
+                  }}
+                  placeholder="Nhập tối thiểu 2 ký tự tên cầu thủ (VD: Haaland, Mbappe)..."
+                  className="flex-1 bg-transparent outline-none text-[12.5px] ink-primary placeholder:text-[var(--ink-muted)] min-w-0"
+                />
+                {swapQuery && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSwapQuery("");
+                      setSwapResults([]);
+                    }}
+                    className="btn-ghost w-5 h-5 rounded-full flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+
+              {swapSearchError && (
+                <div
+                  className={`text-[11.5px] px-1 ${
+                    dark ? "text-rose-400" : "text-rose-600"
+                  }`}
+                >
+                  {swapSearchError}
+                </div>
+              )}
+
+              {swapQuery.trim().length >= 2 &&
+                !swapSearching &&
+                !swapSearchError && (
+                  <div className="surface-well rounded-[12px] p-1.5 max-h-[190px] overflow-y-auto space-y-0.5">
+                    {swapResults.length === 0 ? (
+                      <div className="py-4 text-center text-[11.5px] ink-muted">
+                        Không tìm thấy cầu thủ khớp &ldquo;{swapQuery}&rdquo;
+                      </div>
+                    ) : (
+                      swapResults.map((p) => {
+                        const isSelected = selectedSwapPlayer?.refKey === p.refKey;
+                        return (
+                          <button
+                            key={p.refKey}
+                            type="button"
+                            onClick={() => {
+                              setSelectedSwapPlayer(p);
+                              setSwapFormError(null);
+                            }}
+                            className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[9px] text-left text-[12px] transition cursor-pointer ${
+                              isSelected
+                                ? "bg-accent-soft text-accent font-semibold"
+                                : "row-interactive ink-primary"
+                            }`}
+                          >
+                            <span className="truncate">{p.name}</span>
+                            <span className="inline-flex items-center gap-1.5 shrink-0 text-[10.5px] font-mono-code tabular-nums ink-muted">
+                              <span>#{p.uid}</span>
+                              {isSelected && <Check className="w-3.5 h-3.5 text-accent" />}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
+            </div>
+
+            {swapFormError && (
+              <div
+                className={`text-[11.5px] font-medium px-1 ${
+                  dark ? "text-rose-400" : "text-rose-600"
+                }`}
+              >
+                {swapFormError}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={submittingSwap}
+                onClick={() => setShowSwapModal(false)}
+                className="btn-tonal h-9 px-4 rounded-[10px] text-[12px] cursor-pointer disabled:opacity-50"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={!connected || !selectedSwapPlayer || submittingSwap}
+                onClick={() => void handleSwapSubmit()}
+                className="btn-primary inline-flex items-center gap-1.5 h-9 px-4 rounded-[10px] text-[12px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+              >
+                {submittingSwap ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Repeat className="w-3.5 h-3.5" />
+                )}
+                Xác nhận đổi cầu thủ
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================
+          DATABASE RECORD PICKER MODAL (dbrecord Fields — Pure Tonal Elevation)
+         ================================================================= */}
+      {dbPickerField && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !dbPickerSubmitting) {
+              setDbPickerField(null);
+            }
+          }}
+        >
+          <div className="surface-modal rounded-[20px] w-full max-w-[490px] max-h-[85vh] flex flex-col p-5 space-y-4 animate-enter">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-accent">
+                    Database Record Picker
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10px] font-bold">
+                    {getDbTableTypeLabel(dbPickerField.dbTableType ?? 3)}
+                  </span>
+                </div>
+                <h2 className="text-[16px] font-bold ink-primary truncate mt-1">
+                  Đổi &ldquo;{dbPickerField.name}&rdquo;
+                </h2>
+                <div className="text-[11.5px] ink-muted truncate mt-0.5">
+                  Hiện tại: {dbPickerField.displayValue || "Chưa chọn"}
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={dbPickerSubmitting}
+                onClick={() => setDbPickerField(null)}
+                className="btn-ghost w-8 h-8 rounded-full flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="surface-well flex items-center gap-2 h-9 px-3 rounded-[10px]">
+              {dbPickerSearching ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-accent shrink-0" />
+              ) : (
+                <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
+              )}
+              <input
+                type="text"
+                autoFocus
+                value={dbPickerQuery}
+                onChange={(e) => setDbPickerQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void runDbFieldSearch(
+                      dbPickerField.dbTableType ?? 3,
+                      dbPickerQuery
+                    );
+                  }
+                }}
+                placeholder={`Tìm ${getDbTableTypeLabel(
+                  dbPickerField.dbTableType ?? 3
+                ).toLowerCase()} trong FM27...`}
+                className="flex-1 bg-transparent outline-none text-[12.5px] ink-primary placeholder:text-[var(--ink-muted)] min-w-0"
+              />
+              {dbPickerQuery && (
+                <button
+                  type="button"
+                  onClick={() => setDbPickerQuery("")}
+                  className="btn-ghost w-5 h-5 rounded-full flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+
+            {dbPickerSubmitError && (
+              <div
+                className={`rounded-[10px] px-3 py-2 text-[12px] font-medium ${
+                  dark
+                    ? "bg-rose-500/15 text-rose-300"
+                    : "bg-rose-500/12 text-rose-700"
+                }`}
+              >
+                {dbPickerSubmitError}
+              </div>
+            )}
+
+            <div className="surface-well rounded-[12px] p-1.5 flex-1 min-h-[200px] max-h-[320px] overflow-y-auto space-y-0.5">
+              {dbPickerSearching ? (
+                <div className="py-10 flex items-center justify-center gap-2 text-[12px] ink-muted">
+                  <Loader2 className="w-4 h-4 animate-spin text-accent" />
+                  <span>Đang tìm trong cơ sở dữ liệu FM27...</span>
+                </div>
+              ) : dbPickerError ? (
+                <div className="py-8 px-4 text-center space-y-2.5">
+                  <div
+                    className={`text-[12px] font-medium ${
+                      dark ? "text-rose-400" : "text-rose-600"
+                    }`}
+                  >
+                    {dbPickerError}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!connected}
+                    onClick={() =>
+                      void runDbFieldSearch(
+                        dbPickerField.dbTableType ?? 3,
+                        dbPickerQuery
+                      )
+                    }
+                    className="btn-tonal inline-flex items-center gap-1.5 h-7 px-3 rounded-[8px] text-[11.5px] font-semibold cursor-pointer disabled:opacity-45"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>Thử lại</span>
+                  </button>
+                </div>
+              ) : dbPickerResults.length === 0 ? (
+                <div className="py-10 px-4 text-center text-[12px] ink-muted">
+                  {dbPickerQuery.trim()
+                    ? `Không có bản ghi nào khớp "${dbPickerQuery}"`
+                    : "Nhập từ khóa để tìm kiếm bản ghi trong cơ sở dữ liệu FM27."}
+                </div>
+              ) : (
+                dbPickerResults.map((item) => (
+                  <button
+                    key={`${item.refKey}_${item.dbIndex ?? item.uid}`}
+                    type="button"
+                    disabled={dbPickerSubmitting}
+                    onClick={() => void handleSelectDbRecord(item)}
+                    className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-[9px] text-left text-[12.5px] row-interactive ink-primary transition cursor-pointer disabled:opacity-50"
+                  >
+                    <span className="truncate font-medium">{item.name}</span>
+                    <span className="inline-flex items-center gap-1.5 shrink-0 text-[10.5px] font-mono-code tabular-nums ink-muted">
+                      {item.uid > 0 ? (
+                        <span>#{item.uid}</span>
+                      ) : item.dbIndex !== undefined ? (
+                        <span>idx {item.dbIndex}</span>
+                      ) : null}
+                      {dbPickerSubmitting ? (
+                        <Loader2 className="w-3 h-3 animate-spin text-accent" />
+                      ) : (
+                        <Check className="w-3.5 h-3.5 text-accent opacity-75" />
+                      )}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={dbPickerSubmitting}
+                onClick={() => setDbPickerField(null)}
+                className="btn-tonal h-8 px-4 rounded-[9px] text-[12px] cursor-pointer disabled:opacity-50"
+              >
+                Đóng
               </button>
             </div>
           </div>

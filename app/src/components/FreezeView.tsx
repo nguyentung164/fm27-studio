@@ -18,7 +18,12 @@ import {
   X,
 } from "lucide-react";
 import type { EntityKind, FreezeRule, VaultEntityCategory } from "../types";
-import { cleanPathLabel, formatRelativeTime, matchesQuery } from "../utils/text";
+import {
+  cleanPathLabel,
+  formatRelativeTime,
+  matchesQuery,
+  normalizeSearch,
+} from "../utils/text";
 
 export interface FreezeViewProps {
   rules: FreezeRule[];
@@ -31,6 +36,7 @@ export interface FreezeViewProps {
   onToggleAuto: (enabled: boolean) => void;
   onChangeInterval: (sec: number) => void;
   onToggleRule: (id: string) => void;
+  onToggleAllowIncrease?: (ruleId: string) => void;
   onDeleteRule: (id: string) => void;
   onEnforceNow: () => Promise<void>;
   onOpenEntity: (
@@ -105,6 +111,51 @@ const CATEGORY_META: Record<
   },
 };
 
+const NON_NUMERIC_FREEZE_KINDS = new Set<string>([
+  "boolean",
+  "bool",
+  "string",
+  "color",
+  "date",
+  "enum",
+  "dbrecord",
+  "ref",
+  "null",
+]);
+
+const INVERSE_STAT_FREEZE_RX =
+  /\b(fatigue|met moi|do met moi|injury proneness|kha nang chan thuong|de chan thuong|dirtiness|do choi ban|choi ban|controversy|gay tranh cai|tranh cai)\b/i;
+
+export function isNumericFreezeRule(rule: FreezeRule): boolean {
+  if (
+    NON_NUMERIC_FREEZE_KINDS.has(String(rule.fieldKind || "").toLowerCase())
+  ) {
+    return false;
+  }
+  const raw = String(rule.targetValue ?? "").trim();
+  if (!raw) return false;
+  return Number.isFinite(Number(raw));
+}
+
+export function getAllowIncreaseDisallowReason(rule: FreezeRule): string | null {
+  if (!isNumericFreezeRule(rule)) {
+    return "Chế độ Chỉ chặn giảm chỉ hỗ trợ các trường dạng số.";
+  }
+  const targetNum = Number(String(rule.targetValue ?? "").trim());
+  if (!Number.isFinite(targetNum) || targetNum < 0) {
+    return "Không hỗ trợ Chỉ chặn giảm với giá trị âm (PA động -10..-1, -95..-15 hoặc số âm) — giữ Khóa cứng để tránh phá mốc.";
+  }
+  const normName = normalizeSearch(rule.fieldName || "");
+  if (INVERSE_STAT_FREEZE_RX.test(normName)) {
+    return "Không hỗ trợ Chỉ chặn giảm với chỉ số nghịch đảo (càng thấp càng tốt: Mệt mỏi, Khả năng chấn thương, Chơi bẩn, Gây tranh cãi) — giữ Khóa cứng.";
+  }
+  return null;
+}
+
+export function canAllowIncreaseOnlyRule(rule: FreezeRule): boolean {
+  return getAllowIncreaseDisallowReason(rule) === null;
+}
+
 function extractColorHexSwatch(
   fieldKind: string,
   display: string,
@@ -127,6 +178,7 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
   onToggleAuto,
   onChangeInterval,
   onToggleRule,
+  onToggleAllowIncrease,
   onDeleteRule,
   onEnforceNow,
   onOpenEntity,
@@ -153,12 +205,25 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
 
   const pausedRulesCount = scopedRules.length - enabledRulesCount;
 
+  const allowIncreaseCount = useMemo(
+    () =>
+      scopedRules.filter(
+        (r) => Boolean(r.allowIncreaseOnly) && canAllowIncreaseOnlyRule(r)
+      ).length,
+    [scopedRules]
+  );
+
   const groupedRules = useMemo<FreezeGroup[]>(() => {
     const filtered = scopedRules.filter((r) => {
       if (statusFilter === "active" && !r.enabled) return false;
       if (statusFilter === "paused" && r.enabled) return false;
       if (search.trim()) {
-        const hay = `${r.entityName} ${r.entityUid} ${r.fieldName} ${r.fieldPath} ${cleanPathLabel(r.fieldPath)} ${r.displayValue}`;
+        const effectiveFloor =
+          Boolean(r.allowIncreaseOnly) && canAllowIncreaseOnlyRule(r);
+        const modeText = effectiveFloor
+          ? "chi chan giam floor allow increase"
+          : "khoa cung exact lock";
+        const hay = `${r.entityName} ${r.entityUid} ${r.fieldName} ${r.fieldPath} ${cleanPathLabel(r.fieldPath)} ${r.displayValue} ${modeText}`;
         if (!matchesQuery(hay, search)) return false;
       }
       return true;
@@ -274,6 +339,31 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
                 đúng giá trị mục tiêu — tự động chống suy giảm do tuổi tác, mệt
                 mỏi hay cơ chế tái cân bằng CA trong game.
               </p>
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 mt-2.5 text-[11.5px] ink-muted">
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] font-semibold ${
+                    dark
+                      ? "bg-emerald-500/14 text-emerald-300"
+                      : "bg-emerald-600/12 text-emerald-700"
+                  }`}
+                >
+                  ↑ Chỉ chặn giảm
+                </span>
+                <span>
+                  Cho phép tự tăng trưởng, chỉ khóa chống tụt mốc (
+                  <strong className="ink-primary tabular-nums">
+                    {allowIncreaseCount}
+                  </strong>{" "}
+                  quy tắc)
+                </span>
+                <span className="opacity-45" aria-hidden="true">
+                  ·
+                </span>
+                <span className="surface-well px-2 py-0.5 rounded-[6px] font-semibold ink-secondary">
+                  = Khóa cứng
+                </span>
+                <span>Giữ cố định đúng giá trị mốc</span>
+              </div>
             </div>
           </div>
 
@@ -283,6 +373,21 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
               <div className="text-[11px] ink-muted font-medium">Đang khóa</div>
               <div className="text-[20px] font-bold tabular-nums text-accent leading-tight mt-0.5">
                 {enabledRulesCount}
+              </div>
+            </div>
+            <div
+              className="surface-well rounded-[12px] px-3.5 py-2.5 min-w-[108px]"
+              title="Số quy tắc đang ở chế độ Chỉ chặn giảm: cho phép chỉ số tự tăng khi phát triển, chỉ ghi lại nếu bị tụt xuống dưới mốc"
+            >
+              <div className="text-[11px] ink-muted font-medium">
+                ↑ Chỉ chặn giảm
+              </div>
+              <div
+                className={`text-[20px] font-bold tabular-nums leading-tight mt-0.5 ${
+                  dark ? "text-emerald-300" : "text-emerald-700"
+                }`}
+              >
+                {allowIncreaseCount}
               </div>
             </div>
             <div className="surface-well rounded-[12px] px-3.5 py-2.5 min-w-[96px]">
@@ -638,8 +743,8 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
                           )}
                         </div>
 
-                        {/* Locked Target Value Pill */}
-                        <div className="flex items-center sm:flex-1">
+                        {/* Locked Target Value Pill + Allow-Increase-Only Floor Mode Pill */}
+                        <div className="flex flex-wrap items-center gap-2 sm:flex-1">
                           <span
                             className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-[8px] font-mono-code text-[12.5px] font-bold tabular-nums ${
                               rule.enabled
@@ -662,6 +767,55 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
                             )}
                             <span>{lockedDisplay}</span>
                           </span>
+
+                          {onToggleAllowIncrease &&
+                            isNumericFreezeRule(rule) &&
+                            (() => {
+                              const disallowReason =
+                                getAllowIncreaseDisallowReason(rule);
+                              const disallowed = disallowReason !== null;
+                              const isFloorActive =
+                                Boolean(rule.allowIncreaseOnly) && !disallowed;
+                              return (
+                                <button
+                                  type="button"
+                                  disabled={enforcing || disallowed}
+                                  aria-pressed={isFloorActive}
+                                  aria-label={
+                                    disallowed
+                                      ? `${rule.fieldName}: ${disallowReason}`
+                                      : isFloorActive
+                                      ? `Đang bật Chỉ chặn giảm cho ${rule.fieldName}, bấm để chuyển sang Khóa cứng`
+                                      : `Đang Khóa cứng ${rule.fieldName}, bấm để chuyển sang Chỉ chặn giảm`
+                                  }
+                                  title={
+                                    disallowReason ??
+                                    (isFloorActive
+                                      ? "Cho phép chỉ số tự tăng khi tập luyện/phát triển, chỉ ghi lại nếu bị tụt xuống dưới mốc này"
+                                      : "Luôn giữ cố định đúng giá trị mốc — bấm để chuyển sang chế độ Chỉ chặn giảm (cho phép tăng)")
+                                  }
+                                  onClick={() => {
+                                    if (enforcing || disallowed) return;
+                                    onToggleAllowIncrease(rule.id);
+                                  }}
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] text-[11.5px] font-semibold transition-colors cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed ${
+                                    isFloorActive
+                                      ? dark
+                                        ? "bg-emerald-500/16 text-emerald-300 hover:bg-emerald-500/24"
+                                        : "bg-emerald-600/12 text-emerald-700 hover:bg-emerald-600/20"
+                                      : dark
+                                      ? "surface-well ink-secondary hover:bg-[var(--bg-elevated)] hover:text-[var(--ink-primary)]"
+                                      : "surface-well ink-secondary hover:bg-[var(--bg-elevated-hover)] hover:text-[var(--ink-primary)]"
+                                  }`}
+                                >
+                                  <span>
+                                    {isFloorActive
+                                      ? "↑ Chỉ chặn giảm"
+                                      : "= Khóa cứng"}
+                                  </span>
+                                </button>
+                              );
+                            })()}
                         </div>
 
                         {/* Timestamp + Switch + Delete */}

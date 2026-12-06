@@ -1,36 +1,78 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
+  AlertTriangle,
+  Bookmark,
+  Briefcase,
   Building2,
+  Calendar,
+  CalendarPlus,
+  Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Eye,
   Flag,
+  Flame,
   Globe,
+  HeartPulse,
   Info,
   Loader2,
+  Plus,
+  RefreshCw,
   RotateCcw,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Square,
+  TrendingUp,
   Trophy,
   User,
+  Users,
+  Wallet,
+  Wand2,
+  WifiOff,
   X,
   Zap,
 } from "lucide-react";
 import { bridgeApi, formatMoney } from "../api";
 import type {
+  AttrFilterRule,
   EntityKind,
   GlobalSearchResult,
+  MassEditTarget,
+  PresetItem,
   ScanEntityType,
   ScanItem,
+  ShortlistResponse,
+  ShortlistSummary,
   ToastMsg,
 } from "../types";
 import {
   effectivePotential,
+  formatIsoDateDisplay,
   formatPotentialBadge,
   formatWeeklyWage,
+  isValidIsoDate,
 } from "../utils/fieldMeta";
+import { BUILT_IN_PRESETS, normalizePresetCategory } from "../utils/presets";
+import {
+  getScoutAttrOption,
+  parseNaturalScoutQuery,
+  SCOUT_ATTR_OPTIONS,
+  serializeAttrRules,
+  type ScoutAttrCategory,
+} from "../utils/scoutQuery";
 import { matchesQuery } from "../utils/text";
+
+export type DatabaseMassEditMode =
+  | { type: "boost_ca_pa"; delta: number }
+  | { type: "pa_190" }
+  | { type: "peak_fitness" }
+  | { type: "extend_contract"; years: number }
+  | { type: "heal_injuries" }
+  | { type: "club_boost_budget"; amount: number }
+  | { type: "preset"; preset: PresetItem };
 
 export interface DatabaseViewProps {
   connected: boolean;
@@ -59,20 +101,49 @@ export interface DatabaseViewProps {
   lastScannedEnd?: number | null;
   onLastScannedEndChange?: (v: number | null) => void;
   onGlobalSearch?: (query: string) => Promise<GlobalSearchResult[]>;
+  presets?: PresetItem[];
+  onLoadShortlists?: (
+    kind: "player" | "staff",
+    index?: number
+  ) => Promise<ShortlistResponse>;
+  onMassEditTargets?: (
+    targets: MassEditTarget[],
+    mode: DatabaseMassEditMode
+  ) => Promise<void>;
+  massBusy?: boolean;
+  massProgress?:
+    | { done: number; total: number; currentName: string }
+    | { active: boolean; current: number; total: number; label: string }
+    | null;
 }
 
-type ViewMode = "global" | "scan";
+type ViewMode = "global" | "scan" | "shortlist";
+type ShortlistKind = "player" | "staff";
 type ChipFilter = "all" | "player" | "staff" | "pa160" | "rep7000";
 type GlobalCategoryFilter = "all" | EntityKind;
 type ScoutRole = "" | "player" | "staff" | "gk";
+type ScoutGender = "all" | "male" | "female";
 
 interface ScoutFilters {
+  minAge: string;
   maxAge: string;
   minCa: string;
+  maxCa: string;
   minPa: string;
+  maxPa: string;
+  minGap: string;
+  maxWage: string;
+  contractExpiringMonths: string;
+  nationality: string;
+  gender: ScoutGender;
   position: string;
   role: ScoutRole;
   freeAgent: boolean;
+  minConsistency: string;
+  minImportantMatches: string;
+  minProfessionalism: string;
+  maxInjuryProneness: string;
+  attrRules: AttrFilterRule[];
 }
 
 interface SearchProgress {
@@ -83,6 +154,13 @@ interface SearchProgress {
   totalPages: number;
 }
 
+interface PresetPopoverPos {
+  top?: number;
+  bottom?: number;
+  right: number;
+  maxHeight: number;
+}
+
 interface PersistedDatabaseUiState {
   saveGuid: number | undefined;
   viewMode: ViewMode;
@@ -91,7 +169,15 @@ interface PersistedDatabaseUiState {
   globalLastQuery: string;
   globalCat: GlobalCategoryFilter;
   scoutFilters: ScoutFilters;
+  nlQuery: string;
+  advancedOpen: boolean;
   lastSearchedSignature: string;
+  shortlistKind: ShortlistKind;
+  shortlistList: ShortlistSummary[];
+  shortlistSelectedIndex: number;
+  shortlistItems: ScanItem[];
+  shortlistLoaded: boolean;
+  shortlistQuery: string;
 }
 
 let persistedDbUiCache: PersistedDatabaseUiState | null = null;
@@ -102,13 +188,33 @@ const MAX_SEARCH_PAGES = 15;
 const MAX_DB_INDEX = 16_777_215;
 
 const EMPTY_SCOUT_FILTERS: ScoutFilters = {
+  minAge: "",
   maxAge: "",
   minCa: "",
+  maxCa: "",
   minPa: "",
+  maxPa: "",
+  minGap: "",
+  maxWage: "",
+  contractExpiringMonths: "",
+  nationality: "",
+  gender: "all",
   position: "",
   role: "",
   freeAgent: false,
+  minConsistency: "",
+  minImportantMatches: "",
+  minProfessionalism: "",
+  maxInjuryProneness: "",
+  attrRules: [],
 };
+
+function cloneScoutFilters(f: ScoutFilters): ScoutFilters {
+  return {
+    ...f,
+    attrRules: f.attrRules.map((r) => ({ ...r })),
+  };
+}
 
 interface ScoutPresetChip {
   id: string;
@@ -146,6 +252,15 @@ const SCOUT_PRESETS: ScoutPresetChip[] = [
     },
   },
   {
+    id: "expiring_12m",
+    label: "Sắp hết HĐ (≤12t)",
+    filters: {
+      ...EMPTY_SCOUT_FILTERS,
+      contractExpiringMonths: "12",
+      role: "player",
+    },
+  },
+  {
     id: "top_staff",
     label: "HLV giỏi",
     filters: {
@@ -162,6 +277,16 @@ const SCOUT_PRESETS: ScoutPresetChip[] = [
       role: "gk",
     },
   },
+];
+
+const ATTR_CATEGORY_GROUPS: Array<{
+  category: ScoutAttrCategory;
+  label: string;
+}> = [
+  { category: "technical", label: "Kỹ thuật (Technical)" },
+  { category: "mental", label: "Tinh thần (Mental)" },
+  { category: "physical", label: "Thể chất (Physical)" },
+  { category: "goalkeeping", label: "Thủ môn (Goalkeeping)" },
 ];
 
 const ENTITY_SEGMENTS: Array<{
@@ -191,6 +316,44 @@ function mapScanKindToEntityKind(kind: ScanItem["kind"] | string): EntityKind {
   if (kind === "nation") return "nation";
   if (kind === "national_team") return "national_team";
   return "person";
+}
+
+function isSelectableScanItem(it: ScanItem): boolean {
+  return (
+    Boolean(it.refKey) &&
+    (it.kind === "player" || it.kind === "staff" || it.kind === "club")
+  );
+}
+
+function scanItemToMassTarget(it: ScanItem): MassEditTarget | null {
+  if (!it.refKey) return null;
+  if (it.kind === "club") {
+    return {
+      refKey: it.refKey,
+      uid: it.uid,
+      name: it.name,
+      kind: "club",
+    };
+  }
+  if (it.kind === "player" || it.kind === "staff") {
+    return {
+      refKey: it.refKey,
+      uid: it.uid,
+      name: it.name,
+      kind: "person",
+      isStaff:
+        it.kind === "staff" || (Boolean(it.isNonPlayer) && !Boolean(it.isPlayer)),
+      ca: it.ca,
+      pa: it.pa,
+    };
+  }
+  return null;
+}
+
+function formatContractExpiry(raw?: string): string | null {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return null;
+  return isValidIsoDate(trimmed) ? formatIsoDateDisplay(trimmed) : trimmed;
 }
 
 function getKindBadge(
@@ -274,39 +437,126 @@ function parseOptionalBound(
   return Math.max(min, Math.min(max, parsed));
 }
 
+function normalizeAttrRules(rules: AttrFilterRule[]): AttrFilterRule[] {
+  if (!Array.isArray(rules) || rules.length === 0) return [];
+  const map = new Map<string, number>();
+  for (const r of rules) {
+    if (!r || !r.attrKey || !Number.isFinite(r.min)) continue;
+    const clamped = Math.max(1, Math.round(r.min));
+    const prev = map.get(r.attrKey);
+    if (prev === undefined || clamped > prev) {
+      map.set(r.attrKey, clamped);
+    }
+  }
+  return Array.from(map.entries()).map(([attrKey, min]) => ({ attrKey, min }));
+}
+
 function normalizeScoutFilters(f: ScoutFilters): ScoutFilters {
-  const maxAge = parseOptionalBound(f.maxAge, 14, 60);
+  const minAge = parseOptionalBound(f.minAge, 14, 65);
+  const maxAge = parseOptionalBound(f.maxAge, 14, 65);
   const minCa = parseOptionalBound(f.minCa, 1, 200);
+  const maxCa = parseOptionalBound(f.maxCa, 1, 200);
   const minPa = parseOptionalBound(f.minPa, 1, 200);
+  const maxPa = parseOptionalBound(f.maxPa, 1, 200);
+  const minGap = parseOptionalBound(f.minGap, 1, 200);
+  const maxWage = parseOptionalBound(f.maxWage, 1, 50_000_000);
+  const contractExpiringMonths = parseOptionalBound(
+    f.contractExpiringMonths,
+    1,
+    60
+  );
+  const minConsistency = parseOptionalBound(f.minConsistency, 1, 20);
+  const minImportantMatches = parseOptionalBound(f.minImportantMatches, 1, 20);
+  const minProfessionalism = parseOptionalBound(f.minProfessionalism, 1, 20);
+  const maxInjuryProneness = parseOptionalBound(f.maxInjuryProneness, 1, 20);
   return {
+    minAge: minAge !== undefined ? String(minAge) : "",
     maxAge: maxAge !== undefined ? String(maxAge) : "",
     minCa: minCa !== undefined ? String(minCa) : "",
+    maxCa: maxCa !== undefined ? String(maxCa) : "",
     minPa: minPa !== undefined ? String(minPa) : "",
+    maxPa: maxPa !== undefined ? String(maxPa) : "",
+    minGap: minGap !== undefined ? String(minGap) : "",
+    maxWage: maxWage !== undefined ? String(maxWage) : "",
+    contractExpiringMonths:
+      contractExpiringMonths !== undefined
+        ? String(contractExpiringMonths)
+        : "",
+    nationality: f.nationality.trim(),
+    gender: f.gender === "male" || f.gender === "female" ? f.gender : "all",
     position: f.position.trim(),
     role: f.role,
     freeAgent: Boolean(f.freeAgent),
+    minConsistency: minConsistency !== undefined ? String(minConsistency) : "",
+    minImportantMatches:
+      minImportantMatches !== undefined ? String(minImportantMatches) : "",
+    minProfessionalism:
+      minProfessionalism !== undefined ? String(minProfessionalism) : "",
+    maxInjuryProneness:
+      maxInjuryProneness !== undefined ? String(maxInjuryProneness) : "",
+    attrRules: normalizeAttrRules(f.attrRules),
   };
 }
 
 function hasActiveScoutFilters(f: ScoutFilters): boolean {
   return Boolean(
-    parseOptionalBound(f.maxAge, 14, 60) !== undefined ||
+    parseOptionalBound(f.minAge, 14, 65) !== undefined ||
+      parseOptionalBound(f.maxAge, 14, 65) !== undefined ||
       parseOptionalBound(f.minCa, 1, 200) !== undefined ||
+      parseOptionalBound(f.maxCa, 1, 200) !== undefined ||
       parseOptionalBound(f.minPa, 1, 200) !== undefined ||
+      parseOptionalBound(f.maxPa, 1, 200) !== undefined ||
+      parseOptionalBound(f.minGap, 1, 200) !== undefined ||
+      parseOptionalBound(f.maxWage, 1, 50_000_000) !== undefined ||
+      parseOptionalBound(f.contractExpiringMonths, 1, 60) !== undefined ||
+      f.nationality.trim() !== "" ||
+      f.gender !== "all" ||
       f.position.trim() !== "" ||
       f.role !== "" ||
-      f.freeAgent
+      f.freeAgent ||
+      parseOptionalBound(f.minConsistency, 1, 20) !== undefined ||
+      parseOptionalBound(f.minImportantMatches, 1, 20) !== undefined ||
+      parseOptionalBound(f.minProfessionalism, 1, 20) !== undefined ||
+      parseOptionalBound(f.maxInjuryProneness, 1, 20) !== undefined ||
+      f.attrRules.length > 0
   );
+}
+
+function countAdvancedScoutFilters(f: ScoutFilters): number {
+  let count = 0;
+  if (parseOptionalBound(f.contractExpiringMonths, 1, 60) !== undefined) count += 1;
+  if (parseOptionalBound(f.maxWage, 1, 50_000_000) !== undefined) count += 1;
+  if (f.nationality.trim() !== "") count += 1;
+  if (f.gender !== "all") count += 1;
+  if (parseOptionalBound(f.minConsistency, 1, 20) !== undefined) count += 1;
+  if (parseOptionalBound(f.minImportantMatches, 1, 20) !== undefined) count += 1;
+  if (parseOptionalBound(f.minProfessionalism, 1, 20) !== undefined) count += 1;
+  if (parseOptionalBound(f.maxInjuryProneness, 1, 20) !== undefined) count += 1;
+  count += f.attrRules.length;
+  return count;
 }
 
 function scoutFiltersEqual(a: ScoutFilters, b: ScoutFilters): boolean {
   return (
+    a.minAge.trim() === b.minAge.trim() &&
     a.maxAge.trim() === b.maxAge.trim() &&
     a.minCa.trim() === b.minCa.trim() &&
+    a.maxCa.trim() === b.maxCa.trim() &&
     a.minPa.trim() === b.minPa.trim() &&
+    a.maxPa.trim() === b.maxPa.trim() &&
+    a.minGap.trim() === b.minGap.trim() &&
+    a.maxWage.trim() === b.maxWage.trim() &&
+    a.contractExpiringMonths.trim() === b.contractExpiringMonths.trim() &&
+    a.nationality.trim().toLowerCase() === b.nationality.trim().toLowerCase() &&
+    a.gender === b.gender &&
     a.position.trim().toLowerCase() === b.position.trim().toLowerCase() &&
     a.role === b.role &&
-    a.freeAgent === b.freeAgent
+    a.freeAgent === b.freeAgent &&
+    a.minConsistency.trim() === b.minConsistency.trim() &&
+    a.minImportantMatches.trim() === b.minImportantMatches.trim() &&
+    a.minProfessionalism.trim() === b.minProfessionalism.trim() &&
+    a.maxInjuryProneness.trim() === b.maxInjuryProneness.trim() &&
+    serializeAttrRules(a.attrRules) === serializeAttrRules(b.attrRules)
   );
 }
 
@@ -320,12 +570,25 @@ function buildSearchSignature(
   return JSON.stringify({
     kind,
     q: rawQuery.trim(),
+    minAge: norm.minAge,
     maxAge: norm.maxAge,
     minCa: norm.minCa,
+    maxCa: norm.maxCa,
     minPa: norm.minPa,
+    maxPa: norm.maxPa,
+    minGap: norm.minGap,
+    maxWage: norm.maxWage,
+    exp: norm.contractExpiringMonths,
+    nat: norm.nationality.toLowerCase(),
+    gen: norm.gender,
     pos: norm.position.toLowerCase(),
     role: norm.role,
     fa: norm.freeAgent,
+    cons: norm.minConsistency,
+    imp: norm.minImportantMatches,
+    prof: norm.minProfessionalism,
+    inj: norm.maxInjuryProneness,
+    attrs: serializeAttrRules(norm.attrRules),
   });
 }
 
@@ -351,6 +614,11 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   lastScannedEnd,
   onLastScannedEndChange,
   onGlobalSearch,
+  presets = [],
+  onLoadShortlists,
+  onMassEditTargets,
+  massBusy = false,
+  massProgress = null,
 }) => {
   const initialCached =
     persistedDbUiCache && persistedDbUiCache.saveGuid === saveGuid
@@ -363,7 +631,13 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
       ? "global"
       : "scan";
   });
-  const effectiveMode: ViewMode = onGlobalSearch ? viewMode : "scan";
+  const effectiveMode: ViewMode =
+    viewMode === "global" && !onGlobalSearch
+      ? "scan"
+      : viewMode === "shortlist" && !onLoadShortlists
+      ? "scan"
+      : viewMode;
+  const showModeSwitcher = Boolean(onGlobalSearch || onLoadShortlists);
 
   // Global search state (restored from module cache per saveGuid)
   const [globalQuery, setGlobalQuery] = useState(
@@ -381,16 +655,24 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   );
   const globalSeqRef = useRef(0);
 
-  // Scan & Genie Scout state
+  // Scan & Advanced Genie Scout state
   const [loading, setLoading] = useState(false);
   const [progress, setProgress] = useState<SearchProgress | null>(null);
   const [chipFilter, setChipFilter] = useState<ChipFilter>("all");
   const [indexDraft, setIndexDraft] = useState(String(startIdx));
   const [indexDraftDirty, setIndexDraftDirty] = useState(false);
   const [scoutFilters, setScoutFilters] = useState<ScoutFilters>(() =>
-    initialCached ? { ...initialCached.scoutFilters } : EMPTY_SCOUT_FILTERS
+    initialCached
+      ? cloneScoutFilters(initialCached.scoutFilters)
+      : EMPTY_SCOUT_FILTERS
   );
-  // Also keep unused lifted lastSearchedQuery prop in sync when initial cache was empty
+  const [nlQuery, setNlQuery] = useState(() => initialCached?.nlQuery ?? "");
+  const [advancedOpen, setAdvancedOpen] = useState(
+    () => initialCached?.advancedOpen ?? false
+  );
+  const [attrPickerKey, setAttrPickerKey] = useState<string>("AttributePace");
+  const [attrPickerMin, setAttrPickerMin] = useState<string>("15");
+
   const _initialLastSearchedSig =
     initialCached?.lastSearchedSignature ??
     (lastSearchedQuery && lastSearchedQuery.trim()
@@ -404,6 +686,76 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   const [localLastScannedEnd, setLocalLastScannedEnd] = useState<number | null>(
     null
   );
+
+  // In-Game Shortlists state
+  const [shortlistKind, setShortlistKind] = useState<ShortlistKind>(
+    () => initialCached?.shortlistKind ?? "player"
+  );
+  const [shortlistList, setShortlistList] = useState<ShortlistSummary[]>(
+    () => initialCached?.shortlistList ?? []
+  );
+  const [shortlistSelectedIndex, setShortlistSelectedIndex] = useState<number>(
+    () => initialCached?.shortlistSelectedIndex ?? 0
+  );
+  const [shortlistItems, setShortlistItems] = useState<ScanItem[]>(
+    () => initialCached?.shortlistItems ?? []
+  );
+  const [shortlistLoaded, setShortlistLoaded] = useState<boolean>(
+    () => initialCached?.shortlistLoaded ?? false
+  );
+  const [shortlistLoading, setShortlistLoading] = useState<boolean>(false);
+  const [shortlistError, setShortlistError] = useState<string | null>(null);
+  const [shortlistQuery, setShortlistQuery] = useState<string>(
+    () => initialCached?.shortlistQuery ?? ""
+  );
+  const shortlistSeqRef = useRef(0);
+  const effectiveModeRef = useRef<ViewMode>(effectiveMode);
+  effectiveModeRef.current = effectiveMode;
+  const shortlistKindRef = useRef<ShortlistKind>(shortlistKind);
+  shortlistKindRef.current = shortlistKind;
+  const shortlistSelectedIndexRef = useRef<number>(shortlistSelectedIndex);
+  shortlistSelectedIndexRef.current = shortlistSelectedIndex;
+
+  // Universal Mass Edit selection & Portal dropdown state
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [localMassBusy, setLocalMassBusy] = useState(false);
+  const [presetMenuOpen, setPresetMenuOpen] = useState(false);
+  const [presetPopoverPos, setPresetPopoverPos] =
+    useState<PresetPopoverPos | null>(null);
+  const [portalAccent, setPortalAccent] = useState<string | undefined>(
+    undefined
+  );
+
+  const localMassBusyRef = useRef(false);
+  const presetMenuRef = useRef<HTMLDivElement | null>(null);
+  const presetTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const presetDropdownRef = useRef<HTMLDivElement | null>(null);
+
+  const normalizedMassProgress = useMemo(() => {
+    if (!massProgress) return null;
+    if ("done" in massProgress) {
+      return {
+        active: true,
+        done: massProgress.done,
+        total: massProgress.total,
+        currentName: massProgress.currentName,
+      };
+    }
+    if (!massProgress.active) return null;
+    return {
+      active: massProgress.active,
+      done: massProgress.current,
+      total: massProgress.total,
+      currentName: massProgress.label,
+    };
+  }, [massProgress]);
+
+  const effectiveMassBusy = Boolean(
+    massBusy || localMassBusy || normalizedMassProgress?.active
+  );
+  const massDisabled = !connected || effectiveMassBusy;
 
   const activeLastScannedEnd =
     lastScannedEnd !== undefined ? lastScannedEnd : localLastScannedEnd;
@@ -442,10 +794,11 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
       abortRef.current = true;
       scanSeqRef.current += 1;
       globalSeqRef.current += 1;
+      shortlistSeqRef.current += 1;
     };
   }, []);
 
-  // Persist UI state (mode, global search results, Scout filters) per saveGuid across tab switches
+  // Persist UI state (mode, global search results, Scout filters, shortlists) per saveGuid across tab switches
   useEffect(() => {
     persistedDbUiCache = {
       saveGuid,
@@ -454,8 +807,16 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
       globalResults,
       globalLastQuery,
       globalCat,
-      scoutFilters,
+      scoutFilters: cloneScoutFilters(scoutFilters),
+      nlQuery,
+      advancedOpen,
       lastSearchedSignature,
+      shortlistKind,
+      shortlistList,
+      shortlistSelectedIndex,
+      shortlistItems,
+      shortlistLoaded,
+      shortlistQuery,
     };
   }, [
     saveGuid,
@@ -465,10 +826,18 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
     globalLastQuery,
     globalCat,
     scoutFilters,
+    nlQuery,
+    advancedOpen,
     lastSearchedSignature,
+    shortlistKind,
+    shortlistList,
+    shortlistSelectedIndex,
+    shortlistItems,
+    shortlistLoaded,
+    shortlistQuery,
   ]);
 
-  // Abort in-flight scan/search and reset cache/pagination tracking when active save changes
+  // Abort in-flight scan/search/shortlist and reset cache/selection when active save changes
   useEffect(() => {
     if (prevSaveGuidRef.current !== saveGuid) {
       prevSaveGuidRef.current = saveGuid;
@@ -476,16 +845,29 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
       abortRef.current = true;
       scanSeqRef.current += 1;
       globalSeqRef.current += 1;
+      shortlistSeqRef.current += 1;
       setLoading(false);
       setProgress(null);
       setChipFilter("all");
       setIndexDraftDirty(false);
       setScoutFilters(EMPTY_SCOUT_FILTERS);
+      setNlQuery("");
+      setAdvancedOpen(false);
       setGlobalLoading(false);
       setGlobalQuery("");
       setGlobalResults([]);
       setGlobalLastQuery("");
       setGlobalCat("all");
+      setShortlistKind("player");
+      setShortlistList([]);
+      setShortlistSelectedIndex(0);
+      setShortlistItems([]);
+      setShortlistLoaded(false);
+      setShortlistLoading(false);
+      setShortlistError(null);
+      setShortlistQuery("");
+      setSelectedKeys(new Set());
+      setPresetMenuOpen(false);
       updateLastScannedEnd(null);
       updateLastSearchedQuery("");
       updateLastSearchedSignature("");
@@ -495,6 +877,90 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   useEffect(() => {
     setIndexDraft(String(startIdx));
   }, [startIdx]);
+
+  // Close preset popover whenever selection clears, disconnected, or busy
+  useEffect(() => {
+    if (selectedKeys.size === 0 || !connected || effectiveMassBusy) {
+      setPresetMenuOpen(false);
+    }
+  }, [selectedKeys.size, connected, effectiveMassBusy]);
+
+  // Compute viewport-safe fixed position for the Preset dropdown portal
+  const updatePresetPopoverPosition = useCallback(() => {
+    const btn = presetTriggerRef.current;
+    if (!btn) return;
+    const accentHost = btn.closest("[data-accent]");
+    setPortalAccent(accentHost?.getAttribute("data-accent") || undefined);
+    const rect = btn.getBoundingClientRect();
+    const viewportW = window.innerWidth;
+    const viewportH = window.innerHeight;
+    const menuWidth = 288; // w-72
+    const topSafeMargin = 60;
+    const bottomSafeMargin = 16;
+    const spaceAbove = rect.top - topSafeMargin;
+    const spaceBelow = viewportH - rect.bottom - bottomSafeMargin;
+    const rawRight = Math.max(16, viewportW - rect.right);
+    const clampedRight =
+      viewportW > menuWidth + 32
+        ? Math.min(viewportW - menuWidth - 16, rawRight)
+        : 16;
+
+    if (spaceAbove >= 200 || spaceAbove >= spaceBelow) {
+      setPresetPopoverPos({
+        bottom: Math.max(bottomSafeMargin, viewportH - rect.top + 8),
+        right: clampedRight,
+        maxHeight: Math.max(120, Math.min(260, Math.floor(spaceAbove))),
+      });
+    } else {
+      setPresetPopoverPos({
+        top: Math.min(viewportH - 136, rect.bottom + 8),
+        right: clampedRight,
+        maxHeight: Math.max(120, Math.min(260, Math.floor(spaceBelow))),
+      });
+    }
+  }, []);
+
+  // Close preset dropdown on outside click / Escape and keep synced on resize/scroll
+  useEffect(() => {
+    if (!presetMenuOpen) return;
+    updatePresetPopoverPosition();
+
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      const inTrigger =
+        presetMenuRef.current && presetMenuRef.current.contains(target);
+      const inDropdown =
+        presetDropdownRef.current && presetDropdownRef.current.contains(target);
+      if (!inTrigger && !inDropdown) {
+        setPresetMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPresetMenuOpen(false);
+    };
+    const onResize = () => updatePresetPopoverPosition();
+    const onScroll = (e: Event) => {
+      if (
+        presetDropdownRef.current &&
+        e.target instanceof Node &&
+        presetDropdownRef.current.contains(e.target)
+      ) {
+        return;
+      }
+      updatePresetPopoverPosition();
+    };
+
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("resize", onResize);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [presetMenuOpen, updatePresetPopoverPosition]);
 
   const trimmedBridgeVer = bridgeVersion.trim();
   const isV1Notice =
@@ -517,6 +983,11 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   const hasQuery = query.trim().length > 0;
   const scoutFiltersActive =
     scanKind === "person" && hasActiveScoutFilters(scoutFilters);
+  const advancedFilterCount = useMemo(
+    () => (scanKind === "person" ? countAdvancedScoutFilters(scoutFilters) : 0),
+    [scanKind, scoutFilters]
+  );
+  const nlParsed = useMemo(() => parseNaturalScoutQuery(nlQuery), [nlQuery]);
   const isMultiPageMode = hasQuery || scoutFiltersActive;
   const pageStep = isMultiPageMode
     ? SEARCH_PAGE_SIZE * MAX_SEARCH_PAGES
@@ -595,7 +1066,115 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
     return globalResults.filter((r) => r.kind === globalCat);
   }, [globalResults, globalCat]);
 
-  // ---------------- Database Scan & Scout ----------------
+  // ---------------- In-Game Shortlists ----------------
+
+  const loadShortlist = useCallback(
+    async (kind: ShortlistKind, index?: number, silentToast = false) => {
+      if (!onLoadShortlists || !connected) return;
+      const seq = ++shortlistSeqRef.current;
+      setShortlistLoading(true);
+      setShortlistError(null);
+      try {
+        const res = await onLoadShortlists(kind, index);
+        if (!mountedRef.current || shortlistSeqRef.current !== seq) return;
+        if (!res.ok) {
+          const msg = res.error || "Không thể đọc Shortlist từ FM27 Bridge.";
+          setShortlistError(msg);
+          if (!silentToast) {
+            onToast("Lỗi đọc Shortlist FM27", msg, "error");
+          }
+          return;
+        }
+        setShortlistKind(res.kind ?? kind);
+        setShortlistList(Array.isArray(res.shortlists) ? res.shortlists : []);
+        setShortlistSelectedIndex(
+          typeof res.selectedIndex === "number"
+            ? res.selectedIndex
+            : index ?? 0
+        );
+        setShortlistItems(Array.isArray(res.items) ? res.items : []);
+        setShortlistLoaded(true);
+      } catch (e) {
+        if (!mountedRef.current || shortlistSeqRef.current !== seq) return;
+        const msg = e instanceof Error ? e.message : String(e);
+        setShortlistError(msg);
+        if (!silentToast) {
+          onToast("Lỗi đọc Shortlist FM27", msg, "error");
+        }
+      } finally {
+        if (mountedRef.current && shortlistSeqRef.current === seq) {
+          setShortlistLoading(false);
+        }
+      }
+    },
+    [onLoadShortlists, connected, onToast]
+  );
+
+  // Auto-load shortlist on first entry when connected
+  useEffect(() => {
+    if (
+      effectiveMode === "shortlist" &&
+      connected &&
+      onLoadShortlists &&
+      !shortlistLoaded &&
+      !shortlistLoading &&
+      !shortlistError
+    ) {
+      loadShortlist(shortlistKind, undefined, true);
+    }
+  }, [
+    effectiveMode,
+    connected,
+    onLoadShortlists,
+    shortlistLoaded,
+    shortlistLoading,
+    shortlistError,
+    shortlistKind,
+    loadShortlist,
+  ]);
+
+  const handleSwitchShortlistKind = (nextKind: ShortlistKind) => {
+    if (nextKind === shortlistKind) return;
+    shortlistSeqRef.current += 1;
+    setSelectedKeys(new Set());
+    setPresetMenuOpen(false);
+    setShortlistQuery("");
+    setShortlistKind(nextKind);
+    setShortlistList([]);
+    setShortlistSelectedIndex(0);
+    setShortlistItems([]);
+    setShortlistError(null);
+    setShortlistLoaded(false);
+    if (connected && onLoadShortlists) {
+      loadShortlist(nextKind);
+    }
+  };
+
+  const handleSelectShortlistTab = (idx: number) => {
+    if (shortlistLoading) return;
+    if (idx === shortlistSelectedIndex && shortlistLoaded && !shortlistError) {
+      return;
+    }
+    setSelectedKeys(new Set());
+    setPresetMenuOpen(false);
+    setShortlistSelectedIndex(idx);
+    if (connected && onLoadShortlists) {
+      loadShortlist(shortlistKind, idx);
+    }
+  };
+
+  const filteredShortlistItems = useMemo(() => {
+    const trimmed = shortlistQuery.trim();
+    if (!trimmed) return shortlistItems;
+    return shortlistItems.filter((it) => {
+      const haystack = `${it.name} ${it.uid} ${it.nationality ?? ""} ${
+        it.position ?? ""
+      } ${it.clubName ?? ""}`;
+      return matchesQuery(haystack, trimmed);
+    });
+  }, [shortlistItems, shortlistQuery]);
+
+  // ---------------- Database Scan & Advanced Genie Scout ----------------
 
   const stopScan = () => {
     abortRef.current = true;
@@ -613,13 +1192,17 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
 
   const handleSwitchViewMode = (nextMode: ViewMode) => {
     if (nextMode === viewMode) return;
-    // Immediately abort any active multi-page scan or global search on mode switch
+    // Immediately abort any active multi-page scan, global search, or shortlist fetch on mode switch
     abortRef.current = true;
     scanSeqRef.current += 1;
     globalSeqRef.current += 1;
+    shortlistSeqRef.current += 1;
     setLoading(false);
     setProgress(null);
     setGlobalLoading(false);
+    setShortlistLoading(false);
+    setSelectedKeys(new Set());
+    setPresetMenuOpen(false);
     setViewMode(nextMode);
   };
 
@@ -631,8 +1214,12 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
     setProgress(null);
     setChipFilter("all");
     setIndexDraftDirty(false);
+    setSelectedKeys(new Set());
+    setPresetMenuOpen(false);
     if (nextKind !== "person") {
       setScoutFilters(EMPTY_SCOUT_FILTERS);
+      setNlQuery("");
+      setAdvancedOpen(false);
     }
     updateLastScannedEnd(null);
     updateLastSearchedQuery("");
@@ -679,19 +1266,59 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
       nextKind === "person"
         ? normalizeScoutFilters(nextFilters)
         : EMPTY_SCOUT_FILTERS;
-    if (nextKind === "person" && !scoutFiltersEqual(nextFilters, normalizedFilters)) {
+    if (
+      nextKind === "person" &&
+      !scoutFiltersEqual(nextFilters, normalizedFilters)
+    ) {
       setScoutFilters(normalizedFilters);
     }
     const usePersonFilters =
       nextKind === "person" && hasActiveScoutFilters(normalizedFilters);
+    const serializedAttrs = serializeAttrRules(normalizedFilters.attrRules);
     const filterParams = usePersonFilters
       ? {
           minCa: parseOptionalBound(normalizedFilters.minCa, 1, 200),
+          maxCa: parseOptionalBound(normalizedFilters.maxCa, 1, 200),
           minPa: parseOptionalBound(normalizedFilters.minPa, 1, 200),
-          maxAge: parseOptionalBound(normalizedFilters.maxAge, 14, 60),
+          maxPa: parseOptionalBound(normalizedFilters.maxPa, 1, 200),
+          minAge: parseOptionalBound(normalizedFilters.minAge, 14, 65),
+          maxAge: parseOptionalBound(normalizedFilters.maxAge, 14, 65),
+          minGap: parseOptionalBound(normalizedFilters.minGap, 1, 200),
+          maxWage: parseOptionalBound(normalizedFilters.maxWage, 1, 50_000_000),
+          contractExpiringMonths: parseOptionalBound(
+            normalizedFilters.contractExpiringMonths,
+            1,
+            60
+          ),
+          nationality: normalizedFilters.nationality.trim() || undefined,
+          gender:
+            normalizedFilters.gender !== "all"
+              ? normalizedFilters.gender
+              : undefined,
           freeAgent: normalizedFilters.freeAgent || undefined,
           role: normalizedFilters.role || undefined,
           position: normalizedFilters.position.trim() || undefined,
+          minConsistency: parseOptionalBound(
+            normalizedFilters.minConsistency,
+            1,
+            20
+          ),
+          minImportantMatches: parseOptionalBound(
+            normalizedFilters.minImportantMatches,
+            1,
+            20
+          ),
+          minProfessionalism: parseOptionalBound(
+            normalizedFilters.minProfessionalism,
+            1,
+            20
+          ),
+          maxInjuryProneness: parseOptionalBound(
+            normalizedFilters.maxInjuryProneness,
+            1,
+            20
+          ),
+          attrs: serializedAttrs || undefined,
         }
       : {};
 
@@ -875,13 +1502,68 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
     runScan(parsed, scanKind, query, normalizedFilters);
   };
 
+  const applyNaturalScoutQuery = () => {
+    if (loading || scanKind !== "person") return;
+    const trimmedNl = nlQuery.trim();
+    if (!trimmedNl) return;
+
+    const parsed = parseNaturalScoutQuery(trimmedNl);
+    const nextFilters: ScoutFilters = {
+      ...EMPTY_SCOUT_FILTERS,
+      minAge: parsed.minAge !== undefined ? String(parsed.minAge) : "",
+      maxAge: parsed.maxAge !== undefined ? String(parsed.maxAge) : "",
+      minCa: parsed.minCa !== undefined ? String(parsed.minCa) : "",
+      maxCa: parsed.maxCa !== undefined ? String(parsed.maxCa) : "",
+      minPa: parsed.minPa !== undefined ? String(parsed.minPa) : "",
+      maxPa: parsed.maxPa !== undefined ? String(parsed.maxPa) : "",
+      minGap: parsed.minGap !== undefined ? String(parsed.minGap) : "",
+      maxWage: parsed.maxWage !== undefined ? String(parsed.maxWage) : "",
+      contractExpiringMonths:
+        parsed.contractExpiringMonths !== undefined
+          ? String(parsed.contractExpiringMonths)
+          : "",
+      nationality: parsed.nationality ?? "",
+      gender: parsed.gender ?? "all",
+      position: parsed.position ?? "",
+      role: parsed.role ?? "",
+      freeAgent: Boolean(parsed.freeAgent),
+      minConsistency:
+        parsed.minConsistency !== undefined
+          ? String(parsed.minConsistency)
+          : "",
+      minImportantMatches:
+        parsed.minImportantMatches !== undefined
+          ? String(parsed.minImportantMatches)
+          : "",
+      minProfessionalism:
+        parsed.minProfessionalism !== undefined
+          ? String(parsed.minProfessionalism)
+          : "",
+      maxInjuryProneness:
+        parsed.maxInjuryProneness !== undefined
+          ? String(parsed.maxInjuryProneness)
+          : "",
+      attrRules: normalizeAttrRules(parsed.attrRules),
+    };
+
+    setScoutFilters(nextFilters);
+    onQueryChange(parsed.residualQuery);
+    if (countAdvancedScoutFilters(nextFilters) > 0) {
+      setAdvancedOpen(true);
+    }
+    if (!scanBlocked) {
+      runScan(0, "person", parsed.residualQuery, nextFilters);
+    }
+  };
+
   const applyScoutPreset = (preset: ScoutPresetChip) => {
     if (loading) return;
     const alreadyActive = scoutFiltersEqual(scoutFilters, preset.filters);
     const nextFilters = alreadyActive
       ? EMPTY_SCOUT_FILTERS
-      : { ...preset.filters };
+      : cloneScoutFilters(preset.filters);
     setScoutFilters(nextFilters);
+    setNlQuery("");
     if (alreadyActive) {
       setChipFilter("all");
       setIndexDraftDirty(false);
@@ -901,6 +1583,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
 
   const resetScoutFilters = () => {
     setScoutFilters(EMPTY_SCOUT_FILTERS);
+    setNlQuery("");
     setChipFilter("all");
     setIndexDraftDirty(false);
     updateLastScannedEnd(null);
@@ -909,6 +1592,29 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
     onStartIdxChange(0);
     setIndexDraft("0");
     onItemsChange([]);
+  };
+
+  const handleAddAttrRule = () => {
+    if (loading || !attrPickerKey) return;
+    const min = parseOptionalBound(attrPickerMin, 1, 20) ?? 15;
+    setAttrPickerMin(String(min));
+    setScoutFilters((prev) => {
+      const filtered = prev.attrRules.filter(
+        (r) => r.attrKey !== attrPickerKey
+      );
+      return {
+        ...prev,
+        attrRules: [...filtered, { attrKey: attrPickerKey, min }],
+      };
+    });
+  };
+
+  const handleRemoveAttrRule = (attrKey: string) => {
+    if (loading) return;
+    setScoutFilters((prev) => ({
+      ...prev,
+      attrRules: prev.attrRules.filter((r) => r.attrKey !== attrKey),
+    }));
   };
 
   const handlePrevPage = () => {
@@ -1027,6 +1733,613 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
     return items;
   }, [items, chipFilter]);
 
+  // ---------------- Universal Mass Edit Selection & Presets ----------------
+
+  const canMassEdit =
+    Boolean(onMassEditTargets) &&
+    ((effectiveMode === "scan" &&
+      (scanKind === "person" || scanKind === "club")) ||
+      effectiveMode === "shortlist");
+
+  const activeSourceItems = useMemo(
+    () => (effectiveMode === "shortlist" ? shortlistItems : items),
+    [effectiveMode, shortlistItems, items]
+  );
+
+  const activeVisibleItems = useMemo(
+    () =>
+      effectiveMode === "shortlist" ? filteredShortlistItems : filteredItems,
+    [effectiveMode, filteredShortlistItems, filteredItems]
+  );
+
+  const visibleSelectableItems = useMemo(
+    () => activeVisibleItems.filter(isSelectableScanItem),
+    [activeVisibleItems]
+  );
+
+  // Prune selections that no longer exist in current source items
+  useEffect(() => {
+    if (!canMassEdit) {
+      setSelectedKeys((prev) => (prev.size > 0 ? new Set() : prev));
+      return;
+    }
+    setSelectedKeys((prev) => {
+      if (prev.size === 0) return prev;
+      const valid = new Set(
+        activeSourceItems.filter(isSelectableScanItem).map((i) => i.refKey)
+      );
+      let changed = false;
+      const next = new Set<string>();
+      prev.forEach((k) => {
+        if (valid.has(k)) next.add(k);
+        else changed = true;
+      });
+      return changed ? next : prev;
+    });
+  }, [canMassEdit, activeSourceItems]);
+
+  const selectedTargets = useMemo<MassEditTarget[]>(() => {
+    if (!canMassEdit || selectedKeys.size === 0) return [];
+    const seen = new Set<string>();
+    const out: MassEditTarget[] = [];
+    for (const it of activeSourceItems) {
+      if (!selectedKeys.has(it.refKey) || seen.has(it.refKey)) continue;
+      const target = scanItemToMassTarget(it);
+      if (target) {
+        seen.add(it.refKey);
+        out.push(target);
+      }
+    }
+    return out;
+  }, [canMassEdit, selectedKeys, activeSourceItems]);
+
+  const visibleSelectedCount = useMemo(
+    () =>
+      visibleSelectableItems.filter((it) => selectedKeys.has(it.refKey)).length,
+    [visibleSelectableItems, selectedKeys]
+  );
+
+  const hiddenSelectedCount = Math.max(
+    0,
+    selectedTargets.length - visibleSelectedCount
+  );
+
+  const allVisibleSelected =
+    visibleSelectableItems.length > 0 &&
+    visibleSelectableItems.every((it) => selectedKeys.has(it.refKey));
+
+  const isClubMassSelection =
+    selectedTargets.length > 0 &&
+    selectedTargets.every((t) => t.kind === "club");
+  const playerMassTargets = useMemo(
+    () => selectedTargets.filter((t) => t.kind === "person" && !t.isStaff),
+    [selectedTargets]
+  );
+  const staffMassTargets = useMemo(
+    () => selectedTargets.filter((t) => t.kind === "person" && t.isStaff),
+    [selectedTargets]
+  );
+  const hasSelectedPlayers = playerMassTargets.length > 0;
+  const hasSelectedStaff = staffMassTargets.length > 0;
+
+  const selectionSummaryText = useMemo(() => {
+    const n = selectedTargets.length;
+    if (isClubMassSelection) return `Đã chọn ${n} CLB`;
+    if (hasSelectedPlayers && !hasSelectedStaff) return `Đã chọn ${n} cầu thủ`;
+    if (hasSelectedStaff && !hasSelectedPlayers) return `Đã chọn ${n} HLV/NS`;
+    return `Đã chọn ${n} cầu thủ/HLV`;
+  }, [
+    selectedTargets.length,
+    isClubMassSelection,
+    hasSelectedPlayers,
+    hasSelectedStaff,
+  ]);
+
+  const presetSections = useMemo(() => {
+    const builtInIds = new Set(BUILT_IN_PRESETS.map((p) => p.id));
+    const customList = presets.filter((p) => !p.builtIn && !builtInIds.has(p.id));
+
+    const getByCat = (cat: "Player" | "Staff" | "Club") => ({
+      custom: customList.filter(
+        (p) => normalizePresetCategory(p.category) === cat
+      ),
+      builtIn: BUILT_IN_PRESETS.filter(
+        (p) => normalizePresetCategory(p.category) === cat
+      ),
+    });
+
+    const sections: Array<{ id: string; title: string; items: PresetItem[] }> =
+      [];
+
+    if (isClubMassSelection) {
+      const club = getByCat("Club");
+      if (club.custom.length > 0) {
+        sections.push({
+          id: "club_custom",
+          title: "Preset CLB cá nhân",
+          items: club.custom,
+        });
+      }
+      if (club.builtIn.length > 0) {
+        sections.push({
+          id: "club_builtin",
+          title: "Preset CLB có sẵn",
+          items: club.builtIn,
+        });
+      }
+      return sections;
+    }
+
+    if (hasSelectedPlayers) {
+      const player = getByCat("Player");
+      if (player.custom.length > 0) {
+        sections.push({
+          id: "player_custom",
+          title: "Preset Cầu thủ cá nhân",
+          items: player.custom,
+        });
+      }
+      if (player.builtIn.length > 0) {
+        sections.push({
+          id: "player_builtin",
+          title: "Preset Cầu thủ có sẵn",
+          items: player.builtIn,
+        });
+      }
+    }
+
+    if (hasSelectedStaff) {
+      const staff = getByCat("Staff");
+      if (staff.custom.length > 0) {
+        sections.push({
+          id: "staff_custom",
+          title: "Preset HLV / Nhân sự cá nhân",
+          items: staff.custom,
+        });
+      }
+      if (staff.builtIn.length > 0) {
+        sections.push({
+          id: "staff_builtin",
+          title: "Preset HLV / Nhân sự có sẵn",
+          items: staff.builtIn,
+        });
+      }
+    }
+
+    return sections;
+  }, [presets, isClubMassSelection, hasSelectedPlayers, hasSelectedStaff]);
+
+  const toggleSelectItem = (it: ScanItem) => {
+    if (!connected || effectiveMassBusy || !isSelectableScanItem(it)) return;
+    setSelectedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(it.refKey)) next.delete(it.refKey);
+      else next.add(it.refKey);
+      return next;
+    });
+  };
+
+  const handleSelectAllVisible = () => {
+    if (!connected || effectiveMassBusy) return;
+    setSelectedKeys((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        visibleSelectableItems.forEach((it) => next.delete(it.refKey));
+      } else {
+        visibleSelectableItems.forEach((it) => next.add(it.refKey));
+      }
+      return next;
+    });
+  };
+
+  const keepOnlyVisibleSelected = () => {
+    if (effectiveMassBusy) return;
+    setSelectedKeys((prev) => {
+      const visible = new Set(visibleSelectableItems.map((it) => it.refKey));
+      const next = new Set<string>();
+      prev.forEach((k) => {
+        if (visible.has(k)) next.add(k);
+      });
+      return next;
+    });
+  };
+
+  const clearSelection = () => {
+    if (effectiveMassBusy) return;
+    setSelectedKeys(new Set());
+    setPresetMenuOpen(false);
+  };
+
+  const runMassEdit = async (
+    mode: DatabaseMassEditMode,
+    targetsOverride?: MassEditTarget[]
+  ) => {
+    const targets = targetsOverride ?? selectedTargets;
+    if (
+      !onMassEditTargets ||
+      !connected ||
+      targets.length === 0 ||
+      localMassBusyRef.current ||
+      massBusy
+    ) {
+      return;
+    }
+    const wasShortlistMode = effectiveMode === "shortlist";
+    localMassBusyRef.current = true;
+    setPresetMenuOpen(false);
+    setLocalMassBusy(true);
+    try {
+      await onMassEditTargets(targets, mode);
+      if (
+        mountedRef.current &&
+        wasShortlistMode &&
+        effectiveModeRef.current === "shortlist" &&
+        onLoadShortlists
+      ) {
+        void loadShortlist(
+          shortlistKindRef.current,
+          shortlistSelectedIndexRef.current,
+          true
+        );
+      }
+    } finally {
+      localMassBusyRef.current = false;
+      setLocalMassBusy(false);
+    }
+  };
+
+  const massPct =
+    normalizedMassProgress && normalizedMassProgress.total > 0
+      ? Math.min(
+          100,
+          Math.round(
+            (normalizedMassProgress.done / normalizedMassProgress.total) * 100
+          )
+        )
+      : 0;
+
+  // ---------------- Reusable Rich Scout / Shortlist Card ----------------
+
+  const renderEntityCard = (it: ScanItem, keyPrefix: string) => {
+    const badge = getKindBadge(it.kind, dark);
+    const isPerson = it.kind === "player" || it.kind === "staff";
+    const paNum = it.pa ?? 0;
+    const effPa = effectivePotential(paNum);
+    const paBadge = it.pa !== undefined ? formatPotentialBadge(it.pa) : null;
+    const formattedWage = formatWeeklyWage(it.wage, currencySymbol);
+    const formattedExpiry = formatContractExpiry(it.contractExpiry);
+    const hasHiddenAttrs =
+      isPerson &&
+      ((it.consistency ?? 0) > 0 ||
+        (it.importantMatches ?? 0) > 0 ||
+        (it.professionalism ?? 0) > 0 ||
+        (it.injuryProneness ?? 0) > 0);
+    const matchedAttrEntries =
+      isPerson && it.attrValues
+        ? Object.entries(it.attrValues).filter(
+            ([, val]) =>
+              typeof val === "number" && Number.isFinite(val) && val > 0
+          )
+        : [];
+
+    const selectable = canMassEdit && isSelectableScanItem(it);
+    const isSelected = selectable && selectedKeys.has(it.refKey);
+    const indexLabel =
+      typeof it.index === "number" && it.index >= 0
+        ? `#${it.index} · UID ${it.uid}`
+        : `UID ${it.uid}`;
+
+    const openEntity = () => {
+      if (!connected) return;
+      onOpenRef(it.refKey, mapScanKindToEntityKind(it.kind), it.name, it.uid);
+    };
+
+    return (
+      <div
+        key={`${keyPrefix}-${it.kind}-${it.index}-${it.uid}-${it.refKey}`}
+        role="button"
+        tabIndex={connected ? 0 : -1}
+        aria-disabled={!connected}
+        title={!connected ? "Chưa kết nối FM27" : undefined}
+        onClick={openEntity}
+        onKeyDown={(e) => {
+          if (!connected) return;
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            openEntity();
+          }
+        }}
+        style={
+          isSelected
+            ? { boxShadow: "inset 3px 0 0 var(--accent)" }
+            : undefined
+        }
+        className={`rounded-[12px] p-3.5 text-left transition-all duration-150 group flex flex-col justify-between gap-2 outline-none ${
+          isSelected
+            ? "bg-accent-soft"
+            : "surface-elevated hover:bg-[var(--bg-elevated-hover)]"
+        } ${
+          connected
+            ? "hover:-translate-y-[1px] cursor-pointer"
+            : "opacity-50 cursor-not-allowed"
+        }`}
+      >
+        <div className="space-y-1.5">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2 min-w-0 flex-1">
+              {selectable && (
+                <button
+                  type="button"
+                  disabled={!connected || effectiveMassBusy}
+                  aria-label={
+                    isSelected ? `Bỏ chọn ${it.name}` : `Chọn ${it.name}`
+                  }
+                  aria-pressed={isSelected}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleSelectItem(it);
+                  }}
+                  onKeyDown={(e) => e.stopPropagation()}
+                  className={`mt-0.5 w-[18px] h-[18px] rounded-[6px] shrink-0 flex items-center justify-center transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                    isSelected
+                      ? "bg-accent"
+                      : dark
+                      ? "bg-[var(--bg-well)] hover:bg-[var(--bg-card)]"
+                      : "surface-card hover:bg-[var(--bg-card-hover)]"
+                  }`}
+                >
+                  {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                </button>
+              )}
+              <div className="min-w-0 flex-1">
+                <div className="text-[13.5px] font-semibold ink-primary truncate group-hover:text-accent transition-colors">
+                  {it.name}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              {isPerson && it.position && (
+                <span className="surface-well px-1.5 py-0.5 rounded-[6px] text-[10px] font-bold ink-primary uppercase tracking-wide">
+                  {it.position}
+                </span>
+              )}
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${badge.cls}`}
+              >
+                {badge.label}
+              </span>
+            </div>
+          </div>
+
+          {/* Rich Person metadata row */}
+          {isPerson &&
+            ((it.age ?? 0) > 0 ||
+              it.nationality ||
+              it.clubName ||
+              it.isUnemployed ||
+              it.isInjured ||
+              it.isFemale) && (
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] ink-secondary">
+                {(it.age ?? 0) > 0 && (
+                  <span className="font-semibold tabular-nums ink-primary">
+                    {it.age}t
+                  </span>
+                )}
+                {it.nationality && (
+                  <span className="truncate max-w-[110px]">
+                    {it.nationality}
+                  </span>
+                )}
+                {it.clubName ? (
+                  <span className="truncate max-w-[140px] ink-muted">
+                    · {it.clubName}
+                  </span>
+                ) : it.isUnemployed ? (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold ${
+                      dark
+                        ? "bg-emerald-500/15 text-emerald-300"
+                        : "bg-emerald-600/12 text-emerald-700"
+                    }`}
+                  >
+                    Tự do
+                  </span>
+                ) : null}
+                {it.isFemale && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold ${
+                      dark
+                        ? "bg-pink-500/15 text-pink-300"
+                        : "bg-pink-600/12 text-pink-700"
+                    }`}
+                  >
+                    Nữ
+                  </span>
+                )}
+                {it.isInjured && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold ${
+                      dark
+                        ? "bg-rose-500/15 text-rose-300"
+                        : "bg-rose-600/12 text-rose-700"
+                    }`}
+                  >
+                    Chấn thương
+                  </span>
+                )}
+              </div>
+            )}
+
+          {/* Value / Wage / Contract Expiry strip */}
+          {isPerson && (it.value || formattedWage || formattedExpiry) && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] ink-muted tabular-nums">
+              {it.value && <span className="truncate">Giá {it.value}</span>}
+              {formattedWage && (
+                <span className="truncate">
+                  {it.value ? "· " : ""}Lương {formattedWage}
+                </span>
+              )}
+              {formattedExpiry && (
+                <span
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold ${
+                    dark
+                      ? "bg-amber-500/15 text-amber-300"
+                      : "bg-amber-500/14 text-amber-700"
+                  }`}
+                >
+                  <Calendar className="w-2.5 h-2.5 shrink-0" />
+                  HĐ {formattedExpiry}
+                </span>
+              )}
+            </div>
+          )}
+
+          {/* Matched Individual Attribute Pills */}
+          {matchedAttrEntries.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1 pt-0.5 text-[10px] font-bold tabular-nums">
+              {matchedAttrEntries.map(([attrKey, attrVal]) => {
+                const opt = getScoutAttrOption(attrKey);
+                const label =
+                  opt?.label ?? attrKey.replace(/^Attribute/, "");
+                return (
+                  <span
+                    key={attrKey}
+                    className="bg-accent-soft text-accent px-1.5 py-0.5 rounded-[5px]"
+                  >
+                    {label} {attrVal}
+                  </span>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Subtle Hidden Attributes Badges */}
+          {hasHiddenAttrs && (
+            <div className="flex flex-wrap items-center gap-1 pt-0.5 text-[10px] font-semibold tabular-nums">
+              {(it.consistency ?? 0) > 0 && (
+                <span className="surface-well px-1.5 py-0.5 rounded-[5px] ink-secondary">
+                  Ổn định {it.consistency}
+                </span>
+              )}
+              {(it.importantMatches ?? 0) > 0 && (
+                <span className="surface-well px-1.5 py-0.5 rounded-[5px] ink-secondary">
+                  Trận lớn {it.importantMatches}
+                </span>
+              )}
+              {(it.professionalism ?? 0) > 0 && (
+                <span className="surface-well px-1.5 py-0.5 rounded-[5px] ink-secondary">
+                  Chuyên nghiệp {it.professionalism}
+                </span>
+              )}
+              {(it.injuryProneness ?? 0) > 0 && (
+                <span
+                  className={`px-1.5 py-0.5 rounded-[5px] ${
+                    (it.injuryProneness ?? 0) >= 14
+                      ? dark
+                        ? "bg-rose-500/15 text-rose-300"
+                        : "bg-rose-600/12 text-rose-700"
+                      : "surface-well ink-muted"
+                  }`}
+                >
+                  Dễ chấn thương {it.injuryProneness}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center justify-between gap-2 text-[11.5px] tabular-nums pt-0.5">
+          <span className="font-mono-code ink-muted truncate">{indexLabel}</span>
+
+          {it.kind === "club" ? (
+            <span className="font-semibold text-accent shrink-0">
+              Rep {it.reputation ?? "—"} ·{" "}
+              {formatMoney(it.balance, currencySymbol)}
+            </span>
+          ) : isPerson ? (
+            <span className="inline-flex items-center gap-1.5 shrink-0 font-semibold">
+              <span className="text-accent">CA {it.ca ?? "—"}</span>
+              <span className="ink-muted">/</span>
+              <span
+                title={
+                  paBadge?.isDynamic ? `PA động ${paBadge.label}` : undefined
+                }
+                className={
+                  effPa >= 170
+                    ? dark
+                      ? "text-amber-400"
+                      : "text-amber-600"
+                    : dark
+                    ? "text-sky-300"
+                    : "text-sky-600"
+                }
+              >
+                PA {paBadge ? paBadge.label : "—"}
+              </span>
+            </span>
+          ) : (
+            <span className="font-semibold text-accent shrink-0">
+              {it.reputation !== undefined
+                ? `Rep ${it.reputation.toLocaleString("en-US")}`
+                : "Mở Trình sửa →"}
+            </span>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  // ---------------- Reusable Mass Edit Toolbar Strip ----------------
+
+  const renderMassSelectionBar = () => {
+    if (!canMassEdit || visibleSelectableItems.length === 0) return null;
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            disabled={!connected || effectiveMassBusy}
+            onClick={handleSelectAllVisible}
+            className={`inline-flex items-center gap-1.5 h-7 px-3 rounded-[8px] text-[11.5px] font-semibold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+              allVisibleSelected
+                ? "bg-accent-soft text-accent"
+                : "btn-tonal ink-secondary hover:ink-primary"
+            }`}
+          >
+            <Check className="w-3.5 h-3.5" />
+            <span>
+              Chọn tất cả đang hiển thị ({visibleSelectableItems.length})
+            </span>
+          </button>
+
+          {selectedKeys.size > 0 && (
+            <button
+              type="button"
+              disabled={effectiveMassBusy}
+              onClick={clearSelection}
+              className="btn-ghost inline-flex items-center gap-1 h-7 px-2.5 rounded-[8px] text-[11.5px] font-medium cursor-pointer disabled:opacity-45"
+            >
+              <X className="w-3.5 h-3.5" />
+              Bỏ chọn
+            </button>
+          )}
+        </div>
+
+        {selectedTargets.length > 0 && (
+          <span className="px-2.5 py-0.5 rounded-full bg-accent-soft text-accent text-[11px] font-bold tabular-nums">
+            {selectionSummaryText}
+          </span>
+        )}
+      </div>
+    );
+  };
+
+  const hasCustomExpiryOption =
+    scoutFilters.contractExpiringMonths.trim() !== "" &&
+    scoutFilters.contractExpiringMonths.trim() !== "6" &&
+    scoutFilters.contractExpiringMonths.trim() !== "12";
+
   return (
     <div className="space-y-4">
       {/* Search & Controls Panel */}
@@ -1039,29 +2352,36 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
             <p className="text-[12.5px] ink-secondary mt-0.5">
               {effectiveMode === "global"
                 ? "Tìm kiếm tức thì toàn bộ Cầu thủ, HLV, CLB, Giải đấu, Quốc gia & Đội tuyển QG qua nhân C++ FM27."
-                : "Quét bảng CLB, Cầu thủ / HLV, Giải đấu, Quốc gia & Đội tuyển QG kèm bộ lọc Wonderkid Scout."}
+                : effectiveMode === "shortlist"
+                ? "Đọc trực tiếp Shortlist Cầu thủ & Nhân sự từ FM27 để theo dõi và chỉnh sửa hàng loạt."
+                : "Quét Database kèm Advanced Genie Scout Pro (tìm ngôn ngữ tự nhiên, HĐ, lương, chỉ số lẻ & ẩn) và Mass Edit."}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {onGlobalSearch && (
-              <div className="surface-well inline-flex p-1 rounded-[10px] items-center gap-0.5">
-                <button
-                  type="button"
-                  onClick={() => handleSwitchViewMode("global")}
-                  className={`inline-flex items-center gap-1.5 h-7 px-3 rounded-[7px] text-[12px] font-semibold transition cursor-pointer whitespace-nowrap ${
-                    effectiveMode === "global"
-                      ? "surface-card ink-primary"
-                      : "ink-secondary hover:ink-primary"
-                  }`}
-                >
-                  <Zap
-                    className={`w-3.5 h-3.5 ${
-                      effectiveMode === "global" ? "text-accent" : "opacity-75"
+            {showModeSwitcher && (
+              <div className="surface-well inline-flex flex-wrap p-1 rounded-[10px] items-center gap-0.5">
+                {onGlobalSearch && (
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchViewMode("global")}
+                    className={`inline-flex items-center gap-1.5 h-7 px-3 rounded-[7px] text-[12px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                      effectiveMode === "global"
+                        ? "surface-card ink-primary"
+                        : "ink-secondary hover:ink-primary"
                     }`}
-                  />
-                  Tìm nhanh toàn cầu
-                </button>
+                  >
+                    <Zap
+                      className={`w-3.5 h-3.5 ${
+                        effectiveMode === "global"
+                          ? "text-accent"
+                          : "opacity-75"
+                      }`}
+                    />
+                    Tìm nhanh toàn cầu
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={() => handleSwitchViewMode("scan")}
@@ -1076,8 +2396,29 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                       effectiveMode === "scan" ? "text-accent" : "opacity-75"
                     }`}
                   />
-                  Quét & Lọc Scout
+                  Advanced Genie Scout
                 </button>
+
+                {onLoadShortlists && (
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchViewMode("shortlist")}
+                    className={`inline-flex items-center gap-1.5 h-7 px-3 rounded-[7px] text-[12px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                      effectiveMode === "shortlist"
+                        ? "surface-card ink-primary"
+                        : "ink-secondary hover:ink-primary"
+                    }`}
+                  >
+                    <Bookmark
+                      className={`w-3.5 h-3.5 ${
+                        effectiveMode === "shortlist"
+                          ? "text-accent"
+                          : "opacity-75"
+                      }`}
+                    />
+                    Shortlist FM27
+                  </button>
+                )}
               </div>
             )}
 
@@ -1178,8 +2519,128 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
               </div>
             )}
           </div>
+        ) : effectiveMode === "shortlist" ? (
+          /* ================= IN-GAME SHORTLISTS MODE ================= */
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="surface-well inline-flex p-1 rounded-[10px] items-center gap-0.5">
+                <button
+                  type="button"
+                  disabled={shortlistLoading}
+                  onClick={() => handleSwitchShortlistKind("player")}
+                  className={`inline-flex items-center gap-1.5 h-7 px-3 rounded-[7px] text-[12px] font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                    shortlistKind === "player"
+                      ? "surface-card ink-primary"
+                      : "ink-secondary hover:ink-primary"
+                  }`}
+                >
+                  <Users
+                    className={`w-3.5 h-3.5 ${
+                      shortlistKind === "player" ? "text-accent" : "opacity-75"
+                    }`}
+                  />
+                  Shortlist Cầu thủ
+                </button>
+                <button
+                  type="button"
+                  disabled={shortlistLoading}
+                  onClick={() => handleSwitchShortlistKind("staff")}
+                  className={`inline-flex items-center gap-1.5 h-7 px-3 rounded-[7px] text-[12px] font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                    shortlistKind === "staff"
+                      ? "surface-card ink-primary"
+                      : "ink-secondary hover:ink-primary"
+                  }`}
+                >
+                  <Briefcase
+                    className={`w-3.5 h-3.5 ${
+                      shortlistKind === "staff" ? "text-accent" : "opacity-75"
+                    }`}
+                  />
+                  Shortlist Nhân sự / HLV
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[220px] justify-end">
+                <div className="surface-well flex items-center gap-2 flex-1 max-w-sm h-9 px-3 rounded-[10px]">
+                  <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
+                  <input
+                    value={shortlistQuery}
+                    onChange={(e) => setShortlistQuery(e.target.value)}
+                    placeholder="Lọc nhanh tên, vị trí, CLB, quốc tịch..."
+                    className="flex-1 bg-transparent outline-none text-[12.5px] ink-primary placeholder:text-[var(--ink-muted)]"
+                  />
+                  {shortlistQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setShortlistQuery("")}
+                      className="p-0.5 rounded-md btn-ghost cursor-pointer"
+                      title="Xóa từ khóa lọc"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={!connected || shortlistLoading}
+                  title={!connected ? "Chưa kết nối FM27" : "Tải lại Shortlist từ FM27"}
+                  onClick={() =>
+                    loadShortlist(
+                      shortlistKind,
+                      shortlistLoaded ? shortlistSelectedIndex : undefined
+                    )
+                  }
+                  className="btn-tonal inline-flex items-center gap-1.5 h-9 px-3.5 rounded-[10px] text-[12.5px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${
+                      shortlistLoading ? "animate-spin text-accent" : ""
+                    }`}
+                  />
+                  Tải lại
+                </button>
+              </div>
+            </div>
+
+            {shortlistList.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {shortlistList.map((sl) => {
+                    const active = sl.index === shortlistSelectedIndex;
+                    return (
+                      <button
+                        key={`${shortlistKind}-${sl.index}`}
+                        type="button"
+                        disabled={shortlistLoading || !connected}
+                        onClick={() => handleSelectShortlistTab(sl.index)}
+                        className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-[12px] font-semibold transition cursor-pointer disabled:opacity-50 ${
+                          active
+                            ? "bg-accent"
+                            : "surface-elevated ink-secondary hover:ink-primary"
+                        }`}
+                      >
+                        <Bookmark className="w-3 h-3 shrink-0" />
+                        <span className="truncate max-w-[180px]">{sl.name}</span>
+                        {sl.countText && (
+                          <span className="tabular-nums opacity-80 text-[11px]">
+                            ({sl.countText})
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="text-[11.5px] ink-muted tabular-nums">
+                  Hiển thị {filteredShortlistItems.length} /{" "}
+                  {shortlistItems.length} bản ghi
+                </div>
+              </div>
+            )}
+          </div>
         ) : (
-          /* ================= SCAN & GENIE SCOUT MODE ================= */
+          /* ================= SCAN & ADVANCED GENIE SCOUT PRO MODE ================= */
           <>
             {/* Segmented Entity Selector + Index + Search */}
             <div className="flex flex-wrap items-center gap-2.5">
@@ -1327,14 +2788,89 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
               </div>
             </div>
 
-            {/* Genie Scout / Wonderkid Filter Bar (Person Mode) */}
+            {/* Full Advanced Genie Scout Pro Panel (Person Mode) */}
             {scanKind === "person" && (
-              <div className="surface-elevated rounded-[13px] p-3.5 space-y-3">
+              <div className="surface-elevated rounded-[14px] p-4 space-y-3.5">
+                {/* Natural-Language Quick Scout Bar */}
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="surface-well flex items-center gap-2.5 flex-1 min-w-[260px] h-10 px-3.5 rounded-[11px]">
+                      <Wand2 className="w-4 h-4 text-accent shrink-0" />
+                      <input
+                        disabled={loading}
+                        value={nlQuery}
+                        onChange={(e) => setNlQuery(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.nativeEvent.isComposing || e.keyCode === 229) {
+                            return;
+                          }
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            applyNaturalScoutQuery();
+                          }
+                        }}
+                        placeholder='Gõ nhanh kiểu FMRTE: "wonderkid ST pace>15 fin>=14 pa>165 age<=21 exp<=12m"...'
+                        className="flex-1 bg-transparent outline-none text-[12.5px] ink-primary placeholder:text-[var(--ink-muted)] disabled:opacity-50"
+                      />
+                      {nlQuery && (
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={() => setNlQuery("")}
+                          className="p-0.5 rounded-md btn-ghost cursor-pointer disabled:opacity-40"
+                          title="Xóa lệnh tìm nhanh"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={scanBlocked || loading || !nlQuery.trim()}
+                      title={
+                        !connected
+                          ? "Chưa kết nối FM27"
+                          : "Phân tích lệnh, điền toàn bộ bộ lọc và quét ngay"
+                      }
+                      onClick={applyNaturalScoutQuery}
+                      className="btn-primary inline-flex items-center gap-1.5 h-10 px-4 rounded-[11px] text-[12.5px] cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      Áp & Quét
+                    </button>
+                  </div>
+
+                  {/* Live Parsed Natural-Language Summary Chips */}
+                  {(nlParsed.summaryChips.length > 0 ||
+                    nlParsed.residualQuery) && (
+                    <div className="flex flex-wrap items-center gap-1.5 px-1">
+                      <span className="text-[11px] font-semibold ink-muted mr-0.5">
+                        Đã phân tích:
+                      </span>
+                      {nlParsed.summaryChips.map((chip, idx) => (
+                        <span
+                          key={`${chip}-${idx}`}
+                          className="px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[11px] font-semibold"
+                        >
+                          {chip}
+                        </span>
+                      ))}
+                      {nlParsed.residualQuery && (
+                        <span className="px-2 py-0.5 rounded-full surface-card ink-secondary text-[11px] font-semibold">
+                          Từ khóa: &ldquo;{nlParsed.residualQuery}&rdquo;
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Preset Quick-Chips Header */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="inline-flex items-center gap-1.5 text-[11.5px] font-bold uppercase tracking-wide ink-secondary mr-1">
                       <Sparkles className="w-3.5 h-3.5 text-accent" />
-                      Bộ lọc Scout / Wonderkid
+                      Bộ lọc Scout Pro
                     </span>
 
                     {SCOUT_PRESETS.map((preset) => {
@@ -1360,7 +2896,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                     })}
                   </div>
 
-                  {scoutFiltersActive && (
+                  {(scoutFiltersActive || nlQuery.trim()) && (
                     <button
                       type="button"
                       disabled={loading}
@@ -1373,7 +2909,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                   )}
                 </div>
 
-                {/* Compact Numeric & Role Filter Inputs */}
+                {/* Row 1: Core Numeric, Position, Role & Free Agent Filters */}
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="surface-well flex items-center gap-2 h-8 px-2.5 rounded-[9px]">
                     <span className="text-[11px] font-medium ink-muted whitespace-nowrap">
@@ -1382,7 +2918,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                     <input
                       type="number"
                       min={14}
-                      max={60}
+                      max={65}
                       disabled={loading}
                       value={scoutFilters.maxAge}
                       onChange={(e) =>
@@ -1393,7 +2929,11 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                       }
                       onBlur={() =>
                         setScoutFilters((prev) => {
-                          const clamped = parseOptionalBound(prev.maxAge, 14, 60);
+                          const clamped = parseOptionalBound(
+                            prev.maxAge,
+                            14,
+                            65
+                          );
                           return {
                             ...prev,
                             maxAge: clamped !== undefined ? String(clamped) : "",
@@ -1401,20 +2941,22 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                         })
                       }
                       onKeyDown={(e) => {
-                        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) {
+                          return;
+                        }
                         if (e.key === "Enter") {
                           e.preventDefault();
                           commitIndexAndScan();
                         }
                       }}
                       placeholder="21"
-                      className="w-12 bg-transparent outline-none text-[12px] font-semibold tabular-nums ink-primary placeholder:text-[var(--ink-muted)] placeholder:opacity-55"
+                      className="w-11 bg-transparent outline-none text-[12px] font-semibold tabular-nums ink-primary placeholder:text-[var(--ink-muted)] placeholder:opacity-55"
                     />
                   </div>
 
                   <div className="surface-well flex items-center gap-2 h-8 px-2.5 rounded-[9px]">
                     <span className="text-[11px] font-medium ink-muted whitespace-nowrap">
-                      CA tối thiểu
+                      CA min
                     </span>
                     <input
                       type="number"
@@ -1438,20 +2980,22 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                         })
                       }
                       onKeyDown={(e) => {
-                        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) {
+                          return;
+                        }
                         if (e.key === "Enter") {
                           e.preventDefault();
                           commitIndexAndScan();
                         }
                       }}
                       placeholder="140"
-                      className="w-12 bg-transparent outline-none text-[12px] font-semibold tabular-nums ink-primary placeholder:text-[var(--ink-muted)] placeholder:opacity-55"
+                      className="w-11 bg-transparent outline-none text-[12px] font-semibold tabular-nums ink-primary placeholder:text-[var(--ink-muted)] placeholder:opacity-55"
                     />
                   </div>
 
                   <div className="surface-well flex items-center gap-2 h-8 px-2.5 rounded-[9px]">
                     <span className="text-[11px] font-medium ink-muted whitespace-nowrap">
-                      PA tối thiểu
+                      PA min
                     </span>
                     <input
                       type="number"
@@ -1475,18 +3019,66 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                         })
                       }
                       onKeyDown={(e) => {
-                        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) {
+                          return;
+                        }
                         if (e.key === "Enter") {
                           e.preventDefault();
                           commitIndexAndScan();
                         }
                       }}
                       placeholder="160"
-                      className="w-12 bg-transparent outline-none text-[12px] font-semibold tabular-nums ink-primary placeholder:text-[var(--ink-muted)] placeholder:opacity-55"
+                      className="w-11 bg-transparent outline-none text-[12px] font-semibold tabular-nums ink-primary placeholder:text-[var(--ink-muted)] placeholder:opacity-55"
                     />
                   </div>
 
-                  <div className="surface-well flex items-center gap-2 h-8 px-2.5 rounded-[9px] min-w-[165px]">
+                  <div
+                    className="surface-well flex items-center gap-2 h-8 px-2.5 rounded-[9px]"
+                    title="Dư địa phát triển tối thiểu (PA − CA)"
+                  >
+                    <span className="text-[11px] font-medium ink-muted whitespace-nowrap">
+                      Gap min
+                    </span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={200}
+                      disabled={loading}
+                      value={scoutFilters.minGap}
+                      onChange={(e) =>
+                        setScoutFilters((prev) => ({
+                          ...prev,
+                          minGap: e.target.value,
+                        }))
+                      }
+                      onBlur={() =>
+                        setScoutFilters((prev) => {
+                          const clamped = parseOptionalBound(
+                            prev.minGap,
+                            1,
+                            200
+                          );
+                          return {
+                            ...prev,
+                            minGap: clamped !== undefined ? String(clamped) : "",
+                          };
+                        })
+                      }
+                      onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) {
+                          return;
+                        }
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          commitIndexAndScan();
+                        }
+                      }}
+                      placeholder="20"
+                      className="w-10 bg-transparent outline-none text-[12px] font-semibold tabular-nums ink-primary placeholder:text-[var(--ink-muted)] placeholder:opacity-55"
+                    />
+                  </div>
+
+                  <div className="surface-well flex items-center gap-2 h-8 px-2.5 rounded-[9px] min-w-[155px]">
                     <span className="text-[11px] font-medium ink-muted whitespace-nowrap">
                       Vị trí
                     </span>
@@ -1501,14 +3093,16 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                         }))
                       }
                       onKeyDown={(e) => {
-                        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) {
+                          return;
+                        }
                         if (e.key === "Enter") {
                           e.preventDefault();
                           commitIndexAndScan();
                         }
                       }}
-                      placeholder="ST, AM, MC, DC, GK"
-                      className="w-28 bg-transparent outline-none text-[12px] font-semibold ink-primary placeholder:text-[var(--ink-muted)] placeholder:opacity-55"
+                      placeholder="ST, AM, MC, DC"
+                      className="w-24 bg-transparent outline-none text-[12px] font-semibold ink-primary placeholder:text-[var(--ink-muted)] placeholder:opacity-55"
                     />
                   </div>
 
@@ -1561,8 +3155,465 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                         : "surface-well ink-secondary hover:ink-primary"
                     }`}
                   >
-                    Chỉ tự do (Free Agent)
+                    Tự do
                   </button>
+
+                  {/* Range bounds populated via NL query (dismissible) */}
+                  {scoutFilters.minAge && (
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() =>
+                        setScoutFilters((prev) => ({ ...prev, minAge: "" }))
+                      }
+                      className="inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-accent-soft text-accent text-[11px] font-semibold cursor-pointer"
+                    >
+                      Tuổi ≥ {scoutFilters.minAge}
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                  {scoutFilters.maxCa && (
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() =>
+                        setScoutFilters((prev) => ({ ...prev, maxCa: "" }))
+                      }
+                      className="inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-accent-soft text-accent text-[11px] font-semibold cursor-pointer"
+                    >
+                      CA ≤ {scoutFilters.maxCa}
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                  {scoutFilters.maxPa && (
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() =>
+                        setScoutFilters((prev) => ({ ...prev, maxPa: "" }))
+                      }
+                      className="inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-accent-soft text-accent text-[11px] font-semibold cursor-pointer"
+                    >
+                      PA ≤ {scoutFilters.maxPa}
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+
+                {/* Row 2: Expandable Advanced Filters Toggle */}
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setAdvancedOpen((o) => !o)}
+                      className="inline-flex items-center gap-2 h-8 px-3 rounded-[9px] surface-card hover:bg-[var(--bg-card-hover)] text-[12px] font-semibold ink-primary transition cursor-pointer"
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5 text-accent" />
+                      <span>Bộ lọc nâng cao (HĐ · Lương · Chỉ số lẻ · Ẩn)</span>
+                      {advancedFilterCount > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-accent-soft text-accent text-[10.5px] font-bold tabular-nums">
+                          {advancedFilterCount}
+                        </span>
+                      )}
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 ink-muted transition-transform ${
+                          advancedOpen ? "rotate-180" : ""
+                        }`}
+                      />
+                    </button>
+
+                    {!advancedOpen && scoutFilters.attrRules.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1">
+                        {scoutFilters.attrRules.map((rule) => {
+                          const opt = getScoutAttrOption(rule.attrKey);
+                          return (
+                            <span
+                              key={rule.attrKey}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[11px] font-semibold tabular-nums"
+                            >
+                              {opt?.label ?? rule.attrKey} ≥ {rule.min}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {advancedOpen && (
+                    <div className="surface-card rounded-[12px] p-3.5 space-y-3 animate-enter">
+                      {/* Contract, Wage, Nationality, Gender */}
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] font-semibold ink-muted">
+                            Hạn HĐ:
+                          </span>
+                          <div className="surface-well inline-flex p-0.5 rounded-[9px] items-center gap-0.5">
+                            {[
+                              { val: "", label: "Bất kỳ" },
+                              { val: "6", label: "≤ 6 tháng" },
+                              { val: "12", label: "≤ 12 tháng" },
+                            ].map((opt) => {
+                              const active =
+                                scoutFilters.contractExpiringMonths.trim() ===
+                                opt.val;
+                              return (
+                                <button
+                                  key={opt.val || "any"}
+                                  type="button"
+                                  disabled={loading}
+                                  onClick={() =>
+                                    setScoutFilters((prev) => ({
+                                      ...prev,
+                                      contractExpiringMonths: opt.val,
+                                    }))
+                                  }
+                                  className={`h-7 px-2.5 rounded-[7px] text-[11px] font-semibold transition cursor-pointer ${
+                                    active
+                                      ? "surface-card ink-primary"
+                                      : "ink-secondary hover:ink-primary"
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          {hasCustomExpiryOption && (
+                            <button
+                              type="button"
+                              disabled={loading}
+                              onClick={() =>
+                                setScoutFilters((prev) => ({
+                                  ...prev,
+                                  contractExpiringMonths: "",
+                                }))
+                              }
+                              className="inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-accent-soft text-accent text-[11px] font-semibold cursor-pointer"
+                            >
+                              ≤ {scoutFilters.contractExpiringMonths} tháng
+                              <X className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="surface-well flex items-center gap-1.5 h-8 px-2.5 rounded-[9px]">
+                          <span className="text-[11px] font-medium ink-muted whitespace-nowrap">
+                            Lương tối đa / tuần
+                          </span>
+                          <span className="text-[11.5px] font-semibold ink-secondary">
+                            {currencySymbol}
+                          </span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={50_000_000}
+                            disabled={loading}
+                            value={scoutFilters.maxWage}
+                            onChange={(e) =>
+                              setScoutFilters((prev) => ({
+                                ...prev,
+                                maxWage: e.target.value,
+                              }))
+                            }
+                            onBlur={() =>
+                              setScoutFilters((prev) => {
+                                const clamped = parseOptionalBound(
+                                  prev.maxWage,
+                                  1,
+                                  50_000_000
+                                );
+                                return {
+                                  ...prev,
+                                  maxWage:
+                                    clamped !== undefined ? String(clamped) : "",
+                                };
+                              })
+                            }
+                            onKeyDown={(e) => {
+                              if (
+                                e.nativeEvent.isComposing ||
+                                e.keyCode === 229
+                              ) {
+                                return;
+                              }
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                commitIndexAndScan();
+                              }
+                            }}
+                            placeholder="100000"
+                            className="w-20 bg-transparent outline-none text-[12px] font-semibold tabular-nums ink-primary placeholder:text-[var(--ink-muted)] placeholder:opacity-55"
+                          />
+                        </div>
+
+                        <div className="surface-well flex items-center gap-2 h-8 px-2.5 rounded-[9px] min-w-[170px]">
+                          <span className="text-[11px] font-medium ink-muted whitespace-nowrap">
+                            Quốc tịch
+                          </span>
+                          <input
+                            type="text"
+                            disabled={loading}
+                            value={scoutFilters.nationality}
+                            onChange={(e) =>
+                              setScoutFilters((prev) => ({
+                                ...prev,
+                                nationality: e.target.value,
+                              }))
+                            }
+                            onKeyDown={(e) => {
+                              if (
+                                e.nativeEvent.isComposing ||
+                                e.keyCode === 229
+                              ) {
+                                return;
+                              }
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                commitIndexAndScan();
+                              }
+                            }}
+                            placeholder="Brazil, Việt Nam, Anh..."
+                            className="w-28 bg-transparent outline-none text-[12px] font-semibold ink-primary placeholder:text-[var(--ink-muted)] placeholder:opacity-55"
+                          />
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[11px] font-semibold ink-muted">
+                            Giới tính:
+                          </span>
+                          <div className="surface-well inline-flex p-0.5 rounded-[9px] items-center gap-0.5">
+                            {(
+                              [
+                                { id: "all", label: "Tất cả" },
+                                { id: "male", label: "Nam" },
+                                { id: "female", label: "Nữ" },
+                              ] as Array<{ id: ScoutGender; label: string }>
+                            ).map((g) => {
+                              const active = scoutFilters.gender === g.id;
+                              return (
+                                <button
+                                  key={g.id}
+                                  type="button"
+                                  disabled={loading}
+                                  onClick={() =>
+                                    setScoutFilters((prev) => ({
+                                      ...prev,
+                                      gender: g.id,
+                                    }))
+                                  }
+                                  className={`h-7 px-2.5 rounded-[7px] text-[11px] font-semibold transition cursor-pointer ${
+                                    active
+                                      ? "surface-card ink-primary"
+                                      : "ink-secondary hover:ink-primary"
+                                  }`}
+                                >
+                                  {g.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Hidden Attributes Row */}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[11px] font-semibold ink-muted mr-0.5">
+                          Chỉ số ẩn (1–20):
+                        </span>
+
+                        {(
+                          [
+                            {
+                              field: "minConsistency" as const,
+                              label: "Ổn định ≥",
+                              placeholder: "14",
+                            },
+                            {
+                              field: "minImportantMatches" as const,
+                              label: "Trận lớn ≥",
+                              placeholder: "14",
+                            },
+                            {
+                              field: "minProfessionalism" as const,
+                              label: "Chuyên nghiệp ≥",
+                              placeholder: "14",
+                            },
+                            {
+                              field: "maxInjuryProneness" as const,
+                              label: "Dễ chấn thương ≤",
+                              placeholder: "8",
+                            },
+                          ] as const
+                        ).map((item) => (
+                          <div
+                            key={item.field}
+                            className="surface-well flex items-center gap-1.5 h-8 px-2.5 rounded-[9px]"
+                          >
+                            <span className="text-[11px] font-medium ink-muted whitespace-nowrap">
+                              {item.label}
+                            </span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={20}
+                              disabled={loading}
+                              value={scoutFilters[item.field]}
+                              onChange={(e) =>
+                                setScoutFilters((prev) => ({
+                                  ...prev,
+                                  [item.field]: e.target.value,
+                                }))
+                              }
+                              onBlur={() =>
+                                setScoutFilters((prev) => {
+                                  const clamped = parseOptionalBound(
+                                    prev[item.field],
+                                    1,
+                                    20
+                                  );
+                                  return {
+                                    ...prev,
+                                    [item.field]:
+                                      clamped !== undefined
+                                        ? String(clamped)
+                                        : "",
+                                  };
+                                })
+                              }
+                              onKeyDown={(e) => {
+                                if (
+                                  e.nativeEvent.isComposing ||
+                                  e.keyCode === 229
+                                ) {
+                                  return;
+                                }
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  commitIndexAndScan();
+                                }
+                              }}
+                              placeholder={item.placeholder}
+                              className="w-9 bg-transparent outline-none text-[12px] font-semibold tabular-nums ink-primary placeholder:text-[var(--ink-muted)] placeholder:opacity-55"
+                            />
+                          </div>
+                        ))}
+                      </div>
+
+                      {/* Individual Attribute Filter Builder */}
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-[11px] font-semibold ink-muted">
+                            Chỉ số chi tiết:
+                          </span>
+
+                          <div className="surface-well flex items-center h-8 px-2.5 rounded-[9px]">
+                            <select
+                              disabled={loading}
+                              value={attrPickerKey}
+                              onChange={(e) => setAttrPickerKey(e.target.value)}
+                              style={{ colorScheme: dark ? "dark" : "light" }}
+                              className="bg-transparent outline-none text-[12px] font-semibold ink-primary pr-1 cursor-pointer disabled:opacity-50"
+                              aria-label="Chọn chỉ số cầu thủ"
+                            >
+                              {ATTR_CATEGORY_GROUPS.map((grp) => (
+                                <optgroup
+                                  key={grp.category}
+                                  label={grp.label}
+                                  className="bg-[var(--bg-card)] text-[var(--ink-secondary)]"
+                                >
+                                  {SCOUT_ATTR_OPTIONS.filter(
+                                    (opt) => opt.category === grp.category
+                                  ).map((opt) => (
+                                    <option
+                                      key={opt.key}
+                                      value={opt.key}
+                                      className="bg-[var(--bg-card)] text-[var(--ink-primary)]"
+                                    >
+                                      {opt.label} ({opt.enLabel})
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="surface-well flex items-center gap-1.5 h-8 px-2.5 rounded-[9px]">
+                            <span className="text-[11.5px] font-bold ink-muted">
+                              ≥
+                            </span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={20}
+                              disabled={loading}
+                              value={attrPickerMin}
+                              onChange={(e) => setAttrPickerMin(e.target.value)}
+                              onBlur={() => {
+                                const clamped =
+                                  parseOptionalBound(attrPickerMin, 1, 20) ?? 15;
+                                setAttrPickerMin(String(clamped));
+                              }}
+                              onKeyDown={(e) => {
+                                if (
+                                  e.nativeEvent.isComposing ||
+                                  e.keyCode === 229
+                                ) {
+                                  return;
+                                }
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  handleAddAttrRule();
+                                }
+                              }}
+                              className="w-10 bg-transparent outline-none text-[12px] font-semibold tabular-nums ink-primary"
+                              aria-label="Mức chỉ số tối thiểu"
+                            />
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={loading}
+                            onClick={handleAddAttrRule}
+                            className="bg-accent-soft text-accent hover:opacity-90 inline-flex items-center gap-1 h-8 px-3 rounded-[9px] text-[12px] font-semibold transition cursor-pointer disabled:opacity-45"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            Thêm
+                          </button>
+                        </div>
+
+                        {scoutFilters.attrRules.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {scoutFilters.attrRules.map((rule) => {
+                              const opt = getScoutAttrOption(rule.attrKey);
+                              return (
+                                <span
+                                  key={rule.attrKey}
+                                  className="inline-flex items-center gap-1.5 h-7 pl-2.5 pr-1.5 rounded-full bg-accent-soft text-accent text-[11.5px] font-semibold tabular-nums"
+                                >
+                                  <span>
+                                    {opt?.label ?? rule.attrKey} ≥ {rule.min}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    disabled={loading}
+                                    onClick={() =>
+                                      handleRemoveAttrRule(rule.attrKey)
+                                    }
+                                    className="w-4 h-4 rounded-full hover:bg-black/10 dark:hover:bg-white/10 flex items-center justify-center cursor-pointer disabled:opacity-40"
+                                    title={`Xóa điều kiện ${
+                                      opt?.label ?? rule.attrKey
+                                    }`}
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -1573,7 +3624,8 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                 <div className="flex items-center gap-2.5">
                   <Loader2 className="w-4 h-4 text-accent animate-spin shrink-0" />
                   <span className="text-[12.5px] font-semibold ink-primary tabular-nums">
-                    Đang quét #{progress.scannedFrom}..#{progress.scannedTo} · Tìm thấy{" "}
+                    Đang quét #{progress.scannedFrom}..#{progress.scannedTo} ·
+                    Tìm thấy{" "}
                     <span className="text-accent">{progress.matched}</span>
                   </span>
                   <span className="text-[11.5px] ink-muted tabular-nums">
@@ -1632,8 +3684,8 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                   })}
                 </div>
                 <div className="text-[11.5px] ink-muted tabular-nums">
-                  Hiển thị {filteredItems.length} / {items.length} kết quả · Từ #
-                  {startIdx}
+                  Hiển thị {filteredItems.length} / {items.length} kết quả · Từ
+                  #{startIdx}
                 </div>
               </div>
             )}
@@ -1661,7 +3713,9 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                   : `FM27 Bridge v${bridgeVersion} đang chạy trong RAM chưa hỗ trợ quét bảng này`}
               </div>
               <p className="text-[12px] ink-secondary mt-0.5 leading-relaxed">
-                FM27 Bridge v3.0 đã bổ sung quét đầy đủ Giải đấu, Quốc gia & Đội tuyển QG — hãy khởi động lại FM27 sau khi cập nhật DLL. Ngay lúc này bạn vẫn có thể mở đối tượng trong game rồi bấm{" "}
+                FM27 Bridge v3.0+ đã bổ sung quét đầy đủ Giải đấu, Quốc gia &
+                Đội tuyển QG — hãy khởi động lại FM27 sau khi cập nhật DLL. Ngay
+                lúc này bạn vẫn có thể mở đối tượng trong game rồi bấm{" "}
                 <span className="font-semibold ink-primary">
                   &ldquo;Đọc màn hình đang xem&rdquo;
                 </span>{" "}
@@ -1681,7 +3735,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
         </div>
       )}
 
-      {/* Results Grid */}
+      {/* Results Area */}
       {effectiveMode === "global" ? (
         <div className="surface-card rounded-[16px] p-4">
           {filteredGlobalResults.length > 0 ? (
@@ -1745,209 +3799,96 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                   : !connected
                   ? "Chưa kết nối FM27 — hãy mở game và Load Save để dùng Tìm nhanh toàn cầu."
                   : globalLastQuery
-                  ? `Không tìm thấy kết quả khớp "${globalLastQuery}". Thử từ khóa ngắn hơn hoặc chuyển sang Quét & Lọc Scout.`
+                  ? `Không tìm thấy kết quả khớp "${globalLastQuery}". Thử từ khóa ngắn hơn hoặc chuyển sang Advanced Genie Scout.`
                   : "Nhập tên cầu thủ, HLV, CLB, giải đấu, quốc gia hoặc đội tuyển QG rồi nhấn Enter — trả kết quả toàn save trong tích tắc."}
               </div>
             </div>
           )}
         </div>
+      ) : effectiveMode === "shortlist" ? (
+        <div className="surface-card rounded-[16px] p-4">
+          {renderMassSelectionBar()}
+
+          {filteredShortlistItems.length > 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {filteredShortlistItems.map((it) =>
+                renderEntityCard(it, `sl-${shortlistKind}-${shortlistSelectedIndex}`)
+              )}
+            </div>
+          ) : (
+            <div className="py-14 text-center space-y-2.5">
+              <div
+                className={`w-11 h-11 rounded-[13px] mx-auto flex items-center justify-center ${
+                  !connected
+                    ? dark
+                      ? "bg-rose-400/14 text-rose-300"
+                      : "bg-rose-500/12 text-rose-600"
+                    : shortlistError
+                    ? dark
+                      ? "bg-amber-400/14 text-amber-300"
+                      : "bg-amber-500/14 text-amber-700"
+                    : "surface-elevated"
+                }`}
+              >
+                {shortlistLoading ? (
+                  <Loader2 className="w-5 h-5 text-accent animate-spin" />
+                ) : !connected ? (
+                  <WifiOff className="w-5 h-5" />
+                ) : shortlistError ? (
+                  <AlertTriangle className="w-5 h-5" />
+                ) : (
+                  <Bookmark className="w-5 h-5 text-accent" />
+                )}
+              </div>
+
+              <div className="text-[13.5px] font-medium ink-secondary max-w-lg mx-auto">
+                {shortlistLoading
+                  ? "Đang đọc danh sách Shortlist trực tiếp từ FM27..."
+                  : !connected
+                  ? "Chưa kết nối FM27 — hãy mở game và Load Save để đọc Shortlist trong game."
+                  : shortlistError
+                  ? shortlistError
+                  : shortlistItems.length > 0
+                  ? `Không có bản ghi nào khớp "${shortlistQuery.trim()}" trong Shortlist hiện tại.`
+                  : shortlistList.length === 0
+                  ? `Chưa tìm thấy Shortlist ${
+                      shortlistKind === "staff" ? "Nhân sự / HLV" : "Cầu thủ"
+                    } nào trong save hiện tại.`
+                  : "Shortlist đang chọn hiện chưa có bản ghi nào."}
+              </div>
+
+              {!shortlistLoading && shortlistItems.length > 0 && shortlistQuery.trim() && (
+                <button
+                  type="button"
+                  onClick={() => setShortlistQuery("")}
+                  className="btn-tonal h-8 px-3.5 rounded-[9px] text-[12px] cursor-pointer"
+                >
+                  Hiện tất cả ({shortlistItems.length})
+                </button>
+              )}
+
+              {!shortlistLoading &&
+                connected &&
+                (shortlistError || shortlistList.length === 0) && (
+                  <button
+                    type="button"
+                    onClick={() => loadShortlist(shortlistKind)}
+                    className="btn-tonal inline-flex items-center gap-1.5 h-8 px-3.5 rounded-[9px] text-[12px] cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Tải lại Shortlist
+                  </button>
+                )}
+            </div>
+          )}
+        </div>
       ) : (
         <div className="surface-card rounded-[16px] p-4">
+          {renderMassSelectionBar()}
+
           {filteredItems.length > 0 ? (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-              {filteredItems.map((it) => {
-                const badge = getKindBadge(it.kind, dark);
-                const isPerson = it.kind === "player" || it.kind === "staff";
-                const paNum = it.pa ?? 0;
-                const effPa = effectivePotential(paNum);
-                const paBadge =
-                  it.pa !== undefined ? formatPotentialBadge(it.pa) : null;
-                const formattedWage = formatWeeklyWage(it.wage, currencySymbol);
-                const hasHiddenAttrs =
-                  isPerson &&
-                  ((it.consistency ?? 0) > 0 ||
-                    (it.importantMatches ?? 0) > 0 ||
-                    (it.professionalism ?? 0) > 0 ||
-                    (it.injuryProneness ?? 0) > 0);
-
-                return (
-                  <button
-                    key={`${it.kind}-${it.index}-${it.uid}-${it.refKey}`}
-                    type="button"
-                    disabled={!connected}
-                    title={!connected ? "Chưa kết nối FM27" : undefined}
-                    onClick={() => {
-                      if (!connected) return;
-                      onOpenRef(
-                        it.refKey,
-                        mapScanKindToEntityKind(it.kind),
-                        it.name,
-                        it.uid
-                      );
-                    }}
-                    className="surface-elevated hover:bg-[var(--bg-elevated-hover)] rounded-[12px] p-3.5 text-left transition-all duration-150 hover:-translate-y-[1px] cursor-pointer group flex flex-col justify-between gap-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:translate-y-0"
-                  >
-                    <div className="space-y-1.5">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0 flex-1">
-                          <div className="text-[13.5px] font-semibold ink-primary truncate group-hover:text-accent transition-colors">
-                            {it.name}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1 shrink-0">
-                          {isPerson && it.position && (
-                            <span className="surface-well px-1.5 py-0.5 rounded-[6px] text-[10px] font-bold ink-primary uppercase tracking-wide">
-                              {it.position}
-                            </span>
-                          )}
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${badge.cls}`}
-                          >
-                            {badge.label}
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* Rich v3.0 Person metadata row */}
-                      {isPerson &&
-                        ((it.age ?? 0) > 0 ||
-                          it.nationality ||
-                          it.clubName ||
-                          it.isUnemployed ||
-                          it.isInjured) && (
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] ink-secondary">
-                            {(it.age ?? 0) > 0 && (
-                              <span className="font-semibold tabular-nums ink-primary">
-                                {it.age}t
-                              </span>
-                            )}
-                            {it.nationality && (
-                              <span className="truncate max-w-[110px]">
-                                {it.nationality}
-                              </span>
-                            )}
-                            {it.clubName ? (
-                              <span className="truncate max-w-[140px] ink-muted">
-                                · {it.clubName}
-                              </span>
-                            ) : it.isUnemployed ? (
-                              <span
-                                className={`px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold ${
-                                  dark
-                                    ? "bg-emerald-500/15 text-emerald-300"
-                                    : "bg-emerald-600/12 text-emerald-700"
-                                }`}
-                              >
-                                Tự do
-                              </span>
-                            ) : null}
-                            {it.isInjured && (
-                              <span
-                                className={`px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold ${
-                                  dark
-                                    ? "bg-rose-500/15 text-rose-300"
-                                    : "bg-rose-600/12 text-rose-700"
-                                }`}
-                              >
-                                Chấn thương
-                              </span>
-                            )}
-                          </div>
-                        )}
-
-                      {/* Value / Wage strip */}
-                      {isPerson && (it.value || formattedWage) && (
-                        <div className="flex flex-wrap items-center gap-2 text-[11px] ink-muted tabular-nums">
-                          {it.value && (
-                            <span className="truncate">Giá {it.value}</span>
-                          )}
-                          {formattedWage && (
-                            <span className="truncate">
-                              {it.value ? "· " : ""}Lương {formattedWage}
-                            </span>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Subtle Hidden Attributes Badges */}
-                      {hasHiddenAttrs && (
-                        <div className="flex flex-wrap items-center gap-1 pt-0.5 text-[10px] font-semibold tabular-nums">
-                          {(it.consistency ?? 0) > 0 && (
-                            <span className="surface-well px-1.5 py-0.5 rounded-[5px] ink-secondary">
-                              Ổn định {it.consistency}
-                            </span>
-                          )}
-                          {(it.importantMatches ?? 0) > 0 && (
-                            <span className="surface-well px-1.5 py-0.5 rounded-[5px] ink-secondary">
-                              Trận lớn {it.importantMatches}
-                            </span>
-                          )}
-                          {(it.professionalism ?? 0) > 0 && (
-                            <span className="surface-well px-1.5 py-0.5 rounded-[5px] ink-secondary">
-                              Chuyên nghiệp {it.professionalism}
-                            </span>
-                          )}
-                          {(it.injuryProneness ?? 0) > 0 && (
-                            <span
-                              className={`px-1.5 py-0.5 rounded-[5px] ${
-                                (it.injuryProneness ?? 0) >= 14
-                                  ? dark
-                                    ? "bg-rose-500/15 text-rose-300"
-                                    : "bg-rose-600/12 text-rose-700"
-                                  : "surface-well ink-muted"
-                              }`}
-                            >
-                              Dễ chấn thương {it.injuryProneness}
-                            </span>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2 text-[11.5px] tabular-nums pt-0.5">
-                      <span className="font-mono-code ink-muted truncate">
-                        #{it.index} · UID {it.uid}
-                      </span>
-
-                      {it.kind === "club" ? (
-                        <span className="font-semibold text-accent shrink-0">
-                          Rep {it.reputation ?? "—"} ·{" "}
-                          {formatMoney(it.balance, currencySymbol)}
-                        </span>
-                      ) : isPerson ? (
-                        <span className="inline-flex items-center gap-1.5 shrink-0 font-semibold">
-                          <span className="text-accent">CA {it.ca ?? "—"}</span>
-                          <span className="ink-muted">/</span>
-                          <span
-                            title={
-                              paBadge?.isDynamic
-                                ? `PA động ${paBadge.label}`
-                                : undefined
-                            }
-                            className={
-                              effPa >= 170
-                                ? dark
-                                  ? "text-amber-400"
-                                  : "text-amber-600"
-                                : dark
-                                ? "text-sky-300"
-                                : "text-sky-600"
-                            }
-                          >
-                            PA {paBadge ? paBadge.label : "—"}
-                          </span>
-                        </span>
-                      ) : (
-                        <span className="font-semibold text-accent shrink-0">
-                          {it.reputation !== undefined
-                            ? `Rep ${it.reputation.toLocaleString("en-US")}`
-                            : "Mở Trình sửa →"}
-                        </span>
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
+              {filteredItems.map((it) => renderEntityCard(it, "scan"))}
             </div>
           ) : (
             <div className="py-14 text-center space-y-2">
@@ -1977,6 +3918,327 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
           )}
         </div>
       )}
+
+      {/* Universal Mass Edit Floating Tonal Dock */}
+      {canMassEdit &&
+        (selectedTargets.length > 0 ||
+          (effectiveMassBusy && normalizedMassProgress)) && (
+          <div className="sticky bottom-4 z-30 flex justify-center pointer-events-none">
+            <div className="pointer-events-auto surface-dock rounded-[16px] px-3.5 py-2.5 flex flex-wrap items-center justify-center gap-2 animate-enter max-w-full">
+              {effectiveMassBusy && normalizedMassProgress ? (
+                <div className="flex flex-wrap items-center gap-3 px-1">
+                  <Loader2 className="w-4 h-4 text-accent animate-spin shrink-0" />
+                  <div className="text-[12px] font-semibold ink-primary tabular-nums">
+                    Đang chỉnh hàng loạt{" "}
+                    <span className="text-accent">
+                      {normalizedMassProgress.done}/
+                      {normalizedMassProgress.total}
+                    </span>
+                    {normalizedMassProgress.currentName && (
+                      <span className="ink-muted font-medium ml-1.5">
+                        · {normalizedMassProgress.currentName}
+                      </span>
+                    )}
+                  </div>
+                  <div className="w-28 h-1.5 rounded-full surface-well overflow-hidden">
+                    <div
+                      className="h-full bg-accent transition-all duration-200"
+                      style={{ width: `${massPct}%` }}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {/* Selection Count & Hidden-Selection Safety Indicator */}
+                  {hiddenSelectedCount > 0 ? (
+                    <div className="inline-flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded-[10px] text-[11.5px] font-bold tabular-nums ${
+                          dark
+                            ? "bg-amber-400/18 text-amber-300"
+                            : "bg-amber-500/16 text-amber-800"
+                        }`}
+                      >
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          {selectedTargets.length} đã chọn ({hiddenSelectedCount}{" "}
+                          đang ẩn)
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        disabled={effectiveMassBusy}
+                        onClick={keepOnlyVisibleSelected}
+                        className={`inline-flex items-center h-8 px-2.5 rounded-[9px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                          dark
+                            ? "bg-amber-400/12 text-amber-200 hover:bg-amber-400/22"
+                            : "bg-amber-500/12 text-amber-800 hover:bg-amber-500/20"
+                        }`}
+                      >
+                        Chỉ giữ đang hiển thị
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="inline-flex items-center gap-2 px-3 h-8 rounded-[10px] bg-accent-soft text-accent text-[12px] font-bold tabular-nums">
+                      {effectiveMassBusy && (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      )}
+                      <span>{selectionSummaryText}</span>
+                    </div>
+                  )}
+
+                  {isClubMassSelection ? (
+                    /* -------- Club Mass Edit Actions -------- */
+                    <>
+                      <button
+                        type="button"
+                        disabled={massDisabled}
+                        title={!connected ? "Chưa kết nối FM27" : undefined}
+                        onClick={() =>
+                          runMassEdit({
+                            type: "club_boost_budget",
+                            amount: 100_000_000,
+                          })
+                        }
+                        className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                          effectiveMassBusy
+                            ? "disabled:cursor-wait"
+                            : "disabled:cursor-not-allowed"
+                        }`}
+                      >
+                        <Wallet className="w-3.5 h-3.5 text-accent" />
+                        +100M Ngân sách
+                      </button>
+                    </>
+                  ) : (
+                    /* -------- Person (Player / Staff) Mass Edit Actions -------- */
+                    <>
+                      <button
+                        type="button"
+                        disabled={massDisabled}
+                        title={!connected ? "Chưa kết nối FM27" : undefined}
+                        onClick={() =>
+                          runMassEdit({ type: "boost_ca_pa", delta: 5 })
+                        }
+                        className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                          effectiveMassBusy
+                            ? "disabled:cursor-wait"
+                            : "disabled:cursor-not-allowed"
+                        }`}
+                      >
+                        <TrendingUp className="w-3.5 h-3.5 text-accent" />
+                        +5 CA/PA
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={massDisabled}
+                        title={!connected ? "Chưa kết nối FM27" : undefined}
+                        onClick={() => runMassEdit({ type: "pa_190" })}
+                        className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                          effectiveMassBusy
+                            ? "disabled:cursor-wait"
+                            : "disabled:cursor-not-allowed"
+                        }`}
+                      >
+                        <Flame
+                          className={`w-3.5 h-3.5 ${
+                            dark ? "text-amber-400" : "text-amber-600"
+                          }`}
+                        />
+                        PA 190+
+                      </button>
+
+                      {hasSelectedPlayers && (
+                        <button
+                          type="button"
+                          disabled={massDisabled}
+                          title={
+                            !connected
+                              ? "Chưa kết nối FM27"
+                              : hasSelectedStaff
+                              ? `Áp dụng cho ${playerMassTargets.length} cầu thủ đã chọn`
+                              : undefined
+                          }
+                          onClick={() =>
+                            runMassEdit(
+                              { type: "peak_fitness" },
+                              playerMassTargets
+                            )
+                          }
+                          className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                            effectiveMassBusy
+                              ? "disabled:cursor-wait"
+                              : "disabled:cursor-not-allowed"
+                          }`}
+                        >
+                          <Zap
+                            className={`w-3.5 h-3.5 ${
+                              dark ? "text-sky-400" : "text-sky-600"
+                            }`}
+                          />
+                          Max Thể lực
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={massDisabled}
+                        title={!connected ? "Chưa kết nối FM27" : undefined}
+                        onClick={() =>
+                          runMassEdit({ type: "extend_contract", years: 2 })
+                        }
+                        className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                          effectiveMassBusy
+                            ? "disabled:cursor-wait"
+                            : "disabled:cursor-not-allowed"
+                        }`}
+                      >
+                        <CalendarPlus
+                          className={`w-3.5 h-3.5 ${
+                            dark ? "text-violet-400" : "text-violet-600"
+                          }`}
+                        />
+                        Gia hạn HĐ +2 năm
+                      </button>
+
+                      {hasSelectedPlayers && (
+                        <button
+                          type="button"
+                          disabled={massDisabled}
+                          title={
+                            !connected
+                              ? "Chưa kết nối FM27"
+                              : hasSelectedStaff
+                              ? `Áp dụng cho ${playerMassTargets.length} cầu thủ đã chọn`
+                              : undefined
+                          }
+                          onClick={() =>
+                            runMassEdit(
+                              { type: "heal_injuries" },
+                              playerMassTargets
+                            )
+                          }
+                          className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                            effectiveMassBusy
+                              ? "disabled:cursor-wait"
+                              : "disabled:cursor-not-allowed"
+                          }`}
+                        >
+                          <HeartPulse
+                            className={`w-3.5 h-3.5 ${
+                              dark ? "text-emerald-400" : "text-emerald-600"
+                            }`}
+                          />
+                          Chữa chấn thương
+                        </button>
+                      )}
+                    </>
+                  )}
+
+                  {/* Preset Portal Dropdown (never clips) */}
+                  {presetSections.length > 0 && (
+                    <div ref={presetMenuRef} className="relative">
+                      <button
+                        ref={presetTriggerRef}
+                        type="button"
+                        disabled={massDisabled}
+                        title={!connected ? "Chưa kết nối FM27" : undefined}
+                        onClick={() => {
+                          if (!presetMenuOpen) updatePresetPopoverPosition();
+                          setPresetMenuOpen((o) => !o);
+                        }}
+                        className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                          effectiveMassBusy
+                            ? "disabled:cursor-wait"
+                            : "disabled:cursor-not-allowed"
+                        }`}
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5 text-accent" />
+                        <span>
+                          {isClubMassSelection ? "Áp Preset CLB" : "Áp Preset"}
+                        </span>
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 ink-muted transition-transform ${
+                            presetMenuOpen ? "rotate-180" : ""
+                          }`}
+                        />
+                      </button>
+
+                      {presetMenuOpen &&
+                        presetPopoverPos &&
+                        typeof document !== "undefined" &&
+                        createPortal(
+                          <div
+                            ref={presetDropdownRef}
+                            data-accent={portalAccent}
+                            style={{
+                              position: "fixed",
+                              top: presetPopoverPos.top,
+                              bottom: presetPopoverPos.bottom,
+                              right: presetPopoverPos.right,
+                            }}
+                            className="surface-modal w-72 rounded-[14px] p-2 z-50 animate-enter"
+                          >
+                            <div
+                              className="overflow-y-auto space-y-2"
+                              style={{
+                                maxHeight: `${presetPopoverPos.maxHeight}px`,
+                              }}
+                            >
+                              {presetSections.map((section) => (
+                                <div key={section.id}>
+                                  <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider ink-muted">
+                                    {section.title}
+                                  </div>
+                                  <div className="space-y-0.5">
+                                    {section.items.map((preset) => (
+                                      <button
+                                        key={preset.id}
+                                        type="button"
+                                        onClick={() =>
+                                          runMassEdit({
+                                            type: "preset",
+                                            preset,
+                                          })
+                                        }
+                                        className="row-interactive w-full text-left px-2.5 py-2 rounded-[10px] cursor-pointer"
+                                      >
+                                        <div className="text-[12.5px] font-semibold ink-primary truncate">
+                                          {preset.name}
+                                        </div>
+                                        {preset.description && (
+                                          <div className="text-[11px] ink-muted line-clamp-1 mt-0.5">
+                                            {preset.description}
+                                          </div>
+                                        )}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>,
+                          document.body
+                        )}
+                    </div>
+                  )}
+
+                  {/* Deselect All */}
+                  <button
+                    type="button"
+                    disabled={effectiveMassBusy}
+                    onClick={clearSelection}
+                    className="btn-ghost inline-flex items-center gap-1 h-8 px-2.5 rounded-[9px] text-[12px] font-medium cursor-pointer whitespace-nowrap disabled:opacity-50"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    Bỏ chọn
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
     </div>
   );
 };

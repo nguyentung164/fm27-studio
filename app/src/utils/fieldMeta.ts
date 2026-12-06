@@ -74,6 +74,41 @@ export function formatNationName(id: number | string): string {
 }
 
 // ---------------------------------------------------------------------------
+// FM27 Database Table Type Labels (v4.0 DBRecordPicker & Live Table Editor)
+// ---------------------------------------------------------------------------
+
+export const DB_TABLE_TYPE_LABELS: Record<number, string> = {
+  0: "Giải thưởng",
+  1: "Cầu thủ / Nhân sự",
+  2: "Thành phố",
+  3: "Câu lạc bộ",
+  5: "Châu lục",
+  6: "Chấn thương",
+  7: "Kênh truyền thông",
+  8: "Ngôn ngữ",
+  9: "Đội tuyển QG",
+  10: "Quốc gia",
+  18: "Trận Derby",
+  19: "Khu vực",
+  21: "Sân vận động",
+  24: "Đội bóng",
+  25: "Giải đấu",
+  56: "Thỏa thuận / Hiệp định",
+};
+
+export function getDbTableTypeLabel(tableType?: number): string {
+  if (
+    tableType === undefined ||
+    tableType === null ||
+    !Number.isFinite(tableType)
+  ) {
+    return "Bản ghi DB";
+  }
+  const key = Math.trunc(tableType);
+  return DB_TABLE_TYPE_LABELS[key] ?? `Bảng #${key}`;
+}
+
+// ---------------------------------------------------------------------------
 // Weekly Wage Formatter (Bridge v3.0 numeric OR formatted string wages)
 // ---------------------------------------------------------------------------
 
@@ -521,6 +556,16 @@ export function classifyFieldMeta(f: RawFieldItem): ClassificationResult {
       value: normHex ?? rawVal,
       displayValue: normHex ?? (rawDisp || rawVal),
       semanticType: "color",
+    };
+  }
+
+  // (B3) Bridge v4.0 native DBRecordPicker field (editable when !isReadOnly)
+  if (f.kind === "dbrecord") {
+    return {
+      kind: "dbrecord",
+      value: rawVal,
+      displayValue: rawDisp || rawVal,
+      semanticType: "dbrecord",
     };
   }
 
@@ -1047,6 +1092,7 @@ export function enrichEntity(
     return {
       ...(raw as EntityResponse),
       fields: [],
+      ...(Array.isArray(raw?.tables) ? { tables: raw.tables } : {}),
     };
   }
 
@@ -1075,6 +1121,7 @@ export function enrichEntity(
   return {
     ...raw,
     fields: enrichedFields,
+    ...(Array.isArray(raw.tables) ? { tables: raw.tables } : {}),
   };
 }
 
@@ -1092,6 +1139,9 @@ export function enrichField(f: RawFieldItem): FieldItem {
     ...(f.isOptional !== undefined ? { isOptional: Boolean(f.isOptional) } : {}),
     ...(f.isOptionalFieldTicked !== undefined
       ? { isOptionalFieldTicked: Boolean(f.isOptionalFieldTicked) }
+      : {}),
+    ...(f.dbTableType !== undefined && Number.isFinite(f.dbTableType)
+      ? { dbTableType: f.dbTableType }
       : {}),
     kind: meta.kind,
     value: meta.value,
@@ -1120,6 +1170,13 @@ export function formatFieldDisplay(
 
   if (sem === "null" || field.kind === "null") {
     return trimmed || field.displayValue || "—";
+  }
+
+  if (sem === "dbrecord" || field.kind === "dbrecord") {
+    if (trimmed === field.value && field.displayValue) {
+      return field.displayValue;
+    }
+    return trimmed || field.displayValue || "Chưa chọn";
   }
 
   if (sem === "string" || field.kind === "string") {
@@ -1296,6 +1353,38 @@ export function isRecommendedCaField(f: FieldItem): boolean {
   return /\b(recommended|de xuat|rca)\b/i.test(n);
 }
 
+const CONTRACT_EXPIRY_EXCLUDE_NAME_RX =
+  /\b(birth|dob|ngay sinh|sinh nhat|joined|gia nhap|start|bat dau|injury|chan thuong|ban|suspens|treo gio|cam thi dau|loan|cho muon|trial|thu viec|work permit|giay phep)\b/i;
+
+const CONTRACT_EXPIRY_EXCLUDE_PATH_RX =
+  /\b(injury|chan thuong|ban|suspens|treo gio|cam thi dau|loan|cho muon|trial|thu viec|work permit|giay phep)\b/i;
+
+const CONTRACT_EXPIRY_NAME_RX =
+  /\b(hop dong het han|het han hop dong|ngay het han hop dong|contract expir\w*|contract end\w*|expir(?:y|es|ation)(?:\s+date)?|end\s+date|ngay het han|ngay ket thuc)\b/i;
+
+/**
+ * True for writable `date` fields representing a person's contract expiry date
+ * (e.g., "Hợp đồng hết hạn", "Contract Expiry", "End Date") — used by Universal Mass Edit
+ * for +1/+2/+3 year contract extensions without touching DOB, join date, injury, or loan dates.
+ */
+export function isContractExpiryField(f: FieldItem): boolean {
+  if (!f || f.isReadOnly) return false;
+  if (f.kind !== "date" && f.semanticType !== "date") return false;
+  const normName = normalizeSearch(f.name);
+  const normPath = normalizeSearch(f.path);
+  if (!normName) return false;
+  if (CONTRACT_EXPIRY_EXCLUDE_NAME_RX.test(normName)) return false;
+  if (CONTRACT_EXPIRY_EXCLUDE_PATH_RX.test(normPath)) return false;
+  if (CONTRACT_EXPIRY_NAME_RX.test(normName)) return true;
+  if (
+    /^(het han|ket thuc|expires|ends?)$/i.test(normName) &&
+    (/(hop dong|contract)/i.test(normPath) || f.group === "ClubContractSections")
+  ) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * Single source of truth for which fields may be saved into a custom Preset
  * per PresetCategory (fixes [C1] so identity/contract/position fields never leak).
@@ -1312,7 +1401,8 @@ export function isPresetEligibleField(
     field.kind === "unknown" ||
     field.kind === "string" ||
     field.kind === "date" ||
-    field.kind === "color"
+    field.kind === "color" ||
+    field.kind === "dbrecord"
   ) {
     return false;
   }
@@ -1325,6 +1415,7 @@ export function isPresetEligibleField(
     sem === "date" ||
     sem === "color" ||
     sem === "nationId" ||
+    sem === "dbrecord" ||
     sem === "measurement" ||
     sem === "enum" ||
     sem === "boolean"
@@ -1538,7 +1629,8 @@ export function classifyEditorTab(
       f.semanticType === "wage" ||
       f.semanticType === "measurement" ||
       f.semanticType === "nationId" ||
-      f.semanticType === "date"
+      f.semanticType === "date" ||
+      f.semanticType === "dbrecord"
     ) {
       return "details";
     }
@@ -1573,7 +1665,8 @@ export function classifyEditorTab(
     f.semanticType === "wage" ||
     f.semanticType === "enum" ||
     f.semanticType === "nationId" ||
-    f.semanticType === "date"
+    f.semanticType === "date" ||
+    f.semanticType === "dbrecord"
   ) {
     return "details";
   }

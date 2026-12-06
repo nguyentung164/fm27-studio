@@ -23,10 +23,10 @@ using UnityEngine;
 
 namespace FM27StudioBridge
 {
-    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "3.0.1")]
+    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "4.0.1")]
     public class Plugin : BasePlugin
     {
-        internal const string BridgeVersion = "3.0.1";
+        internal const string BridgeVersion = "4.0.1";
         private const long MaxLogFileBytes = 2L * 1024L * 1024L;
         internal static ManualLogSource Logger;
         internal static string LogFilePath;
@@ -185,27 +185,49 @@ namespace FM27StudioBridge
 
         public static bool TryParseFieldSessionId(string fieldId, out long sessionId)
         {
-            sessionId = 0;
-            if (string.IsNullOrEmpty(fieldId)) return false;
-            if (fieldId.Length < 5 || fieldId[0] != 's') return false;
+            return TryParseScopedId(fieldId, "_f", out sessionId);
+        }
 
-            int sep = fieldId.IndexOf("_f", 1, StringComparison.Ordinal);
-            if (sep <= 1 || sep + 2 >= fieldId.Length) return false;
+        public static bool TryParseTableSessionId(string tableId, out long sessionId)
+        {
+            return TryParseScopedId(tableId, "_t", out sessionId);
+        }
+
+        public static bool TryParseRowSessionId(string rowId, out long sessionId)
+        {
+            return TryParseScopedId(rowId, "_r", out sessionId);
+        }
+
+        public static bool TryParseAnySessionId(string id, out long sessionId)
+        {
+            return TryParseScopedId(id, "_f", out sessionId)
+                || TryParseScopedId(id, "_t", out sessionId)
+                || TryParseScopedId(id, "_r", out sessionId);
+        }
+
+        private static bool TryParseScopedId(string scopedId, string marker, out long sessionId)
+        {
+            sessionId = 0;
+            if (string.IsNullOrEmpty(scopedId)) return false;
+            if (scopedId.Length < 5 || scopedId[0] != 's') return false;
+
+            int sep = scopedId.IndexOf(marker, 1, StringComparison.Ordinal);
+            if (sep <= 1 || sep + marker.Length >= scopedId.Length) return false;
 
             for (int i = 1; i < sep; i++)
             {
-                char c = fieldId[i];
+                char c = scopedId[i];
                 if (c < '0' || c > '9') return false;
             }
-            for (int i = sep + 2; i < fieldId.Length; i++)
+            for (int i = sep + marker.Length; i < scopedId.Length; i++)
             {
-                char c = fieldId[i];
+                char c = scopedId[i];
                 if (c < '0' || c > '9') return false;
             }
 
-            if (!long.TryParse(fieldId.Substring(1, sep - 1), NumberStyles.None, CultureInfo.InvariantCulture, out long sid) || sid <= 0)
+            if (!long.TryParse(scopedId.Substring(1, sep - 1), NumberStyles.None, CultureInfo.InvariantCulture, out long sid) || sid <= 0)
                 return false;
-            if (!long.TryParse(fieldId.Substring(sep + 2), NumberStyles.None, CultureInfo.InvariantCulture, out long seq) || seq <= 0)
+            if (!long.TryParse(scopedId.Substring(sep + marker.Length), NumberStyles.None, CultureInfo.InvariantCulture, out long seq) || seq <= 0)
                 return false;
 
             sessionId = sid;
@@ -306,6 +328,35 @@ namespace FM27StudioBridge
             "MMMM d yyyy"
         };
 
+        // Explicit UK/VN day-first numeric formats used by FM (NEVER fall through to US MM/dd/yyyy InvariantCulture!)
+        private static readonly string[] ExactDayFirstNumericFormats = new[]
+        {
+            "dd/MM/yyyy",
+            "d/M/yyyy",
+            "dd/M/yyyy",
+            "d/MM/yyyy",
+            "dd.MM.yyyy",
+            "d.M.yyyy",
+            "dd.M.yyyy",
+            "d.MM.yyyy",
+            "dd-MM-yyyy",
+            "d-M-yyyy",
+            "dd-M-yyyy",
+            "d-MM-yyyy"
+        };
+
+        private static bool ContainsAsciiLetter(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return false;
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))
+                    return true;
+            }
+            return false;
+        }
+
         public static bool IsRawRecordDump(string s)
         {
             if (string.IsNullOrWhiteSpace(s)) return false;
@@ -387,8 +438,17 @@ namespace FM27StudioBridge
                 return true;
             }
 
-            // Fallback invariant parse only when string contains a 4-digit year (avoids ambiguous short numbers)
+            // Explicit UK/VN day-first numeric dates (e.g. "06/07/2027" -> 2027-07-06, "30/06/2027" -> 2027-06-30)
+            if (System.DateTime.TryParseExact(s, ExactDayFirstNumericFormats, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out var dmy)
+                && dmy.Year >= DateWriteHelper.MinYear && dmy.Year <= DateWriteHelper.MaxYear)
+            {
+                isoDate = DateWriteHelper.FormatIsoDate(dmy.Year, dmy.Month, dmy.Day);
+                return true;
+            }
+
+            // Fallback invariant parse ONLY for textual month dates containing letters (never ambiguous slash-numeric strings)
             if (s.Length >= 8
+                && ContainsAsciiLetter(s)
                 && System.DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out var parsed)
                 && parsed.Year >= DateWriteHelper.MinYear && parsed.Year <= DateWriteHelper.MaxYear)
             {
@@ -549,18 +609,108 @@ namespace FM27StudioBridge
 
         public static bool TryParseOptionalFee(string raw, out long? fee, out string err)
         {
-            fee = null;
+            return TryParseOptionalNonNegativeLong(raw, "fee", out fee, out err);
+        }
+
+        public static bool TryParseOptionalNonNegativeLong(string raw, string fieldName, out long? val, out string err)
+        {
+            val = null;
             err = null;
             if (string.IsNullOrWhiteSpace(raw)) return true;
 
             if (!long.TryParse(raw.Trim(), NumberStyles.Integer | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long parsed)
                 || parsed < 0)
             {
-                err = $"Invalid 'fee': {raw}";
+                err = $"Invalid '{fieldName}': {raw}";
                 return false;
             }
-            fee = parsed;
+            val = parsed;
             return true;
+        }
+
+        public const int MinSellOnPercent = 0;
+        public const int MaxSellOnPercent = 100;
+
+        public static bool TryParseOptionalPercentage(string raw, string fieldName, int minPct, int maxPct, out sbyte? val, out string err)
+        {
+            val = null;
+            err = null;
+            if (string.IsNullOrWhiteSpace(raw)) return true;
+
+            if (!int.TryParse(raw.Trim(), NumberStyles.Integer | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int parsed)
+                || parsed < minPct || parsed > maxPct || parsed < sbyte.MinValue || parsed > sbyte.MaxValue)
+            {
+                err = $"Invalid '{fieldName}' ({minPct}..{maxPct}): {raw}";
+                return false;
+            }
+            val = (sbyte)parsed;
+            return true;
+        }
+
+        public static bool TryParseOptionalIsoDate(string raw, string fieldName, out (int y, int m, int d)? date, out string err)
+        {
+            date = null;
+            err = null;
+            if (string.IsNullOrWhiteSpace(raw)) return true;
+
+            if (!DateWriteHelper.TryParseIsoDate(raw, out int y, out int m, out int d, out string dateErr))
+            {
+                err = $"Invalid '{fieldName}': {dateErr}";
+                return false;
+            }
+            date = (y, m, d);
+            return true;
+        }
+
+        public static bool TryParseOptionalBool(string raw, string fieldName, out bool? val, out string err)
+        {
+            val = null;
+            err = null;
+            if (string.IsNullOrWhiteSpace(raw)) return true;
+
+            string t = raw.Trim();
+            if (t.Equals("true", StringComparison.OrdinalIgnoreCase) || t == "1")
+            {
+                val = true;
+                return true;
+            }
+            if (t.Equals("false", StringComparison.OrdinalIgnoreCase) || t == "0")
+            {
+                val = false;
+                return true;
+            }
+            err = $"Invalid boolean '{fieldName}': {raw}";
+            return false;
+        }
+
+        public static (int y, int m, int d) ClampDateToRange(
+            (int y, int m, int d) date,
+            (int y, int m, int d)? minDate,
+            (int y, int m, int d)? maxDate)
+        {
+            var dt = new System.DateTime(date.y, date.m, date.d);
+            if (minDate.HasValue)
+            {
+                var minDt = new System.DateTime(minDate.Value.y, minDate.Value.m, minDate.Value.d);
+                if (dt < minDt) dt = minDt;
+            }
+            if (maxDate.HasValue)
+            {
+                var maxDt = new System.DateTime(maxDate.Value.y, maxDate.Value.m, maxDate.Value.d);
+                if (dt > maxDt) dt = maxDt;
+            }
+            return (dt.Year, dt.Month, dt.Day);
+        }
+
+        public static string NormalizeTargetKind(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "";
+            string t = raw.Trim().ToLowerInvariant();
+            if (t == "national_team" || t == "nationalteam" || t == "nation" || t == "ntc")
+                return "national_team";
+            if (t == "club")
+                return "club";
+            return "";
         }
     }
 
@@ -840,6 +990,519 @@ namespace FM27StudioBridge
         }
     }
 
+    internal static class KitTableExclusionHelper
+    {
+        public const int FieldTypeList = 2;
+        public const int FieldTypeRecord = 4;
+        public const int FieldTypeColor = 16;
+        public const int FieldTypeDbRecord = 27;
+        public const int FieldTypeDbRecordList = 30;
+        public const int FieldTypeDbTable = 31;
+        public const int FieldTypeColoursExample = 32;
+        public const int FieldTypeKitStyle = 33;
+        public const int EditorModeKitEditor = 1;
+        public const int DbTableTypeCount = 74;
+
+        private static readonly string[] KitTableTokens = new[]
+        {
+            "kit", "kits", "shirt", "shirts", "shorts", "socks", "uniform", "uniforms"
+        };
+
+        public static int? ParseFieldType(long? numericVal, string rawStr)
+        {
+            if (numericVal.HasValue && numericVal.Value >= 0 && numericVal.Value <= 255)
+                return (int)numericVal.Value;
+            if (string.IsNullOrWhiteSpace(rawStr)) return null;
+            string s = rawStr.Trim().ToLowerInvariant();
+            if (int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out int n) && n >= 0 && n <= 255)
+                return n;
+            switch (s)
+            {
+                case "integer": return 1;
+                case "list": return FieldTypeList;
+                case "boolean": return 3;
+                case "record": return FieldTypeRecord;
+                case "colour":
+                case "color": return FieldTypeColor;
+                case "database_record_unique_id": return FieldTypeDbRecord;
+                case "database_record_list": return FieldTypeDbRecordList;
+                case "database_table": return FieldTypeDbTable;
+                case "colours_example":
+                case "colors_example": return FieldTypeColoursExample;
+                case "kit_style": return FieldTypeKitStyle;
+                default: return null;
+            }
+        }
+
+        public static bool IsExcludedKitField(int? fieldType, int? editorSection)
+        {
+            if (editorSection.HasValue && editorSection.Value == EditorModeKitEditor)
+                return true;
+            if (fieldType.HasValue && (fieldType.Value == FieldTypeKitStyle || fieldType.Value == FieldTypeColoursExample))
+                return true;
+            return false;
+        }
+
+        private static bool ContainsWholeWordToken(string text, string[] tokens)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return false;
+            int len = text.Length;
+            int start = -1;
+            for (int i = 0; i <= len; i++)
+            {
+                bool isWord = i < len && char.IsLetterOrDigit(text[i]);
+                if (isWord)
+                {
+                    if (start < 0) start = i;
+                }
+                else if (start >= 0)
+                {
+                    string word = text.Substring(start, i - start);
+                    for (int t = 0; t < tokens.Length; t++)
+                    {
+                        if (word.Equals(tokens[t], StringComparison.OrdinalIgnoreCase))
+                            return true;
+                    }
+                    start = -1;
+                }
+            }
+            return false;
+        }
+
+        public static bool IsExcludedKitTable(int? fieldType, int? editorSection, string path, string name)
+        {
+            if (IsExcludedKitField(fieldType, editorSection)) return true;
+            if (ContainsWholeWordToken(name, KitTableTokens)) return true;
+            if (ContainsWholeWordToken(path, KitTableTokens)) return true;
+            return false;
+        }
+
+        public static bool IsEditableTableField(int? fieldType, int? editorSection, string path, string name)
+        {
+            if (!fieldType.HasValue || fieldType.Value != FieldTypeList) return false;
+            return !IsExcludedKitTable(fieldType, editorSection, path, name);
+        }
+
+        public static bool IsDbRecordLeafField(int? fieldType, int? dbTableType, int? editorSection)
+        {
+            if (IsExcludedKitField(fieldType, editorSection)) return false;
+            if (fieldType.HasValue && fieldType.Value == FieldTypeList) return false;
+            if (!dbTableType.HasValue) return false;
+            return dbTableType.Value >= 0 && dbTableType.Value != DbTableTypeCount;
+        }
+    }
+
+    internal static class TableOpHelper
+    {
+        public const uint EventAddRow = 0x6D4D3254u;
+        public const uint EventSetDbRecordSearch = 0x70554542u;
+        public const uint EventConfirmDbRecordSearch = 0x7A746120u;
+        public const uint EventDeleteRow = 0x7A544547u;
+        public const uint EventDuplicateRow = 0x3679525Au;
+        public const uint EventMoveRow = 0x7159394Bu;
+        public const uint EventSortRows = 0x356E5450u;
+        public const uint EventConfirmClearRows = 0x69484F66u;
+
+        public static bool TryValidateTableOp(
+            string rawOp,
+            int dbTableType,
+            bool hasRowId,
+            int? rowIndex,
+            bool hasRecordInput,
+            out string normOp,
+            out int moveTargetIndex,
+            out string err,
+            int? rowCount = null)
+        {
+            normOp = "";
+            moveTargetIndex = -1;
+            err = null;
+
+            if (string.IsNullOrWhiteSpace(rawOp))
+            {
+                err = "Missing 'op' (expected add, add_record, delete, duplicate, move_up, move_down, sort, clear)";
+                return false;
+            }
+
+            string op = rawOp.Trim().ToLowerInvariant();
+            switch (op)
+            {
+                case "add":
+                    if (dbTableType != KitTableExclusionHelper.DbTableTypeCount && dbTableType >= 0)
+                    {
+                        err = "DB-keyed table requires op='add_record' with a selected database record";
+                        return false;
+                    }
+                    normOp = "add";
+                    return true;
+
+                case "add_record":
+                    if (!hasRecordInput)
+                    {
+                        err = "op='add_record' requires 'recordRefKey' or ('dbTableType' + 'dbIndex')";
+                        return false;
+                    }
+                    normOp = "add_record";
+                    return true;
+
+                case "delete":
+                    if (!hasRowId)
+                    {
+                        err = "op='delete' requires 'rowId'";
+                        return false;
+                    }
+                    normOp = "delete";
+                    return true;
+
+                case "duplicate":
+                    if (!hasRowId)
+                    {
+                        err = "op='duplicate' requires 'rowId'";
+                        return false;
+                    }
+                    normOp = "duplicate";
+                    return true;
+
+                case "move_down":
+                    if (!rowIndex.HasValue || rowIndex.Value < 0)
+                    {
+                        err = "op='move_down' requires non-negative 'rowIndex'";
+                        return false;
+                    }
+                    if (rowCount.HasValue && rowCount.Value > 0 && rowIndex.Value >= rowCount.Value - 1)
+                    {
+                        err = $"op='move_down' requires 'rowIndex' < rowCount - 1 (got {rowIndex.Value}, rowCount={rowCount.Value})";
+                        return false;
+                    }
+                    normOp = "move_down";
+                    moveTargetIndex = rowIndex.Value;
+                    return true;
+
+                case "move_up":
+                    if (!rowIndex.HasValue || rowIndex.Value <= 0)
+                    {
+                        err = "op='move_up' requires 'rowIndex' > 0";
+                        return false;
+                    }
+                    if (rowCount.HasValue && rowCount.Value > 0 && rowIndex.Value >= rowCount.Value)
+                    {
+                        err = $"op='move_up' requires 'rowIndex' < rowCount (got {rowIndex.Value}, rowCount={rowCount.Value})";
+                        return false;
+                    }
+                    normOp = "move_up";
+                    moveTargetIndex = rowIndex.Value - 1;
+                    return true;
+
+                case "sort":
+                    normOp = "sort";
+                    return true;
+
+                case "clear":
+                    normOp = "clear";
+                    return true;
+
+                default:
+                    err = $"Unknown table row operation '{rawOp}'";
+                    return false;
+            }
+        }
+    }
+
+    internal static class DbTableTypeHelper
+    {
+        private static readonly HashSet<int> NativeSearchTableTypes = new HashSet<int>
+        {
+            0,  // Award
+            1,  // Person
+            3,  // Club
+            5,  // Continent
+            7,  // MediaSource
+            8,  // Language
+            9,  // NationalTeamContainer
+            10, // Nation
+            19, // Region
+            21, // Stadium
+            25, // Comp
+            56  // Agreement
+        };
+
+        public static bool IsNativeSearchSupported(int tableType)
+        {
+            return NativeSearchTableTypes.Contains(tableType);
+        }
+
+        public static bool IsValidDbTableType(int tableType)
+        {
+            return tableType >= 0
+                && tableType != KitTableExclusionHelper.DbTableTypeCount
+                && Enum.IsDefined(typeof(DatabaseTableType), tableType);
+        }
+
+        public static string GetTableTypeName(int tableType)
+        {
+            if (Enum.IsDefined(typeof(DatabaseTableType), tableType))
+                return ((DatabaseTableType)tableType).ToString();
+            return $"Table{tableType.ToString(CultureInfo.InvariantCulture)}";
+        }
+
+        public static bool TryCategoryToTableType(EntityCategory cat, out int tableType)
+        {
+            switch (cat)
+            {
+                case EntityCategory.Person: tableType = (int)DatabaseTableType.Person; return true;
+                case EntityCategory.Club: tableType = (int)DatabaseTableType.Club; return true;
+                case EntityCategory.Competition: tableType = (int)DatabaseTableType.Comp; return true;
+                case EntityCategory.Nation: tableType = (int)DatabaseTableType.Nation; return true;
+                case EntityCategory.NationalTeam: tableType = (int)DatabaseTableType.NationalTeamContainer; return true;
+                default: tableType = KitTableExclusionHelper.DbTableTypeCount; return false;
+            }
+        }
+
+        public static bool TryTableTypeToCategory(int tableType, out EntityCategory cat)
+        {
+            switch (tableType)
+            {
+                case (int)DatabaseTableType.Person: cat = EntityCategory.Person; return true;
+                case (int)DatabaseTableType.Club: cat = EntityCategory.Club; return true;
+                case (int)DatabaseTableType.Comp: cat = EntityCategory.Competition; return true;
+                case (int)DatabaseTableType.Nation: cat = EntityCategory.Nation; return true;
+                case (int)DatabaseTableType.NationalTeamContainer: cat = EntityCategory.NationalTeam; return true;
+                default: cat = EntityCategory.Other; return false;
+            }
+        }
+
+        public static string BuildDbRecordRefKey(int tableType, long uid, int dbIdx, string fallbackSuffix = null)
+        {
+            if (TryTableTypeToCategory(tableType, out var cat))
+                return RefKeyHelper.BuildRefKey(cat, uid, dbIdx, fallbackSuffix);
+
+            if (dbIdx >= 0 && dbIdx <= RefKeyHelper.MaxDbIndex)
+                return $"dbr_{tableType.ToString(CultureInfo.InvariantCulture)}_{dbIdx.ToString(CultureInfo.InvariantCulture)}";
+
+            if (uid > 0)
+                return $"dbr_{tableType.ToString(CultureInfo.InvariantCulture)}_u_{uid.ToString(CultureInfo.InvariantCulture)}";
+
+            return $"dbr_{tableType.ToString(CultureInfo.InvariantCulture)}_s_{fallbackSuffix ?? "0"}";
+        }
+
+        public static bool TryParseGenericDbRefKey(string refKey, out int tableType, out int dbIdx)
+        {
+            tableType = KitTableExclusionHelper.DbTableTypeCount;
+            dbIdx = -1;
+            if (string.IsNullOrWhiteSpace(refKey)) return false;
+
+            string s = refKey.Trim();
+            if (RefKeyHelper.TryParseDbRefKey(s, out var cat, out int catIdx, out _)
+                && TryCategoryToTableType(cat, out int catTableType))
+            {
+                tableType = catTableType;
+                dbIdx = catIdx;
+                return true;
+            }
+
+            if (!s.StartsWith("dbr_", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            string rest = s.Substring(4);
+            int sep = rest.IndexOf('_');
+            if (sep <= 0 || sep + 1 >= rest.Length) return false;
+
+            string ttPart = rest.Substring(0, sep);
+            string idxPart = rest.Substring(sep + 1);
+            if (!int.TryParse(ttPart, NumberStyles.None, CultureInfo.InvariantCulture, out int tt)
+                || !IsValidDbTableType(tt))
+                return false;
+
+            if (!int.TryParse(idxPart, NumberStyles.None, CultureInfo.InvariantCulture, out int idx)
+                || idx < 0 || idx > RefKeyHelper.MaxDbIndex)
+                return false;
+
+            tableType = tt;
+            dbIdx = idx;
+            return true;
+        }
+    }
+
+    internal static class CanonicalActionHelper
+    {
+        private static readonly HashSet<ActionID> DefaultCanonicalActions = new HashSet<ActionID>
+        {
+            ActionID.PersonAskNotToRetire,
+            ActionID.PersonAskReconsiderInternationalRetirement,
+            ActionID.PersonRecallPlayerFromLoan,
+            ActionID.PersonApplyForWorkPermit,
+            ActionID.PersonCoachingCourse,
+            ActionID.PersonLeadershipCourse,
+            ActionID.PersonSendOnIntensiveLanguageCourse,
+            ActionID.PersonMutualTerminationContract,
+            ActionID.PlayerCancelFutureTransfer,
+            ActionID.TeamResolveGroupUnhappiness,
+            ActionID.TeamResolvePlayerConcerns,
+            ActionID.HumanClubResign,
+            ActionID.HumanNationResign,
+            ActionID.PersonRetire,
+            ActionID.ClubRequestIncreaseBudgets
+        };
+
+        public static bool IsDefaultCanonicalAction(ActionID actionId)
+        {
+            return DefaultCanonicalActions.Contains(actionId);
+        }
+
+        public static bool ShouldUseCanonicalExecution(ActionID actionId, bool? explicitCanonical)
+        {
+            if (explicitCanonical.HasValue) return explicitCanonical.Value;
+            return IsDefaultCanonicalAction(actionId);
+        }
+    }
+
+    internal static class ScoutAttrWhitelist
+    {
+        public const int MaxAttrFiltersPerQuery = 20;
+
+        // 47 visible Player Attribute* properties (FM27 PersonReference, ctx=[human])
+        private static readonly HashSet<string> PlayerVisibleAttrs = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            // Technical (14)
+            "AttributeCorners", "AttributeCrossing", "AttributeDribbling", "AttributeFinishing",
+            "AttributeFirstTouch", "AttributeFreeKicks", "AttributeHeading", "AttributeLongShots",
+            "AttributeLongThrows", "AttributeMarking", "AttributePassing", "AttributePenaltyTaking",
+            "AttributeTackling", "AttributeTechnique",
+            // Mental (14)
+            "AttributeAggression", "AttributeAnticipation", "AttributeBravery", "AttributeComposure",
+            "AttributeConcentration", "AttributeDecisions", "AttributeDetermination", "AttributeFlair",
+            "AttributeLeadership", "AttributeMovement", "AttributePositioning", "AttributeTeamwork",
+            "AttributeVision", "AttributeWorkRate",
+            // Physical (8)
+            "AttributeAcceleration", "AttributeAgility", "AttributeBalance", "AttributeJumpingReach",
+            "AttributeNaturalFitness", "AttributePace", "AttributeStamina", "AttributeStrength",
+            // Goalkeeping (11)
+            "AttributeAerialReach", "AttributeCommandOfArea", "AttributeCommunication", "AttributeEccentricity",
+            "AttributeHandling", "AttributeKicking", "AttributeOneOnOnes", "AttributeReflexes",
+            "AttributeRushingOut", "AttributeTendencyToPunch", "AttributeThrowing"
+        };
+
+        // 22 Staff / NonPlayer attribute properties (FM27 PersonReference, ctx=[])
+        private static readonly HashSet<string> StaffAttrs = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "Attacking", "Defending", "GoalkeepingCoaching", "Tactical", "Technical",
+            "Possession", "WorkingWithYoungster", "Adaptability", "Determination", "Authority",
+            "PeopleManagement", "Motivating", "JudgingPlayerAbility", "JudgingPlayerPotential",
+            "JudgingStaffAbility", "Negotiating", "TacticalKnowledge", "CoachingFitness",
+            "Physiotherapy", "SportsScience", "AnalysingData", "SetPieces"
+        };
+
+        private static readonly Dictionary<string, string> CanonicalPlayerMap;
+        private static readonly Dictionary<string, string> CanonicalStaffMap;
+
+        static ScoutAttrWhitelist()
+        {
+            CanonicalPlayerMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var a in PlayerVisibleAttrs) CanonicalPlayerMap[a] = a;
+
+            CanonicalStaffMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var a in StaffAttrs) CanonicalStaffMap[a] = a;
+            // Alias plural -> FM27 canonical singular
+            CanonicalStaffMap["WorkingWithYoungsters"] = "WorkingWithYoungster";
+        }
+
+        public static int PlayerVisibleAttrCount => PlayerVisibleAttrs.Count;
+        public static int StaffAttrCount => StaffAttrs.Count;
+
+        public static bool TryNormalizeAttr(string rawName, out string canonicalName, out bool isPlayerAttr)
+        {
+            canonicalName = null;
+            isPlayerAttr = false;
+            if (string.IsNullOrWhiteSpace(rawName)) return false;
+
+            string key = rawName.Trim();
+            if (CanonicalPlayerMap.TryGetValue(key, out string pCanon))
+            {
+                canonicalName = pCanon;
+                isPlayerAttr = true;
+                return true;
+            }
+            if (CanonicalStaffMap.TryGetValue(key, out string sCanon))
+            {
+                canonicalName = sCanon;
+                isPlayerAttr = false;
+                return true;
+            }
+            return false;
+        }
+
+        public static bool ParseAttrsQuery(
+            string rawAttrs,
+            out List<(string attr, int minVal, bool isPlayerAttr)> parsed,
+            out string err)
+        {
+            parsed = new List<(string, int, bool)>();
+            err = null;
+            if (string.IsNullOrWhiteSpace(rawAttrs)) return true;
+
+            string[] parts = rawAttrs.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+            var byName = new Dictionary<string, (int minVal, bool isPlayerAttr)>(StringComparer.Ordinal);
+            var order = new List<string>();
+
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string token = parts[i].Trim();
+                if (token.Length == 0) continue;
+
+                int colon = token.IndexOf(':');
+                if (colon <= 0 || colon + 1 >= token.Length)
+                {
+                    err = $"Invalid attrs entry '{token}' (expected AttrName:MinValue)";
+                    parsed.Clear();
+                    return false;
+                }
+
+                string rawName = token.Substring(0, colon).Trim();
+                string rawMin = token.Substring(colon + 1).Trim();
+
+                if (!TryNormalizeAttr(rawName, out string canon, out bool isPlayer))
+                {
+                    err = $"Unsupported scout attribute '{rawName}'";
+                    parsed.Clear();
+                    return false;
+                }
+
+                if (!int.TryParse(rawMin, NumberStyles.Integer, CultureInfo.InvariantCulture, out int minVal)
+                    || minVal < 1 || minVal > 20)
+                {
+                    err = $"Invalid attribute minimum '{rawMin}' for '{canon}' (expected 1..20)";
+                    parsed.Clear();
+                    return false;
+                }
+
+                if (byName.TryGetValue(canon, out var prev))
+                {
+                    if (minVal > prev.minVal)
+                        byName[canon] = (minVal, isPlayer);
+                }
+                else
+                {
+                    if (order.Count >= MaxAttrFiltersPerQuery)
+                    {
+                        err = $"Too many attribute filters (max {MaxAttrFiltersPerQuery})";
+                        parsed.Clear();
+                        return false;
+                    }
+                    order.Add(canon);
+                    byName[canon] = (minVal, isPlayer);
+                }
+            }
+
+            for (int i = 0; i < order.Count; i++)
+            {
+                string name = order[i];
+                var info = byName[name];
+                parsed.Add((name, info.minVal, info.isPlayerAttr));
+            }
+            return true;
+        }
+    }
+
     internal sealed class ScoutFilterCriteria
     {
         public string Query = "";
@@ -852,6 +1515,16 @@ namespace FM27StudioBridge
         public bool FreeAgentOnly;
         public string Role = ""; // "" | "player" | "staff" | "gk"
         public string Position = "";
+        public long? MinGap;
+        public long? MaxWage;
+        public int? ContractExpiringMonths;
+        public string Nationality = "";
+        public string Gender = ""; // "" | "male" | "female"
+        public long? MinConsistency;
+        public long? MinImportantMatches;
+        public long? MinProfessionalism;
+        public long? MaxInjuryProneness;
+        public List<(string attr, int minVal, bool isPlayerAttr)> AttrFilters;
     }
 
     internal static class ScoutFilterHelper
@@ -864,11 +1537,47 @@ namespace FM27StudioBridge
             return null;
         }
 
+        public static int? ParseOptionalPositiveInt(string s)
+        {
+            if (string.IsNullOrWhiteSpace(s)) return null;
+            if (int.TryParse(s.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int v) && v > 0)
+                return v;
+            return null;
+        }
+
         public static bool ParseBoolFlag(string s)
         {
             if (string.IsNullOrWhiteSpace(s)) return false;
             string t = s.Trim();
             return t == "1" || t.Equals("true", StringComparison.OrdinalIgnoreCase) || t.Equals("yes", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static long EffectivePotential(long pa)
+        {
+            if (pa >= 0) return pa;
+            switch (pa)
+            {
+                case -10: return 185;
+                case -95: return 175;
+                case -9: return 165;
+                case -85: return 155;
+                case -8: return 145;
+                case -75: return 135;
+                case -7: return 125;
+                case -65: return 115;
+                case -6: return 105;
+                case -55: return 95;
+                case -5: return 85;
+                case -45: return 75;
+                case -4: return 70;
+                case -35: return 60;
+                case -3: return 55;
+                case -25: return 45;
+                case -2: return 40;
+                case -15: return 30;
+                case -1: return 25;
+                default: return pa;
+            }
         }
 
         public static bool MatchesPerson(
@@ -899,10 +1608,11 @@ namespace FM27StudioBridge
                 if (!qMatch) return false;
             }
 
+            long effPa = EffectivePotential(pa);
             if (f.MinCa.HasValue && ca < f.MinCa.Value) return false;
             if (f.MaxCa.HasValue && ca > f.MaxCa.Value) return false;
-            if (f.MinPa.HasValue && pa < f.MinPa.Value) return false;
-            if (f.MaxPa.HasValue && pa > f.MaxPa.Value) return false;
+            if (f.MinPa.HasValue && effPa < f.MinPa.Value) return false;
+            if (f.MaxPa.HasValue && effPa > f.MaxPa.Value) return false;
             if (f.MinAge.HasValue && age < f.MinAge.Value) return false;
             if (f.MaxAge.HasValue && age > f.MaxAge.Value) return false;
 
@@ -946,6 +1656,114 @@ namespace FM27StudioBridge
                 if (!anyPos) return false;
             }
 
+            return true;
+        }
+
+        public static bool MatchesPersonExtended(
+            ScoutFilterCriteria f,
+            int dbIdx,
+            long uid,
+            string name,
+            long ca,
+            long pa,
+            long age,
+            string position,
+            string nationality,
+            string nationalitiesAll,
+            bool isPlayer,
+            bool isNonPlayer,
+            bool isUnemployed,
+            bool isGoalkeeper,
+            bool isFemale,
+            long wage,
+            long consistency,
+            long importantMatches,
+            long professionalism,
+            long injuryProneness)
+        {
+            if (!MatchesPerson(f, dbIdx, uid, name, ca, pa, age, position, nationality, isPlayer, isNonPlayer, isUnemployed, isGoalkeeper))
+                return false;
+
+            if (f == null) return true;
+
+            long effPa = EffectivePotential(pa);
+            if (f.MinGap.HasValue && (effPa - ca) < f.MinGap.Value) return false;
+            if (f.MaxWage.HasValue && wage > f.MaxWage.Value) return false;
+
+            if (!string.IsNullOrEmpty(f.Nationality))
+            {
+                string[] natTokens = f.Nationality.Split(new[] { ',', '|' }, StringSplitOptions.RemoveEmptyEntries);
+                bool anyNat = false;
+                for (int i = 0; i < natTokens.Length; i++)
+                {
+                    string tok = natTokens[i].Trim();
+                    if (tok.Length == 0) continue;
+                    if ((!string.IsNullOrEmpty(nationality) && nationality.IndexOf(tok, StringComparison.OrdinalIgnoreCase) >= 0)
+                        || (!string.IsNullOrEmpty(nationalitiesAll) && nationalitiesAll.IndexOf(tok, StringComparison.OrdinalIgnoreCase) >= 0))
+                    {
+                        anyNat = true;
+                        break;
+                    }
+                }
+                if (!anyNat) return false;
+            }
+
+            if (!string.IsNullOrEmpty(f.Gender))
+            {
+                string g = f.Gender.Trim().ToLowerInvariant();
+                if (g == "female" || g == "f" || g == "women" || g == "woman")
+                {
+                    if (!isFemale) return false;
+                }
+                else if (g == "male" || g == "m" || g == "men" || g == "man")
+                {
+                    if (isFemale) return false;
+                }
+            }
+
+            if (f.MinConsistency.HasValue && consistency < f.MinConsistency.Value) return false;
+            if (f.MinImportantMatches.HasValue && importantMatches < f.MinImportantMatches.Value) return false;
+            if (f.MinProfessionalism.HasValue && professionalism < f.MinProfessionalism.Value) return false;
+            if (f.MaxInjuryProneness.HasValue && injuryProneness > f.MaxInjuryProneness.Value) return false;
+
+            return true;
+        }
+
+        public static bool IsContractExpiringWithinMonths(
+            string contractEndRaw,
+            bool isContractExpiringSoon,
+            string gameDateRaw,
+            int months)
+        {
+            if (months <= 0) return true;
+
+            if (!string.IsNullOrWhiteSpace(contractEndRaw)
+                && !string.IsNullOrWhiteSpace(gameDateRaw)
+                && GameDateFormatHelper.TryParseToIsoDate(contractEndRaw, out string endIso)
+                && GameDateFormatHelper.TryParseToIsoDate(gameDateRaw, out string gameIso)
+                && DateWriteHelper.TryParseIsoDate(endIso, out int ey, out int em, out int ed, out _)
+                && DateWriteHelper.TryParseIsoDate(gameIso, out int gy, out int gm, out int gd, out _))
+            {
+                var endDt = new System.DateTime(ey, em, ed);
+                var cutoff = new System.DateTime(gy, gm, gd).AddMonths(months);
+                return endDt <= cutoff;
+            }
+
+            return isContractExpiringSoon;
+        }
+
+        public static bool MatchesAttrFilters(
+            List<(string attr, int minVal, bool isPlayerAttr)> filters,
+            Dictionary<string, long> values)
+        {
+            if (filters == null || filters.Count == 0) return true;
+            if (values == null) return false;
+            for (int i = 0; i < filters.Count; i++)
+            {
+                var req = filters[i];
+                if (!values.TryGetValue(req.attr, out long actual) || actual < req.minVal)
+                    return false;
+            }
             return true;
         }
     }
@@ -1024,6 +1842,9 @@ namespace FM27StudioBridge
     {
         private readonly object _lock = new object();
         private readonly HashSet<string> _fieldIds = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> _tableIds = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> _rowIds = new HashSet<string>(StringComparer.Ordinal);
+        private readonly List<TableRecord> _tableRecs = new List<TableRecord>();
         private volatile bool _disposed;
 
         public long SessionId { get; }
@@ -1050,6 +1871,31 @@ namespace FM27StudioBridge
             }
         }
 
+        public bool TryAddTable(string tableId, TableRecord rec, ConcurrentDictionary<string, TableRecord> tableMap, int maxTableMapSize)
+        {
+            lock (_lock)
+            {
+                if (_disposed || Scope.IsDisposed) return false;
+                if (tableMap.Count >= maxTableMapSize) return false;
+                tableMap[tableId] = rec;
+                _tableIds.Add(tableId);
+                if (rec != null) _tableRecs.Add(rec);
+                return true;
+            }
+        }
+
+        public bool TryAddRow(string rowId, RowRecord rec, ConcurrentDictionary<string, RowRecord> rowMap, int maxRowMapSize)
+        {
+            lock (_lock)
+            {
+                if (_disposed || Scope.IsDisposed) return false;
+                if (rowMap.Count >= maxRowMapSize) return false;
+                rowMap[rowId] = rec;
+                _rowIds.Add(rowId);
+                return true;
+            }
+        }
+
         public void RemoveField(string fieldId, ConcurrentDictionary<string, FieldRecord> fieldMap)
         {
             if (string.IsNullOrEmpty(fieldId)) return;
@@ -1060,20 +1906,146 @@ namespace FM27StudioBridge
             fieldMap.TryRemove(fieldId, out _);
         }
 
+        public void RemoveRow(string rowId, ConcurrentDictionary<string, RowRecord> rowMap)
+        {
+            if (string.IsNullOrEmpty(rowId)) return;
+            lock (_lock)
+            {
+                _rowIds.Remove(rowId);
+            }
+            rowMap.TryRemove(rowId, out _);
+        }
+
         public void Dispose(BindingSubsystem bindings, ConcurrentDictionary<string, FieldRecord> fieldMap)
         {
-            List<string> ids;
+            Dispose(bindings, fieldMap, null, null);
+        }
+
+        public void Dispose(
+            BindingSubsystem bindings,
+            ConcurrentDictionary<string, FieldRecord> fieldMap,
+            ConcurrentDictionary<string, TableRecord> tableMap,
+            ConcurrentDictionary<string, RowRecord> rowMap)
+        {
+            List<string> fIds;
+            List<string> tIds;
+            List<string> rIds;
+            List<TableRecord> tRecs;
             lock (_lock)
             {
                 if (_disposed) return;
                 _disposed = true;
-                ids = new List<string>(_fieldIds);
+                fIds = new List<string>(_fieldIds);
+                tIds = new List<string>(_tableIds);
+                rIds = new List<string>(_rowIds);
+                tRecs = new List<TableRecord>(_tableRecs);
                 _fieldIds.Clear();
+                _tableIds.Clear();
+                _rowIds.Clear();
+                _tableRecs.Clear();
             }
-            for (int i = 0; i < ids.Count; i++)
-                fieldMap.TryRemove(ids[i], out _);
+            for (int i = 0; i < tRecs.Count; i++)
+            {
+                try { tRecs[i]?.DisposeDetail(bindings, fieldMap, rowMap); } catch { }
+            }
+            if (fieldMap != null)
+            {
+                for (int i = 0; i < fIds.Count; i++)
+                    fieldMap.TryRemove(fIds[i], out _);
+            }
+            if (tableMap != null)
+            {
+                for (int i = 0; i < tIds.Count; i++)
+                {
+                    if (tableMap.TryRemove(tIds[i], out var tr) && tr != null)
+                    {
+                        try { tr.DisposeDetail(bindings, fieldMap, rowMap); } catch { }
+                    }
+                }
+            }
+            if (rowMap != null)
+            {
+                for (int i = 0; i < rIds.Count; i++)
+                    rowMap.TryRemove(rIds[i], out _);
+            }
             try { Scope.Dispose(bindings); } catch { }
         }
+    }
+
+    internal sealed class TableRecord
+    {
+        public readonly object DetailLock = new object();
+        public string Id;
+        public long Sequence;
+        public string SectionGroup;
+        public string PathLabel;
+        public string Name;
+        public string FieldPersistentId;
+        public int DbTableType = KitTableExclusionHelper.DbTableTypeCount;
+        public bool AllowSort;
+        public bool IsReadOnly;
+        public int RowCount;
+        public List<string> Columns = new List<string>();
+        public EditorFieldReference FieldRef;
+        public EditorReference EditorRef;
+        public InteropReference OwnerRef;
+        public EntitySession OwnerSession;
+        public BindingScope DetailScope;
+        public List<string> DetailRowIds = new List<string>();
+        public List<string> DetailFieldIds = new List<string>();
+
+        public void DisposeDetail(
+            BindingSubsystem bindings,
+            ConcurrentDictionary<string, FieldRecord> fieldMap,
+            ConcurrentDictionary<string, RowRecord> rowMap)
+        {
+            BindingScope prevScope;
+            List<string> prevRowIds;
+            List<string> prevFieldIds;
+            lock (DetailLock)
+            {
+                prevScope = DetailScope;
+                DetailScope = null;
+                prevRowIds = DetailRowIds != null && DetailRowIds.Count > 0 ? new List<string>(DetailRowIds) : null;
+                prevFieldIds = DetailFieldIds != null && DetailFieldIds.Count > 0 ? new List<string>(DetailFieldIds) : null;
+                if (DetailRowIds != null) DetailRowIds.Clear();
+                if (DetailFieldIds != null) DetailFieldIds.Clear();
+            }
+
+            if (prevFieldIds != null && fieldMap != null)
+            {
+                for (int i = 0; i < prevFieldIds.Count; i++)
+                {
+                    if (OwnerSession != null)
+                        OwnerSession.RemoveField(prevFieldIds[i], fieldMap);
+                    else
+                        fieldMap.TryRemove(prevFieldIds[i], out _);
+                }
+            }
+            if (prevRowIds != null && rowMap != null)
+            {
+                for (int i = 0; i < prevRowIds.Count; i++)
+                {
+                    if (OwnerSession != null)
+                        OwnerSession.RemoveRow(prevRowIds[i], rowMap);
+                    else
+                        rowMap.TryRemove(prevRowIds[i], out _);
+                }
+            }
+            if (prevScope != null)
+            {
+                try { prevScope.Dispose(bindings); } catch { }
+            }
+        }
+    }
+
+    internal sealed class RowRecord
+    {
+        public string Id;
+        public int RowIndex;
+        public EditorFieldReference RowRef;
+        public TableRecord OwnerTable;
+        public EntitySession OwnerSession;
     }
 
     internal sealed class FieldRecord
@@ -1083,7 +2055,9 @@ namespace FM27StudioBridge
         public string SectionGroup;
         public string PathLabel;
         public string Name;
-        public string Kind; // number | boolean | string | cash | date | color | ref | null
+        public string Kind; // number | boolean | string | cash | date | color | dbrecord | ref | null
+        public int FieldType = -1;
+        public int DbTableType = KitTableExclusionHelper.DbTableTypeCount;
         public string NumericKindName; // SignedWhole | UnsignedWhole | FloatingPoint | Invalid | ""
         public string NumericTypeName; // DynamicNumber | Single | Double | Int32 | Int64 | UInt32 | UInt64 | etc.
         public string DateTypeName; // GameDate | SI.Core.DateTime | ""
@@ -1573,6 +2547,11 @@ namespace FM27StudioBridge
         public static string Num(int v) => v.ToString(CultureInfo.InvariantCulture);
         public static string Num(uint v) => v.ToString(CultureInfo.InvariantCulture);
         public static string Num(ulong v) => v.ToString(CultureInfo.InvariantCulture);
+        public static string Num(double v)
+        {
+            if (double.IsNaN(v) || double.IsInfinity(v)) return "0";
+            return v.ToString("0.##", CultureInfo.InvariantCulture);
+        }
 
         public static string Esc(string s)
         {
@@ -2135,6 +3114,9 @@ namespace FM27StudioBridge
         private const int MaxActiveSessions = 8;
         private const int MaxEntityCacheSize = 2500;
         private const int MaxFieldMapSize = 20000;
+        private const int MaxTableMapSize = 2000;
+        private const int MaxRowMapSize = 10000;
+        private const int MaxTableRows = 120;
         private const int MaxLeavesPerSection = 250;
         private const int MaxRequestBodyBytes = 4 * 1024 * 1024;
         private const int MaxFieldMetaOptions = 500;
@@ -2162,6 +3144,8 @@ namespace FM27StudioBridge
         private readonly ConcurrentDictionary<string, InteropReference> _entityCache = new ConcurrentDictionary<string, InteropReference>();
         private readonly ConcurrentQueue<string> _entityCacheOrder = new ConcurrentQueue<string>();
         private readonly ConcurrentDictionary<string, FieldRecord> _fieldMap = new ConcurrentDictionary<string, FieldRecord>();
+        private readonly ConcurrentDictionary<string, TableRecord> _tableMap = new ConcurrentDictionary<string, TableRecord>();
+        private readonly ConcurrentDictionary<string, RowRecord> _rowMap = new ConcurrentDictionary<string, RowRecord>();
         private readonly ConcurrentDictionary<string, uint> _propIdCache = new ConcurrentDictionary<string, uint>(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<int, InteropReference> _clubTeamsCache = new ConcurrentDictionary<int, InteropReference>();
 
@@ -2171,9 +3155,14 @@ namespace FM27StudioBridge
         private readonly Queue<Action> _searchQueue = new Queue<Action>();
         private bool _searchBusy = false;
 
+        private readonly Queue<Action> _shortlistQueue = new Queue<Action>();
+        private bool _shortlistBusy = false;
+
         private int _tempCounter = 0;
         private long _entitySessionCounter = 0;
         private long _fieldCounter = 0;
+        private long _tableCounter = 0;
+        private long _rowCounter = 0;
         private int _saveGuid = 0;
         private int _saveGeneration = 0;
         private bool _wasInSave = false;
@@ -2184,6 +3173,7 @@ namespace FM27StudioBridge
         private InteropReference _cachedMgrRef = null;
         private InteropReference _cachedTeamRef = null;
         private InteropReference _cachedClubRef = null;
+        private string _cachedGameDateIso = "";
 
         private string _nationsCacheJson = null;
         private int _nationsCacheSaveGuid = 0;
@@ -2211,9 +3201,12 @@ namespace FM27StudioBridge
             _entityCache.Clear();
             _clubTeamsCache.Clear();
             _fieldMap.Clear();
+            _tableMap.Clear();
+            _rowMap.Clear();
             _cachedMgrRef = null;
             _cachedTeamRef = null;
             _cachedClubRef = null;
+            _cachedGameDateIso = "";
             _nationsCacheJson = null;
             _nationsCacheSaveGuid = 0;
             lock (_delayedLock) { _delayed.Clear(); }
@@ -2360,7 +3353,7 @@ namespace FM27StudioBridge
                 for (int i = 0; i < toDispose.Count; i++)
                 {
                     _evictionTracker.RecordEvicted(toDispose[i].SessionId);
-                    toDispose[i].Dispose(_bindings, _fieldMap);
+                    toDispose[i].Dispose(_bindings, _fieldMap, _tableMap, _rowMap);
                 }
             }
         }
@@ -2393,7 +3386,7 @@ namespace FM27StudioBridge
                 }
             }
             _evictionTracker.RecordEvicted(session.SessionId);
-            session.Dispose(_bindings, _fieldMap);
+            session.Dispose(_bindings, _fieldMap, _tableMap, _rowMap);
         }
 
         private void DisposeAllSessions()
@@ -2408,13 +3401,19 @@ namespace FM27StudioBridge
             for (int i = 0; i < all.Count; i++)
             {
                 _evictionTracker.RecordEvicted(all[i].SessionId);
-                all[i].Dispose(_bindings, _fieldMap);
+                all[i].Dispose(_bindings, _fieldMap, _tableMap, _rowMap);
             }
         }
 
         private bool IsEvictedFieldId(string fieldId)
         {
             return SessionEvictionTracker.TryParseFieldSessionId(fieldId, out long sid)
+                && _evictionTracker.IsEvicted(sid);
+        }
+
+        private bool IsEvictedTableOrRowId(string id)
+        {
+            return SessionEvictionTracker.TryParseAnySessionId(id, out long sid)
                 && _evictionTracker.IsEvicted(sid);
         }
 
@@ -2432,13 +3431,16 @@ namespace FM27StudioBridge
             _nationsCacheJson = null;
             _nationsCacheSaveGuid = 0;
             _fieldMap.Clear();
+            _tableMap.Clear();
+            _rowMap.Clear();
             _cachedClubUid = 0;
             _cachedManagerUid = 0;
             _cachedCaptainUid = 0;
             _cachedMgrRef = null;
             _cachedTeamRef = null;
             _cachedClubRef = null;
-            // NEVER reset _fieldCounter or _entitySessionCounter so stale field IDs never collide!
+            _cachedGameDateIso = "";
+            // NEVER reset _fieldCounter, _tableCounter, _rowCounter or _entitySessionCounter so stale IDs never collide!
         }
 
         private void CaptureSaveGuid(InteropReference iref)
@@ -2491,11 +3493,21 @@ namespace FM27StudioBridge
             if (r == null) return false;
             try
             {
-                if (r.TryGetValue(1685218662u, out int dref) && dref != 0)
+                if (r.TryGetValue(1685218662u, out int dref))
                 {
-                    tableType = (int)(((uint)dref >> 24) & 0xFFu);
-                    dbIdx = dref & 0x00FFFFFF;
-                    return tableType > 0 && dbIdx >= 0 && dbIdx <= RefKeyHelper.MaxDbIndex;
+                    if (dref != 0)
+                    {
+                        tableType = (int)(((uint)dref >> 24) & 0xFFu);
+                        dbIdx = dref & 0x00FFFFFF;
+                        bool validTt = tableType > 0 || r.TryCast<AwardReference>() != null;
+                        return validTt && dbIdx >= 0 && dbIdx <= RefKeyHelper.MaxDbIndex;
+                    }
+                    if (r.TryCast<AwardReference>() != null)
+                    {
+                        tableType = (int)DatabaseTableType.Award;
+                        dbIdx = 0;
+                        return true;
+                    }
                 }
             }
             catch { }
@@ -2969,6 +3981,220 @@ namespace FM27StudioBridge
             var direct = TvToLong(tv);
             if (direct.HasValue) return direct.Value;
             return DynamicValueHelper.ParseAttributeRangeOrNumber(TvToStr(tv));
+        }
+
+        private static int TvToDbTableType(TypedValue tv)
+        {
+            if (tv == null || tv.IsNull) return KitTableExclusionHelper.DbTableTypeCount;
+            var num = TvToLong(tv);
+            if (num.HasValue && num.Value >= 0 && num.Value <= 255) return (int)num.Value;
+            try
+            {
+                if (tv.TryGet<DatabaseTableType>(out var dbt))
+                    return (int)dbt;
+            }
+            catch { }
+            string s = TvToStr(tv);
+            if (!string.IsNullOrEmpty(s))
+            {
+                if (int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out int iv) && iv >= 0 && iv <= 255)
+                    return iv;
+                if (Enum.TryParse<DatabaseTableType>(s, true, out var parsed))
+                    return (int)parsed;
+            }
+            return KitTableExclusionHelper.DbTableTypeCount;
+        }
+
+        private static int? TvToEditorMode(TypedValue tv)
+        {
+            if (tv == null || tv.IsNull) return null;
+            var num = TvToLong(tv);
+            if (num.HasValue && num.Value >= 0 && num.Value <= 255) return (int)num.Value;
+            try
+            {
+                if (tv.TryGet<EditorMode>(out var em))
+                    return (int)em;
+            }
+            catch { }
+            string s = TvToStr(tv);
+            if (!string.IsNullOrEmpty(s))
+            {
+                if (int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out int iv))
+                    return iv;
+                if (Enum.TryParse<EditorMode>(s, true, out var parsed))
+                    return (int)parsed;
+            }
+            return null;
+        }
+
+        private static double? TvToDouble(TypedValue tv)
+        {
+            if (tv == null || tv.IsNull) return null;
+            try
+            {
+                var ntv = tv.TryCast<NumericTypedValue>();
+                if (ntv != null)
+                {
+                    var dn = ntv.Value;
+                    switch (dn.Kind)
+                    {
+                        case DynamicNumber.NumberKind.SignedWhole:
+                            return dn.GetLong(DynamicNumber.FloatToWholeConversion.Truncate);
+                        case DynamicNumber.NumberKind.UnsignedWhole:
+                            return dn.GetULong(DynamicNumber.FloatToWholeConversion.Truncate);
+                        case DynamicNumber.NumberKind.FloatingPoint:
+                            double dv = dn.GetDouble();
+                            return (!double.IsNaN(dv) && !double.IsInfinity(dv)) ? dv : (double?)null;
+                        default:
+                            return null;
+                    }
+                }
+            }
+            catch { }
+
+            string s = TvToStr(tv);
+            return ParseFlexibleDouble(s);
+        }
+
+        internal static double? ParseFlexibleDouble(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            string s = MiniJson.CleanRichText(raw).Trim();
+            if (s.Length == 0 || s == "-" || s == "--" || s.Equals("N/A", StringComparison.OrdinalIgnoreCase))
+                return null;
+            if (s.EndsWith("%", StringComparison.Ordinal))
+                s = s.Substring(0, s.Length - 1).Trim();
+            if (s.EndsWith("km", StringComparison.OrdinalIgnoreCase))
+                s = s.Substring(0, s.Length - 2).Trim();
+            // Remove thousand-separator commas (e.g. "1,240" or "1,240.5") when comma is followed by 3 digits
+            if (s.IndexOf(',') >= 0)
+            {
+                if (s.IndexOf('.') >= 0)
+                    s = s.Replace(",", "");
+                else
+                {
+                    int commaIdx = s.LastIndexOf(',');
+                    int afterLen = s.Length - commaIdx - 1;
+                    if (afterLen == 3) s = s.Replace(",", "");
+                    else if (afterLen == 1 || afterLen == 2) s = s.Replace(',', '.');
+                    else s = s.Replace(",", "");
+                }
+            }
+            if (double.TryParse(s, NumberStyles.Float | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out double d)
+                && !double.IsNaN(d) && !double.IsInfinity(d))
+            {
+                return d;
+            }
+            return null;
+        }
+
+        private long? TvToStatLong(TypedValue tv)
+        {
+            if (tv == null || tv.IsNull) return null;
+            var direct = TvToLong(tv);
+            if (direct.HasValue) return direct.Value;
+            try
+            {
+                var dynRef = tv.Get()?.TryCast<DynamicReference>();
+                if (dynRef != null)
+                {
+                    var keys = new[] { "Count", "SortValue", "PropertyValue", "DisplayValue" };
+                    for (int i = 0; i < keys.Length; i++)
+                    {
+                        uint pid = GetCachedPropertyId(keys[i]);
+                        if (pid != 0 && dynRef.TryGetValue(pid, out var inner) && inner != null && !inner.IsNull)
+                        {
+                            var lv = TvToLong(inner);
+                            if (lv.HasValue) return lv.Value;
+                            var dv = ParseFlexibleDouble(TvToStr(inner));
+                            if (dv.HasValue) return (long)Math.Round(dv.Value);
+                        }
+                    }
+                    return null;
+                }
+            }
+            catch { }
+            var fallbackD = ParseFlexibleDouble(TvToStr(tv));
+            return fallbackD.HasValue ? (long)Math.Round(fallbackD.Value) : (long?)null;
+        }
+
+        private double? TvToStatDouble(TypedValue tv)
+        {
+            if (tv == null || tv.IsNull) return null;
+            var direct = TvToDouble(tv);
+            if (direct.HasValue) return direct.Value;
+            try
+            {
+                var dynRef = tv.Get()?.TryCast<DynamicReference>();
+                if (dynRef != null)
+                {
+                    var keys = new[] { "PropertyValue", "SortValue", "DisplayValue", "Count" };
+                    for (int i = 0; i < keys.Length; i++)
+                    {
+                        uint pid = GetCachedPropertyId(keys[i]);
+                        if (pid != 0 && dynRef.TryGetValue(pid, out var inner) && inner != null && !inner.IsNull)
+                        {
+                            var dv = TvToDouble(inner);
+                            if (dv.HasValue) return dv.Value;
+                        }
+                    }
+                    return null;
+                }
+            }
+            catch { }
+            return ParseFlexibleDouble(TvToStr(tv));
+        }
+
+        private TypedValue ReadDynamicProp(DynamicReference dynRef, string propName, uint fallbackPropId = 0)
+        {
+            if (dynRef == null) return null;
+            try
+            {
+                uint pid = GetCachedPropertyId(propName);
+                if (pid == 0) pid = fallbackPropId;
+                if (pid != 0 && dynRef.TryGetValue(pid, out var val) && val != null && !val.IsNull)
+                    return val;
+            }
+            catch { }
+            return null;
+        }
+
+        private void ReadDynamicOrInteropProps(
+            TypedValue containerTv,
+            List<string> propNames,
+            int waitMs,
+            Action<Dictionary<string, TypedValue>> onDone)
+        {
+            if (containerTv == null || containerTv.IsNull || propNames == null || propNames.Count == 0)
+            {
+                onDone(new Dictionary<string, TypedValue>());
+                return;
+            }
+
+            DynamicReference dynRef = null;
+            try { dynRef = containerTv.Get()?.TryCast<DynamicReference>(); } catch { }
+            if (dynRef != null)
+            {
+                var dict = new Dictionary<string, TypedValue>(propNames.Count);
+                for (int i = 0; i < propNames.Count; i++)
+                {
+                    string p = propNames[i];
+                    var v = ReadDynamicProp(dynRef, p);
+                    if (v != null && !v.IsNull) dict[p] = v;
+                }
+                onDone(dict);
+                return;
+            }
+
+            Il2CppSystem.Object obj = null;
+            try { obj = containerTv.Get(); } catch { }
+            if (obj == null)
+            {
+                onDone(new Dictionary<string, TypedValue>());
+                return;
+            }
+
+            BindObjProps(obj, propNames, waitMs, false, (vals, _) => onDone(vals));
         }
 
         private static bool IsSettledValue(TypedValue tv)
@@ -3980,6 +5206,8 @@ namespace FM27StudioBridge
                 : FormatDateOrStr(res.GetValueOrDefault("gameDate"));
             if (GameDateFormatHelper.IsRawRecordDump(finalGameDate))
                 finalGameDate = "";
+            if (!string.IsNullOrEmpty(finalGameDate) && GameDateFormatHelper.TryParseToIsoDate(finalGameDate, out string gdIso))
+                _cachedGameDateIso = gdIso;
 
             string viewedType = "";
             if (viewedRef != null)
@@ -4000,7 +5228,7 @@ namespace FM27StudioBridge
             sb.Append($"\"gameStartDate\":{MiniJson.Esc(FormatDateOrStr(res.GetValueOrDefault("gameStart")))},");
             sb.Append($"\"gameDate\":{MiniJson.Esc(finalGameDate)},");
             sb.Append($"\"squadCount\":{MiniJson.Num(squadCount)},");
-            sb.Append("\"capabilities\":[\"date\",\"color\",\"dynamic_ref\",\"batch_set\",\"reactive_readback\",\"nations\",\"teams\",\"staff\",\"search\",\"field_meta\",\"field_optional\",\"event\",\"move\",\"national_team\"],");
+            sb.Append("\"capabilities\":[\"date\",\"color\",\"dynamic_ref\",\"batch_set\",\"reactive_readback\",\"nations\",\"teams\",\"staff\",\"search\",\"field_meta\",\"field_optional\",\"event\",\"move\",\"national_team\",\"tables\",\"dbrecord_picker\",\"future_transfer\",\"loan_clauses\",\"swap\",\"canonical_action\",\"person_stats\",\"youth_intake\",\"shortlists\",\"scout_pro\"],");
             sb.Append("\"club\":{");
             sb.Append($"\"name\":{MiniJson.Esc(TvToStr(res.GetValueOrDefault("clubName")))},");
             sb.Append($"\"uid\":{MiniJson.Num(clubUid)},");
@@ -4965,11 +6193,188 @@ namespace FM27StudioBridge
             return r;
         }
 
+        private InteropReference CreateDbRecordRef(int tableType, int index)
+        {
+            if (!DbTableTypeHelper.IsValidDbTableType(tableType))
+                throw new ArgumentException($"Unsupported DatabaseTableType: {tableType}");
+            if (index < 0 || index > RefKeyHelper.MaxDbIndex)
+                throw new ArgumentOutOfRangeException(nameof(index), $"Database index {index} out of valid range [0..{RefKeyHelper.MaxDbIndex}]");
+
+            InteropReference r;
+            switch ((DatabaseTableType)tableType)
+            {
+                case DatabaseTableType.Award: r = new AwardReference(index); break;
+                case DatabaseTableType.Person: r = new PersonReference(index); break;
+                case DatabaseTableType.City: r = new CityReference(index); break;
+                case DatabaseTableType.Club: r = new ClubReference(index); break;
+                case DatabaseTableType.Continent: r = new ContinentReference(index); break;
+                case DatabaseTableType.MediaSource: r = new MediaSourceReference(index); break;
+                case DatabaseTableType.Language: r = new LanguageReference(index); break;
+                case DatabaseTableType.NationalTeamContainer: r = new NationalTeamContainerReference(index); break;
+                case DatabaseTableType.Nation: r = new NationReference(index); break;
+                case DatabaseTableType.Derby: r = new DerbyReference(index); break;
+                case DatabaseTableType.Region: r = new RegionReference(index); break;
+                case DatabaseTableType.Stadium: r = new StadiumReference(index); break;
+                case DatabaseTableType.StageName: r = new StageNameReference(index); break;
+                case DatabaseTableType.Team: r = new TeamReference(index); break;
+                case DatabaseTableType.Comp: r = new CompReference(index); break;
+                case DatabaseTableType.LocalRegion: r = new LocalRegionReference(index); break;
+                case DatabaseTableType.Agreement: r = new AgreementReference(index); break;
+                case DatabaseTableType.FixtureName: r = new FixtureNameReference(index); break;
+                default:
+                    r = new DatabaseRecordReference((DatabaseTableType)tableType, index);
+                    break;
+            }
+            if (_saveGuid != 0) r.SetValue(1198877028u, _saveGuid);
+            r.SetValue(1685218662u, (tableType << 24) | (index & 0x00FFFFFF));
+            return r;
+        }
+
+        private void ResolveGenericDbRecordRef(
+            string recordRefKey,
+            int? explicitTableType,
+            int? explicitDbIndex,
+            Action<InteropReference, string> onResolved)
+        {
+            if (!string.IsNullOrWhiteSpace(recordRefKey))
+            {
+                string key = recordRefKey.Trim();
+                if (_entityCache.TryGetValue(key, out var cached) && cached != null)
+                {
+                    onResolved(cached, null);
+                    return;
+                }
+                if (DbTableTypeHelper.TryParseGenericDbRefKey(key, out int parsedTt, out int parsedIdx))
+                {
+                    EnsureSaveGuidThen(() =>
+                    {
+                        try
+                        {
+                            var r = CreateDbRecordRef(parsedTt, parsedIdx);
+                            CacheEntity(key, r);
+                            onResolved(r, null);
+                        }
+                        catch (Exception ex)
+                        {
+                            onResolved(null, $"Failed to reconstruct record '{key}': {ex.Message}");
+                        }
+                    }, guidErr => onResolved(null, guidErr));
+                    return;
+                }
+            }
+
+            if (explicitTableType.HasValue && explicitDbIndex.HasValue)
+            {
+                int tt = explicitTableType.Value;
+                int idx = explicitDbIndex.Value;
+                EnsureSaveGuidThen(() =>
+                {
+                    try
+                    {
+                        var r = CreateDbRecordRef(tt, idx);
+                        string key = DbTableTypeHelper.BuildDbRecordRefKey(tt, 0, idx);
+                        CacheEntity(key, r);
+                        onResolved(r, null);
+                    }
+                    catch (Exception ex)
+                    {
+                        onResolved(null, $"Failed to create record ({tt}, {idx}): {ex.Message}");
+                    }
+                }, guidErr => onResolved(null, guidErr));
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(recordRefKey))
+            {
+                ResolveEntity("", recordRefKey, onResolved);
+                return;
+            }
+
+            onResolved(null, "Missing database record reference ('recordRefKey' or 'dbTableType' + 'dbIndex')");
+        }
+
+        private void EnsureGameDateIsoThen(Action<string> onReady)
+        {
+            if (!string.IsNullOrEmpty(_cachedGameDateIso))
+            {
+                onReady(_cachedGameDateIso);
+                return;
+            }
+            BindPathAsync("game.CurrentGameDate", 350, false, (_, tv) =>
+            {
+                string iso = "";
+                try
+                {
+                    string raw = FormatDateOrStr(tv);
+                    if (GameDateFormatHelper.TryParseToIsoDate(raw, out string parsed))
+                    {
+                        iso = parsed;
+                        _cachedGameDateIso = parsed;
+                    }
+                }
+                catch { }
+                if (!string.IsNullOrEmpty(iso))
+                {
+                    onReady(iso);
+                    return;
+                }
+
+                InteropReference gameRef = null;
+                try { gameRef = GameReference.Instance; } catch { }
+                if (gameRef == null)
+                {
+                    onReady("");
+                    return;
+                }
+                var fmtCtx = new Dictionary<string, TypedValue>
+                {
+                    ["format"] = TypedValue.Create(GameDateFormatHelper.PreferredDateFormatToken)
+                };
+                BindObjPropsWithContextCore(
+                    gameRef,
+                    new List<string> { "CurrentGameDateString" },
+                    350,
+                    false,
+                    _cachedMgrRef,
+                    _cachedTeamRef,
+                    _cachedClubRef,
+                    fmtCtx,
+                    null,
+                    SettleDebounceMs,
+                    (dVals, __, ___) =>
+                    {
+                        string parsed2 = "";
+                        try
+                        {
+                            string raw = TvToStr(dVals.GetValueOrDefault("CurrentGameDateString"));
+                            if (GameDateFormatHelper.TryNormalizeDateString(raw, out string clean)
+                                && GameDateFormatHelper.TryParseToIsoDate(clean, out string iso2))
+                            {
+                                parsed2 = iso2;
+                                _cachedGameDateIso = iso2;
+                            }
+                        }
+                        catch { }
+                        onReady(parsed2);
+                    });
+            });
+        }
+
         private void HandleScan(string kind, int startIdx, int count, ScoutFilterCriteria filter, Action<string> onDone)
         {
             if (!EnsureSubsystems(out var err)) { onDone($"{{\"error\":{MiniJson.Esc(err)}}}"); return; }
             EnsureSaveGuidThen(
-                () => EnsureContextRefsThen(() => RunScanInternal(kind, startIdx, count, filter, onDone)),
+                () => EnsureContextRefsThen(() =>
+                {
+                    if (filter != null && filter.ContractExpiringMonths.HasValue && filter.ContractExpiringMonths.Value > 0 && string.IsNullOrEmpty(_cachedGameDateIso))
+                    {
+                        EnsureGameDateIsoThen(_ => RunScanInternal(kind, startIdx, count, filter, onDone));
+                    }
+                    else
+                    {
+                        RunScanInternal(kind, startIdx, count, filter, onDone);
+                    }
+                }),
                 guidErr => onDone($"{{\"error\":{MiniJson.Esc(guidErr)}}}"));
         }
 
@@ -4981,6 +6386,10 @@ namespace FM27StudioBridge
             if (startIdx + count - 1 > RefKeyHelper.MaxDbIndex)
                 count = Math.Max(1, RefKeyHelper.MaxDbIndex - startIdx + 1);
             string q = (filter?.Query ?? "").Trim();
+            string currentGameDateIso = _cachedGameDateIso ?? "";
+            bool hasAttrFilters = filter?.AttrFilters != null && filter.AttrFilters.Count > 0;
+            bool needContractFilter = filter?.ContractExpiringMonths != null && filter.ContractExpiringMonths.Value > 0;
+            List<string> requestedAttrProps = hasAttrFilters ? filter.AttrFilters.Select(a => a.attr).ToList() : null;
 
             List<string> props;
             switch (cat)
@@ -5002,13 +6411,14 @@ namespace FM27StudioBridge
                         "UniqueId", "Name", "NameSortOrder",
                         "PlayerCurrentAbility", "PlayerPotentialAbility",
                         "NonPlayerCurrentAbility", "NonPlayerPotentialAbility",
-                        "Age", "PositionCombinedString", "NaturalPositionShortString", "NationalityText",
-                        "IsPlayer", "IsNonPlayer", "IsUnemployed", "IsInjured", "IsGoalkeeper",
+                        "Age", "PositionCombinedString", "NaturalPositionShortString",
+                        "NationalityText", "NationalitiesText",
+                        "IsPlayer", "IsNonPlayer", "IsUnemployed", "IsInjured", "IsGoalkeeper", "IsPersonFemale",
                         "TransferValueRange", "ContextContractWeeklyWage",
                         "PlayerWorldReputation", "NonPlayerWorldReputation",
                         "Personality", "Consistency", "ImportantMatches",
                         "InjuryProneness", "AttributeProfessionalism",
-                        "ContractClub"
+                        "ContractClub", "FullContract"
                     };
                     break;
             }
@@ -5050,7 +6460,7 @@ namespace FM27StudioBridge
 
                 Action<Dictionary<string, TypedValue>> handleScanVals = vals =>
                 {
-                    bool delegatedClubName = false;
+                    bool delegatedPhase2 = false;
                     try
                     {
                         long uid = TvToLong(vals.GetValueOrDefault("UniqueId")) ?? 0;
@@ -5105,28 +6515,41 @@ namespace FM27StudioBridge
                                 string pos = TvToStr(vals.GetValueOrDefault("PositionCombinedString"));
                                 if (string.IsNullOrEmpty(pos)) pos = TvToStr(vals.GetValueOrDefault("NaturalPositionShortString"));
                                 string nat = TvToStr(vals.GetValueOrDefault("NationalityText"));
+                                string natsAll = TvToStr(vals.GetValueOrDefault("NationalitiesText"));
                                 var clubRef = vals.GetValueOrDefault("ContractClub")?.Get()?.TryCast<InteropReference>();
+                                var contractRef = vals.GetValueOrDefault("FullContract")?.Get()?.TryCast<InteropReference>();
                                 bool isUnemployed = TvToBool(vals.GetValueOrDefault("IsUnemployed")) || clubRef == null;
                                 bool isInjured = TvToBool(vals.GetValueOrDefault("IsInjured"));
                                 bool isGk = TvToBool(vals.GetValueOrDefault("IsGoalkeeper"));
+                                bool isFemale = TvToBool(vals.GetValueOrDefault("IsPersonFemale"));
 
-                                if (ScoutFilterHelper.MatchesPerson(filter, dbIdx, uid, name, effCa, effPa, age, pos, nat, isPlayer, isNonPlayer, isUnemployed, isGk))
+                                long wage = TvToLongOrDyn(vals.GetValueOrDefault("ContextContractWeeklyWage")) ?? 0;
+                                long consistency = TvToAttrInt(vals.GetValueOrDefault("Consistency")) ?? 0;
+                                long impMatches = TvToAttrInt(vals.GetValueOrDefault("ImportantMatches")) ?? 0;
+                                long injProne = TvToAttrInt(vals.GetValueOrDefault("InjuryProneness")) ?? 0;
+                                long prof = TvToAttrInt(vals.GetValueOrDefault("AttributeProfessionalism")) ?? 0;
+
+                                if (ScoutFilterHelper.MatchesPersonExtended(
+                                    filter, dbIdx, uid, name, effCa, effPa, age, pos, nat, natsAll,
+                                    isPlayer, isNonPlayer, isUnemployed, isGk, isFemale,
+                                    wage, consistency, impMatches, prof, injProne))
                                 {
-                                    // [HIGH-6] Decode DynamicReference TransferValueRange + hidden AttributeValueReference properties properly
+                                    // If contractExpiringMonths is active and person has no contractRef (free agent), exclude unless they have a contract expiring
+                                    if (needContractFilter && contractRef == null)
+                                    {
+                                        return;
+                                    }
+
+                                    // [HIGH-6] Decode DynamicReference TransferValueRange properly
                                     string valRange = TvToTransferValueRange(vals.GetValueOrDefault("TransferValueRange"));
-                                    long wage = TvToLongOrDyn(vals.GetValueOrDefault("ContextContractWeeklyWage")) ?? 0;
                                     long pRep = TvToLongOrDyn(vals.GetValueOrDefault("PlayerWorldReputation")) ?? 0;
                                     long npRep = TvToLongOrDyn(vals.GetValueOrDefault("NonPlayerWorldReputation")) ?? 0;
                                     long rep = isPlayer ? pRep : npRep;
                                     string personality = TvToStrOrDyn(vals.GetValueOrDefault("Personality"));
-                                    long consistency = TvToAttrInt(vals.GetValueOrDefault("Consistency")) ?? 0;
-                                    long impMatches = TvToAttrInt(vals.GetValueOrDefault("ImportantMatches")) ?? 0;
-                                    long injProne = TvToAttrInt(vals.GetValueOrDefault("InjuryProneness")) ?? 0;
-                                    long prof = TvToAttrInt(vals.GetValueOrDefault("AttributeProfessionalism")) ?? 0;
 
-                                    Action<string> emitPerson = clubName =>
+                                    Action<string, string, Dictionary<string, long>> emitPerson = (clubName, contractExpiry, attrMap) =>
                                     {
-                                        var sb = new StringBuilder(420);
+                                        var sb = new StringBuilder(512);
                                         sb.Append("{");
                                         sb.Append($"\"index\":{MiniJson.Num(dbIdx)},");
                                         sb.Append($"\"kind\":{(isPlayer ? "\"player\"" : "\"staff\"")},");
@@ -5144,31 +6567,132 @@ namespace FM27StudioBridge
                                         sb.Append($"\"isUnemployed\":{(isUnemployed ? "true" : "false")},");
                                         sb.Append($"\"isInjured\":{(isInjured ? "true" : "false")},");
                                         sb.Append($"\"isGoalkeeper\":{(isGk ? "true" : "false")},");
+                                        sb.Append($"\"isFemale\":{(isFemale ? "true" : "false")},");
                                         sb.Append($"\"value\":{MiniJson.Esc(valRange)},");
                                         sb.Append($"\"wage\":{MiniJson.Num(wage)},");
+                                        sb.Append($"\"contractExpiry\":{MiniJson.Esc(contractExpiry ?? "")},");
                                         sb.Append($"\"reputation\":{MiniJson.Num(rep)},");
                                         sb.Append($"\"personality\":{MiniJson.Esc(personality)},");
                                         sb.Append($"\"consistency\":{MiniJson.Num(consistency)},");
                                         sb.Append($"\"importantMatches\":{MiniJson.Num(impMatches)},");
                                         sb.Append($"\"injuryProneness\":{MiniJson.Num(injProne)},");
                                         sb.Append($"\"professionalism\":{MiniJson.Num(prof)}");
+                                        if (attrMap != null && attrMap.Count > 0)
+                                        {
+                                            sb.Append(",\"attrValues\":{");
+                                            bool firstA = true;
+                                            foreach (var kv in attrMap)
+                                            {
+                                                if (!firstA) sb.Append(",");
+                                                firstA = false;
+                                                sb.Append($"{MiniJson.Esc(kv.Key)}:{MiniJson.Num(kv.Value)}");
+                                            }
+                                            sb.Append("}");
+                                        }
                                         sb.Append("}");
                                         results[slot] = sb.ToString();
                                     };
 
+                                    int subPending = (clubRef != null ? 1 : 0)
+                                        + (contractRef != null ? 1 : 0)
+                                        + (hasAttrFilters ? 1 : 0);
+
+                                    if (subPending == 0)
+                                    {
+                                        emitPerson("", "", null);
+                                        return;
+                                    }
+
+                                    delegatedPhase2 = true;
+                                    string resolvedClubName = "";
+                                    string resolvedContractExpiry = "";
+                                    string resolvedContractIso = "";
+                                    bool resolvedExpiringSoon = false;
+                                    Dictionary<string, long> resolvedAttrs = null;
+
+                                    Action subDone = () =>
+                                    {
+                                        if (Interlocked.Decrement(ref subPending) == 0)
+                                        {
+                                            try
+                                            {
+                                                bool passContract = !needContractFilter
+                                                    || ScoutFilterHelper.IsContractExpiringWithinMonths(
+                                                        !string.IsNullOrEmpty(resolvedContractIso) ? resolvedContractIso : resolvedContractExpiry,
+                                                        resolvedExpiringSoon,
+                                                        currentGameDateIso,
+                                                        filter.ContractExpiringMonths.Value);
+                                                bool passAttrs = !hasAttrFilters
+                                                    || ScoutFilterHelper.MatchesAttrFilters(filter.AttrFilters, resolvedAttrs);
+
+                                                if (passContract && passAttrs)
+                                                {
+                                                    emitPerson(resolvedClubName, resolvedContractExpiry, resolvedAttrs);
+                                                }
+                                            }
+                                            catch (Exception ex)
+                                            {
+                                                Plugin.WriteLog($"RunScanInternal phase2[{dbIdx}] error: {ex.Message}");
+                                            }
+                                            finally
+                                            {
+                                                finishScanIfReady();
+                                            }
+                                        }
+                                    };
+
                                     if (clubRef != null)
                                     {
-                                        delegatedClubName = true;
                                         BindObjProps(clubRef, new List<string> { "Name" }, 220, false, (cv, ___) =>
                                         {
-                                            try { emitPerson(TvToStr(cv.GetValueOrDefault("Name"))); }
-                                            catch { emitPerson(""); }
-                                            finally { finishScanIfReady(); }
+                                            try { resolvedClubName = TvToStr(cv.GetValueOrDefault("Name")); } catch { }
+                                            subDone();
                                         });
                                     }
-                                    else
+
+                                    if (contractRef != null)
                                     {
-                                        emitPerson("");
+                                        var cProps = needContractFilter
+                                            ? new List<string> { "EndDate", "EndDateShortText", "IsContractExpiringSoon" }
+                                            : new List<string> { "EndDateShortText", "EndDate" };
+                                        BindObjPropsWithContext(contractRef, cProps, 250, false, _cachedMgrRef, _cachedTeamRef, _cachedClubRef, (cv, ___) =>
+                                        {
+                                            try
+                                            {
+                                                string endIso = FormatDateOrStr(cv.GetValueOrDefault("EndDate"));
+                                                string shortText = TvToStrOrDyn(cv.GetValueOrDefault("EndDateShortText"));
+                                                resolvedContractIso = GameDateFormatHelper.TryParseToIsoDate(endIso, out string parsedEndIso) ? parsedEndIso : "";
+                                                resolvedContractExpiry = !string.IsNullOrEmpty(resolvedContractIso)
+                                                    ? resolvedContractIso
+                                                    : (!string.IsNullOrEmpty(shortText) ? shortText : endIso);
+                                                if (needContractFilter)
+                                                    resolvedExpiringSoon = TvToBool(cv.GetValueOrDefault("IsContractExpiringSoon"));
+                                            }
+                                            catch { }
+                                            subDone();
+                                        });
+                                    }
+
+                                    if (hasAttrFilters)
+                                    {
+                                        // Phase 2: bind ONLY the requested visible/staff attributes ONLY on Phase-1 matches!
+                                        BindObjPropsWithContext(r, requestedAttrProps, 400, false, _cachedMgrRef, _cachedTeamRef, _cachedClubRef, (av, ___) =>
+                                        {
+                                            try
+                                            {
+                                                var map = new Dictionary<string, long>(requestedAttrProps.Count, StringComparer.Ordinal);
+                                                for (int ai = 0; ai < requestedAttrProps.Count; ai++)
+                                                {
+                                                    string an = requestedAttrProps[ai];
+                                                    var atv = av.GetValueOrDefault(an);
+                                                    long val = TvToAttrInt(atv) ?? TvToLongOrDyn(atv) ?? 0;
+                                                    map[an] = val;
+                                                }
+                                                resolvedAttrs = map;
+                                            }
+                                            catch { }
+                                            subDone();
+                                        });
                                     }
                                 }
                             }
@@ -5180,13 +6704,13 @@ namespace FM27StudioBridge
                     }
                     finally
                     {
-                        if (!delegatedClubName) finishScanIfReady();
+                        if (!delegatedPhase2) finishScanIfReady();
                     }
                 };
 
                 if (cat == EntityCategory.Person)
                 {
-                    // [CRITICAL-3] TransferValueRange / IsUnemployed require [human] sibling context!
+                    // [CRITICAL-3] TransferValueRange / IsUnemployed / FullContract require [human] sibling context!
                     BindObjPropsWithContext(r, props, 500, false, _cachedMgrRef, _cachedTeamRef, _cachedClubRef, (vals, __) => handleScanVals(vals));
                 }
                 else
@@ -5464,6 +6988,502 @@ namespace FM27StudioBridge
             });
         }
 
+        // ==================== /api/db-search (Database Record Picker Search) ====================
+        private void HandleDbSearch(int tableType, string query, int limit, Func<bool> isCancelled, Action<string> onDone)
+        {
+            if (!EnsureSubsystems(out var err)) { onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(err)},\"tableType\":{MiniJson.Num(tableType)},\"count\":0,\"results\":[]}}"); return; }
+
+            if (!DbTableTypeHelper.IsValidDbTableType(tableType))
+            {
+                onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc($"Invalid or unsupported DatabaseTableType: {tableType}")},\"tableType\":{MiniJson.Num(tableType)},\"count\":0,\"results\":[]}}");
+                return;
+            }
+
+            string q = (query ?? "").Trim();
+            limit = Math.Max(1, Math.Min(limit, 100));
+
+            EnsureSaveGuidThen(() =>
+            {
+                // Empty query: fast bounded wave scan so picker opens pre-populated immediately!
+                if (string.IsNullOrEmpty(q))
+                {
+                    RunBoundedDbTableWaveScan(tableType, "", limit, 128, isCancelled, onDone);
+                    return;
+                }
+
+                // 12 native-search tableTypes use serialized game.Search + DatabaseTableTypeSearchResult
+                if (DbTableTypeHelper.IsNativeSearchSupported(tableType) || tableType == (int)DatabaseTableType.Team)
+                {
+                    Action run = () =>
+                    {
+                        int doneFlag = 0;
+                        Action<string> finishSearch = json =>
+                        {
+                            if (Interlocked.Exchange(ref doneFlag, 1) != 0) return;
+                            try { onDone(json); } catch { }
+                            if (_searchQueue.Count > 0)
+                            {
+                                var next = _searchQueue.Dequeue();
+                                _mainQueue.Enqueue(next);
+                            }
+                            else
+                            {
+                                _searchBusy = false;
+                            }
+                        };
+
+                        if (isCancelled != null && isCancelled())
+                        {
+                            finishSearch($"{{\"ok\":false,\"error\":\"Search cancelled\",\"tableType\":{MiniJson.Num(tableType)},\"count\":0,\"results\":[]}}");
+                            return;
+                        }
+
+                        if (tableType == (int)DatabaseTableType.Team)
+                            RunNativeTeamSearchInternal(q, limit, isCancelled, finishSearch);
+                        else
+                            RunNativeDbTableSearchInternal(tableType, q, limit, isCancelled, finishSearch);
+                    };
+
+                    if (_searchBusy)
+                        _searchQueue.Enqueue(run);
+                    else
+                    {
+                        _searchBusy = true;
+                        run();
+                    }
+                    return;
+                }
+
+                // Unmapped types (City=2, Injury=6, Derby=18, etc.): bounded wave scan
+                int maxScan = (tableType == (int)DatabaseTableType.City || tableType == (int)DatabaseTableType.Derby) ? 768 : 256;
+                RunBoundedDbTableWaveScan(tableType, q, limit, maxScan, isCancelled, onDone);
+            }, guidErr =>
+            {
+                onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(guidErr)},\"tableType\":{MiniJson.Num(tableType)},\"count\":0,\"results\":[]}}");
+            });
+        }
+
+        private void RunNativeDbTableSearchInternal(int tableType, string q, int limit, Func<bool> isCancelled, Action<string> onDone)
+        {
+            BindPathAsync("game.Search", 450, false, (_, stv) =>
+            {
+                if (isCancelled != null && isCancelled())
+                {
+                    onDone($"{{\"ok\":false,\"error\":\"Search cancelled\",\"tableType\":{MiniJson.Num(tableType)},\"count\":0,\"results\":[]}}");
+                    return;
+                }
+
+                var searchRef = stv?.Get()?.TryCast<InteropReference>();
+                if (searchRef == null)
+                {
+                    onDone($"{{\"ok\":false,\"error\":\"game.Search reference unavailable\",\"tableType\":{MiniJson.Num(tableType)},\"count\":0,\"results\":[]}}");
+                    return;
+                }
+
+                var searchScope = new BindingScope();
+                int phaseDone = 0;
+                DelayedTask maxTimer = null;
+                DelayedTask settleTimer = null;
+                long querySentTicks = 0;
+
+                Action readResults = () =>
+                {
+                    if (Interlocked.Exchange(ref phaseDone, 1) != 0) return;
+                    if (maxTimer != null) maxTimer.Cancelled = true;
+                    var ps = Interlocked.Exchange(ref settleTimer, null);
+                    if (ps != null) ps.Cancelled = true;
+                    searchScope.Dispose(_bindings);
+
+                    if (isCancelled != null && isCancelled())
+                    {
+                        onDone($"{{\"ok\":false,\"error\":\"Search cancelled\",\"tableType\":{MiniJson.Num(tableType)},\"count\":0,\"results\":[]}}");
+                        return;
+                    }
+
+                    var extraCtx = new Dictionary<string, TypedValue>
+                    {
+                        ["DatabaseTableType"] = TypedValue.Create((int)tableType)
+                    };
+                    BindObjPropsWithContextCore(
+                        searchRef,
+                        new List<string> { "DatabaseTableTypeSearchResult" },
+                        500,
+                        false,
+                        _cachedMgrRef,
+                        _cachedTeamRef,
+                        _cachedClubRef,
+                        extraCtx,
+                        null,
+                        SettleDebounceMs,
+                        (bVals, __, ___) =>
+                        {
+                            try
+                            {
+                                var list = bVals.GetValueOrDefault("DatabaseTableTypeSearchResult")?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>();
+                                if (list == null || list.Count == 0)
+                                {
+                                    onDone($"{{\"ok\":true,\"tableType\":{MiniJson.Num(tableType)},\"query\":{MiniJson.Esc(q)},\"count\":0,\"results\":[]}}");
+                                    return;
+                                }
+
+                                int take = Math.Min(list.Count, limit);
+                                var resultJsons = new string[take];
+                                int rem = take;
+                                var srProps = new List<string> { "Name", "DatabaseRecordType", "RowData" };
+
+                                Action emitIfDone = () =>
+                                {
+                                    if (Interlocked.Decrement(ref rem) == 0)
+                                    {
+                                        var valid = resultJsons.Where(x => x != null).ToList();
+                                        onDone($"{{\"ok\":true,\"tableType\":{MiniJson.Num(tableType)},\"query\":{MiniJson.Esc(q)},\"count\":{MiniJson.Num(valid.Count)},\"results\":[{string.Join(",", valid)}]}}");
+                                    }
+                                };
+
+                                for (int i = 0; i < take; i++)
+                                {
+                                    int idx = i;
+                                    var srRef = list[i]?.Get()?.TryCast<InteropReference>();
+                                    if (srRef == null) { emitIfDone(); continue; }
+
+                                    BindObjProps(srRef, srProps, 400, false, (srVals, ____) =>
+                                    {
+                                        bool delegatedUid = false;
+                                        try
+                                        {
+                                            string srName = TvToStr(srVals.GetValueOrDefault("Name"));
+                                            var rowRef = srVals.GetValueOrDefault("RowData")?.Get()?.TryCast<InteropReference>();
+                                            if (rowRef != null)
+                                            {
+                                                CaptureSaveGuid(rowRef);
+                                                bool gotIdx = TryExtractDbIndex(rowRef, out int extractedTt, out int extractedIdx);
+                                                int dbIdx = gotIdx ? extractedIdx : -1;
+                                                int effectiveTt = (gotIdx && extractedTt >= 0 && extractedTt != KitTableExclusionHelper.DbTableTypeCount) ? extractedTt : tableType;
+
+                                                delegatedUid = true;
+                                                BindObjProps(rowRef, new List<string> { "UniqueId", "Name" }, 250, false, (rv, _____) =>
+                                                {
+                                                    try
+                                                    {
+                                                        long uid = TvToLong(rv.GetValueOrDefault("UniqueId")) ?? 0;
+                                                        string finalName = !string.IsNullOrEmpty(srName) ? srName : TvToStr(rv.GetValueOrDefault("Name"));
+                                                        string refKey = DbTableTypeHelper.BuildDbRecordRefKey(effectiveTt, uid, dbIdx, MiniJson.Num(Interlocked.Increment(ref _tempCounter)));
+                                                        CacheEntity(refKey, rowRef);
+                                                        resultJsons[idx] = $"{{\"refKey\":{MiniJson.Esc(refKey)},\"uid\":{MiniJson.Num(uid)},\"name\":{MiniJson.Esc(finalName)},\"tableType\":{MiniJson.Num(effectiveTt)},\"dbIndex\":{MiniJson.Num(dbIdx)}}}";
+                                                    }
+                                                    catch (Exception ex) { Plugin.WriteLog($"HandleDbSearch row[{idx}] error: {ex.Message}"); }
+                                                    finally { emitIfDone(); }
+                                                });
+                                            }
+                                        }
+                                        catch (Exception ex) { Plugin.WriteLog($"HandleDbSearch sr[{idx}] error: {ex.Message}"); }
+                                        finally { if (!delegatedUid) emitIfDone(); }
+                                    });
+                                }
+                            }
+                            catch (Exception ex)
+                            {
+                                onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"tableType\":{MiniJson.Num(tableType)},\"count\":0,\"results\":[]}}");
+                            }
+                        });
+                };
+
+                try
+                {
+                    string rootName = $"fm27s_dbsrch_{Interlocked.Increment(ref _tempCounter)}";
+                    var rootSpan = Il2CppSystem.MemoryExtensions.AsSpan(rootName);
+                    var rootKey = _bindings.Set(ref rootSpan, TypedValue.Create(searchRef), Bindings.NodeFlags.None, Bindings.SetFlags.Default);
+                    searchScope.AddRoot(rootKey);
+
+                    Bindings.ValueChangedCallback finCb = (Bindings.ValueChangedCallback)new Action<Bindings.Key, TypedValue>((k, v) =>
+                    {
+                        if (Volatile.Read(ref phaseDone) != 0) return;
+                        long sentAt = Volatile.Read(ref querySentTicks);
+                        if (sentAt == 0) return;
+                        if (TvToBool(v))
+                        {
+                            long elapsedMs = (System.DateTime.UtcNow.Ticks - sentAt) / TimeSpan.TicksPerMillisecond;
+                            int waitAfter = elapsedMs < 100 ? (int)(120 - elapsedMs) : 80;
+                            var next = RunDelayed(waitAfter, readResults);
+                            var prev = Interlocked.Exchange(ref settleTimer, next);
+                            if (prev != null) prev.Cancelled = true;
+                            if (Volatile.Read(ref phaseDone) != 0) next.Cancelled = true;
+                        }
+                    });
+
+                    var relFin = Il2CppSystem.MemoryExtensions.AsSpan("SearchIsFinished");
+                    var finKey = _bindings.Bind(ref rootKey, ref relFin, _ownerToken, finCb);
+                    searchScope.AddHandle(finKey, finCb);
+                }
+                catch { }
+
+                try { _interop.SendEvent((uint)InteropEventIDs.EventFmxSearchReset, searchRef, TypedValue.Null); } catch { }
+
+                RunDelayed(40, () =>
+                {
+                    if (Volatile.Read(ref phaseDone) != 0) return;
+                    try
+                    {
+                        Volatile.Write(ref querySentTicks, System.DateTime.UtcNow.Ticks);
+                        _interop.SendEvent((uint)InteropEventIDs.EventFmxSearchSetName, searchRef, TypedValue.Create(q));
+                    }
+                    catch (Exception ex)
+                    {
+                        if (Interlocked.Exchange(ref phaseDone, 1) == 0)
+                        {
+                            searchScope.Dispose(_bindings);
+                            onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"tableType\":{MiniJson.Num(tableType)},\"count\":0,\"results\":[]}}");
+                        }
+                        return;
+                    }
+
+                    maxTimer = RunDelayed(2500, readResults);
+                    if (Volatile.Read(ref phaseDone) != 0) maxTimer.Cancelled = true;
+                });
+            });
+        }
+
+        private void RunNativeTeamSearchInternal(string q, int limit, Func<bool> isCancelled, Action<string> onDone)
+        {
+            BindPathAsync("game.Search", 450, false, (_, stv) =>
+            {
+                if (isCancelled != null && isCancelled())
+                {
+                    onDone($"{{\"ok\":false,\"error\":\"Search cancelled\",\"tableType\":24,\"count\":0,\"results\":[]}}");
+                    return;
+                }
+
+                var searchRef = stv?.Get()?.TryCast<InteropReference>();
+                if (searchRef == null)
+                {
+                    onDone("{\"ok\":false,\"error\":\"game.Search reference unavailable\",\"tableType\":24,\"count\":0,\"results\":[]}");
+                    return;
+                }
+
+                var searchScope = new BindingScope();
+                int phaseDone = 0;
+                DelayedTask maxTimer = null;
+                DelayedTask settleTimer = null;
+                long querySentTicks = 0;
+
+                Action readClubs = () =>
+                {
+                    if (Interlocked.Exchange(ref phaseDone, 1) != 0) return;
+                    if (maxTimer != null) maxTimer.Cancelled = true;
+                    var ps = Interlocked.Exchange(ref settleTimer, null);
+                    if (ps != null) ps.Cancelled = true;
+                    searchScope.Dispose(_bindings);
+
+                    BindObjProps(searchRef, new List<string> { "Clubs" }, 500, false, (bVals, __) =>
+                    {
+                        try
+                        {
+                            var list = bVals.GetValueOrDefault("Clubs")?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>();
+                            if (list == null || list.Count == 0)
+                            {
+                                onDone($"{{\"ok\":true,\"tableType\":24,\"query\":{MiniJson.Esc(q)},\"count\":0,\"results\":[]}}");
+                                return;
+                            }
+
+                            int take = Math.Min(list.Count, limit);
+                            var resultJsons = new string[take];
+                            int rem = take;
+
+                            Action emitIfDone = () =>
+                            {
+                                if (Interlocked.Decrement(ref rem) == 0)
+                                {
+                                    var valid = resultJsons.Where(x => x != null).ToList();
+                                    onDone($"{{\"ok\":true,\"tableType\":24,\"query\":{MiniJson.Esc(q)},\"count\":{MiniJson.Num(valid.Count)},\"results\":[{string.Join(",", valid)}]}}");
+                                }
+                            };
+
+                            for (int i = 0; i < take; i++)
+                            {
+                                int idx = i;
+                                var srRef = list[i]?.Get()?.TryCast<InteropReference>();
+                                if (srRef == null) { emitIfDone(); continue; }
+
+                                BindObjProps(srRef, new List<string> { "Name", "RowData" }, 350, false, (srVals, ___) =>
+                                {
+                                    var clubRef = srVals.GetValueOrDefault("RowData")?.Get()?.TryCast<InteropReference>();
+                                    string srName = TvToStr(srVals.GetValueOrDefault("Name"));
+                                    if (clubRef == null) { emitIfDone(); return; }
+
+                                    BindObjProps(clubRef, new List<string> { "MainTeam", "Name" }, 300, false, (cVals, ____) =>
+                                    {
+                                        var teamRef = cVals.GetValueOrDefault("MainTeam")?.Get()?.TryCast<InteropReference>();
+                                        if (teamRef == null) { emitIfDone(); return; }
+
+                                        CaptureSaveGuid(teamRef);
+                                        int dbIdx = TryExtractDbIndex(teamRef, out int _, out int extractedIdx) ? extractedIdx : -1;
+                                        BindObjProps(teamRef, new List<string> { "UniqueId", "Name" }, 250, false, (tVals, _____) =>
+                                        {
+                                            try
+                                            {
+                                                long uid = TvToLong(tVals.GetValueOrDefault("UniqueId")) ?? 0;
+                                                string tName = TvToStr(tVals.GetValueOrDefault("Name"));
+                                                if (string.IsNullOrEmpty(tName)) tName = !string.IsNullOrEmpty(srName) ? srName : TvToStr(cVals.GetValueOrDefault("Name"));
+                                                string refKey = DbTableTypeHelper.BuildDbRecordRefKey((int)DatabaseTableType.Team, uid, dbIdx, MiniJson.Num(Interlocked.Increment(ref _tempCounter)));
+                                                CacheEntity(refKey, teamRef);
+                                                resultJsons[idx] = $"{{\"refKey\":{MiniJson.Esc(refKey)},\"uid\":{MiniJson.Num(uid)},\"name\":{MiniJson.Esc(tName)},\"tableType\":24,\"dbIndex\":{MiniJson.Num(dbIdx)}}}";
+                                            }
+                                            catch { }
+                                            finally { emitIfDone(); }
+                                        });
+                                    });
+                                });
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"tableType\":24,\"count\":0,\"results\":[]}}");
+                        }
+                    });
+                };
+
+                try
+                {
+                    string rootName = $"fm27s_tsrch_{Interlocked.Increment(ref _tempCounter)}";
+                    var rootSpan = Il2CppSystem.MemoryExtensions.AsSpan(rootName);
+                    var rootKey = _bindings.Set(ref rootSpan, TypedValue.Create(searchRef), Bindings.NodeFlags.None, Bindings.SetFlags.Default);
+                    searchScope.AddRoot(rootKey);
+
+                    Bindings.ValueChangedCallback finCb = (Bindings.ValueChangedCallback)new Action<Bindings.Key, TypedValue>((k, v) =>
+                    {
+                        if (Volatile.Read(ref phaseDone) != 0) return;
+                        long sentAt = Volatile.Read(ref querySentTicks);
+                        if (sentAt == 0) return;
+                        if (TvToBool(v))
+                        {
+                            long elapsedMs = (System.DateTime.UtcNow.Ticks - sentAt) / TimeSpan.TicksPerMillisecond;
+                            int waitAfter = elapsedMs < 100 ? (int)(120 - elapsedMs) : 80;
+                            var next = RunDelayed(waitAfter, readClubs);
+                            var prev = Interlocked.Exchange(ref settleTimer, next);
+                            if (prev != null) prev.Cancelled = true;
+                            if (Volatile.Read(ref phaseDone) != 0) next.Cancelled = true;
+                        }
+                    });
+                    var relFin = Il2CppSystem.MemoryExtensions.AsSpan("SearchIsFinished");
+                    var finKey = _bindings.Bind(ref rootKey, ref relFin, _ownerToken, finCb);
+                    searchScope.AddHandle(finKey, finCb);
+                }
+                catch { }
+
+                try { _interop.SendEvent((uint)InteropEventIDs.EventFmxSearchReset, searchRef, TypedValue.Null); } catch { }
+
+                RunDelayed(40, () =>
+                {
+                    if (Volatile.Read(ref phaseDone) != 0) return;
+                    try
+                    {
+                        Volatile.Write(ref querySentTicks, System.DateTime.UtcNow.Ticks);
+                        _interop.SendEvent((uint)InteropEventIDs.EventFmxSearchSetName, searchRef, TypedValue.Create(q));
+                    }
+                    catch (Exception ex)
+                    {
+                        if (Interlocked.Exchange(ref phaseDone, 1) == 0)
+                        {
+                            searchScope.Dispose(_bindings);
+                            onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"tableType\":24,\"count\":0,\"results\":[]}}");
+                        }
+                        return;
+                    }
+                    maxTimer = RunDelayed(2500, readClubs);
+                    if (Volatile.Read(ref phaseDone) != 0) maxTimer.Cancelled = true;
+                });
+            });
+        }
+
+        private void RunBoundedDbTableWaveScan(int tableType, string q, int limit, int maxScan, Func<bool> isCancelled, Action<string> onDone)
+        {
+            const int WaveSize = 64;
+            int targetSaveGen = Volatile.Read(ref _saveGeneration);
+            var matched = new List<string>(limit);
+            int emptyWavesInARow = 0;
+            var props = new List<string> { "UniqueId", "Name" };
+
+            Action finish = () =>
+            {
+                onDone($"{{\"ok\":true,\"tableType\":{MiniJson.Num(tableType)},\"query\":{MiniJson.Esc(q)},\"count\":{MiniJson.Num(matched.Count)},\"results\":[{string.Join(",", matched)}]}}");
+            };
+
+            Action<int> runWave = null;
+            runWave = waveStart =>
+            {
+                if (Volatile.Read(ref _saveGeneration) != targetSaveGen
+                    || (isCancelled != null && isCancelled())
+                    || matched.Count >= limit
+                    || waveStart >= maxScan
+                    || emptyWavesInARow >= 2)
+                {
+                    finish();
+                    return;
+                }
+
+                int waveEnd = Math.Min(maxScan, waveStart + WaveSize);
+                int waveCount = waveEnd - waveStart;
+                var waveEntries = new (int dbIdx, long uid, string name, InteropReference iref)[waveCount];
+                int waveRem = waveCount;
+                int validInWave = 0;
+
+                Action waveItemDone = () =>
+                {
+                    if (Interlocked.Decrement(ref waveRem) == 0)
+                    {
+                        if (Volatile.Read(ref validInWave) == 0)
+                            emptyWavesInARow++;
+                        else
+                            emptyWavesInARow = 0;
+
+                        for (int k = 0; k < waveEntries.Length && matched.Count < limit; k++)
+                        {
+                            var e = waveEntries[k];
+                            if (e.iref == null || string.IsNullOrEmpty(e.name)) continue;
+                            bool ok = string.IsNullOrEmpty(q)
+                                || e.name.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0
+                                || (e.uid > 0 && e.uid.ToString(CultureInfo.InvariantCulture).Contains(q))
+                                || e.dbIdx.ToString(CultureInfo.InvariantCulture) == q;
+                            if (!ok) continue;
+
+                            string refKey = DbTableTypeHelper.BuildDbRecordRefKey(tableType, e.uid, e.dbIdx);
+                            CacheEntity(refKey, e.iref);
+                            matched.Add($"{{\"refKey\":{MiniJson.Esc(refKey)},\"uid\":{MiniJson.Num(e.uid)},\"name\":{MiniJson.Esc(e.name)},\"tableType\":{MiniJson.Num(tableType)},\"dbIndex\":{MiniJson.Num(e.dbIdx)}}}");
+                        }
+
+                        runWave(waveEnd);
+                    }
+                };
+
+                for (int i = 0; i < waveCount; i++)
+                {
+                    int slot = i;
+                    int dbIdx = waveStart + i;
+                    InteropReference r;
+                    try { r = CreateDbRecordRef(tableType, dbIdx); }
+                    catch { waveItemDone(); continue; }
+
+                    BindObjProps(r, props, 320, false, (vals, _) =>
+                    {
+                        try
+                        {
+                            long uid = TvToLong(vals.GetValueOrDefault("UniqueId")) ?? 0;
+                            string name = TvToStr(vals.GetValueOrDefault("Name"));
+                            if (!string.IsNullOrEmpty(name))
+                            {
+                                Interlocked.Increment(ref validInWave);
+                                waveEntries[slot] = (dbIdx, uid, name, r);
+                            }
+                        }
+                        catch { }
+                        finally { waveItemDone(); }
+                    });
+                }
+            };
+
+            runWave(0);
+        }
+
         // ==================== Entity Resolution ====================
         private void ResolveEntity(string target, string refKey, Action<InteropReference, string> onResolved)
         {
@@ -5527,6 +7547,25 @@ namespace FM27StudioBridge
                 if (RefKeyHelper.TryParseLegacyUidRefKey(key, out var legacyCat, out long legacyUid))
                 {
                     ResolveLegacyUidEntity(key, legacyCat, legacyUid, onResolved);
+                    return;
+                }
+
+                // Generic dbr_<tableType>_<dbIdx> reconstruction
+                if (DbTableTypeHelper.TryParseGenericDbRefKey(key, out int genTt, out int genIdx))
+                {
+                    EnsureSaveGuidThen(() =>
+                    {
+                        try
+                        {
+                            var r = CreateDbRecordRef(genTt, genIdx);
+                            CacheEntity(key, r);
+                            onResolved(r, null);
+                        }
+                        catch (Exception ex)
+                        {
+                            onResolved(null, $"Failed to reconstruct record '{key}': {ex.Message}");
+                        }
+                    }, guidErr => onResolved(null, guidErr));
                     return;
                 }
 
@@ -5750,7 +7789,7 @@ namespace FM27StudioBridge
                     // If session was NOT committed (failed/aborted/timed out), dispose it cleanly without touching active sessions
                     var uncommitted = Interlocked.Exchange(ref inFlightSession, null);
                     if (uncommitted != null)
-                        uncommitted.Dispose(_bindings, _fieldMap);
+                        uncommitted.Dispose(_bindings, _fieldMap, _tableMap, _rowMap);
 
                     try { onDone(res); }
                     catch (Exception ex) { Plugin.WriteLog("HandleLoadEntity onDone error: " + ex); }
@@ -5978,6 +8017,7 @@ namespace FM27StudioBridge
                                         try
                                         {
                                             var allRecords = new ConcurrentBag<FieldRecord>();
+                                            var allTables = new ConcurrentBag<TableRecord>();
                                             var workItems = new List<(string groupName, List<EditorFieldReference> topList)>();
 
                                             foreach (var sp in secProps)
@@ -5989,7 +8029,7 @@ namespace FM27StudioBridge
 
                                             if (workItems.Count == 0)
                                             {
-                                                EmitEntityJson(ownerRef, cat, target, refKey, metaVals, session, loadSaveGen, multiGroup, allRecords, isAborted, onSessionCommitted, onDone);
+                                                EmitEntityJson(ownerRef, cat, target, refKey, metaVals, session, loadSaveGen, multiGroup, allRecords, allTables, isAborted, onSessionCommitted, onDone);
                                                 return;
                                             }
 
@@ -6001,7 +8041,7 @@ namespace FM27StudioBridge
                                                     if (isAborted()) { onDone("{\"error\":\"Entity load aborted\"}"); return; }
                                                     try
                                                     {
-                                                        EmitEntityJson(ownerRef, cat, target, refKey, metaVals, session, loadSaveGen, multiGroup, allRecords, isAborted, onSessionCommitted, onDone);
+                                                        EmitEntityJson(ownerRef, cat, target, refKey, metaVals, session, loadSaveGen, multiGroup, allRecords, allTables, isAborted, onSessionCommitted, onDone);
                                                     }
                                                     catch (Exception ex)
                                                     {
@@ -6026,6 +8066,7 @@ namespace FM27StudioBridge
                                                         4,
                                                         new HashSet<string>(StringComparer.Ordinal),
                                                         allRecords,
+                                                        allTables,
                                                         isAborted,
                                                         workDone);
                                                 }
@@ -6060,6 +8101,102 @@ namespace FM27StudioBridge
             });
         }
 
+        private void CollectTableSummary(
+            EditorFieldReference tableRef,
+            EditorReference editorRef,
+            InteropReference ownerRef,
+            EntitySession session,
+            string groupName,
+            string pathLabel,
+            string tableName,
+            string fieldPid,
+            int dbTableType,
+            bool isReadOnly,
+            ConcurrentBag<TableRecord> tablesBag,
+            Func<bool> isAborted,
+            Action onDone)
+        {
+            if (tableRef == null || tablesBag == null || session.IsDisposed || isAborted())
+            {
+                onDone();
+                return;
+            }
+
+            BindObjProps(tableRef, new List<string> { "AllowSort", "Columns", "Rows" }, 350, false, (tVals, _) =>
+            {
+                if (session.IsDisposed || isAborted()) { onDone(); return; }
+                bool delegatedCols = false;
+                try
+                {
+                    bool allowSort = TvToBool(tVals.GetValueOrDefault("AllowSort"));
+                    var rowsList = tVals.TryGetValue("Rows", out var rtv) ? ExtractRefList(rtv) : new List<EditorFieldReference>();
+                    var colRefs = tVals.TryGetValue("Columns", out var ctv) ? ExtractRefList(ctv) : new List<EditorFieldReference>();
+
+                    long seq = Interlocked.Increment(ref _tableCounter);
+                    string tid = $"s{MiniJson.Num(session.SessionId)}_t{MiniJson.Num(seq)}";
+                    var rec = new TableRecord
+                    {
+                        Id = tid,
+                        Sequence = seq,
+                        SectionGroup = groupName,
+                        PathLabel = pathLabel,
+                        Name = !string.IsNullOrEmpty(tableName) ? tableName : pathLabel,
+                        FieldPersistentId = fieldPid,
+                        DbTableType = dbTableType,
+                        AllowSort = allowSort,
+                        IsReadOnly = isReadOnly,
+                        RowCount = rowsList.Count,
+                        Columns = new List<string>(),
+                        FieldRef = tableRef,
+                        EditorRef = editorRef,
+                        OwnerRef = ownerRef,
+                        OwnerSession = session
+                    };
+
+                    if (colRefs.Count == 0)
+                    {
+                        tablesBag.Add(rec);
+                        return;
+                    }
+
+                    delegatedCols = true;
+                    int cCount = Math.Min(colRefs.Count, 32);
+                    var colNames = new string[cCount];
+                    int cRem = cCount;
+                    for (int ci = 0; ci < cCount; ci++)
+                    {
+                        int slot = ci;
+                        BindObjProps(colRefs[ci], new List<string> { "Name" }, 250, false, (cv, __) =>
+                        {
+                            try { colNames[slot] = TvToStr(cv.GetValueOrDefault("Name")); } catch { }
+                            finally
+                            {
+                                if (Interlocked.Decrement(ref cRem) == 0)
+                                {
+                                    for (int k = 0; k < colNames.Length; k++)
+                                    {
+                                        if (!string.IsNullOrEmpty(colNames[k]))
+                                            rec.Columns.Add(colNames[k]);
+                                    }
+                                    if (!session.IsDisposed && !isAborted())
+                                        tablesBag.Add(rec);
+                                    onDone();
+                                }
+                            }
+                        });
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Plugin.WriteLog($"CollectTableSummary('{tableName}') error: {ex.Message}");
+                }
+                finally
+                {
+                    if (!delegatedCols) onDone();
+                }
+            });
+        }
+
         private void WalkSectionsCollect(
             List<EditorFieldReference> sections,
             EditorReference editorRef,
@@ -6071,6 +8208,7 @@ namespace FM27StudioBridge
             int maxDepth,
             HashSet<string> ancestorSectionIds,
             ConcurrentBag<FieldRecord> bag,
+            ConcurrentBag<TableRecord> tablesBag,
             Func<bool> isAborted,
             Action onDone)
         {
@@ -6109,16 +8247,35 @@ namespace FM27StudioBridge
                 string spid = sectionsToWalk[i].spid;
                 try
                 {
-                    // [H-4] pin: false for structural section Name/Fields/Sections/SegmentedSections!
-                    BindObjProps(secRef, new List<string> { "Name", "Fields", "Sections", "SegmentedSections" }, 450, false, (vals, _) =>
+                    // [H-4] pin: false for structural section properties (all 0-ctx on EditorFieldReference!)
+                    BindObjProps(secRef, new List<string> { "Name", "Fields", "Sections", "SegmentedSections", "EditorSection", "Type", "DatabaseTableType", "IsReadOnly" }, 450, false, (vals, _) =>
                     {
                         bool sectionDelegated = false;
                         try
                         {
                             if (session.IsDisposed || isAborted()) return;
 
+                            int? secEditorMode = TvToEditorMode(vals.GetValueOrDefault("EditorSection"));
+                            var secTypeTv = vals.GetValueOrDefault("Type");
+                            int? secFieldType = KitTableExclusionHelper.ParseFieldType(TvToLong(secTypeTv), TvToStr(secTypeTv));
+                            if (KitTableExclusionHelper.IsExcludedKitField(secFieldType, secEditorMode))
+                                return;
+
                             string secName = TvToStr(vals.GetValueOrDefault("Name"));
                             string curPath = string.IsNullOrEmpty(pathPrefix) ? secName : (string.IsNullOrEmpty(secName) ? pathPrefix : $"{pathPrefix} > {secName}");
+
+                            // If this section node itself is an editable IGE list table (Type == 2), register as TableRecord!
+                            if (secFieldType == KitTableExclusionHelper.FieldTypeList)
+                            {
+                                if (tablesBag != null && KitTableExclusionHelper.IsEditableTableField(secFieldType, secEditorMode, pathPrefix, secName))
+                                {
+                                    int secDbtt = TvToDbTableType(vals.GetValueOrDefault("DatabaseTableType"));
+                                    bool secRo = TvToBool(vals.GetValueOrDefault("IsReadOnly"));
+                                    sectionDelegated = true;
+                                    CollectTableSummary(secRef, editorRef, ownerRef, session, groupName, curPath, secName, spid, secDbtt, secRo, tablesBag, isAborted, sectionDone);
+                                }
+                                return;
+                            }
 
                             var fields = vals.TryGetValue("Fields", out var ftv) ? ExtractRefList(ftv) : new List<EditorFieldReference>();
                             var subSecs = vals.TryGetValue("Sections", out var stv) ? ExtractRefList(stv) : new List<EditorFieldReference>();
@@ -6164,7 +8321,7 @@ namespace FM27StudioBridge
                                     string fPid = leavesToBind[j].pid;
                                     try
                                     {
-                                        BindLeafField(fRef, editorRef, ownerRef, session, groupName, curPath, fPid, bag, isAborted, leafDone);
+                                        BindLeafField(fRef, editorRef, ownerRef, session, groupName, curPath, fPid, secEditorMode, bag, tablesBag, isAborted, leafDone);
                                     }
                                     catch (Exception ex)
                                     {
@@ -6180,7 +8337,7 @@ namespace FM27StudioBridge
                                 if (!string.IsNullOrEmpty(spid)) childAncestors.Add(spid);
                                 try
                                 {
-                                    WalkSectionsCollect(children, editorRef, ownerRef, session, groupName, curPath, depth + 1, maxDepth, childAncestors, bag, isAborted, branchDone);
+                                    WalkSectionsCollect(children, editorRef, ownerRef, session, groupName, curPath, depth + 1, maxDepth, childAncestors, bag, tablesBag, isAborted, branchDone);
                                 }
                                 catch (Exception ex)
                                 {
@@ -6292,7 +8449,7 @@ namespace FM27StudioBridge
             rec.DisplayValue = !string.IsNullOrEmpty(refDv) ? refDv : rec.Value;
         }
 
-        // [H-4 + C-1 + H-2] Minimal-pinning leaf binder with direct child-path DynamicReference binding under PropKey
+        // [H-4 + C-1 + H-2 + v4.0.1 Lazy DisplayString & TargetScope] Minimal-pinning leaf binder
         private void BindLeafField(
             EditorFieldReference fRef,
             EditorReference editorRef,
@@ -6301,11 +8458,15 @@ namespace FM27StudioBridge
             string groupName,
             string curPath,
             string fPid,
+            int? parentEditorSection,
             ConcurrentBag<FieldRecord> bag,
+            ConcurrentBag<TableRecord> tablesBag,
             Func<bool> isAborted,
-            Action onDone)
+            Action onDone,
+            BindingScope targetScope = null)
         {
-            if (fRef == null || session.IsDisposed || isAborted() || !EnsureSubsystems(out _))
+            BindingScope effectiveScope = targetScope ?? session?.Scope;
+            if (fRef == null || session == null || session.IsDisposed || effectiveScope == null || effectiveScope.IsDisposed || isAborted() || !EnsureSubsystems(out _))
             {
                 onDone();
                 return;
@@ -6325,8 +8486,10 @@ namespace FM27StudioBridge
                 return;
             }
 
+            // [HIGH-1] Phase 1 strictly binds the 5 core props — DisplayString is bound lazily in Phase 2 ONLY for dbrecord fields!
+            const int Phase1PropCount = 5;
             var sync = new object();
-            var vals = new Dictionary<string, TypedValue>(3);
+            var vals = new Dictionary<string, TypedValue>(Phase1PropCount);
             var settled = new HashSet<string>(StringComparer.Ordinal);
             var delivered = new HashSet<string>(StringComparer.Ordinal);
             int phase1Finished = 0;
@@ -6336,9 +8499,9 @@ namespace FM27StudioBridge
             DelayedTask settleTimer = null;
             Action doneCb = onDone;
 
-            Bindings.Key nameKey = default, roKey = default, propKey = default;
-            bool hasNameKey = false, hasRoKey = false, hasPropKey = false;
-            Bindings.ValueChangedCallback nameCb = null, roCb = null, propCb = null;
+            Bindings.Key nameKey = default, roKey = default, propKey = default, typeKey = default, dbttKey = default;
+            bool hasNameKey = false, hasRoKey = false, hasPropKey = false, hasTypeKey = false, hasDbttKey = false;
+            Bindings.ValueChangedCallback nameCb = null, roCb = null, propCb = null, typeCb = null, dbttCb = null;
             FieldRecord liveRec = null;
 
             Action cleanupRootAndProp = () =>
@@ -6364,7 +8527,7 @@ namespace FM27StudioBridge
                 var prevSettle = Interlocked.Exchange(ref settleTimer, null);
                 if (prevSettle != null) prevSettle.Cancelled = true;
 
-                TypedValue nameTv, roTv, pv;
+                TypedValue nameTv, roTv, pv, typeTv, dbttTv;
                 lock (sync)
                 {
                     if (!settled.Contains("Name") && hasNameKey)
@@ -6379,30 +8542,32 @@ namespace FM27StudioBridge
                     {
                         try { var k = propKey; var v = _bindings.Get(ref k); if (v != null && !v.IsNull) vals["PropertyValue"] = v; } catch { }
                     }
+                    if (!settled.Contains("Type") && hasTypeKey)
+                    {
+                        try { var k = typeKey; var v = _bindings.Get(ref k); if (v != null && !v.IsNull) vals["Type"] = v; } catch { }
+                    }
+                    if (!settled.Contains("DatabaseTableType") && hasDbttKey)
+                    {
+                        try { var k = dbttKey; var v = _bindings.Get(ref k); if (v != null && !v.IsNull) vals["DatabaseTableType"] = v; } catch { }
+                    }
 
                     vals.TryGetValue("Name", out nameTv);
                     vals.TryGetValue("IsReadOnly", out roTv);
                     vals.TryGetValue("PropertyValue", out pv);
+                    vals.TryGetValue("Type", out typeTv);
+                    vals.TryGetValue("DatabaseTableType", out dbttTv);
                     vals.Clear();
                     settled.Clear();
                     delivered.Clear();
                 }
 
-                // [H-4] ALWAYS unbind Name and IsReadOnly immediately!
-                if (hasNameKey && nameCb != null)
-                {
-                    try { var k = nameKey; _bindings.Unbind(ref k, nameCb); } catch { }
-                    hasNameKey = false;
-                    nameCb = null;
-                }
-                if (hasRoKey && roCb != null)
-                {
-                    try { var k = roKey; _bindings.Unbind(ref k, roCb); } catch { }
-                    hasRoKey = false;
-                    roCb = null;
-                }
+                // [H-4] ALWAYS unbind metadata props immediately — ONLY PropertyValue stays pinned if writable!
+                if (hasNameKey && nameCb != null) { try { var k = nameKey; _bindings.Unbind(ref k, nameCb); } catch { } hasNameKey = false; nameCb = null; }
+                if (hasRoKey && roCb != null) { try { var k = roKey; _bindings.Unbind(ref k, roCb); } catch { } hasRoKey = false; roCb = null; }
+                if (hasTypeKey && typeCb != null) { try { var k = typeKey; _bindings.Unbind(ref k, typeCb); } catch { } hasTypeKey = false; typeCb = null; }
+                if (hasDbttKey && dbttCb != null) { try { var k = dbttKey; _bindings.Unbind(ref k, dbttCb); } catch { } hasDbttKey = false; dbttCb = null; }
 
-                if (session.IsDisposed || isAborted())
+                if (session.IsDisposed || effectiveScope.IsDisposed || isAborted())
                 {
                     cleanupRootAndProp();
                     completeLeaf();
@@ -6411,6 +8576,30 @@ namespace FM27StudioBridge
 
                 string fName = TvToStr(nameTv);
                 bool isRo = TvToBool(roTv);
+                int? fieldType = KitTableExclusionHelper.ParseFieldType(TvToLong(typeTv), TvToStr(typeTv));
+                int dbTableType = TvToDbTableType(dbttTv);
+
+                // Skip Kit Editor fields explicitly (leave normal Club primary/secondary Color32 Type==16 untouched!)
+                if (KitTableExclusionHelper.IsExcludedKitField(fieldType, parentEditorSection))
+                {
+                    cleanupRootAndProp();
+                    completeLeaf();
+                    return;
+                }
+
+                // Dynamic IGE Table discovery (Type == 2 `list`, excluding Kit tables!)
+                if (fieldType == KitTableExclusionHelper.FieldTypeList)
+                {
+                    cleanupRootAndProp();
+                    if (tablesBag != null && KitTableExclusionHelper.IsEditableTableField(fieldType, parentEditorSection, curPath, fName))
+                    {
+                        CollectTableSummary(fRef, editorRef, ownerRef, session, groupName, curPath, fName, fPid, dbTableType, isRo, tablesBag, isAborted, completeLeaf);
+                        return;
+                    }
+                    completeLeaf();
+                    return;
+                }
+
                 long seq = Interlocked.Increment(ref _fieldCounter);
                 string fid = $"s{MiniJson.Num(session.SessionId)}_f{MiniJson.Num(seq)}";
 
@@ -6422,14 +8611,61 @@ namespace FM27StudioBridge
                     PathLabel = curPath,
                     Name = fName,
                     FieldPersistentId = fPid,
+                    FieldType = fieldType ?? -1,
+                    DbTableType = dbTableType,
                     IsReadOnly = isRo,
                     FieldRef = fRef,
                     EditorRef = editorRef,
                     OwnerRef = ownerRef,
                     OwnerSession = session,
-                    OwnerScope = session.Scope,
+                    OwnerScope = effectiveScope,
                     PropKey = propKey,
                     HasPropKey = hasPropKey
+                };
+
+                bool isDbRecordField = KitTableExclusionHelper.IsDbRecordLeafField(fieldType, dbTableType, parentEditorSection);
+                bool isExplicitDbRecordType = !KitTableExclusionHelper.IsExcludedKitField(fieldType, parentEditorSection)
+                    && (fieldType == KitTableExclusionHelper.FieldTypeDbRecord
+                        || fieldType == KitTableExclusionHelper.FieldTypeDbRecordList
+                        || fieldType == KitTableExclusionHelper.FieldTypeDbTable);
+
+                // [HIGH-1] Lazily resolve DisplayString ONLY when field is actually a DB record leaf
+                Action<string, bool> finalizeDbRecord = (fallbackDisp, markAsDbRecord) =>
+                {
+                    if (markAsDbRecord)
+                    {
+                        rec.Kind = "dbrecord";
+                        rec.DbTableType = dbTableType;
+                    }
+                    rec.HasPropKey = false;
+                    rec.HasRootKey = false;
+                    rec.HasInnerValueKey = false;
+                    rec.HasInnerDisplayKey = false;
+
+                    if (session.IsDisposed || effectiveScope.IsDisposed || isAborted())
+                    {
+                        completeLeaf();
+                        return;
+                    }
+
+                    BindObjProps(fRef, new List<string> { "DisplayString" }, 250, false, (dv, _) =>
+                    {
+                        try
+                        {
+                            if (session.IsDisposed || effectiveScope.IsDisposed || isAborted())
+                                return;
+                            string lazyDisp = TvToStr(dv.GetValueOrDefault("DisplayString"));
+                            string effDisp = !string.IsNullOrEmpty(lazyDisp) ? lazyDisp : fallbackDisp;
+                            rec.DisplayValue = !string.IsNullOrEmpty(effDisp) ? effDisp : "None";
+                            rec.Value = string.Equals(rec.DisplayValue, "None", StringComparison.OrdinalIgnoreCase) ? "" : rec.DisplayValue;
+                            bag.Add(rec);
+                        }
+                        catch { }
+                        finally
+                        {
+                            completeLeaf();
+                        }
+                    });
                 };
 
                 bool isDynRef = false;
@@ -6449,16 +8685,30 @@ namespace FM27StudioBridge
                 {
                     ClassifyLeafTypedValue(rec, pv, false, null);
 
+                    if ((isDbRecordField || isExplicitDbRecordType) && (rec.Kind == "null" || rec.Kind == "ref"
+                        || fieldType == KitTableExclusionHelper.FieldTypeDbRecord
+                        || fieldType == KitTableExclusionHelper.FieldTypeRecord
+                        || fieldType == KitTableExclusionHelper.FieldTypeDbRecordList
+                        || fieldType == KitTableExclusionHelper.FieldTypeDbTable))
+                    {
+                        // DB record writes use EventFmxSetDatabaseRecordSearch on rec.FieldRef, so no pinned PropKey needed
+                        cleanupRootAndProp();
+                        finalizeDbRecord(rec.DisplayValue, isDbRecordField);
+                        return;
+                    }
+
                     bool shouldPin = !rec.IsReadOnly
                         && rec.Kind != "null"
                         && rec.Kind != "ref"
+                        && rec.Kind != "dbrecord"
                         && rec.HasPropKey
                         && !session.IsDisposed
+                        && !effectiveScope.IsDisposed
                         && !isAborted();
 
                     if (shouldPin)
                     {
-                        if (session.Scope.AddRoot(rootKey) && session.Scope.AddHandle(propKey, propCb))
+                        if (effectiveScope.AddRoot(rootKey) && effectiveScope.AddHandle(propKey, propCb))
                         {
                             rec.RootKey = rootKey;
                             rec.HasRootKey = true;
@@ -6479,9 +8729,20 @@ namespace FM27StudioBridge
                         rec.HasRootKey = false;
                     }
 
-                    if (!session.IsDisposed && !isAborted())
+                    if (!session.IsDisposed && !effectiveScope.IsDisposed && !isAborted())
                         bag.Add(rec);
                     completeLeaf();
+                    return;
+                }
+
+                // If DynamicReference is actually a DB-Record leaf field (DatabaseTableType != 74 or Type 27/30/31), handle cleanly!
+                if ((isDbRecordField || isExplicitDbRecordType) && (fieldType == KitTableExclusionHelper.FieldTypeDbRecord
+                    || fieldType == KitTableExclusionHelper.FieldTypeRecord
+                    || fieldType == KitTableExclusionHelper.FieldTypeDbRecordList
+                    || fieldType == KitTableExclusionHelper.FieldTypeDbTable))
+                {
+                    cleanupRootAndProp();
+                    finalizeDbRecord(TvToStrOrDyn(pv), isDbRecordField);
                     return;
                 }
 
@@ -6508,9 +8769,14 @@ namespace FM27StudioBridge
                 {
                     ClassifyLeafTypedValue(rec, directPv, true, directDv);
                     cleanupRootAndProp();
+                    if ((isDbRecordField || isExplicitDbRecordType) && (rec.Kind == "ref" || rec.Kind == "null"))
+                    {
+                        finalizeDbRecord(rec.DisplayValue, isDbRecordField);
+                        return;
+                    }
                     rec.HasPropKey = false;
                     rec.HasRootKey = false;
-                    if (!session.IsDisposed && !isAborted()) bag.Add(rec);
+                    if (!session.IsDisposed && !effectiveScope.IsDisposed && !isAborted()) bag.Add(rec);
                     completeLeaf();
                     return;
                 }
@@ -6569,7 +8835,7 @@ namespace FM27StudioBridge
                         childDvVal = null;
                     }
 
-                    if (session.IsDisposed || isAborted())
+                    if (session.IsDisposed || effectiveScope.IsDisposed || isAborted())
                     {
                         unbindAll();
                         completeLeaf();
@@ -6577,6 +8843,12 @@ namespace FM27StudioBridge
                     }
 
                     ClassifyLeafTypedValue(rec, finalPv, true, finalDv);
+                    if ((isDbRecordField || isExplicitDbRecordType) && (rec.Kind == "ref" || rec.Kind == "null"))
+                    {
+                        unbindAll();
+                        finalizeDbRecord(rec.DisplayValue, isDbRecordField);
+                        return;
+                    }
                     rec.InnerValueKey = innerPvKey;
                     rec.HasInnerValueKey = hasInnerPvKey;
                     rec.InnerDisplayKey = innerDvKey;
@@ -6585,16 +8857,18 @@ namespace FM27StudioBridge
                     bool shouldPin = !rec.IsReadOnly
                         && rec.Kind != "null"
                         && rec.Kind != "ref"
+                        && rec.Kind != "dbrecord"
                         && rec.HasPropKey
                         && !session.IsDisposed
+                        && !effectiveScope.IsDisposed
                         && !isAborted();
 
                     if (shouldPin)
                     {
-                        bool registered = session.Scope.AddRoot(rootKey)
-                            && session.Scope.AddHandle(propKey, propCb)
-                            && (!hasInnerPvKey || session.Scope.AddHandle(innerPvKey, innerPvCb))
-                            && (!hasInnerDvKey || session.Scope.AddHandle(innerDvKey, innerDvCb));
+                        bool registered = effectiveScope.AddRoot(rootKey)
+                            && effectiveScope.AddHandle(propKey, propCb)
+                            && (!hasInnerPvKey || effectiveScope.AddHandle(innerPvKey, innerPvCb))
+                            && (!hasInnerDvKey || effectiveScope.AddHandle(innerDvKey, innerDvCb));
                         if (registered)
                         {
                             rec.RootKey = rootKey;
@@ -6620,7 +8894,7 @@ namespace FM27StudioBridge
                         rec.HasInnerDisplayKey = false;
                     }
 
-                    if (!session.IsDisposed && !isAborted())
+                    if (!session.IsDisposed && !effectiveScope.IsDisposed && !isAborted())
                         bag.Add(rec);
                     completeLeaf();
                 };
@@ -6767,7 +9041,7 @@ namespace FM27StudioBridge
                     }
                     if (setupDone)
                     {
-                        allStrict = settled.Count + failedCount >= 3;
+                        allStrict = settled.Count + failedCount >= Phase1PropCount;
                         if (!allStrict)
                         {
                             int rc = settled.Count;
@@ -6775,7 +9049,7 @@ namespace FM27StudioBridge
                             {
                                 if (!settled.Contains(dp)) rc++;
                             }
-                            allDeliv = rc + failedCount >= 3;
+                            allDeliv = rc + failedCount >= Phase1PropCount;
                         }
                     }
                 }
@@ -6785,6 +9059,8 @@ namespace FM27StudioBridge
 
             nameCb = (Bindings.ValueChangedCallback)new Action<Bindings.Key, TypedValue>((k, v) => onPhase1Prop("Name", v));
             roCb = (Bindings.ValueChangedCallback)new Action<Bindings.Key, TypedValue>((k, v) => onPhase1Prop("IsReadOnly", v));
+            typeCb = (Bindings.ValueChangedCallback)new Action<Bindings.Key, TypedValue>((k, v) => onPhase1Prop("Type", v));
+            dbttCb = (Bindings.ValueChangedCallback)new Action<Bindings.Key, TypedValue>((k, v) => onPhase1Prop("DatabaseTableType", v));
             propCb = (Bindings.ValueChangedCallback)new Action<Bindings.Key, TypedValue>((k, v) =>
             {
                 if (Volatile.Read(ref phase1Finished) == 0)
@@ -6828,14 +9104,34 @@ namespace FM27StudioBridge
             }
             catch { lock (sync) { failedCount++; } }
 
+            try
+            {
+                var rel = Il2CppSystem.MemoryExtensions.AsSpan("Type");
+                typeKey = _bindings.Bind(ref rootKey, ref rel, _ownerToken, typeCb);
+                hasTypeKey = true;
+                var imm = _bindings.Get(ref typeKey);
+                if (imm != null && !imm.IsNull) { lock (sync) { vals["Type"] = imm; if (IsSettledValue(imm)) settled.Add("Type"); } }
+            }
+            catch { lock (sync) { failedCount++; } }
+
+            try
+            {
+                var rel = Il2CppSystem.MemoryExtensions.AsSpan("DatabaseTableType");
+                dbttKey = _bindings.Bind(ref rootKey, ref rel, _ownerToken, dbttCb);
+                hasDbttKey = true;
+                var imm = _bindings.Get(ref dbttKey);
+                if (imm != null && !imm.IsNull) { lock (sync) { vals["DatabaseTableType"] = imm; if (IsSettledValue(imm)) settled.Add("DatabaseTableType"); } }
+            }
+            catch { lock (sync) { failedCount++; } }
+
             bool readyStrictNow;
             bool readyDelivNow = false;
             bool allFailedNow;
             lock (sync)
             {
                 setupDone = true;
-                allFailedNow = failedCount >= 3;
-                readyStrictNow = settled.Count + failedCount >= 3;
+                allFailedNow = failedCount >= Phase1PropCount;
+                readyStrictNow = settled.Count + failedCount >= Phase1PropCount;
                 if (!readyStrictNow && !allFailedNow)
                 {
                     int rc = settled.Count;
@@ -6843,7 +9139,7 @@ namespace FM27StudioBridge
                     {
                         if (!settled.Contains(dp)) rc++;
                     }
-                    readyDelivNow = rc + failedCount >= 3;
+                    readyDelivNow = rc + failedCount >= Phase1PropCount;
                 }
             }
 
@@ -6859,6 +9155,24 @@ namespace FM27StudioBridge
             if (Volatile.Read(ref phase1Finished) != 0) maxTimer.Cancelled = true;
         }
 
+        private static void AppendFieldRecordJson(StringBuilder sb, FieldRecord r)
+        {
+            sb.Append("{");
+            sb.Append($"\"id\":{MiniJson.Esc(r.Id)},");
+            sb.Append($"\"group\":{MiniJson.Esc(r.SectionGroup)},");
+            sb.Append($"\"path\":{MiniJson.Esc(r.PathLabel)},");
+            sb.Append($"\"name\":{MiniJson.Esc(r.Name)},");
+            sb.Append($"\"kind\":{MiniJson.Esc(r.Kind)},");
+            if (r.Kind == "dbrecord" && r.DbTableType >= 0 && r.DbTableType != KitTableExclusionHelper.DbTableTypeCount)
+            {
+                sb.Append($"\"dbTableType\":{MiniJson.Num(r.DbTableType)},");
+            }
+            sb.Append($"\"value\":{MiniJson.Esc(r.Value)},");
+            sb.Append($"\"displayValue\":{MiniJson.Esc(r.DisplayValue)},");
+            sb.Append($"\"isReadOnly\":{(r.IsReadOnly ? "true" : "false")}");
+            sb.Append("}");
+        }
+
         private void EmitEntityJson(
             InteropReference ownerRef,
             EntityCategory cat,
@@ -6869,6 +9183,7 @@ namespace FM27StudioBridge
             int loadSaveGen,
             bool multiGroup,
             ConcurrentBag<FieldRecord> bag,
+            ConcurrentBag<TableRecord> tablesBag,
             Func<bool> isAborted,
             Action<EntitySession> onSessionCommitted,
             Action<string> onDone)
@@ -6897,6 +9212,24 @@ namespace FM27StudioBridge
                 .ToList();
 
             var deduped = FieldDedupeHelper.Deduplicate(ordered, multiGroup, out _);
+
+            // Deduplicate discovered editable IGE tables cleanly
+            var orderedTables = (tablesBag != null ? tablesBag.ToList() : new List<TableRecord>())
+                .OrderBy(t => FieldDedupeHelper.GroupOrderPriority(t.SectionGroup))
+                .ThenBy(t => t.PathLabel, StringComparer.Ordinal)
+                .ThenBy(t => t.Sequence)
+                .ToList();
+            var dedupedTables = new List<TableRecord>(orderedTables.Count);
+            var seenTableKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < orderedTables.Count; i++)
+            {
+                var t = orderedTables[i];
+                string tKey = !string.IsNullOrEmpty(t.FieldPersistentId)
+                    ? $"pid:{t.FieldPersistentId}"
+                    : $"{t.PathLabel}::{t.Name}";
+                if (seenTableKeys.Add(tKey))
+                    dedupedTables.Add(t);
+            }
 
             var sb = new StringBuilder(16384);
             sb.Append("{");
@@ -6933,23 +9266,34 @@ namespace FM27StudioBridge
             sb.Append("\"fields\":[");
             for (int i = 0; i < deduped.Count; i++)
             {
-                var r = deduped[i];
+                if (i > 0) sb.Append(",");
+                AppendFieldRecordJson(sb, deduped[i]);
+            }
+            sb.Append("],\"tables\":[");
+            for (int i = 0; i < dedupedTables.Count; i++)
+            {
+                var t = dedupedTables[i];
                 if (i > 0) sb.Append(",");
                 sb.Append("{");
-                sb.Append($"\"id\":{MiniJson.Esc(r.Id)},");
-                sb.Append($"\"group\":{MiniJson.Esc(r.SectionGroup)},");
-                sb.Append($"\"path\":{MiniJson.Esc(r.PathLabel)},");
-                sb.Append($"\"name\":{MiniJson.Esc(r.Name)},");
-                sb.Append($"\"kind\":{MiniJson.Esc(r.Kind)},");
-                sb.Append($"\"value\":{MiniJson.Esc(r.Value)},");
-                sb.Append($"\"displayValue\":{MiniJson.Esc(r.DisplayValue)},");
-                sb.Append($"\"isReadOnly\":{(r.IsReadOnly ? "true" : "false")}");
-                sb.Append("}");
+                sb.Append($"\"id\":{MiniJson.Esc(t.Id)},");
+                sb.Append($"\"path\":{MiniJson.Esc(t.PathLabel)},");
+                sb.Append($"\"name\":{MiniJson.Esc(t.Name)},");
+                sb.Append($"\"dbTableType\":{MiniJson.Num(t.DbTableType)},");
+                sb.Append($"\"allowSort\":{(t.AllowSort ? "true" : "false")},");
+                sb.Append($"\"isReadOnly\":{(t.IsReadOnly ? "true" : "false")},");
+                sb.Append($"\"rowCount\":{MiniJson.Num(t.RowCount)},");
+                sb.Append("\"columns\":[");
+                for (int ci = 0; ci < t.Columns.Count; ci++)
+                {
+                    if (ci > 0) sb.Append(",");
+                    sb.Append(MiniJson.Esc(t.Columns[ci]));
+                }
+                sb.Append("]}");
             }
             sb.Append("]}");
             string payloadJson = sb.ToString();
 
-            // [C-2] Final atomic commit! Only register session & populate _fieldMap AFTER JSON is fully built!
+            // [C-2] Final atomic commit! Only register session & populate _fieldMap/_tableMap AFTER JSON is fully built!
             if (session.IsDisposed || isAborted() || Volatile.Read(ref _saveGeneration) != loadSaveGen)
             {
                 onDone("{\"error\":\"Entity session expired during load\"}");
@@ -6960,6 +9304,8 @@ namespace FM27StudioBridge
             onSessionCommitted(session);
             for (int i = 0; i < deduped.Count; i++)
                 session.TryAddField(deduped[i].Id, deduped[i], _fieldMap, MaxFieldMapSize);
+            for (int i = 0; i < dedupedTables.Count; i++)
+                session.TryAddTable(dedupedTables[i].Id, dedupedTables[i], _tableMap, MaxTableMapSize);
 
             CacheEntity(refKey, ownerRef);
             if (refKey != canonicalKey) CacheEntity(canonicalKey, ownerRef);
@@ -6978,6 +9324,630 @@ namespace FM27StudioBridge
             }
 
             onDone(payloadJson);
+        }
+
+        private void DisposeTableDetail(TableRecord tr)
+        {
+            tr?.DisposeDetail(_bindings, _fieldMap, _rowMap);
+        }
+
+        // ==================== /api/table (Dynamic IGE Table Reader) ====================
+        private void HandleTable(string tableId, Func<bool> isCancelled, Action<string> onDone)
+        {
+            if (!EnsureSubsystems(out var sysErr)) { onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(sysErr)}}}"); return; }
+
+            string id = (tableId ?? "").Trim();
+            if (string.IsNullOrEmpty(id))
+            {
+                onDone("{\"ok\":false,\"error\":\"Missing 'id' query parameter\"}");
+                return;
+            }
+
+            if (!_tableMap.TryGetValue(id, out var tableRec))
+            {
+                if (IsEvictedTableOrRowId(id))
+                {
+                    onDone($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"code\":\"session_evicted\",\"error\":\"Entity session expired; reload the entity\"}}");
+                    return;
+                }
+                onDone($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"error\":{MiniJson.Esc("Unknown table id '" + id + "'")}}}");
+                return;
+            }
+
+            var session = tableRec.OwnerSession;
+            if (session == null || session.IsDisposed)
+            {
+                onDone($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"code\":\"session_evicted\",\"error\":\"Entity session expired; reload the entity\"}}");
+                return;
+            }
+
+            if (tableRec.FieldRef == null)
+            {
+                onDone($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"error\":\"Table reference unavailable\"}}");
+                return;
+            }
+
+            TouchSession(session);
+
+            // [HIGH-2] Dispose previous table detail bindings/rows/fields before reloading to prevent leak!
+            DisposeTableDetail(tableRec);
+            var detailScope = new BindingScope();
+            lock (tableRec.DetailLock)
+            {
+                if (session.IsDisposed)
+                {
+                    detailScope.Dispose(_bindings);
+                    onDone($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"code\":\"session_evicted\",\"error\":\"Entity session expired; reload the entity\"}}");
+                    return;
+                }
+                tableRec.DetailScope = detailScope;
+            }
+
+            Func<bool> isAborted = () => session.IsDisposed || detailScope.IsDisposed || (isCancelled != null && isCancelled());
+
+            Action abortAndRespond = () =>
+            {
+                bool isOwnScope;
+                lock (tableRec.DetailLock) { isOwnScope = ReferenceEquals(tableRec.DetailScope, detailScope); }
+                if (isOwnScope && !detailScope.IsDisposed)
+                    DisposeTableDetail(tableRec);
+                if (session.IsDisposed)
+                    onDone($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"code\":\"session_evicted\",\"error\":\"Entity session expired\"}}");
+                else
+                    onDone($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"error\":\"Table load cancelled or superseded\"}}");
+            };
+
+            // [HIGH-1] Removed unused "NameField" from tProps to avoid unnecessary bind stall
+            var tProps = new List<string> { "Rows", "Columns", "AllowSort", "DatabaseTableType", "IsReadOnly" };
+            BindObjProps(tableRec.FieldRef, tProps, 500, false, (vals, _) =>
+            {
+                if (isAborted())
+                {
+                    abortAndRespond();
+                    return;
+                }
+
+                try
+                {
+                    bool allowSort = TvToBool(vals.GetValueOrDefault("AllowSort"));
+                    int dbtt = TvToDbTableType(vals.GetValueOrDefault("DatabaseTableType"));
+                    bool isRo = TvToBool(vals.GetValueOrDefault("IsReadOnly"));
+                    tableRec.AllowSort = allowSort;
+                    tableRec.DbTableType = dbtt;
+                    tableRec.IsReadOnly = isRo;
+
+                    var colRefs = vals.TryGetValue("Columns", out var ctv) ? ExtractRefList(ctv) : new List<EditorFieldReference>();
+                    var rowRefs = vals.TryGetValue("Rows", out var rtv) ? ExtractRefList(rtv) : new List<EditorFieldReference>();
+                    tableRec.RowCount = rowRefs.Count;
+
+                    int rowCount = Math.Min(rowRefs.Count, MaxTableRows);
+                    var colNames = new string[Math.Min(colRefs.Count, 32)];
+                    var rowJsons = new string[rowCount];
+
+                    int pendingBranches = (colNames.Length > 0 ? 1 : 0) + (rowCount > 0 ? 1 : 0);
+
+                    Action emitTable = () =>
+                    {
+                        if (isAborted())
+                        {
+                            abortAndRespond();
+                            return;
+                        }
+
+                        var finalCols = new List<string>();
+                        for (int ci = 0; ci < colNames.Length; ci++)
+                        {
+                            if (!string.IsNullOrEmpty(colNames[ci])) finalCols.Add(colNames[ci]);
+                        }
+                        if (finalCols.Count == 0 && tableRec.Columns != null && tableRec.Columns.Count > 0)
+                            finalCols.AddRange(tableRec.Columns);
+                        else if (finalCols.Count > 0)
+                            tableRec.Columns = finalCols;
+
+                        var sb = new StringBuilder(4096);
+                        sb.Append("{");
+                        sb.Append("\"ok\":true,");
+                        sb.Append($"\"id\":{MiniJson.Esc(tableRec.Id)},");
+                        sb.Append($"\"name\":{MiniJson.Esc(tableRec.Name)},");
+                        sb.Append($"\"path\":{MiniJson.Esc(tableRec.PathLabel)},");
+                        sb.Append($"\"dbTableType\":{MiniJson.Num(dbtt)},");
+                        sb.Append($"\"allowSort\":{(allowSort ? "true" : "false")},");
+                        sb.Append($"\"isReadOnly\":{(isRo ? "true" : "false")},");
+                        sb.Append("\"columns\":[");
+                        for (int ci = 0; ci < finalCols.Count; ci++)
+                        {
+                            if (ci > 0) sb.Append(",");
+                            sb.Append(MiniJson.Esc(finalCols[ci]));
+                        }
+                        sb.Append("],\"rows\":[");
+                        bool firstRow = true;
+                        for (int ri = 0; ri < rowJsons.Length; ri++)
+                        {
+                            if (rowJsons[ri] == null) continue;
+                            if (!firstRow) sb.Append(",");
+                            firstRow = false;
+                            sb.Append(rowJsons[ri]);
+                        }
+                        sb.Append("]}");
+                        onDone(sb.ToString());
+                    };
+
+                    if (pendingBranches == 0)
+                    {
+                        emitTable();
+                        return;
+                    }
+
+                    Action branchDone = () =>
+                    {
+                        if (Interlocked.Decrement(ref pendingBranches) == 0)
+                            emitTable();
+                    };
+
+                    if (colNames.Length > 0)
+                    {
+                        int cRem = colNames.Length;
+                        for (int ci = 0; ci < colNames.Length; ci++)
+                        {
+                            int slot = ci;
+                            BindObjProps(colRefs[ci], new List<string> { "Name" }, 250, false, (cv, __) =>
+                            {
+                                try { colNames[slot] = TvToStr(cv.GetValueOrDefault("Name")); } catch { }
+                                finally { if (Interlocked.Decrement(ref cRem) == 0) branchDone(); }
+                            });
+                        }
+                    }
+
+                    if (rowCount > 0)
+                    {
+                        int rRem = rowCount;
+                        var rProps = new List<string> { "RowName", "RowString", "RowRecord", "RowRecordTableType", "Fields", "IsReadOnly" };
+                        for (int ri = 0; ri < rowCount; ri++)
+                        {
+                            int rIdx = ri;
+                            var rowRef = rowRefs[ri];
+                            if (rowRef == null)
+                            {
+                                if (Interlocked.Decrement(ref rRem) == 0) branchDone();
+                                continue;
+                            }
+
+                            long rSeq = Interlocked.Increment(ref _rowCounter);
+                            string rowId = $"s{MiniJson.Num(session.SessionId)}_r{MiniJson.Num(rSeq)}";
+                            var rowRec = new RowRecord
+                            {
+                                Id = rowId,
+                                RowIndex = rIdx,
+                                RowRef = rowRef,
+                                OwnerTable = tableRec,
+                                OwnerSession = session
+                            };
+                            lock (tableRec.DetailLock)
+                            {
+                                if (!session.IsDisposed && !detailScope.IsDisposed && ReferenceEquals(tableRec.DetailScope, detailScope))
+                                {
+                                    if (session.TryAddRow(rowId, rowRec, _rowMap, MaxRowMapSize))
+                                        tableRec.DetailRowIds.Add(rowId);
+                                }
+                            }
+
+                            BindObjProps(rowRef, rProps, 450, false, (rv, __) =>
+                            {
+                                bool delegatedCells = false;
+                                try
+                                {
+                                    if (isAborted()) return;
+
+                                    string rowName = TvToStr(rv.GetValueOrDefault("RowName"));
+                                    string rowString = TvToStr(rv.GetValueOrDefault("RowString"));
+                                    bool rowRo = TvToBool(rv.GetValueOrDefault("IsReadOnly"));
+                                    int rowRecTt = TvToDbTableType(rv.GetValueOrDefault("RowRecordTableType"));
+                                    var rowRecordRef = rv.GetValueOrDefault("RowRecord")?.Get()?.TryCast<InteropReference>();
+                                    string rowRecordRefKey = "";
+
+                                    if (rowRecordRef != null)
+                                    {
+                                        CaptureSaveGuid(rowRecordRef);
+                                        bool gotRecIdx = TryExtractDbIndex(rowRecordRef, out int extTt, out int extIdx);
+                                        int recDbIdx = gotRecIdx ? extIdx : -1;
+                                        int effTt = (gotRecIdx && extTt >= 0 && extTt != KitTableExclusionHelper.DbTableTypeCount) ? extTt : rowRecTt;
+                                        if (effTt == KitTableExclusionHelper.DbTableTypeCount && dbtt != KitTableExclusionHelper.DbTableTypeCount)
+                                            effTt = dbtt;
+                                        rowRecTt = effTt;
+                                        rowRecordRefKey = DbTableTypeHelper.BuildDbRecordRefKey(effTt, 0, recDbIdx, MiniJson.Num(Interlocked.Increment(ref _tempCounter)));
+                                        CacheEntity(rowRecordRefKey, rowRecordRef);
+                                    }
+
+                                    var cellRefs = rv.TryGetValue("Fields", out var cftv) ? ExtractRefList(cftv) : new List<EditorFieldReference>();
+
+                                    Action<List<FieldRecord>> emitRow = cellsList =>
+                                    {
+                                        var rsb = new StringBuilder(512);
+                                        rsb.Append("{");
+                                        rsb.Append($"\"rowId\":{MiniJson.Esc(rowId)},");
+                                        rsb.Append($"\"index\":{MiniJson.Num(rIdx)},");
+                                        rsb.Append($"\"rowName\":{MiniJson.Esc(rowName)},");
+                                        rsb.Append($"\"rowString\":{MiniJson.Esc(rowString)},");
+                                        rsb.Append($"\"rowRecordRefKey\":{MiniJson.Esc(rowRecordRefKey)},");
+                                        rsb.Append($"\"rowRecordTableType\":{MiniJson.Num(rowRecTt)},");
+                                        rsb.Append($"\"isReadOnly\":{(rowRo ? "true" : "false")},");
+                                        rsb.Append("\"cells\":[");
+                                        for (int ci = 0; ci < cellsList.Count; ci++)
+                                        {
+                                            if (ci > 0) rsb.Append(",");
+                                            AppendFieldRecordJson(rsb, cellsList[ci]);
+                                        }
+                                        rsb.Append("]}");
+                                        rowJsons[rIdx] = rsb.ToString();
+                                    };
+
+                                    if (cellRefs.Count == 0)
+                                    {
+                                        emitRow(new List<FieldRecord>());
+                                        return;
+                                    }
+
+                                    delegatedCells = true;
+                                    int cellCount = Math.Min(cellRefs.Count, 32);
+                                    var cellBag = new ConcurrentBag<FieldRecord>();
+                                    int cellRem = cellCount;
+
+                                    Action cellDone = () =>
+                                    {
+                                        if (Interlocked.Decrement(ref cellRem) == 0)
+                                        {
+                                            var orderedCells = cellBag.OrderBy(c => c.Sequence).ToList();
+                                            lock (tableRec.DetailLock)
+                                            {
+                                                if (!session.IsDisposed && !detailScope.IsDisposed && ReferenceEquals(tableRec.DetailScope, detailScope))
+                                                {
+                                                    for (int k = 0; k < orderedCells.Count; k++)
+                                                    {
+                                                        if (session.TryAddField(orderedCells[k].Id, orderedCells[k], _fieldMap, MaxFieldMapSize))
+                                                            tableRec.DetailFieldIds.Add(orderedCells[k].Id);
+                                                    }
+                                                }
+                                            }
+                                            emitRow(orderedCells);
+                                            if (Interlocked.Decrement(ref rRem) == 0) branchDone();
+                                        }
+                                    };
+
+                                    for (int ci = 0; ci < cellCount; ci++)
+                                    {
+                                        var cellRef = cellRefs[ci];
+                                        if (cellRef == null) { cellDone(); continue; }
+                                        string cellPid = SafePersistentId(cellRef);
+                                        BindLeafField(
+                                            cellRef,
+                                            tableRec.EditorRef,
+                                            tableRec.OwnerRef,
+                                            session,
+                                            tableRec.SectionGroup,
+                                            $"{tableRec.PathLabel} [{MiniJson.Num(rIdx)}]",
+                                            cellPid,
+                                            null,
+                                            cellBag,
+                                            null,
+                                            isAborted,
+                                            cellDone,
+                                            detailScope);
+                                    }
+                                }
+                                catch (Exception ex)
+                                {
+                                    Plugin.WriteLog($"HandleTable row[{rIdx}] error: {ex.Message}");
+                                }
+                                finally
+                                {
+                                    if (!delegatedCells && Interlocked.Decrement(ref rRem) == 0) branchDone();
+                                }
+                            });
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Plugin.WriteLog("HandleTable error: " + ex);
+                    bool isOwnScope;
+                    lock (tableRec.DetailLock) { isOwnScope = ReferenceEquals(tableRec.DetailScope, detailScope); }
+                    if (isOwnScope && !detailScope.IsDisposed)
+                        DisposeTableDetail(tableRec);
+                    onDone($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"error\":{MiniJson.Esc(ex.Message)}}}");
+                }
+            });
+        }
+
+        // ==================== /api/table/row (Dynamic IGE Table Row Mutation) ====================
+        private void HandleTableRow(string body, Action<string> onDone)
+        {
+            if (!EnsureSubsystems(out var sysErr)) { onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(sysErr)}}}"); return; }
+
+            if (!MiniJson.TryParseFlatObject(body, out var dict, out var parseErr))
+            {
+                onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc("Invalid JSON payload: " + parseErr)}}}");
+                return;
+            }
+
+            string tableId = (dict.GetValueOrDefault("tableId") ?? dict.GetValueOrDefault("id") ?? "").Trim();
+            string rawOp = (dict.GetValueOrDefault("op") ?? "").Trim();
+            string rowId = (dict.GetValueOrDefault("rowId") ?? "").Trim();
+            string recordRefKey = (dict.GetValueOrDefault("recordRefKey") ?? "").Trim();
+
+            if (string.IsNullOrEmpty(tableId))
+            {
+                onDone("{\"ok\":false,\"error\":\"Missing 'tableId'\"}");
+                return;
+            }
+
+            if (!_tableMap.TryGetValue(tableId, out var tableRec))
+            {
+                if (IsEvictedTableOrRowId(tableId))
+                {
+                    onDone($"{{\"ok\":false,\"tableId\":{MiniJson.Esc(tableId)},\"code\":\"session_evicted\",\"error\":\"Entity session expired; reload the entity\"}}");
+                    return;
+                }
+                onDone($"{{\"ok\":false,\"tableId\":{MiniJson.Esc(tableId)},\"error\":{MiniJson.Esc("Unknown tableId '" + tableId + "'")}}}");
+                return;
+            }
+
+            var session = tableRec.OwnerSession;
+            if (session == null || session.IsDisposed)
+            {
+                onDone($"{{\"ok\":false,\"tableId\":{MiniJson.Esc(tableId)},\"code\":\"session_evicted\",\"error\":\"Entity session expired; reload the entity\"}}");
+                return;
+            }
+
+            if (tableRec.IsReadOnly)
+            {
+                onDone($"{{\"ok\":false,\"tableId\":{MiniJson.Esc(tableId)},\"error\":\"Table is read-only\"}}");
+                return;
+            }
+
+            int? rowIndex = null;
+            if (dict.TryGetValue("rowIndex", out string riStr) && !string.IsNullOrWhiteSpace(riStr)
+                && int.TryParse(riStr.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedRi))
+            {
+                rowIndex = parsedRi;
+            }
+
+            int? explicitTt = null;
+            if (dict.TryGetValue("dbTableType", out string ttStr) && !string.IsNullOrWhiteSpace(ttStr)
+                && int.TryParse(ttStr.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedTt))
+            {
+                explicitTt = parsedTt;
+            }
+
+            int? explicitDbIdx = null;
+            if (dict.TryGetValue("dbIndex", out string diStr) && !string.IsNullOrWhiteSpace(diStr)
+                && int.TryParse(diStr.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedDi))
+            {
+                explicitDbIdx = parsedDi;
+            }
+
+            bool hasRecordInput = !string.IsNullOrEmpty(recordRefKey) || (explicitTt.HasValue && explicitDbIdx.HasValue);
+            int? knownRowCount = tableRec.RowCount > 0 ? (int?)tableRec.RowCount : null;
+            if (!TableOpHelper.TryValidateTableOp(rawOp, tableRec.DbTableType, !string.IsNullOrEmpty(rowId), rowIndex, hasRecordInput, out string normOp, out int moveTargetIdx, out string opErr, knownRowCount))
+            {
+                onDone($"{{\"ok\":false,\"tableId\":{MiniJson.Esc(tableId)},\"error\":{MiniJson.Esc(opErr)}}}");
+                return;
+            }
+
+            TouchSession(session);
+
+            Action finishAfterDispatch = () =>
+            {
+                RunDelayed(180, () =>
+                {
+                    onDone($"{{\"ok\":true,\"op\":{MiniJson.Esc(normOp)},\"tableId\":{MiniJson.Esc(tableId)}}}");
+                });
+            };
+
+            try
+            {
+                switch (normOp)
+                {
+                    case "add":
+                        _interop.SendEvent((uint)InteropEventIDs.EventFmxAddRow, tableRec.FieldRef, TypedValue.Null);
+                        finishAfterDispatch();
+                        return;
+
+                    case "add_record":
+                        ResolveGenericDbRecordRef(recordRefKey, explicitTt ?? (tableRec.DbTableType != KitTableExclusionHelper.DbTableTypeCount ? (int?)tableRec.DbTableType : null), explicitDbIdx, (recordRef, rErr) =>
+                        {
+                            if (recordRef == null)
+                            {
+                                onDone($"{{\"ok\":false,\"tableId\":{MiniJson.Esc(tableId)},\"error\":{MiniJson.Esc(rErr ?? "Could not resolve database record")}}}");
+                                return;
+                            }
+                            try
+                            {
+                                _interop.SendEvent((uint)InteropEventIDs.EventFmxSetDatabaseRecordSearch, tableRec.FieldRef, TypedValue.Create(recordRef));
+                                _interop.SendEvent((uint)InteropEventIDs.EventFmxConfirmDatabaseRecordSearch, tableRec.FieldRef, TypedValue.Null);
+                                finishAfterDispatch();
+                            }
+                            catch (Exception ex)
+                            {
+                                onDone($"{{\"ok\":false,\"tableId\":{MiniJson.Esc(tableId)},\"error\":{MiniJson.Esc(ex.Message)}}}");
+                            }
+                        });
+                        return;
+
+                    case "delete":
+                    case "duplicate":
+                        if (!_rowMap.TryGetValue(rowId, out var rowRec))
+                        {
+                            if (IsEvictedTableOrRowId(rowId))
+                            {
+                                onDone($"{{\"ok\":false,\"tableId\":{MiniJson.Esc(tableId)},\"code\":\"session_evicted\",\"error\":\"Entity session expired; reload the entity\"}}");
+                                return;
+                            }
+                            onDone($"{{\"ok\":false,\"tableId\":{MiniJson.Esc(tableId)},\"error\":{MiniJson.Esc("Unknown rowId '" + rowId + "'")}}}");
+                            return;
+                        }
+                        if (rowRec.RowRef == null || rowRec.OwnerTable != tableRec || rowRec.OwnerSession == null || rowRec.OwnerSession.IsDisposed)
+                        {
+                            onDone($"{{\"ok\":false,\"tableId\":{MiniJson.Esc(tableId)},\"error\":\"Row reference invalid or belongs to a different table\"}}");
+                            return;
+                        }
+                        uint rowEvId = normOp == "delete"
+                            ? (uint)InteropEventIDs.EventFmxDeleteRow
+                            : (uint)InteropEventIDs.EventFmxDuplicateRow;
+                        // CRITICAL: target MUST be rowRec.RowRef AND data MUST be TypedValue.Create(rowRec.RowRef)!
+                        _interop.SendEvent(rowEvId, rowRec.RowRef, TypedValue.Create(rowRec.RowRef));
+                        finishAfterDispatch();
+                        return;
+
+                    case "move_up":
+                    case "move_down":
+                        var idxList = new Il2CppSystem.Collections.Generic.List<TypedValue>();
+                        idxList.Add(TypedValue.Create(moveTargetIdx));
+                        _interop.SendEvent((uint)InteropEventIDs.EventFmxMoveRow, tableRec.FieldRef, TypedValue.Create(idxList));
+                        finishAfterDispatch();
+                        return;
+
+                    case "sort":
+                        _interop.SendEvent((uint)InteropEventIDs.EventFmxSortRows, tableRec.FieldRef, TypedValue.Null);
+                        finishAfterDispatch();
+                        return;
+
+                    case "clear":
+                        // CRITICAL: ALWAYS EventFmxConfirmClearRows (0x69484F66), NEVER EventFmxClearRows!
+                        _interop.SendEvent((uint)InteropEventIDs.EventFmxConfirmClearRows, tableRec.FieldRef, TypedValue.Null);
+                        finishAfterDispatch();
+                        return;
+
+                    default:
+                        onDone($"{{\"ok\":false,\"tableId\":{MiniJson.Esc(tableId)},\"error\":\"Unsupported op\"}}");
+                        return;
+                }
+            }
+            catch (Exception ex)
+            {
+                onDone($"{{\"ok\":false,\"tableId\":{MiniJson.Esc(tableId)},\"error\":{MiniJson.Esc(ex.Message)}}}");
+            }
+        }
+
+        // ==================== /api/field/set-record (DB-Record Leaf Picker Commit) ====================
+        private void HandleSetFieldRecord(string body, Action<string> onDone)
+        {
+            if (!EnsureSubsystems(out var sysErr)) { onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(sysErr)}}}"); return; }
+
+            if (!MiniJson.TryParseFlatObject(body, out var dict, out var parseErr))
+            {
+                onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc("Invalid JSON payload: " + parseErr)}}}");
+                return;
+            }
+
+            string id = (dict.GetValueOrDefault("id") ?? dict.GetValueOrDefault("fieldId") ?? "").Trim();
+            if (string.IsNullOrEmpty(id))
+            {
+                onDone("{\"ok\":false,\"error\":\"Missing 'id'\"}");
+                return;
+            }
+
+            if (!_fieldMap.TryGetValue(id, out var rec))
+            {
+                if (IsEvictedFieldId(id))
+                {
+                    onDone($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"code\":\"session_evicted\",\"error\":\"Entity session expired; reload the entity\"}}");
+                    return;
+                }
+                onDone($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"error\":{MiniJson.Esc("Unknown field id '" + id + "'")}}}");
+                return;
+            }
+
+            if ((rec.OwnerSession != null && rec.OwnerSession.IsDisposed) || (rec.OwnerScope != null && rec.OwnerScope.IsDisposed))
+            {
+                onDone($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"code\":\"session_evicted\",\"error\":\"Entity session expired; reload the entity\"}}");
+                return;
+            }
+
+            if (rec.IsReadOnly)
+            {
+                onDone($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"error\":\"Field is read-only\"}}");
+                return;
+            }
+
+            if (rec.FieldRef == null)
+            {
+                onDone($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"error\":\"Field reference unavailable\"}}");
+                return;
+            }
+
+            TouchSession(rec.OwnerSession);
+
+            bool clear = ScoutFilterHelper.ParseBoolFlag(dict.GetValueOrDefault("clear"));
+            string recordRefKey = (dict.GetValueOrDefault("recordRefKey") ?? "").Trim();
+
+            int? explicitTt = null;
+            if (dict.TryGetValue("dbTableType", out string ttStr) && !string.IsNullOrWhiteSpace(ttStr)
+                && int.TryParse(ttStr.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedTt))
+            {
+                explicitTt = parsedTt;
+            }
+            int? explicitDbIdx = null;
+            if (dict.TryGetValue("dbIndex", out string diStr) && !string.IsNullOrWhiteSpace(diStr)
+                && int.TryParse(diStr.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedDi))
+            {
+                explicitDbIdx = parsedDi;
+            }
+
+            Action readBackAndRespond = () =>
+            {
+                RunDelayed(180, () =>
+                {
+                    if (rec.OwnerSession != null && rec.OwnerSession.IsDisposed)
+                    {
+                        onDone($"{{\"ok\":true,\"id\":{MiniJson.Esc(id)},\"value\":\"\",\"displayValue\":\"\"}}");
+                        return;
+                    }
+                    BindObjProps(rec.FieldRef, new List<string> { "DisplayString" }, 350, false, (vals, _) =>
+                    {
+                        string disp = TvToStr(vals.GetValueOrDefault("DisplayString"));
+                        if (string.IsNullOrEmpty(disp)) disp = clear ? "None" : rec.DisplayValue;
+                        string val = string.Equals(disp, "None", StringComparison.OrdinalIgnoreCase) ? "" : disp;
+                        rec.Value = val;
+                        rec.DisplayValue = disp;
+                        onDone($"{{\"ok\":true,\"id\":{MiniJson.Esc(id)},\"value\":{MiniJson.Esc(val)},\"displayValue\":{MiniJson.Esc(disp)}}}");
+                    });
+                });
+            };
+
+            if (clear)
+            {
+                try
+                {
+                    _interop.SendEvent((uint)InteropEventIDs.EventFmxSetDatabaseRecordSearch, rec.FieldRef, TypedValue.Null);
+                    _interop.SendEvent((uint)InteropEventIDs.EventFmxConfirmDatabaseRecordSearch, rec.FieldRef, TypedValue.Null);
+                    readBackAndRespond();
+                }
+                catch (Exception ex)
+                {
+                    onDone($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"error\":{MiniJson.Esc(ex.Message)}}}");
+                }
+                return;
+            }
+
+            int? fallbackTt = explicitTt ?? (rec.DbTableType != KitTableExclusionHelper.DbTableTypeCount && rec.DbTableType >= 0 ? (int?)rec.DbTableType : null);
+            ResolveGenericDbRecordRef(recordRefKey, fallbackTt, explicitDbIdx, (recordRef, rErr) =>
+            {
+                if (recordRef == null)
+                {
+                    onDone($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"error\":{MiniJson.Esc(rErr ?? "Could not resolve database record")}}}");
+                    return;
+                }
+                try
+                {
+                    _interop.SendEvent((uint)InteropEventIDs.EventFmxSetDatabaseRecordSearch, rec.FieldRef, TypedValue.Create(recordRef));
+                    _interop.SendEvent((uint)InteropEventIDs.EventFmxConfirmDatabaseRecordSearch, rec.FieldRef, TypedValue.Null);
+                    readBackAndRespond();
+                }
+                catch (Exception ex)
+                {
+                    onDone($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"error\":{MiniJson.Esc(ex.Message)}}}");
+                }
+            });
         }
 
         // ==================== Field Write & Reactive Readback ====================
@@ -7788,7 +10758,7 @@ namespace FM27StudioBridge
             }
         }
 
-        // ==================== /api/action (1-Click FMRTE Actions!) ====================
+        // ==================== /api/action (1-Click FMRTE + Canonical Actions!) ====================
         private void HandleAction(string body, Action<string> onDone)
         {
             if (!EnsureSubsystems(out var err)) { onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(err)}}}"); return; }
@@ -7813,29 +10783,208 @@ namespace FM27StudioBridge
                 return;
             }
 
+            dict.TryGetValue("canonical", out string canonicalRaw);
+            if (!MoveValidationHelper.TryParseOptionalBool(canonicalRaw, "canonical", out bool? explicitCanonical, out string canErr))
+            {
+                onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(canErr)}}}");
+                return;
+            }
+            bool useCanonical = CanonicalActionHelper.ShouldUseCanonicalExecution(actionId, explicitCanonical);
+
+            int choiceIndex = 0;
+            if (dict.TryGetValue("choiceIndex", out string ciRaw) && !string.IsNullOrWhiteSpace(ciRaw)
+                && int.TryParse(ciRaw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedCi) && parsedCi >= 0)
+            {
+                choiceIndex = parsedCi;
+            }
+
             bool isTeamContainerDefault = string.IsNullOrWhiteSpace(refKey)
-                && actionId.ToString().StartsWith("TeamContainer", StringComparison.OrdinalIgnoreCase)
+                && (actionId.ToString().StartsWith("TeamContainer", StringComparison.OrdinalIgnoreCase)
+                    || actionId.ToString().StartsWith("Club", StringComparison.OrdinalIgnoreCase))
                 && (string.IsNullOrEmpty(target) || target.Equals("team", StringComparison.OrdinalIgnoreCase));
 
             if (isTeamContainerDefault)
                 target = "club";
+            else if (string.IsNullOrWhiteSpace(refKey)
+                && (actionId == ActionID.HumanClubResign || actionId == ActionID.HumanNationResign)
+                && (string.IsNullOrEmpty(target) || target.Equals("team", StringComparison.OrdinalIgnoreCase)))
+                target = "manager";
 
             TypedValue payload = TypedValue.Null;
             if (dict.TryGetValue("value", out string valRaw))
                 payload = BuildTypedValueFromPayload(valRaw, payloadType);
 
-            Action<InteropReference> dispatch = targetRef =>
+            Action<InteropReference> dispatchDirect = targetRef =>
             {
                 try
                 {
                     _interop.SendEvent((uint)actionId, targetRef, payload);
-                    Plugin.WriteLog($"Action executed: {actionName} ({MiniJson.Num((uint)actionId)}) on {SafePersistentId(targetRef)}");
-                    onDone($"{{\"ok\":true,\"action\":{MiniJson.Esc(actionName)},\"actionId\":{MiniJson.Num((uint)actionId)}}}");
+                    Plugin.WriteLog($"Action executed (direct): {actionName} ({MiniJson.Num((uint)actionId)}) on {SafePersistentId(targetRef)}");
+                    onDone($"{{\"ok\":true,\"action\":{MiniJson.Esc(actionName)},\"actionId\":{MiniJson.Num((uint)actionId)},\"canonical\":false}}");
                 }
                 catch (Exception ex)
                 {
                     onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)}}}");
                 }
+            };
+
+            Action<InteropReference> dispatchCanonicalOrFallback = targetRef =>
+            {
+                EnsureContextRefsThen(() =>
+                {
+                    var mgrRef = _cachedMgrRef;
+                    InteropReference gameRef = null;
+                    try { gameRef = GameReference.Instance; } catch { }
+
+                    Action<InteropReference> runWithGame = gRef =>
+                    {
+                        if (gRef == null || mgrRef == null)
+                        {
+                            dispatchDirect(targetRef);
+                            return;
+                        }
+
+                        var actionScope = new BindingScope();
+                        try
+                        {
+                            var recordsList = new Il2CppSystem.Collections.Generic.List<TypedValue>();
+                            recordsList.Add(TypedValue.Create(targetRef));
+                            var recordsTv = TypedValue.Create(recordsList);
+
+                            var extraCtx = new Dictionary<string, TypedValue>
+                            {
+                                ["Records"] = recordsTv,
+                                ["ID"] = TypedValue.Create((uint)actionId)
+                            };
+
+                            BindObjPropsWithContextCore(
+                                gRef,
+                                new List<string> { "Action" },
+                                450,
+                                true,
+                                mgrRef,
+                                _cachedTeamRef,
+                                _cachedClubRef,
+                                extraCtx,
+                                actionScope,
+                                SettleDebounceMs,
+                                (actVals, _, __) =>
+                                {
+                                    var actionRef = actVals.GetValueOrDefault("Action")?.Get()?.TryCast<InteropReference>();
+                                    if (actionRef == null)
+                                    {
+                                        actionScope.Dispose(_bindings);
+                                        dispatchDirect(targetRef);
+                                        return;
+                                    }
+
+                                    var itemCtx = new Dictionary<string, TypedValue>
+                                    {
+                                        ["Records"] = recordsTv
+                                    };
+                                    BindObjPropsWithContextCore(
+                                        actionRef,
+                                        new List<string> { "Items" },
+                                        450,
+                                        true,
+                                        mgrRef,
+                                        _cachedTeamRef,
+                                        _cachedClubRef,
+                                        itemCtx,
+                                        actionScope,
+                                        SettleDebounceMs,
+                                        (itemVals, ___, ____) =>
+                                        {
+                                            try
+                                            {
+                                                var itemsList = itemVals.GetValueOrDefault("Items")?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>();
+                                                if (itemsList == null || itemsList.Count == 0)
+                                                {
+                                                    actionScope.Dispose(_bindings);
+                                                    dispatchDirect(targetRef);
+                                                    return;
+                                                }
+
+                                                var firstDyn = itemsList[0]?.Get()?.TryCast<DynamicReference>();
+                                                if (firstDyn == null)
+                                                {
+                                                    actionScope.Dispose(_bindings);
+                                                    dispatchDirect(targetRef);
+                                                    return;
+                                                }
+
+                                                DynamicReference activeItem = firstDyn;
+                                                var childListTv = ReadDynamicProp(firstDyn, "ChildList");
+                                                var childList = childListTv?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>();
+                                                if (childList != null && childList.Count > 0)
+                                                {
+                                                    int cIdx = Math.Min(Math.Max(0, choiceIndex), childList.Count - 1);
+                                                    var childDyn = childList[cIdx]?.Get()?.TryCast<DynamicReference>();
+                                                    if (childDyn != null) activeItem = childDyn;
+                                                }
+
+                                                var disabledTv = ReadDynamicProp(activeItem, "Disabled", 0x3732366Au);
+                                                if (disabledTv != null && TvToBool(disabledTv))
+                                                {
+                                                    string hint = TvToStr(ReadDynamicProp(activeItem, "Hint", 0x68696E74u));
+                                                    actionScope.Dispose(_bindings);
+                                                    string msg = !string.IsNullOrEmpty(hint) ? hint : "Action currently disabled by FM27";
+                                                    onDone($"{{\"ok\":false,\"action\":{MiniJson.Esc(actionName)},\"error\":{MiniJson.Esc(msg)}}}");
+                                                    return;
+                                                }
+
+                                                var evTv = ReadDynamicProp(activeItem, "Event", 0x6576656Eu);
+                                                long? evLong = TvToLong(evTv);
+                                                uint itemEvent = (evLong.HasValue && evLong.Value > 0) ? (uint)evLong.Value : 0u;
+                                                if (itemEvent == 0u)
+                                                {
+                                                    actionScope.Dispose(_bindings);
+                                                    dispatchDirect(targetRef);
+                                                    return;
+                                                }
+
+                                                var actDataTv = ReadDynamicProp(activeItem, "ActionData", 0x61636474u) ?? TypedValue.Null;
+                                                _interop.SendEvent(itemEvent, actionRef, actDataTv);
+                                                Plugin.WriteLog($"Action executed (canonical): {actionName} ({MiniJson.Num((uint)actionId)}) -> event {MiniJson.Num(itemEvent)} on {SafePersistentId(targetRef)}");
+
+                                                RunDelayed(120, () =>
+                                                {
+                                                    actionScope.Dispose(_bindings);
+                                                    onDone($"{{\"ok\":true,\"action\":{MiniJson.Esc(actionName)},\"actionId\":{MiniJson.Num((uint)actionId)},\"canonical\":true,\"eventId\":{MiniJson.Num(itemEvent)}}}");
+                                                });
+                                            }
+                                            catch (Exception ex)
+                                            {
+                                                actionScope.Dispose(_bindings);
+                                                Plugin.WriteLog($"Canonical action '{actionName}' error (falling back to direct): {ex.Message}");
+                                                dispatchDirect(targetRef);
+                                            }
+                                        });
+                                });
+                        }
+                        catch (Exception ex)
+                        {
+                            actionScope.Dispose(_bindings);
+                            Plugin.WriteLog($"Canonical action '{actionName}' setup error (falling back to direct): {ex.Message}");
+                            dispatchDirect(targetRef);
+                        }
+                    };
+
+                    if (gameRef != null)
+                    {
+                        runWithGame(gameRef);
+                    }
+                    else
+                    {
+                        BindPathAsync("game", 350, false, (_, gtv) => runWithGame(gtv?.Get()?.TryCast<InteropReference>()));
+                    }
+                });
+            };
+
+            Action<InteropReference> dispatch = targetRef =>
+            {
+                if (useCanonical) dispatchCanonicalOrFallback(targetRef);
+                else dispatchDirect(targetRef);
             };
 
             ResolveEntity(target, refKey, (targetRef, rErr) =>
@@ -7846,7 +10995,7 @@ namespace FM27StudioBridge
                     return;
                 }
 
-                // Fallback for TeamContainer* actions when club is null (e.g. managing a national team)
+                // Fallback for TeamContainer*/Club* actions when club is null (e.g. managing a national team)
                 if (isTeamContainerDefault)
                 {
                     ResolveEntity("team", null, (teamRef, tErr) =>
@@ -7933,7 +11082,24 @@ namespace FM27StudioBridge
             });
         }
 
-        // ==================== /api/move (Transfer / Loan Person to Any Club) ====================
+        // ==================== /api/move & /api/swap (Future Transfers, Full Loan Clauses, Manager Move, Swap) ====================
+        private sealed class MoveClauseOptions
+        {
+            public string Mode = "permanent";
+            public long? Fee;
+            public int? SquadNumber;
+            public (int y, int m, int d)? TransferDate;
+            public (int y, int m, int d)? LoanEndDate;
+            public long? LoanMonthlyFee;
+            public sbyte? WagePercent;
+            public long? FeeToBuy;
+            public long? BuyBackPrice;
+            public sbyte? SellOnPercent;
+            public bool? CanBeRecalled;
+            public bool? CanPlayCupMatches;
+            public bool? CanPlayAgainstParentClub;
+        }
+
         private static TypedValue CreateFeeTypedValue(long feeVal, TypedValue existingTv)
         {
             try
@@ -7956,6 +11122,334 @@ namespace FM27StudioBridge
             return feeVal <= int.MaxValue ? TypedValue.Create((int)feeVal) : TypedValue.Create(feeVal);
         }
 
+        private void WriteMoveProp(
+            Dictionary<string, Bindings.Key> mKeys,
+            Dictionary<string, TypedValue> mVals,
+            string propName,
+            TypedValue newVal,
+            uint pvId,
+            Bindings.SetFlags writeFlags)
+        {
+            if (mKeys == null || !mKeys.TryGetValue(propName, out var propKey)) return;
+            var k = propKey;
+            DynamicReference dyn = null;
+            try { dyn = mVals.GetValueOrDefault(propName)?.Get()?.TryCast<DynamicReference>(); } catch { }
+            if (dyn != null && pvId != 0)
+            {
+                var upd = new DynamicReference(dyn);
+                upd[pvId] = newVal;
+                _bindings.Set(ref k, TypedValue.Create(upd), writeFlags);
+            }
+            else
+            {
+                _bindings.Set(ref k, newVal, writeFlags);
+            }
+        }
+
+        private void WriteMoveCashProp(
+            Dictionary<string, Bindings.Key> mKeys,
+            Dictionary<string, TypedValue> mVals,
+            string propName,
+            long amount,
+            uint pvId,
+            Bindings.SetFlags writeFlags)
+        {
+            if (mKeys == null || !mKeys.TryGetValue(propName, out var propKey)) return;
+            var k = propKey;
+            var curTv = mVals.GetValueOrDefault(propName);
+            DynamicReference dyn = null;
+            try { dyn = curTv?.Get()?.TryCast<DynamicReference>(); } catch { }
+            if (dyn != null && pvId != 0)
+            {
+                dyn.TryGetValue(pvId, out var existingInner);
+                var upd = new DynamicReference(dyn);
+                upd[pvId] = CreateFeeTypedValue(amount, existingInner);
+                _bindings.Set(ref k, TypedValue.Create(upd), writeFlags);
+            }
+            else
+            {
+                _bindings.Set(ref k, CreateFeeTypedValue(amount, curTv), writeFlags);
+            }
+        }
+
+        private void ExecuteMoveCore(
+            InteropReference personRef,
+            InteropReference destTeamRef,
+            InteropReference destClubCtx,
+            InteropReference mgrRef,
+            MoveClauseOptions opts,
+            Action<bool, string> onComplete)
+        {
+            if (personRef == null) { onComplete(false, "Missing person reference"); return; }
+            if (destTeamRef == null) { onComplete(false, "Could not resolve destination MainTeam"); return; }
+            if (mgrRef == null) { onComplete(false, "Could not resolve active manager context (game.GameCurrentManager)"); return; }
+
+            bool isLoan = string.Equals(opts?.Mode, "loan", StringComparison.OrdinalIgnoreCase);
+            var moveEventId = isLoan
+                ? InteropEventIDs.EventFmxMoveToTeamOnLoan
+                : InteropEventIDs.EventFmxMoveToTeam;
+
+            var moveScope = new BindingScope();
+
+            Action<InteropReference> dispatchMoveEvent = moveRef =>
+            {
+                try
+                {
+                    _interop.SendEvent((uint)moveEventId, moveRef, TypedValue.Null);
+                }
+                catch (Exception ex)
+                {
+                    moveScope.Dispose(_bindings);
+                    onComplete(false, ex.Message);
+                    return;
+                }
+
+                RunDelayed(180, () =>
+                {
+                    moveScope.Dispose(_bindings);
+                    onComplete(true, null);
+                });
+            };
+
+            Action<InteropReference> runMoveSession = moveRef =>
+            {
+                if (moveRef == null)
+                {
+                    moveScope.Dispose(_bindings);
+                    onComplete(false, "IGEMovePerson session not available for this person");
+                    return;
+                }
+
+                bool setSq = opts?.SquadNumber != null && MoveValidationHelper.IsValidSquadNumber(opts.SquadNumber.Value);
+                bool setFee = opts?.Fee != null && opts.Fee.Value >= 0;
+                bool setTransferDate = !isLoan && opts?.TransferDate != null;
+                bool setLoanEndDate = isLoan && opts?.LoanEndDate != null;
+                bool setLoanMonthlyFee = opts?.LoanMonthlyFee != null && opts.LoanMonthlyFee.Value > 0;
+                bool setWagePct = opts?.WagePercent != null;
+                bool setFeeToBuy = opts?.FeeToBuy != null && opts.FeeToBuy.Value > 0;
+                bool setBuyBack = opts?.BuyBackPrice != null && opts.BuyBackPrice.Value > 0;
+                bool setSellOn = opts?.SellOnPercent != null && opts.SellOnPercent.Value >= 1;
+                bool setRecalled = opts?.CanBeRecalled != null;
+                bool setCupMatches = opts?.CanPlayCupMatches != null;
+                bool setAgainstParent = opts?.CanPlayAgainstParentClub != null;
+
+                bool anyClause = setSq || setFee || setTransferDate || setLoanEndDate
+                    || setLoanMonthlyFee || setWagePct || setFeeToBuy || setBuyBack
+                    || setSellOn || setRecalled || setCupMatches || setAgainstParent;
+
+                if (!anyClause)
+                {
+                    dispatchMoveEvent(moveRef);
+                    return;
+                }
+
+                var moveProps = new List<string>(16);
+                if (setSq) { moveProps.Add("SquadNumberEnabled"); moveProps.Add("SquadNumber"); }
+                if (setFee) { moveProps.Add("TransferFee"); }
+                if (setTransferDate) { moveProps.Add("EarliestIGETransferDate"); moveProps.Add("LatestIGETransferDate"); moveProps.Add("Date"); }
+                if (setLoanEndDate) { moveProps.Add("EarliestIGETransferDate"); moveProps.Add("EndDate"); }
+                if (setLoanMonthlyFee) { moveProps.Add("MonthlyFeeEnabled"); moveProps.Add("LoanPlayingMonthlyFee"); }
+                if (setWagePct) { moveProps.Add("PercentageOfWagesPaidByLoaningClubEnabled"); moveProps.Add("PercentageOfWagesPaidByLoaningClub"); }
+                if (setFeeToBuy) { moveProps.Add("FeeToBuyEnabled"); moveProps.Add("FeeToBuy"); }
+                if (setBuyBack) { moveProps.Add("BuyBackPriceEnabled"); moveProps.Add("BuyBackPrice"); }
+                if (setSellOn) { moveProps.Add("PercentageOfNextSaleEnabled"); moveProps.Add("PercentageOfNextSale"); }
+                if (setRecalled) { moveProps.Add("CanBeRecalled"); }
+                if (setCupMatches) { moveProps.Add("CanPlayCupMatches"); }
+                if (setAgainstParent) { moveProps.Add("CanPlayAgainstParentClub"); }
+
+                BindObjPropsWithContextCore(
+                    moveRef,
+                    moveProps,
+                    450,
+                    true,
+                    mgrRef,
+                    destTeamRef,
+                    destClubCtx ?? _cachedClubRef,
+                    null,
+                    moveScope,
+                    SettleDebounceMs,
+                    (mVals, mKeys, _) =>
+                    {
+                        try
+                        {
+                            var writeFlags = Bindings.SetFlags.UpdateHandler | Bindings.SetFlags.ForceUpdateValue;
+                            uint pvId = GetCachedPropertyId("PropertyValue");
+
+                            (int y, int m, int d)? minDate = null;
+                            (int y, int m, int d)? maxDate = null;
+                            if (setTransferDate || setLoanEndDate)
+                            {
+                                string earliestStr = FormatDateOrStr(mVals.GetValueOrDefault("EarliestIGETransferDate"));
+                                if (GameDateFormatHelper.TryParseToIsoDate(earliestStr, out string eIso)
+                                    && DateWriteHelper.TryParseIsoDate(eIso, out int ey, out int em, out int ed, out string _))
+                                    minDate = (ey, em, ed);
+                            }
+                            if (setTransferDate)
+                            {
+                                string latestStr = FormatDateOrStr(mVals.GetValueOrDefault("LatestIGETransferDate"));
+                                if (GameDateFormatHelper.TryParseToIsoDate(latestStr, out string lIso)
+                                    && DateWriteHelper.TryParseIsoDate(lIso, out int ly, out int lm, out int ld, out string _))
+                                    maxDate = (ly, lm, ld);
+                            }
+
+                            // CRITICAL PROVEN RULE: ALWAYS set *Enabled = true BEFORE writing its paired property!
+                            if (setSq)
+                            {
+                                WriteMoveProp(mKeys, mVals, "SquadNumberEnabled", TypedValue.Create(true), pvId, writeFlags);
+                                WriteMoveProp(mKeys, mVals, "SquadNumber", TypedValue.Create((sbyte)opts.SquadNumber.Value), pvId, writeFlags);
+                            }
+                            if (setFee)
+                            {
+                                WriteMoveCashProp(mKeys, mVals, "TransferFee", opts.Fee.Value, pvId, writeFlags);
+                            }
+                            if (setTransferDate)
+                            {
+                                var clamped = MoveValidationHelper.ClampDateToRange(opts.TransferDate.Value, minDate, maxDate);
+                                var gd = new FM.GamePlugin.GameDate(new Il2CppSystem.DateTime(clamped.y, clamped.m, clamped.d));
+                                WriteMoveProp(mKeys, mVals, "Date", TypedValue.Create<FM.GamePlugin.GameDate>(gd), pvId, writeFlags);
+                            }
+                            if (setLoanEndDate)
+                            {
+                                // [MEDIUM-1] Clamp loanEndDate ONLY against minDate — NEVER truncate multi-season loans against LatestIGETransferDate!
+                                var clamped = MoveValidationHelper.ClampDateToRange(opts.LoanEndDate.Value, minDate, null);
+                                var gd = new FM.GamePlugin.GameDate(new Il2CppSystem.DateTime(clamped.y, clamped.m, clamped.d));
+                                WriteMoveProp(mKeys, mVals, "EndDate", TypedValue.Create<FM.GamePlugin.GameDate>(gd), pvId, writeFlags);
+                            }
+                            if (setLoanMonthlyFee)
+                            {
+                                WriteMoveProp(mKeys, mVals, "MonthlyFeeEnabled", TypedValue.Create(true), pvId, writeFlags);
+                                WriteMoveCashProp(mKeys, mVals, "LoanPlayingMonthlyFee", opts.LoanMonthlyFee.Value, pvId, writeFlags);
+                            }
+                            if (setWagePct)
+                            {
+                                WriteMoveProp(mKeys, mVals, "PercentageOfWagesPaidByLoaningClubEnabled", TypedValue.Create(true), pvId, writeFlags);
+                                WriteMoveProp(mKeys, mVals, "PercentageOfWagesPaidByLoaningClub", TypedValue.Create(opts.WagePercent.Value), pvId, writeFlags);
+                            }
+                            if (setFeeToBuy)
+                            {
+                                WriteMoveProp(mKeys, mVals, "FeeToBuyEnabled", TypedValue.Create(true), pvId, writeFlags);
+                                WriteMoveCashProp(mKeys, mVals, "FeeToBuy", opts.FeeToBuy.Value, pvId, writeFlags);
+                            }
+                            if (setBuyBack)
+                            {
+                                WriteMoveProp(mKeys, mVals, "BuyBackPriceEnabled", TypedValue.Create(true), pvId, writeFlags);
+                                WriteMoveCashProp(mKeys, mVals, "BuyBackPrice", opts.BuyBackPrice.Value, pvId, writeFlags);
+                            }
+                            if (setSellOn)
+                            {
+                                WriteMoveProp(mKeys, mVals, "PercentageOfNextSaleEnabled", TypedValue.Create(true), pvId, writeFlags);
+                                WriteMoveProp(mKeys, mVals, "PercentageOfNextSale", TypedValue.Create(opts.SellOnPercent.Value), pvId, writeFlags);
+                            }
+                            if (setRecalled)
+                            {
+                                WriteMoveProp(mKeys, mVals, "CanBeRecalled", TypedValue.Create(opts.CanBeRecalled.Value), pvId, writeFlags);
+                            }
+                            if (setCupMatches)
+                            {
+                                WriteMoveProp(mKeys, mVals, "CanPlayCupMatches", TypedValue.Create(opts.CanPlayCupMatches.Value), pvId, writeFlags);
+                            }
+                            if (setAgainstParent)
+                            {
+                                WriteMoveProp(mKeys, mVals, "CanPlayAgainstParentClub", TypedValue.Create(opts.CanPlayAgainstParentClub.Value), pvId, writeFlags);
+                            }
+
+                            RunDelayed(140, () => dispatchMoveEvent(moveRef));
+                        }
+                        catch (Exception ex)
+                        {
+                            moveScope.Dispose(_bindings);
+                            onComplete(false, ex.Message);
+                        }
+                    });
+            };
+
+            try
+            {
+                string rootName = $"fm27s_move_{Interlocked.Increment(ref _tempCounter)}";
+                var rootSpan = Il2CppSystem.MemoryExtensions.AsSpan(rootName);
+                var rootKey = _bindings.Create(ref rootSpan, Bindings.NodeFlags.None);
+                moveScope.AddRoot(rootKey);
+
+                var teamSpan = Il2CppSystem.MemoryExtensions.AsSpan("team");
+                var teamNodeKey = _bindings.Set(ref rootKey, ref teamSpan, TypedValue.Create(destTeamRef), Bindings.NodeFlags.None, Bindings.SetFlags.Default);
+                moveScope.AddRoot(teamNodeKey);
+
+                var humanSpan = Il2CppSystem.MemoryExtensions.AsSpan("human");
+                var humanNodeKey = _bindings.Set(ref rootKey, ref humanSpan, TypedValue.Create(mgrRef), Bindings.NodeFlags.None, Bindings.SetFlags.Default);
+                moveScope.AddRoot(humanNodeKey);
+
+                var personSpan = Il2CppSystem.MemoryExtensions.AsSpan("person");
+                var personNodeKey = _bindings.Set(ref rootKey, ref personSpan, TypedValue.Create(personRef), Bindings.NodeFlags.None, Bindings.SetFlags.Default);
+                moveScope.AddRoot(personNodeKey);
+
+                int moveBoundDone = 0;
+                InteropReference resolvedMoveRef = null;
+                DelayedTask moveMaxTimer = null;
+                DelayedTask moveSettleTimer = null;
+                Bindings.Key igeMoveKey = default;
+
+                Action finishMoveBind = () =>
+                {
+                    if (Interlocked.Exchange(ref moveBoundDone, 1) != 0) return;
+                    if (moveMaxTimer != null) moveMaxTimer.Cancelled = true;
+                    var ps = Interlocked.Exchange(ref moveSettleTimer, null);
+                    if (ps != null) ps.Cancelled = true;
+
+                    var finalRef = Volatile.Read(ref resolvedMoveRef);
+                    if (finalRef == null)
+                    {
+                        try
+                        {
+                            var mk = igeMoveKey;
+                            finalRef = _bindings.Get(ref mk)?.Get()?.TryCast<InteropReference>();
+                        }
+                        catch { }
+                    }
+                    runMoveSession(finalRef);
+                };
+
+                Bindings.ValueChangedCallback igeMoveCb = (Bindings.ValueChangedCallback)new Action<Bindings.Key, TypedValue>((k, v) =>
+                {
+                    if (Volatile.Read(ref moveBoundDone) != 0) return;
+                    InteropReference mr = null;
+                    try { mr = v?.Get()?.TryCast<InteropReference>(); } catch { }
+                    if (mr != null)
+                    {
+                        Volatile.Write(ref resolvedMoveRef, mr);
+                        var next = RunDelayed(40, finishMoveBind);
+                        var prev = Interlocked.Exchange(ref moveSettleTimer, next);
+                        if (prev != null) prev.Cancelled = true;
+                        if (Volatile.Read(ref moveBoundDone) != 0) next.Cancelled = true;
+                    }
+                });
+
+                var moveRelSpan = Il2CppSystem.MemoryExtensions.AsSpan("IGEMovePerson");
+                igeMoveKey = _bindings.Bind(ref personNodeKey, ref moveRelSpan, _ownerToken, igeMoveCb);
+                moveScope.AddHandle(igeMoveKey, igeMoveCb);
+
+                try
+                {
+                    var immMr = _bindings.Get(ref igeMoveKey)?.Get()?.TryCast<InteropReference>();
+                    if (immMr != null)
+                    {
+                        Volatile.Write(ref resolvedMoveRef, immMr);
+                        var next = RunDelayed(40, finishMoveBind);
+                        var prev = Interlocked.Exchange(ref moveSettleTimer, next);
+                        if (prev != null) prev.Cancelled = true;
+                    }
+                }
+                catch { }
+
+                moveMaxTimer = RunDelayed(650, finishMoveBind);
+                if (Volatile.Read(ref moveBoundDone) != 0) moveMaxTimer.Cancelled = true;
+            }
+            catch (Exception ex)
+            {
+                moveScope.Dispose(_bindings);
+                onComplete(false, ex.Message);
+            }
+        }
+
         private void HandleMove(string body, Action<string> onDone)
         {
             if (!EnsureSubsystems(out var err)) { onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(err)}}}"); return; }
@@ -7969,17 +11463,10 @@ namespace FM27StudioBridge
             string personRefKey = (dict.GetValueOrDefault("personRefKey") ?? "").Trim();
             string clubRefKey = (dict.GetValueOrDefault("clubRefKey") ?? "").Trim();
             string mode = (dict.GetValueOrDefault("mode") ?? "permanent").Trim().ToLowerInvariant();
+            string targetKind = MoveValidationHelper.NormalizeTargetKind(dict.GetValueOrDefault("targetKind"));
 
-            if (string.IsNullOrEmpty(personRefKey))
-            {
-                onDone("{\"ok\":false,\"error\":\"Missing 'personRefKey'\"}");
-                return;
-            }
-            if (string.IsNullOrEmpty(clubRefKey))
-            {
-                onDone("{\"ok\":false,\"error\":\"Missing 'clubRefKey'\"}");
-                return;
-            }
+            if (string.IsNullOrEmpty(personRefKey)) { onDone("{\"ok\":false,\"error\":\"Missing 'personRefKey'\"}"); return; }
+            if (string.IsNullOrEmpty(clubRefKey)) { onDone("{\"ok\":false,\"error\":\"Missing 'clubRefKey'\"}"); return; }
             if (mode != "permanent" && mode != "loan")
             {
                 onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc("Invalid 'mode' (expected 'permanent' or 'loan'): " + mode)}}}");
@@ -7987,18 +11474,46 @@ namespace FM27StudioBridge
             }
 
             dict.TryGetValue("fee", out string feeStr);
-            if (!MoveValidationHelper.TryParseOptionalFee(feeStr, out long? fee, out string feeErr))
-            {
-                onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(feeErr)}}}");
-                return;
-            }
-
+            if (!MoveValidationHelper.TryParseOptionalFee(feeStr, out long? fee, out string vErr)) { onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(vErr)}}}"); return; }
             dict.TryGetValue("squadNumber", out string sqStr);
-            if (!MoveValidationHelper.TryParseOptionalSquadNumber(sqStr, out int? squadNumber, out string sqErr))
+            if (!MoveValidationHelper.TryParseOptionalSquadNumber(sqStr, out int? squadNumber, out vErr)) { onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(vErr)}}}"); return; }
+            dict.TryGetValue("transferDate", out string tdStr);
+            if (!MoveValidationHelper.TryParseOptionalIsoDate(tdStr, "transferDate", out var transferDate, out vErr)) { onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(vErr)}}}"); return; }
+            dict.TryGetValue("loanEndDate", out string ledStr);
+            if (!MoveValidationHelper.TryParseOptionalIsoDate(ledStr, "loanEndDate", out var loanEndDate, out vErr)) { onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(vErr)}}}"); return; }
+            dict.TryGetValue("loanMonthlyFee", out string lmfStr);
+            if (!MoveValidationHelper.TryParseOptionalNonNegativeLong(lmfStr, "loanMonthlyFee", out long? loanMonthlyFee, out vErr)) { onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(vErr)}}}"); return; }
+            dict.TryGetValue("wagePercent", out string wpStr);
+            if (!MoveValidationHelper.TryParseOptionalPercentage(wpStr, "wagePercent", 0, 100, out sbyte? wagePercent, out vErr)) { onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(vErr)}}}"); return; }
+            dict.TryGetValue("feeToBuy", out string ftbStr);
+            if (!MoveValidationHelper.TryParseOptionalNonNegativeLong(ftbStr, "feeToBuy", out long? feeToBuy, out vErr)) { onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(vErr)}}}"); return; }
+            dict.TryGetValue("buyBackPrice", out string bbpStr);
+            if (!MoveValidationHelper.TryParseOptionalNonNegativeLong(bbpStr, "buyBackPrice", out long? buyBackPrice, out vErr)) { onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(vErr)}}}"); return; }
+            dict.TryGetValue("sellOnPercent", out string sopStr);
+            if (!MoveValidationHelper.TryParseOptionalPercentage(sopStr, "sellOnPercent", MoveValidationHelper.MinSellOnPercent, MoveValidationHelper.MaxSellOnPercent, out sbyte? sellOnPercent, out vErr)) { onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(vErr)}}}"); return; }
+            dict.TryGetValue("canBeRecalled", out string cbrStr);
+            if (!MoveValidationHelper.TryParseOptionalBool(cbrStr, "canBeRecalled", out bool? canBeRecalled, out vErr)) { onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(vErr)}}}"); return; }
+            dict.TryGetValue("canPlayCupMatches", out string cpcmStr);
+            if (!MoveValidationHelper.TryParseOptionalBool(cpcmStr, "canPlayCupMatches", out bool? canPlayCupMatches, out vErr)) { onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(vErr)}}}"); return; }
+            dict.TryGetValue("canPlayAgainstParentClub", out string cpapcStr);
+            if (!MoveValidationHelper.TryParseOptionalBool(cpapcStr, "canPlayAgainstParentClub", out bool? canPlayAgainstParentClub, out vErr)) { onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(vErr)}}}"); return; }
+
+            var opts = new MoveClauseOptions
             {
-                onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(sqErr)}}}");
-                return;
-            }
+                Mode = mode,
+                Fee = fee,
+                SquadNumber = squadNumber,
+                TransferDate = transferDate,
+                LoanEndDate = loanEndDate,
+                LoanMonthlyFee = loanMonthlyFee,
+                WagePercent = wagePercent,
+                FeeToBuy = feeToBuy,
+                BuyBackPrice = buyBackPrice,
+                SellOnPercent = sellOnPercent,
+                CanBeRecalled = canBeRecalled,
+                CanPlayCupMatches = canPlayCupMatches,
+                CanPlayAgainstParentClub = canPlayAgainstParentClub
+            };
 
             EnsureContextRefsThen(() =>
             {
@@ -8009,7 +11524,10 @@ namespace FM27StudioBridge
                     return;
                 }
 
-                ResolveEntity("", personRefKey, (personRef, pErr) =>
+                string personTarget = personRefKey.Equals("manager", StringComparison.OrdinalIgnoreCase) ? "manager" : "";
+                string personKeyArg = personRefKey.Equals("manager", StringComparison.OrdinalIgnoreCase) ? null : personRefKey;
+
+                ResolveEntity(personTarget, personKeyArg, (personRef, pErr) =>
                 {
                     if (personRef == null)
                     {
@@ -8020,259 +11538,43 @@ namespace FM27StudioBridge
                     string clubTarget = clubRefKey.Equals("club", StringComparison.OrdinalIgnoreCase) ? "club" : "";
                     string clubKeyArg = clubRefKey.Equals("club", StringComparison.OrdinalIgnoreCase) ? null : clubRefKey;
 
-                    ResolveEntity(clubTarget, clubKeyArg, (clubRef, cErr) =>
+                    ResolveEntity(clubTarget, clubKeyArg, (destRef, cErr) =>
                     {
-                        if (clubRef == null)
+                        if (destRef == null)
                         {
                             onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(cErr ?? "Could not resolve clubRefKey")}}}");
                             return;
                         }
 
+                        string resolvedKind = !string.IsNullOrEmpty(targetKind)
+                            ? targetKind
+                            : (DetectEntityCategory(destRef) == EntityCategory.NationalTeam ? "national_team" : "club");
+
                         Action<InteropReference> executeWithDestTeam = destTeamRef =>
                         {
-                            if (destTeamRef == null)
+                            InteropReference moveClubCtx = IsTeamReference(destRef) ? _cachedClubRef : destRef;
+                            ExecuteMoveCore(personRef, destTeamRef, moveClubCtx, mgrRef, opts, (ok, mErr) =>
                             {
-                                onDone("{\"ok\":false,\"error\":\"Could not resolve destination club MainTeam\"}");
-                                return;
-                            }
-
-                            var moveEventId = mode == "loan"
-                                ? InteropEventIDs.EventFmxMoveToTeamOnLoan
-                                : InteropEventIDs.EventFmxMoveToTeam;
-
-                            var moveScope = new BindingScope();
-
-                            Action<InteropReference> dispatchMoveEvent = moveRef =>
-                            {
-                                try
+                                if (ok)
                                 {
-                                    // [CRITICAL-2] Dispatch EventFmxMoveToTeam / EventFmxMoveToTeamOnLoan on moveRef with TypedValue.Null!
-                                    _interop.SendEvent((uint)moveEventId, moveRef, TypedValue.Null);
-                                    Plugin.WriteLog($"Move dispatched ({mode}, {moveEventId}): {personRefKey} -> {clubRefKey}");
+                                    Plugin.WriteLog($"Move dispatched ({mode}, targetKind={resolvedKind}): {personRefKey} -> {clubRefKey}");
+                                    onDone($"{{\"ok\":true,\"personRefKey\":{MiniJson.Esc(personRefKey)},\"clubRefKey\":{MiniJson.Esc(clubRefKey)},\"mode\":{MiniJson.Esc(mode)},\"targetKind\":{MiniJson.Esc(resolvedKind)}}}");
                                 }
-                                catch (Exception ex)
+                                else
                                 {
-                                    moveScope.Dispose(_bindings);
-                                    onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)}}}");
-                                    return;
+                                    onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(mErr ?? "Move failed")}}}");
                                 }
-
-                                RunDelayed(180, () =>
-                                {
-                                    moveScope.Dispose(_bindings);
-                                    onDone($"{{\"ok\":true,\"personRefKey\":{MiniJson.Esc(personRefKey)},\"clubRefKey\":{MiniJson.Esc(clubRefKey)},\"mode\":{MiniJson.Esc(mode)}}}");
-                                });
-                            };
-
-                            Action<InteropReference> runMoveSession = moveRef =>
-                            {
-                                if (moveRef == null)
-                                {
-                                    moveScope.Dispose(_bindings);
-                                    onDone("{\"ok\":false,\"error\":\"IGEMovePerson session not available for this person\"}");
-                                    return;
-                                }
-
-                                bool setSq = squadNumber.HasValue && MoveValidationHelper.IsValidSquadNumber(squadNumber.Value);
-                                bool setFee = fee.HasValue && fee.Value >= 0;
-
-                                if (!setSq && !setFee)
-                                {
-                                    dispatchMoveEvent(moveRef);
-                                    return;
-                                }
-
-                                var moveProps = new List<string>(3);
-                                if (setSq)
-                                {
-                                    moveProps.Add("SquadNumberEnabled");
-                                    moveProps.Add("SquadNumber");
-                                }
-                                if (setFee)
-                                {
-                                    moveProps.Add("TransferFee");
-                                }
-
-                                InteropReference moveClubCtx = IsTeamReference(clubRef) ? _cachedClubRef : clubRef;
-                                BindObjPropsWithContextCore(
-                                    moveRef,
-                                    moveProps,
-                                    400,
-                                    true,
-                                    mgrRef,
-                                    destTeamRef,
-                                    moveClubCtx,
-                                    null,
-                                    moveScope,
-                                    SettleDebounceMs,
-                                    (mVals, mKeys, _) =>
-                                    {
-                                        try
-                                        {
-                                            var writeFlags = Bindings.SetFlags.UpdateHandler | Bindings.SetFlags.ForceUpdateValue;
-                                            uint pvId = GetCachedPropertyId("PropertyValue");
-
-                                            if (setSq)
-                                            {
-                                                if (mKeys.TryGetValue("SquadNumberEnabled", out var sqEnKey))
-                                                {
-                                                    var ek = sqEnKey;
-                                                    DynamicReference enDyn = null;
-                                                    try { enDyn = mVals.GetValueOrDefault("SquadNumberEnabled")?.Get()?.TryCast<DynamicReference>(); } catch { }
-                                                    if (enDyn != null && pvId != 0)
-                                                    {
-                                                        var updEn = new DynamicReference(enDyn);
-                                                        updEn[pvId] = TypedValue.Create(true);
-                                                        _bindings.Set(ref ek, TypedValue.Create(updEn), writeFlags);
-                                                    }
-                                                    else
-                                                    {
-                                                        _bindings.Set(ref ek, TypedValue.Create(true), writeFlags);
-                                                    }
-                                                }
-                                                if (mKeys.TryGetValue("SquadNumber", out var sqKey))
-                                                {
-                                                    var sk = sqKey;
-                                                    DynamicReference sqDyn = null;
-                                                    try { sqDyn = mVals.GetValueOrDefault("SquadNumber")?.Get()?.TryCast<DynamicReference>(); } catch { }
-                                                    if (sqDyn != null && pvId != 0)
-                                                    {
-                                                        var updSq = new DynamicReference(sqDyn);
-                                                        updSq[pvId] = TypedValue.Create((int)squadNumber.Value);
-                                                        _bindings.Set(ref sk, TypedValue.Create(updSq), writeFlags);
-                                                    }
-                                                    else
-                                                    {
-                                                        _bindings.Set(ref sk, TypedValue.Create((int)squadNumber.Value), writeFlags);
-                                                    }
-                                                }
-                                            }
-
-                                            if (setFee && mKeys.TryGetValue("TransferFee", out var feeKey))
-                                            {
-                                                var fk = feeKey;
-                                                var curFeeTv = mVals.GetValueOrDefault("TransferFee");
-                                                DynamicReference feeDyn = null;
-                                                try { feeDyn = curFeeTv?.Get()?.TryCast<DynamicReference>(); } catch { }
-                                                if (feeDyn != null && pvId != 0)
-                                                {
-                                                    feeDyn.TryGetValue(pvId, out var existingInnerPv);
-                                                    var updFee = new DynamicReference(feeDyn);
-                                                    updFee[pvId] = CreateFeeTypedValue(fee.Value, existingInnerPv);
-                                                    _bindings.Set(ref fk, TypedValue.Create(updFee), writeFlags);
-                                                }
-                                                else
-                                                {
-                                                    _bindings.Set(ref fk, CreateFeeTypedValue(fee.Value, curFeeTv), writeFlags);
-                                                }
-                                            }
-
-                                            RunDelayed(120, () => dispatchMoveEvent(moveRef));
-                                        }
-                                        catch (Exception ex)
-                                        {
-                                            moveScope.Dispose(_bindings);
-                                            onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)}}}");
-                                        }
-                                    });
-                            };
-
-                            // [CRITICAL-2] Mount container fm27s_move_N with sibling contexts [team, human] + person,
-                            // then bind fm27s_move_N.person.IGEMovePerson and wait for non-null moveRef!
-                            try
-                            {
-                                string rootName = $"fm27s_move_{Interlocked.Increment(ref _tempCounter)}";
-                                var rootSpan = Il2CppSystem.MemoryExtensions.AsSpan(rootName);
-                                var rootKey = _bindings.Create(ref rootSpan, Bindings.NodeFlags.None);
-                                moveScope.AddRoot(rootKey);
-
-                                var teamSpan = Il2CppSystem.MemoryExtensions.AsSpan("team");
-                                var teamNodeKey = _bindings.Set(ref rootKey, ref teamSpan, TypedValue.Create(destTeamRef), Bindings.NodeFlags.None, Bindings.SetFlags.Default);
-                                moveScope.AddRoot(teamNodeKey);
-
-                                var humanSpan = Il2CppSystem.MemoryExtensions.AsSpan("human");
-                                var humanNodeKey = _bindings.Set(ref rootKey, ref humanSpan, TypedValue.Create(mgrRef), Bindings.NodeFlags.None, Bindings.SetFlags.Default);
-                                moveScope.AddRoot(humanNodeKey);
-
-                                var personSpan = Il2CppSystem.MemoryExtensions.AsSpan("person");
-                                var personNodeKey = _bindings.Set(ref rootKey, ref personSpan, TypedValue.Create(personRef), Bindings.NodeFlags.None, Bindings.SetFlags.Default);
-                                moveScope.AddRoot(personNodeKey);
-
-                                int moveBoundDone = 0;
-                                InteropReference resolvedMoveRef = null;
-                                DelayedTask moveMaxTimer = null;
-                                DelayedTask moveSettleTimer = null;
-                                Bindings.Key igeMoveKey = default;
-
-                                Action finishMoveBind = () =>
-                                {
-                                    if (Interlocked.Exchange(ref moveBoundDone, 1) != 0) return;
-                                    if (moveMaxTimer != null) moveMaxTimer.Cancelled = true;
-                                    var ps = Interlocked.Exchange(ref moveSettleTimer, null);
-                                    if (ps != null) ps.Cancelled = true;
-
-                                    var finalRef = Volatile.Read(ref resolvedMoveRef);
-                                    if (finalRef == null)
-                                    {
-                                        try
-                                        {
-                                            var mk = igeMoveKey;
-                                            finalRef = _bindings.Get(ref mk)?.Get()?.TryCast<InteropReference>();
-                                        }
-                                        catch { }
-                                    }
-                                    runMoveSession(finalRef);
-                                };
-
-                                Bindings.ValueChangedCallback igeMoveCb = (Bindings.ValueChangedCallback)new Action<Bindings.Key, TypedValue>((k, v) =>
-                                {
-                                    if (Volatile.Read(ref moveBoundDone) != 0) return;
-                                    InteropReference mr = null;
-                                    try { mr = v?.Get()?.TryCast<InteropReference>(); } catch { }
-                                    if (mr != null)
-                                    {
-                                        Volatile.Write(ref resolvedMoveRef, mr);
-                                        var next = RunDelayed(40, finishMoveBind);
-                                        var prev = Interlocked.Exchange(ref moveSettleTimer, next);
-                                        if (prev != null) prev.Cancelled = true;
-                                        if (Volatile.Read(ref moveBoundDone) != 0) next.Cancelled = true;
-                                    }
-                                });
-
-                                var moveRelSpan = Il2CppSystem.MemoryExtensions.AsSpan("IGEMovePerson");
-                                igeMoveKey = _bindings.Bind(ref personNodeKey, ref moveRelSpan, _ownerToken, igeMoveCb);
-                                moveScope.AddHandle(igeMoveKey, igeMoveCb);
-
-                                try
-                                {
-                                    var immMr = _bindings.Get(ref igeMoveKey)?.Get()?.TryCast<InteropReference>();
-                                    if (immMr != null)
-                                    {
-                                        Volatile.Write(ref resolvedMoveRef, immMr);
-                                        var next = RunDelayed(40, finishMoveBind);
-                                        var prev = Interlocked.Exchange(ref moveSettleTimer, next);
-                                        if (prev != null) prev.Cancelled = true;
-                                    }
-                                }
-                                catch { }
-
-                                moveMaxTimer = RunDelayed(650, finishMoveBind);
-                                if (Volatile.Read(ref moveBoundDone) != 0) moveMaxTimer.Cancelled = true;
-                            }
-                            catch (Exception ex)
-                            {
-                                moveScope.Dispose(_bindings);
-                                onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)}}}");
-                            }
+                            });
                         };
 
-                        if (IsTeamReference(clubRef))
+                        if (IsTeamReference(destRef))
                         {
-                            executeWithDestTeam(clubRef);
+                            executeWithDestTeam(destRef);
                         }
                         else
                         {
-                            BindObjProps(clubRef, new List<string> { "MainTeam", "Teams" }, 450, false, (cVals, _) =>
+                            // Both ClubReference AND NationalTeamContainerReference expose MainTeam / Teams!
+                            BindObjProps(destRef, new List<string> { "MainTeam", "Teams" }, 450, false, (cVals, _) =>
                             {
                                 var mainTeam = cVals.GetValueOrDefault("MainTeam")?.Get()?.TryCast<InteropReference>();
                                 if (mainTeam == null)
@@ -8286,6 +11588,877 @@ namespace FM27StudioBridge
                         }
                     });
                 });
+            });
+        }
+
+        // ==================== /api/swap (Swap Two Players Between Clubs) ====================
+        private void HandleSwap(string body, Action<string> onDone)
+        {
+            if (!EnsureSubsystems(out var err)) { onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(err)}}}"); return; }
+
+            if (!MiniJson.TryParseFlatObject(body, out var dict, out var parseErr))
+            {
+                onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc("Invalid JSON payload: " + parseErr)}}}");
+                return;
+            }
+
+            string keyA = (dict.GetValueOrDefault("personARefKey") ?? "").Trim();
+            string keyB = (dict.GetValueOrDefault("personBRefKey") ?? "").Trim();
+
+            if (string.IsNullOrEmpty(keyA)) { onDone("{\"ok\":false,\"error\":\"Missing 'personARefKey'\"}"); return; }
+            if (string.IsNullOrEmpty(keyB)) { onDone("{\"ok\":false,\"error\":\"Missing 'personBRefKey'\"}"); return; }
+            if (string.Equals(keyA, keyB, StringComparison.OrdinalIgnoreCase))
+            {
+                onDone("{\"ok\":false,\"error\":\"Cannot swap a player with themselves\"}");
+                return;
+            }
+
+            EnsureContextRefsThen(() =>
+            {
+                var mgrRef = _cachedMgrRef;
+                if (mgrRef == null)
+                {
+                    onDone("{\"ok\":false,\"error\":\"Could not resolve active manager context (game.GameCurrentManager)\"}");
+                    return;
+                }
+
+                ResolveEntity("", keyA, (personA, errA) =>
+                {
+                    if (personA == null) { onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(errA ?? "Could not resolve personARefKey")}}}"); return; }
+
+                    ResolveEntity("", keyB, (personB, errB) =>
+                    {
+                        if (personB == null) { onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(errB ?? "Could not resolve personBRefKey")}}}"); return; }
+
+                        var pProps = new List<string> { "UniqueId", "Name", "NameSortOrder", "ContractClub", "Club" };
+                        Dictionary<string, TypedValue> valsA = null, valsB = null;
+                        int remP = 2;
+
+                        Action afterBothPersons = () =>
+                        {
+                            long uidA = TvToLong(valsA?.GetValueOrDefault("UniqueId")) ?? 0;
+                            long uidB = TvToLong(valsB?.GetValueOrDefault("UniqueId")) ?? 0;
+                            string nameA = TvToStr(valsA?.GetValueOrDefault("Name"));
+                            if (string.IsNullOrEmpty(nameA)) nameA = TvToStr(valsA?.GetValueOrDefault("NameSortOrder"));
+                            string nameB = TvToStr(valsB?.GetValueOrDefault("Name"));
+                            if (string.IsNullOrEmpty(nameB)) nameB = TvToStr(valsB?.GetValueOrDefault("NameSortOrder"));
+
+                            if (uidA > 0 && uidA == uidB)
+                            {
+                                onDone("{\"ok\":false,\"error\":\"Cannot swap the same player with themselves\"}");
+                                return;
+                            }
+
+                            var clubA = valsA?.GetValueOrDefault("ContractClub")?.Get()?.TryCast<InteropReference>()
+                                ?? valsA?.GetValueOrDefault("Club")?.Get()?.TryCast<InteropReference>();
+                            var clubB = valsB?.GetValueOrDefault("ContractClub")?.Get()?.TryCast<InteropReference>()
+                                ?? valsB?.GetValueOrDefault("Club")?.Get()?.TryCast<InteropReference>();
+
+                            if (clubA == null)
+                            {
+                                onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc($"Cannot swap: '{nameA}' is currently unemployed (no club)")}}}");
+                                return;
+                            }
+                            if (clubB == null)
+                            {
+                                onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc($"Cannot swap: '{nameB}' is currently unemployed (no club)")}}}");
+                                return;
+                            }
+
+                            var cProps = new List<string> { "UniqueId", "Name", "MainTeam", "Teams" };
+                            Dictionary<string, TypedValue> cValsA = null, cValsB = null;
+                            int remC = 2;
+
+                            Action afterBothClubs = () =>
+                            {
+                                long cUidA = TvToLong(cValsA?.GetValueOrDefault("UniqueId")) ?? 0;
+                                long cUidB = TvToLong(cValsB?.GetValueOrDefault("UniqueId")) ?? 0;
+                                string clubNameA = TvToStr(cValsA?.GetValueOrDefault("Name"));
+                                string clubNameB = TvToStr(cValsB?.GetValueOrDefault("Name"));
+
+                                if (cUidA > 0 && cUidA == cUidB)
+                                {
+                                    onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc($"Cannot swap: both players already belong to '{clubNameA}'")}}}");
+                                    return;
+                                }
+
+                                var teamA = cValsA?.GetValueOrDefault("MainTeam")?.Get()?.TryCast<InteropReference>();
+                                if (teamA == null)
+                                {
+                                    var tList = cValsA?.GetValueOrDefault("Teams")?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>();
+                                    if (tList != null && tList.Count > 0) teamA = tList[0]?.Get()?.TryCast<InteropReference>();
+                                }
+                                var teamB = cValsB?.GetValueOrDefault("MainTeam")?.Get()?.TryCast<InteropReference>();
+                                if (teamB == null)
+                                {
+                                    var tList = cValsB?.GetValueOrDefault("Teams")?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>();
+                                    if (tList != null && tList.Count > 0) teamB = tList[0]?.Get()?.TryCast<InteropReference>();
+                                }
+
+                                if (teamA == null || teamB == null)
+                                {
+                                    onDone("{\"ok\":false,\"error\":\"Could not resolve MainTeam for one or both clubs\"}");
+                                    return;
+                                }
+
+                                var permOpts = new MoveClauseOptions { Mode = "permanent" };
+                                ExecuteMoveCore(personA, teamB, clubB, mgrRef, permOpts, (ok1, err1) =>
+                                {
+                                    if (!ok1)
+                                    {
+                                        onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc($"Swap step 1 ({nameA} -> {clubNameB}) failed: {err1}")}}}");
+                                        return;
+                                    }
+
+                                    RunDelayed(220, () =>
+                                    {
+                                        ExecuteMoveCore(personB, teamA, clubA, mgrRef, permOpts, (ok2, err2) =>
+                                        {
+                                            if (!ok2)
+                                            {
+                                                onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc($"Swap step 2 ({nameB} -> {clubNameA}) failed: {err2}")}}}");
+                                                return;
+                                            }
+                                            Plugin.WriteLog($"Swap completed: {nameA} ({clubNameA}) <-> {nameB} ({clubNameB})");
+                                            onDone($"{{\"ok\":true,\"personAName\":{MiniJson.Esc(nameA)},\"personBName\":{MiniJson.Esc(nameB)},\"clubAName\":{MiniJson.Esc(clubNameA)},\"clubBName\":{MiniJson.Esc(clubNameB)}}}");
+                                        });
+                                    });
+                                });
+                            };
+
+                            BindObjProps(clubA, cProps, 450, false, (cv, _) => { cValsA = cv; if (Interlocked.Decrement(ref remC) == 0) afterBothClubs(); });
+                            BindObjProps(clubB, cProps, 450, false, (cv, _) => { cValsB = cv; if (Interlocked.Decrement(ref remC) == 0) afterBothClubs(); });
+                        };
+
+                        BindObjProps(personA, pProps, 450, false, (pv, _) => { valsA = pv; if (Interlocked.Decrement(ref remP) == 0) afterBothPersons(); });
+                        BindObjProps(personB, pProps, 450, false, (pv, _) => { valsB = pv; if (Interlocked.Decrement(ref remP) == 0) afterBothPersons(); });
+                    });
+                });
+            });
+        }
+
+        // ==================== /api/person/stats (Season Stats & Performance Analytics) ====================
+        private void HandlePersonStats(string refKey, string target, Action<string> onDone)
+        {
+            if (!EnsureSubsystems(out var err)) { onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(err)}}}"); return; }
+
+            string keyArg = string.IsNullOrWhiteSpace(refKey) ? null : refKey.Trim();
+            string tgtArg = !string.IsNullOrWhiteSpace(keyArg) ? "" : (!string.IsNullOrWhiteSpace(target) ? target.Trim() : "viewed");
+
+            ResolveEntity(tgtArg, keyArg, (personRef, rErr) =>
+            {
+                if (personRef == null)
+                {
+                    onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(rErr ?? "Could not resolve person")}}}");
+                    return;
+                }
+
+                // All 0-context properties on PersonReference!
+                var props = new List<string>
+                {
+                    "UniqueId", "Name", "NameSortOrder", "IsGoalkeeper",
+                    "ClubAppearancesThisSeason", "ClubGoalsThisSeason", "ClubAssistsThisSeason", "ClubAverageRatingThisSeason",
+                    "InternationalAppearancesThisSeason", "InternationalGoalsThisSeason",
+                    "TotalCareerAppearances", "TotalCareerGoals",
+                    "PlayerNationalTeamAppearances", "PlayerNationalTeamGoals",
+                    "SeasonStatsCombinedRow", "LastFiveClubMatchesForm",
+                    "Minutes", "KeyPasses", "Interceptions", "TotalSaves", "TotalSavePercentage",
+                    "ExpectedGoalsPrevented", "GoalsPer90", "AssistsPer90", "DistanceRanPer90", "ChancesCreated"
+                };
+
+                BindObjProps(personRef, props, 550, false, (vals, _) =>
+                {
+                    try
+                    {
+                        long uid = TvToLong(vals.GetValueOrDefault("UniqueId")) ?? 0;
+                        string name = TvToStr(vals.GetValueOrDefault("Name"));
+                        if (string.IsNullOrEmpty(name)) name = TvToStr(vals.GetValueOrDefault("NameSortOrder"));
+                        bool isGk = TvToBool(vals.GetValueOrDefault("IsGoalkeeper"));
+
+                        long clubApps = TvToLong(vals.GetValueOrDefault("ClubAppearancesThisSeason")) ?? 0;
+                        long clubGoals = TvToLong(vals.GetValueOrDefault("ClubGoalsThisSeason")) ?? 0;
+                        long clubAssists = TvToLong(vals.GetValueOrDefault("ClubAssistsThisSeason")) ?? 0;
+                        double clubAvgRating = TvToDouble(vals.GetValueOrDefault("ClubAverageRatingThisSeason")) ?? 0;
+                        long seasonIntlApps = TvToLong(vals.GetValueOrDefault("InternationalAppearancesThisSeason")) ?? 0;
+                        long seasonIntlGoals = TvToLong(vals.GetValueOrDefault("InternationalGoalsThisSeason")) ?? 0;
+                        long careerApps = TvToLong(vals.GetValueOrDefault("TotalCareerAppearances")) ?? 0;
+                        long careerGoals = TvToLong(vals.GetValueOrDefault("TotalCareerGoals")) ?? 0;
+                        long intlCaps = TvToLong(vals.GetValueOrDefault("PlayerNationalTeamAppearances")) ?? 0;
+                        long intlGoals = TvToLong(vals.GetValueOrDefault("PlayerNationalTeamGoals")) ?? 0;
+
+                        long minutes = TvToStatLong(vals.GetValueOrDefault("Minutes")) ?? 0;
+                        long keyPasses = TvToStatLong(vals.GetValueOrDefault("KeyPasses")) ?? 0;
+                        long interceptions = TvToStatLong(vals.GetValueOrDefault("Interceptions")) ?? 0;
+                        long totalSaves = TvToStatLong(vals.GetValueOrDefault("TotalSaves")) ?? 0;
+                        double savePct = TvToStatDouble(vals.GetValueOrDefault("TotalSavePercentage")) ?? 0;
+                        double xgPrevented = TvToStatDouble(vals.GetValueOrDefault("ExpectedGoalsPrevented")) ?? 0;
+                        double goalsPer90 = TvToStatDouble(vals.GetValueOrDefault("GoalsPer90")) ?? 0;
+                        double assistsPer90 = TvToStatDouble(vals.GetValueOrDefault("AssistsPer90")) ?? 0;
+                        double distanceRanPer90 = TvToStatDouble(vals.GetValueOrDefault("DistanceRanPer90")) ?? 0;
+                        long chancesCreated = TvToStatLong(vals.GetValueOrDefault("ChancesCreated")) ?? 0;
+
+                        var rowTv = vals.GetValueOrDefault("SeasonStatsCombinedRow");
+                        var formTv = vals.GetValueOrDefault("LastFiveClubMatchesForm");
+
+                        var rowProps = new List<string>
+                        {
+                            "Appearances", "StartingAppearances", "SubAppearances",
+                            "Goals", "Assists", "AverageRating", "CleanSheets", "Conceded",
+                            "YellowCards", "RedCards", "PlayerOfTheMatchAwards",
+                            "ExpectedGoals", "ExpectedAssists",
+                            "PassCompletionPercentage", "ShotsOnTargetPercentage",
+                            "TackleCompletionPercentage", "HeaderCompletionPercentage",
+                            "DribblesMade", "Clearances",
+                            "SavesHeld", "SavesParried", "SavesTipped",
+                            "PenaltiesScored", "PenaltiesSaved"
+                        };
+                        var formProps = new List<string>
+                        {
+                            "LastFiveMatchesRating", "LastFiveMatchesGoals",
+                            "LastFiveMatchesAssists", "LastFiveMatchesCleanSheets"
+                        };
+
+                        Dictionary<string, TypedValue> rowDict = null;
+                        Dictionary<string, TypedValue> formDict = null;
+                        int subRem = 2;
+
+                        Action emitStats = () =>
+                        {
+                            long apps = TvToStatLong(rowDict?.GetValueOrDefault("Appearances")) ?? clubApps;
+                            long starts = TvToStatLong(rowDict?.GetValueOrDefault("StartingAppearances")) ?? 0;
+                            long subs = TvToStatLong(rowDict?.GetValueOrDefault("SubAppearances")) ?? 0;
+                            long goals = TvToStatLong(rowDict?.GetValueOrDefault("Goals")) ?? clubGoals;
+                            long assists = TvToStatLong(rowDict?.GetValueOrDefault("Assists")) ?? clubAssists;
+                            double avgRating = TvToStatDouble(rowDict?.GetValueOrDefault("AverageRating")) ?? clubAvgRating;
+                            double xg = TvToStatDouble(rowDict?.GetValueOrDefault("ExpectedGoals")) ?? 0;
+                            double xa = TvToStatDouble(rowDict?.GetValueOrDefault("ExpectedAssists")) ?? 0;
+                            long potm = TvToStatLong(rowDict?.GetValueOrDefault("PlayerOfTheMatchAwards")) ?? 0;
+                            long yellows = TvToStatLong(rowDict?.GetValueOrDefault("YellowCards")) ?? 0;
+                            long reds = TvToStatLong(rowDict?.GetValueOrDefault("RedCards")) ?? 0;
+                            double passPct = TvToStatDouble(rowDict?.GetValueOrDefault("PassCompletionPercentage")) ?? 0;
+                            double shotOnTargetPct = TvToStatDouble(rowDict?.GetValueOrDefault("ShotsOnTargetPercentage")) ?? 0;
+                            double tacklePct = TvToStatDouble(rowDict?.GetValueOrDefault("TackleCompletionPercentage")) ?? 0;
+                            double headerPct = TvToStatDouble(rowDict?.GetValueOrDefault("HeaderCompletionPercentage")) ?? 0;
+                            long dribbles = TvToStatLong(rowDict?.GetValueOrDefault("DribblesMade")) ?? 0;
+                            long clearances = TvToStatLong(rowDict?.GetValueOrDefault("Clearances")) ?? 0;
+                            long cleanSheets = TvToStatLong(rowDict?.GetValueOrDefault("CleanSheets")) ?? 0;
+                            long conceded = TvToStatLong(rowDict?.GetValueOrDefault("Conceded")) ?? 0;
+                            long savesHeld = TvToStatLong(rowDict?.GetValueOrDefault("SavesHeld")) ?? 0;
+                            long savesParried = TvToStatLong(rowDict?.GetValueOrDefault("SavesParried")) ?? 0;
+                            long savesTipped = TvToStatLong(rowDict?.GetValueOrDefault("SavesTipped")) ?? 0;
+                            if (totalSaves == 0 && (savesHeld > 0 || savesParried > 0 || savesTipped > 0))
+                                totalSaves = savesHeld + savesParried + savesTipped;
+                            long penScored = TvToStatLong(rowDict?.GetValueOrDefault("PenaltiesScored")) ?? 0;
+                            long penSaved = TvToStatLong(rowDict?.GetValueOrDefault("PenaltiesSaved")) ?? 0;
+
+                            double l5Rating = TvToStatDouble(formDict?.GetValueOrDefault("LastFiveMatchesRating")) ?? 0;
+                            long l5Goals = TvToStatLong(formDict?.GetValueOrDefault("LastFiveMatchesGoals")) ?? 0;
+                            long l5Assists = TvToStatLong(formDict?.GetValueOrDefault("LastFiveMatchesAssists")) ?? 0;
+                            long l5CleanSheets = TvToStatLong(formDict?.GetValueOrDefault("LastFiveMatchesCleanSheets")) ?? 0;
+
+                            var sb = new StringBuilder(1024);
+                            sb.Append("{");
+                            sb.Append("\"ok\":true,");
+                            sb.Append($"\"uid\":{MiniJson.Num(uid)},");
+                            sb.Append($"\"name\":{MiniJson.Esc(name)},");
+                            sb.Append($"\"isGoalkeeper\":{(isGk ? "true" : "false")},");
+                            sb.Append("\"season\":{");
+                            sb.Append($"\"apps\":{MiniJson.Num(apps)},");
+                            sb.Append($"\"starts\":{MiniJson.Num(starts)},");
+                            sb.Append($"\"subs\":{MiniJson.Num(subs)},");
+                            sb.Append($"\"minutes\":{MiniJson.Num(minutes)},");
+                            sb.Append($"\"goals\":{MiniJson.Num(goals)},");
+                            sb.Append($"\"assists\":{MiniJson.Num(assists)},");
+                            sb.Append($"\"avgRating\":{MiniJson.Num(avgRating)},");
+                            sb.Append($"\"xg\":{MiniJson.Num(xg)},");
+                            sb.Append($"\"xa\":{MiniJson.Num(xa)},");
+                            sb.Append($"\"goalsPer90\":{MiniJson.Num(goalsPer90)},");
+                            sb.Append($"\"assistsPer90\":{MiniJson.Num(assistsPer90)},");
+                            sb.Append($"\"distanceRanPer90\":{MiniJson.Num(distanceRanPer90)},");
+                            sb.Append($"\"potm\":{MiniJson.Num(potm)},");
+                            sb.Append($"\"yellowCards\":{MiniJson.Num(yellows)},");
+                            sb.Append($"\"redCards\":{MiniJson.Num(reds)},");
+                            sb.Append($"\"passPct\":{MiniJson.Num(passPct)},");
+                            sb.Append($"\"shotOnTargetPct\":{MiniJson.Num(shotOnTargetPct)},");
+                            sb.Append($"\"tacklePct\":{MiniJson.Num(tacklePct)},");
+                            sb.Append($"\"headerPct\":{MiniJson.Num(headerPct)},");
+                            sb.Append($"\"keyPasses\":{MiniJson.Num(keyPasses)},");
+                            sb.Append($"\"chancesCreated\":{MiniJson.Num(chancesCreated)},");
+                            sb.Append($"\"dribbles\":{MiniJson.Num(dribbles)},");
+                            sb.Append($"\"interceptions\":{MiniJson.Num(interceptions)},");
+                            sb.Append($"\"clearances\":{MiniJson.Num(clearances)},");
+                            sb.Append($"\"cleanSheets\":{MiniJson.Num(cleanSheets)},");
+                            sb.Append($"\"conceded\":{MiniJson.Num(conceded)},");
+                            sb.Append($"\"totalSaves\":{MiniJson.Num(totalSaves)},");
+                            sb.Append($"\"savePct\":{MiniJson.Num(savePct)},");
+                            sb.Append($"\"xgPrevented\":{MiniJson.Num(xgPrevented)},");
+                            sb.Append($"\"penaltiesScored\":{MiniJson.Num(penScored)},");
+                            sb.Append($"\"penaltiesSaved\":{MiniJson.Num(penSaved)}");
+                            sb.Append("},\"lastFive\":{");
+                            sb.Append($"\"rating\":{MiniJson.Num(l5Rating)},");
+                            sb.Append($"\"goals\":{MiniJson.Num(l5Goals)},");
+                            sb.Append($"\"assists\":{MiniJson.Num(l5Assists)},");
+                            sb.Append($"\"cleanSheets\":{MiniJson.Num(l5CleanSheets)}");
+                            sb.Append("},\"career\":{");
+                            sb.Append($"\"apps\":{MiniJson.Num(careerApps)},");
+                            sb.Append($"\"goals\":{MiniJson.Num(careerGoals)},");
+                            sb.Append($"\"intlCaps\":{MiniJson.Num(intlCaps)},");
+                            sb.Append($"\"intlGoals\":{MiniJson.Num(intlGoals)},");
+                            sb.Append($"\"seasonIntlApps\":{MiniJson.Num(seasonIntlApps)},");
+                            sb.Append($"\"seasonIntlGoals\":{MiniJson.Num(seasonIntlGoals)}");
+                            sb.Append("}}");
+                            onDone(sb.ToString());
+                        };
+
+                        ReadDynamicOrInteropProps(rowTv, rowProps, 350, d => { rowDict = d; if (Interlocked.Decrement(ref subRem) == 0) emitStats(); });
+                        ReadDynamicOrInteropProps(formTv, formProps, 350, d => { formDict = d; if (Interlocked.Decrement(ref subRem) == 0) emitStats(); });
+                    }
+                    catch (Exception ex)
+                    {
+                        onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)}}}");
+                    }
+                });
+            });
+        }
+
+        // ==================== /api/youth-intake (Club Youth Intake Preview & Status) ====================
+        private void HandleYouthIntake(string refKey, Action<string> onDone)
+        {
+            if (!EnsureSubsystems(out var err)) { onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(err)}}}"); return; }
+
+            EnsureContextRefsThen(() =>
+            {
+                ResolveEntity("club", refKey, (clubRef, rErr) =>
+                {
+                    if (clubRef == null)
+                    {
+                        onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(rErr ?? "No active club found")}}}");
+                        return;
+                    }
+                    CaptureSaveGuid(clubRef);
+
+                    Action<InteropReference> bindYouthOnClub = effTeamRef =>
+                    {
+                        var yProps = new List<string>
+                        {
+                            "UniqueId", "Name", "DaysUntilYouthIntake", "IntakeDate",
+                            "YouthIntakeFeedbackString", "YouthIntakeLevel", "YouthIntakeRating",
+                            "YouthSetupCategory", "YouthCandidatesPreview",
+                            "YouthCandidatesCount", "YouthCandidatesRanked"
+                        };
+
+                        BindObjPropsWithContext(clubRef, yProps, 550, false, _cachedMgrRef, effTeamRef ?? _cachedTeamRef, clubRef, (vals, _) =>
+                        {
+                            try
+                            {
+                                string clubName = TvToStr(vals.GetValueOrDefault("Name"));
+                                long daysUntil = TvToLong(vals.GetValueOrDefault("DaysUntilYouthIntake")) ?? -1;
+                                string intakeDate = FormatDateOrStr(vals.GetValueOrDefault("IntakeDate"));
+                                string feedback = TvToStr(vals.GetValueOrDefault("YouthIntakeFeedbackString"));
+                                long level = TvToLong(vals.GetValueOrDefault("YouthIntakeLevel")) ?? 0;
+                                long rating = TvToLong(vals.GetValueOrDefault("YouthIntakeRating")) ?? 0;
+                                string setupCategory = TvToStr(vals.GetValueOrDefault("YouthSetupCategory"));
+                                long candidatesCount = TvToLong(vals.GetValueOrDefault("YouthCandidatesCount")) ?? 0;
+
+                                var previewTv = vals.GetValueOrDefault("YouthCandidatesPreview");
+                                var rankedTv = vals.GetValueOrDefault("YouthCandidatesRanked");
+
+                                Dictionary<string, TypedValue> previewDict = null;
+                                Dictionary<string, TypedValue> rankedDict = null;
+                                int subRem = 2;
+
+                                Action emitYouth = () =>
+                                {
+                                    string previewTitle = TvToStrOrDyn(previewDict?.GetValueOrDefault("Title"));
+                                    string previewDesc = TvToStrOrDyn(previewDict?.GetValueOrDefault("YouthIntakeDescription"));
+                                    string previewStatus = TvToStrOrDyn(previewDict?.GetValueOrDefault("YouthIntakeStatus"));
+
+                                    string grade = TvToStrOrDyn(rankedDict?.GetValueOrDefault("YouthIntakeGrade"));
+                                    long rankedRating = TvToLongOrDyn(rankedDict?.GetValueOrDefault("YouthIntakeRating")) ?? rating;
+                                    string rankedStatus = TvToStrOrDyn(rankedDict?.GetValueOrDefault("YouthIntakeStatus"));
+                                    string status = !string.IsNullOrEmpty(rankedStatus) ? rankedStatus : previewStatus;
+                                    if (string.IsNullOrEmpty(intakeDate))
+                                        intakeDate = FormatDateOrStr(rankedDict?.GetValueOrDefault("EndDate"));
+
+                                    var sb = new StringBuilder(512);
+                                    sb.Append("{");
+                                    sb.Append("\"ok\":true,");
+                                    sb.Append($"\"clubName\":{MiniJson.Esc(clubName)},");
+                                    sb.Append($"\"daysUntilIntake\":{MiniJson.Num(daysUntil)},");
+                                    sb.Append($"\"intakeDate\":{MiniJson.Esc(intakeDate)},");
+                                    sb.Append($"\"feedback\":{MiniJson.Esc(feedback)},");
+                                    sb.Append($"\"level\":{MiniJson.Num(level)},");
+                                    sb.Append($"\"rating\":{MiniJson.Num(rankedRating)},");
+                                    sb.Append($"\"setupCategory\":{MiniJson.Esc(setupCategory)},");
+                                    sb.Append($"\"candidatesCount\":{MiniJson.Num(candidatesCount)},");
+                                    sb.Append($"\"grade\":{MiniJson.Esc(grade)},");
+                                    sb.Append($"\"status\":{MiniJson.Esc(status)},");
+                                    sb.Append($"\"previewTitle\":{MiniJson.Esc(previewTitle)},");
+                                    sb.Append($"\"previewDescription\":{MiniJson.Esc(previewDesc)}");
+                                    sb.Append("}");
+                                    onDone(sb.ToString());
+                                };
+
+                                ReadDynamicOrInteropProps(previewTv, new List<string> { "Title", "YouthIntakeDescription", "YouthIntakeStatus" }, 300, d =>
+                                {
+                                    previewDict = d;
+                                    if (Interlocked.Decrement(ref subRem) == 0) emitYouth();
+                                });
+                                ReadDynamicOrInteropProps(rankedTv, new List<string> { "YouthIntakeGrade", "YouthIntakeRating", "YouthIntakeStatus", "EndDate" }, 300, d =>
+                                {
+                                    rankedDict = d;
+                                    if (Interlocked.Decrement(ref subRem) == 0) emitYouth();
+                                });
+                            }
+                            catch (Exception ex)
+                            {
+                                onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)}}}");
+                            }
+                        });
+                    };
+
+                    if (string.IsNullOrWhiteSpace(refKey) && _cachedTeamRef != null)
+                    {
+                        bindYouthOnClub(_cachedTeamRef);
+                    }
+                    else
+                    {
+                        BindObjProps(clubRef, new List<string> { "MainTeam" }, 350, false, (cv, _) =>
+                        {
+                            var mt = cv.GetValueOrDefault("MainTeam")?.Get()?.TryCast<InteropReference>();
+                            bindYouthOnClub(mt ?? _cachedTeamRef);
+                        });
+                    }
+                });
+            });
+        }
+
+        // ==================== /api/shortlists (In-Game Player & Staff Shortlists) ====================
+        private void HandleShortlists(string kind, int? requestedIndex, Func<bool> isCancelled, Action<string> onDone)
+        {
+            if (!EnsureSubsystems(out var err)) { onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(err)},\"shortlists\":[],\"items\":[]}}"); return; }
+
+            bool isPlayer = !string.Equals((kind ?? "player").Trim(), "staff", StringComparison.OrdinalIgnoreCase);
+            string normKind = isPlayer ? "player" : "staff";
+
+            Action run = () =>
+            {
+                int doneFlag = 0;
+                Action<string> finishSl = json =>
+                {
+                    if (Interlocked.Exchange(ref doneFlag, 1) != 0) return;
+                    try { onDone(json); } catch { }
+                    if (_shortlistQueue.Count > 0)
+                    {
+                        var next = _shortlistQueue.Dequeue();
+                        _mainQueue.Enqueue(next);
+                    }
+                    else
+                    {
+                        _shortlistBusy = false;
+                    }
+                };
+
+                if (isCancelled != null && isCancelled())
+                {
+                    finishSl($"{{\"ok\":false,\"error\":\"Request cancelled\",\"kind\":{MiniJson.Esc(normKind)},\"shortlists\":[],\"items\":[]}}");
+                    return;
+                }
+
+                RunShortlistsInternal(isPlayer, normKind, requestedIndex, isCancelled, finishSl);
+            };
+
+            if (_shortlistBusy)
+                _shortlistQueue.Enqueue(run);
+            else
+            {
+                _shortlistBusy = true;
+                run();
+            }
+        }
+
+        private void RunShortlistsInternal(bool isPlayer, string normKind, int? requestedIndex, Func<bool> isCancelled, Action<string> onDone)
+        {
+            Func<bool> aborted = () => isCancelled != null && isCancelled();
+            Action replyCancelled = () =>
+                onDone($"{{\"ok\":false,\"error\":\"Request cancelled\",\"kind\":{MiniJson.Esc(normKind)},\"shortlists\":[],\"items\":[]}}");
+
+            EnsureContextRefsThen(() =>
+            {
+                if (aborted()) { replyCancelled(); return; }
+
+                var mgrRef = _cachedMgrRef;
+                var teamRef = _cachedTeamRef;
+                if (mgrRef == null)
+                {
+                    onDone($"{{\"ok\":false,\"error\":\"No active manager loaded\",\"kind\":{MiniJson.Esc(normKind)},\"shortlists\":[],\"items\":[]}}");
+                    return;
+                }
+
+                var slCtx = new Dictionary<string, TypedValue>
+                {
+                    ["IsPlayerRecruitment"] = TypedValue.Create(isPlayer)
+                };
+                var mgrProps = new List<string> { "HumanShortlists", "HumanSelectedShortlist", "HumanShortlistSearchType" };
+
+                BindObjPropsWithContextCore(
+                    mgrRef,
+                    mgrProps,
+                    500,
+                    false,
+                    mgrRef,
+                    teamRef,
+                    _cachedClubRef,
+                    slCtx,
+                    null,
+                    SettleDebounceMs,
+                    (vals, _, __) =>
+                    {
+                        if (aborted()) { replyCancelled(); return; }
+
+                        try
+                        {
+                            var slListTv = vals.GetValueOrDefault("HumanShortlists");
+                            var origSelTv = vals.GetValueOrDefault("HumanSelectedShortlist");
+                            var searchTypeTv = vals.GetValueOrDefault("HumanShortlistSearchType");
+
+                            var rawSummaries = slListTv?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>();
+                            int slCount = rawSummaries != null ? rawSummaries.Count : 0;
+
+                            var parsedLists = new (int index, string name, string countText, bool isActive, bool isDefault, TypedValue rawTv)[slCount];
+                            var summaryProps = new List<string> { "DisplayString", "CountString", "Index", "HumanShortlistIsActive", "IsDefault" };
+
+                            int origIdx = -1;
+                            if (origSelTv != null && !origSelTv.IsNull)
+                            {
+                                var origDyn = origSelTv.Get()?.TryCast<DynamicReference>();
+                                if (origDyn != null)
+                                    origIdx = (int)(TvToLong(ReadDynamicProp(origDyn, "Index")) ?? -1);
+                            }
+
+                            Action afterSummariesParsed = () =>
+                            {
+                                if (aborted()) { replyCancelled(); return; }
+
+                                int activeIdx = origIdx;
+                                TypedValue origFallbackTv = null;
+                                TypedValue targetSummaryTv = null;
+                                var slJsons = new List<string>(slCount);
+
+                                for (int i = 0; i < parsedLists.Length; i++)
+                                {
+                                    var s = parsedLists[i];
+                                    if (s.rawTv == null) continue;
+                                    if (s.isActive)
+                                    {
+                                        if (activeIdx < 0) activeIdx = s.index;
+                                        if (origFallbackTv == null) origFallbackTv = s.rawTv;
+                                    }
+                                    if (requestedIndex.HasValue && s.index == requestedIndex.Value)
+                                        targetSummaryTv = s.rawTv;
+                                    slJsons.Add($"{{\"index\":{MiniJson.Num(s.index)},\"name\":{MiniJson.Esc(s.name)},\"countText\":{MiniJson.Esc(s.countText)},\"isActive\":{(s.isActive ? "true" : "false")},\"isDefault\":{(s.isDefault ? "true" : "false")}}}");
+                                }
+
+                                int selectedIndex = requestedIndex.HasValue && targetSummaryTv != null ? requestedIndex.Value : activeIdx;
+                                TypedValue restoreTv = (origSelTv != null && !origSelTv.IsNull) ? origSelTv : origFallbackTv;
+
+                                if (searchTypeTv == null || searchTypeTv.IsNull || teamRef == null)
+                                {
+                                    onDone($"{{\"ok\":true,\"kind\":{MiniJson.Esc(normKind)},\"shortlists\":[{string.Join(",", slJsons)}],\"selectedIndex\":{MiniJson.Num(selectedIndex)},\"count\":0,\"items\":[]}}");
+                                    return;
+                                }
+
+                                var psScope = new BindingScope();
+                                var psCtx = new Dictionary<string, TypedValue> { ["Type"] = searchTypeTv };
+                                BindObjPropsWithContextCore(
+                                    mgrRef,
+                                    new List<string> { "HumanPersonSearch" },
+                                    500,
+                                    true,
+                                    mgrRef,
+                                    teamRef,
+                                    _cachedClubRef,
+                                    psCtx,
+                                    psScope,
+                                    SettleDebounceMs,
+                                    (psVals, ___, ____) =>
+                                    {
+                                        if (aborted())
+                                        {
+                                            psScope.Dispose(_bindings);
+                                            replyCancelled();
+                                            return;
+                                        }
+
+                                        var personSearchRef = psVals.GetValueOrDefault("HumanPersonSearch")?.Get()?.TryCast<InteropReference>();
+                                        if (personSearchRef == null)
+                                        {
+                                            psScope.Dispose(_bindings);
+                                            onDone($"{{\"ok\":true,\"kind\":{MiniJson.Esc(normKind)},\"shortlists\":[{string.Join(",", slJsons)}],\"selectedIndex\":{MiniJson.Num(selectedIndex)},\"count\":0,\"items\":[]}}");
+                                            return;
+                                        }
+
+                                        bool switched = requestedIndex.HasValue && targetSummaryTv != null && requestedIndex.Value != activeIdx;
+
+                                        Action<Action> restoreShortlistAndDispose = afterRestore =>
+                                        {
+                                            bool dispatchedRestore = false;
+                                            if (switched && restoreTv != null && !restoreTv.IsNull)
+                                            {
+                                                try
+                                                {
+                                                    _interop.SendEvent((uint)InteropEventIDs.EventFmxSelectShortlist, personSearchRef, restoreTv);
+                                                    dispatchedRestore = true;
+                                                }
+                                                catch { }
+                                            }
+                                            if (dispatchedRestore)
+                                            {
+                                                // [HIGH-5] Delay psScope disposal 150ms so C++ finishes processing the restore EventFmxSelectShortlist
+                                                RunDelayed(150, () =>
+                                                {
+                                                    try { psScope.Dispose(_bindings); } catch { }
+                                                    afterRestore?.Invoke();
+                                                });
+                                            }
+                                            else
+                                            {
+                                                try { psScope.Dispose(_bindings); } catch { }
+                                                afterRestore?.Invoke();
+                                            }
+                                        };
+
+                                        Action readPersonList = () =>
+                                        {
+                                            if (aborted())
+                                            {
+                                                restoreShortlistAndDispose(replyCancelled);
+                                                return;
+                                            }
+
+                                            BindObjProps(personSearchRef, new List<string> { "PersonList" }, 500, false, (plVals, _____) =>
+                                            {
+                                                var people = plVals.GetValueOrDefault("PersonList")?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>();
+
+                                                if (aborted())
+                                                {
+                                                    restoreShortlistAndDispose(replyCancelled);
+                                                    return;
+                                                }
+
+                                                if (people == null || people.Count == 0)
+                                                {
+                                                    restoreShortlistAndDispose(() =>
+                                                        onDone($"{{\"ok\":true,\"kind\":{MiniJson.Esc(normKind)},\"shortlists\":[{string.Join(",", slJsons)}],\"selectedIndex\":{MiniJson.Num(selectedIndex)},\"count\":0,\"items\":[]}}"));
+                                                    return;
+                                                }
+
+                                                int take = Math.Min(people.Count, 150);
+                                                var itemJsons = new string[take];
+                                                int rem = take + 1; // +1 gate ensures restore + delayed psScope.Dispose settle before completion
+                                                var pProps = new List<string>
+                                                {
+                                                    "UniqueId", "Name", "NameSortOrder", "Age",
+                                                    "PositionCombinedString", "NaturalPositionShortString", "NationalityText",
+                                                    "PlayerCurrentAbility", "PlayerPotentialAbility",
+                                                    "NonPlayerCurrentAbility", "NonPlayerPotentialAbility",
+                                                    "ContextContractWeeklyWage", "TransferValueRange",
+                                                    "IsPlayer", "IsNonPlayer", "IsInjured",
+                                                    "ContractClub", "FullContract"
+                                                };
+
+                                                Action finishItem = () =>
+                                                {
+                                                    if (Interlocked.Decrement(ref rem) == 0)
+                                                    {
+                                                        if (aborted())
+                                                        {
+                                                            replyCancelled();
+                                                            return;
+                                                        }
+                                                        var valid = itemJsons.Where(x => x != null).ToList();
+                                                        onDone($"{{\"ok\":true,\"kind\":{MiniJson.Esc(normKind)},\"shortlists\":[{string.Join(",", slJsons)}],\"selectedIndex\":{MiniJson.Num(selectedIndex)},\"count\":{MiniJson.Num(valid.Count)},\"items\":[{string.Join(",", valid)}]}}");
+                                                    }
+                                                };
+
+                                                // Restore original active shortlist immediately after reading PersonList (psScope stays alive 150ms)
+                                                restoreShortlistAndDispose(finishItem);
+
+                                                for (int pi = 0; pi < take; pi++)
+                                                {
+                                                    int slot = pi;
+                                                    if (aborted()) { finishItem(); continue; }
+                                                    var pref = people[pi]?.Get()?.TryCast<InteropReference>();
+                                                    if (pref == null) { finishItem(); continue; }
+                                                    CaptureSaveGuid(pref);
+
+                                                    BindObjPropsWithContext(pref, pProps, 500, false, mgrRef, teamRef, _cachedClubRef, (pv, ______) =>
+                                                    {
+                                                        bool delegatedSub = false;
+                                                        try
+                                                        {
+                                                            if (aborted()) return;
+
+                                                            long uid = TvToLong(pv.GetValueOrDefault("UniqueId")) ?? 0;
+                                                            int dbIdx = ExtractCategoryDbIndex(pref, EntityCategory.Person);
+                                                            string refKey = RefKeyHelper.BuildRefKey(EntityCategory.Person, uid, dbIdx, $"sl_{MiniJson.Num(slot)}");
+                                                            CacheEntity(refKey, pref);
+                                                            if (uid > 0) CacheEntity($"p_{MiniJson.Num(uid)}", pref);
+
+                                                            string name = TvToStr(pv.GetValueOrDefault("Name"));
+                                                            if (string.IsNullOrEmpty(name)) name = TvToStr(pv.GetValueOrDefault("NameSortOrder"));
+                                                            long age = TvToLong(pv.GetValueOrDefault("Age")) ?? 0;
+                                                            string pos = TvToStr(pv.GetValueOrDefault("PositionCombinedString"));
+                                                            if (string.IsNullOrEmpty(pos)) pos = TvToStr(pv.GetValueOrDefault("NaturalPositionShortString"));
+                                                            string nat = TvToStr(pv.GetValueOrDefault("NationalityText"));
+
+                                                            long pca = TvToLong(pv.GetValueOrDefault("PlayerCurrentAbility")) ?? 0;
+                                                            long ppa = TvToLong(pv.GetValueOrDefault("PlayerPotentialAbility")) ?? 0;
+                                                            long nca = TvToLong(pv.GetValueOrDefault("NonPlayerCurrentAbility")) ?? 0;
+                                                            long npa = TvToLong(pv.GetValueOrDefault("NonPlayerPotentialAbility")) ?? 0;
+                                                            bool isP = TvToBool(pv.GetValueOrDefault("IsPlayer")) || IsPlayerAbilities(pca, ppa);
+                                                            bool isNp = TvToBool(pv.GetValueOrDefault("IsNonPlayer")) || !isP;
+                                                            bool usePlayerVals = isPlayer ? isP : !isNp;
+                                                            long ca = usePlayerVals ? pca : nca;
+                                                            long pa = usePlayerVals ? ppa : npa;
+                                                            long wage = TvToLongOrDyn(pv.GetValueOrDefault("ContextContractWeeklyWage")) ?? 0;
+                                                            string valRange = TvToTransferValueRange(pv.GetValueOrDefault("TransferValueRange"));
+                                                            bool isInjured = TvToBool(pv.GetValueOrDefault("IsInjured"));
+
+                                                            var clubRef = pv.GetValueOrDefault("ContractClub")?.Get()?.TryCast<InteropReference>();
+                                                            var contractRef = pv.GetValueOrDefault("FullContract")?.Get()?.TryCast<InteropReference>();
+                                                            bool isUnemployed = clubRef == null;
+
+                                                            Action<string, string> emitEntry = (clubName, contractExpiry) =>
+                                                            {
+                                                                var sb = new StringBuilder(448);
+                                                                sb.Append("{");
+                                                                sb.Append($"\"index\":{MiniJson.Num(dbIdx)},");
+                                                                sb.Append($"\"kind\":{(usePlayerVals ? "\"player\"" : "\"staff\"")},");
+                                                                sb.Append($"\"refKey\":{MiniJson.Esc(refKey)},");
+                                                                sb.Append($"\"uid\":{MiniJson.Num(uid)},");
+                                                                sb.Append($"\"name\":{MiniJson.Esc(name)},");
+                                                                sb.Append($"\"age\":{MiniJson.Num(age)},");
+                                                                sb.Append($"\"position\":{MiniJson.Esc(pos)},");
+                                                                sb.Append($"\"nationality\":{MiniJson.Esc(nat)},");
+                                                                sb.Append($"\"clubName\":{MiniJson.Esc(clubName ?? "")},");
+                                                                sb.Append($"\"ca\":{MiniJson.Num(ca)},");
+                                                                sb.Append($"\"pa\":{MiniJson.Num(pa)},");
+                                                                sb.Append($"\"wage\":{MiniJson.Num(wage)},");
+                                                                sb.Append($"\"value\":{MiniJson.Esc(valRange)},");
+                                                                sb.Append($"\"contractExpiry\":{MiniJson.Esc(contractExpiry ?? "")},");
+                                                                sb.Append($"\"isPlayer\":{(isP ? "true" : "false")},");
+                                                                sb.Append($"\"isNonPlayer\":{(isNp ? "true" : "false")},");
+                                                                sb.Append($"\"isUnemployed\":{(isUnemployed ? "true" : "false")},");
+                                                                sb.Append($"\"isInjured\":{(isInjured ? "true" : "false")}");
+                                                                sb.Append("}");
+                                                                itemJsons[slot] = sb.ToString();
+                                                                finishItem();
+                                                            };
+
+                                                            int subRem = (clubRef != null ? 1 : 0) + (contractRef != null ? 1 : 0);
+                                                            if (subRem == 0)
+                                                            {
+                                                                delegatedSub = true;
+                                                                emitEntry("", "");
+                                                                return;
+                                                            }
+
+                                                            delegatedSub = true;
+                                                            string cName = "";
+                                                            string cExp = "";
+                                                            Action subDone = () =>
+                                                            {
+                                                                if (Interlocked.Decrement(ref subRem) == 0)
+                                                                    emitEntry(cName, cExp);
+                                                            };
+                                                            if (clubRef != null)
+                                                            {
+                                                                BindObjProps(clubRef, new List<string> { "Name" }, 220, false, (cv, _______) =>
+                                                                {
+                                                                    try { cName = TvToStr(cv.GetValueOrDefault("Name")); } catch { }
+                                                                    subDone();
+                                                                });
+                                                            }
+                                                            if (contractRef != null)
+                                                            {
+                                                                BindObjPropsWithContext(contractRef, new List<string> { "EndDateShortText" }, 220, false, mgrRef, teamRef, _cachedClubRef, (fv, _______) =>
+                                                                {
+                                                                    try { cExp = TvToStrOrDyn(fv.GetValueOrDefault("EndDateShortText")); } catch { }
+                                                                    subDone();
+                                                                });
+                                                            }
+                                                        }
+                                                        catch { }
+                                                        finally { if (!delegatedSub) finishItem(); }
+                                                    });
+                                                }
+                                            });
+                                        };
+
+                                        if (switched)
+                                        {
+                                            if (aborted())
+                                            {
+                                                psScope.Dispose(_bindings);
+                                                replyCancelled();
+                                                return;
+                                            }
+                                            try
+                                            {
+                                                _interop.SendEvent((uint)InteropEventIDs.EventFmxSelectShortlist, personSearchRef, targetSummaryTv);
+                                                RunDelayed(180, readPersonList);
+                                            }
+                                            catch
+                                            {
+                                                switched = false;
+                                                readPersonList();
+                                            }
+                                        }
+                                        else
+                                        {
+                                            readPersonList();
+                                        }
+                                    });
+                            };
+
+                            if (slCount == 0)
+                            {
+                                afterSummariesParsed();
+                                return;
+                            }
+
+                            int sumRem = slCount;
+                            for (int i = 0; i < slCount; i++)
+                            {
+                                int slot = i;
+                                var sumTv = rawSummaries[i];
+                                if (aborted() || sumTv == null || sumTv.IsNull)
+                                {
+                                    if (Interlocked.Decrement(ref sumRem) == 0) afterSummariesParsed();
+                                    continue;
+                                }
+                                ReadDynamicOrInteropProps(sumTv, summaryProps, 250, d =>
+                                {
+                                    try
+                                    {
+                                        string sName = TvToStrOrDyn(d.GetValueOrDefault("DisplayString"));
+                                        string sCount = TvToStrOrDyn(d.GetValueOrDefault("CountString"));
+                                        int sIdx = (int)(TvToLongOrDyn(d.GetValueOrDefault("Index")) ?? slot);
+                                        bool sActive = TvToBool(d.GetValueOrDefault("HumanShortlistIsActive"));
+                                        bool sDef = TvToBool(d.GetValueOrDefault("IsDefault"));
+                                        parsedLists[slot] = (sIdx, sName, sCount, sActive, sDef, sumTv);
+                                    }
+                                    catch { }
+                                    finally { if (Interlocked.Decrement(ref sumRem) == 0) afterSummariesParsed(); }
+                                });
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"kind\":{MiniJson.Esc(normKind)},\"shortlists\":[],\"items\":[]}}");
+                        }
+                    });
             });
         }
 
@@ -8448,6 +12621,11 @@ namespace FM27StudioBridge
                             case "/api/scan":
                                 int start = int.TryParse(qs["start"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int s) ? s : 0;
                                 int cnt = int.TryParse(qs["count"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int c) ? c : 40;
+                                if (!ScoutAttrWhitelist.ParseAttrsQuery(qs["attrs"], out var parsedAttrs, out string attrsErr))
+                                {
+                                    tcs.TrySetResult($"{{\"ok\":false,\"error\":{MiniJson.Esc(attrsErr)},\"items\":[]}}");
+                                    break;
+                                }
                                 var filter = new ScoutFilterCriteria
                                 {
                                     Query = (qs["query"] ?? "").Trim(),
@@ -8459,13 +12637,38 @@ namespace FM27StudioBridge
                                     MaxAge = ScoutFilterHelper.ParseOptionalLong(qs["maxAge"]),
                                     FreeAgentOnly = ScoutFilterHelper.ParseBoolFlag(qs["freeAgent"]),
                                     Role = (qs["role"] ?? "").Trim(),
-                                    Position = (qs["position"] ?? "").Trim()
+                                    Position = (qs["position"] ?? "").Trim(),
+                                    MinGap = ScoutFilterHelper.ParseOptionalLong(qs["minGap"]),
+                                    MaxWage = ScoutFilterHelper.ParseOptionalLong(qs["maxWage"]),
+                                    ContractExpiringMonths = ScoutFilterHelper.ParseOptionalPositiveInt(qs["contractExpiringMonths"]),
+                                    Nationality = (qs["nationality"] ?? "").Trim(),
+                                    Gender = (qs["gender"] ?? "").Trim().ToLowerInvariant(),
+                                    MinConsistency = ScoutFilterHelper.ParseOptionalLong(qs["minConsistency"]),
+                                    MinImportantMatches = ScoutFilterHelper.ParseOptionalLong(qs["minImportantMatches"]),
+                                    MinProfessionalism = ScoutFilterHelper.ParseOptionalLong(qs["minProfessionalism"]),
+                                    MaxInjuryProneness = ScoutFilterHelper.ParseOptionalLong(qs["maxInjuryProneness"]),
+                                    AttrFilters = parsedAttrs.Count > 0 ? parsedAttrs : null
                                 };
                                 HandleScan(qs["type"] ?? "person", start, cnt, filter, res => tcs.TrySetResult(res));
                                 break;
                             case "/api/search":
                                 int lim = int.TryParse(qs["limit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int l) ? l : 60;
                                 HandleSearch(qs["q"] ?? qs["query"] ?? "", lim, isCancelled, res => tcs.TrySetResult(res));
+                                break;
+                            case "/api/db-search":
+                                if (!int.TryParse(qs["tableType"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int dbTt))
+                                {
+                                    tcs.TrySetResult("{\"ok\":false,\"error\":\"Missing or invalid 'tableType' query parameter\",\"count\":0,\"results\":[]}");
+                                    break;
+                                }
+                                int dbLim = int.TryParse(qs["limit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int dl) ? dl : 40;
+                                HandleDbSearch(dbTt, qs["q"] ?? qs["query"] ?? "", dbLim, isCancelled, res => tcs.TrySetResult(res));
+                                break;
+                            case "/api/table":
+                                HandleTable(qs["id"] ?? qs["tableId"], isCancelled, res => tcs.TrySetResult(res));
+                                break;
+                            case "/api/table/row":
+                                HandleTableRow(body, res => tcs.TrySetResult(res));
                                 break;
                             case "/api/field/meta":
                                 HandleFieldMeta(qs["id"] ?? qs["fieldId"], res => tcs.TrySetResult(res));
@@ -8475,6 +12678,9 @@ namespace FM27StudioBridge
                                 break;
                             case "/api/field/set":
                                 HandleSetField(body, res => tcs.TrySetResult(res));
+                                break;
+                            case "/api/field/set-record":
+                                HandleSetFieldRecord(body, res => tcs.TrySetResult(res));
                                 break;
                             case "/api/fields/batch":
                                 HandleBatchFields(body, res => tcs.TrySetResult(res));
@@ -8487,6 +12693,19 @@ namespace FM27StudioBridge
                                 break;
                             case "/api/move":
                                 HandleMove(body, res => tcs.TrySetResult(res));
+                                break;
+                            case "/api/swap":
+                                HandleSwap(body, res => tcs.TrySetResult(res));
+                                break;
+                            case "/api/person/stats":
+                                HandlePersonStats(qs["refKey"], qs["target"], res => tcs.TrySetResult(res));
+                                break;
+                            case "/api/youth-intake":
+                                HandleYouthIntake(qs["refKey"] ?? qs["clubRefKey"], res => tcs.TrySetResult(res));
+                                break;
+                            case "/api/shortlists":
+                                int? slIdx = int.TryParse(qs["index"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int sli) ? sli : (int?)null;
+                                HandleShortlists(qs["kind"] ?? "player", slIdx, isCancelled, res => tcs.TrySetResult(res));
                                 break;
                             default:
                                 tcs.TrySetResult("{\"ok\":false,\"error\":\"Unknown endpoint\"}");

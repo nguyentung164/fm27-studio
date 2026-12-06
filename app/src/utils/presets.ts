@@ -328,7 +328,9 @@ export function matchPresetToFields(
   preset: PresetItem,
   fields: FieldItem[]
 ): Array<{ field: FieldItem; value: string }> {
-  const editable = fields.filter((f) => !f.isReadOnly);
+  const editable = fields.filter(
+    (f) => !f.isReadOnly && f.kind !== "dbrecord" && f.semanticType !== "dbrecord"
+  );
   const matched = new Map<string, { field: FieldItem; value: string }>();
 
   // 1. Structured entries (supports optional path scoping).
