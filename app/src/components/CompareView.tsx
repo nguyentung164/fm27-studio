@@ -740,6 +740,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
   const [reloadNonce, setReloadNonce] = useState(0);
 
   const [activeTab, setActiveTab] = useState<CompareCategory>("core");
+  const [winnerFilter, setWinnerFilter] = useState<"all" | "A" | "B" | "tie">("all");
   const [attrSearch, setAttrSearch] = useState("");
   const [confirmClone, setConfirmClone] = useState(false);
   const [cloning, setCloning] = useState(false);
@@ -1016,7 +1017,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
     return counts;
   }, [allCompareRows]);
 
-  const visibleRows = useMemo(() => {
+  const baseVisibleRows = useMemo(() => {
     let list =
       activeTab === "diff"
         ? allCompareRows
@@ -1036,7 +1037,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
     let winsA = 0;
     let ties = 0;
     let winsB = 0;
-    for (const r of visibleRows) {
+    for (const r of baseVisibleRows) {
       const aWins = r.lowerIsBetter ? r.delta < 0 : r.delta > 0;
       const bWins = r.lowerIsBetter ? r.delta > 0 : r.delta < 0;
       if (aWins) winsA += 1;
@@ -1052,6 +1053,66 @@ export const CompareView: React.FC<CompareViewProps> = ({
       pctTie: (ties / total) * 100,
       pctB: (winsB / total) * 100,
     };
+  }, [baseVisibleRows]);
+
+  const visibleRows = useMemo(() => {
+    if (winnerFilter === "all") return baseVisibleRows;
+    return baseVisibleRows.filter((r) => {
+      const aWins = r.lowerIsBetter ? r.delta < 0 : r.delta > 0;
+      const bWins = r.lowerIsBetter ? r.delta > 0 : r.delta < 0;
+      if (winnerFilter === "A") return aWins;
+      if (winnerFilter === "B") return bWins;
+      return !aWins && !bWins;
+    });
+  }, [baseVisibleRows, winnerFilter]);
+
+  const coreGrouped = useMemo(() => {
+    const abilityRows: CompareRow[] = [];
+    const colMap = new Map<string, { label: string; weight: number; rows: CompareRow[] }>();
+
+    for (const r of visibleRows) {
+      if (r.subGroup === SUBGROUP_LABELS.ability.label) {
+        abilityRows.push(r);
+        continue;
+      }
+      const existing = colMap.get(r.subGroup);
+      if (existing) {
+        existing.rows.push(r);
+      } else {
+        colMap.set(r.subGroup, {
+          label: r.subGroup,
+          weight: r.orderWeight,
+          rows: [r],
+        });
+      }
+    }
+
+    const columns = [...colMap.values()]
+      .sort((a, b) => a.weight - b.weight)
+      .map((col) => {
+        let sumA = 0;
+        let sumB = 0;
+        let winsA = 0;
+        let winsB = 0;
+        for (const r of col.rows) {
+          sumA += r.valA;
+          sumB += r.valB;
+          const aWins = r.lowerIsBetter ? r.delta < 0 : r.delta > 0;
+          const bWins = r.lowerIsBetter ? r.delta > 0 : r.delta < 0;
+          if (aWins) winsA += 1;
+          else if (bWins) winsB += 1;
+        }
+        const n = Math.max(1, col.rows.length);
+        return {
+          ...col,
+          avgA: sumA / n,
+          avgB: sumB / n,
+          winsA,
+          winsB,
+        };
+      });
+
+    return { abilityRows, columns };
   }, [visibleRows]);
 
   const isLoadingEither = loadingA || loadingB;
@@ -1479,165 +1540,345 @@ export const CompareView: React.FC<CompareViewProps> = ({
         )}
       </div>
 
-      {/* Unified Filter Tabs + Search Bar */}
-      <div className="surface-card rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 min-w-0">
-        <div className="flex flex-wrap items-center gap-1">
-          {COMPARE_TABS.map((tab) => {
-            const active = activeTab === tab.id;
-            const count = tabCounts[tab.id];
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`h-7 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
-                  active
-                    ? "bg-accent"
-                    : "surface-well ink-secondary hover:text-[var(--ink-primary)]"
-                }`}
-              >
-                <span>{tab.label}</span>
-                {entityA && entityB && (
-                  <span
-                    className={`font-mono-code text-[10.5px] tabular-nums ${
-                      active ? "opacity-90" : "opacity-70"
-                    }`}
-                  >
-                    {count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="surface-well flex items-center gap-1.5 h-7 px-2.5 rounded-lg w-full sm:w-44 lg:w-48">
-          <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
-          <input
-            type="text"
-            value={attrSearch}
-            onChange={(e) => setAttrSearch(e.target.value)}
-            placeholder="Lọc tên chỉ số..."
-            className="flex-1 bg-transparent outline-none text-[11.5px] ink-primary placeholder:opacity-60 min-w-0"
-          />
-          {attrSearch && (
-            <button
-              type="button"
-              onClick={() => setAttrSearch("")}
-              className="ink-muted hover:text-[var(--ink-primary)] cursor-pointer"
-              aria-label="Xóa lọc chỉ số"
-            >
-              <X className="w-3 h-3" />
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Crisp Borderless Head-to-Head Comparison Table */}
-      <div className="surface-card rounded-xl overflow-hidden min-w-0">
-        {isLoadingEither || !entityA || !entityB ? (
-          <div className="p-3 space-y-2">
-            <div className="skeleton h-8 rounded-lg" />
-            {Array.from({ length: 8 }).map((_, idx) => (
-              <div key={idx} className="skeleton h-7 rounded-md" />
-            ))}
-          </div>
-        ) : (
-          <>
-            {/* Compact Summary Score Row */}
-            <div className="px-3 py-2 surface-elevated space-y-1.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
-                <div className="flex flex-wrap items-center gap-1.5 font-semibold tabular-nums">
-                  <span
-                    className={`px-2 py-0.5 rounded-md ${emeraldBadge}`}
-                  >
-                    {shortA} thắng {scoreSummary.winsA}
-                  </span>
-                  <span className="ink-muted">·</span>
-                  <span className="surface-well px-2 py-0.5 rounded-md ink-secondary">
-                    Hòa {scoreSummary.ties}
-                  </span>
-                  <span className="ink-muted">·</span>
-                  <span className={`px-2 py-0.5 rounded-md ${skyBadge}`}>
-                    {shortB} thắng {scoreSummary.winsB}
-                  </span>
-                </div>
-
-                <span className="text-[11px] font-mono-code ink-muted tabular-nums">
-                  {visibleRows.length} chỉ số đối chiếu
-                </span>
-              </div>
-
-              {/* Split Tug-of-War Ratio Bar */}
-              {visibleRows.length > 0 && (
-                <div className="h-1.5 rounded-full surface-well overflow-hidden flex gap-0.5">
-                  {scoreSummary.winsA > 0 && (
-                    <div
-                      className="h-full bg-emerald-500 rounded-l-full transition-all duration-300"
-                      style={{ width: `${scoreSummary.pctA}%` }}
-                    />
-                  )}
-                  {scoreSummary.ties > 0 && (
-                    <div
-                      className={`h-full transition-all duration-300 ${
-                        dark ? "bg-slate-600/70" : "bg-slate-400/50"
-                      }`}
-                      style={{ width: `${scoreSummary.pctTie}%` }}
-                    />
-                  )}
-                  {scoreSummary.winsB > 0 && (
-                    <div
-                      className="h-full bg-sky-400 rounded-r-full transition-all duration-300"
-                      style={{ width: `${scoreSummary.pctB}%` }}
-                    />
-                  )}
-                </div>
-              )}
-            </div>
-
-            {visibleRows.length === 0 ? (
-              <div className="py-8 px-5 text-center">
-                <div className="w-9 h-9 rounded-xl surface-elevated mx-auto flex items-center justify-center mb-2.5">
-                  {activeTab === "diff" ? (
-                    <Sparkles className="w-4 h-4 text-accent" />
-                  ) : (
-                    <User className="w-4 h-4 ink-muted" />
-                  )}
-                </div>
-                <p className="text-[13px] font-semibold ink-primary">
-                  {activeTab === "diff"
-                    ? "Hai cầu thủ có chỉ số hoàn toàn giống nhau"
-                    : "Không có chỉ số đối chiếu trong mục này"}
-                </p>
-                <p className="text-[11.5px] ink-muted mt-0.5">
-                  {attrSearch.trim()
-                    ? "Thử xóa từ khóa lọc tên chỉ số."
-                    : "Thử chọn tab chỉ số khác hoặc đổi cặp cầu thủ."}
-                </p>
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <div className="min-w-[490px]">
-                  {/* Table Header Strip (Zero Borders) */}
-                  <div className="px-3 py-1.5 surface-well grid grid-cols-[minmax(130px,1.4fr)_86px_minmax(110px,1.2fr)_64px_86px] items-center gap-2 text-[10.5px] font-bold uppercase tracking-wider ink-muted">
-                    <div>Chỉ số</div>
-                    <div className="text-right truncate text-accent">
-                      {shortA}
-                    </div>
-                    <div className="text-center">Biểu đồ đối chiếu</div>
-                    <div className="text-center">Chênh lệch</div>
-                    <div
-                      className={`text-left truncate ${
-                        dark ? "text-sky-400" : "text-sky-600"
+      {/* Unified Filter Tabs + Interactive Winner Score + Tug-of-War Strip */}
+      <div className="surface-card rounded-xl px-3 py-2 space-y-2 min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1">
+            {COMPARE_TABS.map((tab) => {
+              const active = activeTab === tab.id;
+              const count = tabCounts[tab.id];
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(tab.id);
+                    setWinnerFilter("all");
+                  }}
+                  className={`h-7 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
+                    active
+                      ? "bg-accent"
+                      : "surface-well ink-secondary hover:text-[var(--ink-primary)]"
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  {entityA && entityB && (
+                    <span
+                      className={`font-mono-code text-[10.5px] tabular-nums ${
+                        active ? "opacity-90" : "opacity-70"
                       }`}
                     >
-                      {shortB}
-                    </div>
-                  </div>
+                      {count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
 
-                  {/* Dense Comparison Rows */}
-                  <div className="pb-1">
-                    {visibleRows.map((row) => {
+          <div className="surface-well flex items-center gap-1.5 h-7 px-2.5 rounded-lg w-full sm:w-44 lg:w-48">
+            <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
+            <input
+              type="text"
+              value={attrSearch}
+              onChange={(e) => setAttrSearch(e.target.value)}
+              placeholder="Lọc tên chỉ số..."
+              className="flex-1 bg-transparent outline-none text-[11.5px] ink-primary placeholder:opacity-60 min-w-0"
+            />
+            {attrSearch && (
+              <button
+                type="button"
+                onClick={() => setAttrSearch("")}
+                className="ink-muted hover:text-[var(--ink-primary)] cursor-pointer"
+                aria-label="Xóa lọc chỉ số"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Clickable Winner Filter Pills + Split Tug-of-War Bar */}
+        {!isLoadingEither && entityA && entityB && baseVisibleRows.length > 0 && (
+          <div className="space-y-1.5 pt-0.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <div className="flex flex-wrap items-center gap-1.5 font-semibold tabular-nums">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setWinnerFilter((f) => (f === "A" ? "all" : "A"))
+                  }
+                  title={`Lọc chỉ các chỉ số ${shortA} thắng`}
+                  className={`px-2 py-0.5 rounded-md transition cursor-pointer ${
+                    winnerFilter === "A"
+                      ? "bg-emerald-500 text-white"
+                      : `${emeraldBadge} hover:brightness-110`
+                  }`}
+                >
+                  {shortA} thắng {scoreSummary.winsA}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setWinnerFilter((f) => (f === "tie" ? "all" : "tie"))
+                  }
+                  title="Lọc chỉ các chỉ số hòa"
+                  className={`px-2 py-0.5 rounded-md transition cursor-pointer ${
+                    winnerFilter === "tie"
+                      ? "bg-accent"
+                      : "surface-well ink-secondary hover:text-[var(--ink-primary)]"
+                  }`}
+                >
+                  Hòa {scoreSummary.ties}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setWinnerFilter((f) => (f === "B" ? "all" : "B"))
+                  }
+                  title={`Lọc chỉ các chỉ số ${shortB} thắng`}
+                  className={`px-2 py-0.5 rounded-md transition cursor-pointer ${
+                    winnerFilter === "B"
+                      ? "bg-sky-500 text-white"
+                      : `${skyBadge} hover:brightness-110`
+                  }`}
+                >
+                  {shortB} thắng {scoreSummary.winsB}
+                </button>
+                {winnerFilter !== "all" && (
+                  <button
+                    type="button"
+                    onClick={() => setWinnerFilter("all")}
+                    className="text-[10.5px] ink-muted hover:ink-primary underline underline-offset-2 cursor-pointer ml-1"
+                  >
+                    Hiện tất cả
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 text-[10.5px] ink-muted font-mono-code tabular-nums">
+                <span className="hidden sm:inline-flex items-center gap-1">
+                  <span className="text-emerald-400 font-bold">◀ {shortA}</span>
+                  <span>·</span>
+                  <span className={dark ? "text-sky-400 font-bold" : "text-sky-600 font-bold"}>
+                    {shortB} ▶
+                  </span>
+                </span>
+                <span>
+                  {visibleRows.length}/{baseVisibleRows.length} chỉ số
+                </span>
+              </div>
+            </div>
+
+            <div className="h-1.5 rounded-full surface-well overflow-hidden flex gap-0.5">
+              {scoreSummary.winsA > 0 && (
+                <div
+                  className="h-full bg-emerald-500 rounded-l-full transition-all duration-300"
+                  style={{ width: `${scoreSummary.pctA}%` }}
+                />
+              )}
+              {scoreSummary.ties > 0 && (
+                <div
+                  className={`h-full transition-all duration-300 ${
+                    dark ? "bg-slate-600/70" : "bg-slate-400/50"
+                  }`}
+                  style={{ width: `${scoreSummary.pctTie}%` }}
+                />
+              )}
+              {scoreSummary.winsB > 0 && (
+                <div
+                  className="h-full bg-sky-400 rounded-r-full transition-all duration-300"
+                  style={{ width: `${scoreSummary.pctB}%` }}
+                />
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Smart Head-to-Head Diverging Matrix */}
+      {isLoadingEither || !entityA || !entityB ? (
+        <div className="surface-card rounded-xl p-3 space-y-2">
+          <div className="skeleton h-8 rounded-lg" />
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+            {Array.from({ length: 3 }).map((_, idx) => (
+              <div key={idx} className="skeleton h-52 rounded-xl" />
+            ))}
+          </div>
+        </div>
+      ) : visibleRows.length === 0 ? (
+        <div className="surface-card rounded-xl py-8 px-5 text-center">
+          <div className="w-9 h-9 rounded-xl surface-elevated mx-auto flex items-center justify-center mb-2.5">
+            {activeTab === "diff" ? (
+              <Sparkles className="w-4 h-4 text-accent" />
+            ) : (
+              <User className="w-4 h-4 ink-muted" />
+            )}
+          </div>
+          <p className="text-[13px] font-semibold ink-primary">
+            {activeTab === "diff"
+              ? "Hai cầu thủ có chỉ số hoàn toàn giống nhau"
+              : "Không có chỉ số đối chiếu khớp bộ lọc"}
+          </p>
+          <p className="text-[11.5px] ink-muted mt-0.5">
+            {attrSearch.trim() || winnerFilter !== "all"
+              ? "Thử xóa bộ lọc để xem toàn bộ chỉ số."
+              : "Thử chọn tab chỉ số khác hoặc đổi cặp cầu thủ."}
+          </p>
+        </div>
+      ) : (
+        (() => {
+          const renderDivergingRow = (row: CompareRow, showSubBadge = false) => {
+            const aWins = row.lowerIsBetter ? row.delta < 0 : row.delta > 0;
+            const bWins = row.lowerIsBetter ? row.delta > 0 : row.delta < 0;
+            const isTie = !aWins && !bWins;
+            const deltaSign = row.delta > 0 ? "+" : "−";
+            const magScale =
+              row.maxScale <= 20
+                ? 7
+                : row.maxScale <= 200
+                ? 35
+                : Math.max(1000, row.maxScale * 0.25);
+            const barHalfPct = isTie
+              ? 0
+              : Math.min(50, Math.max(14, (Math.abs(row.delta) / magScale) * 50));
+
+            return (
+              <div
+                key={row.key}
+                className={`row-zebra row-interactive rounded-lg px-2 py-1 flex items-center gap-1.5 transition-colors ${
+                  isTie ? "opacity-70 hover:opacity-100" : ""
+                }`}
+              >
+                {/* Attribute Name */}
+                <div className="flex-1 min-w-0 flex items-center gap-1">
+                  <span
+                    className={`text-[12px] truncate ${
+                      isTie ? "font-medium ink-secondary" : "font-semibold ink-primary"
+                    }`}
+                    title={`${row.name} · ${row.subGroup}${
+                      row.lowerIsBetter ? " (Thấp hơn tốt hơn)" : ""
+                    }`}
+                  >
+                    {row.name}
+                  </span>
+                  {showSubBadge && (
+                    <span className="text-[9.5px] ink-muted shrink-0 hidden sm:inline">
+                      · {row.subGroup}
+                    </span>
+                  )}
+                  {row.lowerIsBetter && (
+                    <span
+                      className={`px-1 rounded text-[9px] font-bold shrink-0 ${
+                        dark
+                          ? "bg-amber-500/16 text-amber-300"
+                          : "bg-amber-500/14 text-amber-700"
+                      }`}
+                      title="Chỉ số thấp hơn là tốt hơn"
+                    >
+                      ↓
+                    </span>
+                  )}
+                </div>
+
+                {/* Val A */}
+                <span
+                  title={row.tooltipA}
+                  className={`min-w-[26px] text-right font-mono-code text-[12px] tabular-nums shrink-0 ${
+                    aWins
+                      ? dark
+                        ? "font-extrabold text-emerald-400"
+                        : "font-extrabold text-emerald-600"
+                      : isTie
+                      ? "font-semibold ink-muted"
+                      : "font-semibold ink-secondary"
+                  }`}
+                >
+                  {row.displayA}
+                </span>
+
+                {/* Center-Out Diverging Tug Bar */}
+                <div
+                  className="w-14 h-[5px] rounded-full surface-well relative shrink-0 overflow-hidden"
+                  title={`${shortA} ${row.displayA} vs ${shortB} ${row.displayB}`}
+                >
+                  <span
+                    className={`absolute left-1/2 top-0 bottom-0 w-[1px] -translate-x-1/2 ${
+                      dark ? "bg-white/18" : "bg-slate-900/18"
+                    }`}
+                  />
+                  {aWins && (
+                    <span
+                      className="absolute top-0 bottom-0 rounded-l-full bg-emerald-400 transition-all duration-300"
+                      style={{
+                        right: "50%",
+                        width: `${barHalfPct}%`,
+                      }}
+                    />
+                  )}
+                  {bWins && (
+                    <span
+                      className="absolute top-0 bottom-0 rounded-r-full bg-sky-400 transition-all duration-300"
+                      style={{
+                        left: "50%",
+                        width: `${barHalfPct}%`,
+                      }}
+                    />
+                  )}
+                </div>
+
+                {/* Val B */}
+                <span
+                  title={row.tooltipB}
+                  className={`min-w-[26px] text-left font-mono-code text-[12px] tabular-nums shrink-0 ${
+                    bWins
+                      ? dark
+                        ? "font-extrabold text-sky-400"
+                        : "font-extrabold text-sky-600"
+                      : isTie
+                      ? "font-semibold ink-muted"
+                      : "font-semibold ink-secondary"
+                  }`}
+                >
+                  {row.displayB}
+                </span>
+
+                {/* Compact Delta */}
+                <span
+                  className={`w-8 text-right font-mono-code text-[10.5px] font-bold tabular-nums shrink-0 ${
+                    aWins
+                      ? dark
+                        ? "text-emerald-400"
+                        : "text-emerald-600"
+                      : bWins
+                      ? dark
+                        ? "text-sky-400"
+                        : "text-sky-600"
+                      : "ink-muted opacity-55"
+                  }`}
+                >
+                  {isTie ? "=" : `${deltaSign}${formatDeltaNum(row.delta)}`}
+                </span>
+              </div>
+            );
+          };
+
+          // Core Tab: CA/PA Head-to-Head Strip + 3-Column Grouped Matrix (Tech / Mental / Physical)
+          if (activeTab === "core" && coreGrouped.columns.length > 0) {
+            return (
+              <div className="space-y-2.5 min-w-0">
+                {/* Compact CA / PA Head-to-Head Strip */}
+                {coreGrouped.abilityRows.length > 0 && (
+                  <div
+                    className={`grid items-stretch gap-2.5 ${
+                      coreGrouped.abilityRows.length === 1
+                        ? "grid-cols-1"
+                        : coreGrouped.abilityRows.length === 2
+                        ? "grid-cols-1 md:grid-cols-2"
+                        : "grid-cols-1 md:grid-cols-3"
+                    }`}
+                  >
+                    {coreGrouped.abilityRows.map((row) => {
                       const aWins = row.lowerIsBetter
                         ? row.delta < 0
                         : row.delta > 0;
@@ -1653,156 +1894,176 @@ export const CompareView: React.FC<CompareViewProps> = ({
                         0,
                         Math.min(100, (Math.max(0, row.valB) / row.maxScale) * 100)
                       );
-
                       return (
                         <div
                           key={row.key}
-                          className="row-zebra row-interactive px-3 py-1.5 grid grid-cols-[minmax(130px,1.4fr)_86px_minmax(110px,1.2fr)_64px_86px] items-center gap-2"
+                          className="surface-card h-full rounded-xl px-3.5 py-2.5 flex flex-col justify-between gap-2 min-w-0"
                         >
-                          {/* Attribute Name + Inline SubGroup */}
-                          <div className="min-w-0 flex items-center gap-1.5">
-                            <span
-                              className="text-[12.5px] font-semibold ink-primary truncate"
-                              title={`${row.name} · ${row.subGroup}`}
-                            >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[12px] font-bold ink-primary truncate">
                               {row.name}
                             </span>
-                            <span className="text-[10.5px] ink-muted shrink-0 hidden sm:inline">
-                              · {row.subGroup}
-                            </span>
-                            {row.lowerIsBetter && (
-                              <span
-                                className={`px-1.5 py-0.5 rounded-md text-[9px] font-semibold shrink-0 ${
-                                  dark
-                                    ? "bg-amber-500/14 text-amber-300"
-                                    : "bg-amber-500/14 text-amber-700"
-                                }`}
-                                title="Chỉ số thấp hơn là tốt hơn"
-                              >
-                                Thấp tốt hơn
-                              </span>
-                            )}
-                            {row.isDynamicPa && (
-                              <span
-                                className={`px-1.5 py-0.5 rounded-md text-[9px] font-semibold shrink-0 ${
-                                  dark
-                                    ? "bg-amber-500/14 text-amber-300"
-                                    : "bg-amber-500/14 text-amber-700"
-                                }`}
-                              >
-                                PA động
-                              </span>
-                            )}
-                          </div>
-
-                          {/* Val A */}
-                          <div className="flex justify-end">
-                            <span
-                              title={row.tooltipA}
-                              className={`min-w-[40px] text-center px-1.5 py-0.5 rounded-md font-mono-code text-[12px] font-bold tabular-nums leading-tight ${
-                                aWins ? emeraldStrong : "ink-secondary"
-                              }`}
-                            >
-                              <span className="block">{row.displayA}</span>
-                              {row.subDisplayA && (
-                                <span className="block text-[9px] font-medium opacity-75">
-                                  {row.subDisplayA}
-                                </span>
-                              )}
-                            </span>
-                          </div>
-
-                          {/* Visual Comparative Bar (Dual Stacked Proportional Bars) */}
-                          <div className="space-y-1 px-0.5">
-                            <div className="surface-well h-1.5 rounded-full overflow-hidden">
-                              <div
-                                className={`h-full rounded-full transition-all duration-300 ${
-                                  aWins
-                                    ? "bg-emerald-500"
-                                    : dark
-                                    ? "bg-emerald-500/45"
-                                    : "bg-emerald-500/50"
-                                }`}
-                                style={{ width: `${pctA}%` }}
-                              />
-                            </div>
-                            <div className="surface-well h-1.5 rounded-full overflow-hidden">
-                              <div
-                                className={`h-full rounded-full transition-all duration-300 ${
-                                  bWins
-                                    ? "bg-sky-400"
-                                    : dark
-                                    ? "bg-sky-400/45"
-                                    : "bg-sky-500/50"
-                                }`}
-                                style={{ width: `${pctB}%` }}
-                              />
-                            </div>
-                          </div>
-
-                          {/* Delta Pill */}
-                          <div className="flex justify-center">
                             {aWins ? (
                               <span
-                                title={
-                                  row.isDynamicPa
-                                    ? `${shortA} ước tính cao hơn (PA động)`
-                                    : row.lowerIsBetter
-                                    ? `${shortA} tốt hơn (thấp hơn tốt hơn)`
-                                    : `${shortA} tốt hơn`
-                                }
-                                className={`px-2 py-0.5 rounded-full font-mono-code text-[11px] font-bold tabular-nums ${emeraldBadge}`}
+                                className={`px-2 py-0.5 rounded-full font-mono-code text-[10.5px] font-bold tabular-nums ${emeraldBadge}`}
                               >
-                                {deltaSign}
-                                {formatDeltaNum(row.delta)}
+                                {shortA} +{formatDeltaNum(row.delta)}
                               </span>
                             ) : bWins ? (
                               <span
-                                title={
-                                  row.isDynamicPa
-                                    ? `${shortB} ước tính cao hơn (PA động)`
-                                    : row.lowerIsBetter
-                                    ? `${shortB} tốt hơn (thấp hơn tốt hơn)`
-                                    : `${shortB} tốt hơn`
-                                }
-                                className={`px-2 py-0.5 rounded-full font-mono-code text-[11px] font-bold tabular-nums ${skyBadge}`}
+                                className={`px-2 py-0.5 rounded-full font-mono-code text-[10.5px] font-bold tabular-nums ${skyBadge}`}
                               >
-                                {deltaSign}
-                                {formatDeltaNum(row.delta)}
+                                {shortB} +{formatDeltaNum(row.delta)}
                               </span>
                             ) : (
-                              <span className="surface-well px-2 py-0.5 rounded-full font-mono-code text-[11px] font-semibold ink-muted">
-                                =
+                              <span className="surface-well px-2 py-0.5 rounded-full font-mono-code text-[10.5px] font-semibold ink-muted">
+                                Hòa
                               </span>
                             )}
                           </div>
 
-                          {/* Val B */}
-                          <div className="flex justify-start">
+                          <div className="grid grid-cols-[44px_1fr_44px] items-center gap-2">
                             <span
-                              title={row.tooltipB}
-                              className={`min-w-[40px] text-center px-1.5 py-0.5 rounded-md font-mono-code text-[12px] font-bold tabular-nums leading-tight ${
-                                bWins ? skyStrong : "ink-secondary"
+                              title={row.tooltipA}
+                              className={`text-center py-0.5 rounded-md font-mono-code text-[12.5px] font-extrabold tabular-nums ${
+                                aWins ? emeraldStrong : "surface-well ink-secondary"
                               }`}
                             >
-                              <span className="block">{row.displayB}</span>
-                              {row.subDisplayB && (
-                                <span className="block text-[9px] font-medium opacity-75">
-                                  {row.subDisplayB}
-                                </span>
-                              )}
+                              {row.displayA}
+                            </span>
+
+                            <div className="space-y-1">
+                              <div className="surface-well h-1.5 rounded-full overflow-hidden">
+                                <div
+                                  className={`h-full rounded-full transition-all duration-300 ${
+                                    aWins
+                                      ? "bg-emerald-500"
+                                      : "bg-emerald-500/45"
+                                  }`}
+                                  style={{ width: `${pctA}%` }}
+                                />
+                              </div>
+                              <div className="surface-well h-1.5 rounded-full overflow-hidden">
+                                <div
+                                  className={`h-full rounded-full transition-all duration-300 ${
+                                    bWins ? "bg-sky-400" : "bg-sky-400/45"
+                                  }`}
+                                  style={{ width: `${pctB}%` }}
+                                />
+                              </div>
+                            </div>
+
+                            <span
+                              title={row.tooltipB}
+                              className={`text-center py-0.5 rounded-md font-mono-code text-[12.5px] font-extrabold tabular-nums ${
+                                bWins ? skyStrong : "surface-well ink-secondary"
+                              }`}
+                            >
+                              {row.displayB}
                             </span>
                           </div>
                         </div>
                       );
                     })}
                   </div>
+                )}
+
+                {/* 3-Column Equal-Height Attribute Comparison Matrix */}
+                <div
+                  className={`grid items-stretch gap-2.5 ${
+                    coreGrouped.columns.length === 1
+                      ? "grid-cols-1"
+                      : coreGrouped.columns.length === 2
+                      ? "grid-cols-1 md:grid-cols-2"
+                      : "grid-cols-1 md:grid-cols-2 lg:grid-cols-3"
+                  }`}
+                >
+                  {coreGrouped.columns.map((col) => {
+                    const avgDiff = col.avgA - col.avgB;
+                    return (
+                      <section
+                        key={col.label}
+                        className="surface-card h-full rounded-xl overflow-hidden flex flex-col min-w-0"
+                      >
+                        <div className="px-3 py-2 surface-elevated flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <h3 className="text-[11px] font-extrabold uppercase tracking-wider ink-secondary truncate">
+                              {col.label}
+                            </h3>
+                            <span className="text-[10px] font-mono-code ink-muted tabular-nums">
+                              {col.rows.length}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-1 font-mono-code text-[11px] font-bold tabular-nums shrink-0">
+                            <span
+                              className={
+                                avgDiff > 0.05
+                                  ? dark
+                                    ? "text-emerald-400"
+                                    : "text-emerald-600"
+                                  : "ink-secondary"
+                              }
+                            >
+                              {col.avgA.toFixed(1)}
+                            </span>
+                            <span className="text-[9.5px] ink-muted font-normal">
+                              vs
+                            </span>
+                            <span
+                              className={
+                                avgDiff < -0.05
+                                  ? dark
+                                    ? "text-sky-400"
+                                    : "text-sky-600"
+                                  : "ink-secondary"
+                              }
+                            >
+                              {col.avgB.toFixed(1)}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="p-1.5 flex-1 flex flex-col gap-0.5">
+                          {col.rows.map((r) => renderDivergingRow(r, false))}
+                        </div>
+                      </section>
+                    );
+                  })}
                 </div>
               </div>
-            )}
-          </>
-        )}
-      </div>
+            );
+          }
+
+          // Hidden / Positions / Fitness / Diff tabs: Crisp Balanced 2-Column Diverging Grid
+          return (
+            <div className="surface-card rounded-xl overflow-hidden min-w-0">
+              <div className="px-3 py-1.5 surface-elevated flex items-center justify-between text-[10.5px] font-bold uppercase tracking-wider ink-muted">
+                <span>
+                  {activeTab === "diff"
+                    ? "Xếp theo chênh lệch lớn nhất"
+                    : COMPARE_TABS.find((t) => t.id === activeTab)?.label}
+                </span>
+                <span className="font-mono-code tabular-nums">
+                  <span className={dark ? "text-emerald-400" : "text-emerald-600"}>
+                    {shortA}
+                  </span>
+                  <span className="mx-1.5">◀ ▶</span>
+                  <span className={dark ? "text-sky-400" : "text-sky-600"}>
+                    {shortB}
+                  </span>
+                </span>
+              </div>
+
+              <div className="p-2 grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-0.5">
+                {visibleRows.map((r) =>
+                  renderDivergingRow(r, activeTab === "diff")
+                )}
+              </div>
+            </div>
+          );
+        })()
+      )}
     </div>
   );
 };
