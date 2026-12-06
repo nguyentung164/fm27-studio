@@ -870,19 +870,26 @@ export function OppositionScoutView({
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-              {analysis.tacticalTips.map((tip, idx) => (
-                <div
-                  key={idx}
-                  className="surface-elevated rounded-lg px-3 py-2 flex items-start gap-2 min-w-0"
-                >
-                  <span className="h-4.5 w-4.5 rounded-md bg-accent-soft text-accent text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
-                    {idx + 1}
-                  </span>
-                  <p className="text-[12px] leading-snug ink-primary min-w-0">
-                    {tip}
-                  </p>
-                </div>
-              ))}
+              {analysis.tacticalTips.map((tip, idx) => {
+                const spanFull =
+                  analysis.tacticalTips.length % 2 === 1 &&
+                  idx === analysis.tacticalTips.length - 1;
+                return (
+                  <div
+                    key={idx}
+                    className={`surface-elevated rounded-lg px-3 py-2 flex items-start gap-2 min-w-0 ${
+                      spanFull ? "md:col-span-2" : ""
+                    }`}
+                  >
+                    <span className="h-4.5 w-4.5 rounded-md bg-accent-soft text-accent text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
+                      {idx + 1}
+                    </span>
+                    <p className="text-[12px] leading-snug ink-primary min-w-0">
+                      {tip}
+                    </p>
+                  </div>
+                );
+              })}
             </div>
           </section>
 
@@ -989,7 +996,7 @@ export function OppositionScoutView({
                     <div className="text-[9.5px] font-bold uppercase tracking-widest text-center ink-muted">
                       Hàng công ({bestXIRows.ATT.length})
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 max-w-3xl mx-auto">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 max-w-4xl mx-auto">
                       {bestXIRows.ATT.map(renderBestXISlot)}
                     </div>
                   </div>
@@ -1001,7 +1008,7 @@ export function OppositionScoutView({
                     <div className="text-[9.5px] font-bold uppercase tracking-widest text-center ink-muted">
                       Tuyến giữa ({bestXIRows.MID.length})
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 max-w-3xl mx-auto">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 max-w-4xl mx-auto">
                       {bestXIRows.MID.map(renderBestXISlot)}
                     </div>
                   </div>
@@ -1241,7 +1248,7 @@ export function OppositionScoutView({
                           </div>
 
                           <div className="flex items-center gap-1 shrink-0">
-                            <span className="text-[10px] font-medium ink-muted max-w-[48px] truncate">
+                            <span className="text-[10px] font-medium ink-muted max-w-[76px] truncate">
                               {item.player.position || "—"}
                             </span>
                             <span

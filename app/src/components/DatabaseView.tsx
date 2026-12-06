@@ -2695,7 +2695,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                       commitIndexAndScan();
                     }
                   }}
-                  placeholder="Tìm tên không dấu hoặc UID (quét tự động 900 bản ghi)..."
+                  placeholder="Lọc nhanh theo tên hoặc UID..."
                   className="flex-1 bg-transparent outline-none text-[12px] ink-primary placeholder:text-[var(--ink-muted)] disabled:opacity-50 min-w-0"
                 />
                 {query && (

@@ -1855,7 +1855,9 @@ export const SquadView: React.FC<SquadViewProps> = ({
                                 className="text-[12.5px] font-bold ink-primary truncate"
                                 title={`${slot.category.label} · ${slot.category.enLabel}`}
                               >
-                                {slot.category.label}
+                                {slot.category.label.includes(" — ")
+                                  ? slot.category.label.split(" — ").slice(1).join(" — ")
+                                  : slot.category.label}
                               </h3>
                             </div>
                           </div>
@@ -3166,7 +3168,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       </button>
                     </th>
 
-                    <th className="py-2 px-2.5 min-w-[170px]">
+                    <th className="py-2 px-2.5 min-w-[205px]">
                       <button
                         type="button"
                         onClick={() => toggleSort("name")}
@@ -3226,7 +3228,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       </button>
                     </th>
 
-                    <th className="py-2 px-2 w-32">
+                    <th className="py-2 px-2 w-24">
                       <button
                         type="button"
                         onClick={() => toggleSort("gap")}
@@ -3242,7 +3244,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                     </th>
 
                     {hasFitnessData && (
-                      <th className="py-2 px-2 w-36">
+                      <th className="py-2 px-2 w-32">
                         <button
                           type="button"
                           onClick={() => toggleSort("condition")}
@@ -3259,7 +3261,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                     )}
 
                     {hasContractData && (
-                      <th className="py-2 px-2 w-28 text-right whitespace-nowrap">
+                      <th className="py-2 px-2 w-24 text-right whitespace-nowrap">
                         Lương / HĐ
                       </th>
                     )}

@@ -1619,7 +1619,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
               <div className="overflow-x-auto">
                 <div className="min-w-[490px]">
                   {/* Table Header Strip (Zero Borders) */}
-                  <div className="px-3 py-1.5 surface-well grid grid-cols-[minmax(130px,1.5fr)_64px_minmax(110px,1.3fr)_64px_64px] items-center gap-2 text-[10.5px] font-bold uppercase tracking-wider ink-muted">
+                  <div className="px-3 py-1.5 surface-well grid grid-cols-[minmax(130px,1.4fr)_86px_minmax(110px,1.2fr)_64px_86px] items-center gap-2 text-[10.5px] font-bold uppercase tracking-wider ink-muted">
                     <div>Chỉ số</div>
                     <div className="text-right truncate text-accent">
                       {shortA}
@@ -1657,7 +1657,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
                       return (
                         <div
                           key={row.key}
-                          className="row-zebra row-interactive px-3 py-1.5 grid grid-cols-[minmax(130px,1.5fr)_64px_minmax(110px,1.3fr)_64px_64px] items-center gap-2"
+                          className="row-zebra row-interactive px-3 py-1.5 grid grid-cols-[minmax(130px,1.4fr)_86px_minmax(110px,1.2fr)_64px_86px] items-center gap-2"
                         >
                           {/* Attribute Name + Inline SubGroup */}
                           <div className="min-w-0 flex items-center gap-1.5">

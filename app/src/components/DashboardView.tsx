@@ -283,6 +283,15 @@ const QUICK_ACTIONS: QuickActionDef[] = [
     toneDark: "text-teal-400 bg-teal-400/12",
     toneLight: "text-teal-600 bg-teal-500/12",
   },
+  {
+    action: "TeamRemoveAllBans",
+    target: "team",
+    title: "Gỡ toàn bộ án treo giò",
+    sub: "Xóa sạch thẻ đỏ, cấm thi đấu và án kỷ luật toàn đội",
+    icon: Ban,
+    toneDark: "text-rose-400 bg-rose-400/12",
+    toneLight: "text-rose-600 bg-rose-500/12",
+  },
 ];
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
