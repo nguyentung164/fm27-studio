@@ -1837,7 +1837,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <article
                         key={slot.category.id}
                         style={getSlotCardTintStyle(slot, dark)}
-                        className="surface-card rounded-xl p-3 flex flex-col gap-2 min-w-0"
+                        className="surface-card h-full rounded-xl p-3 flex flex-col justify-between gap-2 min-w-0"
                       >
                         {/* Row 1: Category Title + Compact Stars & Score */}
                         <div className="flex items-start justify-between gap-2 min-w-0">

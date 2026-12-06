@@ -3144,8 +3144,26 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
             { label: `Đặt ${currencySymbol}1B`, v: Math.min(maxVal, 1_000_000_000) },
           ];
 
+      const normCurrName = normalizeSearch(f.name);
+      const isTransferField = /\b(chuyen nhuong|transfer)\b/i.test(normCurrName);
+      const isScoutingField = /\b(tuyen trach|scout)\b/i.test(normCurrName);
+      const currencyRoleHint = isBalanceField
+        ? "Tổng số dư ngân quỹ CLB"
+        : isTransferField
+        ? "Quỹ mua sắm chuyển nhượng"
+        : isScoutingField || isScoutingCurrency
+        ? "Quỹ tuyển trạch & di chuyển"
+        : isTicketCurrency
+        ? "Giá vé / Doanh thu trận đấu"
+        : isBonusCurrency
+        ? "Khoản thưởng hợp đồng"
+        : "Ngân sách tài chính CLB";
+      const currencySubtitle = pathLabel
+        ? `${pathLabel} · ${currencyRoleHint}`
+        : currencyRoleHint;
+
       return (
-        <div key={f.id} className={`${cardTone} p-3 flex flex-col gap-2`}>
+        <div key={f.id} className={`${cardTone} h-full p-3 flex flex-col justify-between gap-2`}>
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
@@ -3154,9 +3172,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 </span>
                 {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
               </div>
-              {pathLabel && (
-                <div className="text-[10px] ink-muted truncate mt-0.5">{pathLabel}</div>
-              )}
+              <div className="text-[10px] ink-muted truncate mt-0.5">{currencySubtitle}</div>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
               {renderCardBadges(f, val, vaultRec, freezeRule)}
@@ -3253,7 +3269,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         : "Đơn vị mỗi tuần";
 
       return (
-        <div key={f.id} className={`${cardTone} p-3 flex flex-col gap-2`}>
+        <div key={f.id} className={`${cardTone} h-full p-3 flex flex-col justify-between gap-2`}>
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
@@ -3317,8 +3333,12 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       const maxVal = f.max ?? 10000;
       const pct = Math.max(0, Math.min(100, Math.round((safeNum / maxVal) * 100)));
 
+      const fitnessSubtitle = pathLabel
+        ? `${pathLabel} · Thang 0–10,000`
+        : "Thang 0–10,000 · càng cao càng sung sức";
+
       return (
-        <div key={f.id} className={`${cardTone} p-3 flex flex-col gap-2`}>
+        <div key={f.id} className={`${cardTone} h-full p-3 flex flex-col justify-between gap-2`}>
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
@@ -3327,9 +3347,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 </span>
                 {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
               </div>
-              {pathLabel && (
-                <div className="text-[10px] ink-muted truncate mt-0.5">{pathLabel}</div>
-              )}
+              <div className="text-[10px] ink-muted truncate mt-0.5">{fitnessSubtitle}</div>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
               {renderCardBadges(f, val, vaultRec, freezeRule)}
@@ -3400,7 +3418,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       const fTone = fatigueTone(safeNum, dark);
 
       return (
-        <div key={f.id} className={`${cardTone} p-3 flex flex-col gap-2`}>
+        <div key={f.id} className={`${cardTone} h-full p-3 flex flex-col justify-between gap-2`}>
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
@@ -3409,7 +3427,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 </span>
                 {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
               </div>
-              <div className="text-[10px] ink-muted mt-0.5">
+              <div className="text-[10px] ink-muted truncate mt-0.5">
                 {pathLabel ? `${pathLabel} · ` : ""}Giá trị càng thấp càng khỏe
               </div>
             </div>
@@ -3521,7 +3539,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         : [];
 
       return (
-        <div key={f.id} className={`${cardTone} p-3 flex flex-col justify-between gap-2`}>
+        <div key={f.id} className={`${cardTone} h-full p-3 flex flex-col justify-between gap-2`}>
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
@@ -3530,9 +3548,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 </span>
                 {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
               </div>
-              {pathLabel && (
-                <div className="text-[10px] ink-muted truncate mt-0.5">{pathLabel}</div>
-              )}
+              <div className="text-[10px] ink-muted truncate mt-0.5">
+                {pathLabel || "Lựa chọn theo danh mục FM27"}
+              </div>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
               {renderCardBadges(f, val, vaultRec, freezeRule)}
@@ -3719,7 +3737,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       const unit = f.unit || "cm";
 
       return (
-        <div key={f.id} className={`${cardTone} p-3 flex flex-col gap-2`}>
+        <div key={f.id} className={`${cardTone} h-full p-3 flex flex-col justify-between gap-2`}>
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
@@ -3728,9 +3746,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 </span>
                 {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
               </div>
-              {pathLabel && (
-                <div className="text-[10px] ink-muted truncate mt-0.5">{pathLabel}</div>
-              )}
+              <div className="text-[10px] ink-muted truncate mt-0.5">
+                {pathLabel ? `${pathLabel} · ` : ""}Thông số đo ({unit})
+              </div>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
               {renderCardBadges(f, val, vaultRec, freezeRule)}
@@ -3810,7 +3828,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       return (
         <div
           key={f.id}
-          className={`${cardTone} px-3 py-2.5 flex items-center justify-between gap-2.5`}
+          className={`${cardTone} h-full px-3 py-2.5 flex items-center justify-between gap-2.5`}
         >
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
@@ -3819,9 +3837,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
               </span>
               {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
             </div>
-            {pathLabel && (
-              <div className="text-[10.5px] ink-muted truncate mt-0.5">{pathLabel}</div>
-            )}
+            <div className="text-[10px] ink-muted truncate mt-0.5">
+              {pathLabel || (checked ? "Trạng thái: Đang bật" : "Trạng thái: Đang tắt")}
+            </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -3909,7 +3927,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         return (
           <div
             key={f.id}
-            className={`${cardTone} px-4 py-3 flex items-center justify-between gap-3`}
+            className={`${cardTone} h-full px-3.5 py-3 flex items-center justify-between gap-3`}
           >
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
@@ -3918,9 +3936,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 </span>
                 <Lock className="w-3 h-3 ink-muted shrink-0" />
               </div>
-              {pathLabel && (
-                <div className="text-[10.5px] ink-muted truncate mt-0.5">{pathLabel}</div>
-              )}
+              <div className="text-[10px] ink-muted truncate mt-0.5">
+                {pathLabel || "Màu hiển thị chính thức"}
+              </div>
             </div>
             {resolvedHex ? (
               <div className="inline-flex items-center gap-2.5 surface-elevated px-2.5 py-1.5 rounded-[10px] shrink-0">
@@ -3954,7 +3972,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       }
 
       return (
-        <div key={f.id} className={`${cardTone} p-3 flex flex-col gap-2`}>
+        <div key={f.id} className={`${cardTone} h-full p-3 flex flex-col justify-between gap-2`}>
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
@@ -3963,9 +3981,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                   {f.name}
                 </span>
               </div>
-              {pathLabel && (
-                <div className="text-[10px] ink-muted truncate mt-0.5">{pathLabel}</div>
-              )}
+              <div className="text-[10px] ink-muted truncate mt-0.5">
+                {pathLabel || "Mã màu hiển thị (Hex / RGB)"}
+              </div>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
               {renderCardBadges(f, resolvedHex ?? val, vaultRec, freezeRule)}
@@ -4162,7 +4180,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         return (
           <div
             key={f.id}
-            className={`${cardTone} px-4 py-3 flex items-center justify-between gap-3`}
+            className={`${cardTone} h-full px-3.5 py-3 flex items-center justify-between gap-3`}
           >
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
@@ -4172,9 +4190,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 </span>
                 <Lock className="w-3 h-3 ink-muted shrink-0" />
               </div>
-              {pathLabel && (
-                <div className="text-[10.5px] ink-muted truncate mt-0.5">{pathLabel}</div>
-              )}
+              <div className="text-[10px] ink-muted truncate mt-0.5">
+                {pathLabel || "Mốc thời gian FM27 (Chỉ đọc)"}
+              </div>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
               {age !== null && (
@@ -4203,7 +4221,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       ];
 
       return (
-        <div key={f.id} className={`${cardTone} p-3 flex flex-col gap-2`}>
+        <div key={f.id} className={`${cardTone} h-full p-3 flex flex-col justify-between gap-2`}>
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
@@ -4212,9 +4230,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                   {f.name}
                 </span>
               </div>
-              {pathLabel && (
-                <div className="text-[10px] ink-muted truncate mt-0.5">{pathLabel}</div>
-              )}
+              <div className="text-[10px] ink-muted truncate mt-0.5">
+                {pathLabel || "Mốc thời gian FM27 (GameDate)"}
+              </div>
             </div>
             <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
               {renderCardBadges(f, val, vaultRec, freezeRule)}
@@ -4306,7 +4324,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       const dbTypeLabel = getDbTableTypeLabel(f.dbTableType);
 
       return (
-        <div key={f.id} className={`${cardTone} p-3 flex flex-col gap-2`}>
+        <div key={f.id} className={`${cardTone} h-full p-3 flex flex-col justify-between gap-2`}>
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
@@ -4319,11 +4337,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 </span>
                 {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
               </div>
-              {pathLabel && (
-                <div className="text-[10px] ink-muted truncate mt-0.5">
-                  {pathLabel}
-                </div>
-              )}
+              <div className="text-[10px] ink-muted truncate mt-0.5">
+                {pathLabel || `Liên kết bản ghi ${dbTypeLabel}`}
+              </div>
             </div>
             <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
               {renderCardBadges(f, val, vaultRec, freezeRule)}
@@ -4400,7 +4416,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       const nationName = resolveNationName(safeNum);
 
       return (
-        <div key={f.id} className={`${cardTone} p-3 flex flex-col gap-2`}>
+        <div key={f.id} className={`${cardTone} h-full p-3 flex flex-col justify-between gap-2`}>
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
@@ -4409,9 +4425,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 </span>
                 {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
               </div>
-              {pathLabel && (
-                <div className="text-[10px] ink-muted truncate mt-0.5">{pathLabel}</div>
-              )}
+              <div className="text-[10px] ink-muted truncate mt-0.5">
+                {pathLabel || "Mã quốc tịch trong DB FM27"}
+              </div>
             </div>
             {renderCardBadges(f, val, vaultRec, freezeRule)}
           </div>
@@ -4507,8 +4523,22 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         commitFieldChange(f, String(next));
       };
 
+      const numericSubtitle =
+        pathLabel ||
+        (sem === "reputation10k"
+          ? "Thang danh tiếng 0–10,000"
+          : sem === "ability200"
+          ? "Thang năng lực 1–200"
+          : sem === "attr20"
+          ? "Thang chỉ số 1–20"
+          : sem === "percentage"
+          ? "Tỷ lệ phần trăm (%)"
+          : sem === "capacity"
+          ? "Sức chứa / Quy mô"
+          : "Thông số định lượng");
+
       return (
-        <div key={f.id} className={`${cardTone} p-3 flex flex-col gap-2`}>
+        <div key={f.id} className={`${cardTone} h-full p-3 flex flex-col justify-between gap-2`}>
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
@@ -4517,9 +4547,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 </span>
                 {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
               </div>
-              {pathLabel && (
-                <div className="text-[10px] ink-muted truncate mt-0.5">{pathLabel}</div>
-              )}
+              <div className="text-[10px] ink-muted truncate mt-0.5">{numericSubtitle}</div>
             </div>
             {renderCardBadges(f, val, vaultRec, freezeRule)}
           </div>
@@ -4611,7 +4639,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     return (
       <div
         key={f.id}
-        className={`${cardTone} px-4 py-3 flex items-center justify-between gap-3`}
+        className={`${cardTone} h-full px-3.5 py-3 flex items-center justify-between gap-3`}
       >
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
@@ -4620,9 +4648,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
             </span>
             {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
           </div>
-          {pathLabel && (
-            <div className="text-[10.5px] ink-muted truncate mt-0.5">{pathLabel}</div>
-          )}
+          <div className="text-[10px] ink-muted truncate mt-0.5">
+            {pathLabel || (f.isReadOnly ? "Thông tin chỉ đọc" : "Trường văn bản hiển thị")}
+          </div>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -5662,7 +5690,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
 
           {/* Non-numeric fields that landed on attributes/coaching tab render cleanly as cards */}
           {colExtraNonNumeric.length > 0 && (
-            <div className="grid items-start grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            <div className="grid items-stretch grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
               {colExtraNonNumeric.map(renderGeneralFieldCard)}
             </div>
           )}
@@ -5843,7 +5871,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
             )}
 
           <div
-            className={`grid items-start gap-2.5 ${
+            className={`grid items-stretch gap-2.5 ${
               isClub || hasWideCards
                 ? "grid-cols-1 md:grid-cols-2 xl:grid-cols-3"
                 : "grid-cols-1 md:grid-cols-2 lg:grid-cols-3"
