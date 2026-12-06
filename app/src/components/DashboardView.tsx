@@ -8,12 +8,12 @@ import {
   Building2,
   Calendar,
   CalendarPlus,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   ChevronUp,
   Crown,
-  Eye,
   HeartPulse,
   Layers,
   Loader2,
@@ -27,6 +27,7 @@ import {
   User,
   Users,
   WifiOff,
+  X,
   Zap,
 } from "lucide-react";
 import {
@@ -174,55 +175,45 @@ function getAuditQuickActionMeta(
 ): {
   label: string;
   icon: React.ComponentType<{ className?: string }>;
-  btnCls: string;
+  iconCls: string;
 } {
   switch (action) {
     case "extend_contract":
       return {
         label: "Gia hạn +2 năm",
         icon: CalendarPlus,
-        btnCls: dark
-          ? "bg-violet-400/18 text-violet-200 hover:bg-violet-400/26"
-          : "bg-violet-500/15 text-violet-700 hover:bg-violet-500/24",
+        iconCls: dark ? "text-violet-400" : "text-violet-600",
       };
     case "peak_fitness":
       return {
         label: "Hồi thể lực",
         icon: Zap,
-        btnCls: dark
-          ? "bg-sky-400/18 text-sky-200 hover:bg-sky-400/26"
-          : "bg-sky-500/15 text-sky-700 hover:bg-sky-500/24",
+        iconCls: dark ? "text-sky-400" : "text-sky-600",
       };
     case "heal_injury":
       return {
         label: "Chữa chấn thương",
         icon: HeartPulse,
-        btnCls: dark
-          ? "bg-emerald-400/18 text-emerald-200 hover:bg-emerald-400/26"
-          : "bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/24",
+        iconCls: dark ? "text-emerald-400" : "text-emerald-600",
       };
     case "remove_ban":
       return {
         label: "Gỡ treo giò",
         icon: Ban,
-        btnCls: dark
-          ? "bg-amber-400/18 text-amber-200 hover:bg-amber-400/26"
-          : "bg-amber-500/16 text-amber-800 hover:bg-amber-500/25",
+        iconCls: dark ? "text-amber-400" : "text-amber-600",
       };
     case "clear_unhappiness":
       return {
         label: "Xóa bất mãn",
         icon: Smile,
-        btnCls: dark
-          ? "bg-teal-400/18 text-teal-200 hover:bg-teal-400/26"
-          : "bg-teal-500/15 text-teal-700 hover:bg-teal-500/24",
+        iconCls: dark ? "text-cyan-400" : "text-cyan-600",
       };
     case "open_editor":
     default:
       return {
         label: "Mở Trình sửa",
         icon: ArrowUpRight,
-        btnCls: "btn-tonal",
+        iconCls: "text-[var(--ink-muted)] group-hover:text-[var(--accent)] transition-colors",
       };
   }
 }
@@ -301,7 +292,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   activeFreezeCount,
   onNavigate,
   onOpenPlayer,
-  onLoadViewed,
+  onLoadViewed: _onLoadViewed,
   onRunQuickAction,
   dark,
   staffCount,
@@ -318,6 +309,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const runningActionsRef = useRef<Record<string, boolean>>({});
   const [severityFilter, setSeverityFilter] = useState<"all" | AuditIssueSeverity>("all");
   const [categoryFilter, setCategoryFilter] = useState<"all" | AuditIssueCategory>("all");
+  const [showCategoryMenu, setShowCategoryMenu] = useState(false);
+  const categoryMenuRef = useRef<HTMLDivElement | null>(null);
   const [showAllAudit, setShowAllAudit] = useState(false);
   const [fixingIssueId, setFixingIssueId] = useState<string | null>(null);
 
@@ -415,6 +408,35 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       setCategoryFilter("all");
     }
   }, [categoryFilter, auditCategoryCounts]);
+
+  useEffect(() => {
+    if (!isReady || activeAuditCategories.length === 0) {
+      setShowCategoryMenu(false);
+    }
+  }, [isReady, activeAuditCategories.length]);
+
+  useEffect(() => {
+    if (!showCategoryMenu) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        categoryMenuRef.current &&
+        !categoryMenuRef.current.contains(event.target as Node)
+      ) {
+        setShowCategoryMenu(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setShowCategoryMenu(false);
+      }
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [showCategoryMenu]);
 
   const filteredAuditIssues = useMemo(
     () =>
@@ -731,11 +753,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   type="button"
                   disabled={!isReady}
                   title={!isReady ? "Cần kết nối và nạp Save FM27" : undefined}
-                  onClick={onLoadViewed}
+                  onClick={() => onNavigate("squad")}
                   className="btn-primary inline-flex items-center gap-1.5 py-1.5 px-3 rounded-lg text-[12px] cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
                 >
-                  <Eye className="w-3.5 h-3.5" />
-                  Đọc màn hình FM27
+                  <Users className="w-3.5 h-3.5" />
+                  Đội hình
                 </button>
                 <button
                   type="button"
@@ -1103,98 +1125,195 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
 
-        {/* Single Clean Filter Row (Severity + Categories) */}
+        {/* Single Clean Filter Row (Severity Tabs + Category Dropdown) */}
         {isReady && auditReport.issues.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {/* Severity Pills */}
-            <div className="surface-well p-0.5 rounded-xl inline-flex flex-wrap items-center gap-0.5">
-              {(
-                [
-                  { id: "all", label: "Tất cả", count: auditReport.issues.length },
-                  {
-                    id: "critical",
-                    label: "Nguy cấp",
-                    count: auditReport.summary.critical,
-                  },
-                  {
-                    id: "warning",
-                    label: "Cảnh báo",
-                    count: auditReport.summary.warning,
-                  },
-                  { id: "info", label: "Lưu ý", count: auditReport.summary.info },
-                ] as const
-              ).map((item) => {
-                const active = severityFilter === item.id;
-                const activeTone =
-                  item.id === "critical"
-                    ? dark
-                      ? "bg-rose-400/20 text-rose-300"
-                      : "bg-rose-500/18 text-rose-700"
-                    : item.id === "warning"
-                    ? dark
-                      ? "bg-amber-400/20 text-amber-300"
-                      : "bg-amber-500/18 text-amber-700"
-                    : item.id === "info"
-                    ? dark
-                      ? "bg-sky-400/20 text-sky-300"
-                      : "bg-sky-500/18 text-sky-700"
-                    : dark
-                    ? "surface-elevated ink-primary"
-                    : "surface-card ink-primary";
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setSeverityFilter(item.id)}
-                    className={`py-1 px-2.5 rounded-lg text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1 tabular-nums leading-tight ${
-                      active
-                        ? activeTone
-                        : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
-                    }`}
-                  >
-                    <span>{item.label}</span>
-                    <span className="opacity-70">{item.count}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Category Pills */}
-            {activeAuditCategories.length > 0 && (
-              <div className="surface-well p-0.5 rounded-xl inline-flex flex-wrap items-center gap-0.5">
-                <button
-                  type="button"
-                  onClick={() => setCategoryFilter("all")}
-                  className={`py-1 px-2.5 rounded-lg text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap leading-tight ${
-                    categoryFilter === "all"
+          <div className="flex items-center justify-between gap-2">
+            {/* Left: 4 Compact Severity Tabs */}
+            <div className="min-w-0 overflow-x-auto no-scrollbar">
+              <div className="surface-well p-0.5 rounded-lg inline-flex items-center gap-0.5">
+                {(
+                  [
+                    { id: "all", label: "Tất cả", count: auditReport.issues.length },
+                    {
+                      id: "critical",
+                      label: "Nguy cấp",
+                      count: auditReport.summary.critical,
+                    },
+                    {
+                      id: "warning",
+                      label: "Cảnh báo",
+                      count: auditReport.summary.warning,
+                    },
+                    { id: "info", label: "Lưu ý", count: auditReport.summary.info },
+                  ] as const
+                ).map((item) => {
+                  const active = severityFilter === item.id;
+                  const activeTone =
+                    item.id === "critical"
                       ? dark
-                        ? "surface-elevated ink-primary"
-                        : "surface-card ink-primary"
-                      : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
-                  }`}
-                >
-                  Mọi nhóm
-                </button>
-                {activeAuditCategories.map((cat) => {
-                  const active = categoryFilter === cat;
+                        ? "bg-rose-400/20 text-rose-300"
+                        : "bg-rose-500/18 text-rose-700"
+                      : item.id === "warning"
+                      ? dark
+                        ? "bg-amber-400/20 text-amber-300"
+                        : "bg-amber-500/18 text-amber-700"
+                      : item.id === "info"
+                      ? dark
+                        ? "bg-sky-400/20 text-sky-300"
+                        : "bg-sky-500/18 text-sky-700"
+                      : dark
+                      ? "surface-elevated ink-primary"
+                      : "surface-card ink-primary";
                   return (
                     <button
-                      key={cat}
+                      key={item.id}
                       type="button"
-                      onClick={() => setCategoryFilter(cat)}
-                      className={`py-1 px-2.5 rounded-lg text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1 tabular-nums leading-tight ${
+                      onClick={() => setSeverityFilter(item.id)}
+                      className={`h-6.5 px-2.5 rounded-md text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1 tabular-nums leading-none ${
                         active
-                          ? dark
-                            ? "surface-elevated text-accent"
-                            : "surface-card text-accent"
+                          ? activeTone
                           : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
                       }`}
                     >
-                      <span>{AUDIT_CATEGORY_LABELS[cat]}</span>
-                      <span className="opacity-70">{auditCategoryCounts[cat]}</span>
+                      <span>{item.label}</span>
+                      <span className="opacity-70">{item.count}</span>
                     </button>
                   );
                 })}
+              </div>
+            </div>
+
+            {/* Right: Sleek Custom Tonal Category Dropdown */}
+            {activeAuditCategories.length > 0 && (
+              <div
+                ref={categoryMenuRef}
+                className="relative shrink-0 inline-flex items-center gap-1"
+              >
+                <button
+                  type="button"
+                  onClick={() => setShowCategoryMenu((open) => !open)}
+                  aria-haspopup="menu"
+                  aria-expanded={showCategoryMenu}
+                  title="Lọc cảnh báo theo nhóm vấn đề"
+                  className={`h-7.5 px-2.5 rounded-lg text-[11.5px] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap tabular-nums transition ${
+                    categoryFilter !== "all"
+                      ? "bg-accent-soft text-accent font-semibold hover:brightness-110"
+                      : showCategoryMenu
+                      ? "bg-accent-soft text-accent font-semibold"
+                      : "btn-tonal font-semibold"
+                  }`}
+                >
+                  <span className="truncate max-w-[190px]">
+                    {categoryFilter === "all"
+                      ? "Nhóm: Tất cả"
+                      : `Nhóm: ${AUDIT_CATEGORY_LABELS[categoryFilter]} · ${auditCategoryCounts[categoryFilter]}`}
+                  </span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 shrink-0 opacity-75 transition-transform ${
+                      showCategoryMenu ? "rotate-180" : ""
+                    }`}
+                  />
+                </button>
+
+                {categoryFilter !== "all" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCategoryFilter("all");
+                      setShowCategoryMenu(false);
+                    }}
+                    title="Xóa lọc nhóm"
+                    aria-label="Xóa lọc nhóm"
+                    className="btn-ghost h-7.5 w-7 rounded-lg inline-flex items-center justify-center cursor-pointer transition shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+
+                {showCategoryMenu && (
+                  <div
+                    role="menu"
+                    aria-label="Lọc theo nhóm cảnh báo"
+                    className="surface-modal absolute right-0 top-8.5 z-40 w-[240px] max-w-[calc(100vw-2rem)] rounded-2xl p-1.5 animate-enter"
+                  >
+                    <div className="px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
+                      Nhóm chẩn đoán
+                    </div>
+                    <div className="space-y-0.5">
+                      <button
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={categoryFilter === "all"}
+                        onClick={() => {
+                          setCategoryFilter("all");
+                          setShowCategoryMenu(false);
+                        }}
+                        className={`w-full text-left px-2.5 py-1.5 rounded-[10px] text-[12px] font-semibold flex items-center justify-between gap-2 transition cursor-pointer ${
+                          categoryFilter === "all"
+                            ? "bg-accent-soft text-accent"
+                            : "row-interactive ink-primary"
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                          <Check
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              categoryFilter === "all" ? "opacity-100" : "opacity-0"
+                            }`}
+                          />
+                          <span className="truncate">Mọi nhóm</span>
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded-md text-[10.5px] font-bold tabular-nums leading-none shrink-0 ${
+                            categoryFilter === "all"
+                              ? "bg-accent-soft text-accent"
+                              : "surface-well ink-secondary"
+                          }`}
+                        >
+                          {auditReport.issues.length}
+                        </span>
+                      </button>
+
+                      {activeAuditCategories.map((cat) => {
+                        const active = categoryFilter === cat;
+                        return (
+                          <button
+                            key={cat}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={active}
+                            onClick={() => {
+                              setCategoryFilter(cat);
+                              setShowCategoryMenu(false);
+                            }}
+                            className={`w-full text-left px-2.5 py-1.5 rounded-[10px] text-[12px] font-semibold flex items-center justify-between gap-2 transition cursor-pointer ${
+                              active
+                                ? "bg-accent-soft text-accent"
+                                : "row-interactive ink-primary"
+                            }`}
+                          >
+                            <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                              <Check
+                                className={`w-3.5 h-3.5 shrink-0 ${
+                                  active ? "opacity-100" : "opacity-0"
+                                }`}
+                              />
+                              <span className="truncate">{AUDIT_CATEGORY_LABELS[cat]}</span>
+                            </span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded-md text-[10.5px] font-bold tabular-nums leading-none shrink-0 ${
+                                active
+                                  ? "bg-accent-soft text-accent"
+                                  : "surface-well ink-secondary"
+                              }`}
+                            >
+                              {auditCategoryCounts[cat]}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1247,7 +1366,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
           )
         ) : (
-          <div className="space-y-1.5">
+          <div className="space-y-1">
             {visibleAuditIssues.map((issue) => {
               const sev = getAuditSeverityMeta(issue.severity, dark);
               const actionMeta = getAuditQuickActionMeta(issue.quickAction, dark);
@@ -1257,7 +1376,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               return (
                 <div
                   key={issue.id}
-                  className="surface-elevated rounded-lg px-3 py-2 flex items-center justify-between gap-2.5 min-w-0"
+                  className="row-zebra row-interactive rounded-xl px-3 py-2 flex items-center justify-between gap-2.5 min-w-0"
                 >
                   {/* Single-Line Compact Issue Summary */}
                   <div className="flex items-center gap-1.5 min-w-0 flex-1">
@@ -1309,12 +1428,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           : `${actionMeta.label} cho ${issue.playerName}`
                       }
                       onClick={() => handleAuditQuickFix(issue)}
-                      className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11px] font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed ${actionMeta.btnCls}`}
+                      className="btn-tonal group h-7 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                     >
                       {isFixing ? (
-                        <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-accent" />
                       ) : (
-                        <ActionIcon className="w-3 h-3 shrink-0" />
+                        <ActionIcon
+                          className={`w-3.5 h-3.5 shrink-0 ${actionMeta.iconCls}`}
+                        />
                       )}
                       <span>{isFixing ? "Đang xử lý..." : actionMeta.label}</span>
                     </button>

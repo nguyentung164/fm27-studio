@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArchiveRestore,
   ArrowRight,
@@ -173,6 +173,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
 }) => {
   const [subTab, setSubTab] = useState<VaultSubTab>("vault");
   const [category, setCategory] = useState<CategoryFilter>("all");
+  const [categoryMenuOpen, setCategoryMenuOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [actionSearch, setActionSearch] = useState("");
   const [showRestored, setShowRestored] = useState(false);
@@ -181,6 +182,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
   const [confirmClearRestored, setConfirmClearRestored] = useState(false);
   const [confirmClearActionLog, setConfirmClearActionLog] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const categoryMenuRef = useRef<HTMLDivElement | null>(null);
 
   const hasActiveSave = Boolean(saveGuid);
 
@@ -264,7 +266,34 @@ export const VaultView: React.FC<VaultViewProps> = ({
     setConfirmRestoreAll(false);
     setConfirmClearRestored(false);
     setConfirmClearActionLog(false);
+    setCategoryMenuOpen(false);
   }, [subTab, saveGuid, showAllSaves]);
+
+  useEffect(() => {
+    if (!categoryMenuOpen) return;
+    const handleMouseDown = (e: MouseEvent) => {
+      if (
+        categoryMenuRef.current &&
+        !categoryMenuRef.current.contains(e.target as Node)
+      ) {
+        setCategoryMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setCategoryMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("keydown", handleKeyDown, true);
+    return () => {
+      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("keydown", handleKeyDown, true);
+    };
+  }, [categoryMenuOpen]);
 
   useEffect(() => {
     if (
@@ -511,6 +540,8 @@ export const VaultView: React.FC<VaultViewProps> = ({
     : "bg-amber-600/12 text-amber-700";
 
   const hasSearchFilter = search.trim().length > 0;
+  const activeCategoryLabel =
+    CATEGORY_FILTERS.find((f) => f.id === category)?.label ?? "Tất cả";
 
   return (
     <div className="space-y-2.5 min-w-0 animate-enter">
@@ -739,74 +770,198 @@ export const VaultView: React.FC<VaultViewProps> = ({
         </div>
       )}
 
-      {/* Single Unified Tab + Category + Search Bar */}
-      <div className="surface-card rounded-xl px-3 py-2 space-y-2 min-w-0">
-        <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
-          {/* Sub-tabs */}
-          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-            <div className="surface-well p-0.5 rounded-lg inline-flex items-center gap-0.5">
-              <button
-                type="button"
-                onClick={() => setSubTab("vault")}
-                className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
-                  subTab === "vault"
-                    ? "bg-accent"
-                    : "ink-secondary hover:text-[var(--ink-primary)]"
-                }`}
-              >
-                <ArchiveRestore className="w-3.5 h-3.5" />
-                <span className="tabular-nums">
-                  Giá trị gốc đã lưu ({scopedRecords.length})
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setSubTab("actions")}
-                className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
-                  subTab === "actions"
-                    ? "bg-accent"
-                    : "ink-secondary hover:text-[var(--ink-primary)]"
-                }`}
-              >
-                <History className="w-3.5 h-3.5" />
-                <span className="tabular-nums">
-                  Nhật ký 1-Click ({scopedActionLog.length})
-                </span>
-              </button>
-            </div>
-
-            {hasActiveSave && hasOtherSaves && (
-              <button
-                type="button"
-                onClick={() => setShowAllSaves((v) => !v)}
-                className={`h-7 px-2.5 rounded-lg text-[11.5px] font-medium inline-flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
-                  showAllSaves ? `${foreignPill} font-semibold` : "btn-tonal"
-                }`}
-                title="Hiển thị thêm lịch sử từ các Save khác ở chế độ chỉ xem"
-              >
-                <Layers className="w-3 h-3" />
-                <span>Tất cả Save</span>
-                <span className="font-mono-code text-[10.5px] tabular-nums opacity-80">
-                  +{otherSaveRecordsCount + otherSaveActionsCount}
-                </span>
-              </button>
-            )}
+      {/* Unified Single-Row Control Bar */}
+      <div className="surface-card relative z-20 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 min-w-0">
+        {/* Left: Segmented Mode Switcher + Category Dropdown + All-Saves */}
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+          <div className="surface-well p-0.5 rounded-lg inline-flex items-center gap-0.5 shrink-0">
+            <button
+              type="button"
+              title="Giá trị gốc đã lưu"
+              onClick={() => setSubTab("vault")}
+              className={`h-6.5 px-2.5 rounded-[7px] text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+                subTab === "vault"
+                  ? dark
+                    ? "surface-elevated text-accent"
+                    : "surface-card text-accent"
+                  : "ink-secondary hover:ink-primary"
+              }`}
+            >
+              <ArchiveRestore className="w-3.5 h-3.5 shrink-0" />
+              <span className="tabular-nums">
+                Giá trị gốc ({scopedRecords.length})
+              </span>
+            </button>
+            <button
+              type="button"
+              title="Nhật ký 1-Click"
+              onClick={() => setSubTab("actions")}
+              className={`h-6.5 px-2.5 rounded-[7px] text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+                subTab === "actions"
+                  ? dark
+                    ? "surface-elevated text-accent"
+                    : "surface-card text-accent"
+                  : "ink-secondary hover:ink-primary"
+              }`}
+            >
+              <History className="w-3.5 h-3.5 shrink-0" />
+              <span className="tabular-nums">
+                Nhật ký ({scopedActionLog.length})
+              </span>
+            </button>
           </div>
 
-          {/* Right Controls depending on Sub-tab */}
-          {subTab === "vault" ? (
-            <div className="flex flex-wrap items-center gap-1.5">
+          {subTab === "vault" && (
+            <div ref={categoryMenuRef} className="relative">
               <button
                 type="button"
-                onClick={() => setShowRestored((v) => !v)}
-                className={`h-7 px-2.5 rounded-lg text-[11.5px] font-medium inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
-                  showRestored
-                    ? "bg-accent-soft text-accent font-semibold"
+                aria-haspopup="listbox"
+                aria-expanded={categoryMenuOpen}
+                onClick={() => setCategoryMenuOpen((v) => !v)}
+                className={`h-7.5 px-2.5 rounded-lg text-[11.5px] inline-flex items-center gap-1 transition cursor-pointer whitespace-nowrap ${
+                  category !== "all"
+                    ? "bg-accent-soft text-accent font-semibold hover:bg-[var(--accent-soft-hover)]"
                     : "btn-tonal"
                 }`}
               >
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>Hiện mục đã khôi phục</span>
+                <span
+                  className={
+                    category !== "all" ? "opacity-80 font-medium" : "ink-muted"
+                  }
+                >
+                  Loại:
+                </span>
+                <span>{activeCategoryLabel}</span>
+                {category !== "all" && categoryCounts[category] > 0 && (
+                  <span className="font-mono-code text-[10.5px] tabular-nums opacity-80">
+                    ({categoryCounts[category]})
+                  </span>
+                )}
+                <ChevronDown
+                  className={`w-3 h-3 shrink-0 opacity-75 transition-transform ${
+                    categoryMenuOpen ? "rotate-180" : ""
+                  }`}
+                />
+              </button>
+
+              {categoryMenuOpen && (
+                <div
+                  role="listbox"
+                  aria-label="Lọc theo loại đối tượng"
+                  className="surface-modal absolute left-0 top-[calc(100%+5px)] z-30 min-w-[200px] rounded-xl p-1 space-y-0.5 animate-enter"
+                >
+                  {CATEGORY_FILTERS.map((f) => {
+                    const selected = category === f.id;
+                    const count = categoryCounts[f.id];
+                    const CatIcon =
+                      f.id === "all"
+                        ? Layers
+                        : CATEGORY_VISUALS[f.id]?.icon ?? ShieldCheck;
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        onClick={() => {
+                          setCategory(f.id);
+                          setCategoryMenuOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between gap-2.5 px-2.5 py-1.5 rounded-lg text-[11.5px] text-left transition cursor-pointer whitespace-nowrap ${
+                          selected
+                            ? "bg-accent-soft text-accent font-semibold"
+                            : "ink-primary hover:bg-[var(--bg-row-hover)] font-medium"
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-2 min-w-0">
+                          <CatIcon
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              selected ? "text-accent" : "ink-muted"
+                            }`}
+                          />
+                          <span className="truncate">{f.label}</span>
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 shrink-0">
+                          <span
+                            className={`font-mono-code text-[10.5px] tabular-nums px-1.5 py-0.5 rounded-md ${
+                              selected
+                                ? "bg-accent-soft text-accent font-semibold"
+                                : count > 0
+                                ? "surface-well ink-secondary"
+                                : "ink-muted opacity-60"
+                            }`}
+                          >
+                            {count}
+                          </span>
+                          <Check
+                            className={`w-3.5 h-3.5 text-accent shrink-0 ${
+                              selected ? "opacity-100" : "opacity-0"
+                            }`}
+                          />
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {hasActiveSave && hasOtherSaves && (
+            <button
+              type="button"
+              onClick={() => setShowAllSaves((v) => !v)}
+              className={`h-7.5 px-2.5 rounded-lg text-[11.5px] font-medium inline-flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
+                showAllSaves ? `${foreignPill} font-semibold` : "btn-tonal"
+              }`}
+              title="Hiển thị thêm lịch sử từ các Save khác ở chế độ chỉ xem"
+            >
+              <Layers className="w-3 h-3" />
+              <span>Tất cả Save</span>
+              <span className="font-mono-code text-[10.5px] tabular-nums opacity-80">
+                +{otherSaveRecordsCount + otherSaveActionsCount}
+              </span>
+            </button>
+          )}
+        </div>
+
+        {/* Right: Compact Search + Context Toggles / Bulk Clear Actions */}
+        <div className="flex flex-wrap items-center gap-1.5 flex-1 justify-end min-w-[200px]">
+          {subTab === "vault" ? (
+            <>
+              <div className="surface-well flex items-center gap-1.5 h-7.5 px-2.5 rounded-lg flex-1 max-w-[260px] min-w-[160px]">
+                <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Tìm tên, UID, chỉ số..."
+                  className="flex-1 bg-transparent outline-none text-[12px] ink-primary placeholder:opacity-60 min-w-0"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => setSearch("")}
+                    className="ink-muted hover:text-[var(--ink-primary)] cursor-pointer"
+                    aria-label="Xóa tìm kiếm"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowRestored((v) => !v)}
+                title="Hiện hoặc ẩn các mục đã khôi phục nguyên bản"
+                className={`h-7.5 px-2.5 rounded-lg text-[11.5px] inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+                  showRestored
+                    ? "bg-accent-soft text-accent font-semibold"
+                    : "btn-tonal ink-secondary! hover:ink-primary!"
+                }`}
+              >
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                <span>Đã khôi phục</span>
                 {restoredRecords.length > 0 && (
                   <span className="font-mono-code text-[10.5px] tabular-nums opacity-80">
                     ({restoredRecords.length})
@@ -818,11 +973,11 @@ export const VaultView: React.FC<VaultViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setConfirmClearRestored(true)}
-                  className="btn-ghost h-7 px-2.5 rounded-lg text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  className="btn-ghost h-7.5 px-2.5 rounded-lg text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                   title={
                     hasActiveSave && showAllSaves
                       ? `Chỉ dọn ${activeSaveRestoredCount} mục đã khôi phục của Save hiện tại`
-                      : undefined
+                      : "Dọn các mục đã khôi phục khỏi lịch sử Vault"
                   }
                 >
                   <Trash2 className="w-3 h-3" />
@@ -834,8 +989,8 @@ export const VaultView: React.FC<VaultViewProps> = ({
               )}
 
               {activeSaveRestoredCount > 0 && confirmClearRestored && (
-                <div className="surface-elevated rounded-lg px-2 py-0.5 flex items-center gap-1.5">
-                  <span className="text-[11px] font-semibold ink-primary tabular-nums">
+                <div className="surface-elevated rounded-lg px-2 py-0.5 h-7.5 flex items-center gap-1.5">
+                  <span className="text-[11px] font-semibold ink-primary tabular-nums whitespace-nowrap">
                     Dọn {activeSaveRestoredCount} mục
                     {hasActiveSave && showAllSaves ? " (Save này)" : ""}?
                   </span>
@@ -862,18 +1017,39 @@ export const VaultView: React.FC<VaultViewProps> = ({
                   </button>
                 </div>
               )}
-            </div>
+            </>
           ) : (
-            <div className="flex flex-wrap items-center gap-1.5">
+            <>
+              <div className="surface-well flex items-center gap-1.5 h-7.5 px-2.5 rounded-lg flex-1 max-w-[260px] min-w-[160px]">
+                <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
+                <input
+                  type="text"
+                  value={actionSearch}
+                  onChange={(e) => setActionSearch(e.target.value)}
+                  placeholder="Lọc nhật ký lệnh..."
+                  className="flex-1 bg-transparent outline-none text-[12px] ink-primary placeholder:opacity-60 min-w-0"
+                />
+                {actionSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setActionSearch("")}
+                    className="ink-muted hover:text-[var(--ink-primary)] cursor-pointer"
+                    aria-label="Xóa tìm kiếm"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+
               {activeSaveActionLogCount > 0 && !confirmClearActionLog && (
                 <button
                   type="button"
                   onClick={() => setConfirmClearActionLog(true)}
-                  className="btn-tonal h-7 px-2.5 rounded-lg text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  className="btn-tonal h-7.5 px-2.5 rounded-lg text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                   title={
                     hasActiveSave && showAllSaves
                       ? `Chỉ xóa ${activeSaveActionLogCount} mục nhật ký của Save hiện tại`
-                      : undefined
+                      : "Xóa toàn bộ nhật ký 1-Click"
                   }
                 >
                   <Trash2 className="w-3 h-3" />
@@ -885,8 +1061,8 @@ export const VaultView: React.FC<VaultViewProps> = ({
               )}
 
               {activeSaveActionLogCount > 0 && confirmClearActionLog && (
-                <div className="surface-elevated rounded-lg px-2 py-0.5 flex items-center gap-1.5">
-                  <span className="text-[11px] font-semibold ink-primary tabular-nums">
+                <div className="surface-elevated rounded-lg px-2 py-0.5 h-7.5 flex items-center gap-1.5">
+                  <span className="text-[11px] font-semibold ink-primary tabular-nums whitespace-nowrap">
                     Xóa {activeSaveActionLogCount} mục
                     {hasActiveSave && showAllSaves ? " (Save này)" : ""}?
                   </span>
@@ -913,87 +1089,9 @@ export const VaultView: React.FC<VaultViewProps> = ({
                   </button>
                 </div>
               )}
-            </div>
+            </>
           )}
         </div>
-
-        {/* Category Filter Pills + Search */}
-        {subTab === "vault" ? (
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1">
-              {CATEGORY_FILTERS.map((f) => {
-                const active = category === f.id;
-                const count = categoryCounts[f.id];
-                return (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => setCategory(f.id)}
-                    className={`h-6.5 px-2.5 rounded-lg text-[11.5px] font-medium inline-flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
-                      active
-                        ? "bg-accent-soft text-accent font-semibold"
-                        : "surface-well ink-secondary hover:text-[var(--ink-primary)]"
-                    }`}
-                  >
-                    <span>{f.label}</span>
-                    {count > 0 && (
-                      <span className="font-mono-code text-[10.5px] tabular-nums opacity-75">
-                        {count}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="surface-well flex items-center gap-1.5 h-7.5 px-2.5 rounded-lg w-full sm:w-56">
-              <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Tìm tên, UID, chỉ số..."
-                className="flex-1 bg-transparent outline-none text-[12px] ink-primary placeholder:opacity-60 min-w-0"
-              />
-              {search && (
-                <button
-                  type="button"
-                  onClick={() => setSearch("")}
-                  className="ink-muted hover:text-[var(--ink-primary)] cursor-pointer"
-                  aria-label="Xóa tìm kiếm"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              )}
-            </div>
-          </div>
-        ) : (
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-[11.5px] ink-secondary">
-              Lịch sử các lệnh thực thi nhanh 1-Click trên Save hiện tại.
-            </p>
-            <div className="surface-well flex items-center gap-1.5 h-7.5 px-2.5 rounded-lg w-full sm:w-60">
-              <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
-              <input
-                type="text"
-                value={actionSearch}
-                onChange={(e) => setActionSearch(e.target.value)}
-                placeholder="Lọc nhật ký lệnh..."
-                className="flex-1 bg-transparent outline-none text-[12px] ink-primary placeholder:opacity-60 min-w-0"
-              />
-              {actionSearch && (
-                <button
-                  type="button"
-                  onClick={() => setActionSearch("")}
-                  className="ink-muted hover:text-[var(--ink-primary)] cursor-pointer"
-                  aria-label="Xóa tìm kiếm"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              )}
-            </div>
-          </div>
-        )}
       </div>
 
       {/* Main Content Area */}

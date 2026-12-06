@@ -154,10 +154,13 @@ interface SearchProgress {
   totalPages: number;
 }
 
-interface PresetPopoverPos {
+type DockMenuId = "boost" | "recovery" | "preset";
+
+interface DockPopoverPos {
   top?: number;
   bottom?: number;
-  right: number;
+  left?: number;
+  right?: number;
   maxHeight: number;
 }
 
@@ -721,17 +724,22 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
     () => new Set()
   );
   const [localMassBusy, setLocalMassBusy] = useState(false);
-  const [presetMenuOpen, setPresetMenuOpen] = useState(false);
-  const [presetPopoverPos, setPresetPopoverPos] =
-    useState<PresetPopoverPos | null>(null);
+  const [activeDockMenu, setActiveDockMenu] = useState<DockMenuId | null>(null);
+  const [dockPopoverPos, setDockPopoverPos] = useState<DockPopoverPos | null>(
+    null
+  );
   const [portalAccent, setPortalAccent] = useState<string | undefined>(
     undefined
   );
 
   const localMassBusyRef = useRef(false);
+  const boostMenuRef = useRef<HTMLDivElement | null>(null);
+  const boostTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const recoveryMenuRef = useRef<HTMLDivElement | null>(null);
+  const recoveryTriggerRef = useRef<HTMLButtonElement | null>(null);
   const presetMenuRef = useRef<HTMLDivElement | null>(null);
   const presetTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const presetDropdownRef = useRef<HTMLDivElement | null>(null);
+  const activeDropdownRef = useRef<HTMLDivElement | null>(null);
 
   const normalizedMassProgress = useMemo(() => {
     if (!massProgress) return null;
@@ -867,7 +875,8 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
       setShortlistError(null);
       setShortlistQuery("");
       setSelectedKeys(new Set());
-      setPresetMenuOpen(false);
+      setActiveDockMenu(null);
+      setDockPopoverPos(null);
       updateLastScannedEnd(null);
       updateLastSearchedQuery("");
       updateLastSearchedSignature("");
@@ -878,76 +887,117 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
     setIndexDraft(String(startIdx));
   }, [startIdx]);
 
-  // Close preset popover whenever selection clears, disconnected, or busy
-  useEffect(() => {
-    if (selectedKeys.size === 0 || !connected || effectiveMassBusy) {
-      setPresetMenuOpen(false);
-    }
-  }, [selectedKeys.size, connected, effectiveMassBusy]);
-
-  // Compute viewport-safe fixed position for the Preset dropdown portal
-  const updatePresetPopoverPosition = useCallback(() => {
-    const btn = presetTriggerRef.current;
-    if (!btn) return;
-    const accentHost = btn.closest("[data-accent]");
-    setPortalAccent(accentHost?.getAttribute("data-accent") || undefined);
-    const rect = btn.getBoundingClientRect();
-    const viewportW = window.innerWidth;
-    const viewportH = window.innerHeight;
-    const menuWidth = 288; // w-72
-    const topSafeMargin = 60;
-    const bottomSafeMargin = 16;
-    const spaceAbove = rect.top - topSafeMargin;
-    const spaceBelow = viewportH - rect.bottom - bottomSafeMargin;
-    const rawRight = Math.max(16, viewportW - rect.right);
-    const clampedRight =
-      viewportW > menuWidth + 32
-        ? Math.min(viewportW - menuWidth - 16, rawRight)
-        : 16;
-
-    if (spaceAbove >= 200 || spaceAbove >= spaceBelow) {
-      setPresetPopoverPos({
-        bottom: Math.max(bottomSafeMargin, viewportH - rect.top + 8),
-        right: clampedRight,
-        maxHeight: Math.max(120, Math.min(260, Math.floor(spaceAbove))),
-      });
-    } else {
-      setPresetPopoverPos({
-        top: Math.min(viewportH - 136, rect.bottom + 8),
-        right: clampedRight,
-        maxHeight: Math.max(120, Math.min(260, Math.floor(spaceBelow))),
-      });
-    }
+  const closeDockMenus = useCallback(() => {
+    setActiveDockMenu(null);
+    setDockPopoverPos(null);
   }, []);
 
-  // Close preset dropdown on outside click / Escape and keep synced on resize/scroll
+  // Close dock popovers whenever selection clears, disconnected, or busy
   useEffect(() => {
-    if (!presetMenuOpen) return;
-    updatePresetPopoverPosition();
+    if (selectedKeys.size === 0 || !connected || effectiveMassBusy) {
+      closeDockMenus();
+    }
+  }, [selectedKeys.size, connected, effectiveMassBusy, closeDockMenus]);
+
+  // Compute viewport-safe fixed position for active Mass Edit dock portal dropdown
+  const computeDockPopoverPosition = useCallback(
+    (menu: DockMenuId): DockPopoverPos | null => {
+      const btn =
+        menu === "boost"
+          ? boostTriggerRef.current
+          : menu === "recovery"
+          ? recoveryTriggerRef.current
+          : presetTriggerRef.current;
+      if (!btn) return null;
+      const accentHost = btn.closest("[data-accent]");
+      setPortalAccent(accentHost?.getAttribute("data-accent") || undefined);
+      const rect = btn.getBoundingClientRect();
+      const viewportW = window.innerWidth;
+      const viewportH = window.innerHeight;
+      const menuWidth = menu === "preset" ? 288 : 264;
+      const topSafeMargin = 60;
+      const bottomSafeMargin = 16;
+      const spaceAbove = rect.top - topSafeMargin;
+      const spaceBelow = viewportH - rect.bottom - bottomSafeMargin;
+
+      let horizontal: { left?: number; right?: number };
+      if (menu === "preset") {
+        const rawRight = Math.max(16, viewportW - rect.right);
+        const clampedRight =
+          viewportW > menuWidth + 32
+            ? Math.min(viewportW - menuWidth - 16, rawRight)
+            : 16;
+        horizontal = { right: clampedRight };
+      } else {
+        const clampedLeft =
+          viewportW > menuWidth + 32
+            ? Math.max(16, Math.min(viewportW - menuWidth - 16, rect.left))
+            : 16;
+        horizontal = { left: clampedLeft };
+      }
+
+      if (spaceAbove >= 200 || spaceAbove >= spaceBelow) {
+        return {
+          bottom: Math.max(bottomSafeMargin, viewportH - rect.top + 8),
+          ...horizontal,
+          maxHeight: Math.max(120, Math.min(260, Math.floor(spaceAbove))),
+        };
+      }
+      return {
+        top: Math.min(viewportH - 136, rect.bottom + 8),
+        ...horizontal,
+        maxHeight: Math.max(120, Math.min(260, Math.floor(spaceBelow))),
+      };
+    },
+    []
+  );
+
+  const toggleDockMenu = useCallback(
+    (menu: DockMenuId) => {
+      if (activeDockMenu === menu) {
+        closeDockMenus();
+        return;
+      }
+      const pos = computeDockPopoverPosition(menu);
+      if (!pos) {
+        closeDockMenus();
+        return;
+      }
+      setDockPopoverPos(pos);
+      setActiveDockMenu(menu);
+    },
+    [activeDockMenu, closeDockMenus, computeDockPopoverPosition]
+  );
+
+  // Dismiss active dock dropdown on outside click, Escape, resize, or outside scroll
+  useEffect(() => {
+    if (!activeDockMenu) return;
 
     const onPointerDown = (e: MouseEvent) => {
       const target = e.target as Node;
-      const inTrigger =
-        presetMenuRef.current && presetMenuRef.current.contains(target);
+      const inAnyTrigger =
+        (boostMenuRef.current && boostMenuRef.current.contains(target)) ||
+        (recoveryMenuRef.current && recoveryMenuRef.current.contains(target)) ||
+        (presetMenuRef.current && presetMenuRef.current.contains(target));
       const inDropdown =
-        presetDropdownRef.current && presetDropdownRef.current.contains(target);
-      if (!inTrigger && !inDropdown) {
-        setPresetMenuOpen(false);
+        activeDropdownRef.current && activeDropdownRef.current.contains(target);
+      if (!inAnyTrigger && !inDropdown) {
+        closeDockMenus();
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setPresetMenuOpen(false);
+      if (e.key === "Escape") closeDockMenus();
     };
-    const onResize = () => updatePresetPopoverPosition();
+    const onResize = () => closeDockMenus();
     const onScroll = (e: Event) => {
       if (
-        presetDropdownRef.current &&
+        activeDropdownRef.current &&
         e.target instanceof Node &&
-        presetDropdownRef.current.contains(e.target)
+        activeDropdownRef.current.contains(e.target)
       ) {
         return;
       }
-      updatePresetPopoverPosition();
+      closeDockMenus();
     };
 
     document.addEventListener("mousedown", onPointerDown);
@@ -960,7 +1010,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
       window.removeEventListener("resize", onResize);
       window.removeEventListener("scroll", onScroll, true);
     };
-  }, [presetMenuOpen, updatePresetPopoverPosition]);
+  }, [activeDockMenu, closeDockMenus]);
 
   const trimmedBridgeVer = bridgeVersion.trim();
   const isV1Notice =
@@ -1137,7 +1187,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
     if (nextKind === shortlistKind) return;
     shortlistSeqRef.current += 1;
     setSelectedKeys(new Set());
-    setPresetMenuOpen(false);
+    closeDockMenus();
     setShortlistQuery("");
     setShortlistKind(nextKind);
     setShortlistList([]);
@@ -1156,7 +1206,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
       return;
     }
     setSelectedKeys(new Set());
-    setPresetMenuOpen(false);
+    closeDockMenus();
     setShortlistSelectedIndex(idx);
     if (connected && onLoadShortlists) {
       loadShortlist(shortlistKind, idx);
@@ -1202,7 +1252,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
     setGlobalLoading(false);
     setShortlistLoading(false);
     setSelectedKeys(new Set());
-    setPresetMenuOpen(false);
+    closeDockMenus();
     setViewMode(nextMode);
   };
 
@@ -1215,7 +1265,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
     setChipFilter("all");
     setIndexDraftDirty(false);
     setSelectedKeys(new Set());
-    setPresetMenuOpen(false);
+    closeDockMenus();
     if (nextKind !== "person") {
       setScoutFilters(EMPTY_SCOUT_FILTERS);
       setNlQuery("");
@@ -1909,6 +1959,25 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
     return sections;
   }, [presets, isClubMassSelection, hasSelectedPlayers, hasSelectedStaff]);
 
+  // Dismiss any open dock popover if selection context no longer supports it
+  useEffect(() => {
+    if (!activeDockMenu) return;
+    if (
+      (activeDockMenu === "boost" && isClubMassSelection) ||
+      (activeDockMenu === "recovery" &&
+        (!hasSelectedPlayers || isClubMassSelection)) ||
+      (activeDockMenu === "preset" && presetSections.length === 0)
+    ) {
+      closeDockMenus();
+    }
+  }, [
+    activeDockMenu,
+    isClubMassSelection,
+    hasSelectedPlayers,
+    presetSections.length,
+    closeDockMenus,
+  ]);
+
   const toggleSelectItem = (it: ScanItem) => {
     if (!connected || effectiveMassBusy || !isSelectableScanItem(it)) return;
     setSelectedKeys((prev) => {
@@ -1947,7 +2016,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   const clearSelection = () => {
     if (effectiveMassBusy) return;
     setSelectedKeys(new Set());
-    setPresetMenuOpen(false);
+    closeDockMenus();
   };
 
   const runMassEdit = async (
@@ -1966,7 +2035,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
     }
     const wasShortlistMode = effectiveMode === "shortlist";
     localMassBusyRef.current = true;
-    setPresetMenuOpen(false);
+    closeDockMenus();
     setLocalMassBusy(true);
     try {
       await onMassEditTargets(targets, mode);
@@ -2407,20 +2476,19 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
           )}
         </div>
 
-        <button
-          type="button"
-          disabled={!connected}
-          title={
-            !connected
-              ? "Chưa kết nối FM27"
-              : "Đọc đối tượng bạn đang xem trên màn hình FM27"
-          }
-          onClick={onLoadViewed}
-          className="btn-primary inline-flex items-center gap-1.5 h-7.5 px-3 rounded-lg text-[11.5px] cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
-        >
-          <Eye className="w-3.5 h-3.5" />
-          Đọc màn hình
-        </button>
+        <span className="text-[11px] ink-muted hidden sm:inline tabular-nums whitespace-nowrap">
+          {effectiveMode === "global"
+            ? globalResults.length > 0
+              ? `${filteredGlobalResults.length} kết quả toàn cầu`
+              : "Tìm tức thì toàn bộ Database"
+            : effectiveMode === "shortlist"
+            ? shortlistItems.length > 0
+              ? `${filteredShortlistItems.length} bản ghi Shortlist`
+              : "Đồng bộ Shortlist từ FM27"
+            : items.length > 0
+            ? `${filteredItems.length} bản ghi đang hiển thị`
+            : "Quét & lọc Genie Scout Pro"}
+        </span>
       </header>
 
       {/* Compact Search & Category Strip */}
@@ -3902,7 +3970,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
         (selectedTargets.length > 0 ||
           (effectiveMassBusy && normalizedMassProgress)) && (
           <div className="sticky bottom-4 z-30 flex justify-center pointer-events-none">
-            <div className="pointer-events-auto surface-dock rounded-[16px] px-3.5 py-2.5 flex flex-wrap items-center justify-center gap-2 animate-enter max-w-full">
+            <div className="pointer-events-auto surface-dock rounded-[16px] px-3 py-2 flex flex-wrap items-center justify-center gap-1.5 animate-enter max-w-full">
               {effectiveMassBusy && normalizedMassProgress ? (
                 <div className="flex flex-wrap items-center gap-3 px-1">
                   <Loader2 className="w-4 h-4 text-accent animate-spin shrink-0" />
@@ -3931,7 +3999,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                   {hiddenSelectedCount > 0 ? (
                     <div className="inline-flex flex-wrap items-center gap-1.5">
                       <span
-                        className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded-[10px] text-[11.5px] font-bold tabular-nums ${
+                        className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded-[10px] text-[11.5px] font-bold tabular-nums whitespace-nowrap ${
                           dark
                             ? "bg-amber-400/18 text-amber-300"
                             : "bg-amber-500/16 text-amber-800"
@@ -3957,7 +4025,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                       </button>
                     </div>
                   ) : (
-                    <div className="inline-flex items-center gap-2 px-3 h-8 rounded-[10px] bg-accent-soft text-accent text-[12px] font-bold tabular-nums">
+                    <div className="inline-flex items-center gap-1.5 px-2.5 h-8 rounded-[10px] bg-accent-soft text-accent text-[12px] font-bold tabular-nums whitespace-nowrap shrink-0">
                       {effectiveMassBusy && (
                         <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                       )}
@@ -3967,149 +4035,280 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
 
                   {isClubMassSelection ? (
                     /* -------- Club Mass Edit Actions -------- */
-                    <>
-                      <button
-                        type="button"
-                        disabled={massDisabled}
-                        title={!connected ? "Chưa kết nối FM27" : undefined}
-                        onClick={() =>
-                          runMassEdit({
-                            type: "club_boost_budget",
-                            amount: 100_000_000,
-                          })
-                        }
-                        className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
-                          effectiveMassBusy
-                            ? "disabled:cursor-wait"
-                            : "disabled:cursor-not-allowed"
-                        }`}
-                      >
-                        <Wallet className="w-3.5 h-3.5 text-accent" />
-                        +100M Ngân sách
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      disabled={massDisabled}
+                      title={!connected ? "Chưa kết nối FM27" : undefined}
+                      onClick={() =>
+                        runMassEdit({
+                          type: "club_boost_budget",
+                          amount: 100_000_000,
+                        })
+                      }
+                      className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                        effectiveMassBusy
+                          ? "disabled:cursor-wait"
+                          : "disabled:cursor-not-allowed"
+                      }`}
+                    >
+                      <Wallet className="w-3.5 h-3.5 text-accent shrink-0" />
+                      +100M Ngân sách
+                    </button>
                   ) : (
-                    /* -------- Person (Player / Staff) Mass Edit Actions -------- */
+                    /* -------- Person (Player / Staff) Grouped Mass Edit Dropdowns -------- */
                     <>
-                      <button
-                        type="button"
-                        disabled={massDisabled}
-                        title={!connected ? "Chưa kết nối FM27" : undefined}
-                        onClick={() =>
-                          runMassEdit({ type: "boost_ca_pa", delta: 5 })
-                        }
-                        className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
-                          effectiveMassBusy
-                            ? "disabled:cursor-wait"
-                            : "disabled:cursor-not-allowed"
-                        }`}
-                      >
-                        <TrendingUp className="w-3.5 h-3.5 text-accent" />
-                        +5 CA/PA
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={massDisabled}
-                        title={!connected ? "Chưa kết nối FM27" : undefined}
-                        onClick={() => runMassEdit({ type: "pa_190" })}
-                        className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
-                          effectiveMassBusy
-                            ? "disabled:cursor-wait"
-                            : "disabled:cursor-not-allowed"
-                        }`}
-                      >
-                        <Flame
-                          className={`w-3.5 h-3.5 ${
-                            dark ? "text-amber-400" : "text-amber-600"
-                          }`}
-                        />
-                        PA 190+
-                      </button>
-
-                      {hasSelectedPlayers && (
+                      {/* Grouped Tăng lực Portal Dropdown */}
+                      <div ref={boostMenuRef} className="relative">
                         <button
+                          ref={boostTriggerRef}
                           type="button"
                           disabled={massDisabled}
+                          aria-haspopup="menu"
+                          aria-expanded={activeDockMenu === "boost"}
                           title={
                             !connected
                               ? "Chưa kết nối FM27"
-                              : hasSelectedStaff
-                              ? `Áp dụng cho ${playerMassTargets.length} cầu thủ đã chọn`
-                              : undefined
+                              : "Tăng chỉ số CA/PA hoặc gia hạn hợp đồng hàng loạt"
                           }
-                          onClick={() =>
-                            runMassEdit(
-                              { type: "peak_fitness" },
-                              playerMassTargets
-                            )
-                          }
-                          className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                          onClick={() => toggleDockMenu("boost")}
+                          className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
                             effectiveMassBusy
                               ? "disabled:cursor-wait"
                               : "disabled:cursor-not-allowed"
                           }`}
                         >
-                          <Zap
-                            className={`w-3.5 h-3.5 ${
-                              dark ? "text-sky-400" : "text-sky-600"
+                          <TrendingUp className="w-3.5 h-3.5 text-accent shrink-0" />
+                          <span>Tăng lực</span>
+                          <ChevronDown
+                            className={`w-3.5 h-3.5 ink-muted transition-transform ${
+                              activeDockMenu === "boost" ? "rotate-180" : ""
                             }`}
                           />
-                          Max Thể lực
                         </button>
-                      )}
 
-                      <button
-                        type="button"
-                        disabled={massDisabled}
-                        title={!connected ? "Chưa kết nối FM27" : undefined}
-                        onClick={() =>
-                          runMassEdit({ type: "extend_contract", years: 2 })
-                        }
-                        className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
-                          effectiveMassBusy
-                            ? "disabled:cursor-wait"
-                            : "disabled:cursor-not-allowed"
-                        }`}
-                      >
-                        <CalendarPlus
-                          className={`w-3.5 h-3.5 ${
-                            dark ? "text-violet-400" : "text-violet-600"
-                          }`}
-                        />
-                        Gia hạn HĐ +2 năm
-                      </button>
+                        {activeDockMenu === "boost" &&
+                          dockPopoverPos &&
+                          typeof document !== "undefined" &&
+                          createPortal(
+                            <div
+                              ref={activeDropdownRef}
+                              role="menu"
+                              aria-label="Tăng lực hàng loạt"
+                              data-accent={portalAccent}
+                              style={{
+                                position: "fixed",
+                                top: dockPopoverPos.top,
+                                bottom: dockPopoverPos.bottom,
+                                left: dockPopoverPos.left,
+                                right: dockPopoverPos.right,
+                              }}
+                              className="surface-modal w-[264px] max-w-[calc(100vw-2rem)] rounded-[14px] p-1.5 z-50 animate-enter"
+                            >
+                              <div
+                                className="overflow-y-auto space-y-0.5"
+                                style={{
+                                  maxHeight: `${dockPopoverPos.maxHeight}px`,
+                                }}
+                              >
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  disabled={massDisabled}
+                                  onClick={() =>
+                                    runMassEdit({
+                                      type: "boost_ca_pa",
+                                      delta: 5,
+                                    })
+                                  }
+                                  className="row-interactive w-full text-left px-2.5 py-2 rounded-[10px] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                                >
+                                  <div className="flex items-center gap-1.5 text-[12px] font-semibold ink-primary">
+                                    <TrendingUp className="w-3.5 h-3.5 text-accent shrink-0" />
+                                    <span>+5 CA/PA</span>
+                                  </div>
+                                  <div className="text-[11px] ink-muted mt-0.5 leading-snug">
+                                    Nâng +5 CA và PA cho đối tượng đã chọn
+                                  </div>
+                                </button>
 
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  disabled={massDisabled}
+                                  onClick={() =>
+                                    runMassEdit({ type: "pa_190" })
+                                  }
+                                  className="row-interactive w-full text-left px-2.5 py-2 rounded-[10px] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                                >
+                                  <div className="flex items-center gap-1.5 text-[12px] font-semibold ink-primary">
+                                    <Flame
+                                      className={`w-3.5 h-3.5 shrink-0 ${
+                                        dark
+                                          ? "text-amber-400"
+                                          : "text-amber-600"
+                                      }`}
+                                    />
+                                    <span>PA 190+</span>
+                                  </div>
+                                  <div className="text-[11px] ink-muted mt-0.5 leading-snug">
+                                    Đặt tiềm năng tối thiểu 190
+                                  </div>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  disabled={massDisabled}
+                                  onClick={() =>
+                                    runMassEdit({
+                                      type: "extend_contract",
+                                      years: 2,
+                                    })
+                                  }
+                                  className="row-interactive w-full text-left px-2.5 py-2 rounded-[10px] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                                >
+                                  <div className="flex items-center gap-1.5 text-[12px] font-semibold ink-primary">
+                                    <CalendarPlus
+                                      className={`w-3.5 h-3.5 shrink-0 ${
+                                        dark
+                                          ? "text-violet-400"
+                                          : "text-violet-600"
+                                      }`}
+                                    />
+                                    <span>Gia hạn HĐ +2 năm</span>
+                                  </div>
+                                  <div className="text-[11px] ink-muted mt-0.5 leading-snug">
+                                    Kéo dài hạn hợp đồng thêm 2 năm
+                                  </div>
+                                </button>
+                              </div>
+                            </div>,
+                            document.body
+                          )}
+                      </div>
+
+                      {/* Grouped Hồi phục Portal Dropdown (Players Only) */}
                       {hasSelectedPlayers && (
-                        <button
-                          type="button"
-                          disabled={massDisabled}
-                          title={
-                            !connected
-                              ? "Chưa kết nối FM27"
-                              : hasSelectedStaff
-                              ? `Áp dụng cho ${playerMassTargets.length} cầu thủ đã chọn`
-                              : undefined
-                          }
-                          onClick={() =>
-                            runMassEdit(
-                              { type: "heal_injuries" },
-                              playerMassTargets
-                            )
-                          }
-                          className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
-                            effectiveMassBusy
-                              ? "disabled:cursor-wait"
-                              : "disabled:cursor-not-allowed"
-                          }`}
-                        >
-                          <HeartPulse
-                            className={`w-3.5 h-3.5 ${
-                              dark ? "text-emerald-400" : "text-emerald-600"
+                        <div ref={recoveryMenuRef} className="relative">
+                          <button
+                            ref={recoveryTriggerRef}
+                            type="button"
+                            disabled={massDisabled}
+                            aria-haspopup="menu"
+                            aria-expanded={activeDockMenu === "recovery"}
+                            title={
+                              !connected
+                                ? "Chưa kết nối FM27"
+                                : hasSelectedStaff
+                                ? `Áp dụng cho ${playerMassTargets.length} cầu thủ đã chọn`
+                                : "Hồi phục thể lực & chữa chấn thương hàng loạt"
+                            }
+                            onClick={() => toggleDockMenu("recovery")}
+                            className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                              effectiveMassBusy
+                                ? "disabled:cursor-wait"
+                                : "disabled:cursor-not-allowed"
                             }`}
-                          />
-                          Chữa chấn thương
-                        </button>
+                          >
+                            <HeartPulse
+                              className={`w-3.5 h-3.5 shrink-0 ${
+                                dark ? "text-emerald-400" : "text-emerald-600"
+                              }`}
+                            />
+                            <span>Hồi phục</span>
+                            <ChevronDown
+                              className={`w-3.5 h-3.5 ink-muted transition-transform ${
+                                activeDockMenu === "recovery"
+                                  ? "rotate-180"
+                                  : ""
+                              }`}
+                            />
+                          </button>
+
+                          {activeDockMenu === "recovery" &&
+                            dockPopoverPos &&
+                            typeof document !== "undefined" &&
+                            createPortal(
+                              <div
+                                ref={activeDropdownRef}
+                                role="menu"
+                                aria-label="Hồi phục hàng loạt"
+                                data-accent={portalAccent}
+                                style={{
+                                  position: "fixed",
+                                  top: dockPopoverPos.top,
+                                  bottom: dockPopoverPos.bottom,
+                                  left: dockPopoverPos.left,
+                                  right: dockPopoverPos.right,
+                                }}
+                                className="surface-modal w-[264px] max-w-[calc(100vw-2rem)] rounded-[14px] p-1.5 z-50 animate-enter"
+                              >
+                                <div
+                                  className="overflow-y-auto space-y-0.5"
+                                  style={{
+                                    maxHeight: `${dockPopoverPos.maxHeight}px`,
+                                  }}
+                                >
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    disabled={massDisabled}
+                                    onClick={() =>
+                                      runMassEdit(
+                                        { type: "peak_fitness" },
+                                        playerMassTargets
+                                      )
+                                    }
+                                    className="row-interactive w-full text-left px-2.5 py-2 rounded-[10px] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                                  >
+                                    <div className="flex items-center gap-1.5 text-[12px] font-semibold ink-primary">
+                                      <Zap
+                                        className={`w-3.5 h-3.5 shrink-0 ${
+                                          dark ? "text-sky-400" : "text-sky-600"
+                                        }`}
+                                      />
+                                      <span>Max Thể lực</span>
+                                    </div>
+                                    <div className="text-[11px] ink-muted mt-0.5 leading-snug">
+                                      {hasSelectedStaff
+                                        ? `Áp dụng cho ${playerMassTargets.length} cầu thủ đã chọn`
+                                        : "Đẩy Condition & Sharpness lên 100%"}
+                                    </div>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    disabled={massDisabled}
+                                    onClick={() =>
+                                      runMassEdit(
+                                        { type: "heal_injuries" },
+                                        playerMassTargets
+                                      )
+                                    }
+                                    className="row-interactive w-full text-left px-2.5 py-2 rounded-[10px] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                                  >
+                                    <div className="flex items-center gap-1.5 text-[12px] font-semibold ink-primary">
+                                      <HeartPulse
+                                        className={`w-3.5 h-3.5 shrink-0 ${
+                                          dark
+                                            ? "text-emerald-400"
+                                            : "text-emerald-600"
+                                        }`}
+                                      />
+                                      <span>Chữa chấn thương</span>
+                                    </div>
+                                    <div className="text-[11px] ink-muted mt-0.5 leading-snug">
+                                      {hasSelectedStaff
+                                        ? `Áp dụng cho ${playerMassTargets.length} cầu thủ đã chọn`
+                                        : "Xóa sạch mọi chấn thương hiện tại"}
+                                    </div>
+                                  </button>
+                                </div>
+                              </div>,
+                              document.body
+                            )}
+                        </div>
                       )}
                     </>
                   )}
@@ -4121,47 +4320,49 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                         ref={presetTriggerRef}
                         type="button"
                         disabled={massDisabled}
+                        aria-haspopup="menu"
+                        aria-expanded={activeDockMenu === "preset"}
                         title={!connected ? "Chưa kết nối FM27" : undefined}
-                        onClick={() => {
-                          if (!presetMenuOpen) updatePresetPopoverPosition();
-                          setPresetMenuOpen((o) => !o);
-                        }}
-                        className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                        onClick={() => toggleDockMenu("preset")}
+                        className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
                           effectiveMassBusy
                             ? "disabled:cursor-wait"
                             : "disabled:cursor-not-allowed"
                         }`}
                       >
-                        <SlidersHorizontal className="w-3.5 h-3.5 text-accent" />
+                        <SlidersHorizontal className="w-3.5 h-3.5 text-accent shrink-0" />
                         <span>
                           {isClubMassSelection ? "Áp Preset CLB" : "Áp Preset"}
                         </span>
                         <ChevronDown
                           className={`w-3.5 h-3.5 ink-muted transition-transform ${
-                            presetMenuOpen ? "rotate-180" : ""
+                            activeDockMenu === "preset" ? "rotate-180" : ""
                           }`}
                         />
                       </button>
 
-                      {presetMenuOpen &&
-                        presetPopoverPos &&
+                      {activeDockMenu === "preset" &&
+                        dockPopoverPos &&
                         typeof document !== "undefined" &&
                         createPortal(
                           <div
-                            ref={presetDropdownRef}
+                            ref={activeDropdownRef}
+                            role="menu"
+                            aria-label="Áp dụng Preset hàng loạt"
                             data-accent={portalAccent}
                             style={{
                               position: "fixed",
-                              top: presetPopoverPos.top,
-                              bottom: presetPopoverPos.bottom,
-                              right: presetPopoverPos.right,
+                              top: dockPopoverPos.top,
+                              bottom: dockPopoverPos.bottom,
+                              left: dockPopoverPos.left,
+                              right: dockPopoverPos.right,
                             }}
-                            className="surface-modal w-72 rounded-[14px] p-2 z-50 animate-enter"
+                            className="surface-modal w-72 max-w-[calc(100vw-2rem)] rounded-[14px] p-2 z-50 animate-enter"
                           >
                             <div
                               className="overflow-y-auto space-y-2"
                               style={{
-                                maxHeight: `${presetPopoverPos.maxHeight}px`,
+                                maxHeight: `${dockPopoverPos.maxHeight}px`,
                               }}
                             >
                               {presetSections.map((section) => (
@@ -4174,13 +4375,15 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                                       <button
                                         key={preset.id}
                                         type="button"
+                                        role="menuitem"
+                                        disabled={massDisabled}
                                         onClick={() =>
                                           runMassEdit({
                                             type: "preset",
                                             preset,
                                           })
                                         }
-                                        className="row-interactive w-full text-left px-2.5 py-2 rounded-[10px] cursor-pointer"
+                                        className="row-interactive w-full text-left px-2.5 py-2 rounded-[10px] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                                       >
                                         <div className="text-[12.5px] font-semibold ink-primary truncate">
                                           {preset.name}
@@ -4202,15 +4405,16 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                     </div>
                   )}
 
-                  {/* Deselect All */}
+                  {/* Deselect All (Compact Icon-Only) */}
                   <button
                     type="button"
                     disabled={effectiveMassBusy}
+                    title="Bỏ chọn tất cả"
+                    aria-label="Bỏ chọn tất cả"
                     onClick={clearSelection}
-                    className="btn-ghost inline-flex items-center gap-1 h-8 px-2.5 rounded-[9px] text-[12px] font-medium cursor-pointer whitespace-nowrap disabled:opacity-50"
+                    className="btn-ghost inline-flex items-center justify-center w-8 h-8 rounded-[9px] cursor-pointer shrink-0 disabled:opacity-50"
                   >
                     <X className="w-3.5 h-3.5" />
-                    Bỏ chọn
                   </button>
                 </>
               )}

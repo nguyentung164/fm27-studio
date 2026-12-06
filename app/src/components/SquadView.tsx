@@ -123,11 +123,67 @@ type StaffRoleFilter = "all" | "coaching" | "board";
 type StaffSortKey = "ca" | "pa" | "reputation" | "name";
 type PositionLine = "gk" | "def" | "mid" | "att" | "unknown";
 
-interface PresetPopoverPos {
+type DockPopoverAlign = "left" | "right";
+type PlayerDockMenu = "boost" | "recovery" | "preset" | null;
+type StaffDockMenu = "boost" | "preset" | null;
+
+interface DockPopoverPos {
   top?: number;
   bottom?: number;
-  right: number;
+  left?: number;
+  right?: number;
   maxHeight: number;
+}
+
+function computeDockPopoverPosition(
+  triggerEl: HTMLElement,
+  menuWidth: number,
+  align: DockPopoverAlign
+): { pos: DockPopoverPos; accent: string | undefined } {
+  const accentHost = triggerEl.closest("[data-accent]");
+  const accent = accentHost?.getAttribute("data-accent") || undefined;
+  const rect = triggerEl.getBoundingClientRect();
+  const viewportW = window.innerWidth;
+  const viewportH = window.innerHeight;
+  const topSafeMargin = 60; // room below 48px titlebar
+  const bottomSafeMargin = 16;
+  const spaceAbove = rect.top - topSafeMargin;
+  const spaceBelow = viewportH - rect.bottom - bottomSafeMargin;
+
+  const horizontalPos: Pick<DockPopoverPos, "left" | "right"> =
+    align === "left"
+      ? {
+          left:
+            viewportW > menuWidth + 32
+              ? Math.max(16, Math.min(viewportW - menuWidth - 16, rect.left))
+              : 16,
+        }
+      : {
+          right:
+            viewportW > menuWidth + 32
+              ? Math.min(viewportW - menuWidth - 16, Math.max(16, viewportW - rect.right))
+              : 16,
+        };
+
+  if (spaceAbove >= 180 || spaceAbove >= spaceBelow) {
+    return {
+      accent,
+      pos: {
+        bottom: Math.max(bottomSafeMargin, viewportH - rect.top + 8),
+        ...horizontalPos,
+        maxHeight: Math.max(120, Math.min(260, Math.floor(spaceAbove))),
+      },
+    };
+  }
+
+  return {
+    accent,
+    pos: {
+      top: Math.min(viewportH - 136, rect.bottom + 8),
+      ...horizontalPos,
+      maxHeight: Math.max(120, Math.min(260, Math.floor(spaceBelow))),
+    },
+  };
 }
 
 const TIER_FILTERS: Array<{ id: TierOption; label: string }> = [
@@ -477,8 +533,9 @@ export const SquadView: React.FC<SquadViewProps> = ({
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
   const [runningActions, setRunningActions] = useState<Record<string, boolean>>({});
   const [runningMass, setRunningMass] = useState(false);
-  const [presetMenuOpen, setPresetMenuOpen] = useState(false);
-  const [presetPopoverPos, setPresetPopoverPos] = useState<PresetPopoverPos | null>(null);
+  const [teamMenuOpen, setTeamMenuOpen] = useState(false);
+  const [activePlayerDockMenu, setActivePlayerDockMenu] = useState<PlayerDockMenu>(null);
+  const [playerDockPopoverPos, setPlayerDockPopoverPos] = useState<DockPopoverPos | null>(null);
   const [portalAccent, setPortalAccent] = useState<string | undefined>(undefined);
 
   // Staff directory & Coaching 5★ Optimizer state
@@ -492,16 +549,18 @@ export const SquadView: React.FC<SquadViewProps> = ({
   const [staffSortBy, setStaffSortBy] = useState<StaffSortKey>("ca");
   const [staffSortDesc, setStaffSortDesc] = useState(true);
   const [selectedStaffKeys, setSelectedStaffKeys] = useState<Set<string>>(() => new Set());
-  const [staffPresetMenuOpen, setStaffPresetMenuOpen] = useState(false);
-  const [staffPresetPopoverPos, setStaffPresetPopoverPos] = useState<PresetPopoverPos | null>(null);
+  const [activeStaffDockMenu, setActiveStaffDockMenu] = useState<StaffDockMenu>(null);
+  const [staffDockPopoverPos, setStaffDockPopoverPos] = useState<DockPopoverPos | null>(null);
   const [staffPortalAccent, setStaffPortalAccent] = useState<string | undefined>(undefined);
 
-  const presetMenuRef = useRef<HTMLDivElement | null>(null);
+  const teamMenuRef = useRef<HTMLDivElement | null>(null);
+  const playerBoostTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const playerRecoveryTriggerRef = useRef<HTMLButtonElement | null>(null);
   const presetTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const presetDropdownRef = useRef<HTMLDivElement | null>(null);
-  const staffPresetMenuRef = useRef<HTMLDivElement | null>(null);
+  const playerDockDropdownRef = useRef<HTMLDivElement | null>(null);
+  const staffBoostTriggerRef = useRef<HTMLButtonElement | null>(null);
   const staffPresetTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const staffPresetDropdownRef = useRef<HTMLDivElement | null>(null);
+  const staffDockDropdownRef = useRef<HTMLDivElement | null>(null);
   const runningMassRef = useRef(false);
   const runningActionsRef = useRef<Record<string, boolean>>({});
 
@@ -544,28 +603,56 @@ export const SquadView: React.FC<SquadViewProps> = ({
   useEffect(() => {
     setSelectedKeys(new Set());
     setSelectedStaffKeys(new Set());
-    setPresetMenuOpen(false);
-    setStaffPresetMenuOpen(false);
+    setActivePlayerDockMenu(null);
+    setActiveStaffDockMenu(null);
+    setTeamMenuOpen(false);
     setQuickRoleFilter("none");
     setStaffSearch("");
     setStaffRoleFilter("all");
   }, [saveGuid]);
 
-  // Reset selection and preset menu when switching team/staff scope
+  // Reset selection and menus when switching team/staff scope
   useEffect(() => {
     setSelectedKeys(new Set());
     setSelectedStaffKeys(new Set());
-    setPresetMenuOpen(false);
-    setStaffPresetMenuOpen(false);
+    setActivePlayerDockMenu(null);
+    setActiveStaffDockMenu(null);
+    setTeamMenuOpen(false);
     setQuickRoleFilter("none");
   }, [scopeSignature]);
 
-  // Close preset menu when selection clears, disconnected, staff scope, or mass edit busy
+  // Close player dock popovers when selection clears, disconnected, staff scope, or mass edit busy
   useEffect(() => {
     if (selectedKeys.size === 0 || !connected || isStaffScope || massBusy) {
-      setPresetMenuOpen(false);
+      setActivePlayerDockMenu(null);
     }
   }, [selectedKeys.size, connected, isStaffScope, massBusy]);
+
+  // Close team quick-actions menu when disconnected, staff scope, or mass edit busy
+  useEffect(() => {
+    if (!connected || isStaffScope || massBusy) {
+      setTeamMenuOpen(false);
+    }
+  }, [connected, isStaffScope, massBusy]);
+
+  // Close team quick-actions dropdown on outside click / Escape
+  useEffect(() => {
+    if (!teamMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (teamMenuRef.current && !teamMenuRef.current.contains(e.target as Node)) {
+        setTeamMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setTeamMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [teamMenuOpen]);
 
   // Sync staff view mode when initialStaffMode changes (e.g. shortcut from Dashboard)
   useEffect(() => {
@@ -582,7 +669,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
     [onStaffViewModeChange]
   );
 
-  // Close staff preset menu when staff selection clears, disconnected, non-staff scope, optimizer mode, or busy
+  // Close staff dock popovers when staff selection clears, disconnected, non-staff scope, optimizer mode, or busy
   useEffect(() => {
     if (
       selectedStaffKeys.size === 0 ||
@@ -592,7 +679,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
       !staffSelectable ||
       massBusy
     ) {
-      setStaffPresetMenuOpen(false);
+      setActiveStaffDockMenu(null);
     }
   }, [
     selectedStaffKeys.size,
@@ -625,69 +712,59 @@ export const SquadView: React.FC<SquadViewProps> = ({
     });
   }, [squad]);
 
-  // Compute safe fixed viewport position for the Preset dropdown (prevents top/bottom clipping on 1-2 row tables)
-  const updatePresetPopoverPosition = useCallback(() => {
-    const btn = presetTriggerRef.current;
-    if (!btn) return;
-    const accentHost = btn.closest("[data-accent]");
-    setPortalAccent(accentHost?.getAttribute("data-accent") || undefined);
-    const rect = btn.getBoundingClientRect();
-    const viewportW = window.innerWidth;
-    const viewportH = window.innerHeight;
-    const menuWidth = 288; // w-72
-    const topSafeMargin = 60; // room below 48px titlebar
-    const bottomSafeMargin = 16;
-    const spaceAbove = rect.top - topSafeMargin;
-    const spaceBelow = viewportH - rect.bottom - bottomSafeMargin;
-    const rawRight = Math.max(16, viewportW - rect.right);
-    const clampedRight =
-      viewportW > menuWidth + 32
-        ? Math.min(viewportW - menuWidth - 16, rawRight)
-        : 16;
+  // Toggle player mass-edit dock popover (automatically closes siblings and computes safe upward portal coords)
+  const togglePlayerDockMenu = useCallback(
+    (menu: Exclude<PlayerDockMenu, null>) => {
+      if (activePlayerDockMenu === menu) {
+        setActivePlayerDockMenu(null);
+        return;
+      }
+      const triggerEl =
+        menu === "boost"
+          ? playerBoostTriggerRef.current
+          : menu === "recovery"
+          ? playerRecoveryTriggerRef.current
+          : presetTriggerRef.current;
+      if (!triggerEl) return;
+      const menuWidth = menu === "preset" ? 288 : 260;
+      const align: DockPopoverAlign = menu === "preset" ? "right" : "left";
+      const { pos, accent } = computeDockPopoverPosition(triggerEl, menuWidth, align);
+      setPortalAccent(accent);
+      setPlayerDockPopoverPos(pos);
+      setActivePlayerDockMenu(menu);
+    },
+    [activePlayerDockMenu]
+  );
 
-    if (spaceAbove >= 200 || spaceAbove >= spaceBelow) {
-      setPresetPopoverPos({
-        bottom: Math.max(bottomSafeMargin, viewportH - rect.top + 8),
-        right: clampedRight,
-        maxHeight: Math.max(120, Math.min(240, Math.floor(spaceAbove))),
-      });
-    } else {
-      setPresetPopoverPos({
-        top: Math.min(viewportH - 136, rect.bottom + 8),
-        right: clampedRight,
-        maxHeight: Math.max(120, Math.min(240, Math.floor(spaceBelow))),
-      });
-    }
-  }, []);
-
-  // Close preset dropdown on outside click / Escape and keep position synced on resize/outer scroll
+  // Dismiss active player dock popover on outside click, Escape, resize, or outer scroll
   useEffect(() => {
-    if (!presetMenuOpen) return;
-    updatePresetPopoverPosition();
+    if (!activePlayerDockMenu) return;
 
     const onPointerDown = (e: MouseEvent) => {
       const target = e.target as Node;
-      const inTrigger =
-        presetMenuRef.current && presetMenuRef.current.contains(target);
       const inDropdown =
-        presetDropdownRef.current && presetDropdownRef.current.contains(target);
+        playerDockDropdownRef.current && playerDockDropdownRef.current.contains(target);
+      const inTrigger =
+        (playerBoostTriggerRef.current && playerBoostTriggerRef.current.contains(target)) ||
+        (playerRecoveryTriggerRef.current && playerRecoveryTriggerRef.current.contains(target)) ||
+        (presetTriggerRef.current && presetTriggerRef.current.contains(target));
       if (!inTrigger && !inDropdown) {
-        setPresetMenuOpen(false);
+        setActivePlayerDockMenu(null);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setPresetMenuOpen(false);
+      if (e.key === "Escape") setActivePlayerDockMenu(null);
     };
-    const onResize = () => updatePresetPopoverPosition();
+    const onResize = () => setActivePlayerDockMenu(null);
     const onScroll = (e: Event) => {
       if (
-        presetDropdownRef.current &&
+        playerDockDropdownRef.current &&
         e.target instanceof Node &&
-        presetDropdownRef.current.contains(e.target)
+        playerDockDropdownRef.current.contains(e.target)
       ) {
         return;
       }
-      updatePresetPopoverPosition();
+      setActivePlayerDockMenu(null);
     };
 
     document.addEventListener("mousedown", onPointerDown);
@@ -700,72 +777,58 @@ export const SquadView: React.FC<SquadViewProps> = ({
       window.removeEventListener("resize", onResize);
       window.removeEventListener("scroll", onScroll, true);
     };
-  }, [presetMenuOpen, updatePresetPopoverPosition]);
+  }, [activePlayerDockMenu]);
 
-  // Compute safe fixed viewport position for the Staff Preset dropdown
-  const updateStaffPresetPopoverPosition = useCallback(() => {
-    const btn = staffPresetTriggerRef.current;
-    if (!btn) return;
-    const accentHost = btn.closest("[data-accent]");
-    setStaffPortalAccent(accentHost?.getAttribute("data-accent") || undefined);
-    const rect = btn.getBoundingClientRect();
-    const viewportW = window.innerWidth;
-    const viewportH = window.innerHeight;
-    const menuWidth = 288; // w-72
-    const topSafeMargin = 60;
-    const bottomSafeMargin = 16;
-    const spaceAbove = rect.top - topSafeMargin;
-    const spaceBelow = viewportH - rect.bottom - bottomSafeMargin;
-    const rawRight = Math.max(16, viewportW - rect.right);
-    const clampedRight =
-      viewportW > menuWidth + 32
-        ? Math.min(viewportW - menuWidth - 16, rawRight)
-        : 16;
+  // Toggle staff mass-edit dock popover (automatically closes siblings and computes safe upward portal coords)
+  const toggleStaffDockMenu = useCallback(
+    (menu: Exclude<StaffDockMenu, null>) => {
+      if (activeStaffDockMenu === menu) {
+        setActiveStaffDockMenu(null);
+        return;
+      }
+      const triggerEl =
+        menu === "boost"
+          ? staffBoostTriggerRef.current
+          : staffPresetTriggerRef.current;
+      if (!triggerEl) return;
+      const menuWidth = menu === "preset" ? 288 : 260;
+      const align: DockPopoverAlign = menu === "preset" ? "right" : "left";
+      const { pos, accent } = computeDockPopoverPosition(triggerEl, menuWidth, align);
+      setStaffPortalAccent(accent);
+      setStaffDockPopoverPos(pos);
+      setActiveStaffDockMenu(menu);
+    },
+    [activeStaffDockMenu]
+  );
 
-    if (spaceAbove >= 200 || spaceAbove >= spaceBelow) {
-      setStaffPresetPopoverPos({
-        bottom: Math.max(bottomSafeMargin, viewportH - rect.top + 8),
-        right: clampedRight,
-        maxHeight: Math.max(120, Math.min(240, Math.floor(spaceAbove))),
-      });
-    } else {
-      setStaffPresetPopoverPos({
-        top: Math.min(viewportH - 136, rect.bottom + 8),
-        right: clampedRight,
-        maxHeight: Math.max(120, Math.min(240, Math.floor(spaceBelow))),
-      });
-    }
-  }, []);
-
-  // Close staff preset dropdown on outside click / Escape and keep position synced on resize/scroll
+  // Dismiss active staff dock popover on outside click, Escape, resize, or outer scroll
   useEffect(() => {
-    if (!staffPresetMenuOpen) return;
-    updateStaffPresetPopoverPosition();
+    if (!activeStaffDockMenu) return;
 
     const onPointerDown = (e: MouseEvent) => {
       const target = e.target as Node;
-      const inTrigger =
-        staffPresetMenuRef.current && staffPresetMenuRef.current.contains(target);
       const inDropdown =
-        staffPresetDropdownRef.current &&
-        staffPresetDropdownRef.current.contains(target);
+        staffDockDropdownRef.current && staffDockDropdownRef.current.contains(target);
+      const inTrigger =
+        (staffBoostTriggerRef.current && staffBoostTriggerRef.current.contains(target)) ||
+        (staffPresetTriggerRef.current && staffPresetTriggerRef.current.contains(target));
       if (!inTrigger && !inDropdown) {
-        setStaffPresetMenuOpen(false);
+        setActiveStaffDockMenu(null);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setStaffPresetMenuOpen(false);
+      if (e.key === "Escape") setActiveStaffDockMenu(null);
     };
-    const onResize = () => updateStaffPresetPopoverPosition();
+    const onResize = () => setActiveStaffDockMenu(null);
     const onScroll = (e: Event) => {
       if (
-        staffPresetDropdownRef.current &&
+        staffDockDropdownRef.current &&
         e.target instanceof Node &&
-        staffPresetDropdownRef.current.contains(e.target)
+        staffDockDropdownRef.current.contains(e.target)
       ) {
         return;
       }
-      updateStaffPresetPopoverPosition();
+      setActiveStaffDockMenu(null);
     };
 
     document.addEventListener("mousedown", onPointerDown);
@@ -778,7 +841,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
       window.removeEventListener("resize", onResize);
       window.removeEventListener("scroll", onScroll, true);
     };
-  }, [staffPresetMenuOpen, updateStaffPresetPopoverPosition]);
+  }, [activeStaffDockMenu]);
 
   const injuredCount = useMemo(
     () => squad.filter((p) => isPlayerInjured(p)).length,
@@ -1256,7 +1319,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
       return;
     }
     runningMassRef.current = true;
-    setPresetMenuOpen(false);
+    setActivePlayerDockMenu(null);
     setRunningMass(true);
     try {
       await onMassEdit(selectedPlayers, mode);
@@ -1277,7 +1340,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
       return;
     }
     runningMassRef.current = true;
-    setStaffPresetMenuOpen(false);
+    setActiveStaffDockMenu(null);
     setRunningMass(true);
     try {
       await onMassEditStaff(selectedStaff, mode);
@@ -1313,24 +1376,19 @@ export const SquadView: React.FC<SquadViewProps> = ({
     );
   };
 
-  const teamActions = [
-    {
-      action: "TeamRemoveAllInjuries",
-      label: "Chữa chấn thương",
-      toastLabel: "Chữa chấn thương toàn đội",
-      icon: HeartPulse,
-      iconCls: dark ? "text-emerald-400" : "text-emerald-600",
-    },
+  const teamMenuActions = [
     {
       action: "TeamChangeAllMorale",
       label: "Max tinh thần",
+      subtitle: "Kéo Morale toàn đội lên đỉnh",
       toastLabel: "Max tinh thần toàn đội",
       icon: Sparkles,
       iconCls: dark ? "text-sky-400" : "text-sky-600",
     },
     {
       action: "TeamRemoveAllBans",
-      label: "Gỡ thẻ",
+      label: "Gỡ thẻ cả đội",
+      subtitle: "Xóa án treo giò & kỷ luật toàn đội",
       toastLabel: "Gỡ thẻ phạt toàn đội",
       icon: Ban,
       iconCls: dark ? "text-amber-400" : "text-amber-600",
@@ -1338,11 +1396,16 @@ export const SquadView: React.FC<SquadViewProps> = ({
     {
       action: "TeamRemoveAllUnhappiness",
       label: "Xóa bất mãn",
+      subtitle: "Hóa giải mọi cầu thủ bất mãn",
       toastLabel: "Xóa bất mãn toàn đội",
       icon: Smile,
       iconCls: dark ? "text-violet-400" : "text-violet-600",
     },
   ];
+  const isHealingTeam = Boolean(runningActions["TeamRemoveAllInjuries"]);
+  const isAnyTeamMenuActionRunning = teamMenuActions.some((item) =>
+    Boolean(runningActions[item.action])
+  );
 
   const isFiltered =
     Boolean(search.trim()) || tier !== "all" || quickRoleFilter !== "none";
@@ -2617,15 +2680,15 @@ export const SquadView: React.FC<SquadViewProps> = ({
             </div>
           </section>
 
-          {/* Sticky Tonal Floating Action Bar (Staff Mass Edit) */}
+          {/* Sticky Tonal Floating Action Bar (Staff Mass Edit - Compact 1-Row) */}
           {staffSelectable && selectedStaff.length > 0 && (
             <div className="sticky bottom-4 z-30 flex justify-center pointer-events-none">
-              <div className="pointer-events-auto surface-dock rounded-[16px] px-3.5 py-2.5 flex flex-wrap items-center justify-center gap-2 animate-enter max-w-full">
+              <div className="pointer-events-auto surface-dock rounded-[14px] px-3 py-2 flex flex-wrap items-center justify-center gap-1.5 animate-enter max-w-full">
                 {/* Selection Count & Hidden-Selection Safety Indicator */}
                 {hiddenSelectedStaffCount > 0 ? (
                   <div className="inline-flex flex-wrap items-center gap-1.5">
                     <span
-                      className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded-[10px] text-[11.5px] font-bold tabular-nums ${
+                      className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded-[9px] text-[11.5px] font-bold tabular-nums ${
                         dark
                           ? "bg-amber-400/18 text-amber-300"
                           : "bg-amber-500/16 text-amber-800"
@@ -2650,7 +2713,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                     </button>
                   </div>
                 ) : (
-                  <div className="inline-flex items-center gap-2 px-3 h-8 rounded-[10px] bg-accent-soft text-accent text-[12px] font-bold tabular-nums">
+                  <div className="inline-flex items-center px-2.5 h-8 rounded-[9px] bg-accent-soft text-accent text-[12px] font-bold tabular-nums whitespace-nowrap">
                     <span>Đã chọn {selectedStaff.length} nhân sự</span>
                   </div>
                 )}
@@ -2667,105 +2730,170 @@ export const SquadView: React.FC<SquadViewProps> = ({
                   </div>
                 )}
 
-                {/* Staff Mass Boost +5 CA/PA */}
-                <button
-                  type="button"
-                  disabled={massDisabled}
-                  title={!connected ? "Chưa kết nối FM27" : "Tăng +5 CA và PA cho nhân sự đã chọn"}
-                  onClick={() => handleMassEditStaff({ type: "boost_ca_pa", delta: 5 })}
-                  className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
-                    massBusy ? "disabled:cursor-wait" : "disabled:cursor-not-allowed"
-                  }`}
-                >
-                  <TrendingUp className="w-3.5 h-3.5 text-accent" />
-                  +5 CA/PA
-                </button>
-
-                {/* Staff Mass PA 190+ */}
-                <button
-                  type="button"
-                  disabled={massDisabled}
-                  title={!connected ? "Chưa kết nối FM27" : "Nâng PA lên tối thiểu 190 cho nhân sự đã chọn"}
-                  onClick={() => handleMassEditStaff({ type: "pa_190" })}
-                  className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
-                    massBusy ? "disabled:cursor-wait" : "disabled:cursor-not-allowed"
-                  }`}
-                >
-                  <Flame
-                    className={`w-3.5 h-3.5 ${
-                      dark ? "text-amber-400" : "text-amber-600"
-                    }`}
-                  />
-                  PA 190+
-                </button>
-
-                {/* Staff Mass Extend Contract +2 Years */}
-                <button
-                  type="button"
-                  disabled={massDisabled}
-                  title={
-                    !connected
-                      ? "Chưa kết nối FM27"
-                      : "Gia hạn hợp đồng thêm 2 năm cho nhân sự đã chọn"
-                  }
-                  onClick={() =>
-                    handleMassEditStaff({ type: "extend_contract", years: 2 })
-                  }
-                  className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
-                    massBusy ? "disabled:cursor-wait" : "disabled:cursor-not-allowed"
-                  }`}
-                >
-                  <CalendarPlus
-                    className={`w-3.5 h-3.5 ${
-                      dark ? "text-violet-400" : "text-violet-600"
-                    }`}
-                  />
-                  Gia hạn HĐ +2 năm
-                </button>
-
-                {/* Staff Preset Selector Dropdown (Viewport-Safe Fixed Overlay) */}
-                <div ref={staffPresetMenuRef} className="relative">
+                {/* Grouped Staff Boost Menu (Viewport-Safe Upward Portal) */}
+                <div className="relative">
                   <button
-                    ref={staffPresetTriggerRef}
+                    ref={staffBoostTriggerRef}
                     type="button"
                     disabled={massDisabled}
-                    title={!connected ? "Chưa kết nối FM27" : undefined}
-                    onClick={() => {
-                      if (!staffPresetMenuOpen) updateStaffPresetPopoverPosition();
-                      setStaffPresetMenuOpen((o) => !o);
-                    }}
-                    className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                    aria-haspopup="menu"
+                    aria-expanded={activeStaffDockMenu === "boost"}
+                    title={!connected ? "Chưa kết nối FM27" : "Tăng chỉ số và gia hạn hợp đồng hàng loạt"}
+                    onClick={() => toggleStaffDockMenu("boost")}
+                    className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[9px] text-[12px] font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-50 ${
                       massBusy ? "disabled:cursor-wait" : "disabled:cursor-not-allowed"
+                    } ${
+                      activeStaffDockMenu === "boost"
+                        ? "bg-accent-soft text-accent"
+                        : "btn-tonal"
                     }`}
                   >
-                    <SlidersHorizontal className="w-3.5 h-3.5 text-accent" />
-                    <span>Áp Preset HLV</span>
+                    <TrendingUp className="w-3.5 h-3.5 text-accent shrink-0" />
+                    <span>Tăng lực</span>
                     <ChevronDown
                       className={`w-3.5 h-3.5 ink-muted transition-transform ${
-                        staffPresetMenuOpen ? "rotate-180" : ""
+                        activeStaffDockMenu === "boost" ? "rotate-180" : ""
                       }`}
                     />
                   </button>
 
-                  {staffPresetMenuOpen &&
-                    staffPresetPopoverPos &&
+                  {activeStaffDockMenu === "boost" &&
+                    staffDockPopoverPos &&
                     typeof document !== "undefined" &&
                     createPortal(
                       <div
-                        ref={staffPresetDropdownRef}
+                        ref={staffDockDropdownRef}
+                        role="menu"
                         data-accent={staffPortalAccent}
                         style={{
                           position: "fixed",
-                          top: staffPresetPopoverPos.top,
-                          bottom: staffPresetPopoverPos.bottom,
-                          right: staffPresetPopoverPos.right,
+                          top: staffDockPopoverPos.top,
+                          bottom: staffDockPopoverPos.bottom,
+                          left: staffDockPopoverPos.left,
+                          right: staffDockPopoverPos.right,
                         }}
-                        className="surface-modal w-72 rounded-[14px] p-2 z-50 animate-enter"
+                        className="surface-modal w-[260px] max-w-[calc(100vw-2rem)] rounded-2xl p-1.5 z-50 animate-enter"
+                      >
+                        <div
+                          className="overflow-y-auto space-y-0.5"
+                          style={{ maxHeight: `${staffDockPopoverPos.maxHeight}px` }}
+                        >
+                          <div className="px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
+                            Tăng lực hàng loạt
+                          </div>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={massDisabled}
+                            onClick={() =>
+                              handleMassEditStaff({ type: "boost_ca_pa", delta: 5 })
+                            }
+                            className="row-interactive w-full text-left px-2.5 py-2 rounded-[10px] ink-primary transition cursor-pointer disabled:opacity-50"
+                          >
+                            <div className="flex items-center gap-1.5 text-[12px] font-semibold">
+                              <TrendingUp className="w-3.5 h-3.5 text-accent shrink-0" />
+                              <span>+5 CA/PA</span>
+                            </div>
+                            <div className="text-[10.5px] ink-muted mt-0.5 leading-snug">
+                              Nâng +5 CA và PA cho nhân sự đã chọn
+                            </div>
+                          </button>
+
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={massDisabled}
+                            onClick={() => handleMassEditStaff({ type: "pa_190" })}
+                            className="row-interactive w-full text-left px-2.5 py-2 rounded-[10px] ink-primary transition cursor-pointer disabled:opacity-50"
+                          >
+                            <div className="flex items-center gap-1.5 text-[12px] font-semibold">
+                              <Flame
+                                className={`w-3.5 h-3.5 shrink-0 ${
+                                  dark ? "text-amber-400" : "text-amber-600"
+                                }`}
+                              />
+                              <span>PA 190+</span>
+                            </div>
+                            <div className="text-[10.5px] ink-muted mt-0.5 leading-snug">
+                              Đặt tiềm năng tối thiểu 190
+                            </div>
+                          </button>
+
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={massDisabled}
+                            onClick={() =>
+                              handleMassEditStaff({ type: "extend_contract", years: 2 })
+                            }
+                            className="row-interactive w-full text-left px-2.5 py-2 rounded-[10px] ink-primary transition cursor-pointer disabled:opacity-50"
+                          >
+                            <div className="flex items-center gap-1.5 text-[12px] font-semibold">
+                              <CalendarPlus
+                                className={`w-3.5 h-3.5 shrink-0 ${
+                                  dark ? "text-violet-400" : "text-violet-600"
+                                }`}
+                              />
+                              <span>Gia hạn HĐ +2 năm</span>
+                            </div>
+                            <div className="text-[10.5px] ink-muted mt-0.5 leading-snug">
+                              Kéo dài hạn hợp đồng thêm 2 năm
+                            </div>
+                          </button>
+                        </div>
+                      </div>,
+                      document.body
+                    )}
+                </div>
+
+                {/* Staff Preset Selector Dropdown (Viewport-Safe Upward Portal) */}
+                <div className="relative">
+                  <button
+                    ref={staffPresetTriggerRef}
+                    type="button"
+                    disabled={massDisabled}
+                    aria-haspopup="menu"
+                    aria-expanded={activeStaffDockMenu === "preset"}
+                    title={!connected ? "Chưa kết nối FM27" : "Áp dụng Preset HLV hàng loạt"}
+                    onClick={() => toggleStaffDockMenu("preset")}
+                    className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[9px] text-[12px] font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                      massBusy ? "disabled:cursor-wait" : "disabled:cursor-not-allowed"
+                    } ${
+                      activeStaffDockMenu === "preset"
+                        ? "bg-accent-soft text-accent"
+                        : "btn-tonal"
+                    }`}
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-accent shrink-0" />
+                    <span>Áp Preset HLV</span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 ink-muted transition-transform ${
+                        activeStaffDockMenu === "preset" ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
+
+                  {activeStaffDockMenu === "preset" &&
+                    staffDockPopoverPos &&
+                    typeof document !== "undefined" &&
+                    createPortal(
+                      <div
+                        ref={staffDockDropdownRef}
+                        role="menu"
+                        data-accent={staffPortalAccent}
+                        style={{
+                          position: "fixed",
+                          top: staffDockPopoverPos.top,
+                          bottom: staffDockPopoverPos.bottom,
+                          left: staffDockPopoverPos.left,
+                          right: staffDockPopoverPos.right,
+                        }}
+                        className="surface-modal w-72 max-w-[calc(100vw-2rem)] rounded-2xl p-2 z-50 animate-enter"
                       >
                         <div
                           className="max-h-60 overflow-y-auto space-y-2"
                           style={{
-                            maxHeight: `${staffPresetPopoverPos.maxHeight}px`,
+                            maxHeight: `${staffDockPopoverPos.maxHeight}px`,
                           }}
                         >
                           {customStaffPresets.length > 0 && (
@@ -2778,6 +2906,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                                   <button
                                     key={preset.id}
                                     type="button"
+                                    role="menuitem"
                                     onClick={() =>
                                       handleMassEditStaff({
                                         type: "preset",
@@ -2810,6 +2939,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                                   <button
                                     key={preset.id}
                                     type="button"
+                                    role="menuitem"
                                     onClick={() =>
                                       handleMassEditStaff({
                                         type: "preset",
@@ -2841,18 +2971,19 @@ export const SquadView: React.FC<SquadViewProps> = ({
                     )}
                 </div>
 
-                {/* Deselect All Staff */}
+                {/* Compact Deselect All Staff Button */}
                 <button
                   type="button"
                   disabled={massBusy}
+                  title="Bỏ chọn tất cả"
+                  aria-label="Bỏ chọn tất cả"
                   onClick={() => {
                     setSelectedStaffKeys(new Set());
-                    setStaffPresetMenuOpen(false);
+                    setActiveStaffDockMenu(null);
                   }}
-                  className="btn-ghost inline-flex items-center gap-1 h-8 px-2.5 rounded-[9px] text-[12px] font-medium cursor-pointer whitespace-nowrap disabled:opacity-50"
+                  className="btn-ghost w-8 h-8 rounded-[9px] inline-flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-50"
                 >
                   <X className="w-3.5 h-3.5" />
-                  Bỏ chọn
                 </button>
               </div>
             </div>
@@ -2942,42 +3073,127 @@ export const SquadView: React.FC<SquadViewProps> = ({
                 )}
               </div>
 
-              {/* Team 1-Click Actions + Refresh */}
+              {/* Compact Team Quick Actions (1-Click Heal + Grouped Team Menu + Refresh) */}
               <div className="flex flex-wrap items-center gap-1.5">
-                {teamActions.map((item) => {
-                  const Icon = item.icon;
-                  const isRunning = Boolean(runningActions[item.action]);
-                  return (
-                    <button
-                      key={item.action}
-                      type="button"
-                      disabled={!connected || isRunning || massBusy}
-                      title={!connected ? "Chưa kết nối FM27" : undefined}
-                      onClick={() =>
-                        handleQuickAction(item.action, "team", item.toastLabel)
-                      }
-                      className={`btn-tonal inline-flex items-center gap-1.5 h-7.5 px-2.5 rounded-lg text-[11.5px] cursor-pointer whitespace-nowrap disabled:opacity-50 ${
-                        isRunning || massBusy
-                          ? "disabled:cursor-wait"
-                          : "disabled:cursor-not-allowed"
+                {/* 1-Click Daily Action: Heal All Team Injuries */}
+                <button
+                  type="button"
+                  disabled={!connected || isHealingTeam || massBusy}
+                  title={!connected ? "Chưa kết nối FM27" : "Chữa chấn thương toàn đội"}
+                  onClick={() => {
+                    setTeamMenuOpen(false);
+                    void handleQuickAction(
+                      "TeamRemoveAllInjuries",
+                      "team",
+                      "Chữa chấn thương toàn đội"
+                    );
+                  }}
+                  className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[11.5px] cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                    isHealingTeam || massBusy
+                      ? "disabled:cursor-wait"
+                      : "disabled:cursor-not-allowed"
+                  }`}
+                >
+                  {isHealingTeam ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-accent shrink-0" />
+                  ) : (
+                    <HeartPulse
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        dark ? "text-emerald-400" : "text-emerald-600"
                       }`}
-                    >
-                      {isRunning ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-accent" />
-                      ) : (
-                        <Icon className={`w-3.5 h-3.5 ${item.iconCls}`} />
-                      )}
-                      <span>{item.label}</span>
-                    </button>
-                  );
-                })}
+                    />
+                  )}
+                  <span>Chữa chấn thương</span>
+                </button>
 
+                {/* Grouped Team Actions Dropdown */}
+                <div ref={teamMenuRef} className="relative">
+                  <button
+                    type="button"
+                    disabled={!connected || massBusy}
+                    aria-haspopup="menu"
+                    aria-expanded={teamMenuOpen}
+                    title={!connected ? "Chưa kết nối FM27" : "Các lệnh nhanh toàn đội"}
+                    onClick={() => {
+                      if (!connected || massBusy) return;
+                      setTeamMenuOpen((o) => !o);
+                    }}
+                    className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[11.5px] transition cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                      massBusy ? "disabled:cursor-wait" : "disabled:cursor-not-allowed"
+                    } ${
+                      teamMenuOpen
+                        ? "bg-accent-soft text-accent font-semibold"
+                        : "btn-tonal"
+                    }`}
+                  >
+                    {isAnyTeamMenuActionRunning ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-accent shrink-0" />
+                    ) : (
+                      <Sparkles className="w-3.5 h-3.5 text-accent shrink-0" />
+                    )}
+                    <span>Lệnh đội</span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 ink-muted transition-transform ${
+                        teamMenuOpen ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
+
+                  {teamMenuOpen && connected && (
+                    <div
+                      role="menu"
+                      className="surface-modal absolute right-0 top-9.5 z-40 w-[248px] max-w-[calc(100vw-2rem)] rounded-2xl p-1.5 animate-enter"
+                    >
+                      <div className="px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
+                        Lệnh toàn đội
+                      </div>
+                      <div className="space-y-0.5">
+                        {teamMenuActions.map((item) => {
+                          const Icon = item.icon;
+                          const isRunning = Boolean(runningActions[item.action]);
+                          return (
+                            <button
+                              key={item.action}
+                              type="button"
+                              role="menuitem"
+                              disabled={!connected || isRunning || massBusy}
+                              onClick={() => {
+                                setTeamMenuOpen(false);
+                                void handleQuickAction(item.action, "team", item.toastLabel);
+                              }}
+                              className={`w-full text-left px-2.5 py-2 rounded-[10px] row-interactive ink-primary transition cursor-pointer disabled:opacity-50 ${
+                                isRunning || massBusy
+                                  ? "disabled:cursor-wait"
+                                  : "disabled:cursor-not-allowed"
+                              }`}
+                            >
+                              <div className="flex items-center gap-1.5 text-[12px] font-semibold">
+                                {isRunning ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin text-accent shrink-0" />
+                                ) : (
+                                  <Icon className={`w-3.5 h-3.5 shrink-0 ${item.iconCls}`} />
+                                )}
+                                <span className="truncate">{item.label}</span>
+                              </div>
+                              <div className="text-[10.5px] ink-muted mt-0.5 leading-snug">
+                                {item.subtitle}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Compact Refresh */}
                 <button
                   type="button"
                   onClick={onRefresh}
                   disabled={loading || massBusy}
-                  className="btn-tonal w-7.5 h-7.5 rounded-lg flex items-center justify-center cursor-pointer disabled:opacity-60"
+                  className="btn-tonal w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-60"
                   title="Làm mới đội hình"
+                  aria-label="Làm mới đội hình"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
                 </button>
@@ -3043,7 +3259,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
                   }`}
                 >
-                  Ngoài khung gỗ
+                  Cầu thủ sân
                 </button>
 
                 {injuredCount > 0 && (
@@ -3775,15 +3991,15 @@ export const SquadView: React.FC<SquadViewProps> = ({
             </div>
           </section>
 
-          {/* Sticky Tonal Floating Action Bar (Mass Edit & Compare) */}
+          {/* Sticky Tonal Floating Action Bar (Mass Edit & Compare - Compact 1-Row) */}
           {selectedPlayers.length > 0 && (
             <div className="sticky bottom-4 z-30 flex justify-center pointer-events-none">
-              <div className="pointer-events-auto surface-dock rounded-[16px] px-3.5 py-2.5 flex flex-wrap items-center justify-center gap-2 animate-enter max-w-full">
+              <div className="pointer-events-auto surface-dock rounded-[14px] px-3 py-2 flex flex-wrap items-center justify-center gap-1.5 animate-enter max-w-full">
                 {/* Selection Count & Hidden-Selection Safety Indicator */}
                 {hiddenSelectedCount > 0 ? (
                   <div className="inline-flex flex-wrap items-center gap-1.5">
                     <span
-                      className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded-[10px] text-[11.5px] font-bold tabular-nums ${
+                      className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded-[9px] text-[11.5px] font-bold tabular-nums ${
                         dark
                           ? "bg-amber-400/18 text-amber-300"
                           : "bg-amber-500/16 text-amber-800"
@@ -3808,7 +4024,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                     </button>
                   </div>
                 ) : (
-                  <div className="inline-flex items-center gap-2 px-3 h-8 rounded-[10px] bg-accent-soft text-accent text-[12px] font-bold tabular-nums">
+                  <div className="inline-flex items-center px-2.5 h-8 rounded-[9px] bg-accent-soft text-accent text-[12px] font-bold tabular-nums whitespace-nowrap">
                     <span>Đã chọn {selectedPlayers.length} cầu thủ</span>
                   </div>
                 )}
@@ -3819,184 +4035,310 @@ export const SquadView: React.FC<SquadViewProps> = ({
                     type="button"
                     disabled={massBusy || !canCompare}
                     onClick={() => {
-                      if (canCompare && !massBusy) onComparePlayers(selectedPlayers);
+                      if (canCompare && !massBusy) {
+                        setActivePlayerDockMenu(null);
+                        onComparePlayers(selectedPlayers);
+                      }
                     }}
                     title={
                       canCompare
                         ? "So sánh trực diện 2 cầu thủ đã chọn"
                         : "Chọn đúng 2 cầu thủ để so sánh"
                     }
-                    className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] whitespace-nowrap ${
+                    className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[9px] text-[12px] whitespace-nowrap ${
                       canCompare
                         ? "btn-primary cursor-pointer disabled:opacity-60"
                         : "btn-tonal opacity-50 cursor-not-allowed"
                     }`}
                   >
-                    <GitCompareArrows className="w-3.5 h-3.5" />
-                    So sánh
+                    <GitCompareArrows className="w-3.5 h-3.5 shrink-0" />
+                    <span>So sánh</span>
                   </button>
                 )}
 
-                {/* Mass Boost +5 CA/PA */}
-                <button
-                  type="button"
-                  disabled={massDisabled}
-                  title={!connected ? "Chưa kết nối FM27" : undefined}
-                  onClick={() => handleMassEdit({ type: "boost_ca_pa", delta: 5 })}
-                  className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
-                    massBusy ? "disabled:cursor-wait" : "disabled:cursor-not-allowed"
-                  }`}
-                >
-                  <TrendingUp className="w-3.5 h-3.5 text-accent" />
-                  +5 CA/PA
-                </button>
-
-                {/* Mass PA 190+ */}
-                <button
-                  type="button"
-                  disabled={massDisabled}
-                  title={!connected ? "Chưa kết nối FM27" : undefined}
-                  onClick={() => handleMassEdit({ type: "pa_190" })}
-                  className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
-                    massBusy ? "disabled:cursor-wait" : "disabled:cursor-not-allowed"
-                  }`}
-                >
-                  <Flame
-                    className={`w-3.5 h-3.5 ${
-                      dark ? "text-amber-400" : "text-amber-600"
-                    }`}
-                  />
-                  PA 190+
-                </button>
-
-                {/* Mass Peak Fitness */}
-                <button
-                  type="button"
-                  disabled={massDisabled}
-                  title={!connected ? "Chưa kết nối FM27" : undefined}
-                  onClick={() => handleMassEdit({ type: "peak_fitness" })}
-                  className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
-                    massBusy ? "disabled:cursor-wait" : "disabled:cursor-not-allowed"
-                  }`}
-                >
-                  <Zap
-                    className={`w-3.5 h-3.5 ${
-                      dark ? "text-sky-400" : "text-sky-600"
-                    }`}
-                  />
-                  Max Thể lực
-                </button>
-
-                {/* Mass Extend Contract +2 Years */}
-                <button
-                  type="button"
-                  disabled={massDisabled}
-                  title={
-                    !connected
-                      ? "Chưa kết nối FM27"
-                      : "Gia hạn hợp đồng thêm 2 năm cho cầu thủ đã chọn"
-                  }
-                  onClick={() =>
-                    handleMassEdit({ type: "extend_contract", years: 2 })
-                  }
-                  className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
-                    massBusy ? "disabled:cursor-wait" : "disabled:cursor-not-allowed"
-                  }`}
-                >
-                  <CalendarPlus
-                    className={`w-3.5 h-3.5 ${
-                      dark ? "text-violet-400" : "text-violet-600"
-                    }`}
-                  />
-                  Gia hạn HĐ +2 năm
-                </button>
-
-                {/* Mass Heal Injuries */}
-                <button
-                  type="button"
-                  disabled={massDisabled}
-                  title={
-                    !connected
-                      ? "Chưa kết nối FM27"
-                      : "Chữa sạch chấn thương cho cầu thủ đã chọn"
-                  }
-                  onClick={() => handleMassEdit({ type: "heal_injuries" })}
-                  className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
-                    massBusy ? "disabled:cursor-wait" : "disabled:cursor-not-allowed"
-                  }`}
-                >
-                  <HeartPulse
-                    className={`w-3.5 h-3.5 ${
-                      dark ? "text-emerald-400" : "text-emerald-600"
-                    }`}
-                  />
-                  Chữa chấn thương
-                </button>
-
-                {/* Mass Remove Bans */}
-                <button
-                  type="button"
-                  disabled={massDisabled}
-                  title={
-                    !connected
-                      ? "Chưa kết nối FM27"
-                      : "Gỡ án treo giò và thẻ phạt cho cầu thủ đã chọn"
-                  }
-                  onClick={() => handleMassEdit({ type: "remove_bans" })}
-                  className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
-                    massBusy ? "disabled:cursor-wait" : "disabled:cursor-not-allowed"
-                  }`}
-                >
-                  <Ban
-                    className={`w-3.5 h-3.5 ${
-                      dark ? "text-amber-400" : "text-amber-600"
-                    }`}
-                  />
-                  Gỡ thẻ
-                </button>
-
-                {/* Player Preset Selector Dropdown (Viewport-Safe Fixed Overlay) */}
-                <div ref={presetMenuRef} className="relative">
+                {/* Grouped Boost Menu (Viewport-Safe Upward Portal) */}
+                <div className="relative">
                   <button
-                    ref={presetTriggerRef}
+                    ref={playerBoostTriggerRef}
                     type="button"
                     disabled={massDisabled}
-                    title={!connected ? "Chưa kết nối FM27" : undefined}
-                    onClick={() => {
-                      if (!presetMenuOpen) updatePresetPopoverPosition();
-                      setPresetMenuOpen((o) => !o);
-                    }}
-                    className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                    aria-haspopup="menu"
+                    aria-expanded={activePlayerDockMenu === "boost"}
+                    title={!connected ? "Chưa kết nối FM27" : "Tăng chỉ số và gia hạn hợp đồng hàng loạt"}
+                    onClick={() => togglePlayerDockMenu("boost")}
+                    className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[9px] text-[12px] font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-50 ${
                       massBusy ? "disabled:cursor-wait" : "disabled:cursor-not-allowed"
+                    } ${
+                      activePlayerDockMenu === "boost"
+                        ? "bg-accent-soft text-accent"
+                        : "btn-tonal"
                     }`}
                   >
-                    <SlidersHorizontal className="w-3.5 h-3.5 text-accent" />
-                    <span>Áp dụng Preset</span>
+                    <TrendingUp className="w-3.5 h-3.5 text-accent shrink-0" />
+                    <span>Tăng lực</span>
                     <ChevronDown
                       className={`w-3.5 h-3.5 ink-muted transition-transform ${
-                        presetMenuOpen ? "rotate-180" : ""
+                        activePlayerDockMenu === "boost" ? "rotate-180" : ""
                       }`}
                     />
                   </button>
 
-                  {presetMenuOpen &&
-                    presetPopoverPos &&
+                  {activePlayerDockMenu === "boost" &&
+                    playerDockPopoverPos &&
                     typeof document !== "undefined" &&
                     createPortal(
                       <div
-                        ref={presetDropdownRef}
+                        ref={playerDockDropdownRef}
+                        role="menu"
                         data-accent={portalAccent}
                         style={{
                           position: "fixed",
-                          top: presetPopoverPos.top,
-                          bottom: presetPopoverPos.bottom,
-                          right: presetPopoverPos.right,
+                          top: playerDockPopoverPos.top,
+                          bottom: playerDockPopoverPos.bottom,
+                          left: playerDockPopoverPos.left,
+                          right: playerDockPopoverPos.right,
                         }}
-                        className="surface-modal w-72 rounded-[14px] p-2 z-50 animate-enter"
+                        className="surface-modal w-[260px] max-w-[calc(100vw-2rem)] rounded-2xl p-1.5 z-50 animate-enter"
+                      >
+                        <div
+                          className="overflow-y-auto space-y-0.5"
+                          style={{ maxHeight: `${playerDockPopoverPos.maxHeight}px` }}
+                        >
+                          <div className="px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
+                            Tăng lực hàng loạt
+                          </div>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={massDisabled}
+                            onClick={() =>
+                              handleMassEdit({ type: "boost_ca_pa", delta: 5 })
+                            }
+                            className="row-interactive w-full text-left px-2.5 py-2 rounded-[10px] ink-primary transition cursor-pointer disabled:opacity-50"
+                          >
+                            <div className="flex items-center gap-1.5 text-[12px] font-semibold">
+                              <TrendingUp className="w-3.5 h-3.5 text-accent shrink-0" />
+                              <span>+5 CA/PA</span>
+                            </div>
+                            <div className="text-[10.5px] ink-muted mt-0.5 leading-snug">
+                              Nâng +5 CA và PA cho cầu thủ đã chọn
+                            </div>
+                          </button>
+
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={massDisabled}
+                            onClick={() => handleMassEdit({ type: "pa_190" })}
+                            className="row-interactive w-full text-left px-2.5 py-2 rounded-[10px] ink-primary transition cursor-pointer disabled:opacity-50"
+                          >
+                            <div className="flex items-center gap-1.5 text-[12px] font-semibold">
+                              <Flame
+                                className={`w-3.5 h-3.5 shrink-0 ${
+                                  dark ? "text-amber-400" : "text-amber-600"
+                                }`}
+                              />
+                              <span>PA 190+</span>
+                            </div>
+                            <div className="text-[10.5px] ink-muted mt-0.5 leading-snug">
+                              Đặt tiềm năng tối thiểu 190
+                            </div>
+                          </button>
+
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={massDisabled}
+                            onClick={() =>
+                              handleMassEdit({ type: "extend_contract", years: 2 })
+                            }
+                            className="row-interactive w-full text-left px-2.5 py-2 rounded-[10px] ink-primary transition cursor-pointer disabled:opacity-50"
+                          >
+                            <div className="flex items-center gap-1.5 text-[12px] font-semibold">
+                              <CalendarPlus
+                                className={`w-3.5 h-3.5 shrink-0 ${
+                                  dark ? "text-violet-400" : "text-violet-600"
+                                }`}
+                              />
+                              <span>Gia hạn HĐ +2 năm</span>
+                            </div>
+                            <div className="text-[10.5px] ink-muted mt-0.5 leading-snug">
+                              Kéo dài hạn hợp đồng thêm 2 năm
+                            </div>
+                          </button>
+                        </div>
+                      </div>,
+                      document.body
+                    )}
+                </div>
+
+                {/* Grouped Recovery & Discipline Menu (Viewport-Safe Upward Portal) */}
+                <div className="relative">
+                  <button
+                    ref={playerRecoveryTriggerRef}
+                    type="button"
+                    disabled={massDisabled}
+                    aria-haspopup="menu"
+                    aria-expanded={activePlayerDockMenu === "recovery"}
+                    title={!connected ? "Chưa kết nối FM27" : "Hồi phục thể lực, chữa chấn thương và gỡ thẻ"}
+                    onClick={() => togglePlayerDockMenu("recovery")}
+                    className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[9px] text-[12px] font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                      massBusy ? "disabled:cursor-wait" : "disabled:cursor-not-allowed"
+                    } ${
+                      activePlayerDockMenu === "recovery"
+                        ? "bg-accent-soft text-accent"
+                        : "btn-tonal"
+                    }`}
+                  >
+                    <HeartPulse
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        dark ? "text-emerald-400" : "text-emerald-600"
+                      }`}
+                    />
+                    <span>Hồi phục</span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 ink-muted transition-transform ${
+                        activePlayerDockMenu === "recovery" ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
+
+                  {activePlayerDockMenu === "recovery" &&
+                    playerDockPopoverPos &&
+                    typeof document !== "undefined" &&
+                    createPortal(
+                      <div
+                        ref={playerDockDropdownRef}
+                        role="menu"
+                        data-accent={portalAccent}
+                        style={{
+                          position: "fixed",
+                          top: playerDockPopoverPos.top,
+                          bottom: playerDockPopoverPos.bottom,
+                          left: playerDockPopoverPos.left,
+                          right: playerDockPopoverPos.right,
+                        }}
+                        className="surface-modal w-[260px] max-w-[calc(100vw-2rem)] rounded-2xl p-1.5 z-50 animate-enter"
+                      >
+                        <div
+                          className="overflow-y-auto space-y-0.5"
+                          style={{ maxHeight: `${playerDockPopoverPos.maxHeight}px` }}
+                        >
+                          <div className="px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
+                            Hồi phục &amp; Kỷ luật
+                          </div>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={massDisabled}
+                            onClick={() => handleMassEdit({ type: "peak_fitness" })}
+                            className="row-interactive w-full text-left px-2.5 py-2 rounded-[10px] ink-primary transition cursor-pointer disabled:opacity-50"
+                          >
+                            <div className="flex items-center gap-1.5 text-[12px] font-semibold">
+                              <Zap
+                                className={`w-3.5 h-3.5 shrink-0 ${
+                                  dark ? "text-sky-400" : "text-sky-600"
+                                }`}
+                              />
+                              <span>Max Thể lực</span>
+                            </div>
+                            <div className="text-[10.5px] ink-muted mt-0.5 leading-snug">
+                              Đẩy Condition &amp; Sharpness lên 100%
+                            </div>
+                          </button>
+
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={massDisabled}
+                            onClick={() => handleMassEdit({ type: "heal_injuries" })}
+                            className="row-interactive w-full text-left px-2.5 py-2 rounded-[10px] ink-primary transition cursor-pointer disabled:opacity-50"
+                          >
+                            <div className="flex items-center gap-1.5 text-[12px] font-semibold">
+                              <HeartPulse
+                                className={`w-3.5 h-3.5 shrink-0 ${
+                                  dark ? "text-emerald-400" : "text-emerald-600"
+                                }`}
+                              />
+                              <span>Chữa chấn thương</span>
+                            </div>
+                            <div className="text-[10.5px] ink-muted mt-0.5 leading-snug">
+                              Xóa sạch mọi chấn thương hiện tại
+                            </div>
+                          </button>
+
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={massDisabled}
+                            onClick={() => handleMassEdit({ type: "remove_bans" })}
+                            className="row-interactive w-full text-left px-2.5 py-2 rounded-[10px] ink-primary transition cursor-pointer disabled:opacity-50"
+                          >
+                            <div className="flex items-center gap-1.5 text-[12px] font-semibold">
+                              <Ban
+                                className={`w-3.5 h-3.5 shrink-0 ${
+                                  dark ? "text-amber-400" : "text-amber-600"
+                                }`}
+                              />
+                              <span>Gỡ thẻ</span>
+                            </div>
+                            <div className="text-[10.5px] ink-muted mt-0.5 leading-snug">
+                              Xóa án treo giò và thẻ phạt
+                            </div>
+                          </button>
+                        </div>
+                      </div>,
+                      document.body
+                    )}
+                </div>
+
+                {/* Player Preset Selector Dropdown (Viewport-Safe Upward Portal) */}
+                <div className="relative">
+                  <button
+                    ref={presetTriggerRef}
+                    type="button"
+                    disabled={massDisabled}
+                    aria-haspopup="menu"
+                    aria-expanded={activePlayerDockMenu === "preset"}
+                    title={!connected ? "Chưa kết nối FM27" : "Áp dụng Preset cầu thủ hàng loạt"}
+                    onClick={() => togglePlayerDockMenu("preset")}
+                    className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[9px] text-[12px] font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                      massBusy ? "disabled:cursor-wait" : "disabled:cursor-not-allowed"
+                    } ${
+                      activePlayerDockMenu === "preset"
+                        ? "bg-accent-soft text-accent"
+                        : "btn-tonal"
+                    }`}
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-accent shrink-0" />
+                    <span>Áp Preset</span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 ink-muted transition-transform ${
+                        activePlayerDockMenu === "preset" ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
+
+                  {activePlayerDockMenu === "preset" &&
+                    playerDockPopoverPos &&
+                    typeof document !== "undefined" &&
+                    createPortal(
+                      <div
+                        ref={playerDockDropdownRef}
+                        role="menu"
+                        data-accent={portalAccent}
+                        style={{
+                          position: "fixed",
+                          top: playerDockPopoverPos.top,
+                          bottom: playerDockPopoverPos.bottom,
+                          left: playerDockPopoverPos.left,
+                          right: playerDockPopoverPos.right,
+                        }}
+                        className="surface-modal w-72 max-w-[calc(100vw-2rem)] rounded-2xl p-2 z-50 animate-enter"
                       >
                         <div
                           className="max-h-60 overflow-y-auto space-y-2"
-                          style={{ maxHeight: `${presetPopoverPos.maxHeight}px` }}
+                          style={{ maxHeight: `${playerDockPopoverPos.maxHeight}px` }}
                         >
                           {customPlayerPresets.length > 0 && (
                             <div>
@@ -4008,6 +4350,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                                   <button
                                     key={preset.id}
                                     type="button"
+                                    role="menuitem"
                                     onClick={() =>
                                       handleMassEdit({ type: "preset", preset })
                                     }
@@ -4036,6 +4379,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                                 <button
                                   key={preset.id}
                                   type="button"
+                                  role="menuitem"
                                   onClick={() =>
                                     handleMassEdit({ type: "preset", preset })
                                   }
@@ -4059,18 +4403,19 @@ export const SquadView: React.FC<SquadViewProps> = ({
                     )}
                 </div>
 
-                {/* Deselect All */}
+                {/* Compact Deselect All Button */}
                 <button
                   type="button"
                   disabled={massBusy}
+                  title="Bỏ chọn tất cả"
+                  aria-label="Bỏ chọn tất cả"
                   onClick={() => {
                     setSelectedKeys(new Set());
-                    setPresetMenuOpen(false);
+                    setActivePlayerDockMenu(null);
                   }}
-                  className="btn-ghost inline-flex items-center gap-1 h-8 px-2.5 rounded-[9px] text-[12px] font-medium cursor-pointer whitespace-nowrap disabled:opacity-50"
+                  className="btn-ghost w-8 h-8 rounded-[9px] inline-flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-50"
                 >
                   <X className="w-3.5 h-3.5" />
-                  Bỏ chọn
                 </button>
               </div>
             </div>

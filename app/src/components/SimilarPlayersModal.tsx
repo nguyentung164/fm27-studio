@@ -4,6 +4,8 @@ import {
   AlertTriangle,
   Building2,
   Calendar,
+  Check,
+  ChevronDown,
   ExternalLink,
   GitCompareArrows,
   Globe,
@@ -46,6 +48,7 @@ export interface SimilarPlayersModalProps {
 }
 
 type ContractFilter = "all" | "free" | "expiring12";
+type OpenFilterMenu = "age" | "pa" | "contract" | null;
 
 const AGE_FILTER_OPTIONS: ReadonlyArray<{
   label: string;
@@ -195,6 +198,7 @@ export function SimilarPlayersModal({
   const [maxAge, setMaxAge] = useState<number | undefined>(undefined);
   const [minPa, setMinPa] = useState<number | undefined>(undefined);
   const [contractFilter, setContractFilter] = useState<ContractFilter>("all");
+  const [openMenu, setOpenMenu] = useState<OpenFilterMenu>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
 
   const [loading, setLoading] = useState(false);
@@ -202,6 +206,9 @@ export function SimilarPlayersModal({
   const [result, setResult] = useState<SimilarPlayersResponse | null>(null);
 
   const reqIdRef = useRef(0);
+  const filterBarRef = useRef<HTMLDivElement | null>(null);
+  const openMenuRef = useRef<OpenFilterMenu>(null);
+  openMenuRef.current = openMenu;
   const onFindSimilarRef = useRef(onFindSimilar);
   onFindSimilarRef.current = onFindSimilar;
   const onCloseRef = useRef(onClose);
@@ -213,9 +220,32 @@ export function SimilarPlayersModal({
     setResult(null);
     setError(null);
     setLoading(false);
+    setOpenMenu(null);
   }, [entity.refKey]);
 
-  // Close on Escape key while open
+  // Close open filter dropdown when modal closes
+  useEffect(() => {
+    if (!open) {
+      setOpenMenu(null);
+    }
+  }, [open]);
+
+  // Close open filter dropdown on outside click
+  useEffect(() => {
+    if (!open || openMenu === null) return;
+    const handleMouseDown = (e: MouseEvent) => {
+      if (
+        filterBarRef.current &&
+        !filterBarRef.current.contains(e.target as Node)
+      ) {
+        setOpenMenu(null);
+      }
+    };
+    document.addEventListener("mousedown", handleMouseDown);
+    return () => document.removeEventListener("mousedown", handleMouseDown);
+  }, [open, openMenu]);
+
+  // Close dropdown first (if open), otherwise close modal on Escape key
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -223,6 +253,10 @@ export function SimilarPlayersModal({
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
+        if (openMenuRef.current !== null) {
+          setOpenMenu(null);
+          return;
+        }
         onCloseRef.current();
       }
     };
@@ -305,19 +339,33 @@ export function SimilarPlayersModal({
   const hasActiveFilter =
     maxAge !== undefined || minPa !== undefined || contractFilter !== "all";
 
+  const activeAgeLabel =
+    AGE_FILTER_OPTIONS.find((opt) => opt.value === maxAge)?.label ?? "Mọi tuổi";
+  const activePaLabel =
+    MIN_PA_OPTIONS.find((opt) => opt.value === minPa)?.label ?? "Mọi PA";
+  const activeContractLabel =
+    CONTRACT_OPTIONS.find((opt) => opt.value === contractFilter)?.label ??
+    "Tất cả";
+
   const handleResetFilters = () => {
     setMaxAge(undefined);
     setMinPa(undefined);
     setContractFilter("all");
+    setOpenMenu(null);
   };
 
-  const pillClass = (selected: boolean) =>
-    `h-6.5 px-2 rounded-lg text-[11px] font-semibold transition whitespace-nowrap cursor-pointer ${
+  const triggerClass = (filtered: boolean) =>
+    `h-7 px-2.5 rounded-lg text-[11.5px] inline-flex items-center gap-1 transition whitespace-nowrap cursor-pointer ${
+      filtered
+        ? "bg-accent-soft text-accent font-semibold hover:bg-[var(--accent-soft-hover)]"
+        : "btn-tonal"
+    }`;
+
+  const optionClass = (selected: boolean) =>
+    `w-full flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-lg text-[11.5px] text-left transition whitespace-nowrap cursor-pointer ${
       selected
-        ? "bg-accent text-[var(--accent-fg)]"
-        : dark
-        ? "bg-white/[0.05] ink-secondary hover:bg-white/[0.09] hover:text-[var(--ink-primary)]"
-        : "bg-black/[0.05] ink-secondary hover:bg-black/[0.09] hover:text-[var(--ink-primary)]"
+        ? "bg-accent-soft text-accent font-semibold"
+        : "ink-primary hover:bg-[var(--bg-row-hover)] font-medium"
     }`;
 
   const coverageParts: string[] = [];
@@ -402,133 +450,265 @@ export function SimilarPlayersModal({
         </div>
 
         {/* ===============================================================
-            UNIFIED COMPACT FILTER CONTROLS BAR
+            1-ROW COMPACT FILTER DROPDOWNS + TELEMETRY STRIP
            =============================================================== */}
         <div
-          className={`px-4 py-2.5 space-y-2 shrink-0 ${
+          className={`relative z-20 px-4 py-2 space-y-1.5 shrink-0 ${
             dark ? "bg-white/[0.03]" : "bg-black/[0.03]"
           }`}
         >
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-            {/* Age Filter */}
-            <div className="flex flex-wrap items-center gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider ink-muted mr-0.5">
-                Tuổi
-              </span>
-              {AGE_FILTER_OPTIONS.map((opt) => (
-                <button
-                  key={opt.label}
-                  type="button"
-                  onClick={() => setMaxAge(opt.value)}
-                  className={pillClass(maxAge === opt.value)}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Min PA Filter */}
-            <div className="flex flex-wrap items-center gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider ink-muted mr-0.5">
-                PA
-              </span>
-              {MIN_PA_OPTIONS.map((opt) => (
-                <button
-                  key={opt.label}
-                  type="button"
-                  onClick={() => setMinPa(opt.value)}
-                  className={pillClass(minPa === opt.value)}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Contract Filter */}
-            <div className="flex flex-wrap items-center gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider ink-muted mr-0.5">
-                Hợp đồng
-              </span>
-              {CONTRACT_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setContractFilter(opt.value)}
-                  className={pillClass(contractFilter === opt.value)}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Scan Status Telemetry + Rescan Action */}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="text-[11px] ink-secondary flex items-center gap-1.5 min-w-0">
-              {loading ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-accent shrink-0" />
-                  <span className="truncate">
-                    Đang quét cơ sở dữ liệu cầu thủ để so khớp 16 chỉ số cốt lõi...
+            {/* Left: 3 Tonal Filter Dropdowns + Optional Clear */}
+            <div
+              ref={filterBarRef}
+              className="flex flex-wrap items-center gap-1.5"
+            >
+              {/* Age Filter Dropdown */}
+              <div className="relative">
+                <button
+                  type="button"
+                  aria-haspopup="listbox"
+                  aria-expanded={openMenu === "age"}
+                  onClick={() =>
+                    setOpenMenu((prev) => (prev === "age" ? null : "age"))
+                  }
+                  className={triggerClass(maxAge !== undefined)}
+                >
+                  <span
+                    className={
+                      maxAge !== undefined
+                        ? "opacity-80 font-medium"
+                        : "ink-muted"
+                    }
+                  >
+                    Tuổi:
                   </span>
-                </>
-              ) : result ? (
-                <span className="tabular-nums truncate">
-                  Đã quét{" "}
-                  <strong className="ink-primary">
-                    {result.scanned.toLocaleString()}
-                  </strong>{" "}
-                  cầu thủ
-                  {coverageParts.length > 0 && (
-                    <span className="ink-muted">
-                      {" "}
-                      ({coverageParts.join(" · ")})
-                    </span>
-                  )}{" "}
-                  ·{" "}
-                  <strong className="text-accent">
-                    {result.matches.length}
-                  </strong>{" "}
-                  bản sao phù hợp
-                </span>
-              ) : (
-                <span className="ink-muted">
-                  Sẵn sàng quét hồ sơ cầu thủ tương đồng
-                </span>
-              )}
-            </div>
+                  <span>{activeAgeLabel}</span>
+                  <ChevronDown
+                    className={`w-3 h-3 shrink-0 opacity-75 transition-transform ${
+                      openMenu === "age" ? "rotate-180" : ""
+                    }`}
+                  />
+                </button>
+                {openMenu === "age" && (
+                  <div
+                    role="listbox"
+                    aria-label="Lọc theo độ tuổi"
+                    className="surface-modal absolute left-0 top-[calc(100%+5px)] z-30 min-w-[152px] rounded-xl p-1 space-y-0.5 animate-enter"
+                  >
+                    {AGE_FILTER_OPTIONS.map((opt) => {
+                      const selected = maxAge === opt.value;
+                      return (
+                        <button
+                          key={opt.label}
+                          type="button"
+                          role="option"
+                          aria-selected={selected}
+                          onClick={() => {
+                            setMaxAge(opt.value);
+                            setOpenMenu(null);
+                          }}
+                          className={optionClass(selected)}
+                        >
+                          <span>{opt.label}</span>
+                          {selected && (
+                            <Check className="w-3.5 h-3.5 text-accent shrink-0" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+              {/* Min PA Filter Dropdown */}
+              <div className="relative">
+                <button
+                  type="button"
+                  aria-haspopup="listbox"
+                  aria-expanded={openMenu === "pa"}
+                  onClick={() =>
+                    setOpenMenu((prev) => (prev === "pa" ? null : "pa"))
+                  }
+                  className={triggerClass(minPa !== undefined)}
+                >
+                  <span
+                    className={
+                      minPa !== undefined
+                        ? "opacity-80 font-medium"
+                        : "ink-muted"
+                    }
+                  >
+                    PA:
+                  </span>
+                  <span>{activePaLabel}</span>
+                  <ChevronDown
+                    className={`w-3 h-3 shrink-0 opacity-75 transition-transform ${
+                      openMenu === "pa" ? "rotate-180" : ""
+                    }`}
+                  />
+                </button>
+                {openMenu === "pa" && (
+                  <div
+                    role="listbox"
+                    aria-label="Lọc theo tiềm năng PA"
+                    className="surface-modal absolute left-0 top-[calc(100%+5px)] z-30 min-w-[152px] rounded-xl p-1 space-y-0.5 animate-enter"
+                  >
+                    {MIN_PA_OPTIONS.map((opt) => {
+                      const selected = minPa === opt.value;
+                      return (
+                        <button
+                          key={opt.label}
+                          type="button"
+                          role="option"
+                          aria-selected={selected}
+                          onClick={() => {
+                            setMinPa(opt.value);
+                            setOpenMenu(null);
+                          }}
+                          className={optionClass(selected)}
+                        >
+                          <span>{opt.label}</span>
+                          {selected && (
+                            <Check className="w-3.5 h-3.5 text-accent shrink-0" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Contract Filter Dropdown */}
+              <div className="relative">
+                <button
+                  type="button"
+                  aria-haspopup="listbox"
+                  aria-expanded={openMenu === "contract"}
+                  onClick={() =>
+                    setOpenMenu((prev) =>
+                      prev === "contract" ? null : "contract"
+                    )
+                  }
+                  className={triggerClass(contractFilter !== "all")}
+                >
+                  <span
+                    className={
+                      contractFilter !== "all"
+                        ? "opacity-80 font-medium"
+                        : "ink-muted"
+                    }
+                  >
+                    Hợp đồng:
+                  </span>
+                  <span>{activeContractLabel}</span>
+                  <ChevronDown
+                    className={`w-3 h-3 shrink-0 opacity-75 transition-transform ${
+                      openMenu === "contract" ? "rotate-180" : ""
+                    }`}
+                  />
+                </button>
+                {openMenu === "contract" && (
+                  <div
+                    role="listbox"
+                    aria-label="Lọc theo tình trạng hợp đồng"
+                    className="surface-modal absolute left-0 top-[calc(100%+5px)] z-30 min-w-[186px] rounded-xl p-1 space-y-0.5 animate-enter"
+                  >
+                    {CONTRACT_OPTIONS.map((opt) => {
+                      const selected = contractFilter === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          role="option"
+                          aria-selected={selected}
+                          onClick={() => {
+                            setContractFilter(opt.value);
+                            setOpenMenu(null);
+                          }}
+                          className={optionClass(selected)}
+                        >
+                          <span>{opt.label}</span>
+                          {selected && (
+                            <Check className="w-3.5 h-3.5 text-accent shrink-0" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
               {hasActiveFilter && (
                 <button
                   type="button"
                   disabled={loading}
                   onClick={handleResetFilters}
-                  className="btn-ghost inline-flex items-center gap-1 h-6.5 px-2 rounded-lg text-[11px] font-semibold cursor-pointer disabled:opacity-45"
+                  className="btn-ghost inline-flex items-center gap-1 h-7 px-2 rounded-lg text-[11px] font-medium cursor-pointer disabled:opacity-45"
                 >
                   <RotateCcw className="w-3 h-3" />
-                  Đặt lại
+                  Xóa lọc
                 </button>
               )}
-              <button
-                type="button"
-                disabled={loading}
-                onClick={() => setReloadNonce((n) => n + 1)}
-                className="btn-tonal inline-flex items-center gap-1 h-6.5 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer disabled:opacity-45"
-              >
-                <RefreshCw
-                  className={`w-3 h-3 ${loading ? "animate-spin" : ""}`}
-                />
-                Quét lại
-              </button>
             </div>
+
+            {/* Right: Compact Rescan Button */}
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => {
+                setOpenMenu(null);
+                setReloadNonce((n) => n + 1);
+              }}
+              className="btn-tonal inline-flex items-center gap-1 h-7 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer disabled:opacity-45 shrink-0"
+            >
+              <RefreshCw
+                className={`w-3 h-3 ${loading ? "animate-spin" : ""}`}
+              />
+              Quét lại
+            </button>
+          </div>
+
+          {/* Compact 1-Line Scan Telemetry Summary */}
+          <div className="text-[11px] ink-secondary flex items-center gap-1.5 min-w-0 leading-tight">
+            {loading ? (
+              <>
+                <Loader2 className="w-3 h-3 animate-spin text-accent shrink-0" />
+                <span className="truncate">
+                  Đang quét cơ sở dữ liệu cầu thủ để so khớp 16 chỉ số cốt lõi...
+                </span>
+              </>
+            ) : result ? (
+              <span className="tabular-nums truncate">
+                Đã quét{" "}
+                <strong className="ink-primary">
+                  {result.scanned.toLocaleString()}
+                </strong>{" "}
+                cầu thủ
+                {coverageParts.length > 0 && (
+                  <span className="ink-muted">
+                    {" "}
+                    ({coverageParts.join(" · ")})
+                  </span>
+                )}{" "}
+                ·{" "}
+                <strong className="text-accent">
+                  {result.matches.length}
+                </strong>{" "}
+                bản sao phù hợp
+              </span>
+            ) : (
+              <span className="ink-muted">
+                Sẵn sàng quét hồ sơ cầu thủ tương đồng
+              </span>
+            )}
           </div>
         </div>
 
         {/* ===============================================================
             SCROLLABLE BODY: LOADING / ERROR / EMPTY / COMPACT MATCH CARDS
            =============================================================== */}
-        <div className="flex-1 overflow-y-auto px-4 py-3 space-y-2 min-h-[240px]">
+        <div className="relative z-0 flex-1 overflow-y-auto px-4 py-3 space-y-2 min-h-[240px]">
           {loading && (
             <div className="space-y-2" aria-busy="true">
               {Array.from({ length: 4 }).map((_, i) => (
@@ -721,9 +901,9 @@ export function SimilarPlayersModal({
                           onOpenMatch(match);
                           onClose();
                         }}
-                        className="btn-primary flex-1 sm:flex-initial inline-flex items-center justify-center gap-1 h-7 px-2.5 rounded-lg text-[11px] whitespace-nowrap cursor-pointer"
+                        className="btn-tonal hover:bg-accent-soft! hover:text-accent! flex-1 sm:flex-initial inline-flex items-center justify-center gap-1 h-7 px-2.5 rounded-lg text-[11px] whitespace-nowrap cursor-pointer"
                       >
-                        <ExternalLink className="w-3 h-3" />
+                        <ExternalLink className="w-3 h-3 text-accent shrink-0" />
                         Mở Trình sửa
                       </button>
 
@@ -736,7 +916,7 @@ export function SimilarPlayersModal({
                         title="So sánh A vs B"
                         className="btn-tonal flex-1 sm:flex-initial inline-flex items-center justify-center gap-1 h-7 px-2.5 rounded-lg text-[11px] whitespace-nowrap cursor-pointer"
                       >
-                        <GitCompareArrows className="w-3 h-3 text-accent" />
+                        <GitCompareArrows className="w-3 h-3 text-accent shrink-0" />
                         So sánh
                       </button>
                     </div>
