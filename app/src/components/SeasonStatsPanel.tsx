@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -78,13 +78,14 @@ const PercentileRadarSvg: React.FC<{
   size?: number;
   dark: boolean;
 }> = ({ axes, size = 196, dark }) => {
+  const uid = useId().replace(/:/g, "");
   const count = axes.length;
   if (count < 3) return null;
 
   const cx = size / 2;
   const cy = size / 2;
   const maxR = size * 0.305;
-  const levels = [0.25, 0.5, 0.75, 1];
+  const levels = [1, 0.75, 0.5, 0.25];
 
   const pointAt = (idx: number, ratio: number) => {
     const angle = (Math.PI * 2 * idx) / count - Math.PI / 2;
@@ -100,7 +101,7 @@ const PercentileRadarSvg: React.FC<{
   const polygonStr = dataPoints
     .map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`)
     .join(" ");
-  const vertexFill = dark ? "#1a1e28" : "#ffffff";
+  const gradId = `season-radar-${uid}`;
 
   return (
     <div
@@ -113,6 +114,13 @@ const PercentileRadarSvg: React.FC<{
         viewBox={`0 0 ${size} ${size}`}
         className="overflow-visible"
       >
+        <defs>
+          <radialGradient id={gradId} cx="50%" cy="50%" r="55%">
+            <stop offset="0%" stopColor="rgb(var(--accent-rgb))" stopOpacity={dark ? 0.22 : 0.18} />
+            <stop offset="100%" stopColor="rgb(var(--accent-rgb))" stopOpacity={dark ? 0.52 : 0.44} />
+          </radialGradient>
+        </defs>
+
         {levels.map((lvl) => {
           const pts = axes
             .map((_, i) => {
@@ -124,17 +132,8 @@ const PercentileRadarSvg: React.FC<{
             <polygon
               key={lvl}
               points={pts}
-              fill={
-                lvl === 1
-                  ? dark
-                    ? "rgba(255,255,255,0.022)"
-                    : "rgba(15,23,42,0.02)"
-                  : "none"
-              }
-              stroke={
-                dark ? "rgba(255,255,255,0.085)" : "rgba(15,23,42,0.09)"
-              }
-              strokeWidth={lvl === 1 ? 1.1 : 0.75}
+              fill={dark ? "rgba(255,255,255,0.026)" : "rgba(15,23,42,0.03)"}
+              stroke="none"
             />
           );
         })}
@@ -148,7 +147,7 @@ const PercentileRadarSvg: React.FC<{
               y1={cy}
               x2={outer.x}
               y2={outer.y}
-              stroke={dark ? "rgba(255,255,255,0.065)" : "rgba(15,23,42,0.07)"}
+              stroke={dark ? "rgba(255,255,255,0.045)" : "rgba(15,23,42,0.05)"}
               strokeWidth={0.75}
             />
           );
@@ -156,24 +155,10 @@ const PercentileRadarSvg: React.FC<{
 
         <polygon
           points={polygonStr}
-          fill="rgba(var(--accent-rgb), 0.2)"
-          stroke="var(--accent)"
-          strokeWidth={2}
-          strokeLinejoin="round"
+          fill={`url(#${gradId})`}
+          stroke="none"
           style={{ transition: "all 0.3s cubic-bezier(0.22, 1, 0.36, 1)" }}
         />
-
-        {dataPoints.map((p, i) => (
-          <circle
-            key={i}
-            cx={p.x}
-            cy={p.y}
-            r={3.1}
-            fill={vertexFill}
-            stroke="var(--accent)"
-            strokeWidth={1.9}
-          />
-        ))}
 
         {axes.map((a, i) => {
           const lp = pointAt(i, 1.35);

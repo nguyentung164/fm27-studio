@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useId } from "react";
 
 export interface RadarAxis {
   label: string;
@@ -19,13 +19,14 @@ export const AttributeRadar: React.FC<AttributeRadarProps> = ({
   size = 176,
   dark,
 }) => {
+  const uid = useId().replace(/:/g, "");
   const count = axes.length;
   if (count < 3) return null;
 
   const cx = size / 2;
   const cy = size / 2;
   const maxR = size * 0.305;
-  const rings = [0.25, 0.5, 0.75, 1];
+  const rings = [1, 0.75, 0.5, 0.25];
 
   const pointAt = (idx: number, ratio: number) => {
     const angle = (Math.PI * 2 * idx) / count - Math.PI / 2;
@@ -36,7 +37,7 @@ export const AttributeRadar: React.FC<AttributeRadarProps> = ({
   };
 
   const toPoly = (list: RadarAxis[]) =>
-    list.map((a, i) => pointAt(i, Math.max(0.05, Math.min(1, a.value / 20))));
+    list.map((a, i) => pointAt(i, Math.max(0.06, Math.min(1, a.value / 20))));
 
   const dataPoints = toPoly(axes);
   const polygonStr = dataPoints.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
@@ -46,12 +47,24 @@ export const AttributeRadar: React.FC<AttributeRadarProps> = ({
     ? comparePoints.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ")
     : null;
 
-  const vertexFill = dark ? "#1a1e28" : "#ffffff";
+  const primaryGradId = `radar-pri-${uid}`;
+  const compareGradId = `radar-cmp-${uid}`;
 
   return (
     <div className="relative flex items-center justify-center shrink-0" style={{ width: size, height: size }}>
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="overflow-visible">
-        {/* Soft Tonal Concentric Rings */}
+        <defs>
+          <radialGradient id={primaryGradId} cx="50%" cy="50%" r="55%">
+            <stop offset="0%" stopColor="rgb(var(--accent-rgb))" stopOpacity={dark ? 0.22 : 0.18} />
+            <stop offset="100%" stopColor="rgb(var(--accent-rgb))" stopOpacity={dark ? 0.52 : 0.44} />
+          </radialGradient>
+          <radialGradient id={compareGradId} cx="50%" cy="50%" r="55%">
+            <stop offset="0%" stopColor={dark ? "#38bdf8" : "#0ea5e9"} stopOpacity={dark ? 0.18 : 0.16} />
+            <stop offset="100%" stopColor={dark ? "#38bdf8" : "#0ea5e9"} stopOpacity={dark ? 0.46 : 0.38} />
+          </radialGradient>
+        </defs>
+
+        {/* Borderless Stepped Tonal Backdrop Tiers */}
         {rings.map((r) => {
           const pts = axes
             .map((_, i) => {
@@ -63,14 +76,13 @@ export const AttributeRadar: React.FC<AttributeRadarProps> = ({
             <polygon
               key={r}
               points={pts}
-              fill={r === 1 ? (dark ? "rgba(255,255,255,0.02)" : "rgba(15,23,42,0.02)") : "none"}
-              stroke={dark ? "rgba(255,255,255,0.075)" : "rgba(15,23,42,0.08)"}
-              strokeWidth={r === 1 ? 1 : 0.75}
+              fill={dark ? "rgba(255,255,255,0.026)" : "rgba(15,23,42,0.03)"}
+              stroke="none"
             />
           );
         })}
 
-        {/* Subtle Radial Spokes */}
+        {/* Whisper-Light Axis Guides */}
         {axes.map((_, i) => {
           const outer = pointAt(i, 1);
           return (
@@ -80,59 +92,29 @@ export const AttributeRadar: React.FC<AttributeRadarProps> = ({
               y1={cy}
               x2={outer.x}
               y2={outer.y}
-              stroke={dark ? "rgba(255,255,255,0.06)" : "rgba(15,23,42,0.065)"}
+              stroke={dark ? "rgba(255,255,255,0.045)" : "rgba(15,23,42,0.05)"}
               strokeWidth={0.75}
             />
           );
         })}
 
-        {/* Optional Comparison Overlay Polygon */}
-        {comparePolyStr && comparePoints && (
-          <>
-            <polygon
-              points={comparePolyStr}
-              fill="rgba(56, 189, 248, 0.16)"
-              stroke="#38bdf8"
-              strokeWidth={1.75}
-              strokeLinejoin="round"
-              style={{ transition: "all 0.3s cubic-bezier(0.22, 1, 0.36, 1)" }}
-            />
-            {comparePoints.map((p, i) => (
-              <circle
-                key={`cmp-${i}`}
-                cx={p.x}
-                cy={p.y}
-                r={2.5}
-                fill={vertexFill}
-                stroke="#38bdf8"
-                strokeWidth={1.75}
-              />
-            ))}
-          </>
+        {/* Optional Comparison Overlay Polygon (Pure Borderless & Dotless Fill) */}
+        {comparePolyStr && (
+          <polygon
+            points={comparePolyStr}
+            fill={`url(#${compareGradId})`}
+            stroke="none"
+            style={{ transition: "all 0.3s cubic-bezier(0.22, 1, 0.36, 1)" }}
+          />
         )}
 
-        {/* Primary Accent Polygon */}
+        {/* Primary Accent Polygon (Pure Borderless & Dotless Fill) */}
         <polygon
           points={polygonStr}
-          fill="rgba(var(--accent-rgb), 0.2)"
-          stroke="var(--accent)"
-          strokeWidth={1.9}
-          strokeLinejoin="round"
+          fill={`url(#${primaryGradId})`}
+          stroke="none"
           style={{ transition: "all 0.3s cubic-bezier(0.22, 1, 0.36, 1)" }}
         />
-
-        {/* Vertex Dots */}
-        {dataPoints.map((p, i) => (
-          <circle
-            key={i}
-            cx={p.x}
-            cy={p.y}
-            r={2.7}
-            fill={vertexFill}
-            stroke="var(--accent)"
-            strokeWidth={1.8}
-          />
-        ))}
 
         {/* Clean Axis Labels + Values */}
         {axes.map((a, i) => {
