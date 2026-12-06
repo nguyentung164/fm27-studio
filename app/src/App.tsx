@@ -5198,8 +5198,9 @@ export default function App() {
     ]
   );
 
-  // Bridge v3.0: Global Search (/api/search)
+  // Bridge v3.0: Global Search (/api/search) + PersonList supplement (/api/db-search?tableType=1)
   // Fix [H1]: Throw descriptive errors on offline / Bridge failure instead of swallowing into []
+  // Also augments with direct PersonList search when clubs/comps crowd out player matches (e.g. "Yamal", "Saka")
   const handleGlobalSearch = useCallback(
     async (q: string): Promise<GlobalSearchResult[]> => {
       const trimmed = q.trim();
@@ -5218,7 +5219,38 @@ export default function App() {
           }
           throw new Error(errMsg);
         }
-        return res.results;
+        const base = res.results;
+        const personCount = base.filter((r) => r.kind === "person").length;
+        if (personCount < 5 && trimmed.length >= 2) {
+          try {
+            const pRes = await bridgeApi.searchDbRecords(1, trimmed, 20);
+            if (pRes.ok && pRes.results.length > 0) {
+              const seen = new Set<string>(
+                base.map((r) => r.refKey || `uid:${r.uid}`)
+              );
+              const extraPeople: GlobalSearchResult[] = [];
+              for (const p of pRes.results) {
+                const k = p.refKey || `uid:${p.uid}`;
+                if (!p.refKey || seen.has(k)) continue;
+                seen.add(k);
+                extraPeople.push({
+                  refKey: p.refKey,
+                  uid: p.uid,
+                  name: p.name,
+                  kind: "person",
+                  category: "person",
+                  dbType: p.tableType,
+                });
+              }
+              if (extraPeople.length > 0) {
+                return [...extraPeople, ...base];
+              }
+            }
+          } catch {
+            // Older bridge without /api/db-search — keep /api/search results cleanly
+          }
+        }
+        return base;
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         if (/404|not found|unknown/i.test(msg)) {
@@ -5232,6 +5264,36 @@ export default function App() {
       }
     },
     []
+  );
+
+  // Direct PersonList search for CompareView (prevents clubs like C-Osaka/Hamar crowding out Saka/Yamal)
+  const handleSearchComparePlayers = useCallback(
+    async (q: string): Promise<GlobalSearchResult[]> => {
+      const trimmed = q.trim();
+      if (!trimmed) return [];
+      if (!statusRef.current?.ready) {
+        throw new Error("Chưa kết nối FM27 đang chạy.");
+      }
+      try {
+        const res = await bridgeApi.searchDbRecords(1, trimmed, 30);
+        if (res.ok && res.results.length > 0) {
+          return res.results
+            .filter((p) => Boolean(p.refKey))
+            .map((p) => ({
+              refKey: p.refKey,
+              uid: p.uid,
+              name: p.name,
+              kind: "person" as const,
+              category: "person",
+              dbType: p.tableType,
+            }));
+        }
+      } catch {
+        // Fall through to globalSearch for older Bridge versions
+      }
+      return handleGlobalSearch(trimmed);
+    },
+    [handleGlobalSearch]
   );
 
   // Bridge v3.0: Field Meta Dropdown Options (/api/field/meta)
@@ -9427,7 +9489,24 @@ export default function App() {
     async (query: string): Promise<GlobalSearchResult[]> => {
       const trimmed = query.trim();
       if (!trimmed || !statusRef.current?.ready) return [];
-      const res = await bridgeApi.globalSearch(trimmed, 20);
+      try {
+        const dbRes = await bridgeApi.searchDbRecords(3, trimmed, 25);
+        if (dbRes.ok && dbRes.results.length > 0) {
+          return dbRes.results
+            .filter((c) => Boolean(c.refKey))
+            .map((c) => ({
+              refKey: c.refKey,
+              uid: c.uid,
+              name: c.name,
+              kind: "club" as const,
+              category: "club",
+              dbType: c.tableType,
+            }));
+        }
+      } catch {
+        // Fallback to /api/search if /api/db-search unavailable
+      }
+      const res = await bridgeApi.globalSearch(trimmed, 25);
       if (!res.ok) {
         throw new Error(res.error || "Tìm kiếm CLB thất bại.");
       }
@@ -10578,7 +10657,7 @@ export default function App() {
                 saveGuid={currentSaveGuid || undefined}
                 initialPlayers={compareInitialPlayers}
                 onLoadEntity={handleLoadCompareEntity}
-                onGlobalSearch={handleGlobalSearch}
+                onGlobalSearch={handleSearchComparePlayers}
                 scoutedPlayers={scanItems}
                 cacheVersion={compareCacheVersion}
                 onOpenPlayer={handleOpenPlayer}

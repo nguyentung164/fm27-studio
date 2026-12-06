@@ -62,6 +62,16 @@ const entityFieldTemplateCache = new Map<string, FieldNameTemplateEntry[]>();
 let fieldSchemaLoadedFromStorage = false;
 let lastEntityFetchFinishedAt = 0;
 let lastEntityFetchDurationMs = 0;
+let entityFetchChain: Promise<void> = Promise.resolve();
+
+function runSerializedEntityFetch<T>(task: () => Promise<T>): Promise<T> {
+  const next = entityFetchChain.then(task, task);
+  entityFetchChain = next.then(
+    () => undefined,
+    () => undefined
+  );
+  return next;
+}
 
 function ensureFieldSchemaCacheLoaded(): void {
   if (fieldSchemaLoadedFromStorage) return;
@@ -428,9 +438,16 @@ export const bridgeApi = {
     if (limit !== undefined && Number.isFinite(limit)) {
       qs.set("limit", String(limit));
     }
-    const res = await fetchJson<GlobalSearchResponse>(
-      `/api/search?${qs.toString()}`
-    );
+    const url = `/api/search?${qs.toString()}`;
+    let res = await fetchJson<GlobalSearchResponse>(url);
+    for (const delayMs of [700, 1200]) {
+      const ok = res.ok ?? !res.error;
+      if (ok || !/Search reference unavailable|busy/i.test(res.error ?? "")) {
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      res = await fetchJson<GlobalSearchResponse>(url);
+    }
     const results = Array.isArray(res.results) ? res.results : [];
     return {
       ...res,
@@ -480,62 +497,64 @@ export const bridgeApi = {
     refKey?: string;
     sections?: string;
   }): Promise<EntityResponse> => {
-    const qs = new URLSearchParams();
-    if (params.target) qs.set("target", params.target);
-    if (params.refKey) qs.set("refKey", params.refKey);
-    // Default to "details" (Sections) — avoids Bridge v1.0.0's duplicate walks & dropped GK attrs and doubles speed
-    qs.set("sections", params.sections ?? "details");
+    return runSerializedEntityFetch(async () => {
+      const qs = new URLSearchParams();
+      if (params.target) qs.set("target", params.target);
+      if (params.refKey) qs.set("refKey", params.refKey);
+      // Default to "details" (Sections) — avoids Bridge v1.0.0's duplicate walks & dropped GK attrs and doubles speed
+      qs.set("sections", params.sections ?? "details");
 
-    // FM27 C++ IGE teardown guard: consecutive live /api/entity calls within ~3.8s
-    // return empty field names across all sections (including dynamically-ordered
-    // Vị trí / Thể lực / Chi tiết). Wait out only the remaining cooldown window
-    // before issuing the next live request so FM27 returns 100% genuine labels on
-    // the first call without ever resetting its cooldown timer.
-    if (lastEntityFetchFinishedAt > 0 && lastEntityFetchDurationMs >= 100) {
-      const elapsed = Date.now() - lastEntityFetchFinishedAt;
-      if (elapsed < LIVE_ENTITY_COOLDOWN_MS) {
-        await new Promise((resolve) =>
-          setTimeout(resolve, LIVE_ENTITY_COOLDOWN_MS - elapsed)
-        );
+      // FM27 C++ IGE teardown guard: consecutive live /api/entity calls within ~3.8s
+      // return empty field names across all sections (including dynamically-ordered
+      // Vị trí / Thể lực / Chi tiết). Wait out only the remaining cooldown window
+      // before issuing the next live request so FM27 returns 100% genuine labels on
+      // the first call without ever resetting its cooldown timer.
+      if (lastEntityFetchFinishedAt > 0 && lastEntityFetchDurationMs >= 100) {
+        const elapsed = Date.now() - lastEntityFetchFinishedAt;
+        if (elapsed < LIVE_ENTITY_COOLDOWN_MS) {
+          await new Promise((resolve) =>
+            setTimeout(resolve, LIVE_ENTITY_COOLDOWN_MS - elapsed)
+          );
+        }
       }
-    }
 
-    const fetchStart = Date.now();
-    const raw = await fetchJson<RawEntityResponse>(
-      `/api/entity?${qs.toString()}`
-    );
-    lastEntityFetchFinishedAt = Date.now();
-    lastEntityFetchDurationMs = lastEntityFetchFinishedAt - fetchStart;
-    if (raw.error) throw new Error(raw.error);
-
-    let hydrated = hydrateUnnamedEntityFields(raw);
-    const retryDelays = [4600, 5600];
-    for (const delayMs of retryDelays) {
-      const totalFields = Array.isArray(hydrated.raw.fields)
-        ? hydrated.raw.fields.length
-        : 0;
-      if (
-        hydrated.unnamedRemaining <= 0 ||
-        totalFields < 4 ||
-        hydrated.unnamedRemaining < Math.ceil(totalFields * 0.35)
-      ) {
-        break;
-      }
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
-      const retryStart = Date.now();
-      const retryRaw = await fetchJson<RawEntityResponse>(
+      const fetchStart = Date.now();
+      const raw = await fetchJson<RawEntityResponse>(
         `/api/entity?${qs.toString()}`
       );
       lastEntityFetchFinishedAt = Date.now();
-      lastEntityFetchDurationMs = lastEntityFetchFinishedAt - retryStart;
-      if (!retryRaw.error && Array.isArray(retryRaw.fields)) {
-        const retryHydrated = hydrateUnnamedEntityFields(retryRaw);
-        if (retryHydrated.unnamedRemaining <= hydrated.unnamedRemaining) {
-          hydrated = retryHydrated;
+      lastEntityFetchDurationMs = lastEntityFetchFinishedAt - fetchStart;
+      if (raw.error) throw new Error(raw.error);
+
+      let hydrated = hydrateUnnamedEntityFields(raw);
+      const retryDelays = [4600, 5600];
+      for (const delayMs of retryDelays) {
+        const totalFields = Array.isArray(hydrated.raw.fields)
+          ? hydrated.raw.fields.length
+          : 0;
+        if (
+          hydrated.unnamedRemaining <= 0 ||
+          totalFields < 4 ||
+          hydrated.unnamedRemaining < Math.ceil(totalFields * 0.35)
+        ) {
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        const retryStart = Date.now();
+        const retryRaw = await fetchJson<RawEntityResponse>(
+          `/api/entity?${qs.toString()}`
+        );
+        lastEntityFetchFinishedAt = Date.now();
+        lastEntityFetchDurationMs = lastEntityFetchFinishedAt - retryStart;
+        if (!retryRaw.error && Array.isArray(retryRaw.fields)) {
+          const retryHydrated = hydrateUnnamedEntityFields(retryRaw);
+          if (retryHydrated.unnamedRemaining <= hydrated.unnamedRemaining) {
+            hydrated = retryHydrated;
+          }
         }
       }
-    }
-    return enrichEntity(hydrated.raw);
+      return enrichEntity(hydrated.raw);
+    });
   },
 
   getEntity: async (params: {
@@ -979,9 +998,16 @@ export const bridgeApi = {
     if (limit !== undefined && Number.isFinite(limit)) {
       qs.set("limit", String(limit));
     }
-    const res = await fetchJson<DbSearchResponse>(
-      `/api/db-search?${qs.toString()}`
-    );
+    const url = `/api/db-search?${qs.toString()}`;
+    let res = await fetchJson<DbSearchResponse>(url);
+    for (const delayMs of [700, 1200]) {
+      const ok = res.ok ?? !res.error;
+      if (ok || !/Search reference unavailable|busy/i.test(res.error ?? "")) {
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      res = await fetchJson<DbSearchResponse>(url);
+    }
     const results = Array.isArray(res.results) ? res.results : [];
     return {
       ...res,
