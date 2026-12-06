@@ -32,6 +32,11 @@ import {
   Zap,
 } from "lucide-react";
 import { bridgeApi, DEFAULT_SETTINGS, desktopApi } from "./api";
+import {
+  ChangeConfirmModal,
+  type ChangeConfirmItem,
+  type ChangeConfirmRequest,
+} from "./components/ChangeConfirmModal";
 import { CompareView } from "./components/CompareView";
 import { DashboardView } from "./components/DashboardView";
 import { DatabaseView } from "./components/DatabaseView";
@@ -94,6 +99,7 @@ import {
 } from "./utils/devTracker";
 import {
   formatFieldDisplay,
+  formatIsoDateDisplay,
   getDynamicPaCeiling,
   getEntityCategory,
   isContractExpiryField,
@@ -108,7 +114,9 @@ import {
 } from "./utils/fieldMeta";
 import { matchPresetToFields, normalizePresetCategory } from "./utils/presets";
 import {
+  cleanPathLabel,
   extractCurrencySymbol,
+  formatMoney,
   normalizeBoolString,
   normalizeSearch,
 } from "./utils/text";
@@ -119,6 +127,101 @@ const ACCENT_THEMES: Array<{ id: ThemeAccent; label: string; swatch: string }> =
   { id: "gold", label: "Champions Gold", swatch: "#f4b731" },
   { id: "crimson", label: "Club Crimson", swatch: "#ff4d57" },
 ];
+
+function getConfirmEntityBadge(ent: EntityResponse): string {
+  const kindLabel =
+    ent.kind === "club"
+      ? "Câu lạc bộ"
+      : ent.kind === "competition"
+      ? "Giải đấu"
+      : ent.kind === "nation"
+      ? "Quốc gia"
+      : ent.kind === "national_team"
+      ? "Đội tuyển QG"
+      : ent.isPlayer
+      ? "Cầu thủ"
+      : "HLV / Nhân sự";
+  return ent.uid > 0 ? `${kindLabel} · UID #${ent.uid}` : kindLabel;
+}
+
+function buildFieldChangeConfirmItem(
+  field: FieldItem,
+  nextValue: string,
+  currencySymbol: string,
+  idOverride?: string
+): ChangeConfirmItem {
+  const beforeDisplay = formatFieldDisplay(field, field.value, currencySymbol);
+  const afterDisplay = formatFieldDisplay(field, nextValue, currencySymbol);
+  const cleanedPath = cleanPathLabel(field.path);
+  const subLabel =
+    cleanedPath && cleanedPath.toLowerCase() !== field.name.toLowerCase()
+      ? cleanedPath
+      : undefined;
+
+  let deltaText: string | undefined;
+  let deltaTone: ChangeConfirmItem["deltaTone"] = "neutral";
+
+  const isNumericField =
+    field.kind === "number" ||
+    field.semanticType === "attr20" ||
+    field.semanticType === "ability200" ||
+    field.semanticType === "reputation10k" ||
+    field.semanticType === "currency" ||
+    field.semanticType === "wage" ||
+    field.semanticType === "fitness10k" ||
+    field.semanticType === "fatigue" ||
+    field.semanticType === "percentage";
+
+  if (isNumericField) {
+    const oldNum = Number(String(field.value ?? "").trim());
+    const newNum = Number(String(nextValue ?? "").trim());
+    if (Number.isFinite(oldNum) && Number.isFinite(newNum) && oldNum !== newNum) {
+      const diff = newNum - oldNum;
+      const sign = diff > 0 ? "+" : "−";
+      deltaTone = diff > 0 ? "positive" : "negative";
+
+      if (field.semanticType === "currency") {
+        deltaText = `${sign}${formatMoney(Math.abs(diff), currencySymbol)}`;
+      } else if (field.semanticType === "wage") {
+        deltaText = `${sign}${formatMoney(Math.abs(diff), currencySymbol)}/w`;
+      } else if (field.semanticType === "fitness10k") {
+        const pctDiff =
+          Math.abs(oldNum) > 100 || Math.abs(newNum) > 100
+            ? Math.round(Math.abs(diff) / 100)
+            : Math.round(Math.abs(diff));
+        if (pctDiff > 0) {
+          deltaText = `${sign}${pctDiff}%`;
+        }
+      } else if (field.semanticType === "percentage") {
+        deltaText = `${sign}${Math.round(Math.abs(diff))}%`;
+      } else {
+        const abs = Math.abs(diff);
+        deltaText = `${sign}${
+          Number.isInteger(abs) ? abs.toLocaleString("en-US") : abs.toFixed(1)
+        }`;
+      }
+    }
+  }
+
+  let beforeColorHex: string | undefined;
+  let afterColorHex: string | undefined;
+  if (field.semanticType === "color") {
+    beforeColorHex = normalizeHexColor(field.value) ?? undefined;
+    afterColorHex = normalizeHexColor(nextValue) ?? undefined;
+  }
+
+  return {
+    id: idOverride ?? field.id,
+    label: field.name,
+    subLabel,
+    beforeDisplay: beforeDisplay || "—",
+    afterDisplay: afterDisplay || "—",
+    deltaText,
+    deltaTone,
+    beforeColorHex,
+    afterColorHex,
+  };
+}
 
 type MassEditMode =
   | { type: "boost_ca_pa"; delta: number }
@@ -1010,6 +1113,8 @@ export default function App() {
   const [draftUndoStack, setDraftUndoStack] = useState<
     Array<Record<string, string>>
   >([]);
+  const [changeConfirm, setChangeConfirm] =
+    useState<ChangeConfirmRequest | null>(null);
 
   // Persistent Stores (Presets, Vault, Action Log, Freezes)
   const [presets, setPresets] = useState<PresetItem[]>([]);
@@ -1122,6 +1227,21 @@ export default function App() {
   const tabRef = useRef<NavTab>("dashboard");
   const instantModeRef = useRef<boolean>(false);
   const spotlightOpenRef = useRef<boolean>(false);
+  const changeConfirmRef = useRef<ChangeConfirmRequest | null>(null);
+  const pendingInstantConfirmRef = useRef<
+    Map<
+      string,
+      {
+        baseField: FieldItem;
+        outgoingValue: string;
+        reqSeq: number;
+        writeSeq: number;
+      }
+    >
+  >(new Map());
+  const instantConfirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
   const hudModeRef = useRef<boolean>(false);
   const alwaysOnTopRef = useRef<boolean>(false);
   const devSnapshotsRef = useRef<DevSnapshot[]>([]);
@@ -1144,6 +1264,7 @@ export default function App() {
   loadingEntityRef.current = loadingEntity;
   squadLenRef.current = squad.length;
   spotlightOpenRef.current = spotlightOpen;
+  changeConfirmRef.current = changeConfirm;
   hudModeRef.current = hudMode;
   alwaysOnTopRef.current = alwaysOnTop;
 
@@ -1308,6 +1429,12 @@ export default function App() {
 
   // Fix [C5]: ONLY cancel pending debounce timers & roll back fields where !instantInFlightRef.current[sk]
   const clearAllInstantTimers = useCallback((rollback = false) => {
+    if (instantConfirmTimerRef.current) {
+      clearTimeout(instantConfirmTimerRef.current);
+      instantConfirmTimerRef.current = null;
+    }
+    pendingInstantConfirmRef.current.clear();
+
     const cancelledKeys: string[] = [];
     for (const [sk, timer] of Object.entries(instantTimers.current)) {
       clearTimeout(timer);
@@ -1331,6 +1458,12 @@ export default function App() {
         instantWriteSeqRef.current[sk] =
           (instantWriteSeqRef.current[sk] ?? 0) + 1;
       }
+    }
+
+    if (rollback) {
+      setChangeConfirm((prev) =>
+        prev?.modeBadge === "Ghi tức thì" ? null : prev
+      );
     }
 
     if (rollback && rollbackEntries.length > 0 && entityRef.current) {
@@ -3554,204 +3687,341 @@ export default function App() {
           return synced;
         });
 
-        // Validate & clamp numeric/cash/enum/boolean/date/color BEFORE scheduling Bridge write
+        // Validate & clamp numeric/cash/enum/boolean/date/color BEFORE scheduling confirm dialog
         const sanitized = sanitizeOutgoingFieldValue(field, value);
         if (!sanitized.ok) {
+          pendingInstantConfirmRef.current.delete(sk);
           return;
         }
         const outgoingValue = sanitized.value;
+        const previewBase = instantBaseFieldRef.current[sk] ?? field;
 
-        instantTimers.current[sk] = setTimeout(() => {
-          delete instantTimers.current[sk];
-          if (entityRequestSeq.current !== reqSeq) return;
-          if (instantWriteSeqRef.current[sk] !== writeSeq) return;
-
-          const previewBase = instantBaseFieldRef.current[sk] ?? field;
-          // Skip net-zero drag (e.g. 14 -> 16 -> 14) when no prior write is still in flight
+        // Skip net-zero drag/edit (e.g. 14 -> 16 -> 14) when no prior write is still in flight
+        if (
+          !instantInFlightRef.current[sk] &&
+          normalizeComparableValue(previewBase, outgoingValue) ===
+            normalizeComparableValue(previewBase, previewBase.value)
+        ) {
+          pendingInstantConfirmRef.current.delete(sk);
+          delete instantBaseFieldRef.current[sk];
+          setEntity((prev) => {
+            if (!prev) return prev;
+            const nextFields = prev.fields.map((f) =>
+              f.stableKey === sk
+                ? {
+                    ...f,
+                    value: previewBase.value,
+                    displayValue: previewBase.displayValue,
+                  }
+                : f
+            );
+            const synced = syncEntitySummary(prev, nextFields);
+            entityRef.current = synced;
+            return synced;
+          });
           if (
-            !instantInFlightRef.current[sk] &&
-            normalizeComparableValue(previewBase, outgoingValue) ===
-              normalizeComparableValue(previewBase, previewBase.value)
+            pendingInstantConfirmRef.current.size === 0 &&
+            instantConfirmTimerRef.current
           ) {
-            delete instantBaseFieldRef.current[sk];
-            setEntity((prev) => {
-              if (!prev) return prev;
-              const nextFields = prev.fields.map((f) =>
-                f.stableKey === sk
-                  ? {
-                      ...f,
-                      value: previewBase.value,
-                      displayValue: previewBase.displayValue,
-                    }
-                  : f
-              );
-              const synced = syncEntitySummary(prev, nextFields);
-              entityRef.current = synced;
-              return synced;
-            });
-            return;
+            clearTimeout(instantConfirmTimerRef.current);
+            instantConfirmTimerRef.current = null;
           }
+          return;
+        }
 
-          instantInFlightRef.current[sk] = true;
+        // Queue this field edit for coalesced Instant-mode Confirmation Dialog
+        pendingInstantConfirmRef.current.set(sk, {
+          baseField: previewBase,
+          outgoingValue,
+          reqSeq,
+          writeSeq,
+        });
 
-          // Fix [C3]: Route Instant Mode setField through runExclusiveBridgeJob with dirty check & session_evicted retry
-          void runExclusiveBridgeJob(async () => {
-            const baseField = instantBaseFieldRef.current[sk] ?? field;
-            const prevVal = baseField.value;
+        if (instantConfirmTimerRef.current) {
+          clearTimeout(instantConfirmTimerRef.current);
+          instantConfirmTimerRef.current = null;
+        }
 
-            try {
-              if (entityRequestSeq.current !== reqSeq) return;
+        const activeEl = document.activeElement;
+        const isTypingText =
+          activeEl instanceof HTMLInputElement &&
+          activeEl.type !== "range" &&
+          activeEl.type !== "checkbox" &&
+          activeEl.type !== "color";
+        const delayMs = isTypingText ? 680 : 340;
 
-              if (editorScopeDirtyRef.current && entityRef.current) {
-                await refreshOpenEntityIfDirty({ allowPendingInstant: true });
-                if (entityRequestSeq.current !== reqSeq) return;
+        const revertInstantEntries = (
+          entriesToRevert: Array<{
+            sk: string;
+            baseField: FieldItem;
+            reqSeq: number;
+            writeSeq: number;
+          }>
+        ) => {
+          if (entriesToRevert.length === 0) return;
+          const mapByStable = new Map<string, FieldItem>();
+          for (const item of entriesToRevert) {
+            if (entityRequestSeq.current !== item.reqSeq) continue;
+            if (instantWriteSeqRef.current[item.sk] !== item.writeSeq) continue;
+            delete instantBaseFieldRef.current[item.sk];
+            mapByStable.set(item.sk, item.baseField);
+          }
+          if (mapByStable.size === 0) return;
+          setEntity((prev) => {
+            if (!prev) return prev;
+            const nextFields = prev.fields.map((f) => {
+              const orig = mapByStable.get(f.stableKey);
+              return orig
+                ? { ...f, value: orig.value, displayValue: orig.displayValue }
+                : f;
+            });
+            const synced = syncEntitySummary(prev, nextFields);
+            entityRef.current = synced;
+            return synced;
+          });
+        };
+
+        instantConfirmTimerRef.current = setTimeout(() => {
+          instantConfirmTimerRef.current = null;
+          const snapshot = Array.from(
+            pendingInstantConfirmRef.current.entries()
+          )
+            .map(([entrySk, entry]) => ({ sk: entrySk, ...entry }))
+            .filter(
+              (entry) =>
+                entityRequestSeq.current === entry.reqSeq &&
+                instantWriteSeqRef.current[entry.sk] === entry.writeSeq
+            );
+          pendingInstantConfirmRef.current.clear();
+          if (snapshot.length === 0) return;
+
+          const activeEnt = entityRef.current ?? currentEntity;
+          const currencySym = getActiveCurrencySymbol();
+          const confirmItems = snapshot.map((entry) =>
+            buildFieldChangeConfirmItem(
+              entry.baseField,
+              entry.outgoingValue,
+              currencySym,
+              entry.sk
+            )
+          );
+
+          setChangeConfirm({
+            eyebrow: "Xác nhận thay đổi",
+            modeBadge: "Ghi tức thì",
+            entityBadge: getConfirmEntityBadge(activeEnt),
+            title:
+              snapshot.length === 1
+                ? `Xác nhận sửa "${snapshot[0].baseField.name}"`
+                : `Xác nhận sửa ${activeEnt.name}`,
+            subtitle:
+              "Kiểm tra giá trị ban đầu và giá trị sửa trước khi ghi vào RAM FM27. Giá trị gốc tự động sao lưu vào Kho gốc.",
+            items: confirmItems,
+            onCancel: () => {
+              revertInstantEntries(snapshot);
+            },
+            onConfirm: async (selectedKeys) => {
+              const selectedSet = new Set(selectedKeys);
+              const unchecked = snapshot.filter((e) => !selectedSet.has(e.sk));
+              const chosen = snapshot.filter((e) => selectedSet.has(e.sk));
+              if (unchecked.length > 0) {
+                revertInstantEntries(unchecked);
+              }
+              if (chosen.length === 0) return;
+
+              if (!statusRef.current?.ready) {
+                revertInstantEntries(chosen);
+                pushToast(
+                  "Chưa kết nối FM27 / Chưa nạp Save",
+                  "Hãy mở game FM27 và nạp file save trước khi ghi thay đổi.",
+                  "warning"
+                );
+                return;
               }
 
-              const capturedEntity = entityRef.current ?? currentEntity;
-              let liveField =
-                capturedEntity.fields.find((f) => f.stableKey === sk) ??
-                baseField;
-              if (liveField.isReadOnly) {
-                throw new Error("Chỉ số hiện ở trạng thái chỉ đọc");
+              for (const item of chosen) {
+                instantInFlightRef.current[item.sk] = true;
               }
 
-              let r: SetFieldResponse | null = null;
-              let evictedOnFirstTry = false;
+              await runExclusiveBridgeJob(async () => {
+                for (const item of chosen) {
+                  const {
+                    sk: itemSk,
+                    baseField,
+                    outgoingValue: itemVal,
+                    reqSeq: itemReqSeq,
+                    writeSeq: itemWriteSeq,
+                  } = item;
+                  const prevVal = baseField.value;
 
-              try {
-                r = await bridgeApi.setField(liveField.id, outgoingValue);
-                if (!r.ok && isSessionEvictedError(r.code, r.error)) {
-                  evictedOnFirstTry = true;
-                }
-              } catch (err) {
-                if (isSessionEvictedError(undefined, err)) {
-                  evictedOnFirstTry = true;
-                } else {
-                  throw err;
-                }
-              }
+                  try {
+                    if (entityRequestSeq.current !== itemReqSeq) continue;
 
-              // Auto-recover ONCE on session_evicted / stale field ID
-              if (evictedOnFirstTry && entityRequestSeq.current === reqSeq) {
-                await refreshOpenEntityIfDirty({
-                  force: true,
-                  allowPendingInstant: true,
-                });
-                if (entityRequestSeq.current === reqSeq && entityRef.current) {
-                  const retryField = entityRef.current.fields.find(
-                    (f) => f.stableKey === sk
-                  );
-                  if (retryField && !retryField.isReadOnly) {
-                    liveField = retryField;
-                    r = await bridgeApi.setField(retryField.id, outgoingValue);
+                    if (editorScopeDirtyRef.current && entityRef.current) {
+                      await refreshOpenEntityIfDirty({
+                        allowPendingInstant: true,
+                      });
+                      if (entityRequestSeq.current !== itemReqSeq) continue;
+                    }
+
+                    const capturedEntity = entityRef.current ?? activeEnt;
+                    let liveField =
+                      capturedEntity.fields.find(
+                        (f) => f.stableKey === itemSk
+                      ) ?? baseField;
+                    if (liveField.isReadOnly) {
+                      throw new Error("Chỉ số hiện ở trạng thái chỉ đọc");
+                    }
+
+                    let r: SetFieldResponse | null = null;
+                    let evictedOnFirstTry = false;
+
+                    try {
+                      r = await bridgeApi.setField(liveField.id, itemVal);
+                      if (!r.ok && isSessionEvictedError(r.code, r.error)) {
+                        evictedOnFirstTry = true;
+                      }
+                    } catch (err) {
+                      if (isSessionEvictedError(undefined, err)) {
+                        evictedOnFirstTry = true;
+                      } else {
+                        throw err;
+                      }
+                    }
+
+                    // Auto-recover ONCE on session_evicted / stale field ID
+                    if (
+                      evictedOnFirstTry &&
+                      entityRequestSeq.current === itemReqSeq
+                    ) {
+                      await refreshOpenEntityIfDirty({
+                        force: true,
+                        allowPendingInstant: true,
+                      });
+                      if (
+                        entityRequestSeq.current === itemReqSeq &&
+                        entityRef.current
+                      ) {
+                        const retryField = entityRef.current.fields.find(
+                          (f) => f.stableKey === itemSk
+                        );
+                        if (retryField && !retryField.isReadOnly) {
+                          liveField = retryField;
+                          r = await bridgeApi.setField(retryField.id, itemVal);
+                        }
+                      }
+                    }
+
+                    if (!r || !r.ok) {
+                      throw new Error(r?.error || "Ghi dữ liệu thất bại");
+                    }
+
+                    const finalVal =
+                      r.value !== undefined && r.value !== ""
+                        ? r.value
+                        : itemVal;
+                    const updatedField = applyWrittenFieldState(
+                      liveField,
+                      finalVal,
+                      r.displayValue
+                    );
+
+                    // Fix [C5]: ALWAYS record Vault & sync Freeze rules BEFORE returning early on entityRequestSeq!
+                    await recordVaultEdits(capturedEntity, [
+                      {
+                        field: baseField,
+                        updatedField,
+                        prevValue: prevVal,
+                        newValue: updatedField.value,
+                      },
+                    ]);
+                    await syncFreezeRulesForCommittedEdits(capturedEntity, [
+                      {
+                        field: baseField,
+                        updatedField,
+                        newValue: updatedField.value,
+                      },
+                    ]);
+                    bumpCompareCache();
+
+                    if (entityRequestSeq.current !== itemReqSeq) continue;
+
+                    const isLatestWrite =
+                      instantWriteSeqRef.current[itemSk] === itemWriteSeq;
+
+                    if (isLatestWrite) {
+                      delete instantBaseFieldRef.current[itemSk];
+                      setEntity((prev) => {
+                        if (!prev) return prev;
+                        const nextFields = prev.fields.map((f) =>
+                          f.stableKey === itemSk
+                            ? {
+                                ...f,
+                                value: updatedField.value,
+                                displayValue: updatedField.displayValue,
+                              }
+                            : f
+                        );
+                        const synced = syncEntitySummary(prev, nextFields);
+                        entityRef.current = synced;
+                        return synced;
+                      });
+
+                      pushToast(
+                        `Đã ghi: ${baseField.name}`,
+                        `${formatFieldDisplay(
+                          baseField,
+                          baseField.value,
+                          currencySym
+                        )} → ${formatFieldDisplay(
+                          updatedField,
+                          updatedField.value,
+                          currencySym
+                        )}`,
+                        "success"
+                      );
+                      refreshStatus();
+                      if (capturedEntity.kind === "person") {
+                        refreshActiveSquadOrStaff();
+                      }
+                    } else {
+                      instantBaseFieldRef.current[itemSk] = updatedField;
+                    }
+                  } catch (e) {
+                    if (entityRequestSeq.current !== itemReqSeq) continue;
+                    if (instantWriteSeqRef.current[itemSk] !== itemWriteSeq)
+                      continue;
+                    delete instantBaseFieldRef.current[itemSk];
+                    setEntity((prev) => {
+                      if (!prev) return prev;
+                      const nextFields = prev.fields.map((f) =>
+                        f.stableKey === itemSk
+                          ? {
+                              ...f,
+                              value: baseField.value,
+                              displayValue: baseField.displayValue,
+                            }
+                          : f
+                      );
+                      const synced = syncEntitySummary(prev, nextFields);
+                      entityRef.current = synced;
+                      return synced;
+                    });
+                    pushToast(
+                      `Lỗi ghi ${baseField.name}`,
+                      e instanceof Error ? e.message : String(e),
+                      "error"
+                    );
+                  } finally {
+                    if (instantWriteSeqRef.current[itemSk] === itemWriteSeq) {
+                      delete instantInFlightRef.current[itemSk];
+                    }
                   }
                 }
-              }
-
-              if (!r || !r.ok) {
-                throw new Error(r?.error || "Ghi dữ liệu thất bại");
-              }
-
-              const finalVal =
-                r.value !== undefined && r.value !== ""
-                  ? r.value
-                  : outgoingValue;
-              const updatedField = applyWrittenFieldState(
-                liveField,
-                finalVal,
-                r.displayValue
-              );
-
-              // Fix [C5]: ALWAYS record Vault & sync Freeze rules BEFORE returning early on entityRequestSeq!
-              await recordVaultEdits(capturedEntity, [
-                {
-                  field: baseField,
-                  updatedField,
-                  prevValue: prevVal,
-                  newValue: updatedField.value,
-                },
-              ]);
-              await syncFreezeRulesForCommittedEdits(capturedEntity, [
-                {
-                  field: baseField,
-                  updatedField,
-                  newValue: updatedField.value,
-                },
-              ]);
-              bumpCompareCache();
-
-              if (entityRequestSeq.current !== reqSeq) return;
-
-              const isLatestWrite = instantWriteSeqRef.current[sk] === writeSeq;
-
-              if (isLatestWrite) {
-                delete instantBaseFieldRef.current[sk];
-                setEntity((prev) => {
-                  if (!prev) return prev;
-                  const nextFields = prev.fields.map((f) =>
-                    f.stableKey === sk
-                      ? {
-                          ...f,
-                          value: updatedField.value,
-                          displayValue: updatedField.displayValue,
-                        }
-                      : f
-                  );
-                  const synced = syncEntitySummary(prev, nextFields);
-                  entityRef.current = synced;
-                  return synced;
-                });
-
-                const currencySym = getActiveCurrencySymbol();
-                pushToast(
-                  `Đã ghi: ${baseField.name}`,
-                  `Giá trị mới = ${formatFieldDisplay(
-                    updatedField,
-                    updatedField.value,
-                    currencySym
-                  )}`,
-                  "success"
-                );
-                refreshStatus();
-                if (capturedEntity.kind === "person") {
-                  refreshActiveSquadOrStaff();
-                }
-              } else {
-                // Fix [H2]: Keep instantBaseFieldRef updated with committed RAM value for the newer queued write!
-                instantBaseFieldRef.current[sk] = updatedField;
-              }
-            } catch (e) {
-              if (entityRequestSeq.current !== reqSeq) return;
-              if (instantWriteSeqRef.current[sk] !== writeSeq) return;
-              delete instantBaseFieldRef.current[sk];
-              // Rollback optimistic value to exact pre-edit value while preserving current field ID
-              setEntity((prev) => {
-                if (!prev) return prev;
-                const nextFields = prev.fields.map((f) =>
-                  f.stableKey === sk
-                    ? {
-                        ...f,
-                        value: baseField.value,
-                        displayValue: baseField.displayValue,
-                      }
-                    : f
-                );
-                const synced = syncEntitySummary(prev, nextFields);
-                entityRef.current = synced;
-                return synced;
               });
-              pushToast(
-                `Lỗi ghi ${baseField.name}`,
-                e instanceof Error ? e.message : String(e),
-                "error"
-              );
-            } finally {
-              if (instantWriteSeqRef.current[sk] === writeSeq) {
-                delete instantInFlightRef.current[sk];
-              }
-            }
+            },
           });
-        }, 220);
+        }, delayMs);
       } else {
         // Pure state update computed outside setDrafts
         const prev = draftsRef.current;
@@ -3840,34 +4110,59 @@ export default function App() {
       if (applyingRef.current) return;
 
       const reqSeq = entityRequestSeq.current;
+      const currencySym = getActiveCurrencySymbol();
+      const confirmItems = sanitizedDiffs.map((d) =>
+        buildFieldChangeConfirmItem(
+          d.field,
+          d.value,
+          currencySym,
+          d.field.stableKey
+        )
+      );
 
-      void runExclusiveBridgeJob(async () => {
-        if (entityRequestSeq.current !== reqSeq) return;
-        applyingRef.current = true;
-        setApplying(true);
-
-        try {
-          if (editorScopeDirtyRef.current && entityRef.current) {
-            await refreshOpenEntityIfDirty({ allowPendingInstant: true });
-          }
-          if (entityRequestSeq.current !== reqSeq) return;
-          let liveEntity = entityRef.current;
-          if (!liveEntity || liveEntity.uid !== currentEntity.uid) return;
-
-          // Re-resolve field IDs in case refreshOpenEntityIfDirty remapped Bridge IDs
-          const liveFieldByStable = new Map(
-            liveEntity.fields.map((f) => [f.stableKey, f])
+      setChangeConfirm({
+        eyebrow: "Xác nhận thay đổi",
+        modeBadge: "Ghi tức thì",
+        entityBadge: getConfirmEntityBadge(currentEntity),
+        title: `Xác nhận sửa ${currentEntity.name}`,
+        subtitle:
+          "Xem trước giá trị ban đầu và giá trị mới trước khi ghi vào FM27. Mọi giá trị gốc đều tự lưu vào Kho gốc.",
+        items: confirmItems,
+        onConfirm: async (selectedKeys) => {
+          const selectedSet = new Set(selectedKeys);
+          const chosenDiffs = sanitizedDiffs.filter((d) =>
+            selectedSet.has(d.field.stableKey)
           );
-          let actualDiffs: Array<{ field: FieldItem; value: string }> = [];
-          for (const d of sanitizedDiffs) {
-            const liveF = liveFieldByStable.get(d.field.stableKey) ?? d.field;
-            if (liveF.isReadOnly) continue;
-            if (
-              normalizeComparableValue(liveF, d.value) !==
-              normalizeComparableValue(liveF, liveF.value)
-            ) {
-              actualDiffs.push({ field: liveF, value: d.value });
-            }
+          if (chosenDiffs.length === 0) return;
+          if (applyingRef.current) return;
+
+          await runExclusiveBridgeJob(async () => {
+            if (entityRequestSeq.current !== reqSeq) return;
+            applyingRef.current = true;
+            setApplying(true);
+
+            try {
+              if (editorScopeDirtyRef.current && entityRef.current) {
+                await refreshOpenEntityIfDirty({ allowPendingInstant: true });
+              }
+              if (entityRequestSeq.current !== reqSeq) return;
+              let liveEntity = entityRef.current;
+              if (!liveEntity || liveEntity.uid !== currentEntity.uid) return;
+
+              // Re-resolve field IDs in case refreshOpenEntityIfDirty remapped Bridge IDs
+              const liveFieldByStable = new Map(
+                liveEntity.fields.map((f) => [f.stableKey, f])
+              );
+              let actualDiffs: Array<{ field: FieldItem; value: string }> = [];
+              for (const d of chosenDiffs) {
+                const liveF = liveFieldByStable.get(d.field.stableKey) ?? d.field;
+                if (liveF.isReadOnly) continue;
+                if (
+                  normalizeComparableValue(liveF, d.value) !==
+                  normalizeComparableValue(liveF, liveF.value)
+                ) {
+                  actualDiffs.push({ field: liveF, value: d.value });
+                }
           }
           if (actualDiffs.length === 0) return;
 
@@ -4031,16 +4326,19 @@ export default function App() {
             e instanceof Error ? e.message : String(e),
             "error"
           );
-        } finally {
-          applyingRef.current = false;
-          setApplying(false);
-        }
+          } finally {
+            applyingRef.current = false;
+            setApplying(false);
+          }
+          });
+        },
       });
     },
     [
       bumpCompareCache,
       clearAllInstantTimers,
       commitDraftUpdate,
+      getActiveCurrencySymbol,
       pushToast,
       recordVaultEdits,
       refreshActiveSquadOrStaff,
@@ -4117,64 +4415,68 @@ export default function App() {
     }
   }, [pushToast]);
 
-  const handleApplyBatch = useCallback(async () => {
-    if (!statusRef.current?.ready) {
-      pushToast(
-        "Chưa kết nối FM27 / Chưa nạp Save",
-        "Hãy mở game FM27 và nạp file save trước khi áp dụng thay đổi.",
-        "warning"
-      );
-      return;
-    }
-    if (applyingRef.current) return;
-
-    await runExclusiveBridgeJob(async () => {
+  const executeBatchApply = useCallback(
+    async (selectedIds?: Set<string>) => {
+      if (!statusRef.current?.ready) {
+        pushToast(
+          "Chưa kết nối FM27 / Chưa nạp Save",
+          "Hãy mở game FM27 và nạp file save trước khi áp dụng thay đổi.",
+          "warning"
+        );
+        return;
+      }
       if (applyingRef.current) return;
-      const startSeq = entityRequestSeq.current;
-      applyingRef.current = true;
-      setApplying(true);
 
-      try {
-        if (editorScopeDirtyRef.current && entityRef.current) {
-          await refreshOpenEntityIfDirty();
-        }
-        if (entityRequestSeq.current !== startSeq) return;
+      await runExclusiveBridgeJob(async () => {
+        if (applyingRef.current) return;
+        const startSeq = entityRequestSeq.current;
+        applyingRef.current = true;
+        setApplying(true);
 
-        let activeEntity = entityRef.current;
-        const currentDrafts = draftsRef.current;
-        const entries = Object.entries(currentDrafts);
-        if (!activeEntity || entries.length === 0) return;
-
-        const fieldById = new Map(activeEntity.fields.map((f) => [f.id, f]));
-        let validEdits: Array<{
-          id: string;
-          stableKey: string;
-          submittedDraft: string;
-          sanitizedValue: string;
-          field: FieldItem;
-        }> = [];
-        const invalidNames: string[] = [];
-        const noopEntries: Array<{
-          id: string;
-          stableKey?: string;
-          submittedDraft: string;
-        }> = [];
-
-        for (const [id, draftedVal] of entries) {
-          const f = fieldById.get(id);
-          if (!f || f.isReadOnly) {
-            noopEntries.push({
-              id,
-              stableKey: f?.stableKey,
-              submittedDraft: draftedVal,
-            });
-            continue;
+        try {
+          if (editorScopeDirtyRef.current && entityRef.current) {
+            await refreshOpenEntityIfDirty();
           }
-          const sanitized = sanitizeOutgoingFieldValue(f, draftedVal);
-          if (!sanitized.ok) {
-            invalidNames.push(f.name);
-            continue;
-          }
+          if (entityRequestSeq.current !== startSeq) return;
+
+          let activeEntity = entityRef.current;
+          const currentDrafts = draftsRef.current;
+          const allEntries = Object.entries(currentDrafts);
+          const entries = selectedIds
+            ? allEntries.filter(([id]) => selectedIds.has(id))
+            : allEntries;
+          if (!activeEntity || entries.length === 0) return;
+
+          const fieldById = new Map(activeEntity.fields.map((f) => [f.id, f]));
+          let validEdits: Array<{
+            id: string;
+            stableKey: string;
+            submittedDraft: string;
+            sanitizedValue: string;
+            field: FieldItem;
+          }> = [];
+          const invalidNames: string[] = [];
+          const noopEntries: Array<{
+            id: string;
+            stableKey?: string;
+            submittedDraft: string;
+          }> = [];
+
+          for (const [id, draftedVal] of entries) {
+            const f = fieldById.get(id);
+            if (!f || f.isReadOnly) {
+              noopEntries.push({
+                id,
+                stableKey: f?.stableKey,
+                submittedDraft: draftedVal,
+              });
+              continue;
+            }
+            const sanitized = sanitizeOutgoingFieldValue(f, draftedVal);
+            if (!sanitized.ok) {
+              invalidNames.push(f.name);
+              continue;
+            }
           const sanitizedValue = sanitized.value;
 
           if (
@@ -4458,19 +4760,86 @@ export default function App() {
         applyingRef.current = false;
         setApplying(false);
       }
+      });
+    },
+    [
+      bumpCompareCache,
+      pruneFieldIdsFromUndoStack,
+      pushToast,
+      recordVaultEdits,
+      refreshActiveSquadOrStaff,
+      refreshOpenEntityIfDirty,
+      refreshStatus,
+      runExclusiveBridgeJob,
+      sanitizeUndoStackAgainstEntity,
+      syncFreezeRulesForCommittedEdits,
+    ]
+  );
+
+  const handleApplyBatch = useCallback(async () => {
+    if (!statusRef.current?.ready) {
+      pushToast(
+        "Chưa kết nối FM27 / Chưa nạp Save",
+        "Hãy mở game FM27 và nạp file save trước khi áp dụng thay đổi.",
+        "warning"
+      );
+      return;
+    }
+    if (applyingRef.current) return;
+
+    const activeEntity = entityRef.current;
+    const currentDrafts = draftsRef.current;
+    const entries = Object.entries(currentDrafts);
+    if (!activeEntity || entries.length === 0) return;
+
+    const fieldById = new Map(activeEntity.fields.map((f) => [f.id, f]));
+    const currencySym = getActiveCurrencySymbol();
+    const previewItems: ChangeConfirmItem[] = [];
+    const invalidNames: string[] = [];
+
+    for (const [id, draftedVal] of entries) {
+      const f = fieldById.get(id);
+      if (!f || f.isReadOnly) continue;
+      const sanitized = sanitizeOutgoingFieldValue(f, draftedVal);
+      if (!sanitized.ok) {
+        invalidNames.push(f.name);
+        continue;
+      }
+      if (
+        normalizeComparableValue(f, sanitized.value) ===
+        normalizeComparableValue(f, f.value)
+      ) {
+        continue;
+      }
+      previewItems.push(
+        buildFieldChangeConfirmItem(f, sanitized.value, currencySym, id)
+      );
+    }
+
+    if (previewItems.length === 0) {
+      await executeBatchApply();
+      return;
+    }
+
+    setChangeConfirm({
+      eyebrow: "Xác nhận thay đổi",
+      modeBadge: "Ghi hàng loạt",
+      entityBadge: getConfirmEntityBadge(activeEntity),
+      title: `Áp dụng thay đổi cho ${activeEntity.name}`,
+      subtitle:
+        "Kiểm tra giá trị ban đầu và giá trị sửa trước khi ghi vào FM27. Mọi giá trị gốc sẽ tự lưu vào Kho gốc.",
+      note:
+        invalidNames.length > 0
+          ? `Bỏ qua ${invalidNames.length} ô giá trị chưa hợp lệ: ${invalidNames
+              .slice(0, 3)
+              .join(", ")}.`
+          : undefined,
+      items: previewItems,
+      onConfirm: async (selectedIds) => {
+        await executeBatchApply(new Set(selectedIds));
+      },
     });
-  }, [
-    bumpCompareCache,
-    pruneFieldIdsFromUndoStack,
-    pushToast,
-    recordVaultEdits,
-    refreshActiveSquadOrStaff,
-    refreshOpenEntityIfDirty,
-    refreshStatus,
-    runExclusiveBridgeJob,
-    sanitizeUndoStackAgainstEntity,
-    syncFreezeRulesForCommittedEdits,
-  ]);
+  }, [executeBatchApply, getActiveCurrencySymbol, pushToast]);
 
   const handleToggleInstantMode = useCallback(() => {
     const pendingCount = Object.keys(draftsRef.current).length;
@@ -7682,11 +8051,223 @@ export default function App() {
     ]
   );
 
+  const requestMassEditWithConfirm = useCallback(
+    (targets: MassEditTarget[], mode: MassEditMode): Promise<void> => {
+      if (!statusRef.current?.ready) {
+        pushToast(
+          "Chưa kết nối FM27 / Chưa nạp Save",
+          "Hãy mở game FM27 và nạp file save trước khi sửa hàng loạt.",
+          "warning"
+        );
+        return Promise.resolve();
+      }
+      if (targets.length === 0 || massEditingRef.current) {
+        return Promise.resolve();
+      }
+
+      const currencySym = getActiveCurrencySymbol();
+      const squadByKey = new Map<string, SquadPlayer>();
+      for (const p of [...firstTeamSquadRef.current, ...squadRef.current]) {
+        if (p.refKey) squadByKey.set(p.refKey, p);
+      }
+      const staffByKey = new Map<string, StaffMember>();
+      for (const s of staffRef.current) {
+        if (s.refKey) staffByKey.set(s.refKey, s);
+      }
+
+      const modeTitle =
+        mode.type === "boost_ca_pa"
+          ? `Tăng +${mode.delta} CA/PA`
+          : mode.type === "pa_190"
+          ? "Nâng PA tối thiểu 190"
+          : mode.type === "peak_fitness"
+          ? "Max Thể lực 100%"
+          : mode.type === "extend_contract"
+          ? `Gia hạn hợp đồng +${mode.years} năm`
+          : mode.type === "heal_injuries"
+          ? "Chữa chấn thương hàng loạt"
+          : mode.type === "remove_bans"
+          ? "Gỡ án treo giò & thẻ phạt"
+          : mode.type === "club_boost_budget"
+          ? `+${formatMoney(mode.amount, currencySym)} Ngân sách CLB`
+          : `Áp Preset "${mode.preset.name}"`;
+
+      const items: ChangeConfirmItem[] = targets.map((t, idx) => {
+        const sp = squadByKey.get(t.refKey);
+        const st = staffByKey.get(t.refKey);
+        const curCa = t.ca ?? sp?.ca ?? st?.ca;
+        const curPa = t.pa ?? sp?.pa ?? st?.pa;
+        const id = t.refKey || `${t.kind}_${t.uid}_${idx}`;
+        const subLabel =
+          t.kind === "club"
+            ? `CLB${t.uid > 0 ? ` · UID #${t.uid}` : ""}`
+            : `${sp?.position || st?.job || (t.isStaff ? "Nhân sự" : "Cầu thủ")}${
+                t.uid > 0 ? ` · UID #${t.uid}` : ""
+              }`;
+
+        if (mode.type === "boost_ca_pa") {
+          const beforeStr =
+            curCa !== undefined && curPa !== undefined && curCa > 0
+              ? `CA ${curCa} / PA ${curPa}`
+              : "CA / PA hiện tại";
+          const nextCa =
+            curCa !== undefined && curCa > 0 ? Math.min(200, curCa + mode.delta) : undefined;
+          const nextPa =
+            curPa !== undefined && curPa > 0
+              ? Math.min(200, Math.max(curPa + mode.delta, nextCa ?? 0))
+              : undefined;
+          const afterStr =
+            nextCa !== undefined && nextPa !== undefined
+              ? `CA ${nextCa} / PA ${nextPa}`
+              : `+${mode.delta} CA/PA`;
+          return {
+            id,
+            label: t.name,
+            subLabel,
+            beforeDisplay: beforeStr,
+            afterDisplay: afterStr,
+            deltaText: `+${mode.delta}`,
+            deltaTone: "positive",
+          };
+        }
+
+        if (mode.type === "pa_190") {
+          const beforeStr =
+            curPa !== undefined && curPa !== 0 ? `PA ${curPa}` : "PA hiện tại";
+          const nextPa = curPa !== undefined && curPa > 190 ? curPa : 190;
+          const diff =
+            curPa !== undefined && curPa > 0 && curPa < 190 ? 190 - curPa : undefined;
+          return {
+            id,
+            label: t.name,
+            subLabel,
+            beforeDisplay: beforeStr,
+            afterDisplay: `PA ${nextPa}`,
+            deltaText: diff !== undefined ? `+${diff}` : undefined,
+            deltaTone: "positive",
+          };
+        }
+
+        if (mode.type === "peak_fitness") {
+          const condRaw = sp?.condition;
+          const condPct =
+            typeof condRaw === "number" && condRaw > 0
+              ? condRaw > 100
+                ? Math.round(condRaw / 100)
+                : Math.round(condRaw)
+              : undefined;
+          return {
+            id,
+            label: t.name,
+            subLabel,
+            beforeDisplay: condPct !== undefined ? `Thể lực ${condPct}%` : "Thể lực hiện tại",
+            afterDisplay: "100% / ĐB 100%",
+            deltaText:
+              condPct !== undefined && condPct < 100
+                ? `+${100 - condPct}%`
+                : undefined,
+            deltaTone: "positive",
+          };
+        }
+
+        if (mode.type === "extend_contract") {
+          const rawExp = sp?.contractExpiry || "";
+          const shifted = rawExp ? shiftIsoDateYears(rawExp, mode.years) : "";
+          return {
+            id,
+            label: t.name,
+            subLabel,
+            beforeDisplay: rawExp ? formatIsoDateDisplay(rawExp) : "HĐ hiện tại",
+            afterDisplay: shifted
+              ? formatIsoDateDisplay(shifted)
+              : `+${mode.years} năm`,
+            deltaText: `+${mode.years} năm`,
+            deltaTone: "positive",
+          };
+        }
+
+        if (mode.type === "heal_injuries") {
+          return {
+            id,
+            label: t.name,
+            subLabel,
+            beforeDisplay: sp?.injuryText?.trim() || "Trạng thái hiện tại",
+            afterDisplay: "Khỏe mạnh (0 CT)",
+            deltaTone: "positive",
+          };
+        }
+
+        if (mode.type === "remove_bans") {
+          return {
+            id,
+            label: t.name,
+            subLabel,
+            beforeDisplay: "Án treo giò / Thẻ phạt",
+            afterDisplay: "Gỡ sạch án phạt",
+            deltaTone: "positive",
+          };
+        }
+
+        if (mode.type === "club_boost_budget") {
+          const amtText = formatMoney(mode.amount, currencySym);
+          return {
+            id,
+            label: t.name,
+            subLabel,
+            beforeDisplay: "Số dư & Quỹ CN hiện tại",
+            afterDisplay: `+${amtText}`,
+            deltaText: `+${amtText}`,
+            deltaTone: "positive",
+          };
+        }
+
+        const presetFieldCount =
+          mode.preset.entries?.length ?? Object.keys(mode.preset.values || {}).length;
+        return {
+          id,
+          label: t.name,
+          subLabel,
+          beforeDisplay: "Chỉ số hiện tại",
+          afterDisplay: `Preset "${mode.preset.name}"`,
+          deltaText: presetFieldCount > 0 ? `${presetFieldCount} chỉ số` : undefined,
+          deltaTone: "neutral",
+        };
+      });
+
+      const targetById = new Map<string, MassEditTarget>();
+      targets.forEach((t, idx) => {
+        targetById.set(t.refKey || `${t.kind}_${t.uid}_${idx}`, t);
+      });
+
+      return new Promise<void>((resolve) => {
+        setChangeConfirm({
+          eyebrow: "Xác nhận thay đổi",
+          modeBadge: "Sửa hàng loạt",
+          title: modeTitle,
+          subtitle:
+            "Kiểm tra danh sách đối tượng cùng giá trị ban đầu → giá trị mục tiêu trước khi ghi vào FM27. Mọi giá trị gốc tự lưu vào Kho gốc.",
+          items,
+          onCancel: () => resolve(),
+          onConfirm: async (selectedIds) => {
+            const chosenTargets = selectedIds
+              .map((id) => targetById.get(id))
+              .filter((x): x is MassEditTarget => Boolean(x));
+            if (chosenTargets.length > 0) {
+              await runMassEditTargets(chosenTargets, mode);
+            }
+            resolve();
+          },
+        });
+      });
+    },
+    [getActiveCurrencySymbol, pushToast, runMassEditTargets]
+  );
+
   const handleMassEditTargets = useCallback(
     async (targets: MassEditTarget[], mode: MassEditMode) => {
-      await runMassEditTargets(targets, mode);
+      await requestMassEditWithConfirm(targets, mode);
     },
-    [runMassEditTargets]
+    [requestMassEditWithConfirm]
   );
 
   const handleMassEditSquad = useCallback(
@@ -7700,9 +8281,9 @@ export default function App() {
         ca: p.ca,
         pa: p.pa,
       }));
-      await runMassEditTargets(targets, mode);
+      await requestMassEditWithConfirm(targets, mode);
     },
-    [runMassEditTargets]
+    [requestMassEditWithConfirm]
   );
 
   const handleMassEditStaff = useCallback(
@@ -7716,9 +8297,9 @@ export default function App() {
         ca: s.ca,
         pa: s.pa,
       }));
-      await runMassEditTargets(targets, mode);
+      await requestMassEditWithConfirm(targets, mode);
     },
-    [runMassEditTargets]
+    [requestMassEditWithConfirm]
   );
 
   // Fix [M3]: Reload source live too, clamp numeric values, report partial failures accurately
@@ -8677,21 +9258,106 @@ export default function App() {
     ]
   );
 
+  const requestOptimizeCoachesWithConfirm = useCallback(
+    (
+      assignments: Array<{ coach: StaffMember; categoryId: CoachingCategoryId }>,
+      singleCategoryLabel?: string
+    ): Promise<void> => {
+      if (!statusRef.current?.ready) {
+        pushToast(
+          "Chưa kết nối FM27 / Chưa nạp Save",
+          "Hãy mở game FM27 và nạp file save trước khi tối ưu HLV.",
+          "warning"
+        );
+        return Promise.resolve();
+      }
+      if (assignments.length === 0 || massEditingRef.current) {
+        return Promise.resolve();
+      }
+
+      const grouped = new Map<
+        string,
+        { coach: StaffMember; categoryIds: CoachingCategoryId[] }
+      >();
+      for (const item of assignments) {
+        const key = item.coach.refKey || `uid:${item.coach.uid}`;
+        const existing = grouped.get(key);
+        if (!existing) {
+          grouped.set(key, {
+            coach: item.coach,
+            categoryIds: [item.categoryId],
+          });
+        } else if (!existing.categoryIds.includes(item.categoryId)) {
+          existing.categoryIds.push(item.categoryId);
+        }
+      }
+
+      const coachGroups = Array.from(grouped.entries());
+      const items: ChangeConfirmItem[] = coachGroups.map(
+        ([key, { coach, categoryIds }]) => {
+          const catLabels = categoryIds
+            .map((cid) => COACH_CATEGORY_BY_ID[cid]?.label || cid)
+            .join(", ");
+          return {
+            id: key,
+            label: coach.name,
+            subLabel: `${coach.job || "Huấn luyện viên"} · ${catLabels}`,
+            beforeDisplay: coach.ca > 0 ? `CA ${coach.ca} (< 5★)` : "Chưa đạt 5★",
+            afterDisplay: "Đạt chuẩn 5★",
+            deltaText: "5★",
+            deltaTone: "positive",
+          };
+        }
+      );
+
+      return new Promise<void>((resolve) => {
+        setChangeConfirm({
+          eyebrow: "Xác nhận thay đổi",
+          modeBadge: "Tối ưu HLV 5★",
+          title: singleCategoryLabel
+            ? `Nâng chuẩn 5★ · ${singleCategoryLabel}`
+            : `Tối ưu 5★ cho ${coachGroups.length} HLV`,
+          subtitle:
+            "Nâng tối thiểu các chỉ số huấn luyện & tinh thần cần thiết để đạt chuẩn 5★ FM27 (tự động lưu Kho gốc).",
+          items,
+          onCancel: () => resolve(),
+          onConfirm: async (selectedIds) => {
+            const chosenSet = new Set(selectedIds);
+            const chosenAssignments = assignments.filter((a) =>
+              chosenSet.has(a.coach.refKey || `uid:${a.coach.uid}`)
+            );
+            if (chosenAssignments.length > 0) {
+              await runOptimizeCoachAssignments(
+                chosenAssignments,
+                singleCategoryLabel
+              );
+            }
+            resolve();
+          },
+        });
+      });
+    },
+    [pushToast, runOptimizeCoachAssignments]
+  );
+
   const handleOptimizeCoach = useCallback(
     async (coach: StaffMember, categoryId: CoachingCategoryId) => {
       const catLabel = COACH_CATEGORY_BY_ID[categoryId]?.label;
-      await runOptimizeCoachAssignments([{ coach, categoryId }], catLabel);
+      await requestOptimizeCoachesWithConfirm(
+        [{ coach, categoryId }],
+        catLabel
+      );
     },
-    [runOptimizeCoachAssignments]
+    [requestOptimizeCoachesWithConfirm]
   );
 
   const handleOptimizeAllWeakCoaches = useCallback(
     async (
       assignments: Array<{ coach: StaffMember; categoryId: CoachingCategoryId }>
     ) => {
-      await runOptimizeCoachAssignments(assignments);
+      await requestOptimizeCoachesWithConfirm(assignments);
     },
-    [runOptimizeCoachAssignments]
+    [requestOptimizeCoachesWithConfirm]
   );
 
   const handleLoadOppositionScout = useCallback(
@@ -9002,7 +9668,7 @@ export default function App() {
 
       if (mod && lower === "s") {
         e.preventDefault();
-        if (spotlightOpenRef.current) return;
+        if (spotlightOpenRef.current || changeConfirmRef.current) return;
         const t = tabRef.current;
         if (
           (t === "editor" || t === "club" || t === "manager") &&
@@ -9015,7 +9681,7 @@ export default function App() {
       }
 
       if (mod && !e.shiftKey && lower === "z") {
-        if (spotlightOpenRef.current) return;
+        if (spotlightOpenRef.current || changeConfirmRef.current) return;
         if (isTypingInInput()) return;
 
         const t = tabRef.current;
@@ -10038,6 +10704,14 @@ export default function App() {
         onLoadViewed={handleLoadViewed}
         onRunQuickAction={handleQuickActionSimple}
         dark={dark}
+      />
+
+      {/* Universal Change Confirmation Dialog (Batch, Instant, Mass Edit & Coach 5★) */}
+      <ChangeConfirmModal
+        request={changeConfirm}
+        dark={dark}
+        accent={accent}
+        onClose={() => setChangeConfirm(null)}
       />
 
       {/* Interactive Dismissible Toast Stack (Bottom-Right — Zero Overlap with Radar/Theme Menu!) */}
