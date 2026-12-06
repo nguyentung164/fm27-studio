@@ -33,6 +33,61 @@ const NORMAL_FALLBACK_WIDTH: f64 = 1360.0;
 const NORMAL_FALLBACK_HEIGHT: f64 = 860.0;
 const MIN_VALID_SAVED_DIMENSION: f64 = 100.0;
 const MIN_VALID_SAVED_COORD: i32 = -10_000;
+const DARK_BG_RGB: (u8, u8, u8) = (19, 22, 29);
+const LIGHT_BG_RGB: (u8, u8, u8) = (243, 245, 249);
+#[cfg(target_os = "windows")]
+const DWMWA_BORDER_COLOR: u32 = 34;
+#[cfg(target_os = "windows")]
+const DWMWA_CAPTION_COLOR: u32 = 35;
+#[cfg(target_os = "windows")]
+const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
+
+#[cfg(target_os = "windows")]
+#[link(name = "dwmapi")]
+extern "system" {
+    fn DwmSetWindowAttribute(
+        hwnd: *mut std::ffi::c_void,
+        dw_attribute: u32,
+        pv_attribute: *const std::ffi::c_void,
+        cb_attribute: u32,
+    ) -> i32;
+}
+
+#[cfg(target_os = "windows")]
+const fn rgb_to_colorref(r: u8, g: u8, b: u8) -> u32 {
+    (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
+}
+
+/// Suppresses the Windows 11 1px DWM outer window border (`DWMWA_BORDER_COLOR = DWMWA_COLOR_NONE`)
+/// and optionally syncs `DWMWA_CAPTION_COLOR` with our canvas tone so even the 1-2px DPI top
+/// non-client inset in `tao` blends seamlessly while preserving native rounded corners, drop
+/// shadow, resizing, and Snap Layouts. Safely no-ops on Windows 10.
+#[cfg(target_os = "windows")]
+fn apply_windows_borderless_dwm(window: &tauri::WebviewWindow, dark: Option<bool>) {
+    if let Ok(hwnd) = window.hwnd() {
+        let color_none: u32 = DWMWA_COLOR_NONE;
+        // SAFETY: `hwnd.0` is a valid top-level HWND owned by `window` for the duration of this
+        // call, and each attribute points to a stack-allocated `u32` (`COLORREF`) with exact size.
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                hwnd.0,
+                DWMWA_BORDER_COLOR,
+                (&color_none as *const u32).cast::<std::ffi::c_void>(),
+                std::mem::size_of::<u32>() as u32,
+            );
+            if let Some(is_dark) = dark {
+                let (r, g, b) = if is_dark { DARK_BG_RGB } else { LIGHT_BG_RGB };
+                let caption_color = rgb_to_colorref(r, g, b);
+                let _ = DwmSetWindowAttribute(
+                    hwnd.0,
+                    DWMWA_CAPTION_COLOR,
+                    (&caption_color as *const u32).cast::<std::ffi::c_void>(),
+                    std::mem::size_of::<u32>() as u32,
+                );
+            }
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct SavedWindowRect {
@@ -680,11 +735,8 @@ fn get_platform() -> String {
 
 #[tauri::command]
 fn set_window_theme(window: tauri::WebviewWindow, dark: bool) -> Result<(), String> {
-    let color = if dark {
-        tauri::window::Color(19, 21, 27, 255)
-    } else {
-        tauri::window::Color(243, 244, 247, 255)
-    };
+    let (r, g, b) = if dark { DARK_BG_RGB } else { LIGHT_BG_RGB };
+    let color = tauri::window::Color(r, g, b, 255);
     let theme = if dark {
         tauri::Theme::Dark
     } else {
@@ -700,6 +752,8 @@ fn set_window_theme(window: tauri::WebviewWindow, dark: bool) -> Result<(), Stri
         eprintln!("[FM27 Studio] Failed to update window background color: {e}");
         errors.push(format!("Failed to update window background color: {e}"));
     }
+    #[cfg(target_os = "windows")]
+    apply_windows_borderless_dwm(&window, Some(dark));
 
     if errors.is_empty() {
         Ok(())
@@ -1089,6 +1143,9 @@ fn set_hud_window_mode(
             let _ = window.maximize();
         }
     }
+
+    #[cfg(target_os = "windows")]
+    apply_windows_borderless_dwm(&window, None);
 
     if errors.is_empty() {
         Ok(())
@@ -1934,7 +1991,11 @@ pub fn run() {
                 let _ = win.set_title_bar_style(tauri::TitleBarStyle::Overlay);
                 let _ = win.set_title("");
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(target_os = "windows")]
+            if let Some(win) = app.get_webview_window("main") {
+                apply_windows_borderless_dwm(&win, Some(true));
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
             let _ = app;
             Ok(())
         })
@@ -3107,6 +3168,22 @@ mod tests {
         assert_eq!(
             compute_centered_position(compact, NORMAL_FALLBACK_WIDTH, NORMAL_FALLBACK_HEIGHT),
             (0, 0)
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_dwm_border_constants_match_win32_spec() {
+        assert_eq!(DWMWA_BORDER_COLOR, 34);
+        assert_eq!(DWMWA_CAPTION_COLOR, 35);
+        assert_eq!(DWMWA_COLOR_NONE, 0xFFFF_FFFE);
+        assert_eq!(
+            rgb_to_colorref(DARK_BG_RGB.0, DARK_BG_RGB.1, DARK_BG_RGB.2),
+            0x001D_1613
+        );
+        assert_eq!(
+            rgb_to_colorref(LIGHT_BG_RGB.0, LIGHT_BG_RGB.1, LIGHT_BG_RGB.2),
+            0x00F9_F5F3
         );
     }
 }
