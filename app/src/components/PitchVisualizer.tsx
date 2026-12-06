@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Lock, Minus, Plus, Sparkles } from "lucide-react";
-import type { FieldItem } from "../types";
+import { Lock, Minus, Plus, RotateCcw, Snowflake, Sparkles } from "lucide-react";
+import type { FieldItem, FreezeRule, VaultRecord } from "../types";
 import { normalizeSearch } from "../utils/text";
 
 export interface PitchVisualizerProps {
@@ -10,6 +10,16 @@ export interface PitchVisualizerProps {
   onChange: (field: FieldItem, nextValue: string) => void;
   onBatchChange: (changes: Array<{ field: FieldItem; value: string }>) => void;
   dark: boolean;
+  getValue?: (field: FieldItem) => string;
+  entityVaultMap?: Record<string, VaultRecord>;
+  entityFreezeMap?: Record<string, FreezeRule>;
+  onToggleFreezeField?: (field: FieldItem, currentValue: string) => void;
+  onRestoreField?: (record: VaultRecord) => Promise<void> | void;
+  onUpdateFreezeTarget?: (
+    ruleId: string,
+    newValue: string,
+    displayValue?: string
+  ) => void;
 }
 
 interface PosCoord {
@@ -18,6 +28,15 @@ interface PosCoord {
   match: RegExp;
   x: number;
   y: number;
+}
+
+type TacticalLineKey = "attack" | "midfield" | "defense";
+
+interface MatrixPositionItem {
+  code: string;
+  labelVi: string;
+  field: FieldItem;
+  isStandardPos: boolean;
 }
 
 /**
@@ -30,6 +49,7 @@ interface PosCoord {
  */
 function normalizePosName(raw: string): string {
   return normalizeSearch(raw)
+    .replace(/\(\s*(gk|wbl|wbr|dl|dc|dr|dm|dmc|ml|mc|mr|aml|amc|amr|st|stc|cf)\s*\)\s*$/i, "")
     .replace(/[()[\]{}\-_/.,:]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -149,27 +169,98 @@ const POSITIONS: PosCoord[] = [
   },
 ];
 
+const TACTICAL_LINES: Array<{
+  key: TacticalLineKey;
+  title: string;
+  codes: string[];
+}> = [
+  { key: "attack", title: "HÀNG CÔNG", codes: ["ST", "AML", "AMC", "AMR"] },
+  { key: "midfield", title: "TUYẾN GIỮA", codes: ["ML", "MC", "MR", "DM"] },
+  {
+    key: "defense",
+    title: "HÀNG THỦ & TM",
+    codes: ["WBL", "WBR", "DL", "DC", "DR", "GK"],
+  },
+];
+
+const EXTRA_ATTACK_RX =
+  /\b(striker|forward|attack|wing|winger|poacher|shadow|inside|tien dao|tan cong)\b/i;
+const EXTRA_DEFENSE_RX =
+  /\b(defend|defender|back|sweeper|libero|stopper|goal|keeper|gk|hau ve|trung ve|thu mon)\b/i;
+
 const LEFT_FOOT_RX = /^(left foot|foot left|chan trai|chan thuan trai|do thuan chan trai)$/i;
 const RIGHT_FOOT_RX = /^(right foot|foot right|chan phai|chan thuan phai|do thuan chan phai)$/i;
+
+const QUICK_PRESETS: Array<{ value: number; tip: string }> = [
+  { value: 1, tip: "1 · Yếu" },
+  { value: 10, tip: "10 · Ổn" },
+  { value: 15, tip: "15 · Tốt" },
+  { value: 18, tip: "18 · Thuần thục" },
+  { value: 20, tip: "20 · Thuần thục tối đa" },
+];
 
 interface DotPalette {
   bg: string;
   fg: string;
+  bar: string;
   tier: string;
 }
 
 function posDotPalette(val: number): DotPalette {
-  if (val >= 18) return { bg: "#22d36b", fg: "#04150a", tier: "Tự nhiên" };
-  if (val >= 15) return { bg: "#84cc16", fg: "#091402", tier: "Thành thạo" };
-  if (val >= 11) return { bg: "#f4b731", fg: "#1a1102", tier: "Đạt yêu cầu" };
-  if (val >= 6) return { bg: "#f97316", fg: "#ffffff", tier: "Gượng ép" };
-  return { bg: "rgba(18, 25, 22, 0.88)", fg: "#8f9cae", tier: "Không quen" };
+  if (val >= 18) {
+    return { bg: "#22d36b", fg: "#04150a", bar: "#22d36b", tier: "Thuần thục" };
+  }
+  if (val >= 15) {
+    return { bg: "#84cc16", fg: "#091402", bar: "#84cc16", tier: "Tốt" };
+  }
+  if (val >= 10) {
+    return { bg: "#f4b731", fg: "#1a1102", bar: "#f4b731", tier: "Ổn" };
+  }
+  if (val >= 6) {
+    return { bg: "#f97316", fg: "#ffffff", bar: "#f97316", tier: "Yếu" };
+  }
+  return {
+    bg: "rgba(18, 25, 22, 0.88)",
+    fg: "#9aa7b8",
+    bar: "#6e778c",
+    tier: "Yếu",
+  };
+}
+
+function posNumTone(val: number, dark: boolean): string {
+  if (val >= 18) return dark ? "text-[#30d158]" : "text-[#15803d]";
+  if (val >= 15) return dark ? "text-[#a3e635]" : "text-[#4d7c0f]";
+  if (val >= 10) return dark ? "text-[#f4b731]" : "text-[#b45309]";
+  if (val >= 6) return dark ? "text-[#fb923c]" : "text-[#c2410c]";
+  return "ink-muted";
+}
+
+function posBadgeClass(val: number, dark: boolean): string {
+  if (val >= 18) {
+    return dark
+      ? "bg-emerald-500/18 text-[#30d158]"
+      : "bg-emerald-500/15 text-[#15803d]";
+  }
+  if (val >= 15) {
+    return dark ? "bg-lime-500/18 text-[#a3e635]" : "bg-lime-500/16 text-[#4d7c0f]";
+  }
+  if (val >= 10) {
+    return dark
+      ? "bg-amber-500/18 text-[#f4b731]"
+      : "bg-amber-500/16 text-[#b45309]";
+  }
+  if (val >= 6) {
+    return dark
+      ? "bg-orange-500/18 text-[#fb923c]"
+      : "bg-orange-500/15 text-[#c2410c]";
+  }
+  return "surface-elevated ink-muted";
 }
 
 function footRatingLabel(val: number): string {
   if (val >= 18) return "Rất thuận";
   if (val >= 15) return "Thuận tốt";
-  if (val >= 11) return "Khá ổn";
+  if (val >= 10) return "Khá ổn";
   if (val >= 6) return "Hơi yếu";
   return "Rất yếu";
 }
@@ -185,6 +276,26 @@ function sliderFillPct(val: number, min = 1, max = 20): number {
   return Math.max(0, Math.min(100, ((safeVal - min) / span) * 100));
 }
 
+function classifyExtraBucket(fieldName: string): TacticalLineKey {
+  const norm = normalizePosName(fieldName);
+  if (EXTRA_DEFENSE_RX.test(norm)) return "defense";
+  if (EXTRA_ATTACK_RX.test(norm)) return "attack";
+  return "midfield";
+}
+
+function extraShortCode(fieldName: string): string {
+  const tokens = normalizePosName(fieldName)
+    .split(" ")
+    .filter(Boolean);
+  if (tokens.length === 0) return "POS";
+  if (tokens.length === 1) return tokens[0].slice(0, 3).toUpperCase();
+  return tokens
+    .slice(0, 3)
+    .map((t) => t[0])
+    .join("")
+    .toUpperCase();
+}
+
 export const PitchVisualizer: React.FC<PitchVisualizerProps> = ({
   fields,
   drafts,
@@ -192,6 +303,12 @@ export const PitchVisualizer: React.FC<PitchVisualizerProps> = ({
   onChange,
   onBatchChange,
   dark,
+  getValue,
+  entityVaultMap,
+  entityFreezeMap,
+  onToggleFreezeField,
+  onRestoreField,
+  onUpdateFreezeTarget,
 }) => {
   const fieldsFingerprint = useMemo(
     () => fields.map((f) => f.stableKey).join("|"),
@@ -231,7 +348,7 @@ export const PitchVisualizer: React.FC<PitchVisualizerProps> = ({
     };
   }, [fields]);
 
-  // Smooth local slider drag state so dragging pushes ONE clean undo step on release
+  // Smooth local drag/scrub state so dragging pushes ONE clean undo step on release
   const [sliderDrag, setSliderDrag] = useState<{
     stableKey: string;
     value: string;
@@ -241,39 +358,82 @@ export const PitchVisualizer: React.FC<PitchVisualizerProps> = ({
     stableKey: string;
     value: string;
   } | null>(null);
+  const barScrubFieldIdRef = useRef<string | null>(null);
 
   const getCommittedRaw = (f?: FieldItem): string => {
     if (!f) return "1";
+    if (getValue) return getValue(f);
     return drafts[f.id] !== undefined ? drafts[f.id] : f.value;
+  };
+
+  const getDisplayRaw = (f?: FieldItem): string => {
+    if (!f) return "1";
+    if (sliderDrag && sliderDrag.stableKey === f.stableKey) {
+      return sliderDrag.value;
+    }
+    return getCommittedRaw(f);
   };
 
   const getVal = (f?: FieldItem): number => {
     if (!f) return 1;
-    const raw =
-      sliderDrag && sliderDrag.stableKey === f.stableKey
-        ? sliderDrag.value
-        : getCommittedRaw(f);
+    const raw = getDisplayRaw(f);
     const parsed = parseInt(raw, 10);
-    return Number.isNaN(parsed) ? 1 : parsed;
+    return Number.isNaN(parsed) ? f.min ?? 1 : parsed;
   };
 
   const isFieldDirty = (f?: FieldItem): boolean =>
     Boolean(f && drafts[f.id] !== undefined && drafts[f.id] !== f.value);
 
+  const getVaultRecord = (f?: FieldItem): VaultRecord | undefined => {
+    if (!f || !entityVaultMap) return undefined;
+    const rec =
+      entityVaultMap[f.stableKey] ??
+      entityVaultMap[`${f.path}::${f.name}`] ??
+      entityVaultMap[f.id] ??
+      entityVaultMap[f.stableKey.toLowerCase()];
+    return rec && !rec.restored ? rec : undefined;
+  };
+
+  const getFreezeRule = (f?: FieldItem): FreezeRule | undefined => {
+    if (!f || !entityFreezeMap) return undefined;
+    return (
+      entityFreezeMap[f.stableKey] ??
+      entityFreezeMap[`${f.path}::${f.name}`] ??
+      entityFreezeMap[f.id] ??
+      entityFreezeMap[f.stableKey.toLowerCase()]
+    );
+  };
+
+  const hasFreezeConflict = (currentRaw: string, rule?: FreezeRule): boolean => {
+    if (!rule || !rule.enabled) return false;
+    const trimmed = currentRaw.trim();
+    if (trimmed === "" || trimmed === "-" || trimmed === "+") return false;
+    const target = String(rule.targetValue ?? "").trim();
+    if (target === "") return false;
+    const curNum = Number(trimmed);
+    const tgtNum = Number(target);
+    if (Number.isFinite(curNum) && Number.isFinite(tgtNum)) {
+      if (rule.allowIncreaseOnly) return curNum < tgtNum;
+      return curNum !== tgtNum;
+    }
+    return trimmed !== target;
+  };
+
   // Default to the player's highest-rated position based on base values
   const bestPosField = useMemo(() => {
     const candidates = mapped.filter((m) => m.field);
-    if (candidates.length === 0) return undefined;
+    if (candidates.length === 0) return extraNumericFields[0];
     return [...candidates].sort((a, b) => {
       const va = parseInt(a.field!.value || "0", 10) || 0;
       const vb = parseInt(b.field!.value || "0", 10) || 0;
       return vb - va;
     })[0]?.field;
-  }, [mapped]);
+  }, [mapped, extraNumericFields]);
 
   const initialSelectedStableKey =
     bestPosField?.stableKey ??
     mapped.find((m) => m.field)?.field?.stableKey ??
+    extraNumericFields[0]?.stableKey ??
     null;
 
   const [selectedStableKey, setSelectedStableKey] = useState<string | null>(
@@ -282,15 +442,18 @@ export const PitchVisualizer: React.FC<PitchVisualizerProps> = ({
 
   const initialSelectedKeyRef = useRef<string | null>(initialSelectedStableKey);
   initialSelectedKeyRef.current = initialSelectedStableKey;
-  const editedExtraRef = useRef<Map<string, string>>(new Map());
-  const focusedExtraKeyRef = useRef<string | null>(null);
-  const prevExtraValuesRef = useRef<Map<string, string>>(new Map());
+
+  // Direct numeric input undo/fallback tracking across all position rows
+  const editedInputRef = useRef<Map<string, string>>(new Map());
+  const focusedInputKeyRef = useRef<string | null>(null);
+  const prevFieldValuesRef = useRef<Map<string, string>>(new Map());
 
   const commitSliderDragRef = useRef<() => void>(() => {});
   commitSliderDragRef.current = () => {
     const pending = sliderDragRef.current;
     if (!pending) return;
     sliderDragRef.current = null;
+    barScrubFieldIdRef.current = null;
     setSliderDrag(null);
     const committed = getCommittedRaw(pending.field);
     if (pending.value !== committed) {
@@ -316,40 +479,103 @@ export const PitchVisualizer: React.FC<PitchVisualizerProps> = ({
   // so adoptFreshOpenEntity never resets the user's selected pitch position.
   useEffect(() => {
     setSelectedStableKey(initialSelectedKeyRef.current);
-    editedExtraRef.current.clear();
+    editedInputRef.current.clear();
     sliderDragRef.current = null;
+    barScrubFieldIdRef.current = null;
     setSliderDrag(null);
   }, [fieldsFingerprint]);
 
-  // Clear stale pre-edit entries whenever extra field values update externally while unfocused
+  // Clear stale pre-edit entries whenever external field values update while unfocused
+  const allPositionNumericFields = useMemo(() => {
+    const list: FieldItem[] = [];
+    for (const m of mapped) {
+      if (m.field) list.push(m.field);
+    }
+    for (const f of extraNumericFields) {
+      list.push(f);
+    }
+    return list;
+  }, [mapped, extraNumericFields]);
+
   useEffect(() => {
     const nextVals = new Map<string, string>();
-    for (const f of extraNumericFields) {
+    for (const f of allPositionNumericFields) {
       nextVals.set(f.stableKey, f.value);
-      const prev = prevExtraValuesRef.current.get(f.stableKey);
-      if (prev !== undefined && prev !== f.value && focusedExtraKeyRef.current !== f.stableKey) {
-        editedExtraRef.current.delete(f.stableKey);
+      const prev = prevFieldValuesRef.current.get(f.stableKey);
+      if (
+        prev !== undefined &&
+        prev !== f.value &&
+        focusedInputKeyRef.current !== f.stableKey
+      ) {
+        editedInputRef.current.delete(f.stableKey);
       }
     }
-    prevExtraValuesRef.current = nextVals;
-  }, [extraNumericFields]);
+    prevFieldValuesRef.current = nextVals;
+  }, [allPositionNumericFields]);
 
   const activeField = useMemo(() => {
     if (selectedStableKey) {
-      const explicit = mapped.find(
+      const explicitMapped = mapped.find(
         (m) => m.field?.stableKey === selectedStableKey
       )?.field;
-      if (explicit) return explicit;
+      if (explicitMapped) return explicitMapped;
+      const explicitExtra = extraNumericFields.find(
+        (f) => f.stableKey === selectedStableKey
+      );
+      if (explicitExtra) return explicitExtra;
     }
-    return bestPosField ?? mapped.find((m) => m.field)?.field;
-  }, [selectedStableKey, mapped, bestPosField]);
+    return (
+      bestPosField ??
+      mapped.find((m) => m.field)?.field ??
+      extraNumericFields[0]
+    );
+  }, [selectedStableKey, mapped, extraNumericFields, bestPosField]);
 
   const activePosMeta = useMemo(
     () => mapped.find((m) => m.field?.stableKey === activeField?.stableKey),
     [mapped, activeField]
   );
 
-  // Smart batch targets for "Đa năng" (all editable outfield positions) vs "Đặt GK = 20"
+  // Partition all positions + any unrecognized extra fields cleanly into 3 tactical lines
+  const tacticalColumns = useMemo(() => {
+    const byCode = new Map(mapped.map((m) => [m.code, m]));
+    const buckets: Record<TacticalLineKey, MatrixPositionItem[]> = {
+      attack: [],
+      midfield: [],
+      defense: [],
+    };
+
+    for (const line of TACTICAL_LINES) {
+      for (const code of line.codes) {
+        const entry = byCode.get(code);
+        if (entry?.field) {
+          buckets[line.key].push({
+            code: entry.code,
+            labelVi: entry.labelVi,
+            field: entry.field,
+            isStandardPos: true,
+          });
+        }
+      }
+    }
+
+    for (const extra of extraNumericFields) {
+      const bucketKey = classifyExtraBucket(extra.name);
+      buckets[bucketKey].push({
+        code: extraShortCode(extra.name),
+        labelVi: extra.name,
+        field: extra,
+        isStandardPos: false,
+      });
+    }
+
+    return TACTICAL_LINES.map((line) => ({
+      ...line,
+      items: buckets[line.key],
+    }));
+  }, [mapped, extraNumericFields]);
+
+  // Smart batch targets for "Thuần thục mọi vị trí ngoài GK" vs "Thuần thục Thủ môn (GK = 20)"
   const smartBatchTargets = useMemo((): FieldItem[] => {
     if (isGk) {
       const gk = mapped.find((m) => m.code === "GK")?.field;
@@ -361,10 +587,19 @@ export const PitchVisualizer: React.FC<PitchVisualizerProps> = ({
   }, [isGk, mapped]);
 
   const editableFeet = useMemo(
-    () => [leftFoot, rightFoot].filter((f): f is FieldItem => Boolean(f && !f.isReadOnly)),
+    () =>
+      [leftFoot, rightFoot].filter((f): f is FieldItem =>
+        Boolean(f && !f.isReadOnly)
+      ),
     [leftFoot, rightFoot]
   );
 
+  const mappedWithFields = useMemo(
+    () => mapped.filter((m): m is PosCoord & { field: FieldItem } => Boolean(m.field)),
+    [mapped]
+  );
+
+  const naturalCount = mappedWithFields.filter((m) => getVal(m.field) >= 18).length;
   const pendingBatchTargets = smartBatchTargets.filter((f) => getVal(f) !== 20);
   const pendingFeetTargets = editableFeet.filter((f) => getVal(f) !== 20);
 
@@ -372,22 +607,148 @@ export const PitchVisualizer: React.FC<PitchVisualizerProps> = ({
   const activeMin = activeField?.min ?? 1;
   const activeMax = activeField?.max ?? 20;
   const activeFillPct = sliderFillPct(activeVal, activeMin, activeMax);
-  const activePalette = posDotPalette(activeVal);
+  const activeScaled20 =
+    activeMax === 20 ? activeVal : Math.round(1 + (activeFillPct / 100) * 19);
+  const activePalette = posDotPalette(activeScaled20);
+  const activeVaultRec = getVaultRecord(activeField);
   const trackEmptyColor = dark ? "rgba(148,156,176,0.24)" : "rgba(15,23,42,0.14)";
 
+  const renderMicroVaultFreeze = (
+    f: FieldItem,
+    rawVal: string,
+    alwaysShowFreeze: boolean
+  ) => {
+    const vaultRec = getVaultRecord(f);
+    const freezeRule = getFreezeRule(f);
+    const isFreezeActive = Boolean(freezeRule && freezeRule.enabled);
+    const isFreezePaused = Boolean(freezeRule && !freezeRule.enabled);
+    const freezeConflict = hasFreezeConflict(rawVal, freezeRule);
+
+    return (
+      <>
+        {vaultRec && onRestoreField && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              void onRestoreField(vaultRec);
+            }}
+            title={`Khôi phục giá trị gốc (${vaultRec.originalDisplay || vaultRec.originalValue})`}
+            className="shrink-0 inline-flex items-center gap-0.5 px-1 py-0.5 rounded-full bg-accent-soft text-accent text-[9px] font-semibold leading-none cursor-pointer hover:brightness-110 transition"
+          >
+            <RotateCcw className="w-2 h-2 shrink-0" />
+            {vaultRec.originalValue}
+          </button>
+        )}
+        {freezeRule && freezeConflict && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (onUpdateFreezeTarget) {
+                onUpdateFreezeTarget(freezeRule.id, rawVal, rawVal);
+              }
+            }}
+            title={
+              onUpdateFreezeTarget
+                ? `Đang khóa ở ${freezeRule.displayValue || freezeRule.targetValue}, khác giá trị hiện tại (${rawVal}) — bấm để đồng bộ`
+                : `Đang khóa ở ${freezeRule.displayValue || freezeRule.targetValue}`
+            }
+            className={`shrink-0 px-1 py-0.5 rounded-full text-[9px] font-bold leading-none tabular-nums transition max-w-[56px] truncate ${
+              dark
+                ? "bg-amber-500/18 text-amber-300 hover:bg-amber-500/28"
+                : "bg-amber-500/18 text-amber-800 hover:bg-amber-500/28"
+            } ${onUpdateFreezeTarget ? "cursor-pointer" : "cursor-default"}`}
+          >
+            Khóa {freezeRule.displayValue || freezeRule.targetValue}
+          </button>
+        )}
+        {!f.isReadOnly && onToggleFreezeField && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleFreezeField(f, rawVal);
+            }}
+            title={
+              isFreezeActive
+                ? `Đang đóng băng ở ${freezeRule!.displayValue || freezeRule!.targetValue} (bấm để bỏ)`
+                : isFreezePaused
+                ? "Đóng băng đang tạm dừng — bấm để bật lại"
+                : "Đóng băng chỉ số này (Auto-Freeze)"
+            }
+            className={`shrink-0 w-4 h-4 rounded-full items-center justify-center transition cursor-pointer ${
+              isFreezeActive
+                ? dark
+                  ? "flex text-sky-400 bg-sky-400/15"
+                  : "flex text-sky-600 bg-sky-500/15"
+                : isFreezePaused
+                ? `flex ${
+                    dark
+                      ? "bg-white/[0.06] hover:text-sky-400"
+                      : "bg-slate-900/[0.07] hover:text-sky-600"
+                  } ink-muted opacity-70 hover:opacity-100`
+                : alwaysShowFreeze
+                ? `flex btn-ghost ink-muted ${
+                    dark ? "hover:text-sky-400" : "hover:text-sky-600"
+                  }`
+                : `hidden group-hover:flex ink-muted ${
+                    dark ? "hover:text-sky-400" : "hover:text-sky-600"
+                  }`
+            }`}
+          >
+            <Snowflake className="w-2.5 h-2.5" />
+          </button>
+        )}
+      </>
+    );
+  };
+
+  const footRows = [
+    leftFoot ? { field: leftFoot, tag: "L", labelVi: "Chân trái" } : null,
+    rightFoot ? { field: rightFoot, tag: "R", labelVi: "Chân phải" } : null,
+  ].filter(
+    (entry): entry is { field: FieldItem; tag: string; labelVi: string } =>
+      Boolean(entry)
+  );
+
   return (
-    <div className="space-y-4">
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Stadium Turf Tactical Pitch (Pure Tonal Elevation) */}
-        <div className="lg:col-span-6 flex flex-col gap-3">
+    <div className="space-y-2.5">
+      {/* Top Row: Compact Equal-Height 2D Pitch (7 cols) + Quick Inspector & Preferred Feet (5 cols) */}
+      <div className="grid items-stretch grid-cols-1 lg:grid-cols-12 gap-2.5">
+        {/* Left: Compact Interactive 2D Tactical Pitch Card */}
+        <div className="lg:col-span-7 surface-card rounded-xl p-3 h-full flex flex-col justify-between gap-2 min-w-0">
+          {/* Pitch Header */}
+          <div className="flex items-center justify-between gap-2 px-0.5">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="text-[11px] font-bold uppercase tracking-wider ink-secondary truncate">
+                Sơ đồ vị trí 2D
+              </span>
+              {naturalCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-accent-soft text-accent text-[10px] font-bold tabular-nums leading-none shrink-0">
+                  {naturalCount} thuần thục
+                </span>
+              )}
+            </div>
+            {activeField && (
+              <div className="flex items-center gap-1.5 text-[11px] ink-muted shrink-0">
+                <span className="hidden sm:inline">Đang chọn:</span>
+                <span className="px-1.5 py-0.5 rounded-[5px] surface-elevated text-[10px] font-bold ink-primary tabular-nums leading-none">
+                  {activePosMeta?.code ?? extraShortCode(activeField.name)} · {activeVal}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* Stadium Turf Tactical Canvas (Pure Tonal Elevation) */}
           <div
-            className="relative w-full aspect-[4/5] max-h-[468px] rounded-[20px] overflow-hidden select-none"
+            className="relative w-full flex-1 min-h-[296px] rounded-[12px] overflow-hidden select-none"
             style={{
               background:
-                "radial-gradient(120% 70% at 50% 0%, #1b4332 0%, #123124 45%, #0c2219 100%)",
+                "radial-gradient(125% 80% at 50% 0%, #1d4936 0%, #133426 48%, #0c231a 100%)",
               boxShadow: dark
-                ? "0 22px 52px -18px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.07)"
-                : "0 20px 44px -16px rgba(10, 38, 25, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.14)",
+                ? "0 16px 36px -16px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.07)"
+                : "0 14px 32px -14px rgba(10, 38, 25, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.14)",
             }}
           >
             {/* Subtle Mowed Stadium Turf Stripes */}
@@ -395,7 +756,7 @@ export const PitchVisualizer: React.FC<PitchVisualizerProps> = ({
               className="absolute inset-0 pointer-events-none"
               style={{
                 background:
-                  "repeating-linear-gradient(180deg, rgba(255,255,255,0.036) 0px, rgba(255,255,255,0.036) 38px, rgba(0,0,0,0.03) 38px, rgba(0,0,0,0.03) 76px)",
+                  "repeating-linear-gradient(180deg, rgba(255,255,255,0.036) 0px, rgba(255,255,255,0.036) 28px, rgba(0,0,0,0.03) 28px, rgba(0,0,0,0.03) 56px)",
               }}
             />
 
@@ -404,53 +765,157 @@ export const PitchVisualizer: React.FC<PitchVisualizerProps> = ({
               className="absolute inset-0 pointer-events-none"
               style={{
                 background:
-                  "radial-gradient(circle at 50% 50%, transparent 45%, rgba(4, 14, 10, 0.45) 100%)",
+                  "radial-gradient(circle at 50% 50%, transparent 46%, rgba(4, 14, 10, 0.44) 100%)",
               }}
             />
 
-            {/* Crisp Architectural SVG Pitch Lines */}
+            {/* Crisp Architectural SVG Pitch Lines (Non-Scaling 1px Strokes) */}
             <svg
-              viewBox="0 0 100 125"
+              viewBox="0 0 160 100"
               preserveAspectRatio="none"
               className="absolute inset-0 w-full h-full opacity-30 pointer-events-none"
             >
               {/* Outer Touchlines */}
-              <rect x="4" y="4" width="92" height="117" fill="none" stroke="white" strokeWidth="0.65" />
+              <rect
+                x="4"
+                y="4"
+                width="152"
+                height="92"
+                fill="none"
+                stroke="white"
+                strokeWidth="1"
+                vectorEffect="non-scaling-stroke"
+              />
               {/* Halfway Line & Center Circle */}
-              <line x1="4" y1="62.5" x2="96" y2="62.5" stroke="white" strokeWidth="0.6" />
-              <circle cx="50" cy="62.5" r="11.5" fill="none" stroke="white" strokeWidth="0.6" />
-              <circle cx="50" cy="62.5" r="0.95" fill="white" />
+              <line
+                x1="4"
+                y1="52"
+                x2="156"
+                y2="52"
+                stroke="white"
+                strokeWidth="1"
+                vectorEffect="non-scaling-stroke"
+              />
+              <circle
+                cx="80"
+                cy="52"
+                r="11"
+                fill="none"
+                stroke="white"
+                strokeWidth="1"
+                vectorEffect="non-scaling-stroke"
+              />
+              <circle cx="80" cy="52" r="1.1" fill="white" />
               {/* Top Penalty Area & Goal Box */}
-              <rect x="23" y="4" width="54" height="18.5" fill="none" stroke="white" strokeWidth="0.6" />
-              <rect x="37" y="4" width="26" height="6.8" fill="none" stroke="white" strokeWidth="0.6" />
-              <circle cx="50" cy="15.5" r="0.7" fill="white" />
-              <path d="M 41 22.5 A 10 10 0 0 0 59 22.5" fill="none" stroke="white" strokeWidth="0.55" />
+              <rect
+                x="44"
+                y="4"
+                width="72"
+                height="16"
+                fill="none"
+                stroke="white"
+                strokeWidth="1"
+                vectorEffect="non-scaling-stroke"
+              />
+              <rect
+                x="62"
+                y="4"
+                width="36"
+                height="6.2"
+                fill="none"
+                stroke="white"
+                strokeWidth="1"
+                vectorEffect="non-scaling-stroke"
+              />
+              <circle cx="80" cy="14" r="0.85" fill="white" />
+              <path
+                d="M 67 20 A 14 9 0 0 0 93 20"
+                fill="none"
+                stroke="white"
+                strokeWidth="1"
+                vectorEffect="non-scaling-stroke"
+              />
               {/* Bottom Penalty Area & Goal Box */}
-              <rect x="23" y="102.5" width="54" height="18.5" fill="none" stroke="white" strokeWidth="0.6" />
-              <rect x="37" y="114.2" width="26" height="6.8" fill="none" stroke="white" strokeWidth="0.6" />
-              <circle cx="50" cy="109.5" r="0.7" fill="white" />
-              <path d="M 41 102.5 A 10 10 0 0 1 59 102.5" fill="none" stroke="white" strokeWidth="0.55" />
+              <rect
+                x="44"
+                y="80"
+                width="72"
+                height="16"
+                fill="none"
+                stroke="white"
+                strokeWidth="1"
+                vectorEffect="non-scaling-stroke"
+              />
+              <rect
+                x="62"
+                y="89.8"
+                width="36"
+                height="6.2"
+                fill="none"
+                stroke="white"
+                strokeWidth="1"
+                vectorEffect="non-scaling-stroke"
+              />
+              <circle cx="80" cy="86" r="0.85" fill="white" />
+              <path
+                d="M 67 80 A 14 9 0 0 1 93 80"
+                fill="none"
+                stroke="white"
+                strokeWidth="1"
+                vectorEffect="non-scaling-stroke"
+              />
               {/* Corner Arcs */}
-              <path d="M 4 7.5 A 3.5 3.5 0 0 0 7.5 4" fill="none" stroke="white" strokeWidth="0.55" />
-              <path d="M 92.5 4 A 3.5 3.5 0 0 0 96 7.5" fill="none" stroke="white" strokeWidth="0.55" />
-              <path d="M 4 117.5 A 3.5 3.5 0 0 1 7.5 121" fill="none" stroke="white" strokeWidth="0.55" />
-              <path d="M 92.5 121 A 3.5 3.5 0 0 1 96 117.5" fill="none" stroke="white" strokeWidth="0.55" />
+              <path
+                d="M 4 7.5 A 3.5 3.5 0 0 0 7.5 4"
+                fill="none"
+                stroke="white"
+                strokeWidth="1"
+                vectorEffect="non-scaling-stroke"
+              />
+              <path
+                d="M 152.5 4 A 3.5 3.5 0 0 0 156 7.5"
+                fill="none"
+                stroke="white"
+                strokeWidth="1"
+                vectorEffect="non-scaling-stroke"
+              />
+              <path
+                d="M 4 92.5 A 3.5 3.5 0 0 1 7.5 96"
+                fill="none"
+                stroke="white"
+                strokeWidth="1"
+                vectorEffect="non-scaling-stroke"
+              />
+              <path
+                d="M 152.5 96 A 3.5 3.5 0 0 1 156 92.5"
+                fill="none"
+                stroke="white"
+                strokeWidth="1"
+                vectorEffect="non-scaling-stroke"
+              />
             </svg>
 
-            {/* Position Pill Nodes (Pure Elevated Glow) */}
-            {mapped.map((m) => {
-              if (!m.field) return null;
+            {/* Empty Pitch Fallback */}
+            {mappedWithFields.length === 0 && (
+              <div className="absolute inset-0 flex items-center justify-center text-[12px] text-white/60 font-medium px-4 text-center">
+                Không có tọa độ vị trí chuẩn cho cầu thủ này
+              </div>
+            )}
+
+            {/* Crisp Clickable Position Nodes (Pure Elevated Glow) */}
+            {mappedWithFields.map((m) => {
               const val = getVal(m.field);
               const palette = posDotPalette(val);
               const isSelected = activeField?.stableKey === m.field.stableKey;
               const dirty = isFieldDirty(m.field);
+              const frozen = Boolean(getFreezeRule(m.field)?.enabled);
 
               return (
                 <button
                   key={m.code}
                   type="button"
-                  onClick={() => setSelectedStableKey(m.field!.stableKey)}
-                  title={`${m.field.name}: ${val}/20 (${palette.tier})${
+                  onClick={() => setSelectedStableKey(m.field.stableKey)}
+                  title={`${m.labelVi} (${m.code}): ${val}/20 · ${palette.tier}${
                     m.field.isReadOnly ? " · Chỉ đọc" : ""
                   }`}
                   style={{
@@ -459,26 +924,32 @@ export const PitchVisualizer: React.FC<PitchVisualizerProps> = ({
                     backgroundColor: palette.bg,
                     color: palette.fg,
                     transform: isSelected
-                      ? "translate(-50%, -50%) scale(1.14)"
+                      ? "translate(-50%, -50%) scale(1.15)"
                       : "translate(-50%, -50%) scale(1)",
                     boxShadow: isSelected
-                      ? "0 0 0 4px rgba(255,255,255,0.35), 0 12px 26px rgba(0,0,0,0.48)"
-                      : "0 6px 16px rgba(0,0,0,0.38)",
+                      ? "0 0 0 3px rgba(255,255,255,0.44), 0 10px 22px rgba(0,0,0,0.48)"
+                      : "0 4px 12px rgba(0,0,0,0.38)",
                   }}
-                  className={`absolute w-11 h-11 rounded-full flex flex-col items-center justify-center transition-all duration-150 cursor-pointer hover:brightness-105 ${
+                  className={`absolute w-9 h-9 rounded-full flex flex-col items-center justify-center transition-all duration-150 cursor-pointer hover:brightness-105 ${
                     isSelected ? "z-20" : "z-10"
                   }`}
                 >
                   {dirty && (
                     <span
-                      className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-white shadow"
-                      style={{ boxShadow: "0 0 8px rgba(255,255,255,0.85)" }}
+                      className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-white"
+                      style={{ boxShadow: "0 0 6px rgba(255,255,255,0.9)" }}
                     />
                   )}
-                  <span className="text-[9px] font-bold leading-none tracking-wide opacity-90">
+                  {frozen && (
+                    <span
+                      className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-sky-400"
+                      style={{ boxShadow: "0 0 6px rgba(56,189,248,0.9)" }}
+                    />
+                  )}
+                  <span className="text-[8.5px] font-bold leading-none tracking-tight opacity-90">
                     {m.code}
                   </span>
-                  <span className="text-[12.5px] font-extrabold leading-tight tabular-nums">
+                  <span className="text-[12px] font-extrabold leading-tight tabular-nums">
                     {val}
                   </span>
                 </button>
@@ -486,17 +957,20 @@ export const PitchVisualizer: React.FC<PitchVisualizerProps> = ({
             })}
           </div>
 
-          {/* Subtle Proficiency Legend */}
-          <div className="surface-card rounded-[14px] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] ink-secondary">
+          {/* Compact Legend */}
+          <div className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1 px-0.5 text-[10.5px] ink-secondary">
             {[
-              { color: "#22d36b", label: "18–20 Tự nhiên" },
-              { color: "#84cc16", label: "15–17 Thành thạo" },
-              { color: "#f4b731", label: "11–14 Đạt yêu cầu" },
-              { color: "#f97316", label: "6–10 Gượng ép" },
+              { color: "#22d36b", label: "Thuần thục 18–20" },
+              { color: "#84cc16", label: "Tốt 15–17" },
+              { color: "#f4b731", label: "Ổn 10–14" },
+              { color: "#f97316", label: "Yếu < 10" },
             ].map((item) => (
-              <span key={item.label} className="inline-flex items-center gap-1.5 font-medium">
+              <span
+                key={item.label}
+                className="inline-flex items-center gap-1.5 font-medium whitespace-nowrap"
+              >
                 <span
-                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                  className="w-2 h-2 rounded-full shrink-0"
                   style={{ backgroundColor: item.color }}
                 />
                 {item.label}
@@ -505,43 +979,70 @@ export const PitchVisualizer: React.FC<PitchVisualizerProps> = ({
           </div>
         </div>
 
-        {/* Right Inspector Column */}
-        <div className="lg:col-span-6 flex flex-col gap-4">
-          {/* Selected Position Control Card */}
+        {/* Right: Equal-Height Inspector + 2 Chân thuận + Global Preset Card */}
+        <div className="lg:col-span-5 surface-card rounded-xl p-3 h-full flex flex-col justify-between gap-2.5 min-w-0">
+          {/* 1. Selected Position Quick Inspector */}
           {activeField ? (
             <div
-              className={`surface-card rounded-[18px] p-5 transition ${
-                isFieldDirty(activeField) ? "field-dirty" : ""
+              className={`rounded-[10px] px-3 py-2.5 transition ${
+                isFieldDirty(activeField)
+                  ? "field-dirty"
+                  : activeVaultRec
+                  ? "field-vault-modified surface-well"
+                  : "surface-well"
               }`}
             >
-              <div className="flex items-start justify-between gap-3 mb-4">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider ink-muted">
-                    <span>Vị trí đang chọn</span>
-                    {activePosMeta && (
-                      <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10px] font-bold">
-                        {activePosMeta.code}
-                      </span>
-                    )}
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span
+                      className="px-1.5 py-0.5 rounded-[5px] text-[10px] font-extrabold leading-none shrink-0"
+                      style={{
+                        backgroundColor: activePalette.bg,
+                        color: activePalette.fg,
+                      }}
+                    >
+                      {activePosMeta?.code ?? extraShortCode(activeField.name)}
+                    </span>
+                    <span className="text-[10.5px] font-semibold ink-secondary">
+                      {activePalette.tier}
+                    </span>
                     {activeField.isReadOnly && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full surface-elevated ink-muted text-[10px]">
+                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full surface-elevated ink-muted text-[9.5px] leading-none">
                         <Lock className="w-2.5 h-2.5" /> Chỉ đọc
                       </span>
                     )}
+                    {isFieldDirty(activeField) && (
+                      <span className="px-1.5 py-0.5 rounded-full bg-accent-soft text-accent text-[9.5px] font-semibold leading-none">
+                        Đã sửa
+                      </span>
+                    )}
+                    {renderMicroVaultFreeze(
+                      activeField,
+                      getDisplayRaw(activeField),
+                      true
+                    )}
                   </div>
-                  <div className="text-[18px] font-bold ink-primary truncate mt-1">
-                    {activeField.name}
-                  </div>
-                  <div className="text-[12px] ink-secondary mt-0.5">
-                    Mức độ: <span className="font-semibold ink-primary">{activePalette.tier}</span>
+                  <div
+                    className="text-[13.5px] font-bold ink-primary truncate mt-1"
+                    title={activeField.name}
+                  >
+                    {activePosMeta ? activePosMeta.labelVi : activeField.name}
                   </div>
                 </div>
 
-                <div className="surface-elevated rounded-[14px] px-3.5 py-2 flex items-baseline gap-1 shrink-0">
-                  <span className="text-[28px] leading-none font-bold tabular-nums text-accent">
+                <div className="surface-card rounded-lg px-2.5 py-1 flex items-baseline gap-0.5 shrink-0">
+                  <span
+                    className={`text-[20px] leading-none font-extrabold tabular-nums ${posNumTone(
+                      activeScaled20,
+                      dark
+                    )}`}
+                  >
                     {activeVal}
                   </span>
-                  <span className="text-[12px] font-medium ink-muted">/ 20</span>
+                  <span className="text-[10.5px] font-semibold ink-muted">
+                    /{activeMax}
+                  </span>
                 </div>
               </div>
 
@@ -570,57 +1071,62 @@ export const PitchVisualizer: React.FC<PitchVisualizerProps> = ({
                 onTouchEnd={() => commitSliderDragRef.current()}
                 onKeyUp={() => commitSliderDragRef.current()}
                 onBlur={() => commitSliderDragRef.current()}
-                className="studio-slider w-full disabled:opacity-45 disabled:cursor-not-allowed"
+                className="studio-slider w-full mt-2.5 disabled:opacity-45 disabled:cursor-not-allowed"
                 style={{
                   background: `linear-gradient(to right, var(--accent) 0%, var(--accent) ${activeFillPct}%, ${trackEmptyColor} ${activeFillPct}%, ${trackEmptyColor} 100%)`,
                 }}
               />
 
-              <div className="grid grid-cols-5 gap-2 mt-4">
-                {[1, 10, 15, 18, 20].map((preset) => {
-                  const isCurrent = activeVal === preset;
+              {/* 5 Compact Quick Preset Buttons (1 / 10 / 15 / 18 / 20) */}
+              <div className="grid grid-cols-5 gap-1.5 mt-2">
+                {QUICK_PRESETS.map((preset) => {
+                  const clampedPreset = clampAttr(
+                    preset.value,
+                    activeMin,
+                    activeMax
+                  );
+                  const isCurrent = activeVal === clampedPreset;
                   return (
                     <button
-                      key={preset}
+                      key={preset.value}
                       type="button"
                       disabled={activeField.isReadOnly}
+                      title={preset.tip}
                       onClick={() => {
                         if (activeField.isReadOnly) return;
                         setSelectedStableKey(activeField.stableKey);
-                        if (sliderDragRef.current?.stableKey === activeField.stableKey) {
+                        if (
+                          sliderDragRef.current?.stableKey ===
+                          activeField.stableKey
+                        ) {
                           sliderDragRef.current = null;
                           setSliderDrag(null);
                         }
-                        onChange(activeField, String(preset));
+                        onChange(activeField, String(clampedPreset));
                       }}
-                      className={`h-8 rounded-[10px] text-[12px] font-semibold transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                      className={`h-7 rounded-lg text-[11.5px] font-bold tabular-nums transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                         isCurrent ? "btn-primary" : "btn-tonal"
                       }`}
                     >
-                      {preset === 20 ? "20 · Tự nhiên" : preset}
+                      {preset.value}
                     </button>
                   );
                 })}
               </div>
             </div>
           ) : (
-            <div className="surface-card rounded-[18px] p-6 text-center text-[13px] ink-muted">
+            <div className="surface-well rounded-[10px] p-4 text-center text-[12px] ink-muted">
               Không tìm thấy dữ liệu vị trí tiêu chuẩn cho cầu thủ này.
             </div>
           )}
 
-          {/* Preferred Feet Card */}
-          {(leftFoot || rightFoot) && (
-            <div className="surface-card rounded-[18px] p-5">
-              <div className="flex items-center justify-between gap-2 mb-4">
-                <div>
-                  <div className="text-[11px] font-semibold uppercase tracking-wider ink-muted">
-                    Độ thuận 2 chân
-                  </div>
-                  <div className="text-[13px] font-semibold ink-primary mt-0.5">
-                    Preferred Feet
-                  </div>
-                </div>
+          {/* 2. Preferred Feet (2 Chân thuận) Compact Dual-Row Control */}
+          {footRows.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <span className="text-[11px] font-bold uppercase tracking-wider ink-secondary truncate">
+                  2 Chân thuận
+                </span>
                 {editableFeet.length > 1 && (
                   <button
                     type="button"
@@ -631,116 +1137,124 @@ export const PitchVisualizer: React.FC<PitchVisualizerProps> = ({
                         pendingFeetTargets.map((f) => ({ field: f, value: "20" }))
                       );
                     }}
-                    className="btn-tonal h-7 px-3 rounded-[8px] text-[11.5px] font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                    className="btn-tonal h-6 px-2.5 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
                   >
                     {pendingFeetTargets.length === 0
-                      ? "Đã thuận 2 chân 20/20"
-                      : "Thuận 2 chân 20/20"}
+                      ? "Đã 20/20"
+                      : "Hai chân 20/20"}
                   </button>
                 )}
               </div>
 
-              <div className="space-y-4">
-                {[leftFoot, rightFoot]
-                  .filter((ft): ft is FieldItem => Boolean(ft))
-                  .map((f) => {
-                    const v = getVal(f);
-                    const footMin = f.min ?? 1;
-                    const footMax = f.max ?? 20;
-                    const footFillPct = sliderFillPct(v, footMin, footMax);
-                    const dirty = isFieldDirty(f);
-                    return (
-                      <div
-                        key={f.id}
-                        className={`rounded-[12px] p-3 transition ${
-                          dirty ? "field-dirty" : "surface-well"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2 mb-2">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className="text-[13px] font-semibold ink-primary truncate">
-                              {f.name}
-                            </span>
-                            <span className="text-[11px] ink-muted">
-                              · {footRatingLabel(v)}
-                            </span>
-                            {f.isReadOnly && (
-                              <Lock className="w-3 h-3 ink-muted shrink-0" />
-                            )}
-                          </div>
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span className="text-[13px] font-bold tabular-nums text-accent">
-                              {v}/20
-                            </span>
-                            <button
-                              type="button"
-                              disabled={f.isReadOnly || v === 20}
-                              onClick={() => {
-                                if (f.isReadOnly || v === 20) return;
-                                if (sliderDragRef.current?.stableKey === f.stableKey) {
-                                  sliderDragRef.current = null;
-                                  setSliderDrag(null);
-                                }
-                                onChange(f, "20");
-                              }}
-                              className="btn-tonal h-6 px-2 rounded-[7px] text-[11px] font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                            >
-                              {v === 20 ? "20/20" : "Max 20"}
-                            </button>
-                          </div>
+              <div className="space-y-1.5">
+                {footRows.map(({ field: f, tag, labelVi }) => {
+                  const v = getVal(f);
+                  const footMin = f.min ?? 1;
+                  const footMax = f.max ?? 20;
+                  const footFillPct = sliderFillPct(v, footMin, footMax);
+                  const dirty = isFieldDirty(f);
+                  const vaultRec = getVaultRecord(f);
+
+                  return (
+                    <div
+                      key={f.id}
+                      className={`group rounded-[10px] px-2.5 py-2 transition ${
+                        dirty
+                          ? "field-dirty"
+                          : vaultRec
+                          ? "field-vault-modified surface-well"
+                          : "surface-well"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1.5 mb-1.5">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="w-4 h-4 rounded-[4px] surface-elevated text-[9.5px] font-extrabold ink-secondary flex items-center justify-center shrink-0">
+                            {tag}
+                          </span>
+                          <span
+                            className="text-[12px] font-semibold ink-primary truncate"
+                            title={f.name}
+                          >
+                            {labelVi}
+                          </span>
+                          <span className="text-[10.5px] ink-muted shrink-0">
+                            · {footRatingLabel(v)}
+                          </span>
+                          {f.isReadOnly && (
+                            <Lock className="w-2.5 h-2.5 ink-muted shrink-0" />
+                          )}
+                          {renderMicroVaultFreeze(f, getDisplayRaw(f), false)}
                         </div>
-                        <input
-                          type="range"
-                          min={footMin}
-                          max={footMax}
-                          disabled={f.isReadOnly}
-                          value={clampAttr(v, footMin, footMax)}
-                          onChange={(e) => {
-                            if (f.isReadOnly) return;
-                            const next = {
-                              field: f,
-                              stableKey: f.stableKey,
-                              value: e.target.value,
-                            };
-                            sliderDragRef.current = next;
-                            setSliderDrag({
-                              stableKey: f.stableKey,
-                              value: e.target.value,
-                            });
-                          }}
-                          onPointerUp={() => commitSliderDragRef.current()}
-                          onMouseUp={() => commitSliderDragRef.current()}
-                          onTouchEnd={() => commitSliderDragRef.current()}
-                          onKeyUp={() => commitSliderDragRef.current()}
-                          onBlur={() => commitSliderDragRef.current()}
-                          className="studio-slider w-full disabled:opacity-45 disabled:cursor-not-allowed"
-                          style={{
-                            background: `linear-gradient(to right, var(--accent) 0%, var(--accent) ${footFillPct}%, ${trackEmptyColor} ${footFillPct}%, ${trackEmptyColor} 100%)`,
-                          }}
-                        />
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span
+                            className={`text-[12px] font-extrabold tabular-nums ${posNumTone(
+                              v,
+                              dark
+                            )}`}
+                          >
+                            {v}
+                            <span className="text-[10px] font-medium ink-muted">
+                              /{footMax}
+                            </span>
+                          </span>
+                          <button
+                            type="button"
+                            disabled={f.isReadOnly || v === 20}
+                            onClick={() => {
+                              if (f.isReadOnly || v === 20) return;
+                              if (
+                                sliderDragRef.current?.stableKey === f.stableKey
+                              ) {
+                                sliderDragRef.current = null;
+                                setSliderDrag(null);
+                              }
+                              onChange(f, "20");
+                            }}
+                            title={`Đặt ${labelVi} lên 20/20`}
+                            className="btn-tonal h-5 px-1.5 rounded-[5px] text-[10px] font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                          >
+                            {v === 20 ? "20" : "Max"}
+                          </button>
+                        </div>
                       </div>
-                    );
-                  })}
+                      <input
+                        type="range"
+                        min={footMin}
+                        max={footMax}
+                        disabled={f.isReadOnly}
+                        value={clampAttr(v, footMin, footMax)}
+                        onChange={(e) => {
+                          if (f.isReadOnly) return;
+                          const next = {
+                            field: f,
+                            stableKey: f.stableKey,
+                            value: e.target.value,
+                          };
+                          sliderDragRef.current = next;
+                          setSliderDrag({
+                            stableKey: f.stableKey,
+                            value: e.target.value,
+                          });
+                        }}
+                        onPointerUp={() => commitSliderDragRef.current()}
+                        onMouseUp={() => commitSliderDragRef.current()}
+                        onTouchEnd={() => commitSliderDragRef.current()}
+                        onKeyUp={() => commitSliderDragRef.current()}
+                        onBlur={() => commitSliderDragRef.current()}
+                        className="studio-slider w-full disabled:opacity-45 disabled:cursor-not-allowed"
+                        style={{
+                          background: `linear-gradient(to right, var(--accent) 0%, var(--accent) ${footFillPct}%, ${trackEmptyColor} ${footFillPct}%, ${trackEmptyColor} 100%)`,
+                        }}
+                      />
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}
 
-          {/* Smart Batch Action Card (1 Batch Call — Never gives Strikers GK=20!) */}
-          <div className="surface-card rounded-[18px] p-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0 flex-1">
-              <div className="text-[12.5px] font-semibold ink-primary">
-                {isGk ? "Tối ưu vị trí Thủ môn" : "Đa năng toàn diện (Bỏ qua GK)"}
-              </div>
-              <div className="text-[11.5px] ink-muted mt-0.5">
-                {smartBatchTargets.length > 0 && pendingBatchTargets.length === 0
-                  ? isGk
-                    ? "Chỉ số vị trí Thủ môn đã đạt mức Tự nhiên 20/20."
-                    : `Tất cả ${smartBatchTargets.length} vị trí sân cỏ đã đạt 20/20.`
-                  : isGk
-                  ? "Đặt chỉ số vị trí Thủ môn lên mức Tự nhiên 20/20."
-                  : `Ghi 1 lượt ${pendingBatchTargets.length}/${smartBatchTargets.length} vị trí sân cỏ lên 20/20, giữ nguyên GK.`}
-              </div>
-            </div>
+          {/* 3. Compact Global Preset Pills (Smart Batch — Never gives Outfielders GK=20!) */}
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
             <button
               type="button"
               disabled={pendingBatchTargets.length === 0}
@@ -750,135 +1264,433 @@ export const PitchVisualizer: React.FC<PitchVisualizerProps> = ({
                   pendingBatchTargets.map((field) => ({ field, value: "20" }))
                 );
               }}
-              className="btn-primary inline-flex items-center gap-1.5 shrink-0 h-9 px-4 rounded-[10px] text-[12.5px] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              title={
+                isGk
+                  ? "Đặt vị trí Thủ môn (GK) lên mức Thuần thục 20/20"
+                  : `Ghi 1 lượt ${pendingBatchTargets.length}/${smartBatchTargets.length} vị trí sân cỏ lên 20/20, giữ nguyên GK`
+              }
+              className={`flex-1 min-w-0 h-8 px-3 rounded-lg text-[11.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                pendingBatchTargets.length > 0 ? "btn-primary" : "btn-tonal"
+              }`}
             >
-              <Sparkles className="w-3.5 h-3.5" />
-              {smartBatchTargets.length > 0 && pendingBatchTargets.length === 0
-                ? "Đã 20/20"
-                : isGk
-                ? "Đặt GK = 20"
-                : `Đa năng (${smartBatchTargets.length} vị trí)`}
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                {smartBatchTargets.length > 0 && pendingBatchTargets.length === 0
+                  ? isGk
+                    ? "Thủ môn đã 20/20"
+                    : "Mọi vị trí ngoài GK · 20/20"
+                  : isGk
+                  ? "Thuần thục Thủ môn (GK = 20)"
+                  : "Thuần thục mọi vị trí ngoài GK"}
+              </span>
+              {!isGk && pendingBatchTargets.length > 0 && (
+                <span className="text-[10px] font-bold opacity-80 tabular-nums shrink-0">
+                  {pendingBatchTargets.length}/{smartBatchTargets.length}
+                </span>
+              )}
             </button>
           </div>
         </div>
       </div>
 
-      {/* Extra Unmatched Numeric Fields Footer (Ensures NOTHING is silently hidden!) */}
-      {extraNumericFields.length > 0 && (
-        <div className="surface-card rounded-[16px] overflow-hidden">
-          <div className="surface-elevated px-4 py-2.5 flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wider ink-secondary">
-              Thuộc tính vị trí bổ sung ({extraNumericFields.length})
-            </span>
-            <span className="text-[11px] ink-muted">Các trường số khác thuộc mục Vị trí</span>
-          </div>
-          <div className="p-2 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-1.5">
-            {extraNumericFields.map((f) => {
-              const rawVal = drafts[f.id] ?? f.value;
-              const parsed = parseInt(rawVal || "0", 10);
-              const safeNum = Number.isNaN(parsed) ? 0 : parsed;
-              const minVal = f.min ?? 0;
-              const maxVal = f.max ?? 20;
-              const dirty = isFieldDirty(f);
+      {/* Bottom Row: 3-Column Equal-Height Tactical Line Matrix */}
+      <div className="grid items-stretch grid-cols-1 md:grid-cols-3 gap-2.5">
+        {tacticalColumns.map((col) => {
+          const maxTargets = col.items
+            .filter((item) => {
+              if (item.field.isReadOnly) return false;
+              if ((item.field.max ?? 20) !== 20) return false;
+              if (col.key === "defense" && item.code === "GK" && !isGk) {
+                return false;
+              }
+              return true;
+            })
+            .map((item) => item.field);
 
-              return (
-                <div
-                  key={f.id}
-                  className={`flex items-center justify-between gap-2 px-3 py-2 rounded-[10px] transition ${
-                    dirty ? "field-dirty" : "surface-well"
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="text-[12.5px] font-medium ink-primary truncate" title={f.name}>
-                      {f.name}
-                    </span>
-                    {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
-                  </div>
+          const pendingColMax = maxTargets.filter((f) => getVal(f) !== 20);
 
-                  <div className="flex items-center gap-1 shrink-0">
-                    {!f.isReadOnly && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          editedExtraRef.current.delete(f.stableKey);
-                          onChange(f, String(Math.max(minVal, safeNum - (f.step ?? 1))));
-                        }}
-                        className="btn-tonal w-6 h-6 rounded-[7px] flex items-center justify-center cursor-pointer"
-                      >
-                        <Minus className="w-3 h-3" />
-                      </button>
-                    )}
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      disabled={f.isReadOnly}
-                      value={rawVal}
-                      onFocus={() => {
-                        focusedExtraKeyRef.current = f.stableKey;
-                      }}
-                      onChange={(e) => {
-                        if (f.isReadOnly) return;
-                        const nextRaw = e.target.value;
-                        if (!/^-?\d*$/.test(nextRaw)) return;
-                        if (!editedExtraRef.current.has(f.stableKey)) {
-                          editedExtraRef.current.set(
-                            f.stableKey,
-                            drafts[f.id] !== undefined ? drafts[f.id] : f.value
-                          );
-                        }
-                        onChange(f, nextRaw);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          e.currentTarget.blur();
-                        }
-                      }}
-                      onBlur={() => {
-                        if (focusedExtraKeyRef.current === f.stableKey) {
-                          focusedExtraKeyRef.current = null;
-                        }
-                        if (
-                          f.isReadOnly ||
-                          (drafts[f.id] === undefined &&
-                            !editedExtraRef.current.has(f.stableKey))
-                        ) {
-                          return;
-                        }
-                        const fallback =
-                          editedExtraRef.current.get(f.stableKey) ?? f.value;
-                        editedExtraRef.current.delete(f.stableKey);
-                        const trimmed = rawVal.trim();
-                        const n = parseInt(trimmed, 10);
-                        if (trimmed === "" || trimmed === "-" || Number.isNaN(n)) {
-                          if (fallback !== rawVal) onChange(f, fallback);
-                        } else {
-                          const clamped = Math.max(minVal, Math.min(maxVal, n));
-                          if (String(clamped) !== rawVal) onChange(f, String(clamped));
-                        }
-                      }}
-                      className="w-12 h-6 text-center text-[12.5px] font-bold tabular-nums rounded-[7px] bg-transparent ink-primary outline-none disabled:opacity-50"
-                    />
-                    {!f.isReadOnly && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          editedExtraRef.current.delete(f.stableKey);
-                          onChange(f, String(Math.min(maxVal, safeNum + (f.step ?? 1))));
-                        }}
-                        className="btn-tonal w-6 h-6 rounded-[7px] flex items-center justify-center cursor-pointer"
-                      >
-                        <Plus className="w-3 h-3" />
-                      </button>
-                    )}
-                  </div>
+          // Line summary metrics (exclude GK from outfield avg unless player is a GK)
+          const metricItems = col.items.filter(
+            (item) =>
+              (item.field.max ?? 20) === 20 &&
+              (col.key !== "defense" || isGk || item.code !== "GK")
+          );
+          const lineNaturalCount = metricItems.filter(
+            (item) => getVal(item.field) >= 18
+          ).length;
+          const lineAvg =
+            metricItems.length > 0
+              ? metricItems.reduce((sum, item) => sum + getVal(item.field), 0) /
+                metricItems.length
+              : 0;
+
+          return (
+            <div
+              key={col.key}
+              className="surface-card rounded-xl overflow-hidden flex flex-col h-full min-w-0"
+            >
+              {/* Tactical Line Column Header */}
+              <div className="surface-elevated px-3 py-2 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="text-[11px] font-bold uppercase tracking-wider ink-secondary truncate">
+                    {col.title}
+                  </span>
+                  <span className="text-[10.5px] font-semibold tabular-nums ink-muted shrink-0">
+                    {col.items.length}
+                  </span>
                 </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
+
+                {maxTargets.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={pendingColMax.length === 0}
+                    onClick={() => {
+                      if (pendingColMax.length === 0) return;
+                      onBatchChange(
+                        pendingColMax.map((field) => ({ field, value: "20" }))
+                      );
+                    }}
+                    title={
+                      col.key === "defense" && !isGk
+                        ? "Đặt tất cả vị trí hậu vệ lên 20 (giữ nguyên Thủ môn)"
+                        : `Đặt tất cả vị trí trong nhóm ${col.title} lên 20`
+                    }
+                    className={`text-[10.5px] font-semibold transition shrink-0 ${
+                      pendingColMax.length > 0
+                        ? "ink-secondary hover:text-[var(--accent)] cursor-pointer"
+                        : "ink-muted opacity-60 cursor-default"
+                    }`}
+                  >
+                    {pendingColMax.length > 0 ? "Max 20" : "✓ 20"}
+                  </button>
+                )}
+              </div>
+
+              {/* Position Rows */}
+              {col.items.length === 0 ? (
+                <div className="flex-1 py-6 text-center text-[11.5px] ink-muted">
+                  Không có vị trí trong tuyến này
+                </div>
+              ) : (
+                <div className="p-1 flex-1 flex flex-col gap-0.5">
+                  {col.items.map((item) => {
+                    const f = item.field;
+                    const rawVal = getDisplayRaw(f);
+                    const minVal = f.min ?? (item.isStandardPos ? 1 : 0);
+                    const maxVal = f.max ?? 20;
+                    const step = Math.max(1, f.step ?? 1);
+                    const parsed = parseInt(rawVal || "", 10);
+                    const safeNum = Number.isNaN(parsed) ? minVal : parsed;
+                    const clampedNum = clampAttr(safeNum, minVal, maxVal);
+                    const pct = sliderFillPct(clampedNum, minVal, maxVal);
+                    const scaled20 =
+                      maxVal === 20
+                        ? clampedNum
+                        : Math.round(1 + (pct / 100) * 19);
+                    const palette = posDotPalette(scaled20);
+                    const isSelected = activeField?.stableKey === f.stableKey;
+                    const dirty = isFieldDirty(f);
+                    const vaultRec = getVaultRecord(f);
+                    const isScrubbingThis =
+                      sliderDrag?.stableKey === f.stableKey;
+
+                    const computeBarValue = (
+                      e: React.PointerEvent<HTMLDivElement>
+                    ): number => {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      if (rect.width <= 0) return clampedNum;
+                      const ratio = Math.max(
+                        0,
+                        Math.min(1, (e.clientX - rect.left) / rect.width)
+                      );
+                      const raw = minVal + ratio * (maxVal - minVal);
+                      const snapped =
+                        minVal + Math.round((raw - minVal) / step) * step;
+                      return clampAttr(snapped, minVal, maxVal);
+                    };
+
+                    return (
+                      <div
+                        key={f.id}
+                        onClick={() => setSelectedStableKey(f.stableKey)}
+                        style={
+                          isSelected && !dirty
+                            ? { boxShadow: "inset 2.5px 0 0 var(--accent)" }
+                            : undefined
+                        }
+                        className={`group row-zebra row-interactive px-2 py-1 rounded-lg flex items-center gap-2 min-h-[28px] transition-colors cursor-pointer ${
+                          dirty
+                            ? "field-dirty"
+                            : isSelected
+                            ? "bg-accent-soft"
+                            : vaultRec
+                            ? "field-vault-modified"
+                            : ""
+                        }`}
+                      >
+                        {/* Short Position Code + Vietnamese Label + Vault/Freeze Micro Icons */}
+                        <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                          <span
+                            style={
+                              isSelected
+                                ? {
+                                    backgroundColor: palette.bg,
+                                    color: palette.fg,
+                                  }
+                                : undefined
+                            }
+                            className={`w-[30px] h-[18px] rounded-[5px] text-[9.5px] font-extrabold tracking-tight flex items-center justify-center shrink-0 tabular-nums transition-colors ${
+                              isSelected ? "" : posBadgeClass(scaled20, dark)
+                            }`}
+                          >
+                            {item.code}
+                          </span>
+                          <span
+                            className="text-[11.5px] font-medium ink-primary truncate"
+                            title={`${item.labelVi}${
+                              f.name !== item.labelVi ? ` (${f.name})` : ""
+                            }`}
+                          >
+                            {item.labelVi}
+                          </span>
+                          {f.isReadOnly && (
+                            <Lock className="w-2.5 h-2.5 ink-muted shrink-0" />
+                          )}
+                          {renderMicroVaultFreeze(f, rawVal, false)}
+                        </div>
+
+                        {/* Slim Interactive Click/Drag Color Proficiency Bar */}
+                        <div
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            setSelectedStableKey(f.stableKey);
+                            if (f.isReadOnly) return;
+                            try {
+                              e.currentTarget.setPointerCapture(e.pointerId);
+                            } catch {
+                              // Ignore synthetic pointer events
+                            }
+                            const nextVal = computeBarValue(e);
+                            barScrubFieldIdRef.current = f.id;
+                            sliderDragRef.current = {
+                              field: f,
+                              stableKey: f.stableKey,
+                              value: String(nextVal),
+                            };
+                            setSliderDrag({
+                              stableKey: f.stableKey,
+                              value: String(nextVal),
+                            });
+                          }}
+                          onPointerMove={(e) => {
+                            if (
+                              f.isReadOnly ||
+                              barScrubFieldIdRef.current !== f.id
+                            ) {
+                              return;
+                            }
+                            if ((e.buttons & 1) === 0) return;
+                            const nextVal = computeBarValue(e);
+                            const nextStr = String(nextVal);
+                            if (sliderDragRef.current?.value !== nextStr) {
+                              sliderDragRef.current = {
+                                field: f,
+                                stableKey: f.stableKey,
+                                value: nextStr,
+                              };
+                              setSliderDrag({
+                                stableKey: f.stableKey,
+                                value: nextStr,
+                              });
+                            }
+                          }}
+                          onPointerUp={(e) => {
+                            if (
+                              f.isReadOnly ||
+                              barScrubFieldIdRef.current !== f.id
+                            ) {
+                              return;
+                            }
+                            e.stopPropagation();
+                            const finalVal = computeBarValue(e);
+                            const finalStr = String(finalVal);
+                            barScrubFieldIdRef.current = null;
+                            sliderDragRef.current = null;
+                            setSliderDrag(null);
+                            if (finalStr !== getCommittedRaw(f)) {
+                              editedInputRef.current.delete(f.stableKey);
+                              onChange(f, finalStr);
+                            }
+                          }}
+                          onPointerCancel={() => {
+                            if (barScrubFieldIdRef.current === f.id) {
+                              barScrubFieldIdRef.current = null;
+                              sliderDragRef.current = null;
+                              setSliderDrag(null);
+                            }
+                          }}
+                          title={
+                            f.isReadOnly
+                              ? `${clampedNum}/${maxVal}`
+                              : `Bấm hoặc kéo trực tiếp (${minVal}–${maxVal})`
+                          }
+                          className={`w-[38px] xl:w-[64px] shrink-0 py-1.5 touch-none ${
+                            f.isReadOnly ? "" : "cursor-ew-resize"
+                          }`}
+                        >
+                          <div className="h-1.5 rounded-full overflow-hidden surface-well">
+                            <div
+                              className={`h-full rounded-full ${
+                                isScrubbingThis
+                                  ? ""
+                                  : "transition-all duration-100"
+                              }`}
+                              style={{
+                                width: `${pct}%`,
+                                backgroundColor: palette.bar,
+                              }}
+                            />
+                          </div>
+                        </div>
+
+                        {/* Quick −/+ Steppers & Direct Editable Numeric Input */}
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          {!f.isReadOnly && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedStableKey(f.stableKey);
+                                editedInputRef.current.delete(f.stableKey);
+                                const next = Math.max(minVal, clampedNum - step);
+                                if (String(next) !== getCommittedRaw(f)) {
+                                  onChange(f, String(next));
+                                }
+                              }}
+                              aria-label={`Giảm ${item.labelVi}`}
+                              className="btn-ghost w-4 h-4 rounded-[5px] flex items-center justify-center opacity-55 group-hover:opacity-100 focus:opacity-100 transition cursor-pointer"
+                            >
+                              <Minus className="w-2.5 h-2.5" />
+                            </button>
+                          )}
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            disabled={f.isReadOnly}
+                            value={rawVal}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedStableKey(f.stableKey);
+                            }}
+                            onFocus={() => {
+                              focusedInputKeyRef.current = f.stableKey;
+                              setSelectedStableKey(f.stableKey);
+                            }}
+                            onChange={(e) => {
+                              if (f.isReadOnly) return;
+                              const nextRaw = e.target.value;
+                              if (!/^-?\d*$/.test(nextRaw)) return;
+                              if (!editedInputRef.current.has(f.stableKey)) {
+                                editedInputRef.current.set(
+                                  f.stableKey,
+                                  getCommittedRaw(f)
+                                );
+                              }
+                              onChange(f, nextRaw);
+                            }}
+                            onKeyDown={(e) => {
+                              if (
+                                e.nativeEvent.isComposing ||
+                                e.keyCode === 229
+                              ) {
+                                return;
+                              }
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                e.currentTarget.blur();
+                              }
+                            }}
+                            onBlur={() => {
+                              if (focusedInputKeyRef.current === f.stableKey) {
+                                focusedInputKeyRef.current = null;
+                              }
+                              if (
+                                f.isReadOnly ||
+                                (drafts[f.id] === undefined &&
+                                  !editedInputRef.current.has(f.stableKey))
+                              ) {
+                                return;
+                              }
+                              const fallback =
+                                editedInputRef.current.get(f.stableKey) ??
+                                f.value;
+                              editedInputRef.current.delete(f.stableKey);
+                              const trimmed = rawVal.trim();
+                              const n = parseInt(trimmed, 10);
+                              if (
+                                trimmed === "" ||
+                                trimmed === "-" ||
+                                Number.isNaN(n)
+                              ) {
+                                if (fallback !== rawVal) onChange(f, fallback);
+                              } else {
+                                const clamped = Math.max(
+                                  minVal,
+                                  Math.min(maxVal, n)
+                                );
+                                if (String(clamped) !== rawVal) {
+                                  onChange(f, String(clamped));
+                                }
+                              }
+                            }}
+                            className={`w-7 h-5 text-center text-[12px] font-bold tabular-nums rounded-[5px] bg-transparent outline-none focus:bg-[var(--bg-well)] transition ${posNumTone(
+                              scaled20,
+                              dark
+                            )} disabled:opacity-60`}
+                          />
+                          {!f.isReadOnly && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedStableKey(f.stableKey);
+                                editedInputRef.current.delete(f.stableKey);
+                                const next = Math.min(maxVal, clampedNum + step);
+                                if (String(next) !== getCommittedRaw(f)) {
+                                  onChange(f, String(next));
+                                }
+                              }}
+                              aria-label={`Tăng ${item.labelVi}`}
+                              className="btn-ghost w-4 h-4 rounded-[5px] flex items-center justify-center opacity-55 group-hover:opacity-100 focus:opacity-100 transition cursor-pointer"
+                            >
+                              <Plus className="w-2.5 h-2.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Anchored Tactical Line Summary Footer */}
+              {metricItems.length > 0 && (
+                <div
+                  className="mt-auto px-3 py-1.5 flex items-center justify-between gap-2 text-[10px] ink-muted tabular-nums"
+                  style={{ backgroundColor: "var(--bg-row-alt)" }}
+                >
+                  <span>
+                    Thuần thục: {lineNaturalCount}/{metricItems.length}
+                  </span>
+                  <span className="font-semibold ink-secondary">
+                    TB {lineAvg.toFixed(1)}
+                  </span>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 };

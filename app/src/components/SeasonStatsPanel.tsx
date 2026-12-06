@@ -256,21 +256,38 @@ const BreakdownCard: React.FC<{
   title: string;
   icon: React.ReactNode;
   rows: StatRowItem[];
-}> = ({ title, icon, rows }) => (
-  <div className="surface-card rounded-xl p-3 flex flex-col gap-2 min-w-0">
-    <div className="flex items-center gap-1.5 px-1">
+  twoColumnRows?: boolean;
+  className?: string;
+}> = ({ title, icon, rows, twoColumnRows = false, className = "" }) => (
+  <div
+    className={`surface-card rounded-xl p-3 h-full flex flex-col gap-2 min-w-0 ${className}`}
+  >
+    <div className="flex items-center gap-1.5 px-1 shrink-0">
       {icon}
       <span className="text-[11px] font-bold uppercase tracking-wider ink-secondary truncate">
         {title}
       </span>
     </div>
-    <div className="space-y-0.5">
-      {rows.map((r) => (
+    <div
+      className={
+        twoColumnRows
+          ? "grid grid-cols-1 md:grid-cols-2 gap-x-2.5 gap-y-0.5 flex-1 content-start"
+          : "space-y-0.5 flex-1"
+      }
+    >
+      {rows.map((r, idx) => (
         <div
           key={r.label}
-          className="row-zebra rounded-lg px-2.5 py-1.5 flex flex-col gap-1"
+          className={`${
+            twoColumnRows ? "" : "row-zebra"
+          } rounded-lg px-2.5 py-1.5 flex flex-col gap-1 min-w-0`}
+          style={
+            twoColumnRows && Math.floor(idx / 2) % 2 === 1
+              ? { backgroundColor: "var(--bg-row-alt)" }
+              : undefined
+          }
         >
-          <div className="flex items-center justify-between gap-2.5">
+          <div className="flex items-center justify-between gap-2.5 min-w-0">
             <span className="text-[12px] font-medium ink-secondary truncate">
               {r.label}
             </span>
@@ -676,6 +693,10 @@ export const SeasonStatsPanel: React.FC<SeasonStatsPanelProps> = ({
     {
       label: "Bàn thắng cho ĐTQG",
       value: String(career.intlGoals),
+      sub:
+        career.intlCaps > 0
+          ? `${(career.intlGoals / career.intlCaps).toFixed(2)} bàn/trận`
+          : undefined,
     },
     {
       label: "ĐTQG mùa giải này",
@@ -683,12 +704,59 @@ export const SeasonStatsPanel: React.FC<SeasonStatsPanelProps> = ({
     },
   ];
 
+  const sortedRadarAxes = [...report.radarAxes].sort(
+    (a, b) => b.value - a.value
+  );
+  const bestAxis = sortedRadarAxes[0];
+  const lowestAxis = sortedRadarAxes[sortedRadarAxes.length - 1];
+
+  const breakdownCards: Array<{
+    key: string;
+    title: string;
+    icon: React.ReactNode;
+    rows: StatRowItem[];
+  }> = hasSeasonApps
+    ? [
+        {
+          key: "attacking",
+          title: "Tấn công & Dứt điểm",
+          icon: <Target className="w-3.5 h-3.5 text-accent shrink-0" />,
+          rows: attackingRows,
+        },
+        {
+          key: "passing",
+          title: "Chuyền bóng & Đột phá",
+          icon: <Award className="w-3.5 h-3.5 text-accent shrink-0" />,
+          rows: passingRows,
+        },
+        {
+          key: "defense",
+          title: isGk ? "Thủ môn & Kỷ luật" : "Phòng ngự & Kỷ luật",
+          icon: <Shield className="w-3.5 h-3.5 text-accent shrink-0" />,
+          rows: defenseGkRows,
+        },
+        {
+          key: "career",
+          title: "Sự nghiệp & Đội tuyển QG",
+          icon: <Globe className="w-3.5 h-3.5 text-accent shrink-0" />,
+          rows: careerRows,
+        },
+      ]
+    : [
+        {
+          key: "career",
+          title: "Sự nghiệp & Đội tuyển QG",
+          icon: <Globe className="w-3.5 h-3.5 text-accent shrink-0" />,
+          rows: careerRows,
+        },
+      ];
+
   return (
     <div className="space-y-2.5 animate-enter min-w-0">
       {/* =================================================================
           COMPACT SEASON REPORT CARD HERO
          ================================================================= */}
-      <section className="surface-hero rounded-xl px-4 py-3 space-y-2.5">
+      <section className="surface-hero rounded-xl px-4 py-3 space-y-2.5 min-w-0">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0 flex-1">
             {/* Crisp Grade Badge */}
@@ -775,33 +843,33 @@ export const SeasonStatsPanel: React.FC<SeasonStatsPanelProps> = ({
         ) : (
           <>
             {/* Compact Season Headline Strip */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-              <div className="surface-elevated rounded-xl px-3 py-2">
-                <div className="text-[10px] font-semibold uppercase tracking-wide ink-muted">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 items-stretch">
+              <div className="surface-elevated rounded-xl px-3 py-2 min-w-0 flex flex-col justify-between">
+                <div className="text-[10px] font-semibold uppercase tracking-wide ink-muted truncate">
                   Số trận
                 </div>
                 <div className="text-[17px] font-bold tabular-nums ink-primary leading-tight mt-0.5">
                   {s.apps}
                 </div>
-                <div className="text-[10px] ink-muted tabular-nums">
+                <div className="text-[10px] ink-muted tabular-nums truncate">
                   {s.starts} chính · {s.subs} dự bị
                 </div>
               </div>
 
-              <div className="surface-elevated rounded-xl px-3 py-2">
-                <div className="text-[10px] font-semibold uppercase tracking-wide ink-muted">
+              <div className="surface-elevated rounded-xl px-3 py-2 min-w-0 flex flex-col justify-between">
+                <div className="text-[10px] font-semibold uppercase tracking-wide ink-muted truncate">
                   Phút thi đấu
                 </div>
                 <div className="text-[17px] font-bold tabular-nums ink-primary leading-tight mt-0.5">
                   {s.minutes.toLocaleString("en-US")}&apos;
                 </div>
-                <div className="text-[10px] ink-muted tabular-nums">
+                <div className="text-[10px] ink-muted tabular-nums truncate">
                   {(s.minutes / 90).toFixed(1)} trận 90&apos;
                 </div>
               </div>
 
-              <div className="surface-elevated rounded-xl px-3 py-2">
-                <div className="text-[10px] font-semibold uppercase tracking-wide ink-muted">
+              <div className="surface-elevated rounded-xl px-3 py-2 min-w-0 flex flex-col justify-between">
+                <div className="text-[10px] font-semibold uppercase tracking-wide ink-muted truncate">
                   Điểm TB (ĐTB)
                 </div>
                 <div
@@ -812,82 +880,82 @@ export const SeasonStatsPanel: React.FC<SeasonStatsPanelProps> = ({
                 >
                   {s.avgRating > 0 ? s.avgRating.toFixed(2) : "—"}
                 </div>
-                <div className="text-[10px] ink-muted tabular-nums">
+                <div className="text-[10px] ink-muted tabular-nums truncate">
                   {s.potm} lần POTM
                 </div>
               </div>
 
               {isGk ? (
                 <>
-                  <div className="surface-elevated rounded-xl px-3 py-2">
-                    <div className="text-[10px] font-semibold uppercase tracking-wide ink-muted">
+                  <div className="surface-elevated rounded-xl px-3 py-2 min-w-0 flex flex-col justify-between">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide ink-muted truncate">
                       Giữ sạch lưới
                     </div>
                     <div className="text-[17px] font-bold tabular-nums text-accent leading-tight mt-0.5">
                       {s.cleanSheets}
                     </div>
-                    <div className="text-[10px] ink-muted tabular-nums">
+                    <div className="text-[10px] ink-muted tabular-nums truncate">
                       {s.apps > 0
                         ? `${Math.round((s.cleanSheets / s.apps) * 100)}% trận`
                         : "—"}
                     </div>
                   </div>
-                  <div className="surface-elevated rounded-xl px-3 py-2">
-                    <div className="text-[10px] font-semibold uppercase tracking-wide ink-muted">
+                  <div className="surface-elevated rounded-xl px-3 py-2 min-w-0 flex flex-col justify-between">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide ink-muted truncate">
                       Cứu thua
                     </div>
                     <div className="text-[17px] font-bold tabular-nums ink-primary leading-tight mt-0.5">
                       {s.totalSaves}
                     </div>
-                    <div className="text-[10px] ink-muted tabular-nums">
+                    <div className="text-[10px] ink-muted tabular-nums truncate">
                       {Math.round(s.savePct)}% cản phá
                     </div>
                   </div>
-                  <div className="surface-elevated rounded-xl px-3 py-2">
-                    <div className="text-[10px] font-semibold uppercase tracking-wide ink-muted">
+                  <div className="surface-elevated rounded-xl px-3 py-2 min-w-0 flex flex-col justify-between">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide ink-muted truncate">
                       xG cản phá
                     </div>
                     <div className="text-[17px] font-bold tabular-nums ink-primary leading-tight mt-0.5">
                       {s.xgPrevented >= 0 ? "+" : ""}
                       {s.xgPrevented.toFixed(2)}
                     </div>
-                    <div className="text-[10px] ink-muted tabular-nums">
+                    <div className="text-[10px] ink-muted tabular-nums truncate">
                       {s.conceded} bàn thua
                     </div>
                   </div>
                 </>
               ) : (
                 <>
-                  <div className="surface-elevated rounded-xl px-3 py-2">
-                    <div className="text-[10px] font-semibold uppercase tracking-wide ink-muted">
+                  <div className="surface-elevated rounded-xl px-3 py-2 min-w-0 flex flex-col justify-between">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide ink-muted truncate">
                       Bàn thắng
                     </div>
                     <div className="text-[17px] font-bold tabular-nums text-accent leading-tight mt-0.5">
                       {s.goals}
                     </div>
-                    <div className="text-[10px] ink-muted tabular-nums">
+                    <div className="text-[10px] ink-muted tabular-nums truncate">
                       {g90.toFixed(2)} / 90&apos; · {s.xg.toFixed(1)} xG
                     </div>
                   </div>
-                  <div className="surface-elevated rounded-xl px-3 py-2">
-                    <div className="text-[10px] font-semibold uppercase tracking-wide ink-muted">
+                  <div className="surface-elevated rounded-xl px-3 py-2 min-w-0 flex flex-col justify-between">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide ink-muted truncate">
                       Kiến tạo
                     </div>
                     <div className="text-[17px] font-bold tabular-nums ink-primary leading-tight mt-0.5">
                       {s.assists}
                     </div>
-                    <div className="text-[10px] ink-muted tabular-nums">
+                    <div className="text-[10px] ink-muted tabular-nums truncate">
                       {a90.toFixed(2)} / 90&apos; · {s.xa.toFixed(1)} xA
                     </div>
                   </div>
-                  <div className="surface-elevated rounded-xl px-3 py-2">
-                    <div className="text-[10px] font-semibold uppercase tracking-wide ink-muted">
+                  <div className="surface-elevated rounded-xl px-3 py-2 min-w-0 flex flex-col justify-between">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide ink-muted truncate">
                       Đóng góp G+A
                     </div>
                     <div className="text-[17px] font-bold tabular-nums ink-primary leading-tight mt-0.5">
                       {s.goals + s.assists}
                     </div>
-                    <div className="text-[10px] ink-muted tabular-nums">
+                    <div className="text-[10px] ink-muted tabular-nums truncate">
                       {(g90 + a90).toFixed(2)} G+A / 90&apos;
                     </div>
                   </div>
@@ -933,28 +1001,28 @@ export const SeasonStatsPanel: React.FC<SeasonStatsPanelProps> = ({
           6-AXIS PERCENTILE RADAR + HIGHLIGHTS & CONCERNS
          ================================================================= */}
       {hasSeasonApps && (
-        <div className="grid grid-cols-1 lg:grid-cols-[296px_minmax(0,1fr)] gap-2.5 items-start">
+        <div className="grid grid-cols-1 lg:grid-cols-[296px_minmax(0,1fr)] gap-2.5 items-stretch">
           {/* 6-Axis Radar Card */}
-          <div className="surface-card rounded-xl p-3 space-y-2">
-            <div className="flex items-center justify-between">
-              <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider ink-secondary">
-                <Activity className="w-3.5 h-3.5 text-accent" />
-                <span>Biểu đồ hiệu suất (0–100)</span>
+          <div className="surface-card rounded-xl p-3 h-full flex flex-col justify-between gap-2 min-w-0">
+            <div className="flex items-center justify-between gap-2 shrink-0">
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider ink-secondary min-w-0">
+                <Activity className="w-3.5 h-3.5 text-accent shrink-0" />
+                <span className="truncate">Biểu đồ hiệu suất (0–100)</span>
               </div>
-              <span className="text-[10.5px] font-semibold ink-muted">
+              <span className="text-[10.5px] font-semibold ink-muted shrink-0">
                 6 trục
               </span>
             </div>
 
-            <div className="py-0.5">
+            <div className="py-1 flex-1 flex items-center justify-center">
               <PercentileRadarSvg axes={report.radarAxes} size={196} dark={dark} />
             </div>
 
-            <div className="space-y-1 pt-0.5">
+            <div className="space-y-1 pt-0.5 shrink-0">
               {report.radarAxes.map((axis) => (
-                <div key={axis.label} className="space-y-0.5">
+                <div key={axis.label} className="space-y-0.5 min-w-0">
                   <div className="flex items-center justify-between gap-2 text-[11px]">
-                    <span className="font-semibold ink-primary">
+                    <span className="font-semibold ink-primary shrink-0">
                       {axis.label}
                     </span>
                     <span className="ink-muted tabular-nums truncate">
@@ -979,101 +1047,143 @@ export const SeasonStatsPanel: React.FC<SeasonStatsPanelProps> = ({
           </div>
 
           {/* Highlights & Concerns */}
-          <div className="space-y-2.5 min-w-0">
+          <div className="h-full flex flex-col gap-2.5 min-w-0">
             {/* Highlights */}
-            <div className="surface-card rounded-xl p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div className="inline-flex items-center gap-2">
-                  <div
-                    className={`w-6 h-6 rounded-lg flex items-center justify-center ${
-                      dark
-                        ? "bg-emerald-500/18 text-emerald-300"
-                        : "bg-emerald-500/15 text-emerald-700"
-                    }`}
-                  >
-                    <TrendingUp className="w-3.5 h-3.5" />
+            <div className="surface-card rounded-xl p-3 flex-1 flex flex-col justify-between gap-2.5 min-w-0">
+              <div className="space-y-2 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-2 min-w-0">
+                    <div
+                      className={`w-6 h-6 rounded-lg shrink-0 flex items-center justify-center ${
+                        dark
+                          ? "bg-emerald-500/18 text-emerald-300"
+                          : "bg-emerald-500/15 text-emerald-700"
+                      }`}
+                    >
+                      <TrendingUp className="w-3.5 h-3.5" />
+                    </div>
+                    <h3 className="text-[13px] font-bold ink-primary truncate">
+                      Điểm nổi bật
+                    </h3>
                   </div>
-                  <h3 className="text-[13px] font-bold ink-primary">
-                    Điểm nổi bật
-                  </h3>
+                  <span className="px-2 py-0.5 rounded-full surface-elevated text-[10px] font-bold tabular-nums ink-secondary shrink-0">
+                    {report.highlights.length}
+                  </span>
                 </div>
-                <span className="px-2 py-0.5 rounded-full surface-elevated text-[10px] font-bold tabular-nums ink-secondary">
-                  {report.highlights.length}
-                </span>
+
+                {report.highlights.length === 0 ? (
+                  <div className="surface-well rounded-lg px-3 py-2 text-[11.5px] ink-muted">
+                    Chưa ghi nhận chỉ số vượt trội nổi bật trong mùa giải này.
+                  </div>
+                ) : (
+                  <ul className="space-y-1.5">
+                    {report.highlights.map((h, i) => (
+                      <li
+                        key={i}
+                        className="surface-well rounded-lg px-3 py-1.5 flex items-start gap-2 text-[12px] ink-primary"
+                      >
+                        <Sparkles
+                          className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${
+                            dark ? "text-emerald-300" : "text-emerald-600"
+                          }`}
+                        />
+                        <span className="leading-snug min-w-0">{h}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
 
-              {report.highlights.length === 0 ? (
-                <div className="surface-well rounded-lg px-3 py-2 text-[11.5px] ink-muted">
-                  Chưa ghi nhận chỉ số vượt trội nổi bật trong mùa giải này.
-                </div>
-              ) : (
-                <ul className="space-y-1.5">
-                  {report.highlights.map((h, i) => (
-                    <li
-                      key={i}
-                      className="surface-well rounded-lg px-3 py-1.5 flex items-start gap-2 text-[12px] ink-primary"
+              {bestAxis && (
+                <div className="surface-well rounded-lg px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[10.5px] tabular-nums">
+                  <span className="ink-muted">
+                    Trục nổi bật nhất:{" "}
+                    <strong className="ink-primary font-semibold">
+                      {bestAxis.label}
+                    </strong>
+                  </span>
+                  <span className="ink-secondary truncate">
+                    {bestAxis.rawText}{" "}
+                    <strong
+                      className={`font-bold ml-1 ${
+                        dark ? "text-emerald-300" : "text-emerald-700"
+                      }`}
                     >
-                      <Sparkles
-                        className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${
-                          dark ? "text-emerald-300" : "text-emerald-600"
-                        }`}
-                      />
-                      <span className="leading-snug">{h}</span>
-                    </li>
-                  ))}
-                </ul>
+                      {bestAxis.value}/100
+                    </strong>
+                  </span>
+                </div>
               )}
             </div>
 
             {/* Concerns */}
-            <div className="surface-card rounded-xl p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div className="inline-flex items-center gap-2">
+            <div className="surface-card rounded-xl p-3 flex-1 flex flex-col justify-between gap-2.5 min-w-0">
+              <div className="space-y-2 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-2 min-w-0">
+                    <div
+                      className={`w-6 h-6 rounded-lg shrink-0 flex items-center justify-center ${
+                        dark
+                          ? "bg-amber-500/18 text-amber-300"
+                          : "bg-amber-500/16 text-amber-800"
+                      }`}
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5" />
+                    </div>
+                    <h3 className="text-[13px] font-bold ink-primary truncate">
+                      Cần cải thiện
+                    </h3>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-full surface-elevated text-[10px] font-bold tabular-nums ink-secondary shrink-0">
+                    {report.concerns.length}
+                  </span>
+                </div>
+
+                {report.concerns.length === 0 ? (
                   <div
-                    className={`w-6 h-6 rounded-lg flex items-center justify-center ${
+                    className={`rounded-lg px-3 py-2 text-[11.5px] font-medium ${
                       dark
-                        ? "bg-amber-500/18 text-amber-300"
-                        : "bg-amber-500/16 text-amber-800"
+                        ? "bg-emerald-500/12 text-emerald-300"
+                        : "bg-emerald-500/12 text-emerald-700"
                     }`}
                   >
-                    <AlertTriangle className="w-3.5 h-3.5" />
+                    Phong độ ổn định — không phát hiện điểm đáng lo ngại nào
+                    trong mùa giải hiện tại.
                   </div>
-                  <h3 className="text-[13px] font-bold ink-primary">
-                    Cần cải thiện
-                  </h3>
-                </div>
-                <span className="px-2 py-0.5 rounded-full surface-elevated text-[10px] font-bold tabular-nums ink-secondary">
-                  {report.concerns.length}
-                </span>
+                ) : (
+                  <ul className="space-y-1.5">
+                    {report.concerns.map((c, i) => (
+                      <li
+                        key={i}
+                        className="surface-well rounded-lg px-3 py-1.5 flex items-start gap-2 text-[12px] ink-primary"
+                      >
+                        <AlertTriangle
+                          className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${
+                            dark ? "text-amber-300" : "text-amber-700"
+                          }`}
+                        />
+                        <span className="leading-snug min-w-0">{c}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
 
-              {report.concerns.length === 0 ? (
-                <div
-                  className={`rounded-lg px-3 py-2 text-[11.5px] font-medium ${
-                    dark
-                      ? "bg-emerald-500/12 text-emerald-300"
-                      : "bg-emerald-500/12 text-emerald-700"
-                  }`}
-                >
-                  Phong độ ổn định — không phát hiện điểm đáng lo ngại nào trong
-                  mùa giải hiện tại.
+              {lowestAxis && (
+                <div className="surface-well rounded-lg px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[10.5px] tabular-nums">
+                  <span className="ink-muted">
+                    Cần nâng thêm:{" "}
+                    <strong className="ink-primary font-semibold">
+                      {lowestAxis.label}
+                    </strong>
+                  </span>
+                  <span className="ink-secondary truncate">
+                    {lowestAxis.rawText}{" "}
+                    <strong className="ink-primary font-bold ml-1">
+                      {lowestAxis.value}/100
+                    </strong>
+                  </span>
                 </div>
-              ) : (
-                <ul className="space-y-1.5">
-                  {report.concerns.map((c, i) => (
-                    <li
-                      key={i}
-                      className="surface-well rounded-lg px-3 py-1.5 flex items-start gap-2 text-[12px] ink-primary"
-                    >
-                      <AlertTriangle
-                        className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${
-                          dark ? "text-amber-300" : "text-amber-700"
-                        }`}
-                      />
-                      <span className="leading-snug">{c}</span>
-                    </li>
-                  ))}
-                </ul>
               )}
             </div>
           </div>
@@ -1083,32 +1193,110 @@ export const SeasonStatsPanel: React.FC<SeasonStatsPanelProps> = ({
       {/* =================================================================
           DETAILED SEASON & CAREER BREAKDOWN CARDS
          ================================================================= */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-        {hasSeasonApps && (
-          <>
-            <BreakdownCard
-              title="Tấn công & Dứt điểm"
-              icon={<Target className="w-3.5 h-3.5 text-accent" />}
-              rows={attackingRows}
-            />
-            <BreakdownCard
-              title="Chuyền bóng & Đột phá"
-              icon={<Award className="w-3.5 h-3.5 text-accent" />}
-              rows={passingRows}
-            />
-            <BreakdownCard
-              title={isGk ? "Thủ môn & Kỷ luật" : "Phòng ngự & Kỷ luật"}
-              icon={<Shield className="w-3.5 h-3.5 text-accent" />}
-              rows={defenseGkRows}
-            />
-          </>
-        )}
-        <BreakdownCard
-          title="Sự nghiệp & Đội tuyển QG"
-          icon={<Globe className="w-3.5 h-3.5 text-accent" />}
-          rows={careerRows}
-        />
-      </div>
+      {breakdownCards.length === 1 ? (
+        <section className="surface-card rounded-xl p-3.5 space-y-3 min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+            <div className="inline-flex items-center gap-1.5 min-w-0">
+              <Globe className="w-3.5 h-3.5 text-accent shrink-0" />
+              <span className="text-[11px] font-bold uppercase tracking-wider ink-secondary truncate">
+                Sự nghiệp & Đội tuyển QG
+              </span>
+            </div>
+            <span className="px-2.5 py-0.5 rounded-full surface-elevated text-[10.5px] font-medium ink-secondary tabular-nums shrink-0">
+              ĐTQG mùa này:{" "}
+              <strong className="ink-primary font-bold">
+                {career.seasonIntlApps}
+              </strong>{" "}
+              trận ·{" "}
+              <strong className="ink-primary font-bold">
+                {career.seasonIntlGoals}
+              </strong>{" "}
+              bàn
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 items-stretch">
+            <div className="surface-elevated rounded-xl px-3 py-2.5 h-full flex flex-col justify-between gap-1 min-w-0">
+              <div className="text-[10px] font-semibold uppercase tracking-wide ink-muted truncate">
+                Trận sự nghiệp
+              </div>
+              <div className="text-[18px] font-bold tabular-nums ink-primary leading-tight">
+                {career.apps.toLocaleString("en-US")}
+              </div>
+              <div className="text-[10.5px] ink-muted tabular-nums truncate">
+                {career.apps > 0 ? "Tổng trận chính thức" : "Chưa có dữ liệu"}
+              </div>
+            </div>
+
+            <div className="surface-elevated rounded-xl px-3 py-2.5 h-full flex flex-col justify-between gap-1 min-w-0">
+              <div className="text-[10px] font-semibold uppercase tracking-wide ink-muted truncate">
+                Bàn thắng sự nghiệp
+              </div>
+              <div
+                className={`text-[18px] font-bold tabular-nums leading-tight ${
+                  career.goals > 0 ? "text-accent" : "ink-primary"
+                }`}
+              >
+                {career.goals.toLocaleString("en-US")}
+              </div>
+              <div className="text-[10.5px] ink-muted tabular-nums truncate">
+                {career.apps > 0
+                  ? `${(career.goals / career.apps).toFixed(2)} bàn/trận`
+                  : "0.00 bàn/trận"}
+              </div>
+            </div>
+
+            <div className="surface-elevated rounded-xl px-3 py-2.5 h-full flex flex-col justify-between gap-1 min-w-0">
+              <div className="text-[10px] font-semibold uppercase tracking-wide ink-muted truncate">
+                Khoác áo ĐTQG
+              </div>
+              <div className="text-[18px] font-bold tabular-nums ink-primary leading-tight">
+                {career.intlCaps.toLocaleString("en-US")}
+              </div>
+              <div className="text-[10.5px] ink-muted tabular-nums truncate">
+                Mùa này: {career.seasonIntlApps} trận
+              </div>
+            </div>
+
+            <div className="surface-elevated rounded-xl px-3 py-2.5 h-full flex flex-col justify-between gap-1 min-w-0">
+              <div className="text-[10px] font-semibold uppercase tracking-wide ink-muted truncate">
+                Bàn thắng ĐTQG
+              </div>
+              <div
+                className={`text-[18px] font-bold tabular-nums leading-tight ${
+                  career.intlGoals > 0 ? "text-accent" : "ink-primary"
+                }`}
+              >
+                {career.intlGoals.toLocaleString("en-US")}
+              </div>
+              <div className="text-[10.5px] ink-muted tabular-nums truncate">
+                {career.intlCaps > 0
+                  ? `${(career.intlGoals / career.intlCaps).toFixed(2)} bàn/trận`
+                  : `Mùa này: ${career.seasonIntlGoals} bàn`}
+              </div>
+            </div>
+          </div>
+        </section>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 items-stretch gap-2.5">
+          {breakdownCards.map((card, idx) => {
+            const isTrailingOdd =
+              breakdownCards.length >= 3 &&
+              breakdownCards.length % 2 === 1 &&
+              idx === breakdownCards.length - 1;
+            return (
+              <BreakdownCard
+                key={card.key}
+                title={card.title}
+                icon={card.icon}
+                rows={card.rows}
+                twoColumnRows={isTrailingOdd}
+                className={isTrailingOdd ? "md:col-span-2" : ""}
+              />
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 };

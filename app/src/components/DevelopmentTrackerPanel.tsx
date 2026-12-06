@@ -47,7 +47,7 @@ const PLOT_H = SVG_H - PAD_TOP - PAD_BOTTOM;
 
 function formatSignedDelta(delta: number): string {
   if (delta > 0) return `+${delta}`;
-  if (delta < 0) return String(delta);
+  if (delta < 0) return `−${Math.abs(delta)}`;
   return "0";
 }
 
@@ -57,9 +57,9 @@ function deltaToneClass(delta: number, dark: boolean): string {
   return "ink-muted";
 }
 
-function deltaPillBg(delta: number, dark: boolean): string {
-  if (delta > 0) return dark ? "bg-emerald-500/16" : "bg-emerald-500/14";
-  if (delta < 0) return dark ? "bg-rose-500/16" : "bg-rose-500/14";
+function deltaRowBg(delta: number, dark: boolean): string {
+  if (delta > 0) return dark ? "bg-emerald-500/[0.11]" : "bg-emerald-50/90";
+  if (delta < 0) return dark ? "bg-rose-500/[0.11]" : "bg-rose-50/90";
   return dark ? "bg-white/[0.04]" : "bg-black/[0.04]";
 }
 
@@ -397,6 +397,8 @@ export function DevelopmentTrackerPanel({
     const laterSnap = sorted[laterIdx];
     const sameSnapshot = earlierIdx === laterIdx;
     const diff = computeDevDiff(earlierSnap, laterSnap);
+    const improvedTotal = diff.improved.reduce((sum, a) => sum + a.delta, 0);
+    const declinedTotal = diff.declined.reduce((sum, a) => sum + a.delta, 0);
     return {
       clampedFrom,
       clampedTo,
@@ -404,6 +406,8 @@ export function DevelopmentTrackerPanel({
       laterSnap,
       sameSnapshot,
       diff,
+      improvedTotal,
+      declinedTotal,
     };
   }, [sorted, fromIdx, toIdx]);
 
@@ -414,12 +418,12 @@ export function DevelopmentTrackerPanel({
   const vertexBg = dark ? "#1a1e28" : "#ffffff";
 
   return (
-    <div className="space-y-2.5 animate-enter min-w-0">
+    <div className="space-y-2 animate-enter min-w-0">
       {/* =================================================================
           SLIM SINGLE-ROW TOP CONTROL HEADER
          ================================================================= */}
       <div
-        className="surface-card rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5"
+        className="surface-card rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2"
         title={`Theo dõi biến động CA, PA và toàn bộ chỉ số 1–20 của ${entity.name} theo tiến trình ngày game.`}
       >
         <div className="flex flex-wrap items-center gap-2 min-w-0">
@@ -512,7 +516,7 @@ export function DevelopmentTrackerPanel({
           {/* ===============================================================
               PURE SVG GROWTH TIMELINE CHART
              =============================================================== */}
-          <div className="surface-card rounded-xl p-3 space-y-2.5">
+          <div className="surface-card rounded-xl p-3 space-y-2">
             {/* Mode Switcher + Legend */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2.5 min-w-0">
@@ -931,21 +935,21 @@ export function DevelopmentTrackerPanel({
               SNAPSHOT DIFF COMPARISON (when >= 2 snapshots)
              =============================================================== */}
           {diffBundle && (
-            <div className="surface-card rounded-xl p-3 space-y-2.5">
+            <div className="surface-card rounded-xl p-3 space-y-2">
               {/* Diff Header & Selectors */}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-baseline gap-2 min-w-0">
                   <h4 className="text-[13px] font-bold ink-primary">
                     So sánh biến động giữa 2 mốc
                   </h4>
-                  <span className="text-[11px] ink-muted tabular-nums">
+                  <span className="text-[11px] font-mono-code ink-muted tabular-nums">
                     {formatIsoDateDisplay(diffBundle.earlierSnap.gameDate)} →{" "}
                     {formatIsoDateDisplay(diffBundle.laterSnap.gameDate)}
                   </span>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <label className="surface-well rounded-lg px-2.5 py-1 inline-flex items-center gap-1.5 text-[11.5px]">
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                  <label className="surface-well rounded-lg px-2.5 py-1 inline-flex items-center gap-1.5 text-[11.5px] min-w-0 max-w-full">
                     <span className="text-[10.5px] font-semibold ink-muted shrink-0">
                       Mốc đầu
                     </span>
@@ -954,7 +958,7 @@ export function DevelopmentTrackerPanel({
                       onChange={(e) => handleSelectFromIdx(Number(e.target.value))}
                       style={{ colorScheme: dark ? "dark" : "light" }}
                       aria-label="Chọn mốc đầu"
-                      className="bg-transparent outline-none text-[11.5px] font-semibold ink-primary cursor-pointer tabular-nums"
+                      className="bg-transparent outline-none text-[11.5px] font-semibold ink-primary cursor-pointer tabular-nums min-w-0"
                     >
                       {sorted.map((s, idx) => (
                         <option
@@ -972,9 +976,9 @@ export function DevelopmentTrackerPanel({
                     </select>
                   </label>
 
-                  <span className="text-[11.5px] font-bold ink-muted">→</span>
+                  <span className="text-[11.5px] font-bold ink-muted shrink-0">→</span>
 
-                  <label className="surface-well rounded-lg px-2.5 py-1 inline-flex items-center gap-1.5 text-[11.5px]">
+                  <label className="surface-well rounded-lg px-2.5 py-1 inline-flex items-center gap-1.5 text-[11.5px] min-w-0 max-w-full">
                     <span className="text-[10.5px] font-semibold ink-muted shrink-0">
                       Mốc cuối
                     </span>
@@ -983,7 +987,7 @@ export function DevelopmentTrackerPanel({
                       onChange={(e) => handleSelectToIdx(Number(e.target.value))}
                       style={{ colorScheme: dark ? "dark" : "light" }}
                       aria-label="Chọn mốc cuối"
-                      className="bg-transparent outline-none text-[11.5px] font-semibold ink-primary cursor-pointer tabular-nums"
+                      className="bg-transparent outline-none text-[11.5px] font-semibold ink-primary cursor-pointer tabular-nums min-w-0"
                     >
                       {sorted.map((s, idx) => (
                         <option
@@ -1013,136 +1017,176 @@ export function DevelopmentTrackerPanel({
                 </div>
               )}
 
-              {/* 4 Summary KPI Tiles */}
+              {/* Sleek Single-Row 4-Item Inline Metric Strip */}
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-                <div className="surface-well rounded-xl px-3 py-2 space-y-0.5 min-w-0">
-                  <div className="text-[10.5px] font-semibold ink-muted truncate">
-                    Thay đổi CA
+                <div className="surface-well rounded-lg px-3 py-2 flex items-center justify-between gap-2 min-w-0">
+                  <div className="min-w-0">
+                    <div className="text-[10.5px] font-semibold ink-secondary truncate leading-tight">
+                      Thay đổi CA
+                    </div>
+                    <div className="text-[10px] font-mono-code ink-muted tabular-nums truncate leading-tight mt-0.5">
+                      {diffBundle.earlierSnap.ca} → {diffBundle.laterSnap.ca}
+                    </div>
                   </div>
                   <div
-                    className={`text-[18px] font-extrabold leading-tight tabular-nums ${deltaToneClass(
+                    className={`text-[16px] font-extrabold font-mono-code leading-none tabular-nums shrink-0 ${deltaToneClass(
                       diffBundle.diff.caDelta,
                       dark
                     )}`}
                   >
                     {formatSignedDelta(diffBundle.diff.caDelta)}
                   </div>
-                  <div className="text-[10.5px] ink-muted tabular-nums">
-                    {diffBundle.earlierSnap.ca} → {diffBundle.laterSnap.ca}
-                  </div>
                 </div>
 
-                <div className="surface-well rounded-xl px-3 py-2 space-y-0.5 min-w-0">
-                  <div className="text-[10.5px] font-semibold ink-muted truncate">
-                    Thay đổi PA
+                <div className="surface-well rounded-lg px-3 py-2 flex items-center justify-between gap-2 min-w-0">
+                  <div className="min-w-0">
+                    <div className="text-[10.5px] font-semibold ink-secondary truncate leading-tight">
+                      Thay đổi PA
+                    </div>
+                    <div
+                      className="text-[10px] font-mono-code ink-muted tabular-nums truncate leading-tight mt-0.5"
+                      title={`${formatPotentialBadge(diffBundle.earlierSnap.pa).label} → ${formatPotentialBadge(diffBundle.laterSnap.pa).label}`}
+                    >
+                      {formatPotentialBadge(diffBundle.earlierSnap.pa).label} →{" "}
+                      {formatPotentialBadge(diffBundle.laterSnap.pa).label}
+                    </div>
                   </div>
                   <div
-                    className={`text-[18px] font-extrabold leading-tight tabular-nums ${deltaToneClass(
+                    className={`text-[16px] font-extrabold font-mono-code leading-none tabular-nums shrink-0 ${deltaToneClass(
                       diffBundle.diff.paDelta,
                       dark
                     )}`}
                   >
                     {formatSignedDelta(diffBundle.diff.paDelta)}
                   </div>
-                  <div className="text-[10.5px] ink-muted tabular-nums truncate">
-                    {formatPotentialBadge(diffBundle.earlierSnap.pa).label} →{" "}
-                    {formatPotentialBadge(diffBundle.laterSnap.pa).label}
-                  </div>
                 </div>
 
-                <div className="surface-well rounded-xl px-3 py-2 space-y-0.5 min-w-0">
-                  <div className="text-[10.5px] font-semibold ink-muted truncate">
-                    Tổng biến động chỉ số
+                <div className="surface-well rounded-lg px-3 py-2 flex items-center justify-between gap-2 min-w-0">
+                  <div className="min-w-0">
+                    <div
+                      className="text-[10.5px] font-semibold ink-secondary truncate leading-tight"
+                      title="Tổng biến động chỉ số"
+                    >
+                      Tổng biến động chỉ số
+                    </div>
+                    <div className="text-[10px] ink-muted truncate leading-tight mt-0.5">
+                      Điểm ròng
+                    </div>
                   </div>
                   <div
-                    className={`text-[18px] font-extrabold leading-tight tabular-nums ${deltaToneClass(
+                    className={`text-[16px] font-extrabold font-mono-code leading-none tabular-nums shrink-0 ${deltaToneClass(
                       diffBundle.diff.netAttrGain,
                       dark
                     )}`}
                   >
                     {formatSignedDelta(diffBundle.diff.netAttrGain)}
                   </div>
-                  <div className="text-[10.5px] ink-muted tabular-nums">
-                    Tổng điểm tăng/giảm ròng
-                  </div>
                 </div>
 
-                <div className="surface-well rounded-xl px-3 py-2 space-y-0.5 min-w-0">
-                  <div className="text-[10.5px] font-semibold ink-muted truncate">
-                    Số chỉ số thay đổi
+                <div className="surface-well rounded-lg px-3 py-2 flex items-center justify-between gap-2 min-w-0">
+                  <div className="min-w-0">
+                    <div
+                      className="text-[10.5px] font-semibold ink-secondary truncate leading-tight"
+                      title="Số chỉ số thay đổi"
+                    >
+                      Số chỉ số thay đổi
+                    </div>
+                    <div className="text-[10px] font-mono-code ink-muted tabular-nums truncate leading-tight mt-0.5">
+                      = {diffBundle.diff.unchangedCount} giữ nguyên
+                    </div>
                   </div>
-                  <div className="text-[14px] font-extrabold leading-tight tabular-nums flex flex-wrap items-center gap-1.5 pt-0.5">
+                  <div className="flex items-center gap-1.5 font-mono-code text-[12.5px] font-extrabold leading-none tabular-nums shrink-0">
                     <span
                       className={dark ? "text-emerald-300" : "text-emerald-700"}
+                      title={`${diffBundle.diff.improved.length} chỉ số tăng`}
                     >
-                      ↑ {diffBundle.diff.improved.length}
+                      ↑{diffBundle.diff.improved.length}
                     </span>
-                    <span className="ink-muted">·</span>
-                    <span className={dark ? "text-rose-400" : "text-rose-600"}>
-                      ↓ {diffBundle.diff.declined.length}
+                    <span
+                      className={dark ? "text-rose-400" : "text-rose-600"}
+                      title={`${diffBundle.diff.declined.length} chỉ số giảm`}
+                    >
+                      ↓{diffBundle.diff.declined.length}
                     </span>
-                    <span className="ink-muted">·</span>
-                    <span className="ink-muted">
-                      = {diffBundle.diff.unchangedCount}
-                    </span>
-                  </div>
-                  <div className="text-[10.5px] ink-muted tabular-nums">
-                    Tăng · Giảm · Giữ nguyên
                   </div>
                 </div>
               </div>
 
-              {/* 2-Column Attribute Diff Grid */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {/* Equal-Height 2-Column Smart Mini-Bar Attribute Diff Grid */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 items-stretch">
                 {/* Improved Column */}
-                <div className="surface-well rounded-xl p-2.5 space-y-1.5 min-w-0">
+                <div className="surface-well rounded-xl p-2.5 h-full flex flex-col gap-1.5 min-w-0">
                   <div className="flex items-center justify-between gap-2 px-0.5">
-                    <div className="inline-flex items-center gap-1.5 text-[12px] font-bold">
+                    <div className="inline-flex items-center gap-1.5 text-[12px] font-bold min-w-0">
                       <ArrowUpRight
-                        className={`w-3.5 h-3.5 ${
+                        className={`w-3.5 h-3.5 shrink-0 ${
                           dark ? "text-emerald-400" : "text-emerald-600"
                         }`}
                       />
                       <span
-                        className={
+                        className={`truncate ${
                           dark ? "text-emerald-300" : "text-emerald-700"
-                        }
+                        }`}
                       >
                         Tăng trưởng ({diffBundle.diff.improved.length})
                       </span>
                     </div>
+                    {diffBundle.improvedTotal > 0 && (
+                      <span
+                        className={`px-1.5 py-0.5 rounded-md font-mono-code text-[10.5px] font-bold tabular-nums shrink-0 ${
+                          dark
+                            ? "bg-emerald-500/15 text-emerald-300"
+                            : "bg-emerald-500/14 text-emerald-700"
+                        }`}
+                      >
+                        +{diffBundle.improvedTotal}
+                      </span>
+                    )}
                   </div>
 
                   {diffBundle.diff.improved.length > 0 ? (
-                    <div className="space-y-1">
-                      {diffBundle.diff.improved.map((attr) => (
-                        <div
-                          key={attr.name}
-                          className={`rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 ${deltaPillBg(
-                            attr.delta,
-                            dark
-                          )}`}
-                        >
-                          <span className="text-[12px] font-semibold ink-primary truncate min-w-0">
-                            {attr.name}
-                          </span>
-                          <div className="flex items-center gap-2 shrink-0 tabular-nums">
-                            <span className="text-[11px] ink-secondary">
+                    <div className="space-y-1 flex-1">
+                      {diffBundle.diff.improved.map((attr) => {
+                        const absDelta = Math.abs(attr.delta);
+                        const barPct = Math.min(100, Math.max(22, absDelta * 20));
+                        return (
+                          <div
+                            key={attr.name}
+                            className={`px-2.5 py-1.5 rounded-lg flex items-center gap-2 min-w-0 ${deltaRowBg(
+                              attr.delta,
+                              dark
+                            )}`}
+                          >
+                            <span className="flex-1 min-w-0 truncate text-[12px] font-semibold ink-primary">
+                              {attr.name}
+                            </span>
+                            <span className="text-[11px] font-mono-code ink-muted tabular-nums shrink-0">
                               {attr.from} → {attr.to}
                             </span>
+                            <div
+                              className="w-12 h-[5px] rounded-full surface-well overflow-hidden shrink-0"
+                              aria-hidden="true"
+                            >
+                              <div
+                                className={`h-full rounded-full ${
+                                  dark ? "bg-emerald-400" : "bg-emerald-500"
+                                }`}
+                                style={{ width: `${barPct}%` }}
+                              />
+                            </div>
                             <span
-                              className={`text-[11.5px] font-extrabold min-w-[26px] text-right ${
+                              className={`w-8 text-right font-mono-code text-[11.5px] font-extrabold tabular-nums shrink-0 ${
                                 dark ? "text-emerald-300" : "text-emerald-700"
                               }`}
                             >
-                              +{attr.delta}
+                              +{absDelta}
                             </span>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   ) : (
-                    <div className="rounded-lg px-2.5 py-3.5 text-center text-[11.5px] ink-muted flex flex-col items-center gap-1">
+                    <div className="flex-1 rounded-lg px-2.5 py-4 text-center text-[11.5px] ink-muted flex flex-col items-center justify-center gap-1">
                       <Minus className="w-3.5 h-3.5 opacity-60" />
                       <span>Không có chỉ số nào tăng giữa 2 mốc này.</span>
                     </div>
@@ -1150,52 +1194,78 @@ export function DevelopmentTrackerPanel({
                 </div>
 
                 {/* Declined Column */}
-                <div className="surface-well rounded-xl p-2.5 space-y-1.5 min-w-0">
+                <div className="surface-well rounded-xl p-2.5 h-full flex flex-col gap-1.5 min-w-0">
                   <div className="flex items-center justify-between gap-2 px-0.5">
-                    <div className="inline-flex items-center gap-1.5 text-[12px] font-bold">
+                    <div className="inline-flex items-center gap-1.5 text-[12px] font-bold min-w-0">
                       <ArrowDownRight
-                        className={`w-3.5 h-3.5 ${
+                        className={`w-3.5 h-3.5 shrink-0 ${
                           dark ? "text-rose-400" : "text-rose-600"
                         }`}
                       />
                       <span
-                        className={dark ? "text-rose-300" : "text-rose-700"}
+                        className={`truncate ${
+                          dark ? "text-rose-300" : "text-rose-700"
+                        }`}
                       >
                         Sụt giảm ({diffBundle.diff.declined.length})
                       </span>
                     </div>
+                    {diffBundle.declinedTotal < 0 && (
+                      <span
+                        className={`px-1.5 py-0.5 rounded-md font-mono-code text-[10.5px] font-bold tabular-nums shrink-0 ${
+                          dark
+                            ? "bg-rose-500/15 text-rose-300"
+                            : "bg-rose-500/14 text-rose-700"
+                        }`}
+                      >
+                        −{Math.abs(diffBundle.declinedTotal)}
+                      </span>
+                    )}
                   </div>
 
                   {diffBundle.diff.declined.length > 0 ? (
-                    <div className="space-y-1">
-                      {diffBundle.diff.declined.map((attr) => (
-                        <div
-                          key={attr.name}
-                          className={`rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 ${deltaPillBg(
-                            attr.delta,
-                            dark
-                          )}`}
-                        >
-                          <span className="text-[12px] font-semibold ink-primary truncate min-w-0">
-                            {attr.name}
-                          </span>
-                          <div className="flex items-center gap-2 shrink-0 tabular-nums">
-                            <span className="text-[11px] ink-secondary">
+                    <div className="space-y-1 flex-1">
+                      {diffBundle.diff.declined.map((attr) => {
+                        const absDelta = Math.abs(attr.delta);
+                        const barPct = Math.min(100, Math.max(22, absDelta * 20));
+                        return (
+                          <div
+                            key={attr.name}
+                            className={`px-2.5 py-1.5 rounded-lg flex items-center gap-2 min-w-0 ${deltaRowBg(
+                              attr.delta,
+                              dark
+                            )}`}
+                          >
+                            <span className="flex-1 min-w-0 truncate text-[12px] font-semibold ink-primary">
+                              {attr.name}
+                            </span>
+                            <span className="text-[11px] font-mono-code ink-muted tabular-nums shrink-0">
                               {attr.from} → {attr.to}
                             </span>
+                            <div
+                              className="w-12 h-[5px] rounded-full surface-well overflow-hidden shrink-0"
+                              aria-hidden="true"
+                            >
+                              <div
+                                className={`h-full rounded-full ${
+                                  dark ? "bg-rose-400" : "bg-rose-500"
+                                }`}
+                                style={{ width: `${barPct}%` }}
+                              />
+                            </div>
                             <span
-                              className={`text-[11.5px] font-extrabold min-w-[26px] text-right ${
+                              className={`w-8 text-right font-mono-code text-[11.5px] font-extrabold tabular-nums shrink-0 ${
                                 dark ? "text-rose-300" : "text-rose-700"
                               }`}
                             >
-                              {attr.delta}
+                              −{absDelta}
                             </span>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   ) : (
-                    <div className="rounded-lg px-2.5 py-3.5 text-center text-[11.5px] ink-muted flex flex-col items-center gap-1">
+                    <div className="flex-1 rounded-lg px-2.5 py-4 text-center text-[11.5px] ink-muted flex flex-col items-center justify-center gap-1">
                       <Minus className="w-3.5 h-3.5 opacity-60" />
                       <span>Không có chỉ số nào sụt giảm giữa 2 mốc này.</span>
                     </div>
@@ -1209,7 +1279,7 @@ export function DevelopmentTrackerPanel({
               CHRONOLOGICAL SNAPSHOT HISTORY LIST (NEWEST FIRST)
              =============================================================== */}
           <div className="surface-card rounded-xl overflow-hidden">
-            <div className="surface-elevated px-3.5 py-2 flex items-center justify-between gap-2">
+            <div className="surface-elevated px-3.5 py-1.5 flex items-center justify-between gap-2">
               <div className="inline-flex items-center gap-1.5 min-w-0">
                 <History className="w-3.5 h-3.5 text-accent shrink-0" />
                 <span className="text-[11px] font-bold uppercase tracking-wider ink-secondary truncate">
@@ -1230,30 +1300,30 @@ export function DevelopmentTrackerPanel({
                 return (
                   <div
                     key={snap.id}
-                    className="row-zebra row-interactive rounded-lg px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2"
+                    className="row-zebra row-interactive px-3 py-1.5 rounded-lg flex flex-wrap items-center justify-between gap-2 min-w-0"
                   >
                     <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                      <span className="inline-flex items-center gap-1.5 text-[12px] font-bold ink-primary tabular-nums">
+                      <span className="inline-flex items-center gap-1.5 text-[11.5px] font-bold font-mono-code ink-primary tabular-nums whitespace-nowrap">
                         <Calendar className="w-3 h-3 ink-muted shrink-0" />
                         {formatIsoDateDisplay(snap.gameDate)}
                       </span>
                       {idx === 0 && (
-                        <span className="px-1.5 py-0.5 rounded-full bg-accent-soft text-accent text-[10px] font-bold">
+                        <span className="px-1.5 py-0.5 rounded-full bg-accent-soft text-accent text-[9.5px] font-bold leading-none whitespace-nowrap">
                           Mới nhất
                         </span>
                       )}
                       {snap.age !== undefined && (
-                        <span className="surface-elevated px-1.5 py-0.5 rounded-full text-[10.5px] font-semibold ink-secondary tabular-nums">
+                        <span className="surface-elevated px-1.5 py-0.5 rounded-full text-[10px] font-semibold ink-secondary tabular-nums leading-none whitespace-nowrap">
                           {snap.age} tuổi
                         </span>
                       )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      <span className="surface-elevated px-2 py-0.5 rounded-full text-[11px] font-semibold ink-primary tabular-nums">
+                      <span className="surface-elevated px-2 py-0.5 rounded-md text-[11px] font-mono-code font-semibold ink-primary tabular-nums whitespace-nowrap">
                         CA {snap.ca || "—"} / PA {paBadge}
                       </span>
-                      <span className="text-[11px] ink-muted tabular-nums">
+                      <span className="text-[10.5px] ink-muted tabular-nums whitespace-nowrap">
                         {attrCount} chỉ số
                       </span>
 
@@ -1263,7 +1333,7 @@ export function DevelopmentTrackerPanel({
                           disabled={deletingId !== null}
                           onClick={() => handleDelete(snap.id)}
                           title="Xóa mốc này"
-                          className={`inline-flex items-center gap-1 h-6.5 px-2 rounded-md text-[11px] font-semibold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                          className={`inline-flex items-center gap-1 h-6 px-2 rounded-md text-[11px] font-semibold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                             dark
                               ? "ink-muted hover:bg-rose-500/16 hover:text-rose-300"
                               : "ink-muted hover:bg-rose-500/14 hover:text-rose-700"

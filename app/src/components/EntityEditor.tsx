@@ -514,6 +514,8 @@ const STAFF_EXCLUDE_PATH_RX =
 const DOB_FIELD_RX = /\b(ngay sinh|date of birth|dob|birthday|birth date)\b/i;
 const CONTRACT_EXPIRY_FIELD_RX =
   /\b(het han|han hop dong|expir|contract end|ket thuc)\b/i;
+const HIDDEN_PERSONALITY_ATTR_RX =
+  /\b(tham vong|ambition|chuyen nghiep|professionalism|trung thanh|loyalty|ap luc|pressure|khi chat|tinh khi|diem tinh|binh tinh cam xuc|temperament|the thao|sportsmanship|thich nghi|adaptability)\b/i;
 
 function numTone(val: number, min: number, max: number, dark: boolean): string {
   const ratio = (val - min) / Math.max(1, max - min);
@@ -529,6 +531,20 @@ function barTone(val: number, min: number, max: number): string {
   if (ratio >= 0.65) return "#38bdf8";
   if (ratio >= 0.45) return "#f4b731";
   return "#6e778c";
+}
+
+function invertedNumTone(val: number, dark: boolean): string {
+  if (val <= 5) return dark ? "text-[#30d158]" : "text-[#15803d]";
+  if (val <= 9) return dark ? "text-[#38bdf8]" : "text-[#0369a1]";
+  if (val <= 13) return dark ? "text-[#f4b731]" : "text-[#b45309]";
+  return dark ? "text-[#fb7185]" : "text-[#e11d48]";
+}
+
+function invertedBarTone(val: number): string {
+  if (val <= 5) return "#22d36b";
+  if (val <= 9) return "#38bdf8";
+  if (val <= 13) return "#f4b731";
+  return "#f43f5e";
 }
 
 function fatigueTone(val: number, dark: boolean): { text: string; bar: string; label: string } {
@@ -622,6 +638,17 @@ function isCompactNumericAttr(f: FieldItem): boolean {
   return (
     f.semanticType === "attr20" ||
     (f.semanticType === "number" && f.max !== undefined && f.max <= 200)
+  );
+}
+
+function isHiddenNumericAttr20(f: FieldItem): boolean {
+  return (
+    f.semanticType === "attr20" ||
+    (f.semanticType === "number" &&
+      f.kind === "number" &&
+      f.max !== undefined &&
+      f.max <= 20 &&
+      (f.min === undefined || f.min >= 0))
   );
 }
 
@@ -2728,9 +2755,257 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   };
 
   // =========================================================================
+  // Compact Reputation Card (Slim equal-height 0–10,000 strip with Max + scrub)
+  // =========================================================================
+  const renderCompactReputationCard = (f: FieldItem) => {
+    const val = getValue(f);
+    const isDirty = drafts[f.id] !== undefined && drafts[f.id] !== f.value;
+    const vaultRec = getVaultRecord(f);
+    const freezeRule = getFreezeRule(f);
+    const isFreezeActive = Boolean(freezeRule && freezeRule.enabled);
+    const isFreezePaused = Boolean(freezeRule && !freezeRule.enabled);
+    const freezeConflict = hasFreezeValueConflict(f, val, freezeRule);
+    const parsed = parseInt(val || "0", 10);
+    const safeNum = Number.isNaN(parsed) ? 0 : parsed;
+    const minVal = f.min ?? 0;
+    const maxVal = f.max ?? 10000;
+    const step = Math.max(1, f.step ?? 100);
+    const isScrubbing = scrubPreview?.fieldId === f.id;
+    const displayNum = isScrubbing ? scrubPreview.value : safeNum;
+    const displayVal = isScrubbing ? String(scrubPreview.value) : val;
+    const span = Math.max(1, maxVal - minVal);
+    const pct = Math.max(
+      0,
+      Math.min(100, ((Math.max(minVal, displayNum) - minVal) / span) * 100)
+    );
+
+    const computeRepScrub = (e: React.PointerEvent<HTMLDivElement>): number => {
+      const rect = e.currentTarget.getBoundingClientRect();
+      if (rect.width <= 0) return Math.max(minVal, safeNum);
+      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      const raw = minVal + ratio * (maxVal - minVal);
+      const snapped = minVal + Math.round((raw - minVal) / step) * step;
+      return Math.max(minVal, Math.min(maxVal, snapped));
+    };
+
+    const handleStepDown = () => {
+      commitFieldChange(f, String(Math.max(minVal, safeNum - step)));
+    };
+
+    const handleStepUp = () => {
+      commitFieldChange(f, String(Math.min(maxVal, safeNum + step)));
+    };
+
+    return (
+      <div
+        key={f.id}
+        className={`surface-card rounded-xl h-full p-2.5 flex flex-col justify-between gap-1.5 transition min-w-0 ${
+          isDirty ? "field-dirty" : vaultRec ? "field-vault-modified" : ""
+        }`}
+      >
+        <div className="flex items-center justify-between gap-1.5 min-w-0">
+          <div className="flex items-center gap-1 min-w-0 flex-1">
+            <span
+              className="text-[12px] font-semibold ink-primary truncate"
+              title={f.name}
+            >
+              {f.name}
+            </span>
+            {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+            {vaultRec && (
+              <button
+                type="button"
+                onClick={() => onRestoreField(vaultRec)}
+                title={`Khôi phục giá trị gốc (${
+                  vaultRec.originalDisplay ||
+                  formatFieldDisplay(f, vaultRec.originalValue, currencySymbol)
+                })`}
+                className="shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-accent-soft text-accent text-[9.5px] font-semibold cursor-pointer hover:brightness-110 transition"
+              >
+                {vaultRec.originalValue}
+              </button>
+            )}
+            {freezeRule && freezeConflict && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (onUpdateFreezeTarget) {
+                    onUpdateFreezeTarget(
+                      freezeRule.id,
+                      val,
+                      formatFieldDisplay(f, val, currencySymbol)
+                    );
+                  }
+                }}
+                title={
+                  onUpdateFreezeTarget
+                    ? `Đang khóa ở ${freezeRule.displayValue || freezeRule.targetValue}, khác giá trị hiện tại (${val}) — bấm để đồng bộ`
+                    : `Đang khóa ở ${freezeRule.displayValue || freezeRule.targetValue}`
+                }
+                className={`shrink-0 px-1.5 py-0.5 rounded-full text-[9.5px] font-bold tabular-nums max-w-[72px] truncate ${
+                  dark
+                    ? "bg-amber-500/18 text-amber-300 hover:bg-amber-500/28"
+                    : "bg-amber-500/18 text-amber-800 hover:bg-amber-500/28"
+                } ${onUpdateFreezeTarget ? "cursor-pointer" : "cursor-default"}`}
+              >
+                Khóa {freezeRule.displayValue || freezeRule.targetValue}
+              </button>
+            )}
+            {!f.isReadOnly && (
+              <button
+                type="button"
+                onClick={() => onToggleFreezeField(f, val)}
+                title={
+                  isFreezeActive
+                    ? `Đang đóng băng (${freezeRule!.displayValue || freezeRule!.targetValue}) — bấm để bỏ`
+                    : isFreezePaused
+                    ? "Đóng băng đang tạm dừng — bấm để bật lại"
+                    : "Đóng băng trường này (Auto-Freeze)"
+                }
+                className={`shrink-0 w-5 h-5 rounded-full flex items-center justify-center transition cursor-pointer ${
+                  isFreezeActive
+                    ? dark
+                      ? "text-sky-400 bg-sky-400/15"
+                      : "text-sky-600 bg-sky-500/15"
+                    : isFreezePaused
+                    ? `${
+                        dark
+                          ? "bg-white/[0.06] hover:text-sky-400"
+                          : "bg-slate-900/[0.07] hover:text-sky-600"
+                      } ink-muted opacity-70 hover:opacity-100`
+                    : `btn-ghost ink-muted ${
+                        dark ? "hover:text-sky-400" : "hover:text-sky-600"
+                      }`
+                }`}
+              >
+                <Snowflake className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-0.5 shrink-0">
+            {!f.isReadOnly && (
+              <button
+                type="button"
+                onClick={handleStepDown}
+                aria-label={`Giảm ${f.name}`}
+                className="btn-tonal w-5 h-5 rounded-md flex items-center justify-center cursor-pointer"
+              >
+                <Minus className="w-2.5 h-2.5" />
+              </button>
+            )}
+            <input
+              type="text"
+              inputMode="numeric"
+              disabled={f.isReadOnly}
+              value={displayVal}
+              onFocus={() => handleNumericInputFocus(f)}
+              onChange={(e) => handleNumericInputChange(f, e.target.value)}
+              onKeyDown={handleNumericInputKeyDown}
+              onBlur={() => handleNumericInputBlur(f, val, minVal, maxVal)}
+              className={`surface-well w-[58px] h-6 px-1 text-center text-[12px] font-bold tabular-nums rounded-md outline-none disabled:opacity-55 ${numTone(
+                Math.max(minVal, displayNum),
+                minVal,
+                maxVal,
+                dark
+              )}`}
+            />
+            {!f.isReadOnly && (
+              <button
+                type="button"
+                onClick={handleStepUp}
+                aria-label={`Tăng ${f.name}`}
+                className="btn-tonal w-5 h-5 rounded-md flex items-center justify-center cursor-pointer"
+              >
+                <Plus className="w-2.5 h-2.5" />
+              </button>
+            )}
+            {!f.isReadOnly && (
+              <button
+                type="button"
+                onClick={() => commitFieldChange(f, String(maxVal))}
+                title={`Đặt tối đa ${maxVal.toLocaleString("en-US")}`}
+                className="btn-tonal h-6 px-1.5 rounded-md text-[10px] font-semibold cursor-pointer ml-0.5"
+              >
+                Max
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <div
+            onPointerDown={(e) => {
+              if (f.isReadOnly) return;
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // Ignore synthetic pointer events
+              }
+              const next = computeRepScrub(e);
+              scrubPreviewRef.current = { fieldId: f.id, value: next };
+              setScrubPreview({ fieldId: f.id, value: next });
+            }}
+            onPointerMove={(e) => {
+              if (f.isReadOnly || scrubPreviewRef.current?.fieldId !== f.id) return;
+              if ((e.buttons & 1) === 0) return;
+              const next = computeRepScrub(e);
+              if (next !== scrubPreviewRef.current.value) {
+                scrubPreviewRef.current = { fieldId: f.id, value: next };
+                setScrubPreview({ fieldId: f.id, value: next });
+              }
+            }}
+            onPointerUp={(e) => {
+              if (f.isReadOnly || scrubPreviewRef.current?.fieldId !== f.id) return;
+              const finalVal = computeRepScrub(e);
+              scrubPreviewRef.current = null;
+              setScrubPreview(null);
+              if (String(finalVal) !== val) commitFieldChange(f, String(finalVal));
+            }}
+            onPointerCancel={() => {
+              if (scrubPreviewRef.current?.fieldId === f.id) {
+                scrubPreviewRef.current = null;
+                setScrubPreview(null);
+              }
+            }}
+            title={
+              f.isReadOnly
+                ? undefined
+                : `Kéo trực tiếp (${minVal.toLocaleString("en-US")}–${maxVal.toLocaleString("en-US")})`
+            }
+            className={`flex-1 py-1 touch-none ${
+              f.isReadOnly ? "" : "cursor-ew-resize"
+            }`}
+          >
+            <div className="h-1.5 rounded-full overflow-hidden surface-well">
+              <div
+                className={`h-full rounded-full ${
+                  isScrubbing ? "" : "transition-all duration-100"
+                }`}
+                style={{
+                  width: `${pct}%`,
+                  backgroundColor: barTone(
+                    Math.max(minVal, displayNum),
+                    minVal,
+                    maxVal
+                  ),
+                }}
+              />
+            </div>
+          </div>
+
+          <span className="text-[10px] ink-muted tabular-nums shrink-0">
+            {minVal.toLocaleString("en-US")}–{maxVal.toLocaleString("en-US")}
+          </span>
+        </div>
+      </div>
+    );
+  };
+
+  // =========================================================================
   // Compact Attribute Scrub Row (3-Column Inspector — Pure Tonal Depth)
   // =========================================================================
-  const renderCompactAttrRow = (f: FieldItem) => {
+  const renderCompactAttrRow = (f: FieldItem, invertedTone = false) => {
     const val = getValue(f);
     const isDirty = drafts[f.id] !== undefined && drafts[f.id] !== f.value;
     const vaultRec = getVaultRecord(f);
@@ -2883,6 +3158,8 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
           title={
             f.isReadOnly
               ? undefined
+              : invertedTone
+              ? `Bấm hoặc kéo trực tiếp (${minVal}–${maxVal} · càng thấp càng tốt)`
               : `Bấm hoặc kéo trực tiếp (${minVal}–${maxVal})`
           }
           className={`flex-1 min-w-[36px] py-1.5 touch-none ${
@@ -2896,7 +3173,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
               }`}
               style={{
                 width: `${pct}%`,
-                backgroundColor: barTone(displayNum, minVal, maxVal),
+                backgroundColor: invertedTone
+                  ? invertedBarTone(displayNum)
+                  : barTone(displayNum, minVal, maxVal),
               }}
             />
           </div>
@@ -2925,12 +3204,11 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
             onChange={(e) => handleNumericInputChange(f, e.target.value)}
             onKeyDown={handleNumericInputKeyDown}
             onBlur={() => handleNumericInputBlur(f, val, minVal, maxVal)}
-            className={`w-7 h-5 text-right pr-0.5 focus:text-center focus:pr-0 text-[12px] font-bold tabular-nums rounded-[5px] bg-transparent outline-none focus:bg-[var(--bg-well)] transition ${numTone(
-              displayNum,
-              minVal,
-              maxVal,
-              dark
-            )} disabled:opacity-60`}
+            className={`w-7 h-5 text-right pr-0.5 focus:text-center focus:pr-0 text-[12px] font-bold tabular-nums rounded-[5px] bg-transparent outline-none focus:bg-[var(--bg-well)] transition ${
+              invertedTone
+                ? invertedNumTone(displayNum, dark)
+                : numTone(displayNum, minVal, maxVal, dark)
+            } disabled:opacity-60`}
           />
           {!f.isReadOnly && (
             <button
@@ -4755,6 +5033,76 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         },
       ];
 
+  // =========================================================================
+  // Smart 3-Column Hidden Attributes Matrix Partitioning (Chỉ số ẩn)
+  // =========================================================================
+  const isHiddenTab = activeTabObj.key === "hidden" && !isSearching;
+  const hiddenAttr20Count = isHiddenTab
+    ? visibleFields.reduce((acc, f) => acc + (isHiddenNumericAttr20(f) ? 1 : 0), 0)
+    : 0;
+  const showHiddenMatrix = isHiddenTab && hiddenAttr20Count >= 2;
+
+  const hiddenReputationFields: FieldItem[] = [];
+  const hiddenPersonalityFields: FieldItem[] = [];
+  const hiddenConsistencyFields: FieldItem[] = [];
+  const hiddenRiskFields: FieldItem[] = [];
+  const hiddenOtherFields: FieldItem[] = [];
+
+  if (showHiddenMatrix) {
+    for (const f of visibleFields) {
+      if (f.semanticType === "reputation10k") {
+        hiddenReputationFields.push(f);
+        continue;
+      }
+      if (!isHiddenNumericAttr20(f)) {
+        hiddenOtherFields.push(f);
+        continue;
+      }
+      const normName = normalizeSearch(f.name);
+      if (NEGATIVE_HIDDEN_ATTR_RX.test(normName)) {
+        hiddenRiskFields.push(f);
+      } else if (HIDDEN_PERSONALITY_ATTR_RX.test(normName)) {
+        hiddenPersonalityFields.push(f);
+      } else {
+        hiddenConsistencyFields.push(f);
+      }
+    }
+  }
+
+  const hiddenMatrixBuckets = showHiddenMatrix
+    ? [
+        {
+          key: "personality" as const,
+          title: "Tính cách",
+          hint: undefined as string | undefined,
+          fields: hiddenPersonalityFields,
+          inverted: false,
+          actionLabel: "Model Citizen",
+          actionTitle:
+            "Đặt toàn bộ chỉ số tính cách trong cột này lên tối đa (Model Citizen)",
+        },
+        {
+          key: "consistency" as const,
+          title: "Phong độ & Đẳng cấp",
+          hint: undefined as string | undefined,
+          fields: hiddenConsistencyFields,
+          inverted: false,
+          actionLabel: "Max 20",
+          actionTitle: "Đặt toàn bộ chỉ số trong cột này lên tối đa (20)",
+        },
+        {
+          key: "risk" as const,
+          title: "Rủi ro ↓",
+          hint: "Càng thấp càng tốt",
+          fields: hiddenRiskFields,
+          inverted: true,
+          actionLabel: "Về 1",
+          actionTitle:
+            "Hạ toàn bộ chỉ số rủi ro trong cột này về 1 (an toàn tối đa)",
+        },
+      ].filter((b) => b.fields.length > 0)
+    : [];
+
   const hasWideCards = visibleFields.some(
     (f) =>
       f.semanticType === "currency" ||
@@ -5670,7 +6018,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                     </div>
                   ) : (
                     <div className="p-1">
-                      {col.primary.map(renderCompactAttrRow)}
+                      {col.primary.map((f) => renderCompactAttrRow(f))}
                       {col.secondary.length > 0 && (
                         <>
                           {col.secondaryTitle && (
@@ -5678,7 +6026,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                               {col.secondaryTitle}
                             </div>
                           )}
-                          {col.secondary.map(renderCompactAttrRow)}
+                          {col.secondary.map((f) => renderCompactAttrRow(f))}
                         </>
                       )}
                     </div>
@@ -5692,6 +6040,118 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
           {colExtraNonNumeric.length > 0 && (
             <div className="grid items-stretch grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
               {colExtraNonNumeric.map(renderGeneralFieldCard)}
+            </div>
+          )}
+        </div>
+      ) : showHiddenMatrix ? (
+        <div className="space-y-2.5">
+          {/* Compact Equal-Height Reputation Strip (0–10,000) */}
+          {hiddenReputationFields.length > 0 && (
+            <div
+              className={`grid items-stretch gap-2.5 ${
+                hiddenReputationFields.length === 1
+                  ? "grid-cols-1"
+                  : hiddenReputationFields.length === 2
+                  ? "grid-cols-1 md:grid-cols-2"
+                  : "grid-cols-1 md:grid-cols-2 lg:grid-cols-3"
+              }`}
+            >
+              {hiddenReputationFields.map(renderCompactReputationCard)}
+            </div>
+          )}
+
+          {/* Smart Equal-Height 3-Column Hidden Attributes Matrix */}
+          <div
+            className={`grid items-stretch gap-2.5 ${
+              hiddenMatrixBuckets.length === 1
+                ? "grid-cols-1"
+                : hiddenMatrixBuckets.length === 2
+                ? "grid-cols-1 md:grid-cols-2"
+                : "grid-cols-1 md:grid-cols-2 lg:grid-cols-3"
+            }`}
+          >
+            {hiddenMatrixBuckets.map((bucket) => {
+              const editableFields = bucket.fields.filter((f) => !f.isReadOnly);
+
+              return (
+                <div
+                  key={bucket.key}
+                  className="surface-card rounded-xl overflow-hidden flex flex-col min-w-0 h-full"
+                >
+                  <div className="surface-elevated px-3 py-2 flex items-center justify-between gap-2 min-h-[36px]">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className={`text-[11px] font-bold uppercase tracking-wider ${
+                          bucket.hint ? "shrink-0" : "truncate"
+                        } ${
+                          bucket.inverted
+                            ? dark
+                              ? "text-[#fb7185]"
+                              : "text-[#e11d48]"
+                            : "ink-secondary"
+                        }`}
+                        title={bucket.title}
+                      >
+                        {bucket.title}
+                      </span>
+                      <span className="text-[10.5px] font-semibold tabular-nums ink-muted shrink-0">
+                        {bucket.fields.length}
+                      </span>
+                      {bucket.hint && (
+                        <span
+                          className="text-[10px] font-medium ink-muted truncate"
+                          title={bucket.hint}
+                        >
+                          · {bucket.hint}
+                        </span>
+                      )}
+                    </div>
+
+                    {editableFields.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          commitBatchChanges(
+                            editableFields.map((field) => ({
+                              field,
+                              value: bucket.inverted
+                                ? String(Math.max(field.min ?? 1, 1))
+                                : String(field.max ?? 20),
+                            }))
+                          )
+                        }
+                        title={bucket.actionTitle}
+                        className={
+                          bucket.inverted
+                            ? `px-2 py-0.5 rounded-full text-[10.5px] font-semibold transition cursor-pointer shrink-0 ${
+                                dark
+                                  ? "bg-emerald-500/15 text-[#30d158] hover:bg-emerald-500/25"
+                                  : "bg-emerald-500/14 text-[#15803d] hover:bg-emerald-500/22"
+                              }`
+                            : bucket.key === "personality"
+                            ? "px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10.5px] font-semibold hover:brightness-110 transition cursor-pointer shrink-0"
+                            : "px-2 py-0.5 rounded-full surface-well ink-secondary hover:text-[var(--accent)] text-[10.5px] font-semibold transition cursor-pointer shrink-0"
+                        }
+                      >
+                        {bucket.actionLabel}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="p-1 flex-1">
+                    {bucket.fields.map((f) =>
+                      renderCompactAttrRow(f, bucket.inverted)
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Non-1..20 / non-reputation hidden fields rendered below so zero fields vanish */}
+          {hiddenOtherFields.length > 0 && (
+            <div className="grid items-stretch grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {hiddenOtherFields.map(renderGeneralFieldCard)}
             </div>
           )}
         </div>
