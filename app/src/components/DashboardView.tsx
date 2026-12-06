@@ -1,0 +1,996 @@
+import React, { useMemo, useRef, useState } from "react";
+import {
+  ArchiveRestore,
+  ArrowUpRight,
+  Brain,
+  Briefcase,
+  Building2,
+  Calendar,
+  ChevronRight,
+  Crown,
+  Eye,
+  HeartPulse,
+  Layers,
+  Loader2,
+  PlugZap,
+  ShieldCheck,
+  Smile,
+  Snowflake,
+  Sparkles,
+  User,
+  Users,
+  WifiOff,
+} from "lucide-react";
+import {
+  effectivePotential,
+  formatIsoDateDisplay,
+  formatPotentialBadge,
+  isValidIsoDate,
+} from "../utils/fieldMeta";
+import { formatMoney, normalizeSearch } from "../utils/text";
+import type { NavTab, SquadPlayer, StatusResponse } from "../types";
+import { AbilityRing } from "./AbilityRing";
+
+export interface DashboardViewProps {
+  status: StatusResponse | null;
+  squad: SquadPlayer[];
+  activeVaultCount: number;
+  activeFreezeCount: number;
+  onNavigate: (tab: NavTab, clubSubTab?: string) => void;
+  onOpenPlayer: (p: SquadPlayer) => void;
+  onLoadViewed: () => void;
+  onRunQuickAction: (action: string, target: string, label: string) => Promise<void>;
+  dark: boolean;
+  staffCount?: number;
+  teamsCount?: number;
+  gameDate?: string;
+  onOpenStaffScope?: () => void;
+}
+
+function getPositionBadgeClass(position?: string, isGk?: boolean, dark?: boolean): string {
+  if (isGk) {
+    return dark ? "bg-amber-400/16 text-amber-300" : "bg-amber-500/15 text-amber-700";
+  }
+  const norm = normalizeSearch(position || "");
+  if (!norm) return "surface-elevated ink-secondary";
+  const primary = norm.split(/[,/]/)[0]?.trim() || norm;
+  if (/^(gk|tm|goalkeeper|thu mon)\b/.test(primary)) {
+    return dark ? "bg-amber-400/16 text-amber-300" : "bg-amber-500/15 text-amber-700";
+  }
+  if (/^(d|dc|dl|dr|wb|wbl|wbr|sw|def|defender|hau ve|trung ve)\b/.test(primary)) {
+    return dark ? "bg-sky-400/16 text-sky-300" : "bg-sky-500/15 text-sky-700";
+  }
+  if (/^(dm|m|mc|ml|mr|am|amc|aml|amr|mid|midfielder|tien ve)\b/.test(primary)) {
+    return dark
+      ? "bg-emerald-400/16 text-emerald-300"
+      : "bg-emerald-500/15 text-emerald-700";
+  }
+  if (/^(st|sc|cf|fc|fw|s|f|striker|forward|tien dao)\b/.test(primary)) {
+    return dark ? "bg-rose-400/16 text-rose-300" : "bg-rose-500/15 text-rose-700";
+  }
+  return "surface-elevated ink-secondary";
+}
+
+interface QuickActionDef {
+  action: string;
+  target: string;
+  title: string;
+  sub: string;
+  icon: React.ComponentType<{ className?: string }>;
+  toneDark: string;
+  toneLight: string;
+}
+
+const QUICK_ACTIONS: QuickActionDef[] = [
+  {
+    action: "TeamRemoveAllInjuries",
+    target: "team",
+    title: "Chữa chấn thương toàn đội",
+    sub: "Xóa sạch toàn bộ ca chấn thương ngay lập tức",
+    icon: HeartPulse,
+    toneDark: "text-emerald-400 bg-emerald-400/12",
+    toneLight: "text-emerald-600 bg-emerald-500/12",
+  },
+  {
+    action: "TeamChangeAllMorale",
+    target: "team",
+    title: "Kéo tinh thần cả đội lên Max",
+    sub: "Đẩy Morale toàn bộ cầu thủ lên đỉnh cao",
+    icon: Sparkles,
+    toneDark: "text-sky-400 bg-sky-400/12",
+    toneLight: "text-sky-600 bg-sky-500/12",
+  },
+  {
+    action: "TeamRemoveAllUnhappiness",
+    target: "team",
+    title: "Xóa mọi bất mãn phòng thay đồ",
+    sub: "Giải quyết triệt để phàn nàn về hợp đồng & thi đấu",
+    icon: Smile,
+    toneDark: "text-amber-400 bg-amber-400/12",
+    toneLight: "text-amber-600 bg-amber-500/12",
+  },
+  {
+    action: "TeamMaximiseTacticalUnderstanding",
+    target: "team",
+    title: "Max độ thông thạo chiến thuật",
+    sub: "Đưa Tactical Familiarity lên 100% lập tức",
+    icon: Brain,
+    toneDark: "text-pink-400 bg-pink-400/12",
+    toneLight: "text-pink-600 bg-pink-500/12",
+  },
+  {
+    action: "TeamImproveTeamCohesion",
+    target: "team",
+    title: "Tăng độ gắn kết đội hình",
+    sub: "Nâng Team Cohesion để các tuyến phối hợp ăn ý lập tức",
+    icon: Users,
+    toneDark: "text-teal-400 bg-teal-400/12",
+    toneLight: "text-teal-600 bg-teal-500/12",
+  },
+];
+
+export const DashboardView: React.FC<DashboardViewProps> = ({
+  status,
+  squad,
+  activeVaultCount,
+  activeFreezeCount,
+  onNavigate,
+  onOpenPlayer,
+  onLoadViewed,
+  onRunQuickAction,
+  dark,
+  staffCount,
+  teamsCount,
+  gameDate,
+  onOpenStaffScope,
+}) => {
+  const [runningActions, setRunningActions] = useState<Record<string, boolean>>({});
+  const runningActionsRef = useRef<Record<string, boolean>>({});
+
+  const isConnected = Boolean(status?.connected);
+  const isReady = Boolean(status?.connected && status?.ready);
+  const effectiveSquad = useMemo(() => (isReady ? squad : []), [isReady, squad]);
+  const effectiveClub = isReady ? status?.club : undefined;
+  const effectiveMgr = isReady ? status?.manager : undefined;
+  const effectiveCaptain = isReady ? status?.captain : undefined;
+  const effectiveLastSaveDate = isReady ? status?.lastSaveDate : undefined;
+  const rawGameDate = isReady
+    ? gameDate?.trim() || status?.gameDate?.trim() || undefined
+    : undefined;
+  const effectiveGameDate = rawGameDate
+    ? isValidIsoDate(rawGameDate)
+      ? formatIsoDateDisplay(rawGameDate)
+      : rawGameDate
+    : undefined;
+  const currency = status?.currencySymbol || "£";
+  const squadTotal = isReady
+    ? effectiveSquad.length > 0
+      ? effectiveSquad.length
+      : status?.squadCount ?? 0
+    : 0;
+
+  const topPlayers = useMemo(
+    () =>
+      [...effectiveSquad]
+        .sort(
+          (a, b) =>
+            b.ca - a.ca ||
+            effectivePotential(b.pa) - effectivePotential(a.pa) ||
+            a.name.localeCompare(b.name, "vi")
+        )
+        .slice(0, 6),
+    [effectiveSquad]
+  );
+
+  const avgCa = useMemo(
+    () =>
+      effectiveSquad.length
+        ? Math.round(
+            effectiveSquad.reduce((sum, p) => sum + p.ca, 0) / effectiveSquad.length
+          )
+        : 0,
+    [effectiveSquad]
+  );
+
+  const avgPa = useMemo(
+    () =>
+      effectiveSquad.length
+        ? Math.round(
+            effectiveSquad.reduce((sum, p) => sum + effectivePotential(p.pa), 0) /
+              effectiveSquad.length
+          )
+        : 0,
+    [effectiveSquad]
+  );
+
+  const mgrPaBadge = effectiveMgr ? formatPotentialBadge(effectiveMgr.pa) : null;
+
+  const clubInitials = useMemo(() => {
+    const raw = (effectiveClub?.name || "FM").trim();
+    const words = raw.split(/\s+/).filter(Boolean);
+    if (words.length >= 2) {
+      return `${words[0][0] ?? ""}${words[1][0] ?? ""}`.toUpperCase();
+    }
+    return raw.slice(0, 2).toUpperCase() || "FM";
+  }, [effectiveClub?.name]);
+
+  const handleQuickAction = async (action: string, target: string, label: string) => {
+    if (!isReady || runningActionsRef.current[action]) return;
+    runningActionsRef.current[action] = true;
+    setRunningActions((prev) => ({ ...prev, [action]: true }));
+    try {
+      await onRunQuickAction(action, target, label);
+    } finally {
+      runningActionsRef.current[action] = false;
+      setRunningActions((prev) => ({ ...prev, [action]: false }));
+    }
+  };
+
+  const balanceVal = effectiveClub?.balance;
+  const balanceNegative = typeof balanceVal === "number" && balanceVal < 0;
+  const balancePct =
+    typeof balanceVal === "number" && balanceVal > 0
+      ? Math.min(100, Math.max(2, (balanceVal / 500_000_000) * 100))
+      : 0;
+
+  const transferVal = effectiveClub?.transferBudget;
+  const transferNegative = typeof transferVal === "number" && transferVal < 0;
+  const transferPct =
+    typeof transferVal === "number" && transferVal > 0
+      ? Math.min(100, Math.max(2, (transferVal / 250_000_000) * 100))
+      : 0;
+
+  const wageVal = effectiveClub?.wageBudget;
+  const wageNegative = typeof wageVal === "number" && wageVal < 0;
+  const wagePct =
+    typeof wageVal === "number" && wageVal > 0
+      ? Math.min(100, Math.max(2, (wageVal / 6_000_000) * 100))
+      : 0;
+  const remainingWageText = effectiveClub?.remainingWageText?.trim() || "";
+
+  const hasRep =
+    effectiveClub?.reputation !== undefined && effectiveClub?.reputation !== null;
+  const repPct =
+    hasRep && effectiveClub!.reputation > 0
+      ? Math.min(100, (effectiveClub!.reputation / 10_000) * 100)
+      : 0;
+
+  const kpiCards = [
+    {
+      key: "balance",
+      label: "Số dư CLB",
+      sub: balanceNegative ? "Âm quỹ · Overall Balance" : "Overall Balance",
+      value: formatMoney(balanceVal, currency),
+      pct: balancePct,
+      negative: balanceNegative,
+      clubSubTab: "finances",
+    },
+    {
+      key: "transfer",
+      label: "Chuyển nhượng",
+      sub: transferNegative ? "Âm ngân sách · Transfer Budget" : "Transfer Budget",
+      value: formatMoney(transferVal, currency),
+      pct: transferPct,
+      negative: transferNegative,
+      clubSubTab: "finances",
+    },
+    {
+      key: "wage",
+      label: "Quỹ lương tuần",
+      sub: wageNegative
+        ? remainingWageText
+          ? `Âm quỹ lương · ${remainingWageText}`
+          : "Âm quỹ lương · Weekly Wage"
+        : remainingWageText || "Weekly Wage",
+      value: formatMoney(wageVal, currency),
+      pct: wagePct,
+      negative: wageNegative,
+      clubSubTab: "finances",
+    },
+    {
+      key: "reputation",
+      label: "Danh tiếng CLB",
+      sub: "Thang điểm 10,000",
+      value: hasRep ? effectiveClub!.reputation.toLocaleString("en-US") : "—",
+      pct: repPct,
+      negative: false,
+      clubSubTab: "details",
+    },
+  ];
+
+  const hasProtection = activeVaultCount > 0 || activeFreezeCount > 0;
+
+  return (
+    <div className="space-y-3.5 animate-enter">
+      {/* Editorial Club Hero */}
+      <section className="surface-hero rounded-[18px] px-6 py-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+          <div className="flex items-start sm:items-center gap-4.5 min-w-0">
+            {/* Tonal Club Crest */}
+            <div className="surface-elevated w-16 h-16 rounded-[16px] shrink-0 flex items-center justify-center relative overflow-hidden">
+              <div
+                className="absolute inset-0 opacity-45 pointer-events-none"
+                style={{
+                  background:
+                    "radial-gradient(circle at 25% 20%, rgba(var(--accent-rgb), 0.28), transparent 70%)",
+                }}
+              />
+              <span className="relative text-[20px] font-extrabold tracking-tight text-accent">
+                {clubInitials}
+              </span>
+            </div>
+
+            <div className="min-w-0 flex-1">
+              {/* True Connection Status + Telemetry Line */}
+              <div className="flex flex-wrap items-center gap-2 text-[11.5px] ink-muted">
+                {isReady ? (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-accent-soft text-accent font-semibold">
+                    <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
+                    Live C++
+                    {status?.version ? (
+                      <span className="opacity-75 font-medium">v{status.version}</span>
+                    ) : null}
+                  </span>
+                ) : isConnected ? (
+                  <span
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-semibold ${
+                      dark
+                        ? "bg-amber-400/14 text-amber-300"
+                        : "bg-amber-500/14 text-amber-700"
+                    }`}
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
+                    Chờ nạp Save FM27
+                  </span>
+                ) : (
+                  <span
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-semibold ${
+                      dark
+                        ? "bg-rose-400/14 text-rose-300"
+                        : "bg-rose-500/14 text-rose-700"
+                    }`}
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-current" />
+                    Chưa kết nối FM27
+                  </span>
+                )}
+
+                {effectiveClub?.uid !== undefined && effectiveClub.uid > 0 && (
+                  <span className="font-mono-code tabular-nums">
+                    · UID #{effectiveClub.uid}
+                  </span>
+                )}
+                {effectiveGameDate && (
+                  <span
+                    title="Ngày hiện tại trong Save FM27"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full surface-elevated ink-secondary font-medium tabular-nums"
+                  >
+                    <Calendar className="w-3 h-3 opacity-75 shrink-0" />
+                    <span>{effectiveGameDate}</span>
+                  </span>
+                )}
+                {effectiveLastSaveDate &&
+                  effectiveLastSaveDate !== effectiveGameDate && (
+                    <span className="tabular-nums">· {effectiveLastSaveDate}</span>
+                  )}
+              </div>
+
+              {/* Club Name */}
+              <h1 className="text-[28px] leading-[1.16] font-extrabold tracking-[-0.03em] ink-primary truncate mt-1.5">
+                {effectiveClub?.name
+                  ? effectiveClub.name
+                  : isConnected
+                  ? "Chờ nạp Save FM27"
+                  : "Chưa kết nối FM27"}
+              </h1>
+
+              {/* Manager + Captain + Squad Count + v3.0 Club Structure Pills */}
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[12.5px] ink-secondary mt-1">
+                <span>
+                  HLV{" "}
+                  <span className="ink-primary font-semibold">
+                    {effectiveMgr?.name || "—"}
+                  </span>
+                </span>
+                {effectiveCaptain?.name && (
+                  <span className="inline-flex items-center gap-1">
+                    <span className="ink-muted">·</span>
+                    <Crown
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        dark ? "text-amber-400" : "text-amber-600"
+                      }`}
+                    />
+                    <span>
+                      Đội trưởng{" "}
+                      <span className="ink-primary font-medium">
+                        {effectiveCaptain.name}
+                      </span>
+                    </span>
+                  </span>
+                )}
+                {squadTotal > 0 && (
+                  <span className="inline-flex items-center gap-1 tabular-nums">
+                    <span className="ink-muted">·</span>
+                    <Users className="w-3.5 h-3.5 ink-muted shrink-0" />
+                    <span>{squadTotal} cầu thủ đội một</span>
+                  </span>
+                )}
+                {isReady && typeof teamsCount === "number" && teamsCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate("squad")}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full surface-elevated text-[11px] font-semibold ink-secondary hover:ink-primary transition cursor-pointer tabular-nums"
+                    title="Xem các tuyến đội hình CLB"
+                  >
+                    <Layers className="w-3 h-3 opacity-75 shrink-0" />
+                    <span>{teamsCount} đội hình</span>
+                  </button>
+                )}
+                {isReady && typeof staffCount === "number" && staffCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenStaffScope ? onOpenStaffScope() : onNavigate("squad")
+                    }
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full surface-elevated text-[11px] font-semibold ink-secondary hover:ink-primary transition cursor-pointer tabular-nums"
+                    title="Xem Ban huấn luyện & Ban lãnh đạo CLB"
+                  >
+                    <Briefcase className="w-3 h-3 opacity-75 shrink-0" />
+                    <span>{staffCount} BHL</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Single Clean Row of Actions */}
+              <div className="flex flex-wrap items-center gap-2.5 mt-4">
+                <button
+                  type="button"
+                  disabled={!isReady}
+                  title={!isReady ? "Cần kết nối và nạp Save FM27" : undefined}
+                  onClick={onLoadViewed}
+                  className="btn-primary inline-flex items-center gap-1.5 h-9 px-4 rounded-[10px] text-[12.5px] cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  Đọc màn hình FM27
+                </button>
+                <button
+                  type="button"
+                  disabled={!isReady}
+                  title={!isReady ? "Cần kết nối và nạp Save FM27" : undefined}
+                  onClick={() => onNavigate("club")}
+                  className="btn-tonal inline-flex items-center gap-1.5 h-9 px-3.5 rounded-[10px] text-[12.5px] cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <Building2 className="w-3.5 h-3.5 opacity-75" />
+                  Sửa CLB
+                </button>
+                <button
+                  type="button"
+                  disabled={!isReady}
+                  title={!isReady ? "Cần kết nối và nạp Save FM27" : undefined}
+                  onClick={() => onNavigate("manager")}
+                  className="btn-tonal inline-flex items-center gap-1.5 h-9 px-3.5 rounded-[10px] text-[12.5px] cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <User className="w-3.5 h-3.5 opacity-75" />
+                  Hồ sơ HLV
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Right Telemetry Cluster */}
+          <div className="flex items-center justify-start lg:justify-end gap-6 shrink-0 pt-2 lg:pt-0">
+            <AbilityRing
+              value={avgCa}
+              max={200}
+              label="TB Đội CA"
+              color="accent"
+              size={80}
+              dark={dark}
+            />
+            <AbilityRing
+              value={avgPa}
+              max={200}
+              label="TB Đội PA"
+              color="sky"
+              size={80}
+              dark={dark}
+            />
+            <AbilityRing
+              value={effectiveMgr?.ca ?? 0}
+              max={200}
+              label="HLV CA / PA"
+              sublabel={
+                effectiveMgr && mgrPaBadge
+                  ? `PA ${mgrPaBadge.isDynamic ? effectiveMgr.pa : mgrPaBadge.label}`
+                  : "PA —"
+              }
+              color="amber"
+              size={80}
+              dark={dark}
+            />
+          </div>
+        </div>
+      </section>
+
+      {/* Tonal Disconnected Onboarding Card */}
+      {!isConnected && (
+        <section className="surface-card rounded-[18px] p-5 animate-enter">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <div
+                className={`w-10 h-10 rounded-[12px] shrink-0 flex items-center justify-center ${
+                  dark
+                    ? "bg-rose-400/14 text-rose-300"
+                    : "bg-rose-500/12 text-rose-600"
+                }`}
+              >
+                <WifiOff className="w-4.5 h-4.5" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-[14.5px] font-bold ink-primary">
+                  Hướng dẫn kết nối Football Manager 27
+                </h2>
+                <p className="text-[12px] ink-secondary mt-0.5">
+                  FM27 Studio tự động dò cầu nối native mà không cần thao tác thủ công.
+                </p>
+              </div>
+            </div>
+            <span className="surface-well px-3 py-1.5 rounded-[10px] font-mono-code text-[11.5px] ink-secondary shrink-0 self-start sm:self-center">
+              127.0.0.1:27027
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {[
+              {
+                step: "01",
+                title: "Mở FM27",
+                desc: "Khởi chạy Football Manager 27 với FM27StudioBridge.dll đã được nạp.",
+              },
+              {
+                step: "02",
+                title: "Load Save",
+                desc: "Mở file save câu lạc bộ bạn đang dẫn dắt vào màn hình chính trong game.",
+              },
+              {
+                step: "03",
+                title: "Tự động kết nối 127.0.0.1:27027",
+                desc: "Bảng điều khiển sẽ tự đồng bộ CLB, cầu thủ & thông số chỉ sau vài giây.",
+              },
+            ].map((item) => (
+              <div
+                key={item.step}
+                className="surface-elevated rounded-[14px] px-4 py-3.5 flex items-start gap-3"
+              >
+                <span className="px-2 py-0.5 rounded-[7px] bg-accent-soft text-accent font-mono-code text-[11px] font-bold shrink-0 mt-0.5">
+                  {item.step}
+                </span>
+                <div className="min-w-0">
+                  <div className="text-[13px] font-semibold ink-primary">
+                    {item.title}
+                  </div>
+                  <p className="text-[11.5px] ink-secondary leading-relaxed mt-0.5">
+                    {item.desc}
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Waiting-for-Save Sleek Notice (Connected to DLL, Save not loaded yet) */}
+      {isConnected && !isReady && (
+        <section className="surface-card rounded-[16px] px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 animate-enter">
+          <div className="flex items-center gap-3 min-w-0">
+            <div
+              className={`w-9 h-9 rounded-[11px] shrink-0 flex items-center justify-center ${
+                dark
+                  ? "bg-amber-400/14 text-amber-300"
+                  : "bg-amber-500/14 text-amber-700"
+              }`}
+            >
+              <PlugZap className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-[13px] font-semibold ink-primary">
+                Đã kết nối FM27 Bridge — đang chờ nạp Save
+              </div>
+              <div className="text-[11.5px] ink-secondary mt-0.5">
+                Mở file save trong FM27 để đồng bộ dữ liệu CLB, tài chính và đội hình tại{" "}
+                <span className="font-mono-code">127.0.0.1:27027</span>.
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* 4 KPI Cards */}
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        {kpiCards.map((stat) => (
+          <button
+            key={stat.key}
+            type="button"
+            disabled={!isReady}
+            title={!isReady ? "Cần kết nối và nạp Save FM27" : undefined}
+            onClick={() => onNavigate("club", stat.clubSubTab)}
+            className={`group rounded-[16px] p-4.5 text-left flex flex-col justify-between ${
+              isReady
+                ? "surface-card-interactive cursor-pointer"
+                : "surface-card opacity-70 cursor-not-allowed"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[12px] font-medium ink-secondary">
+                {stat.label}
+              </span>
+              <ArrowUpRight className="w-3.5 h-3.5 text-[var(--ink-muted)] group-hover:text-[var(--accent)] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition shrink-0" />
+            </div>
+
+            <div
+              className={`text-[24px] leading-tight font-extrabold tracking-[-0.03em] tabular-nums mt-2 ${
+                stat.negative
+                  ? dark
+                    ? "text-rose-400"
+                    : "text-rose-600"
+                  : "ink-primary"
+              }`}
+            >
+              {stat.value}
+            </div>
+
+            <div
+              className={`text-[11px] truncate mt-1 mb-3.5 ${
+                stat.negative
+                  ? dark
+                    ? "text-rose-300/80"
+                    : "text-rose-600/80"
+                  : "ink-muted"
+              }`}
+            >
+              {stat.sub}
+            </div>
+
+            <div className="h-[4px] rounded-full surface-well overflow-hidden">
+              <div
+                className="h-full rounded-full transition-all duration-500"
+                style={{
+                  width: `${stat.pct}%`,
+                  backgroundColor: "var(--accent)",
+                }}
+              />
+            </div>
+          </button>
+        ))}
+      </section>
+
+      {/* Compact Safety & Protection Strip */}
+      {hasProtection && (
+        <section className="surface-card rounded-[16px] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-[12px] font-semibold ink-secondary px-1">
+            <ShieldCheck className="w-4 h-4 text-accent shrink-0" />
+            <span>Bảo vệ dữ liệu Save đang hoạt động</span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => onNavigate("vault")}
+              className="btn-tonal group inline-flex items-center gap-2.5 px-3.5 py-2 rounded-[11px] text-[12px] cursor-pointer"
+            >
+              <span
+                className={`w-6 h-6 rounded-[7px] flex items-center justify-center shrink-0 ${
+                  activeVaultCount > 0
+                    ? "bg-accent-soft text-accent"
+                    : "surface-well ink-muted"
+                }`}
+              >
+                <ArchiveRestore className="w-3.5 h-3.5" />
+              </span>
+              <span className="text-left">
+                <span className="font-semibold ink-primary">Kho Giá trị gốc</span>
+                <span className="ink-secondary ml-1.5 tabular-nums">
+                  <strong className={activeVaultCount > 0 ? "text-accent" : "ink-primary"}>
+                    {activeVaultCount}
+                  </strong>{" "}
+                  trường đang có bản gốc để khôi phục 1-click
+                </span>
+              </span>
+              <ChevronRight className="w-3.5 h-3.5 text-[var(--ink-muted)] group-hover:text-[var(--accent)] group-hover:translate-x-0.5 transition shrink-0" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate("freeze")}
+              className="btn-tonal group inline-flex items-center gap-2.5 px-3.5 py-2 rounded-[11px] text-[12px] cursor-pointer"
+            >
+              <span
+                className={`w-6 h-6 rounded-[7px] flex items-center justify-center shrink-0 ${
+                  activeFreezeCount > 0
+                    ? dark
+                      ? "bg-sky-400/14 text-sky-400"
+                      : "bg-sky-500/14 text-sky-600"
+                    : "surface-well ink-muted"
+                }`}
+              >
+                <Snowflake className="w-3.5 h-3.5" />
+              </span>
+              <span className="text-left">
+                <span className="font-semibold ink-primary">Freeze</span>
+                <span className="ink-secondary ml-1.5 tabular-nums">
+                  <strong
+                    className={
+                      activeFreezeCount > 0
+                        ? dark
+                          ? "text-sky-400"
+                          : "text-sky-600"
+                        : "ink-primary"
+                    }
+                  >
+                    {activeFreezeCount}
+                  </strong>{" "}
+                  chỉ số đang khóa
+                </span>
+              </span>
+              <ChevronRight className="w-3.5 h-3.5 text-[var(--ink-muted)] group-hover:text-[var(--accent)] group-hover:translate-x-0.5 transition shrink-0" />
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* Bottom 12-Col Split */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        {/* Left 7 Cols: Top 6 Squad Stars */}
+        <div className="lg:col-span-7 surface-card rounded-[18px] p-5 flex flex-col">
+          <div className="flex items-center justify-between gap-3 px-1 pb-3.5">
+            <div>
+              <h2 className="text-[15px] font-bold tracking-[-0.015em] ink-primary">
+                Ngôi sao đội hình
+              </h2>
+              <p className="text-[12px] ink-muted mt-0.5">
+                Top 6 cầu thủ theo CA · Bấm để mở trình chỉnh sửa chi tiết
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate("squad")}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[9px] bg-accent-soft text-accent text-[12px] font-semibold hover:brightness-110 transition cursor-pointer shrink-0 tabular-nums"
+            >
+              Xem tất cả ({effectiveSquad.length})
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="flex-1 flex flex-col gap-1">
+            {topPlayers.map((p) => {
+              const effPa = effectivePotential(p.pa);
+              const paBadge = formatPotentialBadge(p.pa);
+              const gap = Math.max(0, effPa - p.ca);
+              const caWidth = Math.min(100, Math.max(0, (p.ca / 200) * 100));
+              const paWidth = Math.min(100, Math.max(0, (effPa / 200) * 100));
+
+              return (
+                <button
+                  key={p.refKey}
+                  type="button"
+                  onClick={() => onOpenPlayer(p)}
+                  className="row-zebra row-interactive group w-full px-3.5 py-2.5 rounded-[12px] flex items-center justify-between gap-4 cursor-pointer text-left"
+                >
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <span className="surface-elevated w-8 h-8 rounded-[10px] shrink-0 flex items-center justify-center text-[12px] font-bold tabular-nums ink-secondary">
+                      {p.squadNumber > 0 ? p.squadNumber : "—"}
+                    </span>
+
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-[13.5px] font-semibold ink-primary truncate">
+                          {p.name}
+                        </span>
+                        {p.position && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded-[6px] text-[10px] font-bold tracking-tight shrink-0 ${getPositionBadgeClass(
+                              p.position,
+                              p.isGoalkeeper,
+                              dark
+                            )}`}
+                          >
+                            {p.position}
+                          </span>
+                        )}
+                        {(p.isInjured || p.injuryText?.trim()) && (
+                          <span
+                            title={p.injuryText?.trim() || "Đang chấn thương"}
+                            className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[6px] text-[10px] font-semibold shrink-0 ${
+                              dark
+                                ? "bg-rose-400/16 text-rose-300"
+                                : "bg-rose-500/15 text-rose-700"
+                            }`}
+                          >
+                            <HeartPulse className="w-2.5 h-2.5 shrink-0" />
+                            Chấn thương
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2.5 mt-1.5">
+                        <div className="w-32 h-[4px] rounded-full surface-well overflow-hidden relative">
+                          <div
+                            className={`absolute inset-y-0 left-0 rounded-full ${
+                              paBadge.isDynamic
+                                ? dark
+                                  ? "bg-violet-400/45"
+                                  : "bg-violet-500/38"
+                                : dark
+                                ? "bg-sky-400/40"
+                                : "bg-sky-500/35"
+                            }`}
+                            style={{ width: `${paWidth}%` }}
+                          />
+                          <div
+                            className="absolute inset-y-0 left-0 rounded-full"
+                            style={{
+                              width: `${caWidth}%`,
+                              backgroundColor: "var(--accent)",
+                            }}
+                          />
+                        </div>
+                        {paBadge.isDynamic ? (
+                          <span
+                            title={
+                              paBadge.rangeText
+                                ? `Tiềm năng động: ${paBadge.rangeText}`
+                                : `PA động ${p.pa}`
+                            }
+                            className={`px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold leading-none ${
+                              dark
+                                ? "bg-violet-400/14 text-violet-300"
+                                : "bg-violet-500/12 text-violet-700"
+                            }`}
+                          >
+                            PA động
+                          </span>
+                        ) : (
+                          <span
+                            className={`text-[10.5px] font-medium tabular-nums ${
+                              gap > 0 ? "ink-muted" : "text-accent"
+                            }`}
+                          >
+                            {gap > 0 ? `+${gap} PA` : "Max"}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-4 shrink-0 tabular-nums">
+                    <div className="text-right">
+                      <div className="text-[9.5px] font-semibold uppercase tracking-wider ink-muted leading-none">
+                        CA
+                      </div>
+                      <div className="text-[14.5px] font-bold text-accent mt-1 leading-none">
+                        {p.ca}
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-[9.5px] font-semibold uppercase tracking-wider ink-muted leading-none">
+                        PA
+                      </div>
+                      {paBadge.isDynamic ? (
+                        <div
+                          title={
+                            paBadge.rangeText
+                              ? `Tiềm năng động: ${paBadge.rangeText} (ước tính ${effPa})`
+                              : `Tiềm năng động ${p.pa}`
+                          }
+                          className={`inline-flex items-center px-1.5 py-0.5 rounded-[6px] text-[12px] font-bold mt-0.5 leading-none ${
+                            dark
+                              ? "bg-violet-400/16 text-violet-300"
+                              : "bg-violet-500/14 text-violet-700"
+                          }`}
+                        >
+                          {p.pa}
+                        </div>
+                      ) : (
+                        <div
+                          className={`text-[14.5px] font-semibold mt-1 leading-none ${
+                            dark ? "text-sky-400" : "text-sky-600"
+                          }`}
+                        >
+                          {paBadge.label}
+                        </div>
+                      )}
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-[var(--ink-muted)] group-hover:text-[var(--accent)] group-hover:translate-x-0.5 transition" />
+                  </div>
+                </button>
+              );
+            })}
+
+            {topPlayers.length === 0 && (
+              <div className="flex-1 surface-well rounded-[14px] py-12 px-6 flex flex-col items-center justify-center text-center">
+                <Users className="w-6 h-6 ink-muted mb-2 opacity-70" />
+                <div className="text-[13px] font-semibold ink-secondary">
+                  {!isConnected
+                    ? "Chưa kết nối tới FM27"
+                    : !isReady
+                    ? "Đang chờ bạn nạp Save trong FM27"
+                    : "Chưa có dữ liệu đội hình"}
+                </div>
+                <p className="text-[11.5px] ink-muted mt-1 max-w-xs">
+                  {!isConnected
+                    ? "Mở FM27 và Load Save để danh sách cầu thủ đội một tự động hiển thị tại đây."
+                    : "Khi Save đã nạp xong, các ngôi sao có CA cao nhất sẽ xuất hiện ở đây."}
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Right 5 Cols: 1-Click Quick Actions */}
+        <div className="lg:col-span-5 surface-card rounded-[18px] p-5 flex flex-col">
+          <div className="flex items-center justify-between gap-3 px-1 pb-3.5">
+            <div>
+              <h2 className="text-[15px] font-bold tracking-[-0.015em] ink-primary">
+                Thao tác nhanh 1-Click
+              </h2>
+              <p className="text-[12px] ink-muted mt-0.5">
+                Gọi trực tiếp ActionID trong nhân FM27
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate("actions")}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[9px] bg-accent-soft text-accent text-[12px] font-semibold hover:brightness-110 transition cursor-pointer shrink-0"
+            >
+              Tất cả (20)
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="flex-1 flex flex-col justify-between gap-1">
+            {QUICK_ACTIONS.map((item) => {
+              const Icon = item.icon;
+              const isRunning = Boolean(runningActions[item.action]);
+              return (
+                <button
+                  key={item.action}
+                  type="button"
+                  disabled={!isReady || isRunning}
+                  title={!isReady ? "Cần kết nối và nạp Save FM27" : undefined}
+                  onClick={() => handleQuickAction(item.action, item.target, item.title)}
+                  className={`row-zebra row-interactive group w-full px-3.5 py-2.5 rounded-[12px] flex items-center justify-between gap-3 text-left cursor-pointer disabled:opacity-50 ${
+                    isRunning ? "disabled:cursor-wait" : "disabled:cursor-not-allowed"
+                  }`}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className={`w-9 h-9 rounded-[11px] flex items-center justify-center shrink-0 ${
+                        dark ? item.toneDark : item.toneLight
+                      }`}
+                    >
+                      <Icon className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-semibold ink-primary truncate">
+                        {item.title}
+                      </div>
+                      <div className="text-[11.5px] ink-muted truncate mt-0.5">
+                        {item.sub}
+                      </div>
+                    </div>
+                  </div>
+
+                  {isRunning ? (
+                    <Loader2 className="w-4 h-4 text-accent animate-spin shrink-0" />
+                  ) : (
+                    <ChevronRight className="w-4 h-4 text-[var(--ink-muted)] group-hover:text-[var(--accent)] group-hover:translate-x-0.5 transition shrink-0" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+};

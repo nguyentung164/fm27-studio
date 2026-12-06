@@ -1,0 +1,4839 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  ArrowLeftRight,
+  BookmarkPlus,
+  Calendar,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  HeartPulse,
+  History,
+  ListFilter,
+  Loader2,
+  Lock,
+  Minus,
+  MoreHorizontal,
+  Palette,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Search,
+  ShieldAlert,
+  Snowflake,
+  Sparkles,
+  Tag,
+  Wand2,
+  X,
+} from "lucide-react";
+import type {
+  EntityResponse,
+  FieldItem,
+  FieldMetaResponse,
+  FieldOption,
+  FreezeRule,
+  GlobalSearchResult,
+  MovePersonRequest,
+  PresetItem,
+  VaultRecord,
+} from "../types";
+import {
+  calcAgeFromIsoDate,
+  classifyEditorTab,
+  computeRadarAxes,
+  detectAttributeColumn,
+  estimateAttributeLoad,
+  formatFieldDisplay,
+  formatIsoDateDisplay,
+  formatPotentialBadge,
+  getDynamicPaCeiling,
+  isClubFacility20,
+  isCorePlayerAttr20,
+  isGoalkeeperEntity,
+  isValidIsoDate,
+  isWritableGameDate,
+  NEGATIVE_HIDDEN_ATTR_RX,
+  normalizeComparableValue,
+  normalizeHexColor,
+  resolveNationName,
+  shiftIsoDateYears,
+  SKIP_SUPERSTAR_ATTR_RX,
+} from "../utils/fieldMeta";
+import { BUILT_IN_PRESETS } from "../utils/presets";
+import {
+  cleanPathLabel,
+  formatMoney,
+  matchesQuery,
+  normalizeBoolString,
+  normalizeSearch,
+} from "../utils/text";
+import { AttributeRadar } from "./AttributeRadar";
+import { PitchVisualizer } from "./PitchVisualizer";
+
+export interface EntityEditorProps {
+  entity: EntityResponse | null;
+  loading: boolean;
+  applying: boolean;
+  instantMode: boolean;
+  drafts: Record<string, string>;
+  initialSubTab?: string;
+  presets: PresetItem[];
+  entityVaultMap: Record<string, VaultRecord>;
+  entityFreezeMap: Record<string, FreezeRule>;
+  onChangeField: (field: FieldItem, value: string) => void;
+  onBatchChangeFields: (changes: Array<{ field: FieldItem; value: string }>) => void;
+  onDiscardSingleDraft: (fieldId: string) => void;
+  onApplyBatch: () => Promise<void>;
+  onDiscardDrafts: () => void;
+  onReload: () => void;
+  onRunEntityAction: (action: string, label: string) => Promise<void>;
+  onSavePreset: (name: string) => Promise<void>;
+  onApplyPreset: (preset: PresetItem) => void;
+  onRestoreField: (record: VaultRecord) => Promise<void>;
+  onRestoreEntityAll: () => Promise<void>;
+  onToggleFreezeField: (field: FieldItem, currentValue: string) => void;
+  onOpenVault: () => void;
+  dark: boolean;
+  connected?: boolean;
+  gameDate?: string;
+  currencySymbol?: string;
+  onLoadFieldMeta?: (fieldId: string) => Promise<FieldMetaResponse>;
+  onToggleOptionalField?: (field: FieldItem, ticked: boolean) => Promise<void>;
+  onGlobalSearch?: (query: string) => Promise<GlobalSearchResult[]>;
+  onMovePerson?: (req: MovePersonRequest) => Promise<boolean>;
+  onRunEvent?: (
+    event: string,
+    label: string,
+    target: string,
+    refKey?: string,
+    payload?: string,
+    payloadType?: "string" | "int" | "bool"
+  ) => Promise<void>;
+  onUpdateFreezeTarget?: (
+    ruleId: string,
+    newValue: string,
+    displayValue?: string
+  ) => void;
+}
+
+interface EditorTabDef {
+  id: string;
+  key: string;
+  label: string;
+}
+
+interface ExtendedActionDef {
+  action: string;
+  label: string;
+  hint: string;
+  danger?: boolean;
+  isNicknameModal?: boolean;
+}
+
+const PLAYER_EXTENDED_ACTIONS: ExtendedActionDef[] = [
+  {
+    action: "PersonFreezeAttributes",
+    label: "Đóng băng chỉ số Native FM27",
+    hint: "Đóng băng chỉ số trực tiếp bằng cơ chế C++ trong file save",
+  },
+  {
+    action: "PlayerMakeCaptain",
+    label: "Bổ nhiệm Đội trưởng",
+    hint: "Trao băng Đội trưởng CLB cho cầu thủ này",
+  },
+  {
+    action: "PlayerMakeViceCaptain",
+    label: "Bổ nhiệm Đội phó",
+    hint: "Trao băng Đội phó CLB cho cầu thủ này",
+  },
+  {
+    action: "PersonMoveToMyTeam",
+    label: "Chuyển ngay về CLB của tôi",
+    hint: "Chuyển nhượng tức thì sang đội bóng bạn đang dẫn dắt",
+  },
+  {
+    action: "PersonMoveToMyTeamOnLoan",
+    label: "Mượn ngay về CLB của tôi",
+    hint: "Đưa cầu thủ về CLB dưới dạng cho mượn",
+  },
+  {
+    action: "PersonMoveToMyNationalTeam",
+    label: "Gọi vào ĐTQG của tôi",
+    hint: "Triệu tập cầu thủ vào đội tuyển quốc gia bạn đang dẫn dắt",
+  },
+  {
+    action: "PersonAddPlayersToShortlist",
+    label: "Thêm vào Shortlist",
+    hint: "Đưa cầu thủ vào danh sách theo dõi (Shortlist)",
+  },
+  {
+    action: "PlayerRemoveAllBans",
+    label: "Gỡ treo giò",
+    hint: "Xóa toàn bộ án phạt thẻ & cấm thi đấu",
+  },
+  {
+    action: "PlayerRemoveAllUnhappiness",
+    label: "Xóa bất mãn",
+    hint: "Làm dịu mọi lo lắng, bất mãn & yêu cầu chuyển nhượng",
+  },
+  {
+    action: "PlayerMaximiseTacticalUnderstanding",
+    label: "Max chiến thuật 100%",
+    hint: "Đạt độ thuần thục chiến thuật tối đa ngay lập tức",
+  },
+  {
+    action: "PlayerReduceWageDemands",
+    label: "Giảm đòi hỏi lương",
+    hint: "Hạ kỳ vọng tiền lương khi gia hạn hợp đồng",
+  },
+  {
+    action: "PersonHasWorkPermit",
+    label: "Cấp Work Permit",
+    hint: "Cấp giấy phép lao động hợp lệ để thi đấu",
+  },
+  {
+    action: "EventFmxChangeNickname",
+    label: "Đổi biệt danh",
+    hint: "Đặt hoặc thay đổi biệt danh hiển thị trong FM27",
+    isNicknameModal: true,
+  },
+  {
+    action: "PersonReleaseClubFreeTransfer",
+    label: "Giải phóng tự do khỏi CLB",
+    hint: "Chấm dứt hợp đồng CLB hiện tại thành cầu thủ tự do",
+    danger: true,
+  },
+  {
+    action: "PersonTerminateNationContract",
+    label: "Kết thúc HĐ ĐTQG",
+    hint: "Kết thúc hợp đồng / đợt triệu tập với đội tuyển quốc gia",
+    danger: true,
+  },
+];
+
+const STAFF_EXTENDED_ACTIONS: ExtendedActionDef[] = [
+  {
+    action: "PersonFreezeAttributes",
+    label: "Đóng băng chỉ số Native FM27",
+    hint: "Đóng băng chỉ số trực tiếp bằng cơ chế C++ trong file save",
+  },
+  {
+    action: "PersonMoveToMyTeam",
+    label: "Chuyển ngay về CLB của tôi",
+    hint: "Đưa nhân viên này sang CLB bạn đang dẫn dắt",
+  },
+  {
+    action: "PersonMoveToMyNationalTeam",
+    label: "Gọi vào ĐTQG của tôi",
+    hint: "Bổ nhiệm vào ban huấn luyện ĐTQG của bạn",
+  },
+  {
+    action: "PersonAddNonPlayersToShortlist",
+    label: "Thêm vào Shortlist",
+    hint: "Đưa nhân viên vào danh sách theo dõi (Shortlist)",
+  },
+  {
+    action: "EventFmxChangeNickname",
+    label: "Đổi biệt danh",
+    hint: "Đặt hoặc thay đổi biệt danh hiển thị trong FM27",
+    isNicknameModal: true,
+  },
+  {
+    action: "PersonReleaseClubFreeTransfer",
+    label: "Giải phóng tự do khỏi CLB",
+    hint: "Chấm dứt hợp đồng CLB hiện tại thành nhân viên tự do",
+    danger: true,
+  },
+  {
+    action: "PersonTerminateNationContract",
+    label: "Kết thúc HĐ ĐTQG",
+    hint: "Kết thúc hợp đồng với đội tuyển quốc gia",
+    danger: true,
+  },
+];
+
+const CLUB_COLOR_SWATCHES = [
+  { name: "Man Utd Red", hex: "#DA291C" },
+  { name: "Chelsea Blue", hex: "#034694" },
+  { name: "Real White", hex: "#F8FAFC" },
+  { name: "Dortmund Yellow", hex: "#FDE100" },
+  { name: "Celtic Green", hex: "#018749" },
+  { name: "Obsidian", hex: "#111827" },
+  { name: "Gold", hex: "#D4AF37" },
+  { name: "Sky Blue", hex: "#6CABDD" },
+] as const;
+
+const CLUB_BALANCE_RX =
+  /\b(so du|so du tong|overall balance|balance)\b/i;
+const CLUB_BALANCE_EXCLUDE_RX =
+  /\b(remaining|con lai|luong|wage|no|debt|ve|ticket)\b/i;
+const CLUB_TRANSFER_BUDGET_RX =
+  /\b(ngan sach chuyen nhuong|transfer budget)\b/i;
+const CLUB_TRANSFER_EXCLUDE_RX =
+  /\b(remaining|con lai|phan tram|percentage|ty le)\b/i;
+
+const STAFF_EXCLUDE_PATH_RX =
+  /(chi so an|hidden|vai tro nhan vien|staff role|xu huong|tendenc|vi tri|position)/i;
+
+const DOB_FIELD_RX = /\b(ngay sinh|date of birth|dob|birthday|birth date)\b/i;
+const CONTRACT_EXPIRY_FIELD_RX =
+  /\b(het han|han hop dong|expir|contract end|ket thuc)\b/i;
+
+function numTone(val: number, min: number, max: number, dark: boolean): string {
+  const ratio = (val - min) / Math.max(1, max - min);
+  if (ratio >= 0.8) return dark ? "text-[#30d158]" : "text-[#15803d]";
+  if (ratio >= 0.65) return dark ? "text-[#38bdf8]" : "text-[#0369a1]";
+  if (ratio >= 0.45) return dark ? "text-[#f4b731]" : "text-[#b45309]";
+  return "ink-muted";
+}
+
+function barTone(val: number, min: number, max: number): string {
+  const ratio = (val - min) / Math.max(1, max - min);
+  if (ratio >= 0.8) return "#22d36b";
+  if (ratio >= 0.65) return "#38bdf8";
+  if (ratio >= 0.45) return "#f4b731";
+  return "#6e778c";
+}
+
+function fatigueTone(val: number, dark: boolean): { text: string; bar: string; label: string } {
+  if (val <= 0) {
+    return {
+      text: dark ? "text-[#30d158]" : "text-[#15803d]",
+      bar: "#22d36b",
+      label: "Sung mãn",
+    };
+  }
+  if (val <= 250) {
+    return {
+      text: dark ? "text-[#38bdf8]" : "text-[#0369a1]",
+      bar: "#38bdf8",
+      label: "Ổn định",
+    };
+  }
+  if (val <= 600) {
+    return {
+      text: dark ? "text-[#f4b731]" : "text-[#b45309]",
+      bar: "#f4b731",
+      label: "Hơi mệt",
+    };
+  }
+  return {
+    text: dark ? "text-[#ff6b72]" : "text-[#dc2626]",
+    bar: "#ff4d57",
+    label: "Quá tải",
+  };
+}
+
+function isFloatNumericField(f: FieldItem): boolean {
+  if (f.step !== undefined && !Number.isInteger(f.step)) return true;
+  return /^-?\d+\.\d+$/.test((f.value ?? "").trim());
+}
+
+function clampSafeNumeric(
+  raw: string,
+  fallback: string,
+  min?: number,
+  max?: number,
+  skipZero = false,
+  isFloat = false
+): string {
+  const trimmed = raw.trim();
+  if (
+    trimmed === "" ||
+    trimmed === "-" ||
+    trimmed === "+" ||
+    trimmed === "." ||
+    trimmed === "-."
+  ) {
+    return fallback;
+  }
+  const parsed = isFloat ? parseFloat(trimmed) : parseInt(trimmed, 10);
+  if (Number.isNaN(parsed) || !Number.isFinite(parsed)) return fallback;
+  let next = parsed;
+  if (min !== undefined) next = Math.max(min, next);
+  if (max !== undefined) next = Math.min(max, next);
+  if (skipZero && next === 0) next = 1;
+  return String(next);
+}
+
+function calcRemainingContractLabel(
+  isoDate: string,
+  refYear?: number
+): string | null {
+  if (!isValidIsoDate(isoDate)) return null;
+  const targetYear = parseInt(isoDate.slice(0, 4), 10);
+  const currentYear =
+    refYear !== undefined && Number.isFinite(refYear)
+      ? Math.floor(refYear)
+      : new Date().getFullYear();
+  const diff = targetYear - currentYear;
+  if (diff > 0) return `Còn ~${diff} năm`;
+  if (diff === 0) return "Hết hạn năm nay";
+  return `Đã qua ${Math.abs(diff)} năm`;
+}
+
+function parseRgba(src: string): { r: number; g: number; b: number; hex: string } | null {
+  const m = src.match(/RGBA\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  if (!m) return null;
+  const r = Math.max(0, Math.min(255, Number(m[1])));
+  const g = Math.max(0, Math.min(255, Number(m[2])));
+  const b = Math.max(0, Math.min(255, Number(m[3])));
+  const hex = `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`.toUpperCase();
+  return { r, g, b, hex };
+}
+
+function isCompactNumericAttr(f: FieldItem): boolean {
+  return (
+    f.semanticType === "attr20" ||
+    (f.semanticType === "number" && f.max !== undefined && f.max <= 200)
+  );
+}
+
+function EditorSkeleton() {
+  return (
+    <div className="space-y-4 pb-16 animate-enter" aria-busy="true" aria-label="Đang tải dữ liệu FM27">
+      {/* Hero Skeleton */}
+      <section className="surface-hero rounded-[18px] px-6 py-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+          <div className="flex items-center gap-5 flex-1 min-w-0">
+            <div className="w-[88px] h-[88px] rounded-[16px] skeleton shrink-0" />
+            <div className="flex-1 min-w-0 space-y-3">
+              <div className="flex items-center gap-2">
+                <div className="h-5 w-20 rounded-full skeleton" />
+                <div className="h-5 w-24 rounded-full skeleton" />
+                <div className="h-5 w-24 rounded-full skeleton" />
+              </div>
+              <div className="h-7 w-64 max-w-full rounded-[10px] skeleton" />
+              <div className="flex flex-wrap gap-2 pt-0.5">
+                <div className="h-8 w-36 rounded-[10px] skeleton" />
+                <div className="h-8 w-24 rounded-[10px] skeleton" />
+                <div className="h-8 w-32 rounded-[10px] skeleton" />
+                <div className="h-8 w-24 rounded-[10px] skeleton" />
+              </div>
+            </div>
+          </div>
+          <div className="w-[172px] h-[172px] rounded-full skeleton shrink-0 self-center" />
+        </div>
+      </section>
+
+      {/* Tabs + Search Skeleton */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="h-10 w-[440px] max-w-full rounded-[12px] skeleton" />
+        <div className="h-9 w-64 rounded-[10px] skeleton" />
+      </div>
+
+      {/* 3-Column Inspector Skeleton */}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+        {[0, 1, 2].map((col) => (
+          <div key={col} className="surface-card rounded-[16px] overflow-hidden">
+            <div className="surface-elevated px-4 py-3 flex items-center justify-between">
+              <div className="h-3.5 w-24 rounded skeleton" />
+              <div className="h-3.5 w-12 rounded skeleton" />
+            </div>
+            <div className="p-2 space-y-1.5">
+              {Array.from({ length: 9 }).map((_, idx) => (
+                <div key={idx} className="flex items-center gap-3 px-2 py-1.5">
+                  <div className="h-3.5 w-28 rounded skeleton shrink-0" />
+                  <div className="h-2 flex-1 rounded-full skeleton" />
+                  <div className="h-5 w-8 rounded skeleton shrink-0" />
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="flex items-center justify-center gap-2 text-[12px] ink-muted pt-1">
+        <Loader2 className="w-3.5 h-3.5 text-accent animate-spin" />
+        <span>Đang đọc dữ liệu trực tiếp từ nhân C++ của FM27...</span>
+      </div>
+    </div>
+  );
+}
+
+export const EntityEditor: React.FC<EntityEditorProps> = ({
+  entity,
+  loading,
+  applying,
+  instantMode,
+  drafts,
+  initialSubTab,
+  presets,
+  entityVaultMap,
+  entityFreezeMap,
+  onChangeField,
+  onBatchChangeFields,
+  onDiscardSingleDraft,
+  onApplyBatch,
+  onDiscardDrafts,
+  onReload,
+  onRunEntityAction,
+  onSavePreset,
+  onApplyPreset,
+  onRestoreField,
+  onRestoreEntityAll,
+  onToggleFreezeField,
+  onOpenVault,
+  dark,
+  connected = true,
+  gameDate,
+  currencySymbol = "£",
+  onLoadFieldMeta,
+  onToggleOptionalField,
+  onGlobalSearch,
+  onMovePerson,
+  onRunEvent,
+  onUpdateFreezeTarget,
+}) => {
+  const isClub = entity?.kind === "club";
+  const isCompetition = entity?.kind === "competition";
+  const isNation = entity?.kind === "nation";
+  const isNationalTeam = entity?.kind === "national_team";
+  const isNationLike = isNation || isNationalTeam;
+  const isPerson = entity?.kind === "person";
+  const isPlayer = isPerson && Boolean(entity?.isPlayer);
+  const isStaff = isPerson && !isPlayer;
+
+  const isGk = useMemo(() => (entity ? isGoalkeeperEntity(entity) : false), [entity]);
+
+  const tabs: EditorTabDef[] = useMemo(() => {
+    if (isClub) {
+      return [
+        { id: "primary", key: "finances", label: "Tài chính" },
+        { id: "facilities", key: "facilities", label: "Cơ sở vật chất & Sân" },
+        { id: "details", key: "details", label: "Chi tiết & Danh tiếng" },
+        { id: "all", key: "all", label: "Tất cả" },
+      ];
+    }
+    if (isCompetition) {
+      return [
+        { id: "primary", key: "details", label: "Chi tiết & Danh tiếng" },
+        { id: "finances", key: "finances", label: "Tài chính & Tiền thưởng" },
+        { id: "rules", key: "rules", label: "Luật & Quy định" },
+        { id: "all", key: "all", label: "Tất cả" },
+      ];
+    }
+    if (isNationalTeam) {
+      return [
+        { id: "primary", key: "details", label: "Chi tiết & Danh tiếng" },
+        { id: "youth", key: "youth", label: "Đội trẻ & Xếp hạng" },
+        { id: "finances", key: "finances", label: "Tài chính & Liên đoàn" },
+        { id: "all", key: "all", label: "Tất cả" },
+      ];
+    }
+    if (isNation) {
+      return [
+        { id: "primary", key: "details", label: "Chi tiết & Danh tiếng" },
+        { id: "youth", key: "youth", label: "Đào tạo trẻ & Xếp hạng" },
+        { id: "finances", key: "finances", label: "Kinh tế & Tài chính" },
+        { id: "all", key: "all", label: "Tất cả" },
+      ];
+    }
+    if (isPlayer) {
+      return [
+        { id: "primary", key: "attributes", label: isGk ? "Thủ môn & CA/PA" : "Chỉ số & CA/PA" },
+        { id: "hidden", key: "hidden", label: "Chỉ số ẩn" },
+        { id: "positions", key: "positions", label: "Vị trí & 2 Chân" },
+        { id: "traits", key: "traits", label: "Thể lực & Traits" },
+        { id: "details", key: "details", label: "Hồ sơ & Hợp đồng" },
+        { id: "all", key: "all", label: "Tất cả" },
+      ];
+    }
+    return [
+      { id: "primary", key: "coaching", label: "Năng lực & Huấn luyện" },
+      { id: "hidden", key: "hidden", label: "Chỉ số ẩn & Xu hướng" },
+      { id: "roles", key: "roles", label: "Vai trò nhân viên" },
+      { id: "details", key: "details", label: "Hồ sơ" },
+      { id: "all", key: "all", label: "Tất cả" },
+    ];
+  }, [isClub, isCompetition, isNation, isNationalTeam, isPlayer, isGk]);
+
+  const [subTab, setSubTab] = useState<string>(() => {
+    const matched = initialSubTab
+      ? tabs.find((t) => t.id === initialSubTab || t.key === initialSubTab)
+      : undefined;
+    return matched ? matched.id : "primary";
+  });
+  const [filter, setFilter] = useState("");
+  const [presetName, setPresetName] = useState("");
+  const [savingPreset, setSavingPreset] = useState(false);
+  const [showPresetModal, setShowPresetModal] = useState(false);
+  const [showMoreActions, setShowMoreActions] = useState(false);
+  const [confirmDangerAction, setConfirmDangerAction] = useState<string | null>(null);
+  const [showDiffPreview, setShowDiffPreview] = useState(false);
+  const [copiedUid, setCopiedUid] = useState(false);
+  const [runningAction, setRunningAction] = useState<string | null>(null);
+  const [restoringAll, setRestoringAll] = useState(false);
+  const [scrubPreview, setScrubPreview] = useState<{ fieldId: string; value: number } | null>(null);
+
+  // Smooth range slider drag state (commits ONE undo step on release!)
+  const [sliderDrag, setSliderDrag] = useState<{ fieldId: string; value: string } | null>(null);
+  const sliderDragRef = useRef<{ field: FieldItem; value: string } | null>(null);
+
+  // Native Color Picker text draft & debounced wheel preview (keyed by stableKey)
+  const [colorTextDrafts, setColorTextDrafts] = useState<Record<string, string>>({});
+  const [colorPickerPreview, setColorPickerPreview] = useState<{
+    fieldKey: string;
+    value: string;
+  } | null>(null);
+  const colorCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingColorCommitRef = useRef<{ field: FieldItem; value: string } | null>(null);
+
+  // Native Date Picker intermediate typing buffer (keyed by stableKey so typing "2" -> "0002-.." never wipes typing or commits)
+  const [dateTextDrafts, setDateTextDrafts] = useState<Record<string, string>>({});
+
+  // Lazy-loaded Enum options cache + error + Optional field toggle state (ALL keyed by stableKey!)
+  const [openEnumKey, setOpenEnumKey] = useState<string | null>(null);
+  const [enumSearch, setEnumSearch] = useState("");
+  const [fieldMetaCache, setFieldMetaCache] = useState<Map<string, FieldMetaResponse>>(
+    () => new Map()
+  );
+  const [fieldMetaError, setFieldMetaError] = useState<Record<string, string>>({});
+  const [loadingMetaKey, setLoadingMetaKey] = useState<string | null>(null);
+  const [optionalTickedOverride, setOptionalTickedOverride] = useState<Record<string, boolean>>(
+    {}
+  );
+  const [togglingOptionalKey, setTogglingOptionalKey] = useState<string | null>(null);
+  const activeEntityRefKeyRef = useRef<string | undefined>(entity?.refKey);
+  activeEntityRefKeyRef.current = entity?.refKey;
+
+  // Transfer / Loan Modal state
+  const [showTransferModal, setShowTransferModal] = useState(false);
+  const [transferMode, setTransferMode] = useState<"permanent" | "loan">("permanent");
+  const [transferClubQuery, setTransferClubQuery] = useState("");
+  const [transferClubResults, setTransferClubResults] = useState<GlobalSearchResult[]>([]);
+  const [transferSearching, setTransferSearching] = useState(false);
+  const [transferSearchError, setTransferSearchError] = useState<string | null>(null);
+  const [transferFormError, setTransferFormError] = useState<string | null>(null);
+  const [selectedTransferClub, setSelectedTransferClub] = useState<GlobalSearchResult | null>(null);
+  const [transferFee, setTransferFee] = useState("");
+  const [transferSquadNumber, setTransferSquadNumber] = useState("");
+  const [submittingTransfer, setSubmittingTransfer] = useState(false);
+  const submittingTransferRef = useRef(false);
+  const transferSearchSeqRef = useRef(0);
+
+  // Nickname Modal state (EventFmxChangeNickname)
+  const [showNicknameModal, setShowNicknameModal] = useState(false);
+  const [nicknameInput, setNicknameInput] = useState("");
+  const [nicknameError, setNicknameError] = useState<string | null>(null);
+  const [submittingNickname, setSubmittingNickname] = useState(false);
+  const submittingNicknameRef = useRef(false);
+
+  const refYear = useMemo(() => {
+    const trimmed = (gameDate ?? "").trim();
+    if (isValidIsoDate(trimmed)) {
+      return parseInt(trimmed.slice(0, 4), 10);
+    }
+    const yearMatch = /\b(19\d{2}|20\d{2}|21\d{2})\b/.exec(trimmed);
+    if (yearMatch) {
+      return parseInt(yearMatch[1], 10);
+    }
+    return new Date().getFullYear();
+  }, [gameDate]);
+
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tabsRef = useRef<EditorTabDef[]>(tabs);
+  tabsRef.current = tabs;
+  const scrubPreviewRef = useRef<{ fieldId: string; value: number } | null>(null);
+  const editedInSessionRef = useRef<Map<string, string>>(new Map());
+  const focusedFieldIdRef = useRef<string | null>(null);
+  const prevEntityFieldValsRef = useRef<Map<string, string>>(new Map());
+  const enumBaselineRef = useRef<Map<string, { value: string; displayValue: string }>>(
+    new Map()
+  );
+  const enumBaselineEntityKeyRef = useRef<string | undefined>(undefined);
+
+  const commitSliderDragRef = useRef<() => void>(() => {});
+  commitSliderDragRef.current = () => {
+    const pending = sliderDragRef.current;
+    if (!pending) return;
+    sliderDragRef.current = null;
+    setSliderDrag(null);
+    const currentCommitted =
+      drafts[pending.field.id] !== undefined ? drafts[pending.field.id] : pending.field.value;
+    if (pending.value !== currentCommitted) {
+      editedInSessionRef.current.delete(pending.field.id);
+      onChangeField(pending.field, pending.value);
+    }
+  };
+
+  const flushPendingColorCommitRef = useRef<() => void>(() => {});
+  flushPendingColorCommitRef.current = () => {
+    if (colorCommitTimerRef.current) {
+      clearTimeout(colorCommitTimerRef.current);
+      colorCommitTimerRef.current = null;
+    }
+    const pending = pendingColorCommitRef.current;
+    if (!pending) return;
+    pendingColorCommitRef.current = null;
+    setColorPickerPreview(null);
+    const liveField =
+      entity?.fields.find((item) => item.stableKey === pending.field.stableKey) ??
+      pending.field;
+    const currentCommitted =
+      drafts[liveField.id] !== undefined ? drafts[liveField.id] : liveField.value;
+    if (pending.value !== currentCommitted) {
+      editedInSessionRef.current.delete(liveField.id);
+      onChangeField(liveField, pending.value);
+    }
+  };
+
+  // Window release listeners so range slider drags always commit cleanly even if released outside
+  const isSliderDragging = sliderDrag !== null;
+  useEffect(() => {
+    if (!isSliderDragging) return;
+    const handlePointerEnd = () => commitSliderDragRef.current();
+    window.addEventListener("pointerup", handlePointerEnd);
+    window.addEventListener("mouseup", handlePointerEnd);
+    window.addEventListener("touchend", handlePointerEnd);
+    return () => {
+      window.removeEventListener("pointerup", handlePointerEnd);
+      window.removeEventListener("mouseup", handlePointerEnd);
+      window.removeEventListener("touchend", handlePointerEnd);
+    };
+  }, [isSliderDragging]);
+
+  // Reset stale UI state cleanly whenever entity or requested initialSubTab changes
+  useEffect(() => {
+    setFilter("");
+    setShowPresetModal(false);
+    setShowMoreActions(false);
+    setConfirmDangerAction(null);
+    setShowDiffPreview(false);
+    setScrubPreview(null);
+    scrubPreviewRef.current = null;
+    sliderDragRef.current = null;
+    setSliderDrag(null);
+    editedInSessionRef.current.clear();
+    focusedFieldIdRef.current = null;
+    setColorTextDrafts({});
+    setColorPickerPreview(null);
+    setDateTextDrafts({});
+    pendingColorCommitRef.current = null;
+    if (colorCommitTimerRef.current) {
+      clearTimeout(colorCommitTimerRef.current);
+      colorCommitTimerRef.current = null;
+    }
+    setOpenEnumKey(null);
+    setEnumSearch("");
+    setFieldMetaCache(new Map());
+    setFieldMetaError({});
+    setLoadingMetaKey(null);
+    setOptionalTickedOverride({});
+    setTogglingOptionalKey(null);
+    setShowTransferModal(false);
+    setTransferClubQuery("");
+    setTransferClubResults([]);
+    setSelectedTransferClub(null);
+    setTransferFee("");
+    setTransferSquadNumber("");
+    setTransferSearchError(null);
+    setTransferFormError(null);
+    setShowNicknameModal(false);
+    setNicknameInput("");
+    setNicknameError(null);
+
+    const matched = initialSubTab
+      ? tabsRef.current.find((t) => t.id === initialSubTab || t.key === initialSubTab)
+      : undefined;
+    setSubTab(matched ? matched.id : "primary");
+  }, [entity?.refKey, entity?.kind, isPlayer, initialSubTab]);
+
+  useEffect(() => {
+    if (!connected && showMoreActions) {
+      setShowMoreActions(false);
+      setConfirmDangerAction(null);
+    }
+  }, [connected, showMoreActions]);
+
+  useEffect(() => {
+    editedInSessionRef.current.clear();
+  }, [instantMode]);
+
+  // Sync editedInSessionRef against entity.fields value changes when unfocused ([H5])
+  // and track initial enum (value, displayValue) baselines per entity.
+  useEffect(() => {
+    if (!entity) {
+      enumBaselineRef.current.clear();
+      enumBaselineEntityKeyRef.current = undefined;
+      prevEntityFieldValsRef.current.clear();
+      editedInSessionRef.current.clear();
+      return;
+    }
+
+    const nextFieldVals = new Map<string, string>();
+    const validIds = new Set<string>();
+    for (const f of entity.fields) {
+      validIds.add(f.id);
+      nextFieldVals.set(f.id, f.value);
+      const prevVal = prevEntityFieldValsRef.current.get(f.id);
+      if (prevVal !== undefined && prevVal !== f.value && focusedFieldIdRef.current !== f.id) {
+        editedInSessionRef.current.delete(f.id);
+      }
+    }
+    for (const key of Array.from(editedInSessionRef.current.keys())) {
+      if (!validIds.has(key)) {
+        editedInSessionRef.current.delete(key);
+      }
+    }
+    prevEntityFieldValsRef.current = nextFieldVals;
+
+    if (enumBaselineEntityKeyRef.current !== entity.refKey) {
+      enumBaselineRef.current.clear();
+      enumBaselineEntityKeyRef.current = entity.refKey;
+    }
+    for (const f of entity.fields) {
+      if (f.semanticType !== "enum" && f.kind !== "enum") continue;
+      const key = `${entity.refKey}::${f.stableKey}`;
+      const existing = enumBaselineRef.current.get(key);
+      if (!existing || f.displayValue !== existing.displayValue) {
+        enumBaselineRef.current.set(key, {
+          value: f.value,
+          displayValue: f.displayValue,
+        });
+      }
+    }
+
+    // Clear optimistic optional overrides once entity reflects live isOptionalFieldTicked
+    setOptionalTickedOverride((prev) => {
+      const keys = Object.keys(prev);
+      if (keys.length === 0) return prev;
+      let changed = false;
+      const next = { ...prev };
+      for (const f of entity.fields) {
+        if (
+          f.stableKey in next &&
+          f.isOptionalFieldTicked !== undefined &&
+          f.isOptionalFieldTicked === next[f.stableKey]
+        ) {
+          delete next[f.stableKey];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [entity]);
+
+  // Dismiss "Lệnh mở rộng" popover on outside click or Escape
+  useEffect(() => {
+    if (!showMoreActions) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setShowMoreActions(false);
+        setConfirmDangerAction(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === "Escape") {
+        setShowMoreActions(false);
+        setConfirmDangerAction(null);
+      }
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onMouseDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [showMoreActions]);
+
+  // Dismiss Preset tray, Diff preview, Enum dropdown, Transfer & Nickname modals on Escape ([L2])
+  const hasClosableOverlay =
+    showTransferModal ||
+    showNicknameModal ||
+    Boolean(openEnumKey) ||
+    showPresetModal ||
+    showDiffPreview;
+
+  useEffect(() => {
+    if (!hasClosableOverlay) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key !== "Escape") return;
+      if (showTransferModal) {
+        if (!submittingTransferRef.current && !submittingTransfer) {
+          setShowTransferModal(false);
+        }
+        return;
+      }
+      if (showNicknameModal) {
+        if (!submittingNicknameRef.current && !submittingNickname) {
+          setShowNicknameModal(false);
+        }
+        return;
+      }
+      if (openEnumKey) {
+        setOpenEnumKey(null);
+        return;
+      }
+      if (showPresetModal) {
+        setShowPresetModal(false);
+        return;
+      }
+      if (showDiffPreview) {
+        setShowDiffPreview(false);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [
+    hasClosableOverlay,
+    showTransferModal,
+    showNicknameModal,
+    openEnumKey,
+    showPresetModal,
+    showDiffPreview,
+    submittingTransfer,
+    submittingNickname,
+  ]);
+
+  // Live debounced club search for Transfer / Loan modal
+  useEffect(() => {
+    if (!showTransferModal || !onGlobalSearch) return;
+    if (!connected) {
+      transferSearchSeqRef.current += 1;
+      setTransferSearching(false);
+      setTransferSearchError("Chưa kết nối FM27 — không thể tìm CLB.");
+      return;
+    }
+    const q = transferClubQuery.trim();
+    if (q.length < 2) {
+      transferSearchSeqRef.current += 1;
+      setTransferClubResults([]);
+      setTransferSearching(false);
+      setTransferSearchError(null);
+      return;
+    }
+
+    const seq = ++transferSearchSeqRef.current;
+    setTransferSearching(true);
+    setTransferSearchError(null);
+
+    const timer = setTimeout(async () => {
+      try {
+        const res = await onGlobalSearch(q);
+        if (transferSearchSeqRef.current !== seq) return;
+        const clubs = Array.isArray(res) ? res.filter((r) => r.kind === "club") : [];
+        setTransferClubResults(clubs);
+      } catch (err) {
+        if (transferSearchSeqRef.current !== seq) return;
+        setTransferClubResults([]);
+        const msg = err instanceof Error && err.message.trim() ? err.message.trim() : "";
+        setTransferSearchError(
+          msg || "Không thể tìm CLB lúc này — kiểm tra kết nối FM27 Bridge."
+        );
+      } finally {
+        if (transferSearchSeqRef.current === seq) {
+          setTransferSearching(false);
+        }
+      }
+    }, 220);
+
+    return () => clearTimeout(timer);
+  }, [showTransferModal, transferClubQuery, onGlobalSearch, connected]);
+
+  // Cleanup timers on unmount
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      if (colorCommitTimerRef.current) clearTimeout(colorCommitTimerRef.current);
+    };
+  }, []);
+
+  const activeTabObj =
+    tabs.find((t) => t.id === subTab || t.key === subTab) ?? tabs[0];
+
+  const fieldById = useMemo(() => {
+    const map = new Map<string, FieldItem>();
+    if (entity) {
+      for (const f of entity.fields) {
+        map.set(f.id, f);
+      }
+    }
+    return map;
+  }, [entity]);
+
+  // Pending changed drafts (filtered to genuine changes)
+  const pendingDraftEntries = useMemo(() => {
+    const list: Array<{ fieldId: string; field: FieldItem; nextValue: string }> = [];
+    for (const [fieldId, nextValue] of Object.entries(drafts)) {
+      const f = fieldById.get(fieldId);
+      if (!f) continue;
+      if (nextValue === f.value) continue;
+      list.push({ fieldId, field: f, nextValue });
+    }
+    return list;
+  }, [drafts, fieldById]);
+
+  const pendingCount = pendingDraftEntries.length;
+
+  useEffect(() => {
+    if (pendingCount === 0 && showDiffPreview) {
+      setShowDiffPreview(false);
+    }
+  }, [pendingCount, showDiffPreview]);
+
+  const activeVaultCount = useMemo(
+    () => Object.values(entityVaultMap).filter((r) => !r.restored).length,
+    [entityVaultMap]
+  );
+
+  // Preset category matching
+  const presetCategory = useMemo(() => {
+    if (isClub) return "Club";
+    if (isCompetition) return "Competition";
+    if (isNationLike) return "Nation";
+    if (isPlayer) return "Player";
+    return "Staff";
+  }, [isClub, isCompetition, isNationLike, isPlayer]);
+
+  const builtInCategoryPresets = useMemo(
+    () =>
+      BUILT_IN_PRESETS.filter(
+        (p) => p.category.toLowerCase() === presetCategory.toLowerCase()
+      ),
+    [presetCategory]
+  );
+
+  const customCategoryPresets = useMemo(
+    () =>
+      presets.filter(
+        (p) => !p.builtIn && p.category.toLowerCase() === presetCategory.toLowerCase()
+      ),
+    [presets, presetCategory]
+  );
+
+  // Clean Skeleton Loading Overlay whenever loading is true (NEVER leave previous entity editable!)
+  if (loading) {
+    return <EditorSkeleton />;
+  }
+
+  if (!entity) {
+    return (
+      <div className="surface-card rounded-[18px] px-8 py-16 text-center animate-enter">
+        <div className="w-12 h-12 rounded-[14px] surface-elevated mx-auto mb-3.5 flex items-center justify-center">
+          <Sparkles className="w-5 h-5 text-accent" />
+        </div>
+        <div className="text-[15.5px] font-bold ink-primary mb-1">
+          Chưa chọn đối tượng chỉnh sửa
+        </div>
+        <div className="text-[12.5px] ink-secondary max-w-md mx-auto leading-relaxed">
+          Chọn một cầu thủ từ Đội hình, tìm kiếm trong Database, hoặc bấm{" "}
+          <span className="font-semibold ink-primary">&ldquo;Đọc màn hình FM27&rdquo;</span>{" "}
+          trên thanh công cụ để tải trực tiếp từ game.
+        </div>
+      </div>
+    );
+  }
+
+  const getValue = (f: FieldItem): string =>
+    drafts[f.id] !== undefined ? drafts[f.id] : f.value;
+
+  const commitFieldChange = (f: FieldItem, nextValue: string) => {
+    editedInSessionRef.current.delete(f.id);
+    onChangeField(f, nextValue);
+  };
+
+  const commitBatchChanges = (changes: Array<{ field: FieldItem; value: string }>) => {
+    for (const item of changes) {
+      editedInSessionRef.current.delete(item.field.id);
+    }
+    onBatchChangeFields(changes);
+  };
+
+  const getVaultRecord = (f: FieldItem): VaultRecord | undefined => {
+    const rec =
+      entityVaultMap[f.stableKey] ??
+      entityVaultMap[`${f.path}::${f.name}`] ??
+      entityVaultMap[f.id] ??
+      entityVaultMap[f.stableKey.toLowerCase()];
+    return rec && !rec.restored ? rec : undefined;
+  };
+
+  // Detect BOTH enabled and paused FreezeRules for a field ([C4] & [M4])
+  const getFreezeRule = (f: FieldItem): FreezeRule | undefined => {
+    return (
+      entityFreezeMap[f.stableKey] ??
+      entityFreezeMap[`${f.path}::${f.name}`] ??
+      entityFreezeMap[f.id] ??
+      entityFreezeMap[f.stableKey.toLowerCase()]
+    );
+  };
+
+  const hasFreezeValueConflict = (
+    f: FieldItem,
+    currentVal: string,
+    rule?: FreezeRule
+  ): boolean => {
+    if (!rule || !rule.enabled) return false;
+    const trimmed = currentVal.trim();
+    if (trimmed === "" || trimmed === "-" || trimmed === "+") return false;
+    return (
+      normalizeComparableValue(f, trimmed) !==
+      normalizeComparableValue(f, rule.targetValue)
+    );
+  };
+
+  const isSearching = filter.trim().length > 0;
+
+  // Non-empty displayable fields
+  const allDisplayableFields = entity.fields.filter(
+    (f) => !(f.kind === "null" && !f.value && !f.displayValue)
+  );
+
+  // Global search across ALL tabs when filter is non-empty!
+  const visibleFields = allDisplayableFields.filter((f) => {
+    if (isSearching) {
+      return matchesQuery(
+        `${f.name} ${f.path} ${cleanPathLabel(f.path)} ${f.displayValue}`,
+        filter
+      );
+    }
+    if (activeTabObj.key === "all") return true;
+    return classifyEditorTab(f, entity.kind, isPlayer) === activeTabObj.key;
+  });
+
+  // Tab counts for quiet navigation awareness
+  const tabCounts: Record<string, number> = {};
+  for (const t of tabs) {
+    if (t.key === "all") {
+      tabCounts[t.id] = allDisplayableFields.length;
+    } else {
+      tabCounts[t.id] = allDisplayableFields.filter(
+        (f) => classifyEditorTab(f, entity.kind, isPlayer) === t.key
+      ).length;
+    }
+  }
+
+  // Key header metrics (live reflecting drafts — strictly ability200, never Staff Judging!)
+  const caField = entity.fields.find((f) => {
+    if (f.semanticType !== "ability200") return false;
+    const n = normalizeSearch(f.name);
+    if (/\b(danh gia|judg\w*)\b/i.test(n)) return false;
+    return (
+      /^(current ability|nang luc hien tai|kha nang hien tai|diem ca|ca)$/i.test(n) ||
+      (/\b(current ability|nang luc hien tai)\b/i.test(n) &&
+        !/\b(recommended|de xuat)\b/i.test(n))
+    );
+  });
+
+  const paField = entity.fields.find((f) => {
+    if (f.semanticType !== "ability200") return false;
+    const n = normalizeSearch(f.name);
+    if (/\b(danh gia|judg\w*)\b/i.test(n)) return false;
+    return (
+      /^(potential ability|tiem nang|nang luc tiem nang|kha nang tiem nang|diem pa|pa)$/i.test(
+        n
+      ) || /\b(potential ability|tiem nang)\b/i.test(n)
+    );
+  });
+
+  const repField =
+    entity.fields.find((f) => {
+      if (f.semanticType !== "reputation10k") return false;
+      const n = normalizeSearch(f.name);
+      return /^(reputation|danh tieng|uy tin|current reputation|danh tieng hien tai)$/i.test(n);
+    }) ?? entity.fields.find((f) => f.semanticType === "reputation10k");
+
+  const liveCa = caField
+    ? parseInt(getValue(caField) || "0", 10) || 0
+    : entity.ca ?? 0;
+  const livePa = paField
+    ? parseInt(getValue(paField) || "0", 10) || 0
+    : entity.pa ?? 0;
+  const liveRep = repField
+    ? parseInt(getValue(repField) || "0", 10) || 0
+    : entity.reputation ?? 0;
+
+  const radarAxes = computeRadarAxes(entity, getValue);
+  const attrLoad = isPlayer ? estimateAttributeLoad(entity.fields, getValue) : null;
+  const paBadge = formatPotentialBadge(livePa);
+
+  const entityKindLabel = isClub
+    ? "Câu lạc bộ"
+    : isCompetition
+    ? "Giải đấu"
+    : isNationalTeam
+    ? "Đội tuyển QG"
+    : isNation
+    ? "Quốc gia"
+    : isPlayer
+    ? isGk
+      ? "Thủ môn"
+      : "Cầu thủ"
+    : "HLV / Nhân viên";
+
+  // Helper: copy UID to clipboard
+  const handleCopyUid = async () => {
+    const text = String(entity.uid);
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // Fallback for restricted WebView clipboard contexts
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand("copy");
+      } catch {
+        // Ignore
+      }
+      document.body.removeChild(ta);
+    }
+    setCopiedUid(true);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setCopiedUid(false), 1600);
+  };
+
+  // Safe async entity action wrapper
+  const executeEntityAction = async (action: string, label: string) => {
+    if (runningAction) return;
+    setRunningAction(action);
+    try {
+      await onRunEntityAction(action, label);
+    } finally {
+      setRunningAction(null);
+    }
+  };
+
+  const handleSavePresetSubmit = async () => {
+    const trimmed = presetName.trim();
+    if (!trimmed || savingPreset) return;
+    setSavingPreset(true);
+    try {
+      await onSavePreset(trimmed);
+      setPresetName("");
+      setShowPresetModal(false);
+    } finally {
+      setSavingPreset(false);
+    }
+  };
+
+  const handleRestoreEntityAllClick = async () => {
+    if (restoringAll) return;
+    setRestoringAll(true);
+    try {
+      await onRestoreEntityAll();
+    } finally {
+      setRestoringAll(false);
+    }
+  };
+
+  // =========================================================================
+  // Contextual 1-Click Batch Presets (ALL call onBatchChangeFields in 1 batch!)
+  // =========================================================================
+
+  // Player: Siêu sao 195/200 (CA=195, PA=200, ONLY isCorePlayerAttr20 -> 18, skip GK Eccentricity, negatives -> 1)
+  const applyPlayerSuperstar = () => {
+    const changes: Array<{ field: FieldItem; value: string }> = [];
+    if (paField && !paField.isReadOnly) {
+      changes.push({ field: paField, value: "200" });
+    }
+    if (caField && !caField.isReadOnly) {
+      changes.push({ field: caField, value: "195" });
+    }
+    for (const f of entity.fields) {
+      if (f.isReadOnly || !isCorePlayerAttr20(f)) continue;
+      const normName = normalizeSearch(f.name);
+      if (SKIP_SUPERSTAR_ATTR_RX.test(normName)) continue;
+      const isNegative = NEGATIVE_HIDDEN_ATTR_RX.test(normName);
+      changes.push({ field: f, value: isNegative ? "1" : "18" });
+    }
+    if (changes.length > 0) commitBatchChanges(changes);
+  };
+
+  // Player: Max 20 (STRICTLY ONLY visible isCorePlayerAttr20 fields, keeping negative hidden & Eccentricity safe!)
+  const visibleCorePlayerAttrs = isPlayer
+    ? visibleFields.filter((f) => {
+        if (f.isReadOnly || !isCorePlayerAttr20(f)) return false;
+        const normName = normalizeSearch(f.name);
+        if (
+          NEGATIVE_HIDDEN_ATTR_RX.test(normName) ||
+          SKIP_SUPERSTAR_ATTR_RX.test(normName)
+        ) {
+          return false;
+        }
+        return true;
+      })
+    : [];
+
+  const applyPlayerMax20Visible = () => {
+    if (visibleCorePlayerAttrs.length === 0) return;
+    commitBatchChanges(
+      visibleCorePlayerAttrs.map((field) => ({ field, value: "20" }))
+    );
+  };
+
+  // Club: +100M Ngân sách (ONLY Balance & Transfer Budget, capped at 2B!)
+  const clubBudgetTargetFields = isClub
+    ? entity.fields.filter((f) => {
+        if (f.isReadOnly || f.semanticType !== "currency") return false;
+        const n = normalizeSearch(f.name);
+        const isBalance =
+          CLUB_BALANCE_RX.test(n) && !CLUB_BALANCE_EXCLUDE_RX.test(n);
+        const isTransfer =
+          CLUB_TRANSFER_BUDGET_RX.test(n) && !CLUB_TRANSFER_EXCLUDE_RX.test(n);
+        return isBalance || isTransfer;
+      })
+    : [];
+
+  const applyClubMoneyBoost = () => {
+    if (clubBudgetTargetFields.length === 0) return;
+    const changes = clubBudgetTargetFields.map((field) => {
+      const cur = parseInt(getValue(field) || "0", 10) || 0;
+      const next = Math.min(2_000_000_000, cur + 100_000_000);
+      return { field, value: String(next) };
+    });
+    commitBatchChanges(changes);
+  };
+
+  // Club: Max 20 Cơ sở vật chất (ALL isClubFacility20 across ENTIRE club regardless of tab!)
+  const clubFacilityFields = isClub
+    ? entity.fields.filter((f) => !f.isReadOnly && isClubFacility20(f))
+    : [];
+
+  const applyClubFacilitiesMax20 = () => {
+    if (clubFacilityFields.length === 0) return;
+    commitBatchChanges(
+      clubFacilityFields.map((field) => ({ field, value: "20" }))
+    );
+  };
+
+  // Staff: HLV Thế giới (195/200)
+  const applyStaffWorldClass = () => {
+    const changes: Array<{ field: FieldItem; value: string }> = [];
+    if (paField && !paField.isReadOnly) {
+      changes.push({ field: paField, value: "200" });
+    }
+    if (caField && !caField.isReadOnly) {
+      changes.push({ field: caField, value: "195" });
+    }
+    if (repField && !repField.isReadOnly) {
+      changes.push({ field: repField, value: String(repField.max ?? 10000) });
+    }
+    for (const f of entity.fields) {
+      if (f.isReadOnly || f.semanticType !== "attr20") continue;
+      if (STAFF_EXCLUDE_PATH_RX.test(normalizeSearch(f.path))) continue;
+      changes.push({ field: f, value: "20" });
+    }
+    if (changes.length > 0) commitBatchChanges(changes);
+  };
+
+  // Staff: Max 20 visible attr20
+  const visibleStaffAttrs = isStaff
+    ? visibleFields.filter((f) => !f.isReadOnly && f.semanticType === "attr20")
+    : [];
+
+  const applyStaffMax20Visible = () => {
+    if (visibleStaffAttrs.length === 0) return;
+    commitBatchChanges(
+      visibleStaffAttrs.map((field) => ({ field, value: "20" }))
+    );
+  };
+
+  // Competition / Nation / National Team: Max Reputation (10,000 or field max) + Nation Youth Rating (200)
+  const editableRepFields =
+    isCompetition || isNationLike
+      ? entity.fields.filter(
+          (f) => !f.isReadOnly && f.semanticType === "reputation10k"
+        )
+      : [];
+
+  const nationYouthRatingField = isNationLike
+    ? entity.fields.find(
+        (f) =>
+          !f.isReadOnly &&
+          f.kind === "number" &&
+          /\b(youth rating|chi so tre|dao tao tre)\b/i.test(normalizeSearch(f.name))
+      )
+    : undefined;
+
+  const applyMaxReputation = () => {
+    const changes: Array<{ field: FieldItem; value: string }> = [];
+    for (const f of editableRepFields) {
+      changes.push({ field: f, value: String(f.max ?? 10000) });
+    }
+    if (changes.length > 0) commitBatchChanges(changes);
+  };
+
+  // Safe numeric input handlers: accept negative sign smoothly in WebView2 ([H4]) & never revert stale session ([H5])
+  const handleNumericInputFocus = (f: FieldItem) => {
+    focusedFieldIdRef.current = f.id;
+  };
+
+  const handleNumericInputChange = (f: FieldItem, nextValue: string) => {
+    if (f.isReadOnly) return;
+    const isFloat = isFloatNumericField(f);
+    const validPattern = isFloat ? /^-?\d*\.?\d*$/ : /^-?\d*$/;
+    if (!validPattern.test(nextValue)) return;
+    if (!editedInSessionRef.current.has(f.id)) {
+      editedInSessionRef.current.set(
+        f.id,
+        drafts[f.id] !== undefined ? drafts[f.id] : f.value
+      );
+    }
+    onChangeField(f, nextValue);
+  };
+
+  const handleNumericInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (e.key === "Enter") {
+      e.preventDefault();
+      e.currentTarget.blur();
+    }
+  };
+
+  const handleNumericInputBlur = (
+    f: FieldItem,
+    currentVal: string,
+    minVal?: number,
+    maxVal?: number,
+    skipZero = false
+  ) => {
+    if (focusedFieldIdRef.current === f.id) {
+      focusedFieldIdRef.current = null;
+    }
+    if (f.isReadOnly) return;
+    const wasEdited = instantMode
+      ? editedInSessionRef.current.has(f.id)
+      : drafts[f.id] !== undefined || editedInSessionRef.current.has(f.id);
+    if (!wasEdited) return;
+    const fallback = editedInSessionRef.current.get(f.id) ?? f.value;
+    editedInSessionRef.current.delete(f.id);
+    const isFloat = isFloatNumericField(f);
+    const clamped = clampSafeNumeric(
+      currentVal,
+      fallback,
+      minVal,
+      maxVal,
+      skipZero,
+      isFloat
+    );
+    if (clamped !== currentVal) {
+      onChangeField(f, clamped);
+    }
+  };
+
+  const loadFieldMetaForField = async (f: FieldItem) => {
+    if (f.isReadOnly || !onLoadFieldMeta || !connected) return;
+    const sk = f.stableKey;
+    const targetEntityKey = entity.refKey;
+    setLoadingMetaKey(sk);
+    setFieldMetaError((prev) => {
+      if (!(sk in prev)) return prev;
+      const next = { ...prev };
+      delete next[sk];
+      return next;
+    });
+    try {
+      const meta = await onLoadFieldMeta(f.id);
+      if (activeEntityRefKeyRef.current !== targetEntityKey) return;
+      if (!meta || !meta.ok) {
+        const errMsg =
+          meta?.error?.trim() ||
+          "Không thể tải danh sách lựa chọn từ FM27 Bridge.";
+        setFieldMetaError((prev) => ({ ...prev, [sk]: errMsg }));
+        return;
+      }
+      setFieldMetaCache((prev) => {
+        const next = new Map(prev);
+        next.set(sk, meta);
+        return next;
+      });
+    } catch (err) {
+      if (activeEntityRefKeyRef.current !== targetEntityKey) return;
+      const errMsg =
+        err instanceof Error && err.message.trim()
+          ? err.message
+          : "Không thể tải danh sách lựa chọn từ FM27 Bridge.";
+      setFieldMetaError((prev) => ({ ...prev, [sk]: errMsg }));
+    } finally {
+      setLoadingMetaKey((cur) => (cur === sk ? null : cur));
+    }
+  };
+
+  const handleToggleEnumDropdown = async (f: FieldItem) => {
+    if (f.isReadOnly || !onLoadFieldMeta || !connected) return;
+    const sk = f.stableKey;
+    if (openEnumKey === sk) {
+      setOpenEnumKey(null);
+      setEnumSearch("");
+      return;
+    }
+    setOpenEnumKey(sk);
+    setEnumSearch("");
+    if (fieldMetaCache.has(sk)) return;
+    await loadFieldMetaForField(f);
+  };
+
+  const handleToggleOptionalClick = async (f: FieldItem, currentTicked: boolean) => {
+    if (f.isReadOnly || !onToggleOptionalField || !connected || togglingOptionalKey) {
+      return;
+    }
+    const sk = f.stableKey;
+    const nextTicked = !currentTicked;
+    setTogglingOptionalKey(sk);
+    setOptionalTickedOverride((prev) => ({ ...prev, [sk]: nextTicked }));
+    try {
+      await onToggleOptionalField(f, nextTicked);
+      setFieldMetaCache((prev) => {
+        const cached = prev.get(sk);
+        if (!cached) return prev;
+        const next = new Map(prev);
+        next.set(sk, { ...cached, isOptionalFieldTicked: nextTicked });
+        return next;
+      });
+    } catch {
+      // Revert override on error (also cleared in finally to reflect live entity state)
+    } finally {
+      setOptionalTickedOverride((prev) => {
+        if (!(sk in prev)) return prev;
+        const next = { ...prev };
+        delete next[sk];
+        return next;
+      });
+      setTogglingOptionalKey((cur) => (cur === sk ? null : cur));
+    }
+  };
+
+  const handleTransferSubmit = async () => {
+    if (
+      !onMovePerson ||
+      !connected ||
+      !selectedTransferClub ||
+      submittingTransferRef.current
+    ) {
+      return;
+    }
+    setTransferFormError(null);
+
+    let parsedSquadNum: number | undefined;
+    if (isPlayer && transferSquadNumber.trim() !== "") {
+      const num = parseInt(transferSquadNumber.trim(), 10);
+      if (Number.isNaN(num) || num < 1 || num > 99) {
+        setTransferFormError("Số áo phải từ 1 đến 99");
+        return;
+      }
+      parsedSquadNum = num;
+    }
+
+    submittingTransferRef.current = true;
+    setSubmittingTransfer(true);
+    try {
+      const feeNum =
+        transferFee.trim() !== "" ? parseInt(transferFee.trim(), 10) : undefined;
+      const ok = await onMovePerson({
+        personRefKey: entity.refKey,
+        clubRefKey: selectedTransferClub.refKey,
+        mode: isPlayer ? transferMode : "permanent",
+        fee: feeNum !== undefined && !Number.isNaN(feeNum) ? feeNum : undefined,
+        squadNumber: parsedSquadNum,
+      });
+      if (ok) {
+        setShowTransferModal(false);
+        setSelectedTransferClub(null);
+        setTransferClubQuery("");
+        setTransferClubResults([]);
+        setTransferFee("");
+        setTransferSquadNumber("");
+        setTransferFormError(null);
+      }
+    } finally {
+      submittingTransferRef.current = false;
+      setSubmittingTransfer(false);
+    }
+  };
+
+  const handleNicknameSubmit = async () => {
+    if (!onRunEvent || !connected || submittingNicknameRef.current) return;
+    submittingNicknameRef.current = true;
+    setSubmittingNickname(true);
+    setNicknameError(null);
+    try {
+      const trimmed = nicknameInput.trim();
+      await onRunEvent(
+        "EventFmxChangeNickname",
+        trimmed ? `Đổi biệt danh: ${trimmed}` : "Xóa biệt danh",
+        "ref",
+        entity.refKey,
+        trimmed,
+        "string"
+      );
+      setShowNicknameModal(false);
+      setNicknameInput("");
+      setNicknameError(null);
+    } catch (err) {
+      setNicknameError(
+        err instanceof Error && err.message.trim()
+          ? err.message
+          : "Không thể đổi biệt danh — vui lòng kiểm tra kết nối FM27 Bridge."
+      );
+    } finally {
+      submittingNicknameRef.current = false;
+      setSubmittingNickname(false);
+    }
+  };
+
+  const handleReloadClick = () => {
+    enumBaselineRef.current.clear();
+    editedInSessionRef.current.clear();
+    setDateTextDrafts({});
+    setFieldMetaCache(new Map());
+    setFieldMetaError({});
+    setOpenEnumKey(null);
+    setOptionalTickedOverride({});
+    onReload();
+  };
+
+  // =========================================================================
+  // Compact Attribute Scrub Row (3-Column Inspector — Pure Tonal Depth)
+  // =========================================================================
+  const renderCompactAttrRow = (f: FieldItem) => {
+    const val = getValue(f);
+    const isDirty = drafts[f.id] !== undefined && drafts[f.id] !== f.value;
+    const vaultRec = getVaultRecord(f);
+    const freezeRule = getFreezeRule(f);
+    const isFreezeActive = Boolean(freezeRule && freezeRule.enabled);
+    const isFreezePaused = Boolean(freezeRule && !freezeRule.enabled);
+    const freezeConflict = hasFreezeValueConflict(f, val, freezeRule);
+    const minVal = f.min ?? (f.semanticType === "attr20" ? 1 : 0);
+    const maxVal = f.max ?? 20;
+    const step = Math.max(1, f.step ?? 1);
+    const parsed = parseInt(val || "0", 10);
+    const safeNum = Number.isNaN(parsed) ? minVal : parsed;
+    const isScrubbing = scrubPreview?.fieldId === f.id;
+    const displayNum = isScrubbing ? scrubPreview.value : safeNum;
+    const displayVal = isScrubbing ? String(scrubPreview.value) : val;
+    const span = Math.max(1, maxVal - minVal);
+    const pct = Math.max(0, Math.min(100, ((displayNum - minVal) / span) * 100));
+
+    const computeScrubValue = (e: React.PointerEvent<HTMLDivElement>): number => {
+      const rect = e.currentTarget.getBoundingClientRect();
+      if (rect.width <= 0) return safeNum;
+      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      const raw = minVal + ratio * (maxVal - minVal);
+      const snapped = minVal + Math.round((raw - minVal) / step) * step;
+      return Math.max(minVal, Math.min(maxVal, snapped));
+    };
+
+    return (
+      <div
+        key={f.id}
+        className={`group row-zebra row-interactive flex items-center gap-2 px-3 min-h-[36px] py-1 transition-colors ${
+          isDirty ? "field-dirty" : vaultRec ? "field-vault-modified" : ""
+        }`}
+      >
+        {/* Name + Vault Original + Freeze Conflict / Status */}
+        <div className="flex items-center gap-1 w-[126px] xl:w-[140px] shrink-0 min-w-0">
+          <span
+            className="text-[12.5px] font-medium ink-primary truncate"
+            title={`${f.name}${f.path ? ` — ${cleanPathLabel(f.path)}` : ""}`}
+          >
+            {f.name}
+          </span>
+          {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+          {vaultRec && (
+            <button
+              type="button"
+              onClick={() => onRestoreField(vaultRec)}
+              title={`Khôi phục giá trị gốc (${
+                vaultRec.originalDisplay ||
+                formatFieldDisplay(f, vaultRec.originalValue, currencySymbol)
+              })`}
+              className="shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-accent-soft text-accent text-[9.5px] font-semibold cursor-pointer hover:brightness-110 transition"
+            >
+              {vaultRec.originalValue}
+            </button>
+          )}
+          {freezeRule && freezeConflict && (
+            <button
+              type="button"
+              onClick={() => {
+                if (onUpdateFreezeTarget) {
+                  onUpdateFreezeTarget(
+                    freezeRule.id,
+                    val,
+                    formatFieldDisplay(f, val, currencySymbol)
+                  );
+                }
+              }}
+              title={
+                onUpdateFreezeTarget
+                  ? `Đang khóa ở ${freezeRule.displayValue || freezeRule.targetValue}, khác giá trị hiện tại (${val}) — bấm để đồng bộ mục tiêu khóa`
+                  : `Đang khóa ở ${freezeRule.displayValue || freezeRule.targetValue} — lưu thay đổi sẽ đồng bộ mục tiêu khóa`
+              }
+              className={`shrink-0 px-1.5 py-0.5 rounded-full text-[9.5px] font-bold tabular-nums transition max-w-[96px] truncate ${
+                dark
+                  ? "bg-amber-500/18 text-amber-300 hover:bg-amber-500/28"
+                  : "bg-amber-500/18 text-amber-800 hover:bg-amber-500/28"
+              } ${onUpdateFreezeTarget ? "cursor-pointer" : "cursor-default"}`}
+            >
+              Khóa {freezeRule.displayValue || freezeRule.targetValue}
+            </button>
+          )}
+          {!f.isReadOnly && (
+            <button
+              type="button"
+              onClick={() => onToggleFreezeField(f, val)}
+              title={
+                isFreezeActive
+                  ? `Đang đóng băng ở ${freezeRule!.displayValue || freezeRule!.targetValue} (bấm để bỏ)`
+                  : isFreezePaused
+                  ? "Đóng băng đang tạm dừng — bấm để bật lại"
+                  : "Đóng băng chỉ số này (Auto-Freeze)"
+              }
+              className={`shrink-0 w-5 h-5 rounded-full flex items-center justify-center transition cursor-pointer ${
+                isFreezeActive
+                  ? dark
+                    ? "text-sky-400 bg-sky-400/15 opacity-100"
+                    : "text-sky-600 bg-sky-500/15 opacity-100"
+                  : isFreezePaused
+                  ? `${
+                      dark
+                        ? "bg-white/[0.06] hover:text-sky-400"
+                        : "bg-slate-900/[0.07] hover:text-sky-600"
+                    } ink-muted opacity-70 hover:opacity-100`
+                  : `ink-muted opacity-0 group-hover:opacity-100 ${
+                      dark ? "hover:text-sky-400" : "hover:text-sky-600"
+                    }`
+              }`}
+            >
+              <Snowflake className="w-3 h-3" />
+            </button>
+          )}
+        </div>
+
+        {/* Interactive Click-or-Drag Scrub Bar (commits once on pointerUp to avoid undo flood!) */}
+        <div
+          onPointerDown={(e) => {
+            if (f.isReadOnly) return;
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // Ignore synthetic pointer events
+            }
+            const next = computeScrubValue(e);
+            scrubPreviewRef.current = { fieldId: f.id, value: next };
+            setScrubPreview({ fieldId: f.id, value: next });
+          }}
+          onPointerMove={(e) => {
+            if (f.isReadOnly || scrubPreviewRef.current?.fieldId !== f.id) return;
+            if ((e.buttons & 1) === 0) return;
+            const next = computeScrubValue(e);
+            if (next !== scrubPreviewRef.current.value) {
+              scrubPreviewRef.current = { fieldId: f.id, value: next };
+              setScrubPreview({ fieldId: f.id, value: next });
+            }
+          }}
+          onPointerUp={(e) => {
+            if (f.isReadOnly || scrubPreviewRef.current?.fieldId !== f.id) return;
+            const finalVal = computeScrubValue(e);
+            scrubPreviewRef.current = null;
+            setScrubPreview(null);
+            if (String(finalVal) !== val) commitFieldChange(f, String(finalVal));
+          }}
+          onPointerCancel={() => {
+            if (scrubPreviewRef.current?.fieldId === f.id) {
+              scrubPreviewRef.current = null;
+              setScrubPreview(null);
+            }
+          }}
+          title={
+            f.isReadOnly
+              ? undefined
+              : `Bấm hoặc kéo trực tiếp (${minVal}–${maxVal})`
+          }
+          className={`flex-1 min-w-[32px] py-2 touch-none ${
+            f.isReadOnly ? "" : "cursor-ew-resize"
+          }`}
+        >
+          <div className="h-[5px] rounded-full overflow-hidden surface-well">
+            <div
+              className={`h-full rounded-full ${
+                isScrubbing ? "" : "transition-all duration-100"
+              }`}
+              style={{
+                width: `${pct}%`,
+                backgroundColor: barTone(displayNum, minVal, maxVal),
+              }}
+            />
+          </div>
+        </div>
+
+        {/* Tactile Steppers + Tabular Numeric Input */}
+        <div className="flex items-center gap-0.5 shrink-0">
+          {!f.isReadOnly && (
+            <button
+              type="button"
+              onClick={() =>
+                commitFieldChange(f, String(Math.max(minVal, safeNum - step)))
+              }
+              aria-label={`Giảm ${f.name}`}
+              className="btn-ghost w-5 h-5 rounded-[6px] flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition cursor-pointer"
+            >
+              <Minus className="w-2.5 h-2.5" />
+            </button>
+          )}
+          <input
+            type="text"
+            inputMode="numeric"
+            disabled={f.isReadOnly}
+            value={displayVal}
+            onFocus={() => handleNumericInputFocus(f)}
+            onChange={(e) => handleNumericInputChange(f, e.target.value)}
+            onKeyDown={handleNumericInputKeyDown}
+            onBlur={() => handleNumericInputBlur(f, val, minVal, maxVal)}
+            className={`w-9 h-6 text-center text-[13px] font-bold tabular-nums rounded-[6px] bg-transparent outline-none focus:bg-[var(--bg-well)] transition ${numTone(
+              displayNum,
+              minVal,
+              maxVal,
+              dark
+            )} disabled:opacity-60`}
+          />
+          {!f.isReadOnly && (
+            <button
+              type="button"
+              onClick={() =>
+                commitFieldChange(f, String(Math.min(maxVal, safeNum + step)))
+              }
+              aria-label={`Tăng ${f.name}`}
+              className="btn-ghost w-5 h-5 rounded-[6px] flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition cursor-pointer"
+            >
+              <Plus className="w-2.5 h-2.5" />
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  // =========================================================================
+  // Shared Card Header Metadata (Optional Toggle + Vault + Freeze Conflict/Toggle)
+  // =========================================================================
+  const renderCardBadges = (
+    f: FieldItem,
+    val: string,
+    vaultRec?: VaultRecord,
+    freezeRule?: FreezeRule
+  ) => {
+    const sk = f.stableKey;
+    const cachedMeta = fieldMetaCache.get(sk);
+    const isOptionalField = Boolean(f.isOptional || cachedMeta?.isOptional);
+    const isOptionalTicked =
+      optionalTickedOverride[sk] ??
+      f.isOptionalFieldTicked ??
+      cachedMeta?.isOptionalFieldTicked ??
+      true;
+    const isFreezeActive = Boolean(freezeRule && freezeRule.enabled);
+    const isFreezePaused = Boolean(freezeRule && !freezeRule.enabled);
+    const freezeConflict = hasFreezeValueConflict(f, val, freezeRule);
+
+    return (
+      <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+        {isOptionalField && onToggleOptionalField && !f.isReadOnly && (
+          <button
+            type="button"
+            disabled={!connected || togglingOptionalKey === sk}
+            onClick={() => handleToggleOptionalClick(f, isOptionalTicked)}
+            title={
+              !connected
+                ? "Chưa kết nối FM27"
+                : isOptionalTicked
+                ? "Trường tùy chọn đang bật — bấm để tắt"
+                : "Trường tùy chọn đang tắt — bấm để bật"
+            }
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+              isOptionalTicked
+                ? "bg-accent-soft text-accent"
+                : "surface-elevated ink-muted hover:text-[var(--ink-primary)]"
+            }`}
+          >
+            {togglingOptionalKey === sk ? (
+              <Loader2 className="w-2.5 h-2.5 animate-spin" />
+            ) : (
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  isOptionalTicked ? "bg-accent" : "bg-current opacity-50"
+                }`}
+              />
+            )}
+            <span>{isOptionalTicked ? "Bật mục" : "Đang tắt"}</span>
+          </button>
+        )}
+        {vaultRec && (
+          <button
+            type="button"
+            onClick={() => onRestoreField(vaultRec)}
+            title="Khôi phục giá trị gốc trong Vault"
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10.5px] font-semibold cursor-pointer hover:brightness-110 transition max-w-[140px]"
+          >
+            <RotateCcw className="w-2.5 h-2.5 shrink-0" />
+            <span className="truncate">
+              Gốc:{" "}
+              {vaultRec.originalDisplay ||
+                formatFieldDisplay(f, vaultRec.originalValue, currencySymbol)}
+            </span>
+          </button>
+        )}
+        {freezeRule && freezeConflict && (
+          <button
+            type="button"
+            onClick={() => {
+              if (onUpdateFreezeTarget) {
+                onUpdateFreezeTarget(
+                  freezeRule.id,
+                  val,
+                  formatFieldDisplay(f, val, currencySymbol)
+                );
+              }
+            }}
+            title={
+              onUpdateFreezeTarget
+                ? `Đang khóa ở ${freezeRule.displayValue || freezeRule.targetValue}, khác giá trị hiện tại (${formatFieldDisplay(
+                    f,
+                    val,
+                    currencySymbol
+                  )}) — bấm để đồng bộ mục tiêu khóa`
+                : `Đang khóa ở ${freezeRule.displayValue || freezeRule.targetValue} — lưu thay đổi sẽ tự đồng bộ mục tiêu khóa`
+            }
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold tabular-nums max-w-[130px] transition ${
+              dark
+                ? "bg-amber-500/18 text-amber-300 hover:bg-amber-500/28"
+                : "bg-amber-500/18 text-amber-800 hover:bg-amber-500/28"
+            } ${onUpdateFreezeTarget ? "cursor-pointer" : "cursor-default"}`}
+          >
+            <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+            <span className="truncate">
+              Khóa {freezeRule.displayValue || freezeRule.targetValue}
+            </span>
+          </button>
+        )}
+        {!f.isReadOnly && (
+          <button
+            type="button"
+            onClick={() => onToggleFreezeField(f, val)}
+            title={
+              isFreezeActive
+                ? `Đang đóng băng (${freezeRule!.displayValue || freezeRule!.targetValue}) — bấm để bỏ`
+                : isFreezePaused
+                ? "Đóng băng đang tạm dừng — bấm để bật lại"
+                : "Đóng băng trường này (Auto-Freeze)"
+            }
+            className={`w-6 h-6 rounded-full flex items-center justify-center transition cursor-pointer ${
+              isFreezeActive
+                ? dark
+                  ? "text-sky-400 bg-sky-400/15"
+                  : "text-sky-600 bg-sky-500/15"
+                : isFreezePaused
+                ? `${
+                    dark
+                      ? "bg-white/[0.06] hover:text-sky-400"
+                      : "bg-slate-900/[0.07] hover:text-sky-600"
+                  } ink-muted opacity-70 hover:opacity-100`
+                : `btn-ghost ink-muted ${
+                    dark ? "hover:text-sky-400" : "hover:text-sky-600"
+                  }`
+            }`}
+          >
+            <Snowflake className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  // =========================================================================
+  // Specialized Tonal Field Cards (Pure Tonal Elevation)
+  // =========================================================================
+  const renderGeneralFieldCard = (f: FieldItem) => {
+    const val = getValue(f);
+    const isDirty = drafts[f.id] !== undefined && drafts[f.id] !== f.value;
+    const vaultRec = getVaultRecord(f);
+    const freezeRule = getFreezeRule(f);
+    const sem = f.semanticType;
+    const showPathHint = isSearching || activeTabObj.key === "all";
+    const pathLabel = showPathHint ? cleanPathLabel(f.path) : "";
+
+    const cardTone = `surface-card rounded-[16px] transition ${
+      isDirty ? "field-dirty" : vaultRec ? "field-vault-modified" : ""
+    }`;
+
+    // 1. CURRENCY Card (Balance, Transfer Budget, Scouting Budget, Match Bonuses, Ticket Prices)
+    if (sem === "currency") {
+      const parsed = parseInt(val || "0", 10);
+      const safeNum = Number.isNaN(parsed) ? 0 : parsed;
+      const isBalanceField = /\b(so du|balance)\b/i.test(normalizeSearch(f.name));
+      const minVal = f.min ?? (isBalanceField ? -2_000_000_000 : 0);
+      const maxVal = f.max ?? 2_000_000_000;
+      const isTicketCurrency = maxVal <= 100_000;
+      const isBonusCurrency = !isTicketCurrency && maxVal <= 5_000_000;
+      const isScoutingCurrency =
+        !isTicketCurrency && !isBonusCurrency && maxVal <= 50_000_000;
+      const useFiveChipLayout = isBonusCurrency || isScoutingCurrency;
+      const deltaStep = isTicketCurrency ? 10 : 1_000_000;
+
+      const quickChips = isTicketCurrency
+        ? [
+            { label: `+${currencySymbol}10`, v: Math.min(maxVal, safeNum + 10) },
+            { label: `+${currencySymbol}50`, v: Math.min(maxVal, safeNum + 50) },
+            { label: `+${currencySymbol}100`, v: Math.min(maxVal, safeNum + 100) },
+            { label: `Đặt ${currencySymbol}0`, v: Math.max(minVal, 0) },
+          ]
+        : isBonusCurrency
+        ? [
+            { label: `−${currencySymbol}5K`, v: Math.max(minVal, safeNum - 5_000) },
+            { label: `+${currencySymbol}5K`, v: Math.min(maxVal, safeNum + 5_000) },
+            { label: `+${currencySymbol}10K`, v: Math.min(maxVal, safeNum + 10_000) },
+            { label: `+${currencySymbol}25K`, v: Math.min(maxVal, safeNum + 25_000) },
+            { label: `+${currencySymbol}50K`, v: Math.min(maxVal, safeNum + 50_000) },
+          ]
+        : isScoutingCurrency
+        ? [
+            { label: `−${currencySymbol}100K`, v: Math.max(minVal, safeNum - 100_000) },
+            { label: `+${currencySymbol}100K`, v: Math.min(maxVal, safeNum + 100_000) },
+            { label: `+${currencySymbol}500K`, v: Math.min(maxVal, safeNum + 500_000) },
+            { label: `+${currencySymbol}1M`, v: Math.min(maxVal, safeNum + 1_000_000) },
+            { label: `+${currencySymbol}5M`, v: Math.min(maxVal, safeNum + 5_000_000) },
+          ]
+        : [
+            { label: `+${currencySymbol}10M`, v: Math.min(maxVal, safeNum + 10_000_000) },
+            { label: `+${currencySymbol}50M`, v: Math.min(maxVal, safeNum + 50_000_000) },
+            { label: `+${currencySymbol}100M`, v: Math.min(maxVal, safeNum + 100_000_000) },
+            { label: `Đặt ${currencySymbol}1B`, v: Math.min(maxVal, 1_000_000_000) },
+          ];
+
+      return (
+        <div key={f.id} className={`${cardTone} p-4 flex flex-col gap-3`}>
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[13px] font-semibold ink-primary truncate" title={f.name}>
+                  {f.name}
+                </span>
+                {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+              </div>
+              {pathLabel && (
+                <div className="text-[10.5px] ink-muted truncate mt-0.5">{pathLabel}</div>
+              )}
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {renderCardBadges(f, val, vaultRec, freezeRule)}
+              <span className="text-[19px] leading-none font-bold tabular-nums text-accent">
+                {formatMoney(safeNum, currencySymbol)}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {!f.isReadOnly && !useFiveChipLayout && (
+              <button
+                type="button"
+                onClick={() =>
+                  commitFieldChange(f, String(Math.max(minVal, safeNum - deltaStep)))
+                }
+                className="btn-tonal h-8 px-2.5 rounded-[9px] text-[11.5px] font-semibold cursor-pointer shrink-0"
+              >
+                {isTicketCurrency ? `−${currencySymbol}10` : "−1M"}
+              </button>
+            )}
+            <input
+              type="text"
+              inputMode="numeric"
+              disabled={f.isReadOnly}
+              value={val}
+              onFocus={() => handleNumericInputFocus(f)}
+              onChange={(e) => handleNumericInputChange(f, e.target.value)}
+              onKeyDown={handleNumericInputKeyDown}
+              onBlur={() => handleNumericInputBlur(f, val, minVal, maxVal)}
+              className="surface-well flex-1 h-8 px-3 rounded-[9px] text-[13px] font-mono-code font-semibold tabular-nums ink-primary outline-none disabled:opacity-55"
+            />
+            {!f.isReadOnly && !useFiveChipLayout && (
+              <button
+                type="button"
+                onClick={() =>
+                  commitFieldChange(f, String(Math.min(maxVal, safeNum + deltaStep)))
+                }
+                className="btn-tonal h-8 px-2.5 rounded-[9px] text-[11.5px] font-semibold cursor-pointer shrink-0"
+              >
+                {isTicketCurrency ? `+${currencySymbol}10` : "+1M"}
+              </button>
+            )}
+          </div>
+
+          {!f.isReadOnly && (
+            <div
+              className={`grid gap-1.5 ${
+                useFiveChipLayout ? "grid-cols-5" : "grid-cols-4"
+              }`}
+            >
+              {quickChips.map((chip) => (
+                <button
+                  key={chip.label}
+                  type="button"
+                  onClick={() => commitFieldChange(f, String(chip.v))}
+                  className="btn-tonal h-7 rounded-[8px] text-[11px] font-semibold cursor-pointer"
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // 2. WAGE Card (Club Weekly Wage Budget vs Player/Staff Weekly Wage — capped at 50M!)
+    if (sem === "wage") {
+      const parsed = parseInt(val || "0", 10);
+      const safeNum = Number.isNaN(parsed) ? 0 : parsed;
+      const minVal = f.min ?? 0;
+      const maxVal = f.max ?? 50_000_000;
+      const isClubWageBudget = (f.step ?? 0) >= 50_000;
+
+      const wageChips = isClubWageBudget
+        ? [
+            { label: `−${currencySymbol}500K`, v: Math.max(minVal, safeNum - 500_000) },
+            { label: `+${currencySymbol}500K`, v: Math.min(maxVal, safeNum + 500_000) },
+            { label: `+${currencySymbol}1M`, v: Math.min(maxVal, safeNum + 1_000_000) },
+            { label: `+${currencySymbol}5M`, v: Math.min(maxVal, safeNum + 5_000_000) },
+            { label: `+${currencySymbol}10M`, v: Math.min(maxVal, safeNum + 10_000_000) },
+          ]
+        : [
+            { label: `−${currencySymbol}10K`, v: Math.max(minVal, safeNum - 10_000) },
+            { label: `+${currencySymbol}10K`, v: Math.min(maxVal, safeNum + 10_000) },
+            { label: `+${currencySymbol}50K`, v: Math.min(maxVal, safeNum + 50_000) },
+            { label: `+${currencySymbol}100K`, v: Math.min(maxVal, safeNum + 100_000) },
+            { label: `+${currencySymbol}250K`, v: Math.min(maxVal, safeNum + 250_000) },
+          ];
+
+      const wageSubtitle = isClubWageBudget
+        ? pathLabel
+          ? `${pathLabel} · Quỹ lương CLB mỗi tuần`
+          : "Quỹ lương CLB mỗi tuần"
+        : pathLabel
+        ? `${pathLabel} · mỗi tuần`
+        : "Đơn vị mỗi tuần";
+
+      return (
+        <div key={f.id} className={`${cardTone} p-4 flex flex-col gap-3`}>
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[13px] font-semibold ink-primary truncate" title={f.name}>
+                  {f.name}
+                </span>
+                {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+              </div>
+              <div className="text-[10.5px] ink-muted truncate mt-0.5">
+                {wageSubtitle}
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {renderCardBadges(f, val, vaultRec, freezeRule)}
+              <div className="text-right">
+                <span className="text-[18px] leading-none font-bold tabular-nums text-accent">
+                  {formatMoney(safeNum, currencySymbol)}
+                </span>
+                <span className="text-[10.5px] ink-muted ml-1">/tuần</span>
+              </div>
+            </div>
+          </div>
+
+          <input
+            type="text"
+            inputMode="numeric"
+            disabled={f.isReadOnly}
+            value={val}
+            onFocus={() => handleNumericInputFocus(f)}
+            onChange={(e) => handleNumericInputChange(f, e.target.value)}
+            onKeyDown={handleNumericInputKeyDown}
+            onBlur={() => handleNumericInputBlur(f, val, minVal, maxVal)}
+            className="surface-well w-full h-8 px-3 rounded-[9px] text-[13px] font-mono-code font-semibold tabular-nums ink-primary outline-none disabled:opacity-55"
+          />
+
+          {!f.isReadOnly && (
+            <div className="grid grid-cols-5 gap-1.5">
+              {wageChips.map((chip) => (
+                <button
+                  key={chip.label}
+                  type="button"
+                  onClick={() => commitFieldChange(f, String(chip.v))}
+                  className="btn-tonal h-7 rounded-[8px] text-[11px] font-semibold cursor-pointer"
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // 3. FITNESS 10K Card (Condition & Match Sharpness: 0..10000, smooth 1-commit slider)
+    if (sem === "fitness10k") {
+      const isDragging = sliderDrag?.fieldId === f.id;
+      const displayRaw = isDragging ? sliderDrag.value : val;
+      const parsed = parseInt(displayRaw || "0", 10);
+      const safeNum = Number.isNaN(parsed) ? 0 : parsed;
+      const minVal = f.min ?? 0;
+      const maxVal = f.max ?? 10000;
+      const pct = Math.max(0, Math.min(100, Math.round((safeNum / maxVal) * 100)));
+
+      return (
+        <div key={f.id} className={`${cardTone} p-4 flex flex-col gap-3`}>
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[13px] font-semibold ink-primary truncate" title={f.name}>
+                  {f.name}
+                </span>
+                {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+              </div>
+              {pathLabel && (
+                <div className="text-[10.5px] ink-muted truncate mt-0.5">{pathLabel}</div>
+              )}
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {renderCardBadges(f, val, vaultRec, freezeRule)}
+              <span className={`text-[17px] font-bold tabular-nums ${numTone(safeNum, minVal, maxVal, dark)}`}>
+                {pct}%
+              </span>
+            </div>
+          </div>
+
+          <input
+            type="range"
+            min={minVal}
+            max={maxVal}
+            step={100}
+            disabled={f.isReadOnly}
+            value={Math.max(minVal, Math.min(maxVal, safeNum))}
+            onChange={(e) => {
+              if (f.isReadOnly) return;
+              sliderDragRef.current = { field: f, value: e.target.value };
+              setSliderDrag({ fieldId: f.id, value: e.target.value });
+            }}
+            onPointerUp={() => commitSliderDragRef.current()}
+            onMouseUp={() => commitSliderDragRef.current()}
+            onTouchEnd={() => commitSliderDragRef.current()}
+            onKeyUp={() => commitSliderDragRef.current()}
+            onBlur={() => commitSliderDragRef.current()}
+            className="studio-slider w-full disabled:opacity-45"
+          />
+
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                inputMode="numeric"
+                disabled={f.isReadOnly}
+                value={displayRaw}
+                onFocus={() => handleNumericInputFocus(f)}
+                onChange={(e) => handleNumericInputChange(f, e.target.value)}
+                onKeyDown={handleNumericInputKeyDown}
+                onBlur={() => handleNumericInputBlur(f, val, minVal, maxVal)}
+                className="surface-well w-20 h-7 px-2 text-center rounded-[8px] text-[12px] font-bold tabular-nums ink-primary outline-none disabled:opacity-55"
+              />
+              <span className="text-[11px] ink-muted tabular-nums">/ 10,000</span>
+            </div>
+            {!f.isReadOnly && (
+              <button
+                type="button"
+                onClick={() => commitFieldChange(f, String(maxVal))}
+                className="btn-primary h-7 px-3 rounded-[8px] text-[11.5px] cursor-pointer"
+              >
+                100%
+              </button>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    // 4. FATIGUE Card (Supports negative values like -125, smooth 1-commit slider + "0 (Khỏe hẳn)")
+    if (sem === "fatigue") {
+      const isDragging = sliderDrag?.fieldId === f.id;
+      const displayRaw = isDragging ? sliderDrag.value : val;
+      const parsed = parseInt(displayRaw || "0", 10);
+      const safeNum = Number.isNaN(parsed) ? 0 : parsed;
+      const minVal = f.min ?? -1000;
+      const maxVal = f.max ?? 10000;
+      const sliderMax = Math.max(1500, Math.min(maxVal, safeNum > 1500 ? maxVal : 1500));
+      const fTone = fatigueTone(safeNum, dark);
+
+      return (
+        <div key={f.id} className={`${cardTone} p-4 flex flex-col gap-3`}>
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[13px] font-semibold ink-primary truncate" title={f.name}>
+                  {f.name}
+                </span>
+                {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+              </div>
+              <div className="text-[10.5px] ink-muted mt-0.5">
+                {pathLabel ? `${pathLabel} · ` : ""}Giá trị càng thấp càng khỏe
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {renderCardBadges(f, val, vaultRec, freezeRule)}
+              <span className={`px-2 py-0.5 rounded-full surface-elevated text-[11px] font-semibold ${fTone.text}`}>
+                {fTone.label}
+              </span>
+            </div>
+          </div>
+
+          <input
+            type="range"
+            min={minVal}
+            max={sliderMax}
+            step={50}
+            disabled={f.isReadOnly}
+            value={Math.max(minVal, Math.min(sliderMax, safeNum))}
+            onChange={(e) => {
+              if (f.isReadOnly) return;
+              sliderDragRef.current = { field: f, value: e.target.value };
+              setSliderDrag({ fieldId: f.id, value: e.target.value });
+            }}
+            onPointerUp={() => commitSliderDragRef.current()}
+            onMouseUp={() => commitSliderDragRef.current()}
+            onTouchEnd={() => commitSliderDragRef.current()}
+            onKeyUp={() => commitSliderDragRef.current()}
+            onBlur={() => commitSliderDragRef.current()}
+            className="studio-slider w-full disabled:opacity-45"
+          />
+
+          <div className="flex items-center justify-between gap-2">
+            <input
+              type="text"
+              inputMode="numeric"
+              disabled={f.isReadOnly}
+              value={displayRaw}
+              onFocus={() => handleNumericInputFocus(f)}
+              onChange={(e) => handleNumericInputChange(f, e.target.value)}
+              onKeyDown={handleNumericInputKeyDown}
+              onBlur={() => handleNumericInputBlur(f, val, minVal, maxVal)}
+              className={`surface-well w-20 h-7 px-2 text-center rounded-[8px] text-[12.5px] font-bold tabular-nums outline-none disabled:opacity-55 ${fTone.text}`}
+            />
+            {!f.isReadOnly && (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => commitFieldChange(f, "-500")}
+                  className="btn-tonal h-7 px-2.5 rounded-[8px] text-[11px] font-semibold cursor-pointer"
+                >
+                  −500
+                </button>
+                <button
+                  type="button"
+                  onClick={() => commitFieldChange(f, "0")}
+                  className="btn-primary h-7 px-3 rounded-[8px] text-[11.5px] cursor-pointer"
+                >
+                  0 (Khỏe hẳn)
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    // 5. ENUM Card (Display label + safe stepper + Lazy-Loaded Searchable Dropdown keyed by stableKey)
+    if (sem === "enum" || f.kind === "enum") {
+      const sk = f.stableKey;
+      const trimmedVal = val.trim();
+      const parsed = parseInt(trimmedVal, 10);
+      const hasParsedNum = trimmedVal !== "" && !Number.isNaN(parsed);
+      const safeNum = hasParsedNum ? parsed : 0;
+      const minVal = f.min ?? 0;
+      const isEnumDirty = val !== f.value;
+      const enumBaseline = enumBaselineRef.current.get(`${entity.refKey}::${sk}`);
+      const isStaleDisplay = Boolean(
+        enumBaseline &&
+          f.value !== enumBaseline.value &&
+          f.displayValue === enumBaseline.displayValue
+      );
+      const cachedMeta = fieldMetaCache.get(sk);
+      const metaError = fieldMetaError[sk];
+      const cachedOptions: FieldOption[] = cachedMeta?.options ?? [];
+      const matchedCachedOption = cachedOptions.find(
+        (opt) => opt.value.trim() === trimmedVal
+      );
+      const hasFreshDisplay =
+        !isEnumDirty &&
+        !isStaleDisplay &&
+        Boolean(f.displayValue) &&
+        f.displayValue !== val;
+      const enumLabel = matchedCachedOption
+        ? matchedCachedOption.label
+        : hasFreshDisplay
+        ? f.displayValue
+        : isEnumDirty || isStaleDisplay
+        ? hasParsedNum
+          ? `Đã đổi → #${safeNum}`
+          : "Đang nhập..."
+        : `ID #${safeNum}`;
+
+      const isDropdownOpen = openEnumKey === sk;
+      const isLoadingOptions = loadingMetaKey === sk;
+      const filteredOptions = isDropdownOpen
+        ? cachedOptions.filter((opt) =>
+            matchesQuery(`${opt.label} ${opt.value}`, enumSearch)
+          )
+        : [];
+
+      return (
+        <div key={f.id} className={`${cardTone} p-4 flex flex-col justify-between gap-3`}>
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[13px] font-semibold ink-primary truncate" title={f.name}>
+                  {f.name}
+                </span>
+                {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+              </div>
+              {pathLabel && (
+                <div className="text-[10.5px] ink-muted truncate mt-0.5">{pathLabel}</div>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {renderCardBadges(f, val, vaultRec, freezeRule)}
+              <span
+                className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-accent-soft text-accent truncate max-w-[165px]"
+                title={enumLabel}
+              >
+                {enumLabel}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {!f.isReadOnly && onLoadFieldMeta ? (
+              <button
+                type="button"
+                disabled={!connected}
+                title={!connected ? "Chưa kết nối FM27" : undefined}
+                onClick={() => handleToggleEnumDropdown(f)}
+                className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[8px] text-[11px] font-semibold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                  isDropdownOpen
+                    ? "bg-accent-soft text-accent"
+                    : "btn-tonal ink-secondary hover:text-[var(--ink-primary)]"
+                }`}
+              >
+                {isLoadingOptions ? (
+                  <Loader2 className="w-3 h-3 animate-spin text-accent" />
+                ) : (
+                  <ListFilter className="w-3 h-3" />
+                )}
+                <span>Chọn từ danh sách</span>
+                <ChevronDown
+                  className={`w-3 h-3 transition-transform ${
+                    isDropdownOpen ? "rotate-180" : ""
+                  }`}
+                />
+              </button>
+            ) : (
+              <span className="text-[11px] ink-muted">Mã Enum FM27</span>
+            )}
+
+            <div className="flex items-center gap-1">
+              {!f.isReadOnly && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    commitFieldChange(f, String(Math.max(minVal, safeNum - 1)))
+                  }
+                  className="btn-tonal w-7 h-7 rounded-[8px] flex items-center justify-center cursor-pointer"
+                >
+                  <Minus className="w-3 h-3" />
+                </button>
+              )}
+              <input
+                type="text"
+                inputMode="numeric"
+                disabled={f.isReadOnly}
+                value={val}
+                onFocus={() => handleNumericInputFocus(f)}
+                onChange={(e) => handleNumericInputChange(f, e.target.value)}
+                onKeyDown={handleNumericInputKeyDown}
+                onBlur={() => handleNumericInputBlur(f, val, minVal, f.max)}
+                className="surface-well w-16 h-7 text-center text-[12.5px] font-bold tabular-nums rounded-[8px] ink-primary outline-none disabled:opacity-55"
+              />
+              {!f.isReadOnly && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    commitFieldChange(
+                      f,
+                      String(f.max !== undefined ? Math.min(f.max, safeNum + 1) : safeNum + 1)
+                    )
+                  }
+                  className="btn-tonal w-7 h-7 rounded-[8px] flex items-center justify-center cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Inline Lazy-Loaded Searchable Enum List */}
+          {isDropdownOpen && (
+            <div className="surface-well rounded-[12px] p-2.5 space-y-2 animate-enter">
+              {isLoadingOptions ? (
+                <div className="flex items-center justify-center gap-2 py-4 text-[11.5px] ink-muted">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-accent" />
+                  <span>Đang tải danh sách lựa chọn từ FM27...</span>
+                </div>
+              ) : metaError ? (
+                <div className="py-3 px-2 text-center space-y-2">
+                  <div
+                    className={`text-[11.5px] font-medium ${
+                      dark ? "text-rose-400" : "text-rose-600"
+                    }`}
+                  >
+                    {metaError}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!connected}
+                    onClick={() => void loadFieldMetaForField(f)}
+                    className="btn-tonal inline-flex items-center gap-1.5 h-7 px-3 rounded-[8px] text-[11.5px] font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>Thử lại</span>
+                  </button>
+                </div>
+              ) : cachedOptions.length === 0 ? (
+                <div className="py-3 px-2 text-center text-[11.5px] ink-muted">
+                  Không có danh sách chọn — dùng nút − / + hoặc nhập số
+                </div>
+              ) : (
+                <>
+                  <div className="surface-card flex items-center gap-1.5 h-8 px-2.5 rounded-[8px]">
+                    <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
+                    <input
+                      type="text"
+                      value={enumSearch}
+                      onChange={(e) => setEnumSearch(e.target.value)}
+                      placeholder={`Tìm trong ${cachedOptions.length} lựa chọn...`}
+                      className="flex-1 bg-transparent outline-none text-[12px] ink-primary placeholder:text-[var(--ink-muted)] min-w-0"
+                    />
+                    {enumSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setEnumSearch("")}
+                        className="btn-ghost w-5 h-5 rounded-full flex items-center justify-center cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="max-h-[196px] overflow-y-auto space-y-0.5 pr-0.5">
+                    {filteredOptions.length === 0 ? (
+                      <div className="py-3 text-center text-[11.5px] ink-muted">
+                        Không có mục nào khớp &ldquo;{enumSearch}&rdquo;
+                      </div>
+                    ) : (
+                      filteredOptions.map((opt) => {
+                        const isSelected = opt.value.trim() === trimmedVal;
+                        return (
+                          <button
+                            key={`${opt.value}-${opt.label}`}
+                            type="button"
+                            onClick={() => {
+                              commitFieldChange(f, opt.value);
+                              setOpenEnumKey(null);
+                              setEnumSearch("");
+                            }}
+                            className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[8px] text-left text-[12px] transition cursor-pointer ${
+                              isSelected
+                                ? "bg-accent-soft text-accent font-semibold"
+                                : "row-interactive ink-primary"
+                            }`}
+                          >
+                            <span className="truncate">{opt.label}</span>
+                            <span className="inline-flex items-center gap-1.5 shrink-0 text-[10.5px] font-mono-code tabular-nums ink-muted">
+                              <span>#{opt.value}</span>
+                              {isSelected && <Check className="w-3 h-3 text-accent" />}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // 6. MEASUREMENT Card (Height cm / Weight kg / Pitch m — smooth 1-commit slider)
+    if (sem === "measurement") {
+      const isDragging = sliderDrag?.fieldId === f.id;
+      const displayRaw = isDragging ? sliderDrag.value : val;
+      const parsed = parseInt(displayRaw || "0", 10);
+      const safeNum = Number.isNaN(parsed) ? 0 : parsed;
+      const minVal = f.min ?? 40;
+      const maxVal = f.max ?? 230;
+      const unit = f.unit || "cm";
+
+      return (
+        <div key={f.id} className={`${cardTone} p-4 flex flex-col gap-3`}>
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[13px] font-semibold ink-primary truncate" title={f.name}>
+                  {f.name}
+                </span>
+                {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+              </div>
+              {pathLabel && (
+                <div className="text-[10.5px] ink-muted truncate mt-0.5">{pathLabel}</div>
+              )}
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {renderCardBadges(f, val, vaultRec, freezeRule)}
+              <span className="px-2.5 py-0.5 rounded-full surface-elevated text-[12px] font-bold tabular-nums ink-primary">
+                {safeNum} <span className="font-semibold text-accent">{unit}</span>
+              </span>
+            </div>
+          </div>
+
+          <input
+            type="range"
+            min={minVal}
+            max={maxVal}
+            step={f.step ?? 1}
+            disabled={f.isReadOnly}
+            value={Math.max(minVal, Math.min(maxVal, safeNum))}
+            onChange={(e) => {
+              if (f.isReadOnly) return;
+              sliderDragRef.current = { field: f, value: e.target.value };
+              setSliderDrag({ fieldId: f.id, value: e.target.value });
+            }}
+            onPointerUp={() => commitSliderDragRef.current()}
+            onMouseUp={() => commitSliderDragRef.current()}
+            onTouchEnd={() => commitSliderDragRef.current()}
+            onKeyUp={() => commitSliderDragRef.current()}
+            onBlur={() => commitSliderDragRef.current()}
+            className="studio-slider w-full disabled:opacity-45"
+          />
+
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] ink-muted tabular-nums">
+              {minVal}–{maxVal} {unit}
+            </span>
+            <div className="flex items-center gap-1">
+              {!f.isReadOnly && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    commitFieldChange(f, String(Math.max(minVal, safeNum - 1)))
+                  }
+                  className="btn-tonal w-6 h-6 rounded-[7px] flex items-center justify-center cursor-pointer"
+                >
+                  <Minus className="w-3 h-3" />
+                </button>
+              )}
+              <input
+                type="text"
+                inputMode="numeric"
+                disabled={f.isReadOnly}
+                value={displayRaw}
+                onFocus={() => handleNumericInputFocus(f)}
+                onChange={(e) => handleNumericInputChange(f, e.target.value)}
+                onKeyDown={handleNumericInputKeyDown}
+                onBlur={() => handleNumericInputBlur(f, val, minVal, maxVal)}
+                className="surface-well w-16 h-6 text-center text-[12.5px] font-bold tabular-nums rounded-[7px] ink-primary outline-none disabled:opacity-55"
+              />
+              {!f.isReadOnly && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    commitFieldChange(f, String(Math.min(maxVal, safeNum + 1)))
+                  }
+                  className="btn-tonal w-6 h-6 rounded-[7px] flex items-center justify-center cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // 7. BOOLEAN Card (Tactile Toggle Switch using normalizeBoolString)
+    if (sem === "boolean" || f.kind === "boolean" || f.kind === "bool") {
+      const checked = normalizeBoolString(val) === "true";
+      return (
+        <div
+          key={f.id}
+          className={`${cardTone} px-4 py-3 flex items-center justify-between gap-3`}
+        >
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[12.5px] font-semibold ink-primary truncate" title={f.name}>
+                {f.name}
+              </span>
+              {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+            </div>
+            {pathLabel && (
+              <div className="text-[10.5px] ink-muted truncate mt-0.5">{pathLabel}</div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {renderCardBadges(f, val, vaultRec, freezeRule)}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={checked}
+              disabled={f.isReadOnly}
+              onClick={() => {
+                if (f.isReadOnly) return;
+                commitFieldChange(f, checked ? "false" : "true");
+              }}
+              className={`w-11 h-6 rounded-full p-0.5 transition-colors duration-150 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0 ${
+                checked
+                  ? "bg-accent"
+                  : dark
+                  ? "bg-white/[0.14]"
+                  : "bg-slate-900/[0.16]"
+              }`}
+            >
+              <div
+                className={`w-5 h-5 rounded-full bg-white shadow-sm transition-transform duration-150 ${
+                  checked ? "translate-x-5" : "translate-x-0"
+                }`}
+              />
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    // 8. NATIVE COLOR PICKER Card (Bridge v3.0 Hex Color + 8 Classic Club Swatches + Vault)
+    if (f.kind === "color" || sem === "color") {
+      const sk = f.stableKey;
+      const rgba = parseRgba(val || f.displayValue || "");
+      const resolvedHex =
+        (colorPickerPreview?.fieldKey === sk ? colorPickerPreview.value : null) ??
+        normalizeHexColor(val) ??
+        rgba?.hex ??
+        normalizeHexColor(f.displayValue) ??
+        parseRgba(f.displayValue || "")?.hex ??
+        null;
+      const canEditColor = !f.isReadOnly && (f.kind === "color" || Boolean(resolvedHex));
+      const hexInputVal =
+        colorTextDrafts[sk] !== undefined
+          ? colorTextDrafts[sk]
+          : resolvedHex ?? val;
+      const swatchInsetShadow = dark
+        ? "inset 0 0 0 1px rgba(255,255,255,0.22)"
+        : "inset 0 0 0 1px rgba(15,23,42,0.22)";
+
+      const commitHexText = (rawText: string) => {
+        const trimmed = rawText.trim();
+        const candidate = trimmed.startsWith("#") ? trimmed : `#${trimmed}`;
+        const normalized = normalizeHexColor(candidate);
+        setColorTextDrafts((prev) => {
+          if (!(sk in prev)) return prev;
+          const next = { ...prev };
+          delete next[sk];
+          return next;
+        });
+        if (
+          pendingColorCommitRef.current &&
+          pendingColorCommitRef.current.field.stableKey !== sk
+        ) {
+          flushPendingColorCommitRef.current();
+        } else if (
+          pendingColorCommitRef.current &&
+          pendingColorCommitRef.current.field.stableKey === sk
+        ) {
+          if (colorCommitTimerRef.current) {
+            clearTimeout(colorCommitTimerRef.current);
+            colorCommitTimerRef.current = null;
+          }
+          pendingColorCommitRef.current = null;
+          setColorPickerPreview(null);
+        }
+        if (normalized && normalized !== resolvedHex) {
+          commitFieldChange(f, normalized);
+        }
+      };
+
+      if (!canEditColor) {
+        return (
+          <div
+            key={f.id}
+            className={`${cardTone} px-4 py-3 flex items-center justify-between gap-3`}
+          >
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[12.5px] font-semibold ink-primary truncate" title={f.name}>
+                  {f.name}
+                </span>
+                <Lock className="w-3 h-3 ink-muted shrink-0" />
+              </div>
+              {pathLabel && (
+                <div className="text-[10.5px] ink-muted truncate mt-0.5">{pathLabel}</div>
+              )}
+            </div>
+            {resolvedHex ? (
+              <div className="inline-flex items-center gap-2.5 surface-elevated px-2.5 py-1.5 rounded-[10px] shrink-0">
+                <span
+                  className="w-5 h-5 rounded-[6px] shrink-0"
+                  style={{
+                    backgroundColor: resolvedHex,
+                    boxShadow: dark
+                      ? `${swatchInsetShadow}, 0 2px 6px rgba(0,0,0,0.22)`
+                      : `${swatchInsetShadow}, 0 2px 6px rgba(15,23,42,0.12)`,
+                  }}
+                />
+                <div className="text-right leading-tight">
+                  <div className="text-[11.5px] font-mono-code font-bold ink-primary">
+                    {resolvedHex}
+                  </div>
+                  {rgba && (
+                    <div className="text-[10px] font-mono-code ink-muted">
+                      rgb({rgba.r},{rgba.g},{rgba.b})
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <span className="text-[12px] ink-muted truncate max-w-[180px]">
+                {f.displayValue || val || "—"}
+              </span>
+            )}
+          </div>
+        );
+      }
+
+      return (
+        <div key={f.id} className={`${cardTone} p-4 flex flex-col gap-3`}>
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <Palette className="w-3.5 h-3.5 text-accent shrink-0" />
+                <span className="text-[13px] font-semibold ink-primary truncate" title={f.name}>
+                  {f.name}
+                </span>
+              </div>
+              {pathLabel && (
+                <div className="text-[10.5px] ink-muted truncate mt-0.5">{pathLabel}</div>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {renderCardBadges(f, resolvedHex ?? val, vaultRec, freezeRule)}
+              {resolvedHex && (
+                <span className="px-2 py-0.5 rounded-full surface-elevated text-[11px] font-mono-code font-bold ink-primary">
+                  {resolvedHex}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Live Color Swatch + Native Picker + Validated Hex Input */}
+          <div className="flex items-center gap-2">
+            <label
+              className="relative w-9 h-9 rounded-[10px] overflow-hidden shrink-0 cursor-pointer transition-transform hover:scale-105"
+              title="Mở bảng chọn màu hệ thống"
+              style={{
+                backgroundColor: resolvedHex ?? "#111827",
+                boxShadow: dark
+                  ? `${swatchInsetShadow}, 0 3px 10px rgba(0,0,0,0.24)`
+                  : `${swatchInsetShadow}, 0 3px 10px rgba(15,23,42,0.12)`,
+              }}
+            >
+              <input
+                type="color"
+                value={resolvedHex ?? "#111827"}
+                onChange={(e) => {
+                  const norm = normalizeHexColor(e.target.value);
+                  if (!norm) return;
+                  if (
+                    pendingColorCommitRef.current &&
+                    pendingColorCommitRef.current.field.stableKey !== sk
+                  ) {
+                    flushPendingColorCommitRef.current();
+                  }
+                  setColorPickerPreview({ fieldKey: sk, value: norm });
+                  setColorTextDrafts((prev) => {
+                    if (prev[sk] === undefined) return prev;
+                    const next = { ...prev };
+                    delete next[sk];
+                    return next;
+                  });
+                  pendingColorCommitRef.current = { field: f, value: norm };
+                  if (colorCommitTimerRef.current) {
+                    clearTimeout(colorCommitTimerRef.current);
+                  }
+                  colorCommitTimerRef.current = setTimeout(() => {
+                    flushPendingColorCommitRef.current();
+                  }, 160);
+                }}
+                onBlur={() => flushPendingColorCommitRef.current()}
+                className="absolute inset-0 opacity-0 w-full h-full cursor-pointer"
+              />
+            </label>
+
+            <input
+              type="text"
+              value={hexInputVal}
+              maxLength={7}
+              placeholder="#RRGGBB"
+              onChange={(e) => {
+                const raw = e.target.value.toUpperCase();
+                if (!/^#?[0-9A-F]{0,6}$/.test(raw)) return;
+                setColorTextDrafts((prev) => ({ ...prev, [sk]: raw }));
+                // Only auto-commit on full 6-digit #RRGGBB; leave #RGB & #-less expansion to onBlur/Enter
+                if (/^#[0-9A-F]{6}$/.test(raw)) {
+                  if (
+                    pendingColorCommitRef.current &&
+                    pendingColorCommitRef.current.field.stableKey !== sk
+                  ) {
+                    flushPendingColorCommitRef.current();
+                  } else if (
+                    pendingColorCommitRef.current &&
+                    pendingColorCommitRef.current.field.stableKey === sk
+                  ) {
+                    if (colorCommitTimerRef.current) {
+                      clearTimeout(colorCommitTimerRef.current);
+                      colorCommitTimerRef.current = null;
+                    }
+                    pendingColorCommitRef.current = null;
+                    setColorPickerPreview(null);
+                  }
+                  commitFieldChange(f, raw);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  commitHexText(hexInputVal);
+                  e.currentTarget.blur();
+                }
+              }}
+              onBlur={() => commitHexText(hexInputVal)}
+              className="surface-well flex-1 h-9 px-3 rounded-[9px] text-[12.5px] font-mono-code font-bold uppercase ink-primary outline-none"
+            />
+          </div>
+
+          {/* 8 Quick Classic Football Club Color Swatches */}
+          <div className="flex items-center justify-between gap-1.5 flex-wrap">
+            {CLUB_COLOR_SWATCHES.map((sw) => {
+              const isCurrent = resolvedHex === sw.hex;
+              return (
+                <button
+                  key={sw.hex}
+                  type="button"
+                  title={`${sw.name} (${sw.hex})`}
+                  onClick={() => {
+                    if (
+                      pendingColorCommitRef.current &&
+                      pendingColorCommitRef.current.field.stableKey !== sk
+                    ) {
+                      flushPendingColorCommitRef.current();
+                    } else {
+                      if (colorCommitTimerRef.current) {
+                        clearTimeout(colorCommitTimerRef.current);
+                        colorCommitTimerRef.current = null;
+                      }
+                      pendingColorCommitRef.current = null;
+                      setColorPickerPreview(null);
+                    }
+                    setColorTextDrafts((prev) => {
+                      if (!(sk in prev)) return prev;
+                      const next = { ...prev };
+                      delete next[sk];
+                      return next;
+                    });
+                    commitFieldChange(f, sw.hex);
+                  }}
+                  style={{
+                    backgroundColor: sw.hex,
+                    boxShadow: isCurrent
+                      ? "0 0 0 2px var(--accent), 0 3px 10px rgba(0,0,0,0.28)"
+                      : dark
+                      ? `${swatchInsetShadow}, 0 2px 6px rgba(0,0,0,0.20)`
+                      : `${swatchInsetShadow}, 0 2px 6px rgba(15,23,42,0.12)`,
+                  }}
+                  className="w-6 h-6 rounded-[7px] shrink-0 transition-transform hover:scale-110 cursor-pointer flex items-center justify-center"
+                >
+                  {isCurrent && (
+                    <Check
+                      className={`w-3 h-3 ${
+                        sw.hex === "#F8FAFC" || sw.hex === "#FDE100"
+                          ? "text-slate-900"
+                          : "text-white"
+                      }`}
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      );
+    }
+
+    // 9. NATIVE DATE PICKER Card (DOB + Age Badge, Contract Expiry + Remaining Years, Year Quick Chips)
+    if (f.kind === "date" || sem === "date") {
+      const sk = f.stableKey;
+      const trimmedVal = val.trim();
+      const isoVal = isValidIsoDate(trimmedVal)
+        ? trimmedVal
+        : isValidIsoDate(f.value.trim())
+        ? f.value.trim()
+        : "";
+      const dateInputVal =
+        dateTextDrafts[sk] !== undefined ? dateTextDrafts[sk] : isoVal;
+      const canEditDate = !f.isReadOnly && (f.kind === "date" || Boolean(isoVal));
+      const normName = normalizeSearch(f.name);
+      const isDobField = DOB_FIELD_RX.test(normName);
+      const isContractEndField = !isDobField && CONTRACT_EXPIRY_FIELD_RX.test(normName);
+      const age =
+        isDobField && isoVal
+          ? calcAgeFromIsoDate(
+              isoVal,
+              gameDate && isValidIsoDate(gameDate) ? gameDate : refYear
+            )
+          : null;
+      const remainingLabel =
+        isContractEndField && isoVal
+          ? calcRemainingContractLabel(isoVal, refYear)
+          : null;
+
+      if (!canEditDate) {
+        const rawCandidate =
+          isoVal
+            ? formatIsoDateDisplay(isoVal)
+            : val && !/gamedate/i.test(val)
+            ? val
+            : f.displayValue && !/gamedate/i.test(f.displayValue)
+            ? f.displayValue
+            : "";
+
+        return (
+          <div
+            key={f.id}
+            className={`${cardTone} px-4 py-3 flex items-center justify-between gap-3`}
+          >
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <Calendar className="w-3.5 h-3.5 ink-muted shrink-0" />
+                <span className="text-[12.5px] font-semibold ink-primary truncate" title={f.name}>
+                  {f.name}
+                </span>
+                <Lock className="w-3 h-3 ink-muted shrink-0" />
+              </div>
+              {pathLabel && (
+                <div className="text-[10.5px] ink-muted truncate mt-0.5">{pathLabel}</div>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {age !== null && (
+                <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10.5px] font-bold tabular-nums">
+                  {age} tuổi
+                </span>
+              )}
+              {remainingLabel && (
+                <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10.5px] font-semibold">
+                  {remainingLabel}
+                </span>
+              )}
+              <span className="px-2.5 py-1 rounded-full surface-elevated text-[11px] font-medium ink-secondary">
+                {rawCandidate || "Ngày (FM GameDate — Chỉ đọc)"}
+              </span>
+            </div>
+          </div>
+        );
+      }
+
+      const yearChips = [
+        { label: "−1 năm", delta: -1 },
+        { label: "+1 năm", delta: 1 },
+        { label: "+3 năm", delta: 3 },
+        { label: "+5 năm", delta: 5 },
+      ];
+
+      return (
+        <div key={f.id} className={`${cardTone} p-4 flex flex-col gap-3`}>
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <Calendar className="w-3.5 h-3.5 text-accent shrink-0" />
+                <span className="text-[13px] font-semibold ink-primary truncate" title={f.name}>
+                  {f.name}
+                </span>
+              </div>
+              {pathLabel && (
+                <div className="text-[10.5px] ink-muted truncate mt-0.5">{pathLabel}</div>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+              {renderCardBadges(f, val, vaultRec, freezeRule)}
+              {age !== null && (
+                <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[11px] font-bold tabular-nums">
+                  {age} tuổi
+                </span>
+              )}
+              {remainingLabel && (
+                <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[11px] font-semibold">
+                  {remainingLabel}
+                </span>
+              )}
+              <span className="px-2.5 py-0.5 rounded-full surface-elevated text-[11.5px] font-semibold tabular-nums ink-primary">
+                {isoVal ? formatIsoDateDisplay(isoVal) : "Chưa đặt"}
+              </span>
+            </div>
+          </div>
+
+          <input
+            type="date"
+            min="1900-01-01"
+            max="2150-12-31"
+            disabled={f.isReadOnly}
+            value={dateInputVal}
+            onChange={(e) => {
+              const nextDate = e.target.value;
+              if (nextDate && isWritableGameDate(nextDate)) {
+                setDateTextDrafts((prev) => {
+                  if (!(sk in prev)) return prev;
+                  const next = { ...prev };
+                  delete next[sk];
+                  return next;
+                });
+                if (nextDate !== isoVal) {
+                  commitFieldChange(f, nextDate);
+                }
+              } else {
+                setDateTextDrafts((prev) => ({ ...prev, [sk]: nextDate }));
+              }
+            }}
+            onBlur={() => {
+              setDateTextDrafts((prev) => {
+                if (!(sk in prev)) return prev;
+                const next = { ...prev };
+                delete next[sk];
+                return next;
+              });
+            }}
+            style={{ colorScheme: dark ? "dark" : "light" }}
+            className="surface-well w-full h-8 px-3 rounded-[9px] text-[12.5px] font-mono-code font-semibold tabular-nums ink-primary outline-none disabled:opacity-55"
+          />
+
+          <div className="grid grid-cols-4 gap-1.5">
+            {yearChips.map((chip) => (
+              <button
+                key={chip.label}
+                type="button"
+                disabled={!isoVal}
+                onClick={() => {
+                  if (!isoVal) return;
+                  setDateTextDrafts((prev) => {
+                    if (!(sk in prev)) return prev;
+                    const next = { ...prev };
+                    delete next[sk];
+                    return next;
+                  });
+                  const shifted = shiftIsoDateYears(isoVal, chip.delta);
+                  if (shifted && isWritableGameDate(shifted) && shifted !== isoVal) {
+                    commitFieldChange(f, shifted);
+                  }
+                }}
+                className="btn-tonal h-7 rounded-[8px] text-[11px] font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    // 10. NATION ID Card (Shows live resolveNationName pill right beside numeric input, supports -1 = Chưa chọn!)
+    if (sem === "nationId") {
+      const parsed = parseInt(val || "0", 10);
+      const safeNum = Number.isNaN(parsed) ? 0 : parsed;
+      const minVal = f.min ?? -1;
+      const nationName = resolveNationName(safeNum);
+
+      return (
+        <div key={f.id} className={`${cardTone} p-4 flex flex-col gap-2.5`}>
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[13px] font-semibold ink-primary truncate" title={f.name}>
+                  {f.name}
+                </span>
+                {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+              </div>
+              {pathLabel && (
+                <div className="text-[10.5px] ink-muted truncate mt-0.5">{pathLabel}</div>
+              )}
+            </div>
+            {renderCardBadges(f, val, vaultRec, freezeRule)}
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <span className="px-2.5 py-1 rounded-full bg-accent-soft text-accent text-[11.5px] font-semibold truncate">
+              {nationName ?? (safeNum < 0 ? "Chưa chọn" : `Quốc gia #${safeNum}`)}
+            </span>
+
+            <div className="flex items-center gap-1 shrink-0">
+              {!f.isReadOnly && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    commitFieldChange(f, String(Math.max(minVal, safeNum - 1)))
+                  }
+                  className="btn-tonal w-6 h-6 rounded-[7px] flex items-center justify-center cursor-pointer"
+                >
+                  <Minus className="w-3 h-3" />
+                </button>
+              )}
+              <input
+                type="text"
+                inputMode="numeric"
+                disabled={f.isReadOnly}
+                value={val}
+                onFocus={() => handleNumericInputFocus(f)}
+                onChange={(e) => handleNumericInputChange(f, e.target.value)}
+                onKeyDown={handleNumericInputKeyDown}
+                onBlur={() => handleNumericInputBlur(f, val, minVal, f.max)}
+                className="surface-well w-20 h-7 text-center text-[12.5px] font-bold tabular-nums rounded-[7px] ink-primary outline-none disabled:opacity-55"
+              />
+              {!f.isReadOnly && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    commitFieldChange(
+                      f,
+                      String(f.max !== undefined ? Math.min(f.max, safeNum + 1) : safeNum + 1)
+                    )
+                  }
+                  className="btn-tonal w-6 h-6 rounded-[7px] flex items-center justify-center cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // 11. GENERAL NUMERIC Card (ability200, reputation10k, capacity, percentage, attr20, number)
+    if (f.kind === "number") {
+      const isFloat = isFloatNumericField(f);
+      const parsed = isFloat ? parseFloat(val || "0") : parseInt(val || "0", 10);
+      const safeNum = Number.isNaN(parsed) ? 0 : parsed;
+      const minVal = f.min ?? 0;
+      const maxVal = f.max;
+      const step = f.step ?? (maxVal && maxVal >= 1000 ? 100 : 1);
+      const isDynamicPa = sem === "ability200" && minVal === -10;
+      const dynamicPaInfo =
+        isDynamicPa && safeNum < 0 ? formatPotentialBadge(safeNum) : null;
+      const showBar =
+        sem === "ability200" ||
+        sem === "reputation10k" ||
+        sem === "attr20" ||
+        sem === "percentage";
+      const displayMin = sem === "ability200" ? 0 : minVal;
+      const displayMax =
+        maxVal ?? (sem === "reputation10k" ? 10000 : sem === "ability200" ? 200 : 100);
+      const pct = Math.max(
+        0,
+        Math.min(
+          100,
+          displayMax > displayMin
+            ? ((Math.max(displayMin, safeNum) - displayMin) / (displayMax - displayMin)) * 100
+            : 0
+        )
+      );
+
+      const handleStepDown = () => {
+        let next = safeNum - step;
+        if (isDynamicPa && next === 0) next = -1;
+        next = Math.max(minVal, next);
+        commitFieldChange(f, String(next));
+      };
+
+      const handleStepUp = () => {
+        let next = safeNum + step;
+        if (isDynamicPa && next === 0) next = 1;
+        if (maxVal !== undefined) next = Math.min(maxVal, next);
+        commitFieldChange(f, String(next));
+      };
+
+      return (
+        <div key={f.id} className={`${cardTone} p-3.5 flex flex-col gap-2.5`}>
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[12.5px] font-semibold ink-primary truncate" title={f.name}>
+                  {f.name}
+                </span>
+                {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+              </div>
+              {pathLabel && (
+                <div className="text-[10.5px] ink-muted truncate mt-0.5">{pathLabel}</div>
+              )}
+            </div>
+            {renderCardBadges(f, val, vaultRec, freezeRule)}
+          </div>
+
+          {showBar && (
+            <div className="h-[4px] rounded-full overflow-hidden surface-well">
+              <div
+                className="h-full rounded-full transition-all duration-150"
+                style={{
+                  width: `${pct}%`,
+                  backgroundColor: barTone(Math.max(displayMin, safeNum), displayMin, displayMax),
+                }}
+              />
+            </div>
+          )}
+
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-[11px] ink-muted tabular-nums">
+              {dynamicPaInfo?.rangeText
+                ? `PA động ${dynamicPaInfo.label}`
+                : isDynamicPa
+                ? "−10..−1 (PA động) · 1..200"
+                : maxVal !== undefined
+                ? `${minVal.toLocaleString("en-US")}–${maxVal.toLocaleString("en-US")}${f.unit ? f.unit : ""}`
+                : "Giá trị số"}
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              {!f.isReadOnly && (
+                <button
+                  type="button"
+                  onClick={handleStepDown}
+                  className="btn-tonal w-6 h-6 rounded-[7px] flex items-center justify-center cursor-pointer"
+                >
+                  <Minus className="w-3 h-3" />
+                </button>
+              )}
+              <input
+                type="text"
+                inputMode={isFloat ? "decimal" : "numeric"}
+                disabled={f.isReadOnly}
+                value={val}
+                onFocus={() => handleNumericInputFocus(f)}
+                onChange={(e) => handleNumericInputChange(f, e.target.value)}
+                onKeyDown={handleNumericInputKeyDown}
+                onBlur={() =>
+                  handleNumericInputBlur(f, val, minVal, maxVal, isDynamicPa)
+                }
+                className={`surface-well ${
+                  (maxVal ?? 0) > 200 || Math.abs(safeNum) >= 1000 ? "w-20" : "w-14"
+                } h-7 px-1.5 text-center text-[12.5px] font-bold tabular-nums rounded-[7px] outline-none disabled:opacity-55 ${
+                  isDynamicPa && safeNum < 0
+                    ? dark
+                      ? "text-[#38bdf8]"
+                      : "text-[#0369a1]"
+                    : maxVal !== undefined
+                    ? numTone(safeNum, displayMin, displayMax, dark)
+                    : "ink-primary"
+                }`}
+              />
+              {!f.isReadOnly && (
+                <button
+                  type="button"
+                  onClick={handleStepUp}
+                  className="btn-tonal w-6 h-6 rounded-[7px] flex items-center justify-center cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                </button>
+              )}
+              {!f.isReadOnly &&
+                (sem === "reputation10k" || sem === "attr20" || sem === "percentage") &&
+                maxVal !== undefined && (
+                  <button
+                    type="button"
+                    onClick={() => commitFieldChange(f, String(maxVal))}
+                    className="btn-tonal h-6 px-2 rounded-[7px] text-[10.5px] font-semibold cursor-pointer ml-0.5"
+                    title={`Đặt tối đa ${maxVal.toLocaleString("en-US")}`}
+                  >
+                    Max
+                  </button>
+                )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // 12. STRING / REF / FALLBACK Card
+    return (
+      <div
+        key={f.id}
+        className={`${cardTone} px-4 py-3 flex items-center justify-between gap-3`}
+      >
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[12.5px] font-semibold ink-primary truncate" title={f.name}>
+              {f.name}
+            </span>
+            {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+          </div>
+          {pathLabel && (
+            <div className="text-[10.5px] ink-muted truncate mt-0.5">{pathLabel}</div>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {renderCardBadges(f, val, vaultRec, freezeRule)}
+          {f.kind === "string" && !f.isReadOnly ? (
+            <input
+              type="text"
+              value={val}
+              onChange={(e) => commitFieldChange(f, e.target.value)}
+              className="surface-well w-48 h-7 px-2.5 rounded-[8px] text-[12.5px] ink-primary outline-none"
+            />
+          ) : (
+            <span
+              className="text-[12px] ink-secondary truncate max-w-[200px]"
+              title={formatFieldDisplay(f, val, currencySymbol)}
+            >
+              {formatFieldDisplay(f, val, currencySymbol)}
+            </span>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  // =========================================================================
+  // 3-Column Attribute Inspector Data Partitioning
+  // =========================================================================
+  const showThreeColumnGrid =
+    (activeTabObj.key === "attributes" || activeTabObj.key === "coaching") && !isSearching;
+
+  const colAbility: FieldItem[] = [];
+  const colGk: FieldItem[] = [];
+  const colTech: FieldItem[] = [];
+  const colMental: FieldItem[] = [];
+  const colPhysical: FieldItem[] = [];
+  const colOtherNumeric: FieldItem[] = [];
+  const colExtraNonNumeric: FieldItem[] = [];
+
+  if (showThreeColumnGrid) {
+    for (const f of visibleFields) {
+      const col = detectAttributeColumn(f, isGk);
+      if (col === "ability") {
+        colAbility.push(f);
+        continue;
+      }
+      if (!isCompactNumericAttr(f)) {
+        colExtraNonNumeric.push(f);
+        continue;
+      }
+      if (col === "gk") colGk.push(f);
+      else if (col === "tech") colTech.push(f);
+      else if (col === "mental") colMental.push(f);
+      else if (col === "physical") colPhysical.push(f);
+      else colOtherNumeric.push(f);
+    }
+  }
+
+  const inspectorColumns = isPlayer
+    ? isGk
+      ? [
+          {
+            title: "Thủ môn",
+            primary: colGk,
+            secondaryTitle: colTech.length > 0 ? "Kỹ thuật bổ trợ" : undefined,
+            secondary: colTech,
+          },
+          { title: "Tinh thần", primary: colMental, secondary: [] as FieldItem[] },
+          {
+            title: "Thể chất",
+            primary: [...colPhysical, ...colOtherNumeric],
+            secondary: [] as FieldItem[],
+          },
+        ]
+      : [
+          {
+            title: "Kỹ thuật",
+            primary: [...colTech, ...colGk],
+            secondary: [] as FieldItem[],
+          },
+          { title: "Tinh thần", primary: colMental, secondary: [] as FieldItem[] },
+          {
+            title: "Thể chất",
+            primary: [...colPhysical, ...colOtherNumeric],
+            secondary: [] as FieldItem[],
+          },
+        ]
+    : [
+        {
+          title: "Huấn luyện",
+          primary: [...colTech, ...colGk],
+          secondary: [] as FieldItem[],
+        },
+        {
+          title: "Tinh thần & Kiến thức",
+          primary: colMental,
+          secondary: [] as FieldItem[],
+        },
+        {
+          title: "Y tế & Khác",
+          primary: [...colPhysical, ...colOtherNumeric],
+          secondary: [] as FieldItem[],
+        },
+      ];
+
+  const hasWideCards = visibleFields.some(
+    (f) =>
+      f.semanticType === "currency" ||
+      f.semanticType === "wage" ||
+      f.semanticType === "enum" ||
+      f.semanticType === "fitness10k" ||
+      f.semanticType === "fatigue" ||
+      f.semanticType === "date" ||
+      f.semanticType === "color"
+  );
+
+  const posNonNumericFields =
+    activeTabObj.key === "positions" && isPlayer && !isSearching
+      ? visibleFields.filter((f) => f.kind !== "number")
+      : [];
+
+  const activeExtendedActions = (
+    isPlayer ? PLAYER_EXTENDED_ACTIONS : STAFF_EXTENDED_ACTIONS
+  ).filter((item) => !item.isNicknameModal || Boolean(onRunEvent));
+
+  const renderExtendedActionsMenu = () => (
+    <div ref={moreMenuRef} className="relative">
+      <button
+        type="button"
+        disabled={!connected}
+        title={!connected ? "Chưa kết nối FM27" : undefined}
+        onClick={() => {
+          if (!connected) return;
+          setShowMoreActions((o) => !o);
+          setConfirmDangerAction(null);
+        }}
+        className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[10px] text-[11.5px] font-medium whitespace-nowrap transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+          showMoreActions
+            ? "bg-accent-soft text-accent font-semibold"
+            : "btn-tonal"
+        }`}
+      >
+        <MoreHorizontal className="w-3.5 h-3.5" />
+        Lệnh mở rộng
+        <ChevronDown
+          className={`w-3.5 h-3.5 transition-transform ${
+            showMoreActions ? "rotate-180" : ""
+          }`}
+        />
+      </button>
+
+      {showMoreActions && connected && (
+        <div className="surface-modal absolute right-0 top-10 z-40 w-[312px] max-w-[calc(100vw-2rem)] max-h-[420px] overflow-y-auto rounded-[16px] p-1.5 animate-enter">
+          <div className="px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
+            Hành động Native FM27
+          </div>
+          <div className="space-y-0.5">
+            {activeExtendedActions.map((item) => {
+              const isDangerConfirm =
+                Boolean(item.danger) && confirmDangerAction === item.action;
+              const isBusy = runningAction === item.action;
+
+              return (
+                <button
+                  key={item.action}
+                  type="button"
+                  disabled={!connected || runningAction !== null}
+                  onClick={async () => {
+                    if (!connected) return;
+                    if (item.isNicknameModal) {
+                      setShowMoreActions(false);
+                      setConfirmDangerAction(null);
+                      setNicknameInput("");
+                      setNicknameError(null);
+                      setShowNicknameModal(true);
+                      return;
+                    }
+                    if (item.danger && confirmDangerAction !== item.action) {
+                      setConfirmDangerAction(item.action);
+                      return;
+                    }
+                    setShowMoreActions(false);
+                    setConfirmDangerAction(null);
+                    await executeEntityAction(item.action, item.label);
+                  }}
+                  className={`w-full text-left px-2.5 py-2 rounded-[10px] transition cursor-pointer disabled:opacity-50 ${
+                    isDangerConfirm
+                      ? "bg-rose-500 text-white"
+                      : item.danger
+                      ? dark
+                        ? "text-rose-400 hover:bg-rose-500/14"
+                        : "text-rose-600 hover:bg-rose-500/12"
+                      : "row-interactive ink-primary"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-[12px] font-semibold">
+                    <span className="inline-flex items-center gap-1.5 truncate">
+                      {item.danger && (
+                        <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      {item.isNicknameModal && (
+                        <Tag className="w-3.5 h-3.5 text-accent shrink-0" />
+                      )}
+                      {item.action === "PersonFreezeAttributes" && (
+                        <Snowflake
+                          className={`w-3.5 h-3.5 shrink-0 ${
+                            dark ? "text-sky-400" : "text-sky-600"
+                          }`}
+                        />
+                      )}
+                      {isDangerConfirm
+                        ? "Bấm lần nữa để xác nhận!"
+                        : item.label}
+                    </span>
+                    {isBusy && <Loader2 className="w-3 h-3 animate-spin shrink-0" />}
+                  </div>
+                  <div
+                    className={`text-[10.5px] mt-0.5 leading-snug ${
+                      isDangerConfirm
+                        ? "text-white/85"
+                        : item.danger
+                        ? dark
+                          ? "text-rose-400/80"
+                          : "text-rose-600/85"
+                        : "ink-muted"
+                    }`}
+                  >
+                    {item.hint}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="space-y-4 pb-8 animate-enter">
+      {/* =================================================================
+          HERO HEADER (surface-hero rounded-[18px] px-6 py-5, Pure Tonal Depth)
+         ================================================================= */}
+      <section className="surface-hero rounded-[18px] px-6 py-5 relative">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+          <div className="flex items-center gap-5 min-w-0 flex-1">
+            {/* Tactile Rating Badge */}
+            <div
+              className="surface-elevated w-[88px] h-[88px] rounded-[16px] shrink-0 flex flex-col items-center justify-center px-2"
+              title={
+                isPerson
+                  ? `Current Ability ${liveCa} · Potential Ability ${paBadge.label}`
+                  : `Danh tiếng: ${liveRep.toLocaleString("en-US")}`
+              }
+            >
+              <span className="text-[30px] leading-none font-bold tracking-tight tabular-nums text-accent">
+                {isPerson
+                  ? liveCa
+                  : liveRep >= 1000
+                  ? `${(liveRep / 1000).toFixed(1)}k`
+                  : liveRep}
+              </span>
+              <span className="text-[10px] font-semibold ink-secondary mt-1.5 tracking-wider tabular-nums uppercase">
+                {isPerson ? `PA ${livePa}` : "DANH TIẾNG"}
+              </span>
+            </div>
+
+            {/* Entity Identity + Metadata + Role/CA Widget + Action Row */}
+            <div className="min-w-0 flex-1 space-y-2.5">
+              <div>
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium ink-secondary">
+                  <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent font-semibold">
+                    {entityKindLabel}
+                  </span>
+
+                  {/* Copyable UID Pill */}
+                  <button
+                    type="button"
+                    onClick={handleCopyUid}
+                    title="Bấm để sao chép UID"
+                    className="btn-tonal inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-mono-code tabular-nums cursor-pointer"
+                  >
+                    {copiedUid ? (
+                      <>
+                        <Check className="w-3 h-3 text-accent" />
+                        <span className="text-accent font-semibold">Đã chép #{entity.uid}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-2.5 h-2.5 opacity-65" />
+                        <span>UID #{entity.uid}</span>
+                      </>
+                    )}
+                  </button>
+
+                  <span className="ink-muted">· {entity.fields.length} thuộc tính</span>
+
+                  {/* Vault Status Pill & Restore Entity Button */}
+                  {activeVaultCount > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={onOpenVault}
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-accent-soft text-accent font-semibold cursor-pointer hover:brightness-110 transition"
+                        title="Mở Change Vault để xem bản gốc đã lưu"
+                      >
+                        <History className="w-3 h-3" />
+                        {activeVaultCount} bản gốc đã lưu
+                      </button>
+                      <button
+                        type="button"
+                        disabled={restoringAll}
+                        onClick={handleRestoreEntityAllClick}
+                        className="btn-ghost inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                        title="Khôi phục toàn bộ thuộc tính đã lưu về bản gốc"
+                      >
+                        {restoringAll ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <RotateCcw className="w-3 h-3" />
+                        )}
+                        Khôi phục gốc
+                      </button>
+                    </>
+                  )}
+                </div>
+
+                <h1 className="text-[24px] leading-tight font-bold tracking-[-0.025em] ink-primary truncate mt-1">
+                  {entity.name}
+                </h1>
+
+                {/* Live CA / Tactical Role Balance Widget (Player Hero) */}
+                {isPlayer &&
+                  attrLoad &&
+                  (attrLoad.topRoles.length > 0 || attrLoad.overCaWarning) && (
+                    <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                      {attrLoad.topRoles.map((r) => (
+                        <span
+                          key={r.role}
+                          className="surface-elevated inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold ink-secondary"
+                          title={`Độ phù hợp vai trò ${r.role}: ${r.score}% (TB chỉ số cốt lõi ${attrLoad.avgCore})`}
+                        >
+                          <span className="truncate max-w-[140px]">{r.role}</span>
+                          <span className="text-accent font-bold tabular-nums">
+                            {r.score}%
+                          </span>
+                        </span>
+                      ))}
+
+                      {attrLoad.overCaWarning && (
+                        <div
+                          className={`inline-flex flex-wrap items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold ${
+                            dark
+                              ? "bg-amber-500/15 text-amber-300"
+                              : "bg-amber-500/16 text-amber-800"
+                          }`}
+                        >
+                          <AlertTriangle className="w-3 h-3 shrink-0" />
+                          <span>
+                            Chỉ số vượt CA (ước tính ~{attrLoad.estimatedCa} vs CA{" "}
+                            {attrLoad.currentCa ?? liveCa})
+                          </span>
+                          {caField && !caField.isReadOnly && (() => {
+                            const targetCa = Math.min(200, attrLoad.estimatedCa);
+                            const dynCeiling = getDynamicPaCeiling(livePa);
+                            const needsPaBump = Boolean(
+                              paField &&
+                                !paField.isReadOnly &&
+                                ((livePa > 0 && livePa < targetCa) ||
+                                  (dynCeiling !== null && targetCa > dynCeiling))
+                            );
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const updates: Array<{ field: FieldItem; value: string }> = [
+                                    { field: caField, value: String(targetCa) },
+                                  ];
+                                  if (needsPaBump && paField) {
+                                    updates.push({ field: paField, value: String(targetCa) });
+                                  }
+                                  commitBatchChanges(updates);
+                                }}
+                                title={
+                                  needsPaBump
+                                    ? `Nâng CA và PA cùng lên ${targetCa} để tránh CA > PA`
+                                    : `Nâng CA lên ${targetCa} khớp với bộ chỉ số`
+                                }
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold transition cursor-pointer ${
+                                  dark
+                                    ? "bg-amber-400/20 text-amber-200 hover:bg-amber-400/32"
+                                    : "bg-amber-600/18 text-amber-900 hover:bg-amber-600/28"
+                                }`}
+                              >
+                                {needsPaBump
+                                  ? `Khớp CA & PA → ${targetCa}`
+                                  : `Khớp CA → ${targetCa}`}
+                              </button>
+                            );
+                          })()}
+                        </div>
+                      )}
+                    </div>
+                  )}
+              </div>
+
+              {/* Contextual Single-Row Actions */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {/* PLAYER ACTIONS */}
+                {isPlayer && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={applyPlayerSuperstar}
+                      className="btn-primary inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] text-[11.5px] whitespace-nowrap cursor-pointer"
+                    >
+                      <Wand2 className="w-3.5 h-3.5" /> Siêu sao 195/200
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={visibleCorePlayerAttrs.length === 0}
+                      onClick={applyPlayerMax20Visible}
+                      title={
+                        visibleCorePlayerAttrs.length > 0
+                          ? `Đặt ${visibleCorePlayerAttrs.length} chỉ số cốt lõi đang hiển thị lên 20 (tự động giữ an toàn chỉ số ẩn tiêu cực & Độ lập dị)`
+                          : "Chỉ áp dụng cho chỉ số cầu thủ 1–20 đang hiển thị (bỏ qua chỉ số ẩn tiêu cực)"
+                      }
+                      className="btn-tonal inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[10px] text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      <Sparkles
+                        className={`w-3.5 h-3.5 ${
+                          dark ? "text-sky-400" : "text-sky-600"
+                        }`}
+                      />{" "}
+                      Max 20
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!connected || runningAction !== null}
+                      title={!connected ? "Chưa kết nối FM27" : undefined}
+                      onClick={() =>
+                        executeEntityAction(
+                          "PlayerRemoveAllInjuries",
+                          "Chữa chấn thương cầu thủ"
+                        )
+                      }
+                      className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] text-[11.5px] font-semibold whitespace-nowrap transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                        dark
+                          ? "bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/24"
+                          : "bg-emerald-500/14 text-emerald-700 hover:bg-emerald-500/22"
+                      }`}
+                    >
+                      {runningAction === "PlayerRemoveAllInjuries" ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <HeartPulse className="w-3.5 h-3.5" />
+                      )}
+                      Chữa chấn thương
+                    </button>
+
+                    {onMovePerson && onGlobalSearch && (
+                      <button
+                        type="button"
+                        disabled={!connected}
+                        title={!connected ? "Chưa kết nối FM27" : undefined}
+                        onClick={() => {
+                          if (!connected) return;
+                          setTransferMode("permanent");
+                          setSelectedTransferClub(null);
+                          setTransferClubQuery("");
+                          setTransferClubResults([]);
+                          setTransferFee("");
+                          setTransferSquadNumber("");
+                          setTransferSearchError(null);
+                          setTransferFormError(null);
+                          setShowTransferModal(true);
+                        }}
+                        className="btn-tonal inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[10px] text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                      >
+                        <ArrowLeftRight className="w-3.5 h-3.5 text-accent" />
+                        Chuyển CLB / Cho mượn
+                      </button>
+                    )}
+
+                    {/* Extended FM27 Actions Popover (right-0 aligned) */}
+                    {renderExtendedActionsMenu()}
+                  </>
+                )}
+
+                {/* CLUB ACTIONS */}
+                {isClub && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={clubBudgetTargetFields.length === 0}
+                      onClick={applyClubMoneyBoost}
+                      title={`Cộng +${currencySymbol}100M vào Số dư & Ngân sách chuyển nhượng (tối đa ${currencySymbol}2B)`}
+                      className="btn-primary inline-flex items-center gap-1.5 h-8 px-3.5 rounded-[10px] text-[12px] cursor-pointer disabled:opacity-40"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> +{currencySymbol}100M Ngân sách
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={clubFacilityFields.length === 0}
+                      onClick={applyClubFacilitiesMax20}
+                      title={`Đặt toàn bộ ${clubFacilityFields.length} hạng mục cơ sở vật chất lên 20/20`}
+                      className="btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] text-[12px] cursor-pointer disabled:opacity-40"
+                    >
+                      <Sparkles
+                        className={`w-3.5 h-3.5 ${
+                          dark ? "text-sky-400" : "text-sky-600"
+                        }`}
+                      />{" "}
+                      Max 20 Cơ sở vật chất
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!connected || runningAction !== null}
+                      title={!connected ? "Chưa kết nối FM27" : undefined}
+                      onClick={() =>
+                        executeEntityAction(
+                          "ClubRemoveBoardObjective",
+                          "Xóa mục tiêu Ban lãnh đạo"
+                        )
+                      }
+                      className="btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] text-[12px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                    >
+                      {runningAction === "ClubRemoveBoardObjective" ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-accent" />
+                      ) : (
+                        <ShieldAlert
+                          className={`w-3.5 h-3.5 ${
+                            dark ? "text-amber-400" : "text-amber-600"
+                          }`}
+                        />
+                      )}
+                      Xóa mục tiêu BLĐ
+                    </button>
+                  </>
+                )}
+
+                {/* STAFF / MANAGER ACTIONS */}
+                {isStaff && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={applyStaffWorldClass}
+                      className="btn-primary inline-flex items-center gap-1.5 h-8 px-3.5 rounded-[10px] text-[12px] cursor-pointer"
+                    >
+                      <Wand2 className="w-3.5 h-3.5" /> HLV Thế giới (195/200)
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={visibleStaffAttrs.length === 0}
+                      onClick={applyStaffMax20Visible}
+                      className="btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] text-[12px] cursor-pointer disabled:opacity-40"
+                    >
+                      <Sparkles
+                        className={`w-3.5 h-3.5 ${
+                          dark ? "text-sky-400" : "text-sky-600"
+                        }`}
+                      />{" "}
+                      Max 20
+                    </button>
+
+                    {onMovePerson && onGlobalSearch && (
+                      <button
+                        type="button"
+                        disabled={!connected}
+                        title={!connected ? "Chưa kết nối FM27" : undefined}
+                        onClick={() => {
+                          if (!connected) return;
+                          setTransferMode("permanent");
+                          setSelectedTransferClub(null);
+                          setTransferClubQuery("");
+                          setTransferClubResults([]);
+                          setTransferFee("");
+                          setTransferSquadNumber("");
+                          setTransferSearchError(null);
+                          setTransferFormError(null);
+                          setShowTransferModal(true);
+                        }}
+                        className="btn-tonal inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[10px] text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                      >
+                        <ArrowLeftRight className="w-3.5 h-3.5 text-accent" />
+                        Chuyển CLB
+                      </button>
+                    )}
+
+                    {renderExtendedActionsMenu()}
+                  </>
+                )}
+
+                {/* COMPETITION / NATION / NATIONAL TEAM ACTIONS */}
+                {(isCompetition || isNationLike) && (
+                  <>
+                    {editableRepFields.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={applyMaxReputation}
+                        className="btn-primary inline-flex items-center gap-1.5 h-8 px-3.5 rounded-[10px] text-[12px] cursor-pointer"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" /> Danh tiếng Max (
+                        {(editableRepFields[0]?.max ?? 10000).toLocaleString("en-US")})
+                      </button>
+                    )}
+                    {nationYouthRatingField && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          commitBatchChanges([
+                            {
+                              field: nationYouthRatingField,
+                              value: String(nationYouthRatingField.max ?? 200),
+                            },
+                          ])
+                        }
+                        className="btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] text-[12px] cursor-pointer"
+                      >
+                        <Wand2
+                          className={`w-3.5 h-3.5 ${
+                            dark ? "text-sky-400" : "text-sky-600"
+                          }`}
+                        />{" "}
+                        Youth Rating Max (
+                        {nationYouthRatingField.max ?? 200})
+                      </button>
+                    )}
+                  </>
+                )}
+
+                {/* Universal Preset & Reload Controls */}
+                <button
+                  type="button"
+                  onClick={() => setShowPresetModal((o) => !o)}
+                  className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[10px] text-[11.5px] font-medium whitespace-nowrap transition cursor-pointer ${
+                    showPresetModal
+                      ? "bg-accent-soft text-accent font-semibold"
+                      : "btn-tonal"
+                  }`}
+                >
+                  <BookmarkPlus className="w-3.5 h-3.5" /> Preset
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleReloadClick}
+                  className="btn-tonal w-8 h-8 rounded-[10px] flex items-center justify-center cursor-pointer"
+                  title="Tải lại dữ liệu từ FM27"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Crisp Floating Live SVG Radar */}
+          <AttributeRadar axes={radarAxes} size={172} dark={dark} />
+        </div>
+
+        {/* ===============================================================
+            PRESET TRAY (Built-in Pro Templates + Custom User Presets)
+           =============================================================== */}
+        {showPresetModal && (
+          <div className="mt-4 surface-well rounded-[14px] p-4 space-y-3.5 animate-enter">
+            {/* Save New Preset Input Row */}
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={presetName}
+                onChange={(e) => setPresetName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleSavePresetSubmit();
+                  }
+                }}
+                placeholder={`Lưu cấu hình hiện tại làm Preset (${entityKindLabel})...`}
+                className="surface-card flex-1 min-w-[220px] h-9 px-3.5 rounded-[10px] text-[12.5px] ink-primary outline-none placeholder:text-[var(--ink-muted)]"
+              />
+              <button
+                type="button"
+                disabled={!presetName.trim() || savingPreset}
+                onClick={handleSavePresetSubmit}
+                className="btn-primary inline-flex items-center gap-1.5 h-9 px-4 rounded-[10px] text-[12px] cursor-pointer disabled:opacity-45"
+              >
+                {savingPreset ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <BookmarkPlus className="w-3.5 h-3.5" />
+                )}
+                Lưu Preset
+              </button>
+            </div>
+
+            {/* Built-in Pro Templates */}
+            {builtInCategoryPresets.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
+                  Mẫu Pro dựng sẵn · {presetCategory}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {builtInCategoryPresets.map((pr) => (
+                    <button
+                      key={pr.id}
+                      type="button"
+                      title={pr.description}
+                      onClick={() => {
+                        onApplyPreset(pr);
+                        setShowPresetModal(false);
+                      }}
+                      className="surface-card-interactive inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] text-[12px] font-semibold ink-primary cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-accent shrink-0" />
+                      <span>{pr.name}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* User Saved Presets */}
+            <div className="space-y-1.5">
+              <div className="text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
+                Preset của bạn · {presetCategory} ({customCategoryPresets.length})
+              </div>
+              {customCategoryPresets.length > 0 ? (
+                <div className="flex flex-wrap gap-2">
+                  {customCategoryPresets.map((pr) => (
+                    <button
+                      key={pr.id}
+                      type="button"
+                      title={pr.description}
+                      onClick={() => {
+                        onApplyPreset(pr);
+                        setShowPresetModal(false);
+                      }}
+                      className="btn-tonal h-8 px-3 rounded-[10px] text-[12px] font-medium cursor-pointer"
+                    >
+                      Nạp: {pr.name}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-[11.5px] ink-muted">
+                  Chưa có preset tùy chỉnh nào cho nhóm {entityKindLabel}. Nhập tên ở trên rồi bấm Enter để lưu.
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* =================================================================
+          SEGMENTED SUB-TABS + GLOBAL SEARCH ACROSS ALL TABS
+         ================================================================= */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          className={`surface-well inline-flex flex-wrap items-center p-1 rounded-[12px] gap-0.5 transition-opacity ${
+            isSearching ? "opacity-55" : "opacity-100"
+          }`}
+        >
+          {tabs.map((t) => {
+            const active = !isSearching && activeTabObj.id === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  setSubTab(t.id);
+                  if (isSearching) setFilter("");
+                }}
+                className={`h-8 px-3 rounded-[9px] text-[12px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                  active
+                    ? "surface-card ink-primary"
+                    : "ink-secondary hover:text-[var(--ink-primary)]"
+                }`}
+              >
+                <span>{t.label}</span>
+                <span
+                  className={`text-[10.5px] tabular-nums ${
+                    active ? "text-accent font-bold" : "ink-muted"
+                  }`}
+                >
+                  {tabCounts[t.id] ?? 0}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-2">
+          {isSearching && (
+            <span className="px-2.5 py-1 rounded-full bg-accent-soft text-accent text-[11.5px] font-semibold tabular-nums">
+              Tìm thấy {visibleFields.length} trường
+            </span>
+          )}
+          <div className="surface-well flex items-center gap-2 h-9 px-3 rounded-[10px] w-64">
+            <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
+            <input
+              type="text"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              placeholder="Tìm xuyên suốt tất cả tab..."
+              className="flex-1 bg-transparent outline-none text-[12.5px] ink-primary placeholder:text-[var(--ink-muted)] min-w-0"
+            />
+            {isSearching && (
+              <button
+                type="button"
+                onClick={() => setFilter("")}
+                aria-label="Xóa tìm kiếm"
+                className="btn-ghost w-5 h-5 rounded-full flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* =================================================================
+          MAIN EDITOR STAGE
+         ================================================================= */}
+      {activeTabObj.key === "positions" && isPlayer && !isSearching ? (
+        <div className="space-y-4">
+          <PitchVisualizer
+            fields={visibleFields}
+            drafts={drafts}
+            isGk={isGk}
+            onChange={onChangeField}
+            onBatchChange={onBatchChangeFields}
+            dark={dark}
+          />
+          {posNonNumericFields.length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {posNonNumericFields.map(renderGeneralFieldCard)}
+            </div>
+          )}
+        </div>
+      ) : showThreeColumnGrid ? (
+        <div className="space-y-4">
+          {/* Năng lực CA / PA Highlight Strip */}
+          {colAbility.length > 0 && (
+            <div className="space-y-2">
+              <div className="px-1 text-[11px] font-semibold uppercase tracking-wider ink-muted">
+                Năng lực CA / PA
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {colAbility.map(renderGeneralFieldCard)}
+              </div>
+            </div>
+          )}
+
+          {/* 3-Column FM Attribute Inspector (Pure Zebra & Tonal Depth) */}
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {inspectorColumns.map((col) => {
+              const allColFields = [...col.primary, ...col.secondary];
+              const editableAttr20 = allColFields.filter((f) => {
+                if (f.isReadOnly || f.semanticType !== "attr20") return false;
+                if (isPlayer) {
+                  const normName = normalizeSearch(f.name);
+                  if (
+                    NEGATIVE_HIDDEN_ATTR_RX.test(normName) ||
+                    SKIP_SUPERSTAR_ATTR_RX.test(normName)
+                  ) {
+                    return false;
+                  }
+                }
+                return true;
+              });
+
+              return (
+                <div
+                  key={col.title}
+                  className="surface-card rounded-[16px] overflow-hidden flex flex-col"
+                >
+                  <div className="surface-elevated px-4 py-2.5 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11.5px] font-bold uppercase tracking-wider ink-secondary">
+                        {col.title}
+                      </span>
+                      <span className="text-[11px] font-semibold tabular-nums ink-muted">
+                        {allColFields.length}
+                      </span>
+                    </div>
+                    {editableAttr20.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          commitBatchChanges(
+                            editableAttr20.map((field) => ({ field, value: "20" }))
+                          )
+                        }
+                        title={
+                          isPlayer
+                            ? "Đặt các chỉ số tích cực trong cột này lên 20 (bỏ qua Độ lập dị & chỉ số ẩn tiêu cực)"
+                            : "Đặt tất cả chỉ số trong cột này lên 20"
+                        }
+                        className="text-[11px] font-semibold ink-secondary hover:text-[var(--accent)] transition cursor-pointer"
+                      >
+                        Max 20
+                      </button>
+                    )}
+                  </div>
+
+                  {allColFields.length === 0 ? (
+                    <div className="py-10 text-center text-[12px] ink-muted">
+                      Không có chỉ số trong nhóm này
+                    </div>
+                  ) : (
+                    <div className="py-1">
+                      {col.primary.map(renderCompactAttrRow)}
+                      {col.secondary.length > 0 && (
+                        <>
+                          {col.secondaryTitle && (
+                            <div className="px-3.5 pt-3 pb-1 text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
+                              {col.secondaryTitle}
+                            </div>
+                          )}
+                          {col.secondary.map(renderCompactAttrRow)}
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Non-numeric fields that landed on attributes/coaching tab render cleanly as cards */}
+          {colExtraNonNumeric.length > 0 && (
+            <div className="grid items-start grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {colExtraNonNumeric.map(renderGeneralFieldCard)}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div
+          className={`grid items-start gap-3 ${
+            hasWideCards
+              ? "grid-cols-1 md:grid-cols-2"
+              : "grid-cols-1 md:grid-cols-2 lg:grid-cols-3"
+          }`}
+        >
+          {visibleFields.map(renderGeneralFieldCard)}
+          {visibleFields.length === 0 && (
+            <div className="col-span-full surface-card rounded-[16px] py-14 text-center">
+              <div className="text-[13.5px] font-semibold ink-primary">
+                {isSearching
+                  ? `Không tìm thấy trường nào khớp "${filter}"`
+                  : "Không có trường dữ liệu nào trong mục này."}
+              </div>
+              {isSearching && (
+                <button
+                  type="button"
+                  onClick={() => setFilter("")}
+                  className="btn-tonal h-8 px-3.5 rounded-[10px] text-[12px] mt-3 cursor-pointer"
+                >
+                  Xóa bộ lọc tìm kiếm
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* =================================================================
+          STICKY CENTERED FLOATING BATCH DOCK (Dead-Center in Workspace!)
+         ================================================================= */}
+      {!instantMode && pendingCount > 0 && (
+        <div className="sticky bottom-4 z-30 flex justify-center pointer-events-none pt-2">
+          <div className="pointer-events-auto surface-dock rounded-[20px] p-2.5 animate-enter max-w-[660px] w-fit">
+            {/* Expandable Inline Diff Preview */}
+            {showDiffPreview && (
+              <div className="mb-2.5 px-1.5 max-h-[240px] overflow-y-auto space-y-1">
+                <div className="flex items-center justify-between px-2 py-1 text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
+                  <span>Xem trước thay đổi ({pendingCount})</span>
+                  <span>Bấm × để bỏ từng mục</span>
+                </div>
+                {pendingDraftEntries.map(({ fieldId, field, nextValue }) => (
+                  <div
+                    key={fieldId}
+                    className="row-zebra flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-[10px] text-[12px]"
+                  >
+                    <span className="font-medium ink-primary truncate max-w-[200px]" title={field.name}>
+                      {field.name}
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0 tabular-nums">
+                      <span className="ink-muted line-through text-[11.5px]">
+                        {formatFieldDisplay(field, field.value, currencySymbol)}
+                      </span>
+                      <span className="ink-muted">→</span>
+                      <span className="text-accent font-bold">
+                        {formatFieldDisplay(field, nextValue, currencySymbol)}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={applying}
+                        onClick={() => onDiscardSingleDraft(fieldId)}
+                        title={`Hủy thay đổi ${field.name}`}
+                        className="btn-ghost w-5 h-5 rounded-full flex items-center justify-center cursor-pointer disabled:opacity-40"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Compact Dock Action Bar */}
+            <div className="flex flex-wrap items-center gap-3 px-2">
+              <button
+                type="button"
+                onClick={() => setShowDiffPreview((v) => !v)}
+                className="inline-flex items-center gap-2 text-[12.5px] font-semibold ink-primary cursor-pointer hover:opacity-85 transition"
+                title="Xem chi tiết các thay đổi chờ ghi"
+              >
+                <span className="min-w-6 h-6 px-1.5 rounded-full bg-accent text-[11.5px] font-bold tabular-nums inline-flex items-center justify-center">
+                  {pendingCount}
+                </span>
+                <span>thay đổi chờ ghi</span>
+                {showDiffPreview ? (
+                  <ChevronDown className="w-3.5 h-3.5 ink-muted" />
+                ) : (
+                  <ChevronUp className="w-3.5 h-3.5 ink-muted" />
+                )}
+              </button>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={applying}
+                  onClick={onDiscardDrafts}
+                  className="btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-[12px] cursor-pointer disabled:opacity-45"
+                >
+                  <RotateCcw className="w-3 h-3" /> Hủy tất cả
+                </button>
+                <button
+                  type="button"
+                  disabled={applying}
+                  onClick={() => onApplyBatch()}
+                  className="btn-primary inline-flex items-center gap-1.5 h-8 px-4 rounded-full text-[12px] cursor-pointer disabled:opacity-60"
+                >
+                  {applying ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Save className="w-3.5 h-3.5" />
+                  )}
+                  {applying ? "Đang ghi..." : "Áp dụng (Ctrl+S)"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Subtle Instant Mode Pill */}
+      {instantMode && (
+        <div className="sticky bottom-4 z-30 flex justify-center pointer-events-none pt-1">
+          <div className="pointer-events-auto surface-dock rounded-full px-3.5 py-1.5 inline-flex items-center gap-2 text-[11.5px] font-semibold text-accent">
+            <span className="w-2 h-2 rounded-full bg-accent animate-pulse" />
+            <span>Đang bật Ghi tức thì</span>
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================
+          TRANSFER / LOAN MODAL (Pure Tonal Elevation)
+         ================================================================= */}
+      {showTransferModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !submittingTransfer) {
+              setShowTransferModal(false);
+            }
+          }}
+        >
+          <div className="surface-modal rounded-[20px] w-full max-w-[490px] p-5 space-y-4 animate-enter">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-accent">
+                  Chuyển nhượng trực tiếp FM27
+                </div>
+                <h2 className="text-[17px] font-bold ink-primary truncate mt-0.5">
+                  {isPlayer ? "Chuyển CLB / Cho mượn" : "Chuyển CLB"}
+                </h2>
+                <div className="text-[12px] ink-muted truncate mt-0.5">
+                  {entity.name} · UID #{entity.uid}
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={submittingTransfer}
+                onClick={() => setShowTransferModal(false)}
+                className="btn-ghost w-8 h-8 rounded-full flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Mode Segmented Toggle (Players only — Staff transfers are permanent only) */}
+            {isPlayer && (
+              <div className="surface-well p-1 rounded-[12px] grid grid-cols-2 gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (transferMode !== "permanent") {
+                      setTransferMode("permanent");
+                      setTransferFee("");
+                      setTransferFormError(null);
+                    }
+                  }}
+                  className={`h-8 rounded-[9px] text-[12px] font-semibold transition cursor-pointer ${
+                    transferMode === "permanent"
+                      ? "surface-card ink-primary"
+                      : "ink-secondary hover:text-[var(--ink-primary)]"
+                  }`}
+                >
+                  Chuyển nhượng vĩnh viễn
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (transferMode !== "loan") {
+                      setTransferMode("loan");
+                      setTransferFee("");
+                      setTransferFormError(null);
+                    }
+                  }}
+                  className={`h-8 rounded-[9px] text-[12px] font-semibold transition cursor-pointer ${
+                    transferMode === "loan"
+                      ? "surface-card ink-primary"
+                      : "ink-secondary hover:text-[var(--ink-primary)]"
+                  }`}
+                >
+                  Cho mượn (Loan)
+                </button>
+              </div>
+            )}
+
+            {/* Target Club Live Search */}
+            <div className="space-y-2">
+              <label className="block text-[11px] font-semibold uppercase tracking-wider ink-muted">
+                Tìm câu lạc bộ đích
+              </label>
+              <div className="surface-well flex items-center gap-2 h-9 px-3 rounded-[10px]">
+                {transferSearching ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-accent shrink-0" />
+                ) : (
+                  <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
+                )}
+                <input
+                  type="text"
+                  autoFocus
+                  value={transferClubQuery}
+                  onChange={(e) => setTransferClubQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                    // Never auto-submit transfer when pressing Enter inside the club search input
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                    }
+                  }}
+                  placeholder="Nhập tối thiểu 2 ký tự tên CLB (VD: Arsenal, Real Madrid)..."
+                  className="flex-1 bg-transparent outline-none text-[12.5px] ink-primary placeholder:text-[var(--ink-muted)] min-w-0"
+                />
+                {transferClubQuery && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTransferClubQuery("");
+                      setTransferClubResults([]);
+                    }}
+                    className="btn-ghost w-5 h-5 rounded-full flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+
+              {selectedTransferClub && (
+                <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-[10px] bg-accent-soft text-accent text-[12px] font-semibold">
+                  <span className="truncate">
+                    CLB đã chọn: {selectedTransferClub.name} (#{selectedTransferClub.uid})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTransferClub(null)}
+                    className="w-5 h-5 rounded-full flex items-center justify-center hover:bg-black/10 cursor-pointer shrink-0"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              )}
+
+              {transferSearchError && (
+                <div
+                  className={`text-[11.5px] px-1 ${
+                    dark ? "text-rose-400" : "text-rose-600"
+                  }`}
+                >
+                  {transferSearchError}
+                </div>
+              )}
+
+              {transferClubQuery.trim().length >= 2 &&
+                !transferSearching &&
+                !transferSearchError && (
+                <div className="surface-well rounded-[12px] p-1.5 max-h-[176px] overflow-y-auto space-y-0.5">
+                  {transferClubResults.length === 0 ? (
+                    <div className="py-4 text-center text-[11.5px] ink-muted">
+                      Không tìm thấy câu lạc bộ khớp &ldquo;{transferClubQuery}&rdquo;
+                    </div>
+                  ) : (
+                    transferClubResults.map((club) => {
+                      const isSelected = selectedTransferClub?.refKey === club.refKey;
+                      return (
+                        <button
+                          key={club.refKey}
+                          type="button"
+                          onClick={() => setSelectedTransferClub(club)}
+                          className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[9px] text-left text-[12px] transition cursor-pointer ${
+                            isSelected
+                              ? "bg-accent-soft text-accent font-semibold"
+                              : "row-interactive ink-primary"
+                          }`}
+                        >
+                          <span className="truncate">{club.name}</span>
+                          <span className="inline-flex items-center gap-1.5 shrink-0 text-[10.5px] font-mono-code tabular-nums ink-muted">
+                            <span>#{club.uid}</span>
+                            {isSelected && <Check className="w-3.5 h-3.5 text-accent" />}
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Optional Fee & Squad Number (Squad Number hidden for Staff) */}
+            <div className={`grid gap-3 ${isPlayer ? "grid-cols-2" : "grid-cols-1"}`}>
+              <div className="space-y-1.5">
+                <label className="block text-[11px] font-semibold uppercase tracking-wider ink-muted">
+                  {isPlayer && transferMode === "loan"
+                    ? `Phí mượn hàng tháng (${currencySymbol}) · tùy chọn`
+                    : `Phí chuyển nhượng (${currencySymbol}) · tùy chọn`}
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={transferFee}
+                  onChange={(e) => {
+                    if (/^\d*$/.test(e.target.value)) setTransferFee(e.target.value);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                    if (e.key === "Enter" && selectedTransferClub) {
+                      e.preventDefault();
+                      handleTransferSubmit();
+                    }
+                  }}
+                  placeholder="0 = Tự do"
+                  className="surface-well w-full h-9 px-3 rounded-[10px] text-[12.5px] font-mono-code font-semibold tabular-nums ink-primary outline-none placeholder:text-[var(--ink-muted)]"
+                />
+              </div>
+
+              {isPlayer && (
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider ink-muted">
+                    Số áo (1–99) · tùy chọn
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={transferSquadNumber}
+                    onChange={(e) => {
+                      if (/^\d{0,2}$/.test(e.target.value)) {
+                        setTransferSquadNumber(e.target.value);
+                        setTransferFormError(null);
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                      if (e.key === "Enter" && selectedTransferClub) {
+                        e.preventDefault();
+                        handleTransferSubmit();
+                      }
+                    }}
+                    placeholder="Mặc định"
+                    className="surface-well w-full h-9 px-3 rounded-[10px] text-[12.5px] font-mono-code font-semibold tabular-nums ink-primary outline-none placeholder:text-[var(--ink-muted)]"
+                  />
+                </div>
+              )}
+            </div>
+
+            {transferFormError && (
+              <div
+                className={`text-[11.5px] font-medium px-1 ${
+                  dark ? "text-rose-400" : "text-rose-600"
+                }`}
+              >
+                {transferFormError}
+              </div>
+            )}
+
+            {/* Actions */}
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={submittingTransfer}
+                onClick={() => setShowTransferModal(false)}
+                className="btn-tonal h-9 px-4 rounded-[10px] text-[12px] cursor-pointer disabled:opacity-50"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={!connected || !selectedTransferClub || submittingTransfer}
+                onClick={handleTransferSubmit}
+                className="btn-primary inline-flex items-center gap-1.5 h-9 px-4 rounded-[10px] text-[12px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+              >
+                {submittingTransfer ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <ArrowLeftRight className="w-3.5 h-3.5" />
+                )}
+                {isPlayer && transferMode === "loan"
+                  ? "Xác nhận cho mượn"
+                  : "Xác nhận chuyển nhượng"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================
+          NICKNAME MODAL (EventFmxChangeNickname — Pure Tonal Elevation)
+         ================================================================= */}
+      {showNicknameModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !submittingNickname) {
+              setShowNicknameModal(false);
+            }
+          }}
+        >
+          <div className="surface-modal rounded-[20px] w-full max-w-[410px] p-5 space-y-4 animate-enter">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-accent">
+                  Native Event FM27
+                </div>
+                <h2 className="text-[17px] font-bold ink-primary truncate mt-0.5">
+                  Đổi biệt danh
+                </h2>
+                <div className="text-[12px] ink-muted truncate mt-0.5">
+                  {entity.name} · UID #{entity.uid}
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={submittingNickname}
+                onClick={() => setShowNicknameModal(false)}
+                className="btn-ghost w-8 h-8 rounded-full flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-[11px] font-semibold uppercase tracking-wider ink-muted">
+                Biệt danh mới
+              </label>
+              <input
+                type="text"
+                autoFocus
+                value={nicknameInput}
+                onChange={(e) => {
+                  setNicknameInput(e.target.value);
+                  if (nicknameError) setNicknameError(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleNicknameSubmit();
+                  }
+                }}
+                placeholder="Nhập biệt danh mới (để trống để gỡ biệt danh)..."
+                className="surface-well w-full h-9 px-3.5 rounded-[10px] text-[12.5px] ink-primary outline-none placeholder:text-[var(--ink-muted)]"
+              />
+              {nicknameError && (
+                <div
+                  className={`text-[11.5px] font-medium px-1 pt-0.5 ${
+                    dark ? "text-rose-400" : "text-rose-600"
+                  }`}
+                >
+                  {nicknameError}
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={submittingNickname}
+                onClick={() => setShowNicknameModal(false)}
+                className="btn-tonal h-9 px-4 rounded-[10px] text-[12px] cursor-pointer disabled:opacity-50"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={!connected || submittingNickname}
+                onClick={handleNicknameSubmit}
+                className="btn-primary inline-flex items-center gap-1.5 h-9 px-4 rounded-[10px] text-[12px] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {submittingNickname ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Tag className="w-3.5 h-3.5" />
+                )}
+                Áp dụng biệt danh
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

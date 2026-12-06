@@ -1,0 +1,2235 @@
+use serde::de::{self, MapAccess, Visitor};
+use serde::{Deserialize, Serialize};
+use std::fmt;
+use std::fs;
+use std::io::{ErrorKind, Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Manager};
+
+const BRIDGE_ADDR: &str = "127.0.0.1:27027";
+const BRIDGE_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+const BRIDGE_READ_TIMEOUT: Duration = Duration::from_secs(35);
+const BRIDGE_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_HEADER_BYTES: usize = 64 * 1024;
+const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
+const MAX_INFORMATIONAL_RESPONSES: usize = 16;
+const MAX_EXPORT_STEM_CHARS: usize = 120;
+const MAX_EXPORT_STEM_BYTES: usize = 200;
+
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+static STORAGE_LOCK: Mutex<()> = Mutex::new(());
+
+async fn run_blocking<T, F>(task_name: &'static str, f: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| format!("{task_name} task join error: {e}"))?
+}
+
+#[tauri::command]
+async fn bridge_request(
+    method: String,
+    path: String,
+    body: Option<String>,
+) -> Result<String, String> {
+    run_blocking("Bridge", move || bridge_request_sync(method, path, body)).await
+}
+
+fn build_bridge_http_request(
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+) -> Result<String, String> {
+    if method.bytes().any(|b| !(0x20..0x7F).contains(&b)) {
+        return Err("Phương thức HTTP không hợp lệ (chứa ký tự điều khiển).".to_string());
+    }
+    if path.bytes().any(|b| !(0x21..0x7F).contains(&b)) {
+        return Err(
+            "Đường dẫn yêu cầu HTTP không hợp lệ (chứa khoảng trắng, ký tự điều khiển hoặc non-ASCII)."
+                .to_string(),
+        );
+    }
+
+    let trimmed_method = method.trim().to_ascii_uppercase();
+    let m = if trimmed_method.is_empty() {
+        "GET".to_string()
+    } else {
+        if !trimmed_method
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b == b'-')
+        {
+            return Err(format!("Phương thức HTTP không hợp lệ: '{method}'."));
+        }
+        trimmed_method
+    };
+
+    let normalized_path = if path.starts_with('/') {
+        path.to_string()
+    } else {
+        format!("/{path}")
+    };
+
+    let path_component = normalized_path.split(['?', '#']).next().unwrap_or("");
+    if path_component.split(['/', '\\']).any(|seg| {
+        seg == ".."
+            || seg.eq_ignore_ascii_case("%2e%2e")
+            || seg.eq_ignore_ascii_case(".%2e")
+            || seg.eq_ignore_ascii_case("%2e.")
+    }) {
+        return Err(
+            "Đường dẫn yêu cầu HTTP không hợp lệ (chứa phân đoạn duyệt thư mục '..').".to_string(),
+        );
+    }
+
+    let allowed_path = path_component == "/"
+        || path_component == "/status"
+        || path_component.starts_with("/api/");
+    if !allowed_path {
+        return Err(format!(
+            "Đường dẫn yêu cầu HTTP không hợp lệ (chỉ cho phép '/', '/status' hoặc '/api/...'): '{normalized_path}'."
+        ));
+    }
+
+    let payload = body.unwrap_or("");
+    let req = if matches!(m.as_str(), "POST" | "PUT" | "PATCH") || !payload.is_empty() {
+        format!(
+            "{m} {normalized_path} HTTP/1.1\r\nHost: {BRIDGE_ADDR}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+            payload.len()
+        )
+    } else {
+        format!(
+            "{m} {normalized_path} HTTP/1.1\r\nHost: {BRIDGE_ADDR}\r\nConnection: close\r\n\r\n"
+        )
+    };
+
+    Ok(req)
+}
+
+fn parse_http_headers(header_bytes: &[u8]) -> Result<(u16, Option<usize>, bool), String> {
+    if header_bytes.len() > MAX_HEADER_BYTES {
+        return Err(format!(
+            "Header phản hồi HTTP từ FM27 Bridge vượt quá giới hạn {MAX_HEADER_BYTES} bytes."
+        ));
+    }
+
+    let header_str = String::from_utf8_lossy(header_bytes);
+    let mut lines = header_str.lines();
+    let status_line = lines.next().unwrap_or("");
+    let mut status_parts = status_line.split_whitespace();
+    let version = status_parts.next().unwrap_or("");
+    let status_str = status_parts.next().unwrap_or("");
+
+    let status_code: u16 = if version.starts_with("HTTP/")
+        && status_str.len() == 3
+        && status_str.bytes().all(|b| b.is_ascii_digit())
+    {
+        status_str.parse().unwrap_or(0)
+    } else {
+        0
+    };
+
+    if !(100..=599).contains(&status_code) {
+        return Err("Phản hồi HTTP không hợp lệ từ FM27 Bridge.".to_string());
+    }
+
+    let mut content_length: Option<usize> = None;
+    let mut is_chunked = false;
+
+    for line in lines {
+        if let Some((name, value)) = line.split_once(':') {
+            let name_lower = name.trim().to_ascii_lowercase();
+            let value_trimmed = value.trim();
+            if name_lower == "content-length" {
+                if value_trimmed.is_empty() || !value_trimmed.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err(format!(
+                        "Header Content-Length không hợp lệ từ FM27 Bridge: '{value_trimmed}'."
+                    ));
+                }
+                let len = value_trimmed.parse::<usize>().map_err(|_| {
+                    format!("Header Content-Length không hợp lệ từ FM27 Bridge: '{value_trimmed}'.")
+                })?;
+                if let Some(prev) = content_length {
+                    if prev != len {
+                        return Err(
+                            "Phản hồi HTTP chứa nhiều header Content-Length xung đột.".to_string(),
+                        );
+                    }
+                }
+                content_length = Some(len);
+            } else if name_lower == "transfer-encoding"
+                && value_trimmed
+                    .split(',')
+                    .any(|token| token.trim().eq_ignore_ascii_case("chunked"))
+            {
+                is_chunked = true;
+            }
+        }
+    }
+
+    // Per RFC 9112, Transfer-Encoding overrides Content-Length.
+    if is_chunked {
+        content_length = None;
+    }
+
+    Ok((status_code, content_length, is_chunked))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChunkedState {
+    SizeLine {
+        line_start: usize,
+    },
+    Data {
+        remaining: usize,
+    },
+    DataCr,
+    DataLf,
+    TrailerLine {
+        line_start: usize,
+        trailer_bytes: usize,
+    },
+    Done,
+}
+
+#[derive(Debug)]
+struct ChunkedDecoder {
+    pos: usize,
+    out: Vec<u8>,
+    state: ChunkedState,
+    max_output_bytes: usize,
+}
+
+impl ChunkedDecoder {
+    fn new() -> Self {
+        Self::with_max_bytes(MAX_RESPONSE_BYTES)
+    }
+
+    fn with_max_bytes(max_output_bytes: usize) -> Self {
+        Self {
+            pos: 0,
+            out: Vec::new(),
+            state: ChunkedState::SizeLine { line_start: 0 },
+            max_output_bytes,
+        }
+    }
+
+    fn is_done(&self) -> bool {
+        matches!(self.state, ChunkedState::Done)
+    }
+
+    fn into_output(self) -> Vec<u8> {
+        self.out
+    }
+
+    fn decode(&mut self, bytes: &[u8]) -> Result<bool, String> {
+        loop {
+            match self.state {
+                ChunkedState::Done => return Ok(true),
+                ChunkedState::SizeLine { line_start } => {
+                    if self.pos >= bytes.len() {
+                        return Ok(false);
+                    }
+                    let Some(rel_lf) = bytes[self.pos..].iter().position(|&b| b == b'\n') else {
+                        self.pos = bytes.len();
+                        let line_len = self.pos.saturating_sub(line_start);
+                        if line_len > MAX_HEADER_BYTES + 1 {
+                            return Err(
+                                "Dòng kích thước chunk HTTP vượt quá giới hạn cho phép.".to_string(),
+                            );
+                        }
+                        return Ok(false);
+                    };
+
+                    let lf_idx = self.pos.checked_add(rel_lf).ok_or_else(|| {
+                        "Tràn chỉ số dòng chunk HTTP từ FM27 Bridge.".to_string()
+                    })?;
+                    if lf_idx == line_start || bytes[lf_idx - 1] != b'\r' {
+                        return Err(
+                            "Phản hồi HTTP chunked không hợp lệ từ FM27 Bridge.".to_string()
+                        );
+                    }
+
+                    let line_end = lf_idx - 1;
+                    if line_end.saturating_sub(line_start) > MAX_HEADER_BYTES {
+                        return Err(
+                            "Dòng kích thước chunk HTTP vượt quá giới hạn cho phép.".to_string(),
+                        );
+                    }
+                    let line_slice = &bytes[line_start..line_end];
+                    if line_slice.contains(&b'\r') {
+                        return Err(
+                            "Phản hồi HTTP chunked không hợp lệ từ FM27 Bridge.".to_string()
+                        );
+                    }
+
+                    let size_line = std::str::from_utf8(line_slice).map_err(|_| {
+                        "Dòng kích thước chunk HTTP không hợp lệ từ FM27 Bridge.".to_string()
+                    })?;
+                    let size_hex = size_line.split(';').next().unwrap_or("").trim();
+                    if size_hex.is_empty() || !size_hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        return Err(
+                            "Kích thước chunk HTTP không hợp lệ từ FM27 Bridge.".to_string()
+                        );
+                    }
+                    let chunk_size = usize::from_str_radix(size_hex, 16).map_err(|_| {
+                        "Kích thước chunk HTTP không hợp lệ từ FM27 Bridge.".to_string()
+                    })?;
+
+                    self.pos = lf_idx.checked_add(1).ok_or_else(|| {
+                        "Tràn chỉ số sau dòng chunk HTTP từ FM27 Bridge.".to_string()
+                    })?;
+
+                    if chunk_size == 0 {
+                        self.state = ChunkedState::TrailerLine {
+                            line_start: self.pos,
+                            trailer_bytes: 0,
+                        };
+                    } else {
+                        let new_out_len = self
+                            .out
+                            .len()
+                            .checked_add(chunk_size)
+                            .ok_or_else(|| "Tràn kích thước dữ liệu chunk HTTP.".to_string())?;
+                        if new_out_len > self.max_output_bytes {
+                            return Err(format!(
+                                "Phản hồi HTTP chunked từ FM27 Bridge vượt quá giới hạn {} bytes.",
+                                self.max_output_bytes
+                            ));
+                        }
+                        self.state = ChunkedState::Data {
+                            remaining: chunk_size,
+                        };
+                    }
+                }
+                ChunkedState::Data { remaining } => {
+                    if self.pos >= bytes.len() {
+                        return Ok(false);
+                    }
+                    let available = bytes.len() - self.pos;
+                    let take = remaining.min(available);
+                    let end = self.pos + take;
+                    self.out.extend_from_slice(&bytes[self.pos..end]);
+                    self.pos = end;
+                    let next_remaining = remaining - take;
+                    if next_remaining == 0 {
+                        self.state = ChunkedState::DataCr;
+                    } else {
+                        self.state = ChunkedState::Data {
+                            remaining: next_remaining,
+                        };
+                    }
+                }
+                ChunkedState::DataCr => {
+                    if self.pos >= bytes.len() {
+                        return Ok(false);
+                    }
+                    if bytes[self.pos] != b'\r' {
+                        return Err("Thiếu ký tự CRLF sau dữ liệu chunk HTTP.".to_string());
+                    }
+                    self.pos += 1;
+                    self.state = ChunkedState::DataLf;
+                }
+                ChunkedState::DataLf => {
+                    if self.pos >= bytes.len() {
+                        return Ok(false);
+                    }
+                    if bytes[self.pos] != b'\n' {
+                        return Err("Thiếu ký tự CRLF sau dữ liệu chunk HTTP.".to_string());
+                    }
+                    self.pos += 1;
+                    self.state = ChunkedState::SizeLine {
+                        line_start: self.pos,
+                    };
+                }
+                ChunkedState::TrailerLine {
+                    line_start,
+                    trailer_bytes,
+                } => {
+                    if self.pos >= bytes.len() {
+                        return Ok(false);
+                    }
+                    let Some(rel_lf) = bytes[self.pos..].iter().position(|&b| b == b'\n') else {
+                        self.pos = bytes.len();
+                        let pending = self.pos.saturating_sub(line_start);
+                        if trailer_bytes.saturating_add(pending) > MAX_HEADER_BYTES {
+                            return Err(
+                                "Trailer HTTP chunked vượt quá giới hạn cho phép.".to_string(),
+                            );
+                        }
+                        return Ok(false);
+                    };
+
+                    let lf_idx = self
+                        .pos
+                        .checked_add(rel_lf)
+                        .ok_or_else(|| "Tràn chỉ số trailer HTTP chunked.".to_string())?;
+                    if lf_idx == line_start || bytes[lf_idx - 1] != b'\r' {
+                        return Err(
+                            "Trailer HTTP chunked không hợp lệ từ FM27 Bridge.".to_string()
+                        );
+                    }
+
+                    let line_end = lf_idx - 1;
+                    if bytes[line_start..line_end].contains(&b'\r') {
+                        return Err(
+                            "Trailer HTTP chunked không hợp lệ từ FM27 Bridge.".to_string()
+                        );
+                    }
+
+                    self.pos = lf_idx
+                        .checked_add(1)
+                        .ok_or_else(|| "Tràn chỉ số trailer HTTP chunked.".to_string())?;
+
+                    if line_end == line_start {
+                        self.state = ChunkedState::Done;
+                        return Ok(true);
+                    }
+
+                    let line_with_crlf = self.pos.saturating_sub(line_start);
+                    let next_trailer_bytes = trailer_bytes
+                        .checked_add(line_with_crlf)
+                        .ok_or_else(|| "Tràn kích thước trailer HTTP chunked.".to_string())?;
+                    if next_trailer_bytes > MAX_HEADER_BYTES {
+                        return Err("Trailer HTTP chunked vượt quá giới hạn cho phép.".to_string());
+                    }
+                    self.state = ChunkedState::TrailerLine {
+                        line_start: self.pos,
+                        trailer_bytes: next_trailer_bytes,
+                    };
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+fn try_decode_chunked(bytes: &[u8]) -> Result<Option<Vec<u8>>, String> {
+    let mut decoder = ChunkedDecoder::new();
+    if decoder.decode(bytes)? {
+        Ok(Some(decoder.into_output()))
+    } else {
+        Ok(None)
+    }
+}
+
+trait TimeoutRead: Read {
+    fn set_remaining_read_timeout(&mut self, timeout: Duration) -> std::io::Result<()> {
+        let _ = timeout;
+        Ok(())
+    }
+}
+
+impl TimeoutRead for TcpStream {
+    fn set_remaining_read_timeout(&mut self, timeout: Duration) -> std::io::Result<()> {
+        self.set_read_timeout(Some(timeout))
+    }
+}
+
+#[cfg(test)]
+impl<T: AsRef<[u8]>> TimeoutRead for std::io::Cursor<T> {}
+
+fn read_http_response<R: TimeoutRead>(stream: &mut R) -> Result<(u16, String), String> {
+    read_http_response_with_timeout(stream, BRIDGE_READ_TIMEOUT)
+}
+
+fn read_http_response_with_timeout<R: TimeoutRead>(
+    stream: &mut R,
+    total_timeout: Duration,
+) -> Result<(u16, String), String> {
+    let mut raw = Vec::new();
+    let mut buf = [0u8; 16384];
+    let mut response_offset: usize = 0;
+    let mut informational_count: usize = 0;
+    let mut parsed_headers: Option<(usize, u16, Option<usize>, bool)> = None;
+    let mut chunked_decoder: Option<ChunkedDecoder> = None;
+
+    let deadline = Instant::now() + total_timeout;
+    let timeout_secs = total_timeout.as_secs();
+
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(format!(
+                "Hết thời gian chờ phản hồi từ FM27 Bridge ({timeout_secs}s)."
+            ));
+        }
+        let _ = stream.set_remaining_read_timeout(remaining.max(Duration::from_millis(1)));
+
+        match stream.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                let next_len = raw
+                    .len()
+                    .checked_add(n)
+                    .ok_or_else(|| "Tràn bộ đệm phản hồi HTTP từ FM27 Bridge.".to_string())?;
+                if next_len > MAX_RESPONSE_BYTES {
+                    return Err(format!(
+                        "Phản hồi HTTP từ FM27 Bridge vượt quá giới hạn {MAX_RESPONSE_BYTES} bytes."
+                    ));
+                }
+                raw.extend_from_slice(&buf[..n]);
+
+                while parsed_headers.is_none() {
+                    let slice = &raw[response_offset..];
+                    if let Some(rel_split) = slice.windows(4).position(|w| w == b"\r\n\r\n") {
+                        if rel_split > MAX_HEADER_BYTES {
+                            return Err(format!(
+                                "Header phản hồi HTTP từ FM27 Bridge vượt quá giới hạn {MAX_HEADER_BYTES} bytes."
+                            ));
+                        }
+                        let split = response_offset
+                            .checked_add(rel_split)
+                            .ok_or_else(|| "Tràn chỉ số header HTTP từ FM27 Bridge.".to_string())?;
+                        let body_start = split
+                            .checked_add(4)
+                            .ok_or_else(|| "Tràn chỉ số body HTTP từ FM27 Bridge.".to_string())?;
+                        let (status_code, content_length, is_chunked) =
+                            parse_http_headers(&raw[response_offset..split])?;
+
+                        if (100..200).contains(&status_code) {
+                            informational_count += 1;
+                            if informational_count > MAX_INFORMATIONAL_RESPONSES {
+                                return Err(
+                                    "Quá nhiều phản hồi HTTP 1xx liên tiếp từ FM27 Bridge."
+                                        .to_string(),
+                                );
+                            }
+                            response_offset = body_start;
+                            continue;
+                        }
+
+                        if let Some(cl) = content_length {
+                            if cl > MAX_RESPONSE_BYTES {
+                                return Err(format!(
+                                    "Kích thước Content-Length ({cl} bytes) vượt quá giới hạn {MAX_RESPONSE_BYTES} bytes."
+                                ));
+                            }
+                            let expected_end = body_start.checked_add(cl).ok_or_else(|| {
+                                "Tràn kích thước Content-Length HTTP từ FM27 Bridge.".to_string()
+                            })?;
+                            if expected_end > MAX_RESPONSE_BYTES {
+                                return Err(format!(
+                                    "Tổng kích thước phản hồi HTTP vượt quá giới hạn {MAX_RESPONSE_BYTES} bytes."
+                                ));
+                            }
+                        }
+
+                        parsed_headers = Some((body_start, status_code, content_length, is_chunked));
+                    } else {
+                        if slice.len() > MAX_HEADER_BYTES {
+                            return Err(format!(
+                                "Header phản hồi HTTP từ FM27 Bridge vượt quá giới hạn {MAX_HEADER_BYTES} bytes."
+                            ));
+                        }
+                        break;
+                    }
+                }
+
+                if let Some((body_start, status_code, content_length, is_chunked)) = parsed_headers
+                {
+                    if matches!(status_code, 204 | 304) {
+                        break;
+                    }
+                    if is_chunked {
+                        let decoder = chunked_decoder.get_or_insert_with(ChunkedDecoder::new);
+                        let body_slice = raw.get(body_start..).ok_or_else(|| {
+                            "Phản hồi HTTP không hợp lệ từ FM27 Bridge.".to_string()
+                        })?;
+                        if decoder.decode(body_slice)? {
+                            break;
+                        }
+                    } else if let Some(cl) = content_length {
+                        let expected_end = body_start.checked_add(cl).ok_or_else(|| {
+                            "Tràn kích thước Content-Length HTTP từ FM27 Bridge.".to_string()
+                        })?;
+                        if raw.len() >= expected_end {
+                            break;
+                        }
+                    }
+                }
+            }
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) => {
+                return Err(format!(
+                    "Hết thời gian chờ phản hồi từ FM27 Bridge ({timeout_secs}s)."
+                ));
+            }
+            Err(e) => {
+                return Err(format!("Đọc phản hồi từ FM27 thất bại: {e}"));
+            }
+        }
+    }
+
+    if raw.is_empty() {
+        return Err("FM27 Bridge đóng kết nối mà không gửi phản hồi.".to_string());
+    }
+
+    let (body_start, status_code, content_length, is_chunked) =
+        parsed_headers.ok_or_else(|| "Phản hồi HTTP không hợp lệ từ FM27 Bridge.".to_string())?;
+
+    let raw_body = raw
+        .get(body_start..)
+        .ok_or_else(|| "Phản hồi HTTP không hợp lệ từ FM27 Bridge.".to_string())?;
+
+    let body_text = if matches!(status_code, 204 | 304) {
+        String::new()
+    } else if is_chunked {
+        let decoder = chunked_decoder.take().ok_or_else(|| {
+            "Phản hồi HTTP chunked từ FM27 Bridge bị ngắt giữa chừng.".to_string()
+        })?;
+        if !decoder.is_done() {
+            return Err(
+                "Phản hồi HTTP chunked từ FM27 Bridge bị ngắt giữa chừng.".to_string(),
+            );
+        }
+        String::from_utf8_lossy(&decoder.into_output()).into_owned()
+    } else if let Some(cl) = content_length {
+        if raw_body.len() < cl {
+            return Err(format!(
+                "Phản hồi từ FM27 Bridge bị ngắt giữa chừng (nhận {}/{} bytes).",
+                raw_body.len(),
+                cl
+            ));
+        }
+        String::from_utf8_lossy(&raw_body[..cl]).into_owned()
+    } else {
+        String::from_utf8_lossy(raw_body).into_owned()
+    };
+
+    Ok((status_code, body_text))
+}
+
+fn bridge_request_sync(
+    method: String,
+    path: String,
+    body: Option<String>,
+) -> Result<String, String> {
+    let req = build_bridge_http_request(&method, &path, body.as_deref())?;
+
+    let addr: SocketAddr = BRIDGE_ADDR
+        .parse()
+        .map_err(|e| format!("Invalid bridge address: {e}"))?;
+    let mut stream = TcpStream::connect_timeout(&addr, BRIDGE_CONNECT_TIMEOUT).map_err(|e| {
+        format!(
+            "Không kết nối được FM27 ({BRIDGE_ADDR}): {e}. Hãy mở FM27 và đảm bảo FM27StudioBridge.dll đã được nạp."
+        )
+    })?;
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_read_timeout(Some(BRIDGE_READ_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(BRIDGE_WRITE_TIMEOUT));
+
+    stream
+        .write_all(req.as_bytes())
+        .map_err(|e| format!("Gửi yêu cầu tới FM27 thất bại: {e}"))?;
+    stream
+        .flush()
+        .map_err(|e| format!("Gửi yêu cầu tới FM27 thất bại: {e}"))?;
+
+    let (status_code, body_text) = read_http_response(&mut stream)?;
+
+    if status_code >= 400 {
+        return Err(format!("FM27 Bridge trả về HTTP {status_code}: {body_text}"));
+    }
+
+    Ok(body_text)
+}
+
+#[tauri::command]
+fn get_platform() -> String {
+    std::env::consts::OS.to_string()
+}
+
+#[tauri::command]
+fn set_window_theme(window: tauri::WebviewWindow, dark: bool) -> Result<(), String> {
+    let color = if dark {
+        tauri::window::Color(19, 21, 27, 255)
+    } else {
+        tauri::window::Color(243, 244, 247, 255)
+    };
+    let theme = if dark {
+        tauri::Theme::Dark
+    } else {
+        tauri::Theme::Light
+    };
+
+    let mut errors = Vec::new();
+    if let Err(e) = window.set_theme(Some(theme)) {
+        eprintln!("[FM27 Studio] Failed to update window theme: {e}");
+        errors.push(format!("Failed to update window theme: {e}"));
+    }
+    if let Err(e) = window.set_background_color(Some(color)) {
+        eprintln!("[FM27 Studio] Failed to update window background color: {e}");
+        errors.push(format!("Failed to update window background color: {e}"));
+    }
+
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
+}
+
+fn format_f64_clean(v: f64) -> Result<String, &'static str> {
+    if !v.is_finite() {
+        return Err("non-finite floating point number");
+    }
+    if v == 0.0 {
+        return Ok("0".to_string());
+    }
+    Ok(v.to_string())
+}
+
+fn deserialize_scalar_to_string<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct ScalarToStringVisitor;
+
+    impl Visitor<'_> for ScalarToStringVisitor {
+        type Value = String;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("a string, number, or boolean")
+        }
+
+        fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
+        where
+            E: de::Error,
+        {
+            Ok(v.to_string())
+        }
+
+        fn visit_string<E>(self, v: String) -> Result<Self::Value, E>
+        where
+            E: de::Error,
+        {
+            Ok(v)
+        }
+
+        fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E>
+        where
+            E: de::Error,
+        {
+            Ok(v.to_string())
+        }
+
+        fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E>
+        where
+            E: de::Error,
+        {
+            Ok(v.to_string())
+        }
+
+        fn visit_f64<E>(self, v: f64) -> Result<Self::Value, E>
+        where
+            E: de::Error,
+        {
+            format_f64_clean(v).map_err(E::custom)
+        }
+
+        fn visit_bool<E>(self, v: bool) -> Result<Self::Value, E>
+        where
+            E: de::Error,
+        {
+            Ok(if v { "true" } else { "false" }.to_string())
+        }
+    }
+
+    deserializer.deserialize_any(ScalarToStringVisitor)
+}
+
+struct ScalarString(String);
+
+impl<'de> Deserialize<'de> for ScalarString {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        deserialize_scalar_to_string(deserializer).map(ScalarString)
+    }
+}
+
+fn deserialize_preset_values<'de, D>(
+    deserializer: D,
+) -> Result<serde_json::Map<String, serde_json::Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct PresetValuesMapVisitor;
+
+    impl<'de> Visitor<'de> for PresetValuesMapVisitor {
+        type Value = serde_json::Map<String, serde_json::Value>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("a JSON object of scalar values")
+        }
+
+        fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+        where
+            A: MapAccess<'de>,
+        {
+            let mut out = serde_json::Map::new();
+            while let Some((k, v)) = map.next_entry::<String, ScalarString>()? {
+                out.insert(k, serde_json::Value::String(v.0));
+            }
+            Ok(out)
+        }
+    }
+
+    struct OptionalPresetValuesVisitor;
+
+    impl<'de> Visitor<'de> for OptionalPresetValuesVisitor {
+        type Value = serde_json::Map<String, serde_json::Value>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("a JSON object or null")
+        }
+
+        fn visit_none<E>(self) -> Result<Self::Value, E>
+        where
+            E: de::Error,
+        {
+            Ok(serde_json::Map::new())
+        }
+
+        fn visit_unit<E>(self) -> Result<Self::Value, E>
+        where
+            E: de::Error,
+        {
+            Ok(serde_json::Map::new())
+        }
+
+        fn visit_some<D2>(self, deserializer: D2) -> Result<Self::Value, D2::Error>
+        where
+            D2: serde::Deserializer<'de>,
+        {
+            deserializer.deserialize_map(PresetValuesMapVisitor)
+        }
+    }
+
+    deserializer.deserialize_option(OptionalPresetValuesVisitor)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PresetEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    pub name: String,
+    #[serde(deserialize_with = "deserialize_scalar_to_string")]
+    pub value: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PresetItem {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default, deserialize_with = "deserialize_preset_values")]
+    pub values: serde_json::Map<String, serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entries: Option<Vec<PresetEntry>>,
+    #[serde(default, rename = "builtIn", skip_serializing_if = "Option::is_none")]
+    pub built_in: Option<bool>,
+    #[serde(default)]
+    pub created_at: String,
+}
+
+fn app_data_file(app: &AppHandle, file_name: &str) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed to resolve app data dir: {e}"))?;
+    fs::create_dir_all(&dir).map_err(|e| format!("Failed to create dir: {e}"))?;
+    Ok(dir.join(file_name))
+}
+
+fn allocate_unique_backup_file(path: &Path) -> Result<(PathBuf, fs::File), String> {
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| format!("Invalid backup path (missing file name): {}", path.display()))?;
+    let unix_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+
+    for attempt in 0u64..10_000 {
+        let mut bak_name = file_name.to_os_string();
+        if attempt == 0 {
+            bak_name.push(format!(".corrupt.{unix_ms}.bak"));
+        } else {
+            bak_name.push(format!(".corrupt.{unix_ms}.{attempt}.bak"));
+        }
+        let bak_path = path.with_file_name(bak_name);
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&bak_path)
+        {
+            Ok(file) => return Ok((bak_path, file)),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => {
+                return Err(format!(
+                    "Failed to create corrupt backup file '{}': {e}",
+                    bak_path.display()
+                ));
+            }
+        }
+    }
+
+    Err(format!(
+        "Failed to allocate unique corrupt backup filename for '{}'",
+        path.display()
+    ))
+}
+
+fn backup_corrupt_file_inner(path: &Path, remove_source: bool) -> Result<PathBuf, String> {
+    clear_readonly_if_exists(path);
+
+    let mut src = fs::File::open(path).map_err(|e| {
+        format!(
+            "Failed to open corrupt file '{}' for backup: {e}",
+            path.display()
+        )
+    })?;
+
+    let (bak_path, mut dst) = allocate_unique_backup_file(path)?;
+
+    if let Err(e) = std::io::copy(&mut src, &mut dst).and_then(|_| dst.sync_all()) {
+        drop(dst);
+        let _ = fs::remove_file(&bak_path);
+        return Err(format!(
+            "Failed to copy corrupt file '{}' to '{}': {e}",
+            path.display(),
+            bak_path.display()
+        ));
+    }
+    drop(dst);
+    drop(src);
+
+    if remove_source {
+        clear_readonly_if_exists(path);
+        const RETRY_DELAYS_MS: [u64; 3] = [15, 30, 60];
+        let mut last_err: Option<std::io::Error> = None;
+        for next_delay_ms in RETRY_DELAYS_MS
+            .iter()
+            .copied()
+            .map(Some)
+            .chain(std::iter::once(None))
+        {
+            match fs::remove_file(path) {
+                Ok(()) => {
+                    last_err = None;
+                    break;
+                }
+                Err(e) if e.kind() == ErrorKind::NotFound => {
+                    last_err = None;
+                    break;
+                }
+                Err(e) => {
+                    let retryable = is_retryable_rename_error(&e);
+                    last_err = Some(e);
+                    match (retryable, next_delay_ms) {
+                        (true, Some(delay_ms)) => {
+                            clear_readonly_if_exists(path);
+                            thread::sleep(Duration::from_millis(delay_ms));
+                        }
+                        _ => break,
+                    }
+                }
+            }
+        }
+        if let Some(e) = last_err {
+            return Err(format!(
+                "Backed up corrupt file to '{}', but failed to remove original '{}': {e}",
+                bak_path.display(),
+                path.display()
+            ));
+        }
+    }
+
+    Ok(bak_path)
+}
+
+fn backup_corrupt_file(path: &Path) -> Result<PathBuf, String> {
+    backup_corrupt_file_inner(path, true)
+}
+
+fn backup_corrupt_file_copy(path: &Path) -> Result<PathBuf, String> {
+    backup_corrupt_file_inner(path, false)
+}
+
+fn is_retryable_rename_error(err: &std::io::Error) -> bool {
+    matches!(
+        err.kind(),
+        ErrorKind::PermissionDenied | ErrorKind::AlreadyExists
+    ) || matches!(err.raw_os_error(), Some(5 | 32 | 33 | 183))
+}
+
+fn clear_readonly_if_exists(path: &Path) {
+    if let Ok(meta) = fs::metadata(path) {
+        let mut perms = meta.permissions();
+        if perms.readonly() {
+            #[allow(clippy::permissions_set_readonly_false)]
+            perms.set_readonly(false);
+            let _ = fs::set_permissions(path, perms);
+        }
+    }
+}
+
+fn atomic_write_string(path: &Path, content: &str) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| "Invalid storage path: missing parent directory".to_string())?;
+    let parent = if parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        fs::create_dir_all(parent).map_err(|e| format!("Failed to create dir: {e}"))?;
+        parent
+    };
+
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("data.json");
+    let pid = std::process::id();
+
+    let mut opened: Option<(PathBuf, fs::File)> = None;
+    for _ in 0..8 {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let candidate = parent.join(format!(".{file_name}.{pid}.{nanos}.{seq}.tmp"));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(file) => {
+                opened = Some((candidate, file));
+                break;
+            }
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("Failed to create temp file: {e}")),
+        }
+    }
+
+    let (tmp_path, mut file) = opened
+        .ok_or_else(|| "Failed to create unique temp file after 8 attempts".to_string())?;
+
+    if let Err(e) = file
+        .write_all(content.as_bytes())
+        .and_then(|_| file.sync_all())
+    {
+        drop(file);
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("Write error: {e}"));
+    }
+    drop(file);
+
+    const RETRY_DELAYS_MS: [u64; 5] = [15, 30, 60, 120, 240];
+    let mut last_err: Option<std::io::Error> = None;
+
+    for next_delay_ms in RETRY_DELAYS_MS
+        .iter()
+        .copied()
+        .map(Some)
+        .chain(std::iter::once(None))
+    {
+        match fs::rename(&tmp_path, path) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                let retryable = is_retryable_rename_error(&e);
+                last_err = Some(e);
+                match (retryable, next_delay_ms) {
+                    (true, Some(delay_ms)) => {
+                        clear_readonly_if_exists(path);
+                        thread::sleep(Duration::from_millis(delay_ms));
+                    }
+                    _ => break,
+                }
+            }
+        }
+    }
+
+    let _ = fs::remove_file(&tmp_path);
+    let err = last_err
+        .map(|e| e.to_string())
+        .unwrap_or_else(|| "unknown error".to_string());
+    Err(format!("Atomic rename error: {err}"))
+}
+
+fn is_windows_reserved_stem(stem: &str) -> bool {
+    matches!(
+        stem.to_ascii_uppercase().as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+fn truncate_stem(input: &str) -> String {
+    let mut out = String::new();
+    for (char_count, ch) in input.chars().enumerate() {
+        let ch_len = ch.len_utf8();
+        if char_count >= MAX_EXPORT_STEM_CHARS || out.len() + ch_len > MAX_EXPORT_STEM_BYTES {
+            break;
+        }
+        out.push(ch);
+    }
+    out.trim_matches(|c: char| c.is_whitespace() || c == '.')
+        .to_string()
+}
+
+fn sanitize_export_filename(filename: &str) -> String {
+    let raw_base = filename
+        .rsplit(['/', '\\'])
+        .find(|seg| !seg.trim().is_empty())
+        .unwrap_or("");
+
+    let mut cleaned: String = raw_base
+        .chars()
+        .filter(|&c| {
+            !matches!(c, '/' | '\\' | '<' | '>' | ':' | '"' | '|' | '?' | '*') && !c.is_control()
+        })
+        .collect();
+
+    cleaned = cleaned
+        .trim_matches(|c: char| c.is_whitespace() || c == '.')
+        .to_string();
+
+    if cleaned.is_empty() {
+        return "fm27-export.json".to_string();
+    }
+
+    let stem_raw =
+        if cleaned.len() >= 5 && cleaned.as_bytes()[cleaned.len() - 5..].eq_ignore_ascii_case(b".json") {
+            &cleaned[..cleaned.len() - 5]
+        } else {
+            cleaned.as_str()
+        };
+
+    let mut stem = truncate_stem(stem_raw.trim_matches(|c: char| c.is_whitespace() || c == '.'));
+    if stem.is_empty() {
+        return "fm27-export.json".to_string();
+    }
+
+    let first_component = stem.split('.').next().unwrap_or("").trim_end();
+    if is_windows_reserved_stem(first_component) {
+        stem = truncate_stem(&format!("export-{stem}"));
+    }
+
+    format!("{stem}.json")
+}
+
+fn write_validated_export_json(
+    dir: &Path,
+    filename: &str,
+    content: &str,
+) -> Result<PathBuf, String> {
+    fs::create_dir_all(dir)
+        .map_err(|e| format!("Failed to create export directory '{}': {e}", dir.display()))?;
+
+    let sanitized = sanitize_export_filename(filename);
+    let stem = Path::new(&sanitized)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("fm27-export");
+    let ext = Path::new(&sanitized)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("json");
+
+    let mut allocated: Option<(PathBuf, fs::File)> = None;
+    for idx in 0u32..=10_000 {
+        let candidate = if idx == 0 {
+            dir.join(&sanitized)
+        } else {
+            dir.join(format!("{stem}-{idx}.{ext}"))
+        };
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(file) => {
+                allocated = Some((candidate, file));
+                break;
+            }
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => {
+                return Err(format!(
+                    "Failed to create export file '{}': {e}",
+                    candidate.display()
+                ));
+            }
+        }
+    }
+
+    let (target_path, mut file) = allocated.ok_or_else(|| {
+        format!("Unable to find available filename for '{sanitized}' in export directory")
+    })?;
+
+    if let Err(e) = file
+        .write_all(content.as_bytes())
+        .and_then(|_| file.sync_all())
+    {
+        drop(file);
+        let _ = fs::remove_file(&target_path);
+        return Err(format!(
+            "Failed to write export file '{}': {e}",
+            target_path.display()
+        ));
+    }
+
+    Ok(target_path)
+}
+
+fn export_json_to_candidates(
+    dir_candidates: &[PathBuf],
+    filename: &str,
+    content: &str,
+    mut errors: Vec<String>,
+) -> Result<PathBuf, String> {
+    for dir in dir_candidates {
+        match write_validated_export_json(dir, filename, content) {
+            Ok(saved_path) => return Ok(saved_path),
+            Err(e) => errors.push(format!("{}: {e}", dir.display())),
+        }
+    }
+
+    Err(format!(
+        "Failed to resolve or write export directory ({})",
+        errors.join("; ")
+    ))
+}
+
+#[cfg(test)]
+fn export_json_to_dir(dir: &Path, filename: &str, content: &str) -> Result<PathBuf, String> {
+    serde_json::from_str::<serde_json::Value>(content)
+        .map_err(|e| format!("Invalid JSON content for export: {e}"))?;
+    write_validated_export_json(dir, filename, content)
+}
+
+#[tauri::command]
+async fn export_json_file(
+    app: AppHandle,
+    filename: String,
+    content: String,
+) -> Result<String, String> {
+    run_blocking("Export JSON", move || {
+        serde_json::from_str::<serde_json::Value>(&content)
+            .map_err(|e| format!("Invalid JSON content for export: {e}"))?;
+
+        let _guard = STORAGE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        let mut dir_candidates = Vec::new();
+        let mut resolve_errors = Vec::new();
+        match app.path().download_dir() {
+            Ok(d) => dir_candidates.push(d),
+            Err(e) => resolve_errors.push(format!("download_dir: {e}")),
+        }
+        match app.path().desktop_dir() {
+            Ok(d) => dir_candidates.push(d),
+            Err(e) => resolve_errors.push(format!("desktop_dir: {e}")),
+        }
+        match app.path().app_data_dir() {
+            Ok(d) => dir_candidates.push(d),
+            Err(e) => resolve_errors.push(format!("app_data_dir: {e}")),
+        }
+
+        let saved_path =
+            export_json_to_candidates(&dir_candidates, &filename, &content, resolve_errors)?;
+        Ok(saved_path.to_string_lossy().into_owned())
+    })
+    .await
+}
+
+fn load_presets_unlocked(path: &Path) -> Result<Vec<PresetItem>, String> {
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let content = fs::read_to_string(path).map_err(|e| format!("Read error: {e}"))?;
+    let parsed: serde_json::Value = match serde_json::from_str(&content) {
+        Ok(val) => val,
+        Err(_) => {
+            backup_corrupt_file(path)?;
+            return Ok(Vec::new());
+        }
+    };
+
+    let Some(elements) = parsed.as_array() else {
+        backup_corrupt_file(path)?;
+        return Ok(Vec::new());
+    };
+
+    let mut recovered = Vec::with_capacity(elements.len());
+    let mut skipped = 0usize;
+    for elem in elements {
+        match serde_json::from_value::<PresetItem>(elem.clone()) {
+            Ok(item) => recovered.push(item),
+            Err(e) => {
+                skipped += 1;
+                eprintln!("[FM27 Studio] Skipping malformed preset entry during recovery: {e}");
+            }
+        }
+    }
+
+    if skipped > 0 {
+        backup_corrupt_file_copy(path)?;
+    }
+
+    Ok(recovered)
+}
+
+#[tauri::command]
+async fn load_presets(app: AppHandle) -> Result<Vec<PresetItem>, String> {
+    run_blocking("Load presets", move || {
+        let _guard = STORAGE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let path = app_data_file(&app, "presets.json")?;
+        load_presets_unlocked(&path)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn save_preset(app: AppHandle, preset: PresetItem) -> Result<Vec<PresetItem>, String> {
+    run_blocking("Save preset", move || {
+        let _guard = STORAGE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let path = app_data_file(&app, "presets.json")?;
+        let mut items = load_presets_unlocked(&path)?;
+        if let Some(existing) = items.iter_mut().find(|p| p.id == preset.id) {
+            *existing = preset;
+        } else {
+            items.insert(0, preset);
+        }
+        let json =
+            serde_json::to_string_pretty(&items).map_err(|e| format!("Serialize error: {e}"))?;
+        atomic_write_string(&path, &json)?;
+        Ok(items)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn delete_preset(app: AppHandle, id: String) -> Result<Vec<PresetItem>, String> {
+    run_blocking("Delete preset", move || {
+        let _guard = STORAGE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let path = app_data_file(&app, "presets.json")?;
+        let mut items = load_presets_unlocked(&path)?;
+        items.retain(|p| p.id != id);
+        let json =
+            serde_json::to_string_pretty(&items).map_err(|e| format!("Serialize error: {e}"))?;
+        atomic_write_string(&path, &json)?;
+        Ok(items)
+    })
+    .await
+}
+
+fn json_root_matches_default(val: &serde_json::Value, default_json: &str) -> bool {
+    match default_json.trim() {
+        "[]" => val.is_array(),
+        "{}" => val.is_object(),
+        _ => true,
+    }
+}
+
+fn load_json_store_from_path(
+    path: &Path,
+    file_name: &str,
+    default_json: &str,
+) -> Result<String, String> {
+    if !path.exists() {
+        return Ok(default_json.to_string());
+    }
+    let content =
+        fs::read_to_string(path).map_err(|e| format!("Failed to read {file_name}: {e}"))?;
+    let is_valid = match serde_json::from_str::<serde_json::Value>(&content) {
+        Ok(val) => json_root_matches_default(&val, default_json),
+        Err(_) => false,
+    };
+    if !is_valid {
+        backup_corrupt_file(path)?;
+        return Ok(default_json.to_string());
+    }
+    Ok(content)
+}
+
+fn load_json_store(app: &AppHandle, file_name: &str, default_json: &str) -> Result<String, String> {
+    let _guard = STORAGE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = app_data_file(app, file_name)?;
+    load_json_store_from_path(&path, file_name, default_json)
+}
+
+fn save_json_store(
+    app: &AppHandle,
+    file_name: &str,
+    json: &str,
+    expected_default: &str,
+) -> Result<(), String> {
+    let val = serde_json::from_str::<serde_json::Value>(json)
+        .map_err(|e| format!("Invalid JSON for {file_name}: {e}"))?;
+    if !json_root_matches_default(&val, expected_default) {
+        return Err(format!(
+            "Invalid JSON root type for {file_name}: expected {expected_default}"
+        ));
+    }
+    let _guard = STORAGE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = app_data_file(app, file_name)?;
+    atomic_write_string(&path, json)
+}
+
+#[tauri::command]
+async fn load_vault(app: AppHandle) -> Result<String, String> {
+    run_blocking("Load vault", move || {
+        load_json_store(&app, "vault.json", "[]")
+    })
+    .await
+}
+
+#[tauri::command]
+async fn save_vault(app: AppHandle, json: String) -> Result<(), String> {
+    run_blocking("Save vault", move || {
+        save_json_store(&app, "vault.json", &json, "[]")
+    })
+    .await
+}
+
+#[tauri::command]
+async fn load_action_log(app: AppHandle) -> Result<String, String> {
+    run_blocking("Load action log", move || {
+        load_json_store(&app, "action_log.json", "[]")
+    })
+    .await
+}
+
+#[tauri::command]
+async fn save_action_log(app: AppHandle, json: String) -> Result<(), String> {
+    run_blocking("Save action log", move || {
+        save_json_store(&app, "action_log.json", &json, "[]")
+    })
+    .await
+}
+
+#[tauri::command]
+async fn load_freezes(app: AppHandle) -> Result<String, String> {
+    run_blocking("Load freezes", move || {
+        load_json_store(&app, "freezes.json", "[]")
+    })
+    .await
+}
+
+#[tauri::command]
+async fn save_freezes(app: AppHandle, json: String) -> Result<(), String> {
+    run_blocking("Save freezes", move || {
+        save_json_store(&app, "freezes.json", &json, "[]")
+    })
+    .await
+}
+
+#[tauri::command]
+async fn load_settings(app: AppHandle) -> Result<String, String> {
+    run_blocking("Load settings", move || {
+        load_json_store(&app, "settings.json", "{}")
+    })
+    .await
+}
+
+#[tauri::command]
+async fn save_settings(app: AppHandle, json: String) -> Result<(), String> {
+    run_blocking("Save settings", move || {
+        save_json_store(&app, "settings.json", &json, "{}")
+    })
+    .await
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .setup(|app| {
+            #[cfg(target_os = "macos")]
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.set_decorations(true);
+                let _ = win.set_title_bar_style(tauri::TitleBarStyle::Overlay);
+                let _ = win.set_title("");
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = app;
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            bridge_request,
+            get_platform,
+            set_window_theme,
+            export_json_file,
+            load_presets,
+            save_preset,
+            delete_preset,
+            load_vault,
+            save_vault,
+            load_action_log,
+            save_action_log,
+            load_freezes,
+            save_freezes,
+            load_settings,
+            save_settings
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running FM27 Studio");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    fn temp_test_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "fm27_studio_test_{tag}_{}_{}",
+            std::process::id(),
+            TMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).expect("create test dir");
+        dir
+    }
+
+    struct ChunkedMockReader<'a> {
+        chunks: Vec<&'a [u8]>,
+        idx: usize,
+        fail_after_exhausted: bool,
+    }
+
+    impl<'a> Read for ChunkedMockReader<'a> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.idx >= self.chunks.len() {
+                if self.fail_after_exhausted {
+                    return Err(std::io::Error::new(
+                        ErrorKind::TimedOut,
+                        "stream should not have waited for EOF",
+                    ));
+                }
+                return Ok(0);
+            }
+            let src = self.chunks[self.idx];
+            self.idx += 1;
+            let len = src.len().min(buf.len());
+            buf[..len].copy_from_slice(&src[..len]);
+            Ok(len)
+        }
+    }
+
+    impl TimeoutRead for ChunkedMockReader<'_> {}
+
+    struct SlowTrickleReader {
+        data: Vec<u8>,
+        offset: usize,
+        delay_per_read: Duration,
+        recorded_timeouts: Vec<Duration>,
+    }
+
+    impl Read for SlowTrickleReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            thread::sleep(self.delay_per_read);
+            if self.offset >= self.data.len() {
+                return Ok(0);
+            }
+            buf[0] = self.data[self.offset];
+            self.offset += 1;
+            Ok(1)
+        }
+    }
+
+    impl TimeoutRead for SlowTrickleReader {
+        fn set_remaining_read_timeout(&mut self, timeout: Duration) -> std::io::Result<()> {
+            self.recorded_timeouts.push(timeout);
+            Ok(())
+        }
+    }
+
+    fn list_corrupt_backups(dir: &Path, orig_name: &str) -> Vec<PathBuf> {
+        let prefix = format!("{orig_name}.corrupt.");
+        let mut backups: Vec<PathBuf> = fs::read_dir(dir)
+            .expect("read dir")
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|n| n.starts_with(&prefix) && n.ends_with(".bak"))
+                    .unwrap_or(false)
+            })
+            .collect();
+        backups.sort();
+        backups
+    }
+
+    #[test]
+    fn corrupt_presets_is_backed_up_not_wiped() {
+        let dir = temp_test_dir("corrupt_presets");
+        let path = dir.join("presets.json");
+        fs::write(&path, "{ invalid json").expect("write corrupt presets");
+
+        let loaded = load_presets_unlocked(&path).expect("load should succeed with empty vec");
+        assert!(loaded.is_empty());
+        assert!(!path.exists());
+
+        let backups = list_corrupt_backups(&dir, "presets.json");
+        assert_eq!(backups.len(), 1);
+        assert_eq!(
+            fs::read_to_string(&backups[0]).expect("backup should exist"),
+            "{ invalid json"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn backup_corrupt_file_timestamped_non_clobbering_and_readonly() {
+        let dir = temp_test_dir("corrupt_backup_unique");
+        let path = dir.join("vault.json");
+
+        // First corrupt file (read-only) must still be backed up and removed.
+        fs::write(&path, "first-corrupt").expect("write first");
+        let mut perms = fs::metadata(&path).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&path, perms).expect("set readonly");
+        let bak1 = backup_corrupt_file(&path).expect("first backup should succeed");
+        assert!(!path.exists());
+        assert_eq!(fs::read_to_string(&bak1).unwrap(), "first-corrupt");
+
+        // Immediate second corrupt file (potentially within the same millisecond) must NOT overwrite bak1.
+        fs::write(&path, "second-corrupt").expect("write second");
+        let bak2 = backup_corrupt_file(&path).expect("second backup should succeed");
+        assert!(!path.exists());
+        assert_ne!(bak1, bak2);
+        assert_eq!(fs::read_to_string(&bak1).unwrap(), "first-corrupt");
+        assert_eq!(fs::read_to_string(&bak2).unwrap(), "second-corrupt");
+
+        // Backing up a nonexistent file must return Err (never silently succeed).
+        assert!(backup_corrupt_file(&dir.join("missing.json")).is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_json_store_validates_root_type_and_backs_up_mismatch() {
+        let dir = temp_test_dir("json_store_root_type");
+
+        // "null" inside array store vault.json -> treated as corrupt, backed up, returns "[]".
+        let vault_path = dir.join("vault.json");
+        fs::write(&vault_path, "null").expect("write null vault");
+        let res = load_json_store_from_path(&vault_path, "vault.json", "[]")
+            .expect("should recover array store");
+        assert_eq!(res, "[]");
+        assert!(!vault_path.exists());
+        let backups1 = list_corrupt_backups(&dir, "vault.json");
+        assert_eq!(backups1.len(), 1);
+        assert_eq!(fs::read_to_string(&backups1[0]).unwrap(), "null");
+
+        // "{}" inside array store vault.json -> treated as corrupt, backed up without clobbering first backup.
+        fs::write(&vault_path, "{}").expect("write object vault");
+        let res2 = load_json_store_from_path(&vault_path, "vault.json", "[]")
+            .expect("should recover object-in-array store");
+        assert_eq!(res2, "[]");
+        assert!(!vault_path.exists());
+        let backups2 = list_corrupt_backups(&dir, "vault.json");
+        assert_eq!(backups2.len(), 2);
+
+        // Valid array store is returned verbatim with no extra backup.
+        fs::write(&vault_path, r#"[{"id":"v1"}]"#).expect("write valid vault");
+        let res3 = load_json_store_from_path(&vault_path, "vault.json", "[]")
+            .expect("should read valid array store");
+        assert_eq!(res3, r#"[{"id":"v1"}]"#);
+        assert_eq!(list_corrupt_backups(&dir, "vault.json").len(), 2);
+
+        // "[]" inside object store settings.json -> treated as corrupt, backed up, returns "{}".
+        let settings_path = dir.join("settings.json");
+        fs::write(&settings_path, "[]").expect("write array settings");
+        let res4 = load_json_store_from_path(&settings_path, "settings.json", "{}")
+            .expect("should recover array-in-object store");
+        assert_eq!(res4, "{}");
+        assert!(!settings_path.exists());
+        assert_eq!(list_corrupt_backups(&dir, "settings.json").len(), 1);
+
+        // Valid object store returns verbatim.
+        fs::write(&settings_path, r#"{"dark":true}"#).expect("write valid settings");
+        let res5 = load_json_store_from_path(&settings_path, "settings.json", "{}")
+            .expect("should read valid object store");
+        assert_eq!(res5, r#"{"dark":true}"#);
+        assert_eq!(list_corrupt_backups(&dir, "settings.json").len(), 1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_presets_per_item_recovery_and_scalar_coercion() {
+        let dir = temp_test_dir("presets_recovery");
+        let path = dir.join("presets.json");
+
+        // Non-array root JSON (e.g. "{}") must be backed up and return empty vec.
+        fs::write(&path, r#"{"not":"an array"}"#).expect("write non-array presets");
+        let empty = load_presets_unlocked(&path).expect("non-array should recover to empty");
+        assert!(empty.is_empty());
+        assert!(!path.exists());
+        assert_eq!(list_corrupt_backups(&dir, "presets.json").len(), 1);
+
+        // Array with 1 malformed entry + 2 valid entries (numeric/bool PresetEntry.value & null values).
+        let mixed_raw = r#"[
+            {
+                "id": "good_1",
+                "name": "Scalar Coercion Preset",
+                "category": "Player",
+                "values": { "CA": 195, "Flag": true, "Ratio": 19.5, "Tag": "star" },
+                "entries": [
+                    { "name": "Current Ability", "value": 195 },
+                    { "name": "Fatigue", "value": -500 },
+                    { "name": "Height", "value": 185.5 },
+                    { "name": "WholeFloat", "value": 20.0 },
+                    { "name": "IsStarter", "value": true },
+                    { "name": "IsInjured", "value": false },
+                    { "path": "Technical", "name": "Passing", "value": "20" }
+                ],
+                "builtIn": false
+            },
+            {
+                "id": 999,
+                "name": null,
+                "entries": "broken"
+            },
+            {
+                "id": "good_2",
+                "name": "Null Values Preset",
+                "values": null,
+                "entries": [
+                    { "name": "Determination", "value": 20 }
+                ]
+            }
+        ]"#;
+        fs::write(&path, mixed_raw).expect("write mixed presets");
+
+        let recovered = load_presets_unlocked(&path).expect("should recover valid items");
+        assert_eq!(recovered.len(), 2);
+
+        assert_eq!(recovered[0].id, "good_1");
+        assert_eq!(recovered[0].values.get("CA"), Some(&serde_json::json!("195")));
+        assert_eq!(
+            recovered[0].values.get("Flag"),
+            Some(&serde_json::json!("true"))
+        );
+        assert_eq!(
+            recovered[0].values.get("Ratio"),
+            Some(&serde_json::json!("19.5"))
+        );
+        assert_eq!(
+            recovered[0].values.get("Tag"),
+            Some(&serde_json::json!("star"))
+        );
+        let entries0 = recovered[0].entries.as_ref().expect("entries present");
+        let vals0: Vec<&str> = entries0.iter().map(|e| e.value.as_str()).collect();
+        assert_eq!(vals0, vec!["195", "-500", "185.5", "20", "true", "false", "20"]);
+
+        assert_eq!(recovered[1].id, "good_2");
+        assert!(recovered[1].values.is_empty());
+        assert_eq!(
+            recovered[1].entries.as_ref().unwrap()[0].value,
+            "20"
+        );
+
+        // Original file stays intact and a timestamped backup copy was written with exact original bytes.
+        assert!(path.exists());
+        let backups = list_corrupt_backups(&dir, "presets.json");
+        assert_eq!(backups.len(), 2);
+        assert!(backups
+            .iter()
+            .any(|b| fs::read_to_string(b).unwrap() == mixed_raw));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn preset_item_round_trip_preserves_entries_and_built_in() {
+        let mut values = serde_json::Map::new();
+        values.insert("CA".to_string(), serde_json::json!("195"));
+        values.insert("PA".to_string(), serde_json::json!("200"));
+
+        let original = PresetItem {
+            id: "preset_superstar".to_string(),
+            name: "Superstar".to_string(),
+            category: "player".to_string(),
+            description: "Max CA/PA with entries".to_string(),
+            values,
+            entries: Some(vec![
+                PresetEntry {
+                    path: Some("Attributes.Technical".to_string()),
+                    name: "Finishing".to_string(),
+                    value: "20".to_string(),
+                },
+                PresetEntry {
+                    path: None,
+                    name: "Determination".to_string(),
+                    value: "20".to_string(),
+                },
+            ]),
+            built_in: Some(true),
+            created_at: "2026-12-06T00:00:00Z".to_string(),
+        };
+
+        let serialized = serde_json::to_string(&original).expect("serialize preset");
+        let raw_val: serde_json::Value = serde_json::from_str(&serialized).expect("parse value");
+        assert_eq!(raw_val.get("builtIn"), Some(&serde_json::json!(true)));
+        assert!(raw_val.get("built_in").is_none());
+        assert_eq!(raw_val["entries"].as_array().map(|a| a.len()), Some(2));
+        assert!(raw_val["entries"][1].get("path").is_none());
+
+        let decoded: PresetItem = serde_json::from_str(&serialized).expect("deserialize preset");
+        assert_eq!(decoded, original);
+
+        // Legacy JSON missing optional fields should deserialize with defaults and omit None fields.
+        let legacy: PresetItem =
+            serde_json::from_str(r#"{"id":"legacy_1","name":"Legacy"}"#).expect("legacy preset");
+        assert_eq!(legacy.category, "");
+        assert_eq!(legacy.entries, None);
+        assert_eq!(legacy.built_in, None);
+        let legacy_json = serde_json::to_string(&legacy).expect("serialize legacy");
+        assert!(!legacy_json.contains("entries"));
+        assert!(!legacy_json.contains("builtIn"));
+    }
+
+    #[test]
+    fn atomic_write_overwrites_cleanly_including_readonly() {
+        let dir = temp_test_dir("atomic_write");
+        let path = dir.join("vault.json");
+
+        atomic_write_string(&path, "[{\"a\":1}]").expect("first write");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "[{\"a\":1}]");
+
+        // Mark destination read-only to exercise Windows permission clearing and retry.
+        let mut perms = fs::metadata(&path).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&path, perms).expect("set readonly");
+
+        atomic_write_string(&path, "[{\"a\":2}]").expect("overwrite readonly target");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "[{\"a\":2}]");
+
+        atomic_write_string(&path, "[{\"a\":3}]").expect("third write");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "[{\"a\":3}]");
+
+        let leftover_tmps: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftover_tmps.is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn is_retryable_rename_error_includes_lock_violation() {
+        assert!(is_retryable_rename_error(&std::io::Error::from_raw_os_error(5)));
+        assert!(is_retryable_rename_error(&std::io::Error::from_raw_os_error(32)));
+        assert!(is_retryable_rename_error(&std::io::Error::from_raw_os_error(33)));
+        assert!(is_retryable_rename_error(&std::io::Error::from_raw_os_error(183)));
+    }
+
+    #[test]
+    fn export_json_sanitizes_filename_and_avoids_clobbering() {
+        assert_eq!(
+            sanitize_export_filename("../../secret/backup"),
+            "backup.json"
+        );
+        assert_eq!(
+            sanitize_export_filename(r"C:\Temp\my:bad*name?.json"),
+            "mybadname.json"
+        );
+        assert_eq!(sanitize_export_filename("..."), "fm27-export.json");
+        assert_eq!(sanitize_export_filename("CON.json"), "export-CON.json");
+        assert_eq!(
+            sanitize_export_filename("CON.backup.json"),
+            "export-CON.backup.json"
+        );
+        assert_eq!(sanitize_export_filename("NUL .json"), "export-NUL.json");
+        assert_eq!(
+            sanitize_export_filename("NUL .backup.json"),
+            "export-NUL .backup.json"
+        );
+        assert_eq!(
+            sanitize_export_filename("LPT1.foo.json"),
+            "export-LPT1.foo.json"
+        );
+        assert_eq!(
+            sanitize_export_filename("COM1.a.b.json"),
+            "export-COM1.a.b.json"
+        );
+
+        // Overlong 300-char ASCII name must be capped at 120-char stem + ".json".
+        let long_ascii = format!("{}.json", "a".repeat(300));
+        let sanitized_long = sanitize_export_filename(&long_ascii);
+        assert!(sanitized_long.ends_with(".json"));
+        let stem_long = Path::new(&sanitized_long)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap();
+        assert_eq!(stem_long.chars().count(), MAX_EXPORT_STEM_CHARS);
+
+        // Overlong 300-char multi-byte Unicode name must never panic and must stay within caps.
+        let long_unicode = format!("{}.json", "ầ".repeat(300));
+        let sanitized_uni = sanitize_export_filename(&long_unicode);
+        assert!(sanitized_uni.ends_with(".json"));
+        let stem_uni = Path::new(&sanitized_uni)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap();
+        assert!(stem_uni.chars().count() <= MAX_EXPORT_STEM_CHARS);
+        assert!(stem_uni.len() <= MAX_EXPORT_STEM_BYTES);
+
+        // Reserved prefix + overlong name stays within 120-char stem cap.
+        let long_reserved = format!("CON.{}.json", "x".repeat(300));
+        let sanitized_res = sanitize_export_filename(&long_reserved);
+        assert!(sanitized_res.starts_with("export-CON."));
+        assert!(sanitized_res.ends_with(".json"));
+        let stem_res = Path::new(&sanitized_res)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap();
+        assert!(stem_res.chars().count() <= MAX_EXPORT_STEM_CHARS);
+
+        let dir = temp_test_dir("export_json");
+        assert!(export_json_to_dir(&dir, "bad.json", "{ not json").is_err());
+
+        let p1 = export_json_to_dir(&dir, "../presets", r#"{"v":1}"#).expect("first export");
+        let p2 = export_json_to_dir(&dir, "presets.json", r#"{"v":2}"#).expect("second export");
+        let p3 = export_json_to_dir(&dir, "presets.json", r#"{"v":3}"#).expect("third export");
+
+        assert_eq!(p1.file_name().unwrap(), "presets.json");
+        assert_eq!(p2.file_name().unwrap(), "presets-1.json");
+        assert_eq!(p3.file_name().unwrap(), "presets-2.json");
+        assert_eq!(fs::read_to_string(&p1).unwrap(), r#"{"v":1}"#);
+        assert_eq!(fs::read_to_string(&p2).unwrap(), r#"{"v":2}"#);
+        assert_eq!(fs::read_to_string(&p3).unwrap(), r#"{"v":3}"#);
+
+        // Fallback test: first candidate is a regular file (not a writable directory), second is valid dir.
+        let blocked_dir = dir.join("not_a_dir");
+        fs::write(&blocked_dir, "blocker").expect("create blocker file");
+        let fallback_dir = dir.join("fallback");
+        let saved = export_json_to_candidates(
+            &[blocked_dir, fallback_dir.clone()],
+            "export.json",
+            r#"{"ok":true}"#,
+            Vec::new(),
+        )
+        .expect("should fall back to second writable directory");
+        assert_eq!(saved, fallback_dir.join("export.json"));
+        assert_eq!(fs::read_to_string(&saved).unwrap(), r#"{"ok":true}"#);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn http_header_and_chunked_parsing() {
+        let (code, cl, chunked) = parse_http_headers(
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 12\r\n",
+        )
+        .unwrap();
+        assert_eq!((code, cl, chunked), (200, Some(12), false));
+
+        let (code2, cl2, chunked2) =
+            parse_http_headers(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n").unwrap();
+        assert_eq!((code2, cl2, chunked2), (200, None, true));
+
+        let decoded = try_decode_chunked(b"5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n")
+            .unwrap()
+            .expect("chunked body should be complete");
+        assert_eq!(decoded, b"hello world");
+    }
+
+    #[test]
+    fn http_100_continue_followed_by_200_ok() {
+        let wire = b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{\"ok\":true}";
+        let mut cursor = Cursor::new(&wire[..]);
+        let (status, body) = read_http_response(&mut cursor).expect("should parse final 200");
+        assert_eq!(status, 200);
+        assert_eq!(body, "{\"ok\":true}");
+
+        // Also test split across multiple reads (100 Continue + 103 Early Hints + 200 OK).
+        let mut split_reader = ChunkedMockReader {
+            chunks: vec![
+                b"HTTP/1.1 100 Con",
+                b"tinue\r\n\r\nHTTP/1.1 103 Early Hints\r\nLink: </a.js>\r\n\r\n",
+                b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\n{\"a\":1}",
+            ],
+            idx: 0,
+            fail_after_exhausted: true,
+        };
+        let (status2, body2) = read_http_response(&mut split_reader).expect("split 1xx -> 200");
+        assert_eq!(status2, 200);
+        assert_eq!(body2, "{\"a\":1}");
+    }
+
+    #[test]
+    fn chunked_complete_vs_incomplete_and_no_eof_hang() {
+        // Incomplete cases must return Ok(None)
+        assert_eq!(try_decode_chunked(b"").unwrap(), None);
+        assert_eq!(try_decode_chunked(b"5\r\nhel").unwrap(), None);
+        assert_eq!(try_decode_chunked(b"5\r\nhello").unwrap(), None);
+        assert_eq!(try_decode_chunked(b"5\r\nhello\r").unwrap(), None);
+        assert_eq!(try_decode_chunked(b"5\r\nhello\r\n").unwrap(), None);
+        assert_eq!(try_decode_chunked(b"5\r\nhello\r\n0\r\n").unwrap(), None);
+        assert_eq!(
+            try_decode_chunked(b"5\r\nhello\r\n0\r\nX-Trailer: 1\r\n").unwrap(),
+            None
+        );
+
+        // Complete cases (with extension and trailer) must return Ok(Some(...)),
+        // and EVERY proper prefix must cleanly report Ok(None).
+        let framed = b"5;ext=foo\r\nhello\r\n6\r\n world\r\n0;done=1\r\nX-Trailer: 1\r\n\r\n";
+        for cut in 0..framed.len() {
+            assert_eq!(
+                try_decode_chunked(&framed[..cut]).unwrap(),
+                None,
+                "prefix len {cut} should be incomplete"
+            );
+        }
+        assert_eq!(
+            try_decode_chunked(framed).unwrap(),
+            Some(b"hello world".to_vec())
+        );
+
+        // Malformed cases must return Err
+        assert!(try_decode_chunked(b"xyz\r\nhello\r\n0\r\n\r\n").is_err());
+        assert!(try_decode_chunked(b"+5\r\nhello\r\n0\r\n\r\n").is_err());
+        assert!(try_decode_chunked(b"5\r\nhelloXX0\r\n\r\n").is_err());
+        assert!(try_decode_chunked(b"ffffffffffffffff\r\nabc\r\n").is_err());
+
+        // Verify read_http_response breaks immediately upon receiving terminal 0\r\n\r\n
+        // without performing another read() (which would time out after 35s on keep-alive).
+        let mut reader = ChunkedMockReader {
+            chunks: vec![
+                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\n{\"a\"",
+                b"\r\n3\r\n:1}\r\n0\r\n\r\n",
+            ],
+            idx: 0,
+            fail_after_exhausted: true,
+        };
+        let (status, body) =
+            read_http_response(&mut reader).expect("chunked response must finish immediately");
+        assert_eq!(status, 200);
+        assert_eq!(body, "{\"a\":1}");
+    }
+
+    #[test]
+    fn chunked_decoder_incremental_1byte_uppercase_extensions_trailers_and_cap() {
+        // Uppercase hex ("A" = 10, "10" = 16), extensions, multiple trailers, fed 1 byte at a time.
+        let wire = concat!(
+            "A;foo=bar;baz=1\r\n",
+            "0123456789\r\n",
+            "10;UPPER=HEX\r\n",
+            "ABCDEFGHIJKLMNOP\r\n",
+            "0;final=yes\r\n",
+            "X-Checksum: deadbeef\r\n",
+            "X-Second-Trailer: ok\r\n",
+            "\r\n"
+        )
+        .as_bytes();
+
+        let mut decoder = ChunkedDecoder::new();
+        let mut prev_pos = 0usize;
+        for end in 1..wire.len() {
+            let done = decoder
+                .decode(&wire[..end])
+                .expect("prefix should decode cleanly");
+            assert!(!done, "prefix of len {end} must not be done yet");
+            assert!(
+                decoder.pos >= prev_pos,
+                "decoder pos must be strictly monotonic"
+            );
+            prev_pos = decoder.pos;
+        }
+        assert!(decoder.decode(wire).expect("final byte completes decoding"));
+        assert_eq!(decoder.pos, wire.len());
+        assert_eq!(decoder.into_output(), b"0123456789ABCDEFGHIJKLMNOP");
+
+        // Arbitrary chunk splits across read_http_response (splitting inside \r\n and hex digits).
+        let full_http = concat!(
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n",
+            "B;ext=1\r\n{\"ok\":true}\r\n0\r\nX-End: 1\r\n\r\n"
+        )
+        .as_bytes();
+        let mut pieces: Vec<&[u8]> = Vec::new();
+        let mut i = 0;
+        let step_pattern = [7, 1, 2, 1, 3, 1, 1, 5, 1, 2, 1, 1];
+        let mut step_idx = 0;
+        while i < full_http.len() {
+            let step = step_pattern[step_idx % step_pattern.len()];
+            let next = (i + step).min(full_http.len());
+            pieces.push(&full_http[i..next]);
+            i = next;
+            step_idx += 1;
+        }
+        let mut split_reader = ChunkedMockReader {
+            chunks: pieces,
+            idx: 0,
+            fail_after_exhausted: true,
+        };
+        let (status, body) =
+            read_http_response(&mut split_reader).expect("arbitrary chunk split must succeed");
+        assert_eq!(status, 200);
+        assert_eq!(body, r#"{"ok":true}"#);
+
+        // Size cap enforcement: single oversized chunk header exceeding MAX_RESPONSE_BYTES.
+        let oversized_header = format!("{:X}\r\n", MAX_RESPONSE_BYTES + 1);
+        let mut cap_decoder = ChunkedDecoder::new();
+        assert!(cap_decoder.decode(oversized_header.as_bytes()).is_err());
+
+        // Size cap enforcement: multi-chunk cumulative cap via with_max_bytes.
+        let mut small_cap = ChunkedDecoder::with_max_bytes(10);
+        assert!(!small_cap.decode(b"6\r\n123456\r\n").unwrap());
+        assert!(small_cap.decode(b"6\r\n123456\r\n5\r\nabcde\r\n").is_err());
+
+        // Bare LF in size line or trailer must be rejected.
+        let mut bad_lf = ChunkedDecoder::new();
+        assert!(bad_lf.decode(b"5\nhello\r\n0\r\n\r\n").is_err());
+        let mut bad_trailer_lf = ChunkedDecoder::new();
+        assert!(bad_trailer_lf.decode(b"0\r\nX-A: 1\n\r\n").is_err());
+    }
+
+    #[test]
+    fn read_http_response_enforces_total_deadline_on_slow_trickle() {
+        let wire = b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\n01234567890123456789012345678901234567890123456789"
+            .to_vec();
+        let mut trickle = SlowTrickleReader {
+            data: wire,
+            offset: 0,
+            delay_per_read: Duration::from_millis(10),
+            recorded_timeouts: Vec::new(),
+        };
+        let err = read_http_response_with_timeout(&mut trickle, Duration::from_millis(45))
+            .expect_err("slow trickle must time out once total deadline elapses");
+        assert!(err.contains("Hết thời gian chờ phản hồi"));
+        assert!(trickle.recorded_timeouts.len() >= 2);
+        assert!(
+            trickle.recorded_timeouts.last().unwrap()
+                < trickle.recorded_timeouts.first().unwrap(),
+            "remaining read timeout must decrease across iterations"
+        );
+    }
+
+    #[test]
+    fn malformed_content_length_is_rejected() {
+        assert!(
+            parse_http_headers(b"HTTP/1.1 200 OK\r\nContent-Length: abc\r\n").is_err()
+        );
+        assert!(
+            parse_http_headers(b"HTTP/1.1 200 OK\r\nContent-Length: -5\r\n").is_err()
+        );
+        assert!(
+            parse_http_headers(b"HTTP/1.1 200 OK\r\nContent-Length: +10\r\n").is_err()
+        );
+        assert!(
+            parse_http_headers(b"HTTP/1.1 200 OK\r\nContent-Length: \r\n").is_err()
+        );
+        assert!(
+            parse_http_headers(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 10\r\n"
+            )
+            .is_err()
+        );
+        assert!(
+            parse_http_headers(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 999999999999999999999999999999\r\n"
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn path_crlf_injection_and_strict_validation() {
+        // CRLF, NUL, DEL, control chars, spaces, tabs, raw non-ASCII UTF-8 must all be rejected.
+        assert!(build_bridge_http_request("GET", "/api/status\r\nX-Injected: 1", None).is_err());
+        assert!(build_bridge_http_request("GET", "/api/status\nEvil: 1", None).is_err());
+        assert!(build_bridge_http_request("GET", "/api/status\rEvil: 1", None).is_err());
+        assert!(build_bridge_http_request("GET", "/api/status\0", None).is_err());
+        assert!(build_bridge_http_request("GET", "/api/status HTTP/1.1", None).is_err());
+        assert!(build_bridge_http_request("GET", "/api/status\t1", None).is_err());
+        assert!(build_bridge_http_request("GET", "/api/status\x7f", None).is_err());
+        assert!(build_bridge_http_request("GET", "/api/scan?query=Nguyễn", None).is_err());
+        assert!(build_bridge_http_request("GET\r\n", "/api/status", None).is_err());
+
+        // Path traversal and non-whitelisted routes must be rejected.
+        assert!(build_bridge_http_request("GET", "/api/../secret", None).is_err());
+        assert!(build_bridge_http_request("GET", "/api/entity/..", None).is_err());
+        assert!(build_bridge_http_request("GET", "/api/%2e%2e/secret", None).is_err());
+        assert!(build_bridge_http_request("GET", "/api/..\\secret", None).is_err());
+        assert!(build_bridge_http_request("GET", "/spy-log", None).is_err());
+        assert!(build_bridge_http_request("GET", "/api", None).is_err());
+        assert!(build_bridge_http_request("GET", "/status2", None).is_err());
+        assert!(build_bridge_http_request("GET", "//api/status", None).is_err());
+
+        // Also ensure bridge_request_sync fails immediately on CRLF injection before connecting.
+        let err = bridge_request_sync(
+            "GET".to_string(),
+            "/api/status\r\nHost: evil.local".to_string(),
+            None,
+        )
+        .unwrap_err();
+        assert!(err.contains("Đường dẫn yêu cầu HTTP không hợp lệ"));
+
+        // Valid routes including percent-encoded Vietnamese query strings must be accepted.
+        let root_req = build_bridge_http_request("GET", "/", None).expect("root path valid");
+        assert!(root_req.starts_with("GET / HTTP/1.1\r\n"));
+
+        let status_req =
+            build_bridge_http_request("GET", "/status", None).expect("/status path valid");
+        assert!(status_req.starts_with("GET /status HTTP/1.1\r\n"));
+
+        let valid = build_bridge_http_request("GET", "api/status", None).expect("valid request");
+        assert!(valid.starts_with("GET /api/status HTTP/1.1\r\n"));
+
+        let vn_path =
+            "/api/scan?type=person&start=0&count=50&query=Nguy%E1%BB%85n%20Quang%20H%E1%BA%A3i";
+        let vn_req = build_bridge_http_request("GET", vn_path, None)
+            .expect("percent-encoded Vietnamese query must be valid");
+        assert!(vn_req.starts_with(&format!("GET {vn_path} HTTP/1.1\r\n")));
+
+        // ".." in query parameter value (after '?') is not path traversal and must remain allowed.
+        assert!(build_bridge_http_request("GET", "/api/scan?query=a..b", None).is_ok());
+    }
+
+    #[test]
+    fn header_size_cap_is_enforced() {
+        let oversized = vec![b'A'; MAX_HEADER_BYTES + 128];
+        let mut cursor = Cursor::new(oversized);
+        assert!(read_http_response(&mut cursor).is_err());
+    }
+}

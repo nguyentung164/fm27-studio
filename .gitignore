@@ -1,0 +1,35 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Frontend build output
+app/dist/
+app/dist-ssr/
+*.tsbuildinfo
+
+# Rust / Tauri build artifacts
+app/src-tauri/target/
+app/src-tauri/gen/schemas/
+
+# Bridge build artifacts & local binaries
+bridge/bin/
+bridge/obj/
+*.exe
+*.dll
+*.pdb
+*.bak
+*.prev.bak
+
+# Logs & temporary files
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local env & IDE
+.env
+.env.*
+!.env.example
+.vscode/
+.idea/

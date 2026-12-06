@@ -1,0 +1,2554 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowLeftRight,
+  ArrowUp,
+  ArrowUpDown,
+  Ban,
+  Briefcase,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Flame,
+  GitCompareArrows,
+  GraduationCap,
+  HeartPulse,
+  Loader2,
+  Minus,
+  RefreshCw,
+  Search,
+  SearchX,
+  Shield,
+  SlidersHorizontal,
+  Smile,
+  Sparkles,
+  TrendingUp,
+  Users,
+  WifiOff,
+  X,
+  Zap,
+} from "lucide-react";
+import type { PresetItem, SquadPlayer, StaffMember, TeamSummary } from "../types";
+import {
+  effectivePotential,
+  formatIsoDateDisplay,
+  formatPotentialBadge,
+  formatWeeklyWage,
+  isValidIsoDate,
+} from "../utils/fieldMeta";
+import { BUILT_IN_PRESETS } from "../utils/presets";
+import { matchesQuery, normalizeSearch } from "../utils/text";
+
+export type TeamScopeState = {
+  scope: "first" | "loaned" | "youth" | "staff";
+  teamIndex?: number;
+};
+
+export interface SquadViewProps {
+  squad: SquadPlayer[];
+  loading: boolean;
+  connected: boolean;
+  saveGuid?: number;
+  presets: PresetItem[];
+  search: string;
+  onSearchChange: (v: string) => void;
+  tier: "all" | "elite" | "upside" | "wonderkid";
+  onTierChange: (v: "all" | "elite" | "upside" | "wonderkid") => void;
+  massProgress: { active: boolean; current: number; total: number; label: string } | null;
+  onRefresh: () => void;
+  onOpenPlayer: (p: SquadPlayer) => void;
+  onRunQuickAction: (action: string, target: string, label: string) => Promise<void>;
+  onComparePlayers: (players: SquadPlayer[]) => void;
+  onMassEdit: (
+    players: SquadPlayer[],
+    mode:
+      | { type: "boost_ca_pa"; delta: number }
+      | { type: "pa_190" }
+      | { type: "peak_fitness" }
+      | { type: "preset"; preset: PresetItem }
+  ) => Promise<void>;
+  dark: boolean;
+  currencySymbol?: string;
+  teams?: TeamSummary[];
+  activeTeamScope?: TeamScopeState;
+  onChangeTeamScope?: (next: TeamScopeState) => void;
+  loanedOutCount?: number;
+  youthCandidatesCount?: number;
+  staff?: StaffMember[];
+  staffLoading?: boolean;
+  onOpenStaff?: (member: StaffMember) => void;
+}
+
+type SortKey = "squadNumber" | "name" | "age" | "ca" | "pa" | "gap" | "condition";
+type TierOption = SquadViewProps["tier"];
+type QuickRoleFilter = "none" | "gk" | "outfield" | "injured";
+type StaffRoleFilter = "all" | "coaching" | "board";
+type StaffSortKey = "ca" | "pa" | "reputation" | "name";
+type PositionLine = "gk" | "def" | "mid" | "att" | "unknown";
+
+interface PresetPopoverPos {
+  top?: number;
+  bottom?: number;
+  right: number;
+  maxHeight: number;
+}
+
+const TIER_FILTERS: Array<{ id: TierOption; label: string }> = [
+  { id: "all", label: "Tất cả" },
+  { id: "elite", label: "CA 150+" },
+  { id: "upside", label: "Còn tiềm năng" },
+  { id: "wonderkid", label: "PA 170+" },
+];
+
+const STAFF_SORT_OPTIONS: Array<{ id: StaffSortKey; label: string }> = [
+  { id: "ca", label: "CA" },
+  { id: "pa", label: "PA" },
+  { id: "reputation", label: "Danh tiếng" },
+  { id: "name", label: "Tên" },
+];
+
+function isPlayerGoalkeeper(p: SquadPlayer): boolean {
+  if (typeof p.isGoalkeeper === "boolean") return p.isGoalkeeper;
+  const norm = normalizeSearch(p.position || "");
+  if (!norm) return false;
+  return /\b(gk|tm|goalkeeper|thu mon)\b/i.test(norm);
+}
+
+function isPlayerInjured(p: SquadPlayer): boolean {
+  return Boolean(p.isInjured || (p.injuryText && p.injuryText.trim().length > 0));
+}
+
+function getPositionLine(position?: string, isGk?: boolean): PositionLine {
+  if (isGk) return "gk";
+  const norm = normalizeSearch(position || "");
+  if (!norm) return "unknown";
+  const primary = norm.split(/[,/]/)[0]?.trim() || norm;
+
+  if (/^(gk|tm|goalkeeper|thu mon)\b/.test(primary)) return "gk";
+  if (/^(d|dc|dl|dr|wb|wbl|wbr|sw|def|defender|hau ve|trung ve)\b/.test(primary)) {
+    return "def";
+  }
+  if (/^(dm|m|mc|ml|mr|am|amc|aml|amr|mid|midfielder|tien ve)\b/.test(primary)) {
+    return "mid";
+  }
+  if (/^(st|sc|cf|fc|fw|s|f|striker|forward|tien dao)\b/.test(primary)) {
+    return "att";
+  }
+  if (/\b(gk|tm|goalkeeper|thu mon)\b/.test(norm)) return "gk";
+  if (/\b(st|striker|forward|tien dao)\b/.test(norm)) return "att";
+  if (/\b(dm|am|mid|tien ve)\b/.test(norm)) return "mid";
+  if (/\b(wb|def|hau ve|trung ve)\b/.test(norm)) return "def";
+  return "unknown";
+}
+
+function getPositionBadgeClass(line: PositionLine, dark: boolean): string {
+  switch (line) {
+    case "gk":
+      return dark
+        ? "bg-amber-400/16 text-amber-300"
+        : "bg-amber-500/15 text-amber-700";
+    case "def":
+      return dark
+        ? "bg-sky-400/16 text-sky-300"
+        : "bg-sky-500/15 text-sky-700";
+    case "mid":
+      return dark
+        ? "bg-emerald-400/16 text-emerald-300"
+        : "bg-emerald-500/15 text-emerald-700";
+    case "att":
+      return dark
+        ? "bg-rose-400/16 text-rose-300"
+        : "bg-rose-500/15 text-rose-700";
+    default:
+      return "surface-elevated ink-secondary";
+  }
+}
+
+function normalizeFitnessPct(val?: number): number | null {
+  if (typeof val !== "number" || Number.isNaN(val) || !Number.isFinite(val) || val < 0) {
+    return null;
+  }
+  const pct = val > 100 ? Math.round(val / 100) : Math.round(val);
+  return Math.max(0, Math.min(100, pct));
+}
+
+function getFitnessBarColor(pct: number, dark: boolean): string {
+  if (pct >= 85) return dark ? "bg-emerald-400" : "bg-emerald-500";
+  if (pct >= 65) return dark ? "bg-amber-400" : "bg-amber-500";
+  return dark ? "bg-rose-400" : "bg-rose-500";
+}
+
+function getMoraleToneClass(moraleText?: string, morale?: number, dark?: boolean): string {
+  const norm = normalizeSearch(moraleText || "");
+  if (
+    (typeof morale === "number" && morale >= 16) ||
+    /\b(superb|very good|tuyet voi|rat tot|phan chan|thang hoa)\b/.test(norm)
+  ) {
+    return dark
+      ? "bg-emerald-400/14 text-emerald-300"
+      : "bg-emerald-500/14 text-emerald-700";
+  }
+  if (
+    (typeof morale === "number" && morale >= 11) ||
+    /\b(good|fairly good|tot|kha tot|on dinh)\b/.test(norm)
+  ) {
+    return dark
+      ? "bg-sky-400/14 text-sky-300"
+      : "bg-sky-500/14 text-sky-700";
+  }
+  if (
+    (typeof morale === "number" && morale > 0 && morale <= 6) ||
+    /\b(abysmal|very poor|poor|kem|te|rat te|suy sup|that vong)\b/.test(norm)
+  ) {
+    return dark
+      ? "bg-rose-400/14 text-rose-300"
+      : "bg-rose-500/14 text-rose-700";
+  }
+  return "surface-well ink-secondary";
+}
+
+function formatContractDate(raw?: string): string {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return "";
+  return isValidIsoDate(trimmed) ? formatIsoDateDisplay(trimmed) : trimmed;
+}
+
+export const SquadView: React.FC<SquadViewProps> = ({
+  squad,
+  loading,
+  connected,
+  saveGuid,
+  presets,
+  search,
+  onSearchChange,
+  tier,
+  onTierChange,
+  massProgress,
+  onRefresh,
+  onOpenPlayer,
+  onRunQuickAction,
+  onComparePlayers,
+  onMassEdit,
+  dark,
+  currencySymbol = "£",
+  teams,
+  activeTeamScope,
+  onChangeTeamScope,
+  loanedOutCount,
+  youthCandidatesCount,
+  staff,
+  staffLoading = false,
+  onOpenStaff,
+}) => {
+  const [sortBy, setSortBy] = useState<SortKey>("ca");
+  const [desc, setDesc] = useState(true);
+  const [quickRoleFilter, setQuickRoleFilter] = useState<QuickRoleFilter>("none");
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
+  const [runningActions, setRunningActions] = useState<Record<string, boolean>>({});
+  const [runningMass, setRunningMass] = useState(false);
+  const [presetMenuOpen, setPresetMenuOpen] = useState(false);
+  const [presetPopoverPos, setPresetPopoverPos] = useState<PresetPopoverPos | null>(null);
+  const [portalAccent, setPortalAccent] = useState<string | undefined>(undefined);
+
+  // Staff directory state
+  const [staffSearch, setStaffSearch] = useState("");
+  const [staffRoleFilter, setStaffRoleFilter] = useState<StaffRoleFilter>("all");
+  const [staffSortBy, setStaffSortBy] = useState<StaffSortKey>("ca");
+  const [staffSortDesc, setStaffSortDesc] = useState(true);
+
+  const presetMenuRef = useRef<HTMLDivElement | null>(null);
+  const presetTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const presetDropdownRef = useRef<HTMLDivElement | null>(null);
+  const runningMassRef = useRef(false);
+  const runningActionsRef = useRef<Record<string, boolean>>({});
+
+  const currentScope: TeamScopeState = activeTeamScope ?? { scope: "first", teamIndex: 0 };
+  const isStaffScope = currentScope.scope === "staff";
+  const scopeSignature = `${currentScope.scope}:${currentScope.teamIndex ?? 0}`;
+  const massBusy = Boolean(massProgress?.active || runningMass);
+  const massDisabled = !connected || massBusy;
+  const massPct =
+    massProgress && massProgress.total > 0
+      ? Math.min(100, Math.round((massProgress.current / massProgress.total) * 100))
+      : 0;
+
+  const extraTeams = useMemo(
+    () => (teams ?? []).filter((t) => t.index >= 1),
+    [teams]
+  );
+
+  const firstTeamCount = useMemo(() => {
+    const t0 = teams?.find((t) => t.index === 0);
+    if (t0 && typeof t0.playerCount === "number") return t0.playerCount;
+    if (currentScope.scope === "first" && (currentScope.teamIndex ?? 0) === 0) {
+      return squad.length;
+    }
+    return undefined;
+  }, [teams, currentScope.scope, currentScope.teamIndex, squad.length]);
+
+  const activeScopeSubtitle = useMemo(() => {
+    if (currentScope.scope === "loaned") return "Cầu thủ đang cho mượn";
+    if (currentScope.scope === "youth") return "Ứng viên học viện trẻ";
+    if (currentScope.scope === "first" && (currentScope.teamIndex ?? 0) >= 1) {
+      const matched = teams?.find((t) => t.index === currentScope.teamIndex);
+      return matched?.name || `Đội #${currentScope.teamIndex}`;
+    }
+    return "Đội một hiện tại";
+  }, [currentScope.scope, currentScope.teamIndex, teams]);
+
+  // Clear selections and transient filters when active save changes
+  useEffect(() => {
+    setSelectedKeys(new Set());
+    setPresetMenuOpen(false);
+    setQuickRoleFilter("none");
+    setStaffSearch("");
+    setStaffRoleFilter("all");
+  }, [saveGuid]);
+
+  // Reset selection and preset menu when switching team/staff scope
+  useEffect(() => {
+    setSelectedKeys(new Set());
+    setPresetMenuOpen(false);
+    setQuickRoleFilter("none");
+  }, [scopeSignature]);
+
+  // Close preset menu when selection clears, disconnected, staff scope, or mass edit busy
+  useEffect(() => {
+    if (selectedKeys.size === 0 || !connected || isStaffScope || massBusy) {
+      setPresetMenuOpen(false);
+    }
+  }, [selectedKeys.size, connected, isStaffScope, massBusy]);
+
+  // Keep quickRoleFilter consistent if parent tier prop changes externally
+  useEffect(() => {
+    if (tier !== "all") {
+      setQuickRoleFilter("none");
+    }
+  }, [tier]);
+
+  // Prune selections that no longer exist in current squad
+  useEffect(() => {
+    setSelectedKeys((prev) => {
+      if (prev.size === 0) return prev;
+      const valid = new Set(squad.map((p) => p.refKey));
+      let changed = false;
+      const next = new Set<string>();
+      prev.forEach((k) => {
+        if (valid.has(k)) next.add(k);
+        else changed = true;
+      });
+      return changed ? next : prev;
+    });
+  }, [squad]);
+
+  // Compute safe fixed viewport position for the Preset dropdown (prevents top/bottom clipping on 1-2 row tables)
+  const updatePresetPopoverPosition = useCallback(() => {
+    const btn = presetTriggerRef.current;
+    if (!btn) return;
+    const accentHost = btn.closest("[data-accent]");
+    setPortalAccent(accentHost?.getAttribute("data-accent") || undefined);
+    const rect = btn.getBoundingClientRect();
+    const viewportW = window.innerWidth;
+    const viewportH = window.innerHeight;
+    const menuWidth = 288; // w-72
+    const topSafeMargin = 60; // room below 48px titlebar
+    const bottomSafeMargin = 16;
+    const spaceAbove = rect.top - topSafeMargin;
+    const spaceBelow = viewportH - rect.bottom - bottomSafeMargin;
+    const rawRight = Math.max(16, viewportW - rect.right);
+    const clampedRight =
+      viewportW > menuWidth + 32
+        ? Math.min(viewportW - menuWidth - 16, rawRight)
+        : 16;
+
+    if (spaceAbove >= 200 || spaceAbove >= spaceBelow) {
+      setPresetPopoverPos({
+        bottom: Math.max(bottomSafeMargin, viewportH - rect.top + 8),
+        right: clampedRight,
+        maxHeight: Math.max(120, Math.min(240, Math.floor(spaceAbove))),
+      });
+    } else {
+      setPresetPopoverPos({
+        top: Math.min(viewportH - 136, rect.bottom + 8),
+        right: clampedRight,
+        maxHeight: Math.max(120, Math.min(240, Math.floor(spaceBelow))),
+      });
+    }
+  }, []);
+
+  // Close preset dropdown on outside click / Escape and keep position synced on resize/outer scroll
+  useEffect(() => {
+    if (!presetMenuOpen) return;
+    updatePresetPopoverPosition();
+
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      const inTrigger =
+        presetMenuRef.current && presetMenuRef.current.contains(target);
+      const inDropdown =
+        presetDropdownRef.current && presetDropdownRef.current.contains(target);
+      if (!inTrigger && !inDropdown) {
+        setPresetMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPresetMenuOpen(false);
+    };
+    const onResize = () => updatePresetPopoverPosition();
+    const onScroll = (e: Event) => {
+      if (
+        presetDropdownRef.current &&
+        e.target instanceof Node &&
+        presetDropdownRef.current.contains(e.target)
+      ) {
+        return;
+      }
+      updatePresetPopoverPosition();
+    };
+
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("resize", onResize);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [presetMenuOpen, updatePresetPopoverPosition]);
+
+  const injuredCount = useMemo(
+    () => squad.filter((p) => isPlayerInjured(p)).length,
+    [squad]
+  );
+
+  // Auto-clear injured filter if all injuries were healed
+  useEffect(() => {
+    if (quickRoleFilter === "injured" && injuredCount === 0) {
+      setQuickRoleFilter("none");
+    }
+  }, [quickRoleFilter, injuredCount]);
+
+  const hasFitnessData = useMemo(
+    () =>
+      squad.some(
+        (p) =>
+          (typeof p.condition === "number" && p.condition > 0) ||
+          (typeof p.sharpness === "number" && p.sharpness > 0) ||
+          Boolean(p.moraleText && p.moraleText.trim())
+      ),
+    [squad]
+  );
+
+  const hasContractData = useMemo(
+    () =>
+      squad.some((p) =>
+        Boolean(
+          formatWeeklyWage(p.wage, currencySymbol) ||
+            (typeof p.contractExpiry === "string" && p.contractExpiry.trim())
+        )
+      ),
+    [squad, currencySymbol]
+  );
+
+  const showHeightColumn = !hasFitnessData && !hasContractData;
+
+  const toggleSort = (k: SortKey) => {
+    if (sortBy === k) {
+      setDesc((prev) => !prev);
+    } else {
+      setSortBy(k);
+      setDesc(k !== "name" && k !== "squadNumber" && k !== "age");
+    }
+  };
+
+  const toggleStaffSort = (k: StaffSortKey) => {
+    if (staffSortBy === k) {
+      setStaffSortDesc((prev) => !prev);
+    } else {
+      setStaffSortBy(k);
+      setStaffSortDesc(k !== "name");
+    }
+  };
+
+  const avgCa = useMemo(
+    () =>
+      squad.length
+        ? Math.round(squad.reduce((sum, p) => sum + p.ca, 0) / squad.length)
+        : 0,
+    [squad]
+  );
+
+  const avgPa = useMemo(
+    () =>
+      squad.length
+        ? Math.round(
+            squad.reduce((sum, p) => sum + effectivePotential(p.pa), 0) /
+              squad.length
+          )
+        : 0,
+    [squad]
+  );
+
+  const highPotCount = useMemo(
+    () => squad.filter((p) => effectivePotential(p.pa) >= 165).length,
+    [squad]
+  );
+
+  const rows = useMemo(() => {
+    const filtered = squad.filter((p) => {
+      const effPa = effectivePotential(p.pa);
+
+      if (quickRoleFilter === "gk" && !isPlayerGoalkeeper(p)) return false;
+      if (quickRoleFilter === "outfield" && isPlayerGoalkeeper(p)) return false;
+      if (quickRoleFilter === "injured" && !isPlayerInjured(p)) return false;
+
+      if (quickRoleFilter === "none") {
+        if (tier === "elite" && p.ca < 150) return false;
+        if (tier === "upside" && Math.max(0, effPa - p.ca) < 15) return false;
+        if (tier === "wonderkid" && effPa < 170) return false;
+      }
+
+      if (!search.trim()) return true;
+      const formattedWage = formatWeeklyWage(p.wage, currencySymbol);
+      const haystack = [
+        p.name,
+        p.sortName,
+        p.position || "",
+        p.nationality || "",
+        p.injuryText || "",
+        p.moraleText || "",
+        formattedWage || (p.wage != null ? String(p.wage) : ""),
+        String(p.uid),
+        p.squadNumber > 0 ? `#${p.squadNumber} ${p.squadNumber}` : "",
+      ].join(" ");
+      return matchesQuery(haystack, search);
+    });
+
+    return filtered.sort((a, b) => {
+      const aEffPa = effectivePotential(a.pa);
+      const bEffPa = effectivePotential(b.pa);
+      const fallback = () =>
+        bEffPa - aEffPa || b.ca - a.ca || a.name.localeCompare(b.name, "vi");
+
+      if (sortBy === "squadNumber") {
+        const aHas = a.squadNumber > 0;
+        const bHas = b.squadNumber > 0;
+        if (!aHas && !bHas) return fallback();
+        if (!aHas) return 1;
+        if (!bHas) return -1;
+        const diff = a.squadNumber - b.squadNumber;
+        return diff !== 0 ? (desc ? -diff : diff) : fallback();
+      }
+
+      if (sortBy === "age") {
+        const aHas = typeof a.age === "number" && a.age > 0;
+        const bHas = typeof b.age === "number" && b.age > 0;
+        if (!aHas && !bHas) return fallback();
+        if (!aHas) return 1;
+        if (!bHas) return -1;
+        const diff = (a.age ?? 0) - (b.age ?? 0);
+        return diff !== 0 ? (desc ? -diff : diff) : fallback();
+      }
+
+      if (sortBy === "condition") {
+        const aZeroSentinel =
+          (a.condition ?? 0) <= 0 &&
+          (a.sharpness ?? 0) <= 0 &&
+          !a.moraleText?.trim();
+        const bZeroSentinel =
+          (b.condition ?? 0) <= 0 &&
+          (b.sharpness ?? 0) <= 0 &&
+          !b.moraleText?.trim();
+        const aCond = aZeroSentinel ? null : normalizeFitnessPct(a.condition);
+        const bCond = bZeroSentinel ? null : normalizeFitnessPct(b.condition);
+        if (aCond === null && bCond === null) return fallback();
+        if (aCond === null) return 1;
+        if (bCond === null) return -1;
+        const diff = aCond - bCond;
+        return diff !== 0 ? (desc ? -diff : diff) : fallback();
+      }
+
+      if (sortBy === "gap") {
+        const aGap = Math.max(0, aEffPa - a.ca);
+        const bGap = Math.max(0, bEffPa - b.ca);
+        const diff = aGap - bGap;
+        return diff !== 0 ? (desc ? -diff : diff) : fallback();
+      }
+
+      let diff = 0;
+      if (sortBy === "name") diff = a.name.localeCompare(b.name, "vi");
+      else if (sortBy === "ca") diff = a.ca - b.ca;
+      else if (sortBy === "pa") diff = aEffPa - bEffPa;
+
+      if (diff !== 0) return desc ? -diff : diff;
+      return fallback();
+    });
+  }, [squad, search, tier, quickRoleFilter, sortBy, desc, currencySymbol]);
+
+  // Staff directory calculations
+  const staffList = useMemo(() => staff ?? [], [staff]);
+
+  const { coachingCount, boardCount, avgStaffCa } = useMemo(() => {
+    let coaching = 0;
+    let board = 0;
+    let caSum = 0;
+    let caCount = 0;
+    for (const m of staffList) {
+      if (m.isBoard) board += 1;
+      else coaching += 1;
+      if (typeof m.ca === "number" && m.ca > 0) {
+        caSum += m.ca;
+        caCount += 1;
+      }
+    }
+    return {
+      coachingCount: coaching,
+      boardCount: board,
+      avgStaffCa: caCount > 0 ? Math.round(caSum / caCount) : 0,
+    };
+  }, [staffList]);
+
+  const staffRows = useMemo(() => {
+    const filtered = staffList.filter((m) => {
+      if (staffRoleFilter === "coaching" && m.isBoard) return false;
+      if (staffRoleFilter === "board" && !m.isBoard) return false;
+      if (!staffSearch.trim()) return true;
+      const formattedWage = formatWeeklyWage(m.wage, currencySymbol);
+      const haystack = [
+        m.name,
+        m.job || "",
+        m.nationality || "",
+        formattedWage || (m.wage != null ? String(m.wage) : ""),
+        m.isBoard ? "bld ban lanh dao board" : "bhl ban huan luyen staff",
+        String(m.uid),
+      ].join(" ");
+      return matchesQuery(haystack, staffSearch);
+    });
+
+    return filtered.sort((a, b) => {
+      const aPa = effectivePotential(a.pa);
+      const bPa = effectivePotential(b.pa);
+      let diff = 0;
+      if (staffSortBy === "name") diff = a.name.localeCompare(b.name, "vi");
+      else if (staffSortBy === "ca") diff = (a.ca ?? 0) - (b.ca ?? 0);
+      else if (staffSortBy === "pa") diff = aPa - bPa;
+      else if (staffSortBy === "reputation") {
+        diff = (a.reputation ?? 0) - (b.reputation ?? 0);
+      }
+      if (diff !== 0) return staffSortDesc ? -diff : diff;
+      return (
+        (b.ca ?? 0) - (a.ca ?? 0) ||
+        (b.reputation ?? 0) - (a.reputation ?? 0) ||
+        a.name.localeCompare(b.name, "vi")
+      );
+    });
+  }, [staffList, staffRoleFilter, staffSearch, staffSortBy, staffSortDesc, currencySymbol]);
+
+  const { customPlayerPresets, builtInPlayerPresets } = useMemo(() => {
+    const builtInIds = new Set(
+      BUILT_IN_PRESETS.filter((p) => p.category.toLowerCase() === "player").map(
+        (p) => p.id
+      )
+    );
+    const customList = presets.filter(
+      (p) => p.category.toLowerCase() === "player" && !p.builtIn && !builtInIds.has(p.id)
+    );
+    const builtInList = BUILT_IN_PRESETS.filter(
+      (p) => p.category.toLowerCase() === "player"
+    );
+    return {
+      customPlayerPresets: customList,
+      builtInPlayerPresets: builtInList,
+    };
+  }, [presets]);
+
+  const selectedPlayers = useMemo(
+    () => squad.filter((p) => selectedKeys.has(p.refKey)),
+    [squad, selectedKeys]
+  );
+
+  const visibleSelectedCount = useMemo(
+    () => rows.filter((p) => selectedKeys.has(p.refKey)).length,
+    [rows, selectedKeys]
+  );
+
+  const hiddenSelectedCount = Math.max(
+    0,
+    selectedPlayers.length - visibleSelectedCount
+  );
+
+  const allFilteredSelected =
+    rows.length > 0 && rows.every((p) => selectedKeys.has(p.refKey));
+  const someFilteredSelected =
+    rows.some((p) => selectedKeys.has(p.refKey)) && !allFilteredSelected;
+
+  const canCompare = selectedPlayers.length === 2;
+
+  const toggleSelectOne = (refKey: string) => {
+    if (massBusy) return;
+    setSelectedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(refKey)) next.delete(refKey);
+      else next.add(refKey);
+      return next;
+    });
+  };
+
+  const toggleSelectAllFiltered = () => {
+    if (massBusy) return;
+    setSelectedKeys((prev) => {
+      const next = new Set(prev);
+      if (allFilteredSelected) {
+        rows.forEach((p) => next.delete(p.refKey));
+      } else {
+        rows.forEach((p) => next.add(p.refKey));
+      }
+      return next;
+    });
+  };
+
+  const keepOnlyVisibleSelected = () => {
+    if (massBusy) return;
+    setSelectedKeys((prev) => {
+      const visible = new Set(rows.map((p) => p.refKey));
+      const next = new Set<string>();
+      prev.forEach((k) => {
+        if (visible.has(k)) next.add(k);
+      });
+      return next;
+    });
+  };
+
+  const handleQuickAction = async (action: string, target: string, label: string) => {
+    if (!connected || massBusy || runningActionsRef.current[action]) return;
+    runningActionsRef.current[action] = true;
+    setRunningActions((prev) => ({ ...prev, [action]: true }));
+    try {
+      await onRunQuickAction(action, target, label);
+    } finally {
+      runningActionsRef.current[action] = false;
+      setRunningActions((prev) => ({ ...prev, [action]: false }));
+    }
+  };
+
+  const handleMassEdit = async (
+    mode:
+      | { type: "boost_ca_pa"; delta: number }
+      | { type: "pa_190" }
+      | { type: "peak_fitness" }
+      | { type: "preset"; preset: PresetItem }
+  ) => {
+    if (
+      !connected ||
+      selectedPlayers.length === 0 ||
+      runningMassRef.current ||
+      massProgress?.active
+    ) {
+      return;
+    }
+    runningMassRef.current = true;
+    setPresetMenuOpen(false);
+    setRunningMass(true);
+    try {
+      await onMassEdit(selectedPlayers, mode);
+    } finally {
+      runningMassRef.current = false;
+      setRunningMass(false);
+    }
+  };
+
+  const renderSortIcon = (key: SortKey) => {
+    if (sortBy === key) {
+      return desc ? (
+        <ArrowDown className="w-3.5 h-3.5 text-accent shrink-0" />
+      ) : (
+        <ArrowUp className="w-3.5 h-3.5 text-accent shrink-0" />
+      );
+    }
+    return (
+      <ArrowUpDown className="w-3 h-3 opacity-35 group-hover/sort:opacity-75 transition-opacity shrink-0" />
+    );
+  };
+
+  const renderStaffSortIcon = (key: StaffSortKey) => {
+    if (staffSortBy === key) {
+      return staffSortDesc ? (
+        <ArrowDown className="w-3.5 h-3.5 text-accent shrink-0" />
+      ) : (
+        <ArrowUp className="w-3.5 h-3.5 text-accent shrink-0" />
+      );
+    }
+    return (
+      <ArrowUpDown className="w-3 h-3 opacity-35 group-hover/sort:opacity-75 transition-opacity shrink-0" />
+    );
+  };
+
+  const teamActions = [
+    {
+      action: "TeamRemoveAllInjuries",
+      label: "Chữa chấn thương",
+      toastLabel: "Chữa chấn thương toàn đội",
+      icon: HeartPulse,
+      iconCls: dark ? "text-emerald-400" : "text-emerald-600",
+    },
+    {
+      action: "TeamChangeAllMorale",
+      label: "Max tinh thần",
+      toastLabel: "Max tinh thần toàn đội",
+      icon: Sparkles,
+      iconCls: dark ? "text-sky-400" : "text-sky-600",
+    },
+    {
+      action: "TeamRemoveAllBans",
+      label: "Gỡ thẻ",
+      toastLabel: "Gỡ thẻ phạt toàn đội",
+      icon: Ban,
+      iconCls: dark ? "text-amber-400" : "text-amber-600",
+    },
+    {
+      action: "TeamRemoveAllUnhappiness",
+      label: "Xóa bất mãn",
+      toastLabel: "Xóa bất mãn toàn đội",
+      icon: Smile,
+      iconCls: dark ? "text-violet-400" : "text-violet-600",
+    },
+  ];
+
+  const isFiltered =
+    Boolean(search.trim()) || tier !== "all" || quickRoleFilter !== "none";
+  const isStaffFiltered = Boolean(staffSearch.trim()) || staffRoleFilter !== "all";
+
+  const squadColSpan =
+    7 +
+    (hasFitnessData ? 1 : 0) +
+    (hasContractData ? 1 : 0) +
+    (showHeightColumn ? 1 : 0);
+
+  return (
+    <div className="space-y-4 animate-enter pb-6">
+      {/* Multi-Squad & Club Staff Switcher Bar (v3.0) */}
+      {onChangeTeamScope && (
+        <section
+          aria-label="Chuyển đổi đội hình và nhân sự CLB"
+          className="surface-card rounded-[15px] p-1.5 flex flex-wrap items-center gap-1"
+        >
+          {/* Đội 1 */}
+          {(() => {
+            const active =
+              currentScope.scope === "first" && (currentScope.teamIndex ?? 0) === 0;
+            return (
+              <button
+                type="button"
+                disabled={massBusy}
+                onClick={() => onChangeTeamScope({ scope: "first", teamIndex: 0 })}
+                className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] text-[12px] font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed ${
+                  active
+                    ? "bg-accent-soft text-accent"
+                    : "btn-ghost ink-secondary hover:ink-primary"
+                }`}
+              >
+                <Shield className="w-3.5 h-3.5 shrink-0" />
+                <span>Đội 1</span>
+                {typeof firstTeamCount === "number" && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10.5px] font-bold tabular-nums leading-none ${
+                      active ? "bg-accent text-[var(--accent-fg)]" : "surface-well ink-muted"
+                    }`}
+                  >
+                    {firstTeamCount}
+                  </span>
+                )}
+              </button>
+            );
+          })()}
+
+          {/* Additional Club Teams (U21, U18, Dự bị...) */}
+          {extraTeams.map((t) => {
+            const active =
+              currentScope.scope === "first" && currentScope.teamIndex === t.index;
+            return (
+              <button
+                key={`team-${t.uid || t.index}`}
+                type="button"
+                disabled={massBusy}
+                onClick={() =>
+                  onChangeTeamScope({ scope: "first", teamIndex: t.index })
+                }
+                className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] text-[12px] font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed ${
+                  active
+                    ? "bg-accent-soft text-accent"
+                    : "btn-ghost ink-secondary hover:ink-primary"
+                }`}
+              >
+                <Users className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                <span>{t.name}</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[10.5px] font-bold tabular-nums leading-none ${
+                    active ? "bg-accent text-[var(--accent-fg)]" : "surface-well ink-muted"
+                  }`}
+                >
+                  {t.playerCount}
+                </span>
+              </button>
+            );
+          })}
+
+          {/* Cho mượn */}
+          {(() => {
+            const active = currentScope.scope === "loaned";
+            return (
+              <button
+                type="button"
+                disabled={massBusy}
+                onClick={() => onChangeTeamScope({ scope: "loaned" })}
+                className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] text-[12px] font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed ${
+                  active
+                    ? "bg-accent-soft text-accent"
+                    : "btn-ghost ink-secondary hover:ink-primary"
+                }`}
+              >
+                <ArrowLeftRight className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                <span>Cho mượn</span>
+                {typeof loanedOutCount === "number" && loanedOutCount > 0 && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10.5px] font-bold tabular-nums leading-none ${
+                      active ? "bg-accent text-[var(--accent-fg)]" : "surface-well ink-muted"
+                    }`}
+                  >
+                    {loanedOutCount}
+                  </span>
+                )}
+              </button>
+            );
+          })()}
+
+          {/* Học viện */}
+          {(() => {
+            const active = currentScope.scope === "youth";
+            return (
+              <button
+                type="button"
+                disabled={massBusy}
+                onClick={() => onChangeTeamScope({ scope: "youth" })}
+                className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] text-[12px] font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed ${
+                  active
+                    ? "bg-accent-soft text-accent"
+                    : "btn-ghost ink-secondary hover:ink-primary"
+                }`}
+              >
+                <GraduationCap className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                <span>Học viện</span>
+                {typeof youthCandidatesCount === "number" &&
+                  youthCandidatesCount > 0 && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded-full text-[10.5px] font-bold tabular-nums leading-none ${
+                        active
+                          ? "bg-accent text-[var(--accent-fg)]"
+                          : "surface-well ink-muted"
+                      }`}
+                    >
+                      {youthCandidatesCount}
+                    </span>
+                  )}
+              </button>
+            );
+          })()}
+
+          {/* Ban huấn luyện & BLD */}
+          {(() => {
+            const active = currentScope.scope === "staff";
+            return (
+              <button
+                type="button"
+                disabled={massBusy}
+                onClick={() => onChangeTeamScope({ scope: "staff" })}
+                className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] text-[12px] font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed ${
+                  active
+                    ? "bg-accent-soft text-accent"
+                    : "btn-ghost ink-secondary hover:ink-primary"
+                }`}
+              >
+                <Briefcase className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                <span>Ban huấn luyện &amp; BLD</span>
+                {staff !== undefined && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10.5px] font-bold tabular-nums leading-none ${
+                      active ? "bg-accent text-[var(--accent-fg)]" : "surface-well ink-muted"
+                    }`}
+                  >
+                    {staff.length}
+                  </span>
+                )}
+              </button>
+            );
+          })()}
+        </section>
+      )}
+
+      {/* =================================================================== */}
+      {/* STAFF & BOARD DIRECTORY SCOPE                                       */}
+      {/* =================================================================== */}
+      {isStaffScope ? (
+        <>
+          {/* 4 Tonal Summary Cards for Staff */}
+          <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            {[
+              {
+                label: "Tổng nhân sự",
+                value: staffList.length,
+                sub: isStaffFiltered
+                  ? `Đang lọc ${staffRows.length} nhân sự`
+                  : "Ban huấn luyện & Ban lãnh đạo",
+                cls: "ink-primary",
+              },
+              {
+                label: "Ban huấn luyện",
+                value: coachingCount,
+                sub: "HLV, tuyển trạch, phân tích & y tế",
+                cls: "text-accent",
+              },
+              {
+                label: "Ban lãnh đạo",
+                value: boardCount,
+                sub: "Chủ tịch & giám đốc điều hành",
+                cls: dark ? "text-amber-400" : "text-amber-600",
+              },
+              {
+                label: "TB CA nhân sự",
+                value: avgStaffCa > 0 ? avgStaffCa : "—",
+                sub: "Năng lực hiện tại trung bình",
+                cls: dark ? "text-sky-400" : "text-sky-600",
+              },
+            ].map((card) => (
+              <div
+                key={card.label}
+                className="surface-card rounded-[16px] px-4.5 py-3.5"
+              >
+                <div className="text-[11.5px] font-medium ink-secondary">
+                  {card.label}
+                </div>
+                <div
+                  className={`text-[24px] leading-tight font-extrabold tracking-[-0.03em] tabular-nums mt-1 ${card.cls}`}
+                >
+                  {card.value}
+                </div>
+                <div className="text-[11px] ink-muted mt-0.5 truncate">
+                  {card.sub}
+                </div>
+              </div>
+            ))}
+          </section>
+
+          {/* Staff Search + Role Filter + Sort Toolbar */}
+          <section className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              {/* Search Input */}
+              <div className="surface-well h-9 px-3 rounded-[10px] w-60 sm:w-64 flex items-center gap-2">
+                <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
+                <input
+                  value={staffSearch}
+                  onChange={(e) => setStaffSearch(e.target.value)}
+                  placeholder="Tìm tên, chức vụ, quốc tịch..."
+                  className="flex-1 min-w-0 bg-transparent outline-none text-[12.5px] ink-primary placeholder:opacity-55"
+                />
+                {staffSearch.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setStaffSearch("")}
+                    aria-label="Xóa tìm kiếm nhân sự"
+                    className="w-5 h-5 rounded-full flex items-center justify-center btn-ghost cursor-pointer shrink-0"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+
+              {/* Segmented Role Filter */}
+              <div className="surface-well p-1 rounded-[10px] h-9 inline-flex items-center gap-0.5">
+                {(
+                  [
+                    { id: "all", label: "Tất cả", count: staffList.length },
+                    { id: "coaching", label: "Ban huấn luyện", count: coachingCount },
+                    { id: "board", label: "Ban lãnh đạo", count: boardCount },
+                  ] as const
+                ).map((item) => {
+                  const active = staffRoleFilter === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setStaffRoleFilter(item.id)}
+                      className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
+                        active
+                          ? dark
+                            ? "surface-elevated ink-primary"
+                            : "surface-card ink-primary"
+                          : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                      }`}
+                    >
+                      <span>{item.label}</span>
+                      <span className="text-[10.5px] opacity-65 tabular-nums">
+                        {item.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Staff Quick Sort + Refresh */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="surface-well p-1 rounded-[10px] h-9 inline-flex items-center gap-0.5">
+                <span className="px-2 text-[10.5px] font-semibold uppercase tracking-wide ink-muted hidden sm:inline">
+                  Xếp theo
+                </span>
+                {STAFF_SORT_OPTIONS.map((opt) => {
+                  const active = staffSortBy === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => toggleStaffSort(opt.id)}
+                      className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1 ${
+                        active
+                          ? dark
+                            ? "surface-elevated text-accent"
+                            : "surface-card text-accent"
+                          : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                      }`}
+                    >
+                      <span>{opt.label}</span>
+                      {active &&
+                        (staffSortDesc ? (
+                          <ArrowDown className="w-3 h-3" />
+                        ) : (
+                          <ArrowUp className="w-3 h-3" />
+                        ))}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={onRefresh}
+                disabled={staffLoading}
+                className="btn-tonal w-9 h-9 rounded-[10px] flex items-center justify-center cursor-pointer disabled:opacity-60"
+                title="Làm mới danh sách nhân sự"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${staffLoading ? "animate-spin" : ""}`}
+                />
+              </button>
+            </div>
+          </section>
+
+          {/* Clean Tonal Staff & Board Directory Table */}
+          <section className="surface-card rounded-[18px] overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left">
+                <thead>
+                  <tr className="surface-elevated text-[11px] font-semibold uppercase tracking-[0.04em] ink-muted">
+                    <th className="py-3 pl-4 pr-3">
+                      <button
+                        type="button"
+                        onClick={() => toggleStaffSort("name")}
+                        className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                          staffSortBy === "name"
+                            ? "text-accent"
+                            : "hover:text-[var(--ink-primary)]"
+                        }`}
+                      >
+                        <span>Nhân sự &amp; Chức vụ</span>
+                        {renderStaffSortIcon("name")}
+                      </button>
+                    </th>
+                    <th className="py-3 px-3 w-16 text-right">Tuổi</th>
+                    <th className="py-3 px-3 w-36">Quốc tịch</th>
+                    <th className="py-3 px-3 w-20 text-right">
+                      <button
+                        type="button"
+                        onClick={() => toggleStaffSort("ca")}
+                        className={`group/sort inline-flex items-center justify-end gap-1 cursor-pointer transition ${
+                          staffSortBy === "ca"
+                            ? "text-accent"
+                            : "hover:text-[var(--ink-primary)]"
+                        }`}
+                      >
+                        <span>CA</span>
+                        {renderStaffSortIcon("ca")}
+                      </button>
+                    </th>
+                    <th className="py-3 px-3 w-20 text-right">
+                      <button
+                        type="button"
+                        onClick={() => toggleStaffSort("pa")}
+                        className={`group/sort inline-flex items-center justify-end gap-1 cursor-pointer transition ${
+                          staffSortBy === "pa"
+                            ? "text-accent"
+                            : "hover:text-[var(--ink-primary)]"
+                        }`}
+                      >
+                        <span>PA</span>
+                        {renderStaffSortIcon("pa")}
+                      </button>
+                    </th>
+                    <th className="py-3 px-3 w-28 text-right">
+                      <button
+                        type="button"
+                        onClick={() => toggleStaffSort("reputation")}
+                        className={`group/sort inline-flex items-center justify-end gap-1 cursor-pointer transition ${
+                          staffSortBy === "reputation"
+                            ? "text-accent"
+                            : "hover:text-[var(--ink-primary)]"
+                        }`}
+                      >
+                        <span>Danh tiếng</span>
+                        {renderStaffSortIcon("reputation")}
+                      </button>
+                    </th>
+                    <th className="py-3 px-3 w-32 text-right">Lương</th>
+                    <th className="py-3 pr-4 pl-1 w-9" />
+                  </tr>
+                </thead>
+
+                <tbody>
+                  {staffRows.map((m) => {
+                    const effPa = effectivePotential(m.pa);
+                    const paBadge = formatPotentialBadge(m.pa);
+                    return (
+                      <tr
+                        key={m.refKey}
+                        onClick={() => onOpenStaff?.(m)}
+                        className={`group row-zebra row-interactive ${
+                          onOpenStaff ? "cursor-pointer" : ""
+                        }`}
+                      >
+                        {/* Name + Job + Board Badge */}
+                        <td className="py-3 pl-4 pr-3">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="text-[13.5px] font-semibold ink-primary truncate">
+                              {m.name}
+                            </span>
+                            {m.isBoard && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded-[6px] text-[10px] font-bold tracking-wide shrink-0 ${
+                                  dark
+                                    ? "bg-amber-400/16 text-amber-300"
+                                    : "bg-amber-500/16 text-amber-700"
+                                }`}
+                              >
+                                BLĐ
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 text-[11px] ink-muted mt-0.5">
+                            <span className="truncate ink-secondary">
+                              {m.job || (m.isBoard ? "Ban lãnh đạo" : "Ban huấn luyện")}
+                            </span>
+                            <span className="font-mono-code tabular-nums shrink-0">
+                              · UID #{m.uid}
+                            </span>
+                          </div>
+                        </td>
+
+                        {/* Age */}
+                        <td className="py-3 px-3 text-right text-[12.5px] tabular-nums ink-secondary">
+                          {m.age > 0 ? m.age : "—"}
+                        </td>
+
+                        {/* Nationality */}
+                        <td className="py-3 px-3 text-[12px] ink-secondary truncate max-w-[160px]">
+                          {m.nationality || "—"}
+                        </td>
+
+                        {/* CA */}
+                        <td className="py-3 px-3 text-right">
+                          <span
+                            className={`text-[14px] font-bold tabular-nums ${
+                              m.ca >= 165
+                                ? "text-accent"
+                                : m.ca >= 140
+                                ? dark
+                                  ? "text-sky-400"
+                                  : "text-sky-600"
+                                : "ink-primary"
+                            }`}
+                          >
+                            {m.ca > 0 ? m.ca : "—"}
+                          </span>
+                        </td>
+
+                        {/* PA */}
+                        <td className="py-3 px-3 text-right">
+                          {m.pa === 0 ? (
+                            <span className="text-[12.5px] ink-muted tabular-nums">—</span>
+                          ) : paBadge.isDynamic ? (
+                            <span
+                              title={
+                                paBadge.rangeText
+                                  ? `Tiềm năng động: ${paBadge.rangeText} (ước tính ${effPa})`
+                                  : `Tiềm năng động ${m.pa}`
+                              }
+                              className={`inline-flex items-center px-1.5 py-0.5 rounded-[6px] text-[12px] font-bold tabular-nums ${
+                                dark
+                                  ? "bg-violet-400/16 text-violet-300"
+                                  : "bg-violet-500/14 text-violet-700"
+                              }`}
+                            >
+                              {m.pa}
+                            </span>
+                          ) : (
+                            <span
+                              className={`text-[14px] font-semibold tabular-nums ${
+                                dark ? "text-sky-400" : "text-sky-600"
+                              }`}
+                            >
+                              {paBadge.label}
+                            </span>
+                          )}
+                        </td>
+
+                        {/* Reputation */}
+                        <td className="py-3 px-3 text-right text-[12.5px] font-medium tabular-nums ink-secondary">
+                          {m.reputation > 0
+                            ? m.reputation.toLocaleString("en-US")
+                            : "—"}
+                        </td>
+
+                        {/* Wage */}
+                        <td className="py-3 px-3 text-right text-[12px] tabular-nums ink-muted whitespace-nowrap">
+                          {formatWeeklyWage(m.wage, currencySymbol) || "—"}
+                        </td>
+
+                        {/* Action Arrow */}
+                        <td className="py-3 pr-4 pl-1 text-right">
+                          {onOpenStaff && (
+                            <ChevronRight className="w-4 h-4 text-[var(--ink-muted)] group-hover:text-[var(--accent)] group-hover:translate-x-0.5 transition inline" />
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+
+                  {/* Empty / Loading / Disconnected States */}
+                  {staffRows.length === 0 && (
+                    <tr>
+                      <td colSpan={8} className="py-16 px-6 text-center">
+                        {staffLoading ? (
+                          <div className="flex flex-col items-center justify-center gap-2.5">
+                            <div className="w-11 h-11 rounded-[14px] surface-elevated flex items-center justify-center">
+                              <Loader2 className="w-5 h-5 text-accent animate-spin" />
+                            </div>
+                            <div className="text-[14px] font-semibold ink-primary">
+                              Đang đọc Ban huấn luyện &amp; BLĐ từ FM27...
+                            </div>
+                            <p className="text-[12px] ink-muted">
+                              Đồng bộ danh sách HLV, tuyển trạch viên và ban lãnh đạo CLB.
+                            </p>
+                          </div>
+                        ) : !connected ? (
+                          <div className="flex flex-col items-center justify-center gap-2.5">
+                            <div
+                              className={`w-11 h-11 rounded-[14px] flex items-center justify-center ${
+                                dark
+                                  ? "bg-rose-400/14 text-rose-300"
+                                  : "bg-rose-500/12 text-rose-600"
+                              }`}
+                            >
+                              <WifiOff className="w-5 h-5" />
+                            </div>
+                            <div className="text-[14px] font-semibold ink-primary">
+                              Chưa kết nối FM27
+                            </div>
+                            <p className="text-[12px] ink-muted max-w-sm">
+                              Hãy mở Football Manager 27 và Load Save để tự động kết nối tới{" "}
+                              <span className="font-mono-code">127.0.0.1:27027</span>.
+                            </p>
+                            <button
+                              type="button"
+                              onClick={onRefresh}
+                              className="btn-tonal mt-1 inline-flex items-center gap-1.5 h-8 px-3.5 rounded-[9px] text-[12px] cursor-pointer"
+                            >
+                              <RefreshCw className="w-3.5 h-3.5" />
+                              Thử kết nối lại
+                            </button>
+                          </div>
+                        ) : staffList.length === 0 ? (
+                          <div className="flex flex-col items-center justify-center gap-2.5">
+                            <div
+                              className={`w-11 h-11 rounded-[14px] flex items-center justify-center ${
+                                dark
+                                  ? "bg-amber-400/14 text-amber-300"
+                                  : "bg-amber-500/14 text-amber-700"
+                              }`}
+                            >
+                              <Briefcase className="w-5 h-5" />
+                            </div>
+                            <div className="text-[14px] font-semibold ink-primary">
+                              Chưa có dữ liệu Ban huấn luyện &amp; BLĐ
+                            </div>
+                            <p className="text-[12px] ink-muted max-w-sm">
+                              Đảm bảo Save FM27 đã nạp với Bridge v3.0+, sau đó bấm làm mới để đồng bộ nhân sự CLB.
+                            </p>
+                            <button
+                              type="button"
+                              onClick={onRefresh}
+                              className="btn-tonal mt-1 inline-flex items-center gap-1.5 h-8 px-3.5 rounded-[9px] text-[12px] cursor-pointer"
+                            >
+                              <RefreshCw className="w-3.5 h-3.5" />
+                              Làm mới nhân sự
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex flex-col items-center justify-center gap-2.5">
+                            <div className="w-11 h-11 rounded-[14px] surface-elevated flex items-center justify-center ink-muted">
+                              <SearchX className="w-5 h-5" />
+                            </div>
+                            <div className="text-[14px] font-semibold ink-primary">
+                              Không tìm thấy nhân sự phù hợp
+                            </div>
+                            <p className="text-[12px] ink-muted max-w-sm">
+                              {staffSearch.trim()
+                                ? `Không có nhân sự nào khớp với "${staffSearch.trim()}" trong bộ lọc hiện tại.`
+                                : "Không có nhân sự nào thuộc nhóm đã chọn."}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setStaffSearch("");
+                                setStaffRoleFilter("all");
+                              }}
+                              className="btn-tonal mt-1 inline-flex items-center gap-1.5 h-8 px-3.5 rounded-[9px] text-[12px] cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                              Xóa bộ lọc
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </>
+      ) : (
+        <>
+          {/* =================================================================== */}
+          {/* PLAYER SQUAD SCOPE (Đội 1 / U21 / U18 / Cho mượn / Học viện)        */}
+          {/* =================================================================== */}
+
+          {/* 4 Tonal Summary Cards */}
+          <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            {[
+              {
+                label: "Tổng quân số",
+                value: squad.length,
+                sub: isFiltered
+                  ? `Đang lọc ${rows.length} cầu thủ`
+                  : activeScopeSubtitle,
+                cls: "ink-primary",
+              },
+              {
+                label: "TB CA",
+                value: avgCa,
+                sub: "Năng lực hiện tại trung bình",
+                cls: "text-accent",
+              },
+              {
+                label: "TB PA",
+                value: avgPa,
+                sub: "Tiềm năng ước tính trung bình",
+                cls: dark ? "text-sky-400" : "text-sky-600",
+              },
+              {
+                label: "Tiềm năng 165+",
+                value: highPotCount,
+                sub: "Gồm cả PA động (-9, -95, -10)",
+                cls: dark ? "text-amber-400" : "text-amber-600",
+              },
+            ].map((card) => (
+              <div
+                key={card.label}
+                className="surface-card rounded-[16px] px-4.5 py-3.5"
+              >
+                <div className="text-[11.5px] font-medium ink-secondary">
+                  {card.label}
+                </div>
+                <div
+                  className={`text-[24px] leading-tight font-extrabold tracking-[-0.03em] tabular-nums mt-1 ${card.cls}`}
+                >
+                  {card.value}
+                </div>
+                <div className="text-[11px] ink-muted mt-0.5 truncate">
+                  {card.sub}
+                </div>
+              </div>
+            ))}
+          </section>
+
+          {/* Balanced Search + Quick Filters + Team 1-Click Actions Toolbar */}
+          <section className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Diacritic-insensitive Search Input */}
+              <div className="surface-well h-9 px-3 rounded-[10px] w-56 sm:w-60 flex items-center gap-2">
+                <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
+                <input
+                  value={search}
+                  onChange={(e) => onSearchChange(e.target.value)}
+                  placeholder="Tìm tên, vị trí, quốc tịch..."
+                  className="flex-1 min-w-0 bg-transparent outline-none text-[12.5px] ink-primary placeholder:opacity-55"
+                />
+                {search.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onSearchChange("")}
+                    aria-label="Xóa tìm kiếm"
+                    className="w-5 h-5 rounded-full flex items-center justify-center btn-ghost cursor-pointer shrink-0"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+
+              {/* Segmented Tier + Position + Injury Filter Pills */}
+              <div className="surface-well p-1 rounded-[10px] inline-flex flex-wrap items-center gap-0.5">
+                {TIER_FILTERS.map((t) => {
+                  const active = quickRoleFilter === "none" && tier === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => {
+                        setQuickRoleFilter("none");
+                        onTierChange(t.id);
+                      }}
+                      className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                        active
+                          ? dark
+                            ? "surface-elevated ink-primary"
+                            : "surface-card ink-primary"
+                          : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = quickRoleFilter === "gk" ? "none" : "gk";
+                    setQuickRoleFilter(next);
+                    if (next !== "none" && tier !== "all") onTierChange("all");
+                  }}
+                  className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                    quickRoleFilter === "gk"
+                      ? dark
+                        ? "surface-elevated text-amber-300"
+                        : "surface-card text-amber-700"
+                      : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                  }`}
+                >
+                  Thủ môn
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = quickRoleFilter === "outfield" ? "none" : "outfield";
+                    setQuickRoleFilter(next);
+                    if (next !== "none" && tier !== "all") onTierChange("all");
+                  }}
+                  className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                    quickRoleFilter === "outfield"
+                      ? dark
+                        ? "surface-elevated ink-primary"
+                        : "surface-card ink-primary"
+                      : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                  }`}
+                >
+                  Ngoài khung gỗ
+                </button>
+
+                {injuredCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = quickRoleFilter === "injured" ? "none" : "injured";
+                      setQuickRoleFilter(next);
+                      if (next !== "none" && tier !== "all") onTierChange("all");
+                    }}
+                    className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
+                      quickRoleFilter === "injured"
+                        ? dark
+                          ? "bg-rose-400/20 text-rose-300"
+                          : "bg-rose-500/18 text-rose-700"
+                        : dark
+                        ? "text-rose-300/85 hover:text-rose-300"
+                        : "text-rose-600/90 hover:text-rose-700"
+                    }`}
+                  >
+                    <HeartPulse className="w-3 h-3 shrink-0" />
+                    <span>Chấn thương</span>
+                    <span className="text-[10.5px] font-bold tabular-nums opacity-85">
+                      {injuredCount}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Team 1-Click Actions + Refresh */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {teamActions.map((item) => {
+                const Icon = item.icon;
+                const isRunning = Boolean(runningActions[item.action]);
+                return (
+                  <button
+                    key={item.action}
+                    type="button"
+                    disabled={!connected || isRunning || massBusy}
+                    title={!connected ? "Chưa kết nối FM27" : undefined}
+                    onClick={() =>
+                      handleQuickAction(item.action, "team", item.toastLabel)
+                    }
+                    className={`btn-tonal inline-flex items-center gap-1.5 h-9 px-3 rounded-[10px] text-[12px] cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                      isRunning || massBusy
+                        ? "disabled:cursor-wait"
+                        : "disabled:cursor-not-allowed"
+                    }`}
+                  >
+                    {isRunning ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-accent" />
+                    ) : (
+                      <Icon className={`w-3.5 h-3.5 ${item.iconCls}`} />
+                    )}
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={onRefresh}
+                disabled={loading || massBusy}
+                className="btn-tonal w-9 h-9 rounded-[10px] flex items-center justify-center cursor-pointer disabled:opacity-60"
+                title="Làm mới đội hình"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+              </button>
+            </div>
+          </section>
+
+          {/* Inline Mass Edit Progress Bar */}
+          {massProgress?.active && (
+            <section className="surface-card rounded-[14px] px-4.5 py-3.5 animate-enter">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Loader2 className="w-4 h-4 text-accent animate-spin shrink-0" />
+                  <span className="text-[12.5px] font-semibold ink-primary truncate">
+                    {massProgress.label}
+                  </span>
+                </div>
+                <span className="text-[12px] font-bold tabular-nums text-accent shrink-0">
+                  {massProgress.current} / {massProgress.total} ({massPct}%)
+                </span>
+              </div>
+              <div className="h-1.5 rounded-full surface-well overflow-hidden mt-2.5">
+                <div
+                  className="h-full rounded-full transition-all duration-300"
+                  style={{
+                    width: `${massPct}%`,
+                    backgroundColor: "var(--accent)",
+                  }}
+                />
+              </div>
+            </section>
+          )}
+
+          {/* Tonal Editorial Squad Table */}
+          <section className="surface-card rounded-[18px] overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left">
+                <thead>
+                  <tr className="surface-elevated text-[11px] font-semibold uppercase tracking-[0.04em] ink-muted">
+                    <th className="py-3 pl-4 pr-2 w-11">
+                      <button
+                        type="button"
+                        onClick={toggleSelectAllFiltered}
+                        disabled={rows.length === 0 || massBusy}
+                        aria-label={
+                          allFilteredSelected
+                            ? "Bỏ chọn tất cả cầu thủ đang hiển thị"
+                            : "Chọn tất cả cầu thủ đang hiển thị"
+                        }
+                        className={`w-5 h-5 rounded-[7px] flex items-center justify-center transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                          allFilteredSelected
+                            ? "bg-accent"
+                            : someFilteredSelected
+                            ? "bg-accent-soft text-accent"
+                            : "bg-[var(--bg-well)] hover:bg-[var(--bg-elevated-hover)]"
+                        }`}
+                      >
+                        {allFilteredSelected ? (
+                          <Check className="w-3 h-3 stroke-[3]" />
+                        ) : someFilteredSelected ? (
+                          <Minus className="w-3 h-3 stroke-[3]" />
+                        ) : null}
+                      </button>
+                    </th>
+
+                    <th className="py-3 px-2.5 w-12">
+                      <button
+                        type="button"
+                        onClick={() => toggleSort("squadNumber")}
+                        className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                          sortBy === "squadNumber"
+                            ? "text-accent"
+                            : "hover:text-[var(--ink-primary)]"
+                        }`}
+                      >
+                        <span>#</span>
+                        {renderSortIcon("squadNumber")}
+                      </button>
+                    </th>
+
+                    <th className="py-3 px-3 min-w-[210px]">
+                      <button
+                        type="button"
+                        onClick={() => toggleSort("name")}
+                        className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                          sortBy === "name"
+                            ? "text-accent"
+                            : "hover:text-[var(--ink-primary)]"
+                        }`}
+                      >
+                        <span>Cầu thủ</span>
+                        {renderSortIcon("name")}
+                      </button>
+                    </th>
+
+                    <th className="py-3 px-2.5 w-14 text-right">
+                      <button
+                        type="button"
+                        onClick={() => toggleSort("age")}
+                        className={`group/sort inline-flex items-center justify-end gap-1 cursor-pointer transition ${
+                          sortBy === "age"
+                            ? "text-accent"
+                            : "hover:text-[var(--ink-primary)]"
+                        }`}
+                      >
+                        <span>Tuổi</span>
+                        {renderSortIcon("age")}
+                      </button>
+                    </th>
+
+                    <th className="py-3 px-2.5 w-16 text-right">
+                      <button
+                        type="button"
+                        onClick={() => toggleSort("ca")}
+                        className={`group/sort inline-flex items-center justify-end gap-1 cursor-pointer transition ${
+                          sortBy === "ca"
+                            ? "text-accent"
+                            : "hover:text-[var(--ink-primary)]"
+                        }`}
+                      >
+                        <span>CA</span>
+                        {renderSortIcon("ca")}
+                      </button>
+                    </th>
+
+                    <th className="py-3 px-2.5 w-18 text-right">
+                      <button
+                        type="button"
+                        onClick={() => toggleSort("pa")}
+                        className={`group/sort inline-flex items-center justify-end gap-1 cursor-pointer transition ${
+                          sortBy === "pa"
+                            ? "text-accent"
+                            : "hover:text-[var(--ink-primary)]"
+                        }`}
+                      >
+                        <span>PA</span>
+                        {renderSortIcon("pa")}
+                      </button>
+                    </th>
+
+                    <th className="py-3 px-3 w-44">
+                      <button
+                        type="button"
+                        onClick={() => toggleSort("gap")}
+                        className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                          sortBy === "gap"
+                            ? "text-accent"
+                            : "hover:text-[var(--ink-primary)]"
+                        }`}
+                      >
+                        <span>Độ phát triển</span>
+                        {renderSortIcon("gap")}
+                      </button>
+                    </th>
+
+                    {hasFitnessData && (
+                      <th className="py-3 px-3 w-40">
+                        <button
+                          type="button"
+                          onClick={() => toggleSort("condition")}
+                          className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                            sortBy === "condition"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Thể lực</span>
+                          {renderSortIcon("condition")}
+                        </button>
+                      </th>
+                    )}
+
+                    {hasContractData && (
+                      <th className="py-3 px-3 w-36 text-right whitespace-nowrap">
+                        Lương / HĐ
+                      </th>
+                    )}
+
+                    {showHeightColumn && (
+                      <th className="py-3 px-3.5 w-24 text-right whitespace-nowrap">
+                        Chiều cao
+                      </th>
+                    )}
+
+                    <th className="py-3 pr-4 pl-1 w-8" />
+                  </tr>
+                </thead>
+
+                <tbody>
+                  {rows.map((p) => {
+                    const effPa = effectivePotential(p.pa);
+                    const paBadge = formatPotentialBadge(p.pa);
+                    const gap = Math.max(0, effPa - p.ca);
+                    const caWidth = Math.min(100, Math.max(0, (p.ca / 200) * 100));
+                    const paWidth = Math.min(100, Math.max(0, (effPa / 200) * 100));
+                    const isSelected = selectedKeys.has(p.refKey);
+                    const posLine = getPositionLine(p.position, p.isGoalkeeper);
+                    const injured = isPlayerInjured(p);
+                    const suspended =
+                      typeof p.suspensions === "number" && p.suspensions > 0;
+                    const isZeroFitnessSentinel =
+                      (p.condition ?? 0) <= 0 &&
+                      (p.sharpness ?? 0) <= 0 &&
+                      !p.moraleText?.trim();
+                    const condPct = isZeroFitnessSentinel
+                      ? null
+                      : normalizeFitnessPct(p.condition);
+                    const sharpPct = isZeroFitnessSentinel
+                      ? null
+                      : normalizeFitnessPct(p.sharpness);
+                    const formattedWage = formatWeeklyWage(p.wage, currencySymbol);
+                    const contractExp = formatContractDate(p.contractExpiry);
+                    const safeValueStr =
+                      typeof p.value === "string"
+                        ? p.value.trim()
+                        : p.value != null
+                        ? String(p.value)
+                        : "";
+
+                    return (
+                      <tr
+                        key={p.refKey}
+                        onClick={() => {
+                          if (!massBusy) onOpenPlayer(p);
+                        }}
+                        className={`group ${
+                          massBusy
+                            ? "pointer-events-none opacity-60 cursor-wait"
+                            : "cursor-pointer"
+                        } ${
+                          isSelected
+                            ? "bg-accent-soft transition-colors"
+                            : "row-zebra row-interactive"
+                        }`}
+                      >
+                        {/* Multi-select Checkbox */}
+                        <td
+                          className="py-2.5 pl-4 pr-2"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (!massBusy) toggleSelectOne(p.refKey);
+                          }}
+                        >
+                          <button
+                            type="button"
+                            disabled={massBusy}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (!massBusy) toggleSelectOne(p.refKey);
+                            }}
+                            aria-label={`Chọn ${p.name}`}
+                            className={`w-5 h-5 rounded-[7px] flex items-center justify-center transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                              isSelected
+                                ? "bg-accent"
+                                : "bg-[var(--bg-well)] group-hover:bg-[var(--bg-elevated)]"
+                            }`}
+                          >
+                            {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                          </button>
+                        </td>
+
+                        {/* Squad Number */}
+                        <td className="py-2.5 px-2.5 text-[12.5px] font-semibold tabular-nums ink-secondary">
+                          {p.squadNumber > 0 ? p.squadNumber : "—"}
+                        </td>
+
+                        {/* Player Identity + Position + Status Micro-Pills */}
+                        <td className="py-2.5 px-3">
+                          <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                            <span className="text-[13.5px] font-semibold ink-primary truncate max-w-[200px]">
+                              {p.name}
+                            </span>
+
+                            {p.position && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded-[6px] text-[10px] font-bold tracking-tight shrink-0 ${getPositionBadgeClass(
+                                  posLine,
+                                  dark
+                                )}`}
+                              >
+                                {p.position}
+                              </span>
+                            )}
+
+                            {injured && (
+                              <span
+                                title={p.injuryText?.trim() || "Đang chấn thương"}
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[6px] text-[10px] font-semibold shrink-0 ${
+                                  dark
+                                    ? "bg-rose-400/16 text-rose-300"
+                                    : "bg-rose-500/15 text-rose-700"
+                                }`}
+                              >
+                                <HeartPulse className="w-2.5 h-2.5 shrink-0" />
+                                Chấn thương
+                              </span>
+                            )}
+
+                            {suspended && (
+                              <span
+                                title={`Đang bị treo giò (${p.suspensions} trận)`}
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[6px] text-[10px] font-semibold shrink-0 ${
+                                  dark
+                                    ? "bg-amber-400/16 text-amber-300"
+                                    : "bg-amber-500/15 text-amber-700"
+                                }`}
+                              >
+                                <Ban className="w-2.5 h-2.5 shrink-0" />
+                                Treo giò
+                              </span>
+                            )}
+
+                            {p.isLoanIn && (
+                              <span
+                                title="Cầu thủ đang mượn về CLB"
+                                className={`px-1.5 py-0.5 rounded-[6px] text-[10px] font-semibold shrink-0 ${
+                                  dark
+                                    ? "bg-sky-400/16 text-sky-300"
+                                    : "bg-sky-500/15 text-sky-700"
+                                }`}
+                              >
+                                Mượn
+                              </span>
+                            )}
+
+                            {effPa >= 170 && (
+                              <span
+                                title={
+                                  paBadge.isDynamic && paBadge.rangeText
+                                    ? `PA động ${paBadge.label}`
+                                    : undefined
+                                }
+                                className="px-1.5 py-0.5 rounded-[6px] text-[10px] font-bold bg-accent-soft text-accent tabular-nums shrink-0"
+                              >
+                                PA {paBadge.isDynamic ? p.pa : effPa}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-1.5 text-[11px] ink-muted tabular-nums mt-0.5">
+                            <span className="font-mono-code">UID #{p.uid}</span>
+                            {p.nationality && (
+                              <span className="truncate">· {p.nationality}</span>
+                            )}
+                            {!showHeightColumn && p.height > 0 && (
+                              <span className="shrink-0">· {p.height} cm</span>
+                            )}
+                          </div>
+                        </td>
+
+                        {/* Age */}
+                        <td className="py-2.5 px-2.5 text-right text-[12.5px] font-medium tabular-nums ink-secondary">
+                          {typeof p.age === "number" && p.age > 0 ? p.age : "—"}
+                        </td>
+
+                        {/* CA */}
+                        <td className="py-2.5 px-2.5 text-right">
+                          <span
+                            className={`text-[14px] font-bold tabular-nums ${
+                              p.ca >= 165
+                                ? "text-accent"
+                                : p.ca >= 145
+                                ? dark
+                                  ? "text-sky-400"
+                                  : "text-sky-600"
+                                : "ink-primary"
+                            }`}
+                          >
+                            {p.ca}
+                          </span>
+                        </td>
+
+                        {/* PA (Negative Dynamic PA Aware) */}
+                        <td className="py-2.5 px-2.5 text-right">
+                          {paBadge.isDynamic ? (
+                            <span
+                              title={
+                                paBadge.rangeText
+                                  ? `Tiềm năng động: ${paBadge.rangeText} (ước tính ${effPa})`
+                                  : `Tiềm năng động ${p.pa}`
+                              }
+                              className={`inline-flex items-center px-1.5 py-0.5 rounded-[6px] text-[12px] font-bold tabular-nums ${
+                                dark
+                                  ? "bg-violet-400/16 text-violet-300"
+                                  : "bg-violet-500/14 text-violet-700"
+                              }`}
+                            >
+                              {p.pa}
+                            </span>
+                          ) : (
+                            <span
+                              className={`text-[14px] font-semibold tabular-nums ${
+                                dark ? "text-sky-400" : "text-sky-600"
+                              }`}
+                            >
+                              {paBadge.label}
+                            </span>
+                          )}
+                        </td>
+
+                        {/* Development Dual Bar */}
+                        <td className="py-2.5 px-3">
+                          <div className="flex items-center gap-2.5">
+                            <div className="flex-1 h-[5px] rounded-full surface-well overflow-hidden relative min-w-[60px]">
+                              <div
+                                className={`absolute inset-y-0 left-0 rounded-full ${
+                                  paBadge.isDynamic
+                                    ? dark
+                                      ? "bg-violet-400/45"
+                                      : "bg-violet-500/38"
+                                    : dark
+                                    ? "bg-sky-400/40"
+                                    : "bg-sky-500/35"
+                                }`}
+                                style={{ width: `${paWidth}%` }}
+                              />
+                              <div
+                                className="absolute inset-y-0 left-0 rounded-full"
+                                style={{
+                                  width: `${caWidth}%`,
+                                  backgroundColor: "var(--accent)",
+                                }}
+                              />
+                            </div>
+                            {paBadge.isDynamic ? (
+                              <span
+                                title={
+                                  paBadge.rangeText
+                                    ? `PA động ${paBadge.label}`
+                                    : `PA động ${p.pa}`
+                                }
+                                className={`px-1.5 py-0.5 rounded-[6px] text-[10px] font-semibold whitespace-nowrap shrink-0 ${
+                                  dark
+                                    ? "bg-violet-400/14 text-violet-300"
+                                    : "bg-violet-500/12 text-violet-700"
+                                }`}
+                              >
+                                PA động
+                              </span>
+                            ) : (
+                              <span
+                                className={`text-[11.5px] font-semibold tabular-nums w-9 text-right shrink-0 ${
+                                  gap > 0 ? "ink-secondary" : "text-accent"
+                                }`}
+                              >
+                                {gap > 0 ? `+${gap}` : "Max"}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+
+                        {/* Condition / Sharpness / Morale (Bridge v3.0) */}
+                        {hasFitnessData && (
+                          <td className="py-2.5 px-3">
+                            {isZeroFitnessSentinel ||
+                            (condPct === null &&
+                              sharpPct === null &&
+                              !p.moraleText?.trim()) ? (
+                              <span className="text-[12px] ink-muted">—</span>
+                            ) : (
+                              <div className="space-y-1">
+                                {(condPct !== null || sharpPct !== null) && (
+                                  <div className="flex items-center gap-2">
+                                    {condPct !== null && (
+                                      <div
+                                        className="flex items-center gap-1.5 flex-1 min-w-0"
+                                        title={`Thể lực: ${condPct}%${
+                                          sharpPct !== null
+                                            ? ` · Độ bén: ${sharpPct}%`
+                                            : ""
+                                        }`}
+                                      >
+                                        <div className="flex-1 h-[4px] rounded-full surface-well overflow-hidden min-w-[38px]">
+                                          <div
+                                            className={`h-full rounded-full ${getFitnessBarColor(
+                                              condPct,
+                                              dark
+                                            )}`}
+                                            style={{ width: `${condPct}%` }}
+                                          />
+                                        </div>
+                                        <span className="text-[11px] font-semibold tabular-nums ink-primary shrink-0">
+                                          {condPct}%
+                                        </span>
+                                      </div>
+                                    )}
+                                    {sharpPct !== null && (
+                                      <span
+                                        title={`Độ bén trận đấu: ${sharpPct}%`}
+                                        className="text-[10.5px] font-medium tabular-nums ink-muted shrink-0"
+                                      >
+                                        ĐB {sharpPct}%
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+
+                                {p.moraleText?.trim() && (
+                                  <div>
+                                    <span
+                                      className={`inline-flex items-center px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold leading-none truncate max-w-[136px] ${getMoraleToneClass(
+                                        p.moraleText,
+                                        p.morale,
+                                        dark
+                                      )}`}
+                                      title={`Tinh thần: ${p.moraleText}`}
+                                    >
+                                      {p.moraleText}
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </td>
+                        )}
+
+                        {/* Wage / Contract Expiry (Bridge v3.0) */}
+                        {hasContractData && (
+                          <td className="py-2.5 px-3 text-right">
+                            {formattedWage || contractExp ? (
+                              <div
+                                className="tabular-nums"
+                                title={
+                                  safeValueStr
+                                    ? `Giá trị ước tính: ${safeValueStr}`
+                                    : undefined
+                                }
+                              >
+                                <div className="text-[11.5px] font-medium ink-secondary whitespace-nowrap">
+                                  {formattedWage || "—"}
+                                </div>
+                                {contractExp && (
+                                  <div className="text-[10.5px] ink-muted whitespace-nowrap mt-0.5">
+                                    HĐ {contractExp}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-[12px] ink-muted">—</span>
+                            )}
+                          </td>
+                        )}
+
+                        {/* Height (Bridge v1/v2 fallback column) */}
+                        {showHeightColumn && (
+                          <td className="py-2.5 px-3.5 text-right text-[12px] tabular-nums ink-muted whitespace-nowrap">
+                            {p.height > 0 ? `${p.height} cm` : "—"}
+                          </td>
+                        )}
+
+                        {/* Action Arrow */}
+                        <td className="py-2.5 pr-4 pl-1 text-right">
+                          <ChevronRight className="w-4 h-4 text-[var(--ink-muted)] group-hover:text-[var(--accent)] group-hover:translate-x-0.5 transition inline" />
+                        </td>
+                      </tr>
+                    );
+                  })}
+
+                  {/* Empty States: Loading vs Disconnected vs Empty Squad vs 0 Search Matches */}
+                  {rows.length === 0 && (
+                    <tr>
+                      <td colSpan={squadColSpan} className="py-16 px-6 text-center">
+                        {loading ? (
+                          <div className="flex flex-col items-center justify-center gap-2.5">
+                            <div className="w-11 h-11 rounded-[14px] surface-elevated flex items-center justify-center">
+                              <Loader2 className="w-5 h-5 text-accent animate-spin" />
+                            </div>
+                            <div className="text-[14px] font-semibold ink-primary">
+                              Đang đọc đội hình từ FM27...
+                            </div>
+                            <p className="text-[12px] ink-muted">
+                              Đồng bộ danh sách cầu thủ trực tiếp từ bộ nhớ game.
+                            </p>
+                          </div>
+                        ) : !connected ? (
+                          <div className="flex flex-col items-center justify-center gap-2.5">
+                            <div
+                              className={`w-11 h-11 rounded-[14px] flex items-center justify-center ${
+                                dark
+                                  ? "bg-rose-400/14 text-rose-300"
+                                  : "bg-rose-500/12 text-rose-600"
+                              }`}
+                            >
+                              <WifiOff className="w-5 h-5" />
+                            </div>
+                            <div className="text-[14px] font-semibold ink-primary">
+                              Chưa kết nối FM27
+                            </div>
+                            <p className="text-[12px] ink-muted max-w-sm">
+                              Hãy mở Football Manager 27 và Load Save để tự động kết nối tới{" "}
+                              <span className="font-mono-code">127.0.0.1:27027</span>.
+                            </p>
+                            <button
+                              type="button"
+                              onClick={onRefresh}
+                              className="btn-tonal mt-1 inline-flex items-center gap-1.5 h-8 px-3.5 rounded-[9px] text-[12px] cursor-pointer"
+                            >
+                              <RefreshCw className="w-3.5 h-3.5" />
+                              Thử kết nối lại
+                            </button>
+                          </div>
+                        ) : squad.length === 0 ? (
+                          <div className="flex flex-col items-center justify-center gap-2.5">
+                            <div
+                              className={`w-11 h-11 rounded-[14px] flex items-center justify-center ${
+                                dark
+                                  ? "bg-amber-400/14 text-amber-300"
+                                  : "bg-amber-500/14 text-amber-700"
+                              }`}
+                            >
+                              <Users className="w-5 h-5" />
+                            </div>
+                            <div className="text-[14px] font-semibold ink-primary">
+                              {currentScope.scope === "loaned"
+                                ? "Không có cầu thủ nào đang cho mượn"
+                                : currentScope.scope === "youth"
+                                ? "Không có cầu thủ trẻ nào trong Học viện"
+                                : (currentScope.teamIndex ?? 0) >= 1
+                                ? "Đội này hiện chưa có cầu thủ"
+                                : "Chưa có dữ liệu đội hình"}
+                            </div>
+                            <p className="text-[12px] ink-muted max-w-sm">
+                              {currentScope.scope === "loaned"
+                                ? "CLB hiện không có cầu thủ nào đang thi đấu theo dạng cho mượn ở đội bóng khác."
+                                : currentScope.scope === "youth"
+                                ? "Hiện chưa có ứng viên học viện trẻ nào trong danh sách tuyển sinh của CLB."
+                                : (currentScope.teamIndex ?? 0) >= 1
+                                ? `${activeScopeSubtitle} hiện chưa có cầu thủ nào trong danh sách đăng ký.`
+                                : "Chưa có dữ liệu đội hình — Đảm bảo bạn đã nạp Save trong FM27, sau đó bấm làm mới để tải danh sách cầu thủ."}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={onRefresh}
+                              className="btn-tonal mt-1 inline-flex items-center gap-1.5 h-8 px-3.5 rounded-[9px] text-[12px] cursor-pointer"
+                            >
+                              <RefreshCw className="w-3.5 h-3.5" />
+                              Làm mới đội hình
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex flex-col items-center justify-center gap-2.5">
+                            <div className="w-11 h-11 rounded-[14px] surface-elevated flex items-center justify-center ink-muted">
+                              <SearchX className="w-5 h-5" />
+                            </div>
+                            <div className="text-[14px] font-semibold ink-primary">
+                              Không tìm thấy cầu thủ phù hợp
+                            </div>
+                            <p className="text-[12px] ink-muted max-w-sm">
+                              {search.trim()
+                                ? `Không có cầu thủ nào khớp với "${search.trim()}" trong bộ lọc hiện tại.`
+                                : "Không có cầu thủ nào đạt điều kiện của bộ lọc hiện tại."}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onSearchChange("");
+                                onTierChange("all");
+                                setQuickRoleFilter("none");
+                              }}
+                              className="btn-tonal mt-1 inline-flex items-center gap-1.5 h-8 px-3.5 rounded-[9px] text-[12px] cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                              Xóa bộ lọc
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          {/* Sticky Tonal Floating Action Bar (Mass Edit & Compare) */}
+          {selectedPlayers.length > 0 && (
+            <div className="sticky bottom-4 z-30 flex justify-center pointer-events-none">
+              <div className="pointer-events-auto surface-dock rounded-[16px] px-3.5 py-2.5 flex flex-wrap items-center justify-center gap-2 animate-enter max-w-full">
+                {/* Selection Count & Hidden-Selection Safety Indicator */}
+                {hiddenSelectedCount > 0 ? (
+                  <div className="inline-flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded-[10px] text-[11.5px] font-bold tabular-nums ${
+                        dark
+                          ? "bg-amber-400/18 text-amber-300"
+                          : "bg-amber-500/16 text-amber-800"
+                      }`}
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {selectedPlayers.length} đã chọn ({hiddenSelectedCount} đang ẩn bởi bộ lọc)
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      disabled={massBusy}
+                      onClick={keepOnlyVisibleSelected}
+                      className={`inline-flex items-center h-8 px-2.5 rounded-[9px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed ${
+                        dark
+                          ? "bg-amber-400/12 text-amber-200 hover:bg-amber-400/22"
+                          : "bg-amber-500/12 text-amber-800 hover:bg-amber-500/20"
+                      }`}
+                    >
+                      Chỉ chọn đang hiển thị
+                    </button>
+                  </div>
+                ) : (
+                  <div className="inline-flex items-center gap-2 px-3 h-8 rounded-[10px] bg-accent-soft text-accent text-[12px] font-bold tabular-nums">
+                    <span>Đã chọn {selectedPlayers.length} cầu thủ</span>
+                  </div>
+                )}
+
+                {/* Compare Button (exact 2 selected; tooltip on 3+) */}
+                {selectedPlayers.length >= 2 && (
+                  <button
+                    type="button"
+                    disabled={massBusy || !canCompare}
+                    onClick={() => {
+                      if (canCompare && !massBusy) onComparePlayers(selectedPlayers);
+                    }}
+                    title={
+                      canCompare
+                        ? "So sánh trực diện 2 cầu thủ đã chọn"
+                        : "Chọn đúng 2 cầu thủ để so sánh"
+                    }
+                    className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] whitespace-nowrap ${
+                      canCompare
+                        ? "btn-primary cursor-pointer disabled:opacity-60"
+                        : "btn-tonal opacity-50 cursor-not-allowed"
+                    }`}
+                  >
+                    <GitCompareArrows className="w-3.5 h-3.5" />
+                    So sánh
+                  </button>
+                )}
+
+                {/* Mass Boost +5 CA/PA */}
+                <button
+                  type="button"
+                  disabled={massDisabled}
+                  title={!connected ? "Chưa kết nối FM27" : undefined}
+                  onClick={() => handleMassEdit({ type: "boost_ca_pa", delta: 5 })}
+                  className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                    massBusy ? "disabled:cursor-wait" : "disabled:cursor-not-allowed"
+                  }`}
+                >
+                  <TrendingUp className="w-3.5 h-3.5 text-accent" />
+                  +5 CA/PA
+                </button>
+
+                {/* Mass PA 190+ */}
+                <button
+                  type="button"
+                  disabled={massDisabled}
+                  title={!connected ? "Chưa kết nối FM27" : undefined}
+                  onClick={() => handleMassEdit({ type: "pa_190" })}
+                  className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                    massBusy ? "disabled:cursor-wait" : "disabled:cursor-not-allowed"
+                  }`}
+                >
+                  <Flame
+                    className={`w-3.5 h-3.5 ${
+                      dark ? "text-amber-400" : "text-amber-600"
+                    }`}
+                  />
+                  PA 190+
+                </button>
+
+                {/* Mass Peak Fitness */}
+                <button
+                  type="button"
+                  disabled={massDisabled}
+                  title={!connected ? "Chưa kết nối FM27" : undefined}
+                  onClick={() => handleMassEdit({ type: "peak_fitness" })}
+                  className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                    massBusy ? "disabled:cursor-wait" : "disabled:cursor-not-allowed"
+                  }`}
+                >
+                  <Zap
+                    className={`w-3.5 h-3.5 ${
+                      dark ? "text-sky-400" : "text-sky-600"
+                    }`}
+                  />
+                  Max Thể lực
+                </button>
+
+                {/* Player Preset Selector Dropdown (Viewport-Safe Fixed Overlay) */}
+                <div ref={presetMenuRef} className="relative">
+                  <button
+                    ref={presetTriggerRef}
+                    type="button"
+                    disabled={massDisabled}
+                    title={!connected ? "Chưa kết nối FM27" : undefined}
+                    onClick={() => {
+                      if (!presetMenuOpen) updatePresetPopoverPosition();
+                      setPresetMenuOpen((o) => !o);
+                    }}
+                    className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                      massBusy ? "disabled:cursor-wait" : "disabled:cursor-not-allowed"
+                    }`}
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-accent" />
+                    <span>Áp dụng Preset</span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 ink-muted transition-transform ${
+                        presetMenuOpen ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
+
+                  {presetMenuOpen &&
+                    presetPopoverPos &&
+                    typeof document !== "undefined" &&
+                    createPortal(
+                      <div
+                        ref={presetDropdownRef}
+                        data-accent={portalAccent}
+                        style={{
+                          position: "fixed",
+                          top: presetPopoverPos.top,
+                          bottom: presetPopoverPos.bottom,
+                          right: presetPopoverPos.right,
+                        }}
+                        className="surface-modal w-72 rounded-[14px] p-2 z-50 animate-enter"
+                      >
+                        <div
+                          className="max-h-60 overflow-y-auto space-y-2"
+                          style={{ maxHeight: `${presetPopoverPos.maxHeight}px` }}
+                        >
+                          {customPlayerPresets.length > 0 && (
+                            <div>
+                              <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider ink-muted">
+                                Preset cá nhân
+                              </div>
+                              <div className="space-y-0.5">
+                                {customPlayerPresets.map((preset) => (
+                                  <button
+                                    key={preset.id}
+                                    type="button"
+                                    onClick={() =>
+                                      handleMassEdit({ type: "preset", preset })
+                                    }
+                                    className="row-interactive w-full text-left px-2.5 py-2 rounded-[10px] cursor-pointer"
+                                  >
+                                    <div className="text-[12.5px] font-semibold ink-primary truncate">
+                                      {preset.name}
+                                    </div>
+                                    {preset.description && (
+                                      <div className="text-[11px] ink-muted line-clamp-1 mt-0.5">
+                                        {preset.description}
+                                      </div>
+                                    )}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          <div>
+                            <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider ink-muted">
+                              Preset cầu thủ có sẵn
+                            </div>
+                            <div className="space-y-0.5">
+                              {builtInPlayerPresets.map((preset) => (
+                                <button
+                                  key={preset.id}
+                                  type="button"
+                                  onClick={() =>
+                                    handleMassEdit({ type: "preset", preset })
+                                  }
+                                  className="row-interactive w-full text-left px-2.5 py-2 rounded-[10px] cursor-pointer"
+                                >
+                                  <div className="text-[12.5px] font-semibold ink-primary truncate">
+                                    {preset.name}
+                                  </div>
+                                  {preset.description && (
+                                    <div className="text-[11px] ink-muted line-clamp-1 mt-0.5">
+                                      {preset.description}
+                                    </div>
+                                  )}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      </div>,
+                      document.body
+                    )}
+                </div>
+
+                {/* Deselect All */}
+                <button
+                  type="button"
+                  disabled={massBusy}
+                  onClick={() => {
+                    setSelectedKeys(new Set());
+                    setPresetMenuOpen(false);
+                  }}
+                  className="btn-ghost inline-flex items-center gap-1 h-8 px-2.5 rounded-[9px] text-[12px] font-medium cursor-pointer whitespace-nowrap disabled:opacity-50"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  Bỏ chọn
+                </button>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+};

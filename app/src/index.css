@@ -1,0 +1,394 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-sans: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+    /* Default Accent: Pitch Emerald */
+    --accent: #22d36b;
+    --accent-ink: #0f9d4c;
+    --accent-rgb: 34, 211, 107;
+    --accent-fg: #04150a;
+    --accent-soft: rgba(34, 211, 107, 0.12);
+    --accent-soft-hover: rgba(34, 211, 107, 0.19);
+
+    /* Porcelain Light Tonal Architecture (Zero Borders!) */
+    --bg-sidebar: #e7ebf2;
+    --bg-canvas: #f3f5f9;
+    --bg-card: #ffffff;
+    --bg-card-hover: #fbfcfe;
+    --bg-elevated: #e9edf5;
+    --bg-elevated-hover: #dfe5f0;
+    --bg-well: #e5e9f1;
+    --bg-well-focus: #dde2ec;
+    --bg-row-alt: rgba(15, 23, 42, 0.02);
+    --bg-row-hover: rgba(15, 23, 42, 0.048);
+    --bg-modal: rgba(255, 255, 255, 0.96);
+    --bg-dock: rgba(255, 255, 255, 0.94);
+
+    --ink-primary: #141720;
+    --ink-secondary: #5a6378;
+    --ink-muted: #848ea3;
+
+    --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.03), 0 10px 28px -12px rgba(15, 23, 42, 0.075);
+    --shadow-hero: 0 2px 6px rgba(15, 23, 42, 0.035), 0 18px 40px -18px rgba(15, 23, 42, 0.10);
+    --shadow-float: 0 18px 48px -12px rgba(15, 23, 42, 0.18), 0 4px 14px -4px rgba(15, 23, 42, 0.08);
+  }
+
+  html.dark {
+    --accent-ink: var(--accent);
+
+    /* Obsidian Slate Dark Tonal Architecture (Zero Borders!) */
+    --bg-sidebar: #0d0f14;
+    --bg-canvas: #13161d;
+    --bg-card: #1a1e28;
+    --bg-card-hover: #1f2431;
+    --bg-elevated: #232937;
+    --bg-elevated-hover: #2b3243;
+    --bg-well: #0f1218;
+    --bg-well-focus: #151923;
+    --bg-row-alt: rgba(255, 255, 255, 0.018);
+    --bg-row-hover: rgba(255, 255, 255, 0.048);
+    --bg-modal: rgba(24, 28, 38, 0.96);
+    --bg-dock: rgba(26, 31, 43, 0.94);
+
+    --ink-primary: #f2f4f8;
+    --ink-secondary: #959eb3;
+    --ink-muted: #656e85;
+
+    --shadow-card: 0 10px 30px -14px rgba(0, 0, 0, 0.48);
+    --shadow-hero: 0 20px 48px -20px rgba(0, 0, 0, 0.62);
+    --shadow-float: 0 24px 64px -12px rgba(0, 0, 0, 0.72);
+  }
+
+  [data-accent="emerald"] {
+    --accent: #22d36b;
+    --accent-ink: #0f9d4c;
+    --accent-rgb: 34, 211, 107;
+    --accent-fg: #04150a;
+    --accent-soft: rgba(34, 211, 107, 0.12);
+    --accent-soft-hover: rgba(34, 211, 107, 0.2);
+  }
+
+  [data-accent="sapphire"] {
+    --accent: #3b93ff;
+    --accent-ink: #1d6fe8;
+    --accent-rgb: 59, 147, 255;
+    --accent-fg: #ffffff;
+    --accent-soft: rgba(59, 147, 255, 0.13);
+    --accent-soft-hover: rgba(59, 147, 255, 0.21);
+  }
+
+  [data-accent="gold"] {
+    --accent: #f4b731;
+    --accent-ink: #a16207;
+    --accent-rgb: 244, 183, 49;
+    --accent-fg: #1a1102;
+    --accent-soft: rgba(244, 183, 49, 0.14);
+    --accent-soft-hover: rgba(244, 183, 49, 0.22);
+  }
+
+  [data-accent="crimson"] {
+    --accent: #ff4d57;
+    --accent-ink: #dc2626;
+    --accent-rgb: 255, 77, 87;
+    --accent-fg: #ffffff;
+    --accent-soft: rgba(255, 77, 87, 0.14);
+    --accent-soft-hover: rgba(255, 77, 87, 0.22);
+  }
+
+  html.dark [data-accent="emerald"],
+  html.dark [data-accent="sapphire"],
+  html.dark [data-accent="gold"],
+  html.dark [data-accent="crimson"] {
+    --accent-ink: var(--accent);
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--bg-canvas);
+    color: var(--ink-primary);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    letter-spacing: -0.011em;
+    overflow: hidden;
+  }
+
+  * {
+    border-color: transparent;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.font-mono-code {
+  font-family: var(--font-mono);
+}
+
+/* =========================================================
+   Borderless Tonal Surface System (ZERO 1px Borders Anywhere)
+   ========================================================= */
+
+.surface-sidebar {
+  background-color: var(--bg-sidebar);
+  color: var(--ink-primary);
+}
+
+.surface-canvas {
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+}
+
+.surface-card {
+  background-color: var(--bg-card);
+  box-shadow: var(--shadow-card);
+}
+
+.surface-card-interactive {
+  background-color: var(--bg-card);
+  box-shadow: var(--shadow-card);
+  transition: background-color 0.18s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease;
+}
+
+.surface-card-interactive:hover {
+  background-color: var(--bg-card-hover);
+  transform: translateY(-1px);
+}
+
+.surface-hero {
+  background:
+    radial-gradient(640px 280px at 96% -8%, rgba(var(--accent-rgb), 0.13), transparent 70%),
+    var(--bg-card);
+  box-shadow: var(--shadow-hero);
+}
+
+.surface-elevated {
+  background-color: var(--bg-elevated);
+}
+
+.surface-well {
+  background-color: var(--bg-well);
+  transition: background-color 0.15s ease;
+}
+
+.surface-well:focus-within {
+  background-color: var(--bg-well-focus);
+}
+
+.surface-modal {
+  background-color: var(--bg-modal);
+  backdrop-filter: blur(32px) saturate(160%);
+  -webkit-backdrop-filter: blur(32px) saturate(160%);
+  box-shadow: var(--shadow-float);
+}
+
+.surface-dock {
+  background-color: var(--bg-dock);
+  backdrop-filter: blur(28px) saturate(160%);
+  -webkit-backdrop-filter: blur(28px) saturate(160%);
+  box-shadow: var(--shadow-float);
+}
+
+/* Tonal Text Utilities (Tailwind v4 @utility enables hover:/group-hover:/focus: variants!) */
+@utility ink-primary {
+  color: var(--ink-primary);
+}
+@utility ink-secondary {
+  color: var(--ink-secondary);
+}
+@utility ink-muted {
+  color: var(--ink-muted);
+}
+
+/* Accent & Tonal Utilities (Zero Borders) */
+@utility text-accent {
+  color: var(--accent-ink);
+}
+
+@utility bg-accent {
+  background-color: var(--accent);
+  color: var(--accent-fg);
+}
+
+@utility bg-accent-soft {
+  background-color: var(--accent-soft);
+}
+
+.btn-primary {
+  background-color: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 600;
+  transition: filter 0.15s ease, transform 0.14s ease, opacity 0.15s ease;
+}
+
+.btn-primary:hover:not(:disabled) {
+  filter: brightness(1.07);
+}
+
+.btn-primary:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.btn-tonal {
+  background-color: var(--bg-elevated);
+  color: var(--ink-primary);
+  font-weight: 500;
+  transition: background-color 0.15s ease, transform 0.14s ease, color 0.15s ease;
+}
+
+.btn-tonal:hover:not(:disabled) {
+  background-color: var(--bg-elevated-hover);
+}
+
+.btn-tonal:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.btn-ghost {
+  background-color: transparent;
+  color: var(--ink-secondary);
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background-color: var(--bg-row-hover);
+  color: var(--ink-primary);
+}
+
+/* Row Alternating & Hover (Replaces divide-y Borders!) */
+.row-zebra:nth-child(even) {
+  background-color: var(--bg-row-alt);
+}
+
+.row-interactive {
+  transition: background-color 0.14s ease;
+}
+
+.row-interactive:hover {
+  background-color: var(--bg-row-hover);
+}
+
+/* Dirty / Modified Field Highlight (Zero Border — Left Accent Bar + Tonal Wash) */
+.field-dirty {
+  background-color: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.field-vault-modified {
+  box-shadow: inset 2px 0 0 rgba(var(--accent-rgb), 0.5);
+}
+
+/* Animations */
+@keyframes fadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-enter {
+  animation: fadeUp 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes dockIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 14px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+.animate-dock {
+  animation: dockIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--bg-elevated) 25%,
+    var(--bg-elevated-hover) 50%,
+    var(--bg-elevated) 75%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+
+/* Borderless Tactile Slider */
+.studio-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 9999px;
+  background: rgba(15, 23, 42, 0.14);
+  outline: none;
+  cursor: pointer;
+}
+
+html.dark .studio-slider {
+  background: rgba(148, 156, 176, 0.24);
+}
+
+.studio-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: var(--accent);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.32);
+  cursor: pointer;
+  transition: transform 0.14s ease, filter 0.14s ease;
+}
+
+.studio-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.14);
+  filter: brightness(1.08);
+}
+
+/* Minimal Scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(132, 142, 163, 0.24);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(132, 142, 163, 0.46);
+}
+
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
