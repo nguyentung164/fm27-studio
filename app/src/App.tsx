@@ -10307,13 +10307,14 @@ export default function App() {
               </div>
             </div>
 
-            {/* Native-Style Windows / Linux Window Controls (flush top-right) */}
+            {/* Soft Rounded Pill Window Controls (Windows / Linux) */}
             {!isMac && (
-              <div className="flex items-stretch h-10 shrink-0">
+              <div className="flex items-center gap-1 pl-1.5 pr-2 h-10 shrink-0">
                 <button
                   type="button"
+                  data-tauri-drag-region="false"
                   onClick={() => desktopApi.minimize().catch(() => {})}
-                  className="w-[42px] h-10 flex items-center justify-center ink-secondary hover:bg-[var(--bg-row-hover)] hover:text-[var(--ink-primary)] transition-colors cursor-pointer"
+                  className="w-7 h-7 rounded-lg flex items-center justify-center ink-secondary hover:bg-[var(--bg-elevated)] hover:text-[var(--ink-primary)] active:scale-95 transition cursor-pointer"
                   title="Thu nhỏ"
                   aria-label="Thu nhỏ"
                 >
@@ -10321,8 +10322,9 @@ export default function App() {
                 </button>
                 <button
                   type="button"
+                  data-tauri-drag-region="false"
                   onClick={() => desktopApi.toggleMaximize().catch(() => {})}
-                  className="w-[42px] h-10 flex items-center justify-center ink-secondary hover:bg-[var(--bg-row-hover)] hover:text-[var(--ink-primary)] transition-colors cursor-pointer"
+                  className="w-7 h-7 rounded-lg flex items-center justify-center ink-secondary hover:bg-[var(--bg-elevated)] hover:text-[var(--ink-primary)] active:scale-95 transition cursor-pointer"
                   title={isMaximized ? "Khôi phục kích thước" : "Phóng to"}
                   aria-label={isMaximized ? "Khôi phục kích thước" : "Phóng to"}
                 >
@@ -10334,8 +10336,9 @@ export default function App() {
                 </button>
                 <button
                   type="button"
+                  data-tauri-drag-region="false"
                   onClick={() => desktopApi.close().catch(() => {})}
-                  className="w-[42px] h-10 flex items-center justify-center ink-secondary hover:bg-[#e81123] hover:text-white transition-colors cursor-pointer"
+                  className="w-7 h-7 rounded-lg flex items-center justify-center ink-secondary hover:bg-rose-500/85 hover:text-white active:scale-95 transition cursor-pointer"
                   title="Đóng"
                   aria-label="Đóng"
                 >
