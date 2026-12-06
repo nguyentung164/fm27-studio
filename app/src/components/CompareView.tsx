@@ -3,10 +3,10 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowLeftRight,
+  ArrowUpRight,
   Check,
   ChevronDown,
   Copy,
-  ExternalLink,
   Loader2,
   RefreshCw,
   Scale,
@@ -105,6 +105,20 @@ const SUBGROUP_LABELS: Record<string, { label: string; weight: number }> = {
   positions: { label: "Vị trí & Chân thuận", weight: 6 },
   fitness: { label: "Thể lực & Thể trạng", weight: 7 },
   other: { label: "Khác", weight: 8 },
+};
+
+const RADAR_AXIS_VI_LABELS: Record<string, string> = {
+  TEC: "Kỹ thuật",
+  ATT: "Tấn công",
+  SPD: "Tốc độ",
+  PHY: "Thể chất",
+  DEF: "Phòng ngự",
+  MEN: "Tinh thần",
+  REF: "Phản xạ",
+  HAN: "Bắt bóng",
+  AER: "Bóng bổng",
+  COM: "Chỉ huy",
+  KIC: "Phát bóng",
 };
 
 function getShortName(fullName: string): string {
@@ -744,6 +758,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
   const [attrSearch, setAttrSearch] = useState("");
   const [confirmClone, setConfirmClone] = useState(false);
   const [cloning, setCloning] = useState(false);
+  const [hoveredAxisIdx, setHoveredAxisIdx] = useState<number>(-1);
 
   const loadEntityByRef = useCallback(
     (refKey: string): Promise<EntityResponse> =>
@@ -781,9 +796,10 @@ export const CompareView: React.FC<CompareViewProps> = ({
     }
   }, [cacheVersion]);
 
-  // Reset confirm when players change
+  // Reset confirm & hover state when players change
   useEffect(() => {
     setConfirmClone(false);
+    setHoveredAxisIdx(-1);
   }, [refA, refB]);
 
   // Load both entities SEQUENTIALLY with in-memory ref cache via parent Bridge job queue
@@ -1263,276 +1279,485 @@ export const CompareView: React.FC<CompareViewProps> = ({
         </div>
       )}
 
-      {/* Ultra-Sleek Compact Hero Radar Card */}
-      <div className="surface-hero rounded-xl px-4 py-3 min-w-0">
+      {/* Style A (Pro Scouting Spotlight) Hero Card — Flush Aligned With Lower Panels */}
+      <div className="surface-hero rounded-xl px-4 py-3.5 min-w-0">
         {isLoadingEither || !entityA || !entityB ? (
-          <div className="grid grid-cols-1 lg:grid-cols-[1fr_160px_1fr] gap-3 items-center">
-            <div className="space-y-2">
-              <div className="skeleton h-4 w-28 rounded-md" />
-              <div className="skeleton h-6 w-44 rounded-lg" />
-              <div className="flex items-center gap-1.5">
-                <div className="skeleton h-6 w-16 rounded-md" />
-                <div className="skeleton h-6 w-16 rounded-md" />
-                <div className="skeleton h-6 w-16 rounded-md" />
+          <div className="min-w-0">
+            {/* Top Header Skeleton */}
+            <div className="grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] gap-3 items-center pb-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="skeleton w-14 h-[46px] rounded-xl shrink-0" />
+                <div className="space-y-1.5 flex-1 min-w-0">
+                  <div className="skeleton h-3.5 w-48 max-w-full rounded-md" />
+                  <div className="skeleton h-5 w-40 max-w-full rounded-md" />
+                </div>
               </div>
-              <div className="skeleton h-7 w-28 rounded-lg" />
+
+              <div className="skeleton w-20 h-[46px] rounded-xl justify-self-center shrink-0" />
+
+              <div className="flex items-center justify-end gap-3 min-w-0">
+                <div className="space-y-1.5 flex-1 min-w-0 flex flex-col items-end">
+                  <div className="skeleton h-3.5 w-48 max-w-full rounded-md" />
+                  <div className="skeleton h-5 w-40 max-w-full rounded-md" />
+                </div>
+                <div className="skeleton w-14 h-[46px] rounded-xl shrink-0" />
+              </div>
             </div>
 
-            <div className="flex flex-col items-center gap-2">
-              <div className="skeleton w-[126px] h-[126px] rounded-full" />
-              <div className="skeleton h-3.5 w-32 rounded-full" />
+            {/* Equal-Height 2-Column Body Skeleton */}
+            <div className="grid grid-cols-1 lg:grid-cols-[310px_minmax(0,1fr)] gap-3 items-stretch min-w-0">
+              <div className="surface-well rounded-xl p-3 flex flex-col items-center justify-center">
+                <div className="skeleton w-[252px] h-[252px] rounded-full" />
+              </div>
+
+              <div className="flex flex-col justify-between gap-1.5 min-w-0">
+                {Array.from({ length: 6 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className="surface-well rounded-lg px-3 py-1.5 flex-1 flex flex-col justify-center gap-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="skeleton h-3.5 w-9 rounded" />
+                      <div className="skeleton h-3.5 w-28 rounded" />
+                      <div className="skeleton h-3.5 w-9 rounded" />
+                    </div>
+                    <div className="skeleton h-1.5 w-full rounded-full" />
+                  </div>
+                ))}
+              </div>
             </div>
 
-            <div className="space-y-2 lg:items-end flex flex-col">
-              <div className="skeleton h-4 w-28 rounded-md" />
-              <div className="skeleton h-6 w-44 rounded-lg" />
-              <div className="flex items-center gap-1.5">
-                <div className="skeleton h-6 w-16 rounded-md" />
-                <div className="skeleton h-6 w-16 rounded-md" />
-                <div className="skeleton h-6 w-16 rounded-md" />
-              </div>
-              <div className="skeleton h-7 w-28 rounded-lg" />
+            {/* Slim Footer Skeleton */}
+            <div className="mt-3 surface-well rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+              <div className="skeleton h-4 w-44 rounded-md" />
+              <div className="skeleton h-7.5 w-40 rounded-lg" />
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-[1fr_auto_1fr] gap-3 items-center min-w-0">
-            {/* Player A Compact Identity + Inline Stat Badges */}
-            <div className="min-w-0 space-y-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10px] font-bold uppercase tracking-wider">
-                  <span className="w-1.5 h-1.5 rounded-full bg-accent" />
-                  Cầu thủ A
-                </span>
-                <span className="surface-well px-2 py-0.5 rounded-full text-[10.5px] font-semibold ink-secondary">
-                  {isGkA ? "Thủ môn" : playerA?.position || "Cầu thủ sân"}
-                </span>
-                {playerA && playerA.squadNumber > 0 && (
-                  <span className="font-mono-code text-[10.5px] ink-muted tabular-nums">
-                    #{playerA.squadNumber}
+          <div className="min-w-0">
+            {/* Top Header Row: Player A | Tỷ số | Player B */}
+            <div className="grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] gap-3 items-center pb-3 min-w-0">
+              {/* Left: Player A */}
+              <div className="flex items-center gap-3 min-w-0">
+                <div
+                  title={
+                    paBadgeA.isDynamic
+                      ? `CA ${caA} · PA động ${paBadgeA.label}`
+                      : `CA ${caA} · PA ${paA}`
+                  }
+                  className="w-14 py-1.5 rounded-xl bg-accent-soft flex flex-col items-center justify-center shrink-0 font-mono-code tabular-nums"
+                >
+                  <span className="text-[18px] font-extrabold text-accent leading-none">
+                    {caA}
                   </span>
-                )}
-                <span className="font-mono-code text-[10.5px] ink-muted tabular-nums">
-                  UID #{entityA.uid}
-                </span>
+                  <span
+                    className={`text-[10px] font-bold leading-none mt-1 ${
+                      dark ? "text-amber-400" : "text-amber-700"
+                    }`}
+                  >
+                    PA {paA}
+                  </span>
+                </div>
+
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[10.5px] leading-none">
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-accent-soft text-accent text-[10px] font-bold uppercase tracking-wider shrink-0">
+                      <span className="w-1.5 h-1.5 rounded-full bg-accent" />
+                      A
+                    </span>
+                    <span className="surface-well px-1.5 py-0.5 rounded-md text-[10.5px] font-semibold ink-secondary shrink-0">
+                      {isGkA ? "Thủ môn" : playerA?.position || "Cầu thủ sân"}
+                    </span>
+                    {playerA && playerA.squadNumber > 0 && (
+                      <>
+                        <span className="ink-muted opacity-45">·</span>
+                        <span className="font-mono-code ink-muted tabular-nums">
+                          #{playerA.squadNumber}
+                        </span>
+                      </>
+                    )}
+                    {heightA > 0 && (
+                      <>
+                        <span className="ink-muted opacity-45">·</span>
+                        <span className="font-mono-code ink-secondary tabular-nums">
+                          {heightA} cm
+                        </span>
+                      </>
+                    )}
+                    {avgA !== null && (
+                      <>
+                        <span className="ink-muted opacity-45">·</span>
+                        <span className="font-mono-code ink-secondary tabular-nums">
+                          TB {avgA.toFixed(1)}
+                        </span>
+                      </>
+                    )}
+                    <span className="ink-muted opacity-45">·</span>
+                    <span className="font-mono-code ink-muted tabular-nums">
+                      UID #{entityA.uid}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 mt-1 min-w-0">
+                    <h2
+                      className="text-[16px] font-extrabold tracking-tight ink-primary leading-tight truncate"
+                      title={nameA}
+                    >
+                      {nameA}
+                    </h2>
+                    {playerA && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenPlayer(playerA)}
+                        title={`Mở Trình sửa ${nameA}`}
+                        aria-label={`Mở Trình sửa ${nameA}`}
+                        className="w-6 h-6 rounded-md btn-tonal flex items-center justify-center shrink-0 cursor-pointer"
+                      >
+                        <ArrowUpRight className="w-3.5 h-3.5 ink-secondary" />
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
 
-              <h2
-                className="text-[17px] font-extrabold tracking-tight ink-primary leading-tight truncate"
-                title={nameA}
+              {/* Center: Tỷ số Pill */}
+              <div
+                title={`${shortA} thắng ${scoreSummary.winsA} · Hòa ${scoreSummary.ties} · ${shortB} thắng ${scoreSummary.winsB}`}
+                className="surface-well rounded-xl px-3.5 py-1.5 flex flex-col items-center justify-center shrink-0 justify-self-center"
               >
-                {nameA}
-              </h2>
-
-              {/* Crisp Inline Stat Badges */}
-              <div className="flex flex-wrap items-center gap-1.5 tabular-nums">
-                <span className="px-2 py-0.5 rounded-md bg-accent-soft text-accent font-mono-code text-[11.5px] font-bold">
-                  CA {caA}
+                <span className="text-[9.5px] font-bold uppercase tracking-wider ink-muted leading-none">
+                  TỶ SỐ
                 </span>
-                <span
-                  title={paBadgeA.isDynamic ? `PA động ${paBadgeA.label}` : undefined}
-                  className={`px-2 py-0.5 rounded-md font-mono-code text-[11.5px] font-bold ${
-                    dark
-                      ? "bg-amber-500/14 text-amber-300"
-                      : "bg-amber-500/14 text-amber-700"
+                <div className="flex items-center gap-1.5 mt-1 font-mono-code text-[15px] font-extrabold tabular-nums leading-none">
+                  <span className={dark ? "text-emerald-400" : "text-emerald-600"}>
+                    {scoreSummary.winsA}
+                  </span>
+                  <span className="ink-muted text-[12px] font-bold">–</span>
+                  <span className={dark ? "text-sky-400" : "text-sky-600"}>
+                    {scoreSummary.winsB}
+                  </span>
+                </div>
+              </div>
+
+              {/* Right: Player B (Exact Mirror) */}
+              <div className="flex items-center justify-end gap-3 min-w-0">
+                <div className="min-w-0 flex-1 text-right">
+                  <div className="flex flex-wrap items-center justify-end gap-x-1.5 gap-y-1 text-[10.5px] leading-none">
+                    <span className="font-mono-code ink-muted tabular-nums">
+                      UID #{entityB.uid}
+                    </span>
+                    {avgB !== null && (
+                      <>
+                        <span className="ink-muted opacity-45">·</span>
+                        <span className="font-mono-code ink-secondary tabular-nums">
+                          TB {avgB.toFixed(1)}
+                        </span>
+                      </>
+                    )}
+                    {heightB > 0 && (
+                      <>
+                        <span className="ink-muted opacity-45">·</span>
+                        <span className="font-mono-code ink-secondary tabular-nums">
+                          {heightB} cm
+                        </span>
+                      </>
+                    )}
+                    {playerB && playerB.squadNumber > 0 && (
+                      <>
+                        <span className="ink-muted opacity-45">·</span>
+                        <span className="font-mono-code ink-muted tabular-nums">
+                          #{playerB.squadNumber}
+                        </span>
+                      </>
+                    )}
+                    <span className="surface-well px-1.5 py-0.5 rounded-md text-[10.5px] font-semibold ink-secondary shrink-0">
+                      {isGkB ? "Thủ môn" : playerB?.position || "Cầu thủ sân"}
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider shrink-0 ${skyBadge}`}
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
+                      B
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-1.5 mt-1 min-w-0">
+                    {playerB && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenPlayer(playerB)}
+                        title={`Mở Trình sửa ${nameB}`}
+                        aria-label={`Mở Trình sửa ${nameB}`}
+                        className="w-6 h-6 rounded-md btn-tonal flex items-center justify-center shrink-0 cursor-pointer"
+                      >
+                        <ArrowUpRight className="w-3.5 h-3.5 ink-secondary" />
+                      </button>
+                    )}
+                    <h2
+                      className="text-[16px] font-extrabold tracking-tight ink-primary leading-tight truncate"
+                      title={nameB}
+                    >
+                      {nameB}
+                    </h2>
+                  </div>
+                </div>
+
+                <div
+                  title={
+                    paBadgeB.isDynamic
+                      ? `CA ${caB} · PA động ${paBadgeB.label}`
+                      : `CA ${caB} · PA ${paB}`
+                  }
+                  className={`w-14 py-1.5 rounded-xl flex flex-col items-center justify-center shrink-0 font-mono-code tabular-nums ${
+                    dark ? "bg-sky-500/14" : "bg-sky-600/12"
                   }`}
                 >
-                  PA {paA}
-                  {paBadgeA.isDynamic && paBadgeA.rangeText
-                    ? ` (${paBadgeA.rangeText})`
-                    : ""}
-                </span>
-                {heightA > 0 && (
-                  <span className="surface-well px-2 py-0.5 rounded-md text-[11px] font-semibold ink-primary">
-                    {heightA} cm
+                  <span
+                    className={`text-[18px] font-extrabold leading-none ${
+                      dark ? "text-sky-400" : "text-sky-700"
+                    }`}
+                  >
+                    {caB}
                   </span>
-                )}
-                {avgA !== null && (
-                  <span className="surface-well px-2 py-0.5 rounded-md text-[11px] font-semibold ink-secondary">
-                    TB {avgA.toFixed(1)}
+                  <span
+                    className={`text-[10px] font-bold leading-none mt-1 ${
+                      dark ? "text-amber-400" : "text-amber-700"
+                    }`}
+                  >
+                    PA {paB}
                   </span>
-                )}
+                </div>
               </div>
-
-              {playerA && (
-                <button
-                  type="button"
-                  onClick={() => onOpenPlayer(playerA)}
-                  className="btn-tonal h-7 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <ExternalLink className="w-3 h-3 ink-secondary" />
-                  <span>Mở Trình sửa</span>
-                </button>
-              )}
             </div>
 
-            {/* Center Dual-Polygon Radar (126px) + Compact Legend + Sleek Clone Pill */}
-            <div className="flex flex-col items-center justify-center gap-1.5 px-2 shrink-0">
-              <AttributeRadar
-                axes={radarA}
-                compareAxes={radarB}
-                size={126}
-                dark={dark}
-              />
-
-              {/* Compact Color Legend */}
-              <div className="flex items-center justify-center gap-2 text-[11px]">
-                <span className="inline-flex items-center gap-1 font-semibold ink-primary">
-                  <span className="w-2 h-2 rounded-full bg-accent shrink-0" />
-                  <span className="max-w-[96px] truncate">{shortA}</span>
-                </span>
-                <span className="ink-muted text-[10px]">vs</span>
-                <span className="inline-flex items-center gap-1 font-semibold ink-primary">
-                  <span className="w-2 h-2 rounded-full bg-sky-400 shrink-0" />
-                  <span className="max-w-[96px] truncate">{shortB}</span>
-                </span>
+            {/* Hero Body: Exact Equal-Height Radar Well + 6 Interactive Axis Duel Rows */}
+            <div className="grid grid-cols-1 lg:grid-cols-[310px_minmax(0,1fr)] gap-3 items-stretch min-w-0">
+              {/* Left Column: Centered Pro Dual-Polygon Radar */}
+              <div className="surface-well rounded-xl p-3 flex flex-col items-center justify-center min-w-0">
+                <AttributeRadar
+                  axes={radarA}
+                  compareAxes={radarB}
+                  size={252}
+                  dark={dark}
+                  highlightAxisIndex={hoveredAxisIdx}
+                  onHoverAxis={setHoveredAxisIdx}
+                />
               </div>
 
-              {isGkA !== isGkB && (
-                <div
-                  className={`px-2.5 py-1 rounded-lg text-[10px] font-medium inline-flex items-center gap-1 max-w-[240px] text-center leading-snug ${
-                    dark
-                      ? "bg-amber-500/15 text-amber-300"
-                      : "bg-amber-500/14 text-amber-700"
-                  }`}
-                >
-                  <AlertTriangle className="w-3 h-3 shrink-0" />
-                  <span>So sánh chéo Thủ môn &amp; Cầu thủ sân</span>
-                </div>
-              )}
+              {/* Right Column: 6 Interactive Radar Axis Duel Rows */}
+              <div className="flex flex-col justify-between gap-1.5 min-w-0">
+                {radarA.map((axisA, idx) => {
+                  const axisB = radarB[idx];
+                  const valA = axisA.value;
+                  const valB = axisB?.value ?? 0;
+                  const diff = valA - valB;
+                  const aWins = diff > 0.05;
+                  const bWins = diff < -0.05;
+                  const pctA = Math.max(0, Math.min(100, (valA / 20) * 100));
+                  const pctB = Math.max(0, Math.min(100, (valB / 20) * 100));
+                  const axisLabel =
+                    RADAR_AXIS_VI_LABELS[axisA.short] ?? axisA.label;
+                  const isHovered = hoveredAxisIdx === idx;
 
-              {/* 1-Click Clone Attributes A -> B (Inline 2-Step Confirm) */}
-              {!confirmClone ? (
-                <button
-                  type="button"
-                  disabled={!connected || cloning || samePlayerSelected}
-                  title={!connected ? "Chưa kết nối FM27" : undefined}
-                  onClick={() => setConfirmClone(true)}
-                  className="btn-primary py-1 px-3 rounded-lg text-[11.5px] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
-                >
-                  {cloning ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Copy className="w-3 h-3" />
-                  )}
-                  <span>Sao chép chỉ số A → B</span>
-                </button>
-              ) : (
-                <div className="surface-elevated rounded-xl px-2.5 py-2 flex flex-col items-center gap-1.5 max-w-[260px] text-center">
-                  <span className="text-[11px] font-semibold ink-primary leading-snug">
-                    Ghi đè chỉ số từ {shortA} sang {shortB}?
-                    <span className="block text-[10px] font-normal ink-muted mt-0.5">
-                      Giá trị gốc của {shortB} sẽ tự động lưu vào Vault.
-                    </span>
-                  </span>
-                  {isGkA !== isGkB && (
+                  return (
                     <div
-                      className={`w-full rounded-lg px-2 py-1 text-[10px] font-medium flex items-start gap-1 text-left leading-snug ${
-                        dark
-                          ? "bg-amber-500/16 text-amber-300"
-                          : "bg-amber-500/14 text-amber-700"
+                      key={axisA.short}
+                      onMouseEnter={() => setHoveredAxisIdx(idx)}
+                      onMouseLeave={() => setHoveredAxisIdx(-1)}
+                      className={`rounded-lg px-3 py-1.5 flex-1 flex flex-col justify-center gap-1 transition cursor-pointer min-w-0 ${
+                        isHovered
+                          ? "surface-elevated"
+                          : "surface-well hover:bg-[var(--bg-elevated)]"
                       }`}
                     >
-                      <AlertTriangle className="w-3 h-3 shrink-0 mt-0.5" />
-                      <span>
-                        {shortA} là {isGkA ? "Thủ môn" : "Cầu thủ sân"} còn{" "}
-                        {shortB} là {isGkB ? "Thủ môn" : "Cầu thủ sân"} — chỉ ghi
-                        đè các chỉ số chung.
+                      {/* Top Line: Val A | Vietnamese Axis Label + Delta Pill | Val B */}
+                      <div className="grid grid-cols-[44px_1fr_44px] items-center gap-2 font-mono-code tabular-nums text-[12px]">
+                        <span
+                          className={
+                            aWins
+                              ? "text-accent font-extrabold"
+                              : "ink-secondary font-semibold"
+                          }
+                        >
+                          {valA.toFixed(1)}
+                        </span>
+
+                        <div className="flex items-center justify-center gap-1.5 min-w-0">
+                          <span
+                            className="font-sans text-[12px] font-semibold ink-primary truncate"
+                            style={{ fontFamily: "var(--font-sans)" }}
+                          >
+                            {axisLabel}
+                          </span>
+                          {aWins ? (
+                            <span className="px-1.5 py-0.5 rounded-md bg-accent-soft text-accent font-mono-code text-[10px] font-bold tabular-nums leading-none shrink-0">
+                              A +{diff.toFixed(1)}
+                            </span>
+                          ) : bWins ? (
+                            <span
+                              className={`px-1.5 py-0.5 rounded-md font-mono-code text-[10px] font-bold tabular-nums leading-none shrink-0 ${skyBadge}`}
+                            >
+                              B +{Math.abs(diff).toFixed(1)}
+                            </span>
+                          ) : (
+                            <span
+                              className={`px-1.5 py-0.5 rounded-md font-mono-code text-[10px] font-semibold leading-none shrink-0 ${
+                                isHovered
+                                  ? "surface-well ink-secondary"
+                                  : "surface-elevated ink-muted"
+                              }`}
+                            >
+                              Hòa
+                            </span>
+                          )}
+                        </div>
+
+                        <span
+                          className={`text-right ${
+                            bWins
+                              ? dark
+                                ? "text-sky-400 font-extrabold"
+                                : "text-sky-600 font-extrabold"
+                              : "ink-secondary font-semibold"
+                          }`}
+                        >
+                          {valB.toFixed(1)}
+                        </span>
+                      </div>
+
+                      {/* Bottom Line: Dual Diverging Horizontal Bar */}
+                      <div className="grid grid-cols-2 gap-1 h-1.5">
+                        <div
+                          className={`h-full rounded-l-full overflow-hidden flex justify-end ${
+                            dark ? "bg-white/[0.06]" : "bg-slate-900/[0.08]"
+                          }`}
+                        >
+                          <div
+                            className="h-full rounded-l-full transition-all duration-300"
+                            style={{
+                              width: `${pctA}%`,
+                              backgroundColor: "var(--accent)",
+                              opacity: bWins ? 0.45 : 1,
+                            }}
+                          />
+                        </div>
+                        <div
+                          className={`h-full rounded-r-full overflow-hidden flex justify-start ${
+                            dark ? "bg-white/[0.06]" : "bg-slate-900/[0.08]"
+                          }`}
+                        >
+                          <div
+                            className={`h-full rounded-r-full transition-all duration-300 ${
+                              dark ? "bg-sky-400" : "bg-sky-500"
+                            }`}
+                            style={{
+                              width: `${pctB}%`,
+                              opacity: aWins ? 0.45 : 1,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Full-Width Slim Footer Bar */}
+            <div className="mt-3 surface-well rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 min-w-0">
+              {!confirmClone ? (
+                <>
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <div className="flex items-center gap-2 text-[11.5px] min-w-0">
+                      <span className="inline-flex items-center gap-1.5 font-semibold ink-primary min-w-0">
+                        <span className="w-2 h-2 rounded-full bg-accent shrink-0" />
+                        <span className="max-w-[140px] truncate" title={nameA}>
+                          {shortA}
+                        </span>
+                      </span>
+                      <span className="ink-muted text-[10.5px]">vs</span>
+                      <span className="inline-flex items-center gap-1.5 font-semibold ink-primary min-w-0">
+                        <span className="w-2 h-2 rounded-full bg-sky-400 shrink-0" />
+                        <span className="max-w-[140px] truncate" title={nameB}>
+                          {shortB}
+                        </span>
                       </span>
                     </div>
-                  )}
-                  <div className="flex items-center gap-1.5">
+
+                    {isGkA !== isGkB && (
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10.5px] font-medium inline-flex items-center gap-1 leading-snug ${
+                          dark
+                            ? "bg-amber-500/15 text-amber-300"
+                            : "bg-amber-500/14 text-amber-700"
+                        }`}
+                      >
+                        <AlertTriangle className="w-3 h-3 shrink-0" />
+                        <span>So sánh chéo Thủ môn &amp; Cầu thủ sân</span>
+                      </span>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={!connected || cloning || samePlayerSelected}
+                    title={!connected ? "Chưa kết nối FM27" : undefined}
+                    onClick={() => setConfirmClone(true)}
+                    className="bg-accent-soft text-accent hover:brightness-110 h-7.5 px-3 rounded-lg text-[11.5px] font-bold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
+                  >
+                    {cloning ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Copy className="w-3 h-3" />
+                    )}
+                    <span>Sao chép chỉ số A → B</span>
+                  </button>
+                </>
+              ) : (
+                <div className="w-full flex flex-wrap items-center justify-between gap-2 min-w-0">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="text-[11.5px] font-semibold ink-primary leading-snug">
+                      Ghi đè chỉ số từ {shortA} sang {shortB}?{" "}
+                      <span className="font-normal ink-muted">
+                        Giá trị gốc của {shortB} sẽ tự động lưu vào Vault.
+                      </span>
+                    </div>
+                    {isGkA !== isGkB && (
+                      <div
+                        className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-medium leading-snug ${
+                          dark
+                            ? "bg-amber-500/16 text-amber-300"
+                            : "bg-amber-500/14 text-amber-700"
+                        }`}
+                      >
+                        <AlertTriangle className="w-3 h-3 shrink-0" />
+                        <span>
+                          {shortA} là {isGkA ? "Thủ môn" : "Cầu thủ sân"} còn{" "}
+                          {shortB} là {isGkB ? "Thủ môn" : "Cầu thủ sân"} — chỉ
+                          ghi đè các chỉ số chung.
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
                       disabled={cloning}
                       onClick={handleCloneConfirmed}
-                      className="btn-primary h-6.5 px-2.5 rounded-lg text-[11px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      className="btn-primary h-7.5 px-3 rounded-lg text-[11.5px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                     >
-                      <Check className="w-3 h-3" />
+                      <Check className="w-3.5 h-3.5" />
                       <span>Xác nhận</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfirmClone(false)}
-                      className="btn-ghost h-6.5 px-2 rounded-lg text-[11px] cursor-pointer"
+                      className="btn-ghost h-7.5 px-2.5 rounded-lg text-[11.5px] cursor-pointer"
                     >
                       Hủy
                     </button>
                   </div>
-                </div>
-              )}
-            </div>
-
-            {/* Player B Compact Identity + Inline Stat Badges */}
-            <div className="min-w-0 space-y-2 lg:text-right">
-              <div className="flex flex-wrap items-center lg:justify-end gap-1.5">
-                <span className="font-mono-code text-[10.5px] ink-muted tabular-nums">
-                  UID #{entityB.uid}
-                </span>
-                {playerB && playerB.squadNumber > 0 && (
-                  <span className="font-mono-code text-[10.5px] ink-muted tabular-nums">
-                    #{playerB.squadNumber}
-                  </span>
-                )}
-                <span className="surface-well px-2 py-0.5 rounded-full text-[10.5px] font-semibold ink-secondary">
-                  {isGkB ? "Thủ môn" : playerB?.position || "Cầu thủ sân"}
-                </span>
-                <span
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${skyBadge}`}
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
-                  Cầu thủ B
-                </span>
-              </div>
-
-              <h2
-                className="text-[17px] font-extrabold tracking-tight ink-primary leading-tight truncate"
-                title={nameB}
-              >
-                {nameB}
-              </h2>
-
-              {/* Crisp Inline Stat Badges */}
-              <div className="flex flex-wrap items-center lg:justify-end gap-1.5 tabular-nums">
-                <span
-                  className={`px-2 py-0.5 rounded-md font-mono-code text-[11.5px] font-bold ${skyBadge}`}
-                >
-                  CA {caB}
-                </span>
-                <span
-                  title={paBadgeB.isDynamic ? `PA động ${paBadgeB.label}` : undefined}
-                  className={`px-2 py-0.5 rounded-md font-mono-code text-[11.5px] font-bold ${
-                    dark
-                      ? "bg-amber-500/14 text-amber-300"
-                      : "bg-amber-500/14 text-amber-700"
-                  }`}
-                >
-                  PA {paB}
-                  {paBadgeB.isDynamic && paBadgeB.rangeText
-                    ? ` (${paBadgeB.rangeText})`
-                    : ""}
-                </span>
-                {heightB > 0 && (
-                  <span className="surface-well px-2 py-0.5 rounded-md text-[11px] font-semibold ink-primary">
-                    {heightB} cm
-                  </span>
-                )}
-                {avgB !== null && (
-                  <span className="surface-well px-2 py-0.5 rounded-md text-[11px] font-semibold ink-secondary">
-                    TB {avgB.toFixed(1)}
-                  </span>
-                )}
-              </div>
-
-              {playerB && (
-                <div className="flex lg:justify-end">
-                  <button
-                    type="button"
-                    onClick={() => onOpenPlayer(playerB)}
-                    className="btn-tonal h-7 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <ExternalLink className="w-3 h-3 ink-secondary" />
-                    <span>Mở Trình sửa</span>
-                  </button>
                 </div>
               )}
             </div>

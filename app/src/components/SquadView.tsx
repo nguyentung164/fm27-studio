@@ -57,6 +57,14 @@ import {
 } from "../utils/fieldMeta";
 import { BUILT_IN_PRESETS } from "../utils/presets";
 import { matchesQuery, normalizeSearch } from "../utils/text";
+import {
+  TableColumnPicker,
+  usePersistedColumns,
+  parseContractExpirySortValue,
+  parseMoneyRangeSortValue,
+  parseWageSortValue,
+  type TableColumnDef,
+} from "./TableColumnPicker";
 
 export type TeamScopeState = {
   scope: "first" | "loaned" | "youth" | "staff";
@@ -116,12 +124,112 @@ export interface SquadViewProps {
   onStaffViewModeChange?: (mode: "list" | "optimizer") => void;
 }
 
-type SortKey = "squadNumber" | "name" | "age" | "ca" | "pa" | "gap" | "condition";
+type PlayerColId =
+  | "squadNumber"
+  | "name"
+  | "age"
+  | "ca"
+  | "pa"
+  | "gap"
+  | "fitness"
+  | "wageContract"
+  | "position"
+  | "nationality"
+  | "height"
+  | "value"
+  | "reputation"
+  | "sharpness"
+  | "fatigue"
+  | "morale"
+  | "status"
+  | "wage"
+  | "contractExpiry"
+  | "uid";
+
+type StaffColId =
+  | "name"
+  | "job"
+  | "age"
+  | "ca"
+  | "pa"
+  | "reputation"
+  | "wage"
+  | "nationality"
+  | "gap"
+  | "ddm"
+  | "attacking"
+  | "defending"
+  | "tactical"
+  | "technical"
+  | "fitness"
+  | "goalkeeping"
+  | "youngsters"
+  | "peopleMgmt"
+  | "uid";
+
+type SortKey = PlayerColId;
 type TierOption = SquadViewProps["tier"];
 type QuickRoleFilter = "none" | "gk" | "outfield" | "injured";
 type StaffRoleFilter = "all" | "coaching" | "board";
-type StaffSortKey = "ca" | "pa" | "reputation" | "name";
+type StaffSortKey = StaffColId;
 type PositionLine = "gk" | "def" | "mid" | "att" | "unknown";
+
+const PLAYER_COLUMNS: readonly TableColumnDef<PlayerColId>[] = [
+  // Core columns (default visible, all hideable except name)
+  { id: "squadNumber", label: "Số áo (#)", shortLabel: "#", group: "core", defaultVisible: true, minimal: true },
+  { id: "name", label: "Cầu thủ", group: "core", defaultVisible: true, minimal: true, locked: true },
+  { id: "age", label: "Tuổi", group: "core", defaultVisible: true, minimal: true },
+  { id: "ca", label: "CA", group: "core", defaultVisible: true, minimal: true },
+  { id: "pa", label: "PA", group: "core", defaultVisible: true, minimal: true },
+  { id: "gap", label: "Phát triển", group: "core", defaultVisible: true, minimal: true },
+  { id: "fitness", label: "Thể lực & Tinh thần", shortLabel: "Thể lực", group: "core", defaultVisible: true, minimal: false },
+  { id: "wageContract", label: "Lương / HĐ", group: "core", defaultVisible: true, minimal: false },
+  // Extra data columns
+  { id: "position", label: "Vị trí", group: "extra", defaultVisible: false },
+  { id: "nationality", label: "Quốc tịch", group: "extra", defaultVisible: false },
+  { id: "height", label: "Chiều cao", group: "extra", defaultVisible: false },
+  { id: "value", label: "Giá trị", group: "extra", defaultVisible: false },
+  { id: "reputation", label: "Danh tiếng", group: "extra", defaultVisible: false },
+  { id: "sharpness", label: "Độ bén", group: "extra", defaultVisible: false },
+  { id: "fatigue", label: "Mệt mỏi", group: "extra", defaultVisible: false },
+  { id: "morale", label: "Tinh thần", group: "extra", defaultVisible: false },
+  { id: "status", label: "Tình trạng", group: "extra", defaultVisible: false },
+  { id: "wage", label: "Lương tuần", group: "extra", defaultVisible: false },
+  { id: "contractExpiry", label: "Hạn HĐ", group: "extra", defaultVisible: false },
+  { id: "uid", label: "UID", group: "extra", defaultVisible: false },
+];
+
+const STAFF_COLUMNS: readonly TableColumnDef<StaffColId>[] = [
+  // Core columns (default visible)
+  { id: "name", label: "Nhân sự", group: "core", defaultVisible: true, minimal: true, locked: true },
+  { id: "job", label: "Chức danh", group: "core", defaultVisible: true, minimal: true },
+  { id: "age", label: "Tuổi", group: "core", defaultVisible: true, minimal: false },
+  { id: "ca", label: "CA", group: "core", defaultVisible: true, minimal: true },
+  { id: "pa", label: "PA", group: "core", defaultVisible: true, minimal: true },
+  { id: "reputation", label: "Danh tiếng", group: "core", defaultVisible: true, minimal: false },
+  { id: "wage", label: "Lương tuần", group: "core", defaultVisible: true, minimal: false },
+  // Extra data columns
+  { id: "nationality", label: "Quốc tịch", group: "extra", defaultVisible: false },
+  { id: "gap", label: "Gap (PA-CA)", shortLabel: "Gap", group: "extra", defaultVisible: false },
+  { id: "ddm", label: "DDM (QT·KL·ĐV)", shortLabel: "DDM", group: "extra", defaultVisible: false },
+  { id: "attacking", label: "Tấn công", group: "extra", defaultVisible: false },
+  { id: "defending", label: "Phòng ngự", group: "extra", defaultVisible: false },
+  { id: "tactical", label: "Chiến thuật", group: "extra", defaultVisible: false },
+  { id: "technical", label: "Kỹ thuật", group: "extra", defaultVisible: false },
+  { id: "fitness", label: "Thể lực", group: "extra", defaultVisible: false },
+  { id: "goalkeeping", label: "Thủ môn", group: "extra", defaultVisible: false },
+  { id: "youngsters", label: "Đào tạo trẻ", group: "extra", defaultVisible: false },
+  { id: "peopleMgmt", label: "Quản lý NS", group: "extra", defaultVisible: false },
+  { id: "uid", label: "UID", group: "extra", defaultVisible: false },
+];
+
+const POSITION_LINE_ORDER: Readonly<Record<PositionLine, number>> = {
+  gk: 0,
+  def: 1,
+  mid: 2,
+  att: 3,
+  unknown: 4,
+};
 
 type DockPopoverAlign = "left" | "right";
 type PlayerDockMenu = "boost" | "recovery" | "preset" | null;
@@ -296,6 +404,128 @@ function formatContractDate(raw?: string): string {
   const trimmed = (raw ?? "").trim();
   if (!trimmed) return "";
   return isValidIsoDate(trimmed) ? formatIsoDateDisplay(trimmed) : trimmed;
+}
+
+function getMoraleSortScore(p: SquadPlayer): number | null {
+  if (typeof p.morale === "number" && Number.isFinite(p.morale) && p.morale > 0) {
+    return p.morale;
+  }
+  const norm = normalizeSearch(p.moraleText || "");
+  if (!norm) return null;
+  if (/\b(superb|tuyet voi|thang hoa)\b/.test(norm)) return 20;
+  if (/\b(very good|rat tot|phan chan)\b/.test(norm)) return 17;
+  if (/\b(fairly good|kha tot)\b/.test(norm)) return 13;
+  if (/\b(good|tot)\b/.test(norm)) return 15;
+  if (/\b(okay|ok|binh thuong|on dinh)\b/.test(norm)) return 10;
+  if (/\b(fairly poor|hoi kem)\b/.test(norm)) return 8;
+  if (/\b(very poor|rat te)\b/.test(norm)) return 4;
+  if (/\b(poor|kem|te)\b/.test(norm)) return 6;
+  if (/\b(abysmal|suy sup|that vong)\b/.test(norm)) return 2;
+  return 9;
+}
+
+function getPlayerStatusRank(p: SquadPlayer): number {
+  let rank = 0;
+  if (isPlayerInjured(p)) rank += 100;
+  if (typeof p.suspensions === "number" && p.suspensions > 0) rank += 40;
+  if (p.isLoanIn) rank += 10;
+  return rank;
+}
+
+function getStaffDdmStats(
+  m: StaffMember
+): { det: number; disc: number; mot: number; avg: number } | null {
+  const c = m.coaching;
+  if (!c) return null;
+  const det = clampCoachStat(c.determination);
+  const disc = clampCoachStat(c.discipline);
+  const mot = clampCoachStat(c.motivating);
+  if (det === 0 && disc === 0 && mot === 0) return null;
+  return { det, disc, mot, avg: (det + disc + mot) / 3 };
+}
+
+function getStaffCoachingAttrValue(m: StaffMember, col: StaffColId): number | null {
+  const c = m.coaching;
+  if (!c) return null;
+  let raw: number | undefined;
+  switch (col) {
+    case "attacking":
+      raw = c.attacking;
+      break;
+    case "defending":
+      raw = c.defending;
+      break;
+    case "tactical":
+      raw = c.tactical;
+      break;
+    case "technical":
+      raw = c.technical;
+      break;
+    case "fitness":
+      raw = c.fitness;
+      break;
+    case "goalkeeping":
+      raw = c.goalkeeping;
+      break;
+    case "youngsters":
+      raw = c.workingWithYoungsters;
+      break;
+    case "peopleMgmt":
+      raw = c.peopleManagement;
+      break;
+    default:
+      return null;
+  }
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) return null;
+  return clampCoachStat(raw);
+}
+
+function renderStaffCoachingStatCell(
+  val: number | null,
+  label: string,
+  dark: boolean
+): React.ReactNode {
+  if (val === null) {
+    return <span className="text-[11.5px] ink-muted tabular-nums">—</span>;
+  }
+  if (val >= 18) {
+    return (
+      <span
+        title={`${label}: ${val}/20`}
+        className={`inline-flex items-center justify-center min-w-[26px] px-1.5 py-0.5 rounded-[5px] text-[11px] font-bold tabular-nums leading-none ${
+          dark
+            ? "bg-emerald-400/18 text-emerald-300"
+            : "bg-emerald-500/15 text-emerald-700"
+        }`}
+      >
+        {val}
+      </span>
+    );
+  }
+  if (val >= 15) {
+    return (
+      <span
+        title={`${label}: ${val}/20`}
+        className={`inline-flex items-center justify-center min-w-[26px] px-1.5 py-0.5 rounded-[5px] text-[11px] font-bold tabular-nums leading-none ${
+          dark
+            ? "bg-sky-400/16 text-sky-300"
+            : "bg-sky-500/14 text-sky-700"
+        }`}
+      >
+        {val}
+      </span>
+    );
+  }
+  return (
+    <span
+      title={`${label}: ${val}/20`}
+      className={`text-[12px] font-semibold tabular-nums ${
+        val >= 11 ? "ink-primary" : "ink-muted"
+      }`}
+    >
+      {val}
+    </span>
+  );
 }
 
 const COACHING_GROUP_LABELS: Readonly<Record<string, string>> = {
@@ -537,6 +767,18 @@ export const SquadView: React.FC<SquadViewProps> = ({
   const [activePlayerDockMenu, setActivePlayerDockMenu] = useState<PlayerDockMenu>(null);
   const [playerDockPopoverPos, setPlayerDockPopoverPos] = useState<DockPopoverPos | null>(null);
   const [portalAccent, setPortalAccent] = useState<string | undefined>(undefined);
+
+  // Persisted column customization for Players & Staff tables
+  const playerCols = usePersistedColumns<PlayerColId>(
+    "fm27.cols.squad.players",
+    PLAYER_COLUMNS
+  );
+  const staffCols = usePersistedColumns<StaffColId>(
+    "fm27.cols.squad.staff",
+    STAFF_COLUMNS
+  );
+  const showPlayerCol = (id: PlayerColId) => playerCols.visibleSet.has(id);
+  const showStaffCol = (id: StaffColId) => staffCols.visibleSet.has(id);
 
   // Staff directory & Coaching 5★ Optimizer state
   const [staffViewMode, setStaffViewMode] = useState<"list" | "optimizer">(
@@ -855,39 +1097,21 @@ export const SquadView: React.FC<SquadViewProps> = ({
     }
   }, [quickRoleFilter, injuredCount]);
 
-  const hasFitnessData = useMemo(
-    () =>
-      squad.some((p) => {
-        const condPct = normalizeFitnessPct(p.condition);
-        const sharpPct = normalizeFitnessPct(p.sharpness);
-        return (
-          (condPct !== null && condPct > 0) ||
-          (sharpPct !== null && sharpPct > 0) ||
-          Boolean(p.moraleText && p.moraleText.trim())
-        );
-      }),
-    [squad]
-  );
-
-  const hasContractData = useMemo(
-    () =>
-      squad.some((p) =>
-        Boolean(
-          formatWeeklyWage(p.wage, currencySymbol) ||
-            (typeof p.contractExpiry === "string" && p.contractExpiry.trim())
-        )
-      ),
-    [squad, currencySymbol]
-  );
-
-  const showHeightColumn = !hasFitnessData && !hasContractData;
-
   const toggleSort = (k: SortKey) => {
     if (sortBy === k) {
       setDesc((prev) => !prev);
     } else {
       setSortBy(k);
-      setDesc(k !== "name" && k !== "squadNumber" && k !== "age");
+      const defaultAsc: SortKey[] = [
+        "name",
+        "squadNumber",
+        "age",
+        "position",
+        "nationality",
+        "contractExpiry",
+        "uid",
+      ];
+      setDesc(!defaultAsc.includes(k));
     }
   };
 
@@ -896,7 +1120,8 @@ export const SquadView: React.FC<SquadViewProps> = ({
       setStaffSortDesc((prev) => !prev);
     } else {
       setStaffSortBy(k);
-      setStaffSortDesc(k !== "name");
+      const defaultAsc: StaffSortKey[] = ["name", "job", "nationality", "age", "uid"];
+      setStaffSortDesc(!defaultAsc.includes(k));
     }
   };
 
@@ -960,58 +1185,156 @@ export const SquadView: React.FC<SquadViewProps> = ({
       const fallback = () =>
         bEffPa - aEffPa || b.ca - a.ca || a.name.localeCompare(b.name, "vi");
 
-      if (sortBy === "squadNumber") {
-        const aHas = a.squadNumber > 0;
-        const bHas = b.squadNumber > 0;
-        if (!aHas && !bHas) return fallback();
-        if (!aHas) return 1;
-        if (!bHas) return -1;
-        const diff = a.squadNumber - b.squadNumber;
-        return diff !== 0 ? (desc ? -diff : diff) : fallback();
+      const compareNullableNum = (
+        aVal: number | null,
+        bVal: number | null
+      ): number => {
+        if (aVal === null && bVal === null) return fallback();
+        if (aVal === null) return 1;
+        if (bVal === null) return -1;
+        const d = aVal - bVal;
+        return d !== 0 ? (desc ? -d : d) : fallback();
+      };
+
+      const compareNullableStr = (aRaw?: string, bRaw?: string): number => {
+        const aStr = (aRaw ?? "").trim();
+        const bStr = (bRaw ?? "").trim();
+        if (!aStr && !bStr) return fallback();
+        if (!aStr) return 1;
+        if (!bStr) return -1;
+        const d = aStr.localeCompare(bStr, "vi");
+        return d !== 0 ? (desc ? -d : d) : fallback();
+      };
+
+      switch (sortBy) {
+        case "squadNumber":
+          return compareNullableNum(
+            a.squadNumber > 0 ? a.squadNumber : null,
+            b.squadNumber > 0 ? b.squadNumber : null
+          );
+        case "name": {
+          const d = a.name.localeCompare(b.name, "vi");
+          return d !== 0 ? (desc ? -d : d) : fallback();
+        }
+        case "age":
+          return compareNullableNum(
+            typeof a.age === "number" && a.age > 0 ? a.age : null,
+            typeof b.age === "number" && b.age > 0 ? b.age : null
+          );
+        case "ca": {
+          const d = a.ca - b.ca;
+          return d !== 0 ? (desc ? -d : d) : fallback();
+        }
+        case "pa": {
+          const d = aEffPa - bEffPa;
+          return d !== 0 ? (desc ? -d : d) : fallback();
+        }
+        case "gap": {
+          const d = Math.max(0, aEffPa - a.ca) - Math.max(0, bEffPa - b.ca);
+          return d !== 0 ? (desc ? -d : d) : fallback();
+        }
+        case "fitness": {
+          const aZero =
+            (a.condition ?? 0) <= 0 &&
+            (a.sharpness ?? 0) <= 0 &&
+            !a.moraleText?.trim();
+          const bZero =
+            (b.condition ?? 0) <= 0 &&
+            (b.sharpness ?? 0) <= 0 &&
+            !b.moraleText?.trim();
+          return compareNullableNum(
+            aZero ? null : normalizeFitnessPct(a.condition),
+            bZero ? null : normalizeFitnessPct(b.condition)
+          );
+        }
+        case "sharpness": {
+          const aZero =
+            (a.condition ?? 0) <= 0 &&
+            (a.sharpness ?? 0) <= 0 &&
+            !a.moraleText?.trim();
+          const bZero =
+            (b.condition ?? 0) <= 0 &&
+            (b.sharpness ?? 0) <= 0 &&
+            !b.moraleText?.trim();
+          return compareNullableNum(
+            aZero ? null : normalizeFitnessPct(a.sharpness),
+            bZero ? null : normalizeFitnessPct(b.sharpness)
+          );
+        }
+        case "fatigue":
+          return compareNullableNum(
+            typeof a.fatigue === "number" && Number.isFinite(a.fatigue)
+              ? a.fatigue
+              : null,
+            typeof b.fatigue === "number" && Number.isFinite(b.fatigue)
+              ? b.fatigue
+              : null
+          );
+        case "morale": {
+          const aScore = getMoraleSortScore(a);
+          const bScore = getMoraleSortScore(b);
+          if (aScore === null && bScore === null) return fallback();
+          if (aScore === null) return 1;
+          if (bScore === null) return -1;
+          const d =
+            aScore - bScore ||
+            (a.moraleText || "").localeCompare(b.moraleText || "", "vi");
+          return d !== 0 ? (desc ? -d : d) : fallback();
+        }
+        case "status": {
+          const d = getPlayerStatusRank(a) - getPlayerStatusRank(b);
+          return d !== 0 ? (desc ? -d : d) : fallback();
+        }
+        case "position": {
+          const aPos = (a.position ?? "").trim();
+          const bPos = (b.position ?? "").trim();
+          if (!aPos && !bPos) return fallback();
+          if (!aPos) return 1;
+          if (!bPos) return -1;
+          const aLine = POSITION_LINE_ORDER[getPositionLine(aPos, a.isGoalkeeper)];
+          const bLine = POSITION_LINE_ORDER[getPositionLine(bPos, b.isGoalkeeper)];
+          const d = aLine - bLine || aPos.localeCompare(bPos, "en");
+          return d !== 0 ? (desc ? -d : d) : fallback();
+        }
+        case "nationality":
+          return compareNullableStr(a.nationality, b.nationality);
+        case "height":
+          return compareNullableNum(
+            typeof a.height === "number" && a.height > 0 ? a.height : null,
+            typeof b.height === "number" && b.height > 0 ? b.height : null
+          );
+        case "value": {
+          const aVal = parseMoneyRangeSortValue(a.value);
+          const bVal = parseMoneyRangeSortValue(b.value);
+          return compareNullableNum(aVal > 0 ? aVal : null, bVal > 0 ? bVal : null);
+        }
+        case "reputation":
+          return compareNullableNum(
+            typeof a.reputation === "number" && a.reputation > 0
+              ? a.reputation
+              : null,
+            typeof b.reputation === "number" && b.reputation > 0
+              ? b.reputation
+              : null
+          );
+        case "wageContract":
+        case "wage": {
+          const aW = parseWageSortValue(a.wage);
+          const bW = parseWageSortValue(b.wage);
+          return compareNullableNum(aW > 0 ? aW : null, bW > 0 ? bW : null);
+        }
+        case "contractExpiry": {
+          const aExp = parseContractExpirySortValue(a.contractExpiry);
+          const bExp = parseContractExpirySortValue(b.contractExpiry);
+          return compareNullableNum(aExp > 0 ? aExp : null, bExp > 0 ? bExp : null);
+        }
+        case "uid": {
+          const d = a.uid - b.uid;
+          return d !== 0 ? (desc ? -d : d) : fallback();
+        }
+        default:
+          return fallback();
       }
-
-      if (sortBy === "age") {
-        const aHas = typeof a.age === "number" && a.age > 0;
-        const bHas = typeof b.age === "number" && b.age > 0;
-        if (!aHas && !bHas) return fallback();
-        if (!aHas) return 1;
-        if (!bHas) return -1;
-        const diff = (a.age ?? 0) - (b.age ?? 0);
-        return diff !== 0 ? (desc ? -diff : diff) : fallback();
-      }
-
-      if (sortBy === "condition") {
-        const aZeroSentinel =
-          (a.condition ?? 0) <= 0 &&
-          (a.sharpness ?? 0) <= 0 &&
-          !a.moraleText?.trim();
-        const bZeroSentinel =
-          (b.condition ?? 0) <= 0 &&
-          (b.sharpness ?? 0) <= 0 &&
-          !b.moraleText?.trim();
-        const aCond = aZeroSentinel ? null : normalizeFitnessPct(a.condition);
-        const bCond = bZeroSentinel ? null : normalizeFitnessPct(b.condition);
-        if (aCond === null && bCond === null) return fallback();
-        if (aCond === null) return 1;
-        if (bCond === null) return -1;
-        const diff = aCond - bCond;
-        return diff !== 0 ? (desc ? -diff : diff) : fallback();
-      }
-
-      if (sortBy === "gap") {
-        const aGap = Math.max(0, aEffPa - a.ca);
-        const bGap = Math.max(0, bEffPa - b.ca);
-        const diff = aGap - bGap;
-        return diff !== 0 ? (desc ? -diff : diff) : fallback();
-      }
-
-      let diff = 0;
-      if (sortBy === "name") diff = a.name.localeCompare(b.name, "vi");
-      else if (sortBy === "ca") diff = a.ca - b.ca;
-      else if (sortBy === "pa") diff = aEffPa - bEffPa;
-
-      if (diff !== 0) return desc ? -diff : diff;
-      return fallback();
     });
   }, [squad, search, tier, quickRoleFilter, sortBy, desc, currencySymbol]);
 
@@ -1133,19 +1456,92 @@ export const SquadView: React.FC<SquadViewProps> = ({
     return filtered.sort((a, b) => {
       const aPa = effectivePotential(a.pa);
       const bPa = effectivePotential(b.pa);
-      let diff = 0;
-      if (staffSortBy === "name") diff = a.name.localeCompare(b.name, "vi");
-      else if (staffSortBy === "ca") diff = (a.ca ?? 0) - (b.ca ?? 0);
-      else if (staffSortBy === "pa") diff = aPa - bPa;
-      else if (staffSortBy === "reputation") {
-        diff = (a.reputation ?? 0) - (b.reputation ?? 0);
-      }
-      if (diff !== 0) return staffSortDesc ? -diff : diff;
-      return (
+      const fallback = () =>
         (b.ca ?? 0) - (a.ca ?? 0) ||
         (b.reputation ?? 0) - (a.reputation ?? 0) ||
-        a.name.localeCompare(b.name, "vi")
-      );
+        a.name.localeCompare(b.name, "vi");
+
+      const compareNullableNum = (
+        aVal: number | null,
+        bVal: number | null
+      ): number => {
+        if (aVal === null && bVal === null) return fallback();
+        if (aVal === null) return 1;
+        if (bVal === null) return -1;
+        const d = aVal - bVal;
+        return d !== 0 ? (staffSortDesc ? -d : d) : fallback();
+      };
+
+      const compareNullableStr = (aRaw?: string, bRaw?: string): number => {
+        const aStr = (aRaw ?? "").trim();
+        const bStr = (bRaw ?? "").trim();
+        if (!aStr && !bStr) return fallback();
+        if (!aStr) return 1;
+        if (!bStr) return -1;
+        const d = aStr.localeCompare(bStr, "vi");
+        return d !== 0 ? (staffSortDesc ? -d : d) : fallback();
+      };
+
+      switch (staffSortBy) {
+        case "name": {
+          const d = a.name.localeCompare(b.name, "vi");
+          return d !== 0 ? (staffSortDesc ? -d : d) : fallback();
+        }
+        case "job":
+          return compareNullableStr(a.job, b.job);
+        case "nationality":
+          return compareNullableStr(a.nationality, b.nationality);
+        case "age":
+          return compareNullableNum(
+            a.age > 0 ? a.age : null,
+            b.age > 0 ? b.age : null
+          );
+        case "ca":
+          return compareNullableNum(
+            a.ca > 0 ? a.ca : null,
+            b.ca > 0 ? b.ca : null
+          );
+        case "pa":
+          return compareNullableNum(aPa > 0 ? aPa : null, bPa > 0 ? bPa : null);
+        case "gap":
+          return compareNullableNum(
+            a.ca > 0 && aPa > 0 ? Math.max(0, aPa - a.ca) : null,
+            b.ca > 0 && bPa > 0 ? Math.max(0, bPa - b.ca) : null
+          );
+        case "reputation":
+          return compareNullableNum(
+            a.reputation > 0 ? a.reputation : null,
+            b.reputation > 0 ? b.reputation : null
+          );
+        case "wage": {
+          const aW = parseWageSortValue(a.wage);
+          const bW = parseWageSortValue(b.wage);
+          return compareNullableNum(aW > 0 ? aW : null, bW > 0 ? bW : null);
+        }
+        case "ddm": {
+          const aDdm = getStaffDdmStats(a);
+          const bDdm = getStaffDdmStats(b);
+          return compareNullableNum(aDdm ? aDdm.avg : null, bDdm ? bDdm.avg : null);
+        }
+        case "attacking":
+        case "defending":
+        case "tactical":
+        case "technical":
+        case "fitness":
+        case "goalkeeping":
+        case "youngsters":
+        case "peopleMgmt":
+          return compareNullableNum(
+            getStaffCoachingAttrValue(a, staffSortBy),
+            getStaffCoachingAttrValue(b, staffSortBy)
+          );
+        case "uid": {
+          const d = a.uid - b.uid;
+          return d !== 0 ? (staffSortDesc ? -d : d) : fallback();
+        }
+        default:
+          return fallback();
+      }
     });
   }, [staffList, staffRoleFilter, staffSearch, staffSortBy, staffSortDesc, currencySymbol]);
 
@@ -1412,10 +1808,11 @@ export const SquadView: React.FC<SquadViewProps> = ({
   const isStaffFiltered = Boolean(staffSearch.trim()) || staffRoleFilter !== "all";
 
   const squadColSpan =
-    7 +
-    (hasFitnessData ? 1 : 0) +
-    (hasContractData ? 1 : 0) +
-    (showHeightColumn ? 1 : 0);
+    2 + PLAYER_COLUMNS.filter((c) => playerCols.visibleSet.has(c.id)).length;
+  const staffColSpan =
+    (staffSelectable ? 1 : 0) +
+    STAFF_COLUMNS.filter((c) => staffCols.visibleSet.has(c.id)).length +
+    1;
 
   return (
     <div className="space-y-2.5 animate-enter pb-5">
@@ -2185,11 +2582,11 @@ export const SquadView: React.FC<SquadViewProps> = ({
             ))}
           </section>
 
-          {/* Unified Compact Staff Search + Role Filter + Sort Toolbar */}
+          {/* Unified Compact Staff Search + Role Filter + Sort + Column Picker Toolbar */}
           <section className="surface-card rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2 min-w-0">
               {/* Search Input */}
-              <div className="surface-well h-8 px-2.5 rounded-lg w-52 sm:w-56 flex items-center gap-1.5">
+              <div className="surface-well h-8 px-2.5 rounded-lg w-44 lg:w-56 flex items-center gap-1.5">
                 <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
                 <input
                   value={staffSearch}
@@ -2242,7 +2639,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
               </div>
             </div>
 
-            {/* Staff Quick Sort + Refresh */}
+            {/* Staff Quick Sort + Column Picker + Refresh */}
             <div className="flex flex-wrap items-center gap-1.5">
               <div className="surface-well p-0.5 rounded-lg inline-flex items-center gap-0.5">
                 {STAFF_SORT_OPTIONS.map((opt) => {
@@ -2271,6 +2668,18 @@ export const SquadView: React.FC<SquadViewProps> = ({
                   );
                 })}
               </div>
+
+              <TableColumnPicker
+                columns={STAFF_COLUMNS}
+                visibleSet={staffCols.visibleSet}
+                onToggle={staffCols.toggleColumn}
+                onResetDefaults={staffCols.setDefaults}
+                onShowAll={staffCols.showAll}
+                onSetMinimal={staffCols.setMinimal}
+                visibleCount={staffCols.visibleCount}
+                totalCount={staffCols.totalCount}
+                dark={dark}
+              />
 
               <button
                 type="button"
@@ -2346,7 +2755,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                         </button>
                       </th>
                     )}
-                    <th className={`py-2 ${staffSelectable ? "px-2.5" : "pl-3.5 pr-2.5"}`}>
+                    <th className={`py-2 min-w-[180px] whitespace-nowrap ${staffSelectable ? "px-2.5" : "pl-3.5 pr-2.5"}`}>
                       <button
                         type="button"
                         onClick={() => toggleStaffSort("name")}
@@ -2356,55 +2765,320 @@ export const SquadView: React.FC<SquadViewProps> = ({
                             : "hover:text-[var(--ink-primary)]"
                         }`}
                       >
-                        <span>Nhân sự &amp; Chức vụ</span>
+                        <span>Nhân sự</span>
                         {renderStaffSortIcon("name")}
                       </button>
                     </th>
-                    <th className="py-2 px-2 w-12 text-right">Tuổi</th>
-                    <th className="py-2 px-2 w-28">Quốc tịch</th>
-                    <th className="py-2 px-2 w-14 text-right">
-                      <button
-                        type="button"
-                        onClick={() => toggleStaffSort("ca")}
-                        className={`group/sort inline-flex items-center justify-end gap-1 cursor-pointer transition ${
-                          staffSortBy === "ca"
-                            ? "text-accent"
-                            : "hover:text-[var(--ink-primary)]"
-                        }`}
+
+                    {showStaffCol("job") && (
+                      <th className="py-2 px-2 min-w-[135px] whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleStaffSort("job")}
+                          className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                            staffSortBy === "job"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Chức danh</span>
+                          {renderStaffSortIcon("job")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showStaffCol("nationality") && (
+                      <th className="py-2 px-2 w-28 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleStaffSort("nationality")}
+                          className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                            staffSortBy === "nationality"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Quốc tịch</span>
+                          {renderStaffSortIcon("nationality")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showStaffCol("age") && (
+                      <th className="py-2 px-2 w-14 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleStaffSort("age")}
+                          className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
+                            staffSortBy === "age"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Tuổi</span>
+                          {renderStaffSortIcon("age")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showStaffCol("ca") && (
+                      <th className="py-2 px-2 w-14 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleStaffSort("ca")}
+                          className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
+                            staffSortBy === "ca"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>CA</span>
+                          {renderStaffSortIcon("ca")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showStaffCol("pa") && (
+                      <th className="py-2 px-2 w-14 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleStaffSort("pa")}
+                          className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
+                            staffSortBy === "pa"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>PA</span>
+                          {renderStaffSortIcon("pa")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showStaffCol("gap") && (
+                      <th className="py-2 px-2 w-16 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleStaffSort("gap")}
+                          className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
+                            staffSortBy === "gap"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Gap</span>
+                          {renderStaffSortIcon("gap")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showStaffCol("reputation") && (
+                      <th className="py-2 px-2 w-24 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleStaffSort("reputation")}
+                          className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
+                            staffSortBy === "reputation"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Danh tiếng</span>
+                          {renderStaffSortIcon("reputation")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showStaffCol("wage") && (
+                      <th className="py-2 px-2 w-28 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleStaffSort("wage")}
+                          className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
+                            staffSortBy === "wage"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Lương tuần</span>
+                          {renderStaffSortIcon("wage")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showStaffCol("ddm") && (
+                      <th
+                        className="py-2 px-2 text-right whitespace-nowrap"
+                        title="DDM: Quyết tâm · Kỷ luật · Động viên"
                       >
-                        <span>CA</span>
-                        {renderStaffSortIcon("ca")}
-                      </button>
-                    </th>
-                    <th className="py-2 px-2 w-14 text-right">
-                      <button
-                        type="button"
-                        onClick={() => toggleStaffSort("pa")}
-                        className={`group/sort inline-flex items-center justify-end gap-1 cursor-pointer transition ${
-                          staffSortBy === "pa"
-                            ? "text-accent"
-                            : "hover:text-[var(--ink-primary)]"
-                        }`}
-                      >
-                        <span>PA</span>
-                        {renderStaffSortIcon("pa")}
-                      </button>
-                    </th>
-                    <th className="py-2 px-2 w-24 text-right">
-                      <button
-                        type="button"
-                        onClick={() => toggleStaffSort("reputation")}
-                        className={`group/sort inline-flex items-center justify-end gap-1 cursor-pointer transition ${
-                          staffSortBy === "reputation"
-                            ? "text-accent"
-                            : "hover:text-[var(--ink-primary)]"
-                        }`}
-                      >
-                        <span>Danh tiếng</span>
-                        {renderStaffSortIcon("reputation")}
-                      </button>
-                    </th>
-                    <th className="py-2 px-2 w-28 text-right">Lương</th>
+                        <button
+                          type="button"
+                          onClick={() => toggleStaffSort("ddm")}
+                          className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
+                            staffSortBy === "ddm"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>DDM</span>
+                          {renderStaffSortIcon("ddm")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showStaffCol("attacking") && (
+                      <th className="py-2 px-2 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleStaffSort("attacking")}
+                          className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
+                            staffSortBy === "attacking"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Tấn công</span>
+                          {renderStaffSortIcon("attacking")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showStaffCol("defending") && (
+                      <th className="py-2 px-2 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleStaffSort("defending")}
+                          className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
+                            staffSortBy === "defending"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Phòng ngự</span>
+                          {renderStaffSortIcon("defending")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showStaffCol("tactical") && (
+                      <th className="py-2 px-2 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleStaffSort("tactical")}
+                          className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
+                            staffSortBy === "tactical"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Chiến thuật</span>
+                          {renderStaffSortIcon("tactical")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showStaffCol("technical") && (
+                      <th className="py-2 px-2 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleStaffSort("technical")}
+                          className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
+                            staffSortBy === "technical"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Kỹ thuật</span>
+                          {renderStaffSortIcon("technical")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showStaffCol("fitness") && (
+                      <th className="py-2 px-2 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleStaffSort("fitness")}
+                          className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
+                            staffSortBy === "fitness"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Thể lực</span>
+                          {renderStaffSortIcon("fitness")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showStaffCol("goalkeeping") && (
+                      <th className="py-2 px-2 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleStaffSort("goalkeeping")}
+                          className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
+                            staffSortBy === "goalkeeping"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Thủ môn</span>
+                          {renderStaffSortIcon("goalkeeping")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showStaffCol("youngsters") && (
+                      <th className="py-2 px-2 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleStaffSort("youngsters")}
+                          className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
+                            staffSortBy === "youngsters"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Đào tạo trẻ</span>
+                          {renderStaffSortIcon("youngsters")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showStaffCol("peopleMgmt") && (
+                      <th className="py-2 px-2 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleStaffSort("peopleMgmt")}
+                          className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
+                            staffSortBy === "peopleMgmt"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Quản lý NS</span>
+                          {renderStaffSortIcon("peopleMgmt")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showStaffCol("uid") && (
+                      <th className="py-2 px-2 w-24 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleStaffSort("uid")}
+                          className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
+                            staffSortBy === "uid"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>UID</span>
+                          {renderStaffSortIcon("uid")}
+                        </button>
+                      </th>
+                    )}
+
                     <th className="py-2 pr-3 pl-1 w-6" />
                   </tr>
                 </thead>
@@ -2413,8 +3087,16 @@ export const SquadView: React.FC<SquadViewProps> = ({
                   {staffRows.map((m) => {
                     const effPa = effectivePotential(m.pa);
                     const paBadge = formatPotentialBadge(m.pa);
+                    const staffGap =
+                      m.ca > 0 && effPa > 0 ? Math.max(0, effPa - m.ca) : null;
+                    const ddmStats = getStaffDdmStats(m);
                     const isStaffSelected =
                       staffSelectable && selectedStaffKeys.has(m.refKey);
+                    const showJobInSub = !showStaffCol("job");
+                    const showNatInSub =
+                      !showStaffCol("nationality") && Boolean(m.nationality);
+                    const showUidInSub = !showStaffCol("uid");
+                    const hasNameSub = showJobInSub || showNatInSub || showUidInSub;
                     return (
                       <tr
                         key={m.refKey}
@@ -2467,10 +3149,13 @@ export const SquadView: React.FC<SquadViewProps> = ({
                           </td>
                         )}
 
-                        {/* Name + Job + Board Badge */}
+                        {/* Name + Board Badge + Compact Contextual Subtitle */}
                         <td className={`py-1.5 ${staffSelectable ? "px-2.5" : "pl-3.5 pr-2.5"}`}>
                           <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="text-[12.5px] font-semibold ink-primary truncate leading-tight">
+                            <span
+                              className="text-[12.5px] font-semibold ink-primary truncate leading-tight max-w-[200px]"
+                              title={m.name}
+                            >
                               {m.name}
                             </span>
                             {m.isBoard && (
@@ -2485,84 +3170,253 @@ export const SquadView: React.FC<SquadViewProps> = ({
                               </span>
                             )}
                           </div>
-                          <div className="flex items-center gap-1.5 text-[10.5px] ink-muted mt-0.5 leading-tight">
-                            <span className="truncate ink-secondary">
-                              {m.job || (m.isBoard ? "Ban lãnh đạo" : "Ban huấn luyện")}
-                            </span>
-                            <span className="font-mono-code tabular-nums shrink-0">
-                              · #{m.uid}
-                            </span>
-                          </div>
-                        </td>
-
-                        {/* Age */}
-                        <td className="py-1.5 px-2 text-right text-[12px] tabular-nums ink-secondary">
-                          {m.age > 0 ? m.age : "—"}
-                        </td>
-
-                        {/* Nationality */}
-                        <td className="py-1.5 px-2 text-[11.5px] ink-secondary truncate max-w-[120px]">
-                          {m.nationality || "—"}
-                        </td>
-
-                        {/* CA */}
-                        <td className="py-1.5 px-2 text-right">
-                          <span
-                            className={`text-[13px] font-bold tabular-nums ${
-                              m.ca >= 165
-                                ? "text-accent"
-                                : m.ca >= 140
-                                ? dark
-                                  ? "text-sky-400"
-                                  : "text-sky-600"
-                                : "ink-primary"
-                            }`}
-                          >
-                            {m.ca > 0 ? m.ca : "—"}
-                          </span>
-                        </td>
-
-                        {/* PA */}
-                        <td className="py-1.5 px-2 text-right">
-                          {m.pa === 0 ? (
-                            <span className="text-[12px] ink-muted tabular-nums">—</span>
-                          ) : paBadge.isDynamic ? (
-                            <span
-                              title={
-                                paBadge.rangeText
-                                  ? `Tiềm năng động: ${paBadge.rangeText} (ước tính ${effPa})`
-                                  : `Tiềm năng động ${m.pa}`
-                              }
-                              className={`inline-flex items-center px-1.5 py-0.5 rounded-[5px] text-[11px] font-bold tabular-nums leading-none ${
-                                dark
-                                  ? "bg-violet-400/16 text-violet-300"
-                                  : "bg-violet-500/14 text-violet-700"
-                              }`}
-                            >
-                              {m.pa}
-                            </span>
-                          ) : (
-                            <span
-                              className={`text-[13px] font-semibold tabular-nums ${
-                                dark ? "text-sky-400" : "text-sky-600"
-                              }`}
-                            >
-                              {paBadge.label}
-                            </span>
+                          {hasNameSub && (
+                            <div className="flex items-center gap-1 text-[10.5px] ink-muted mt-0.5 leading-tight">
+                              {showJobInSub && (
+                                <span className="truncate ink-secondary max-w-[160px]">
+                                  {m.job || (m.isBoard ? "Ban lãnh đạo" : "Ban huấn luyện")}
+                                </span>
+                              )}
+                              {showNatInSub && (
+                                <span className="truncate max-w-[115px]">
+                                  {showJobInSub ? "· " : ""}
+                                  {m.nationality}
+                                </span>
+                              )}
+                              {showUidInSub && (
+                                <span className="font-mono-code tabular-nums shrink-0">
+                                  {showJobInSub || showNatInSub ? "· " : ""}#{m.uid}
+                                </span>
+                              )}
+                            </div>
                           )}
                         </td>
 
+                        {/* Job */}
+                        {showStaffCol("job") && (
+                          <td
+                            className="py-1.5 px-2 text-[11.5px] ink-secondary truncate max-w-[170px] whitespace-nowrap"
+                            title={m.job || (m.isBoard ? "Ban lãnh đạo" : "Ban huấn luyện")}
+                          >
+                            {m.job || (m.isBoard ? "Ban lãnh đạo" : "Ban huấn luyện")}
+                          </td>
+                        )}
+
+                        {/* Nationality */}
+                        {showStaffCol("nationality") && (
+                          <td
+                            className="py-1.5 px-2 text-[11.5px] ink-secondary truncate max-w-[125px] whitespace-nowrap"
+                            title={m.nationality || undefined}
+                          >
+                            {m.nationality || "—"}
+                          </td>
+                        )}
+
+                        {/* Age */}
+                        {showStaffCol("age") && (
+                          <td className="py-1.5 px-2 text-right text-[12px] tabular-nums ink-secondary whitespace-nowrap">
+                            {m.age > 0 ? m.age : "—"}
+                          </td>
+                        )}
+
+                        {/* CA */}
+                        {showStaffCol("ca") && (
+                          <td className="py-1.5 px-2 text-right whitespace-nowrap">
+                            <span
+                              className={`text-[13px] font-bold tabular-nums ${
+                                m.ca >= 165
+                                  ? "text-accent"
+                                  : m.ca >= 140
+                                  ? dark
+                                    ? "text-sky-400"
+                                    : "text-sky-600"
+                                  : "ink-primary"
+                              }`}
+                            >
+                              {m.ca > 0 ? m.ca : "—"}
+                            </span>
+                          </td>
+                        )}
+
+                        {/* PA */}
+                        {showStaffCol("pa") && (
+                          <td className="py-1.5 px-2 text-right whitespace-nowrap">
+                            {m.pa === 0 ? (
+                              <span className="text-[12px] ink-muted tabular-nums">—</span>
+                            ) : paBadge.isDynamic ? (
+                              <span
+                                title={
+                                  paBadge.rangeText
+                                    ? `Tiềm năng động: ${paBadge.rangeText} (ước tính ${effPa})`
+                                    : `Tiềm năng động ${m.pa}`
+                                }
+                                className={`inline-flex items-center px-1.5 py-0.5 rounded-[5px] text-[11px] font-bold tabular-nums leading-none ${
+                                  dark
+                                    ? "bg-violet-400/16 text-violet-300"
+                                    : "bg-violet-500/14 text-violet-700"
+                                }`}
+                              >
+                                {m.pa}
+                              </span>
+                            ) : (
+                              <span
+                                className={`text-[13px] font-semibold tabular-nums ${
+                                  dark ? "text-sky-400" : "text-sky-600"
+                                }`}
+                              >
+                                {paBadge.label}
+                              </span>
+                            )}
+                          </td>
+                        )}
+
+                        {/* Gap (PA - CA) */}
+                        {showStaffCol("gap") && (
+                          <td className="py-1.5 px-2 text-right whitespace-nowrap">
+                            {staffGap === null ? (
+                              <span className="text-[11.5px] ink-muted tabular-nums">—</span>
+                            ) : (
+                              <span
+                                className={`text-[11.5px] font-semibold tabular-nums ${
+                                  staffGap > 0 ? "ink-secondary" : "text-accent"
+                                }`}
+                              >
+                                {staffGap > 0 ? `+${staffGap}` : "Max"}
+                              </span>
+                            )}
+                          </td>
+                        )}
+
                         {/* Reputation */}
-                        <td className="py-1.5 px-2 text-right text-[12px] font-medium tabular-nums ink-secondary">
-                          {m.reputation > 0
-                            ? m.reputation.toLocaleString("en-US")
-                            : "—"}
-                        </td>
+                        {showStaffCol("reputation") && (
+                          <td className="py-1.5 px-2 text-right text-[12px] font-medium tabular-nums ink-secondary whitespace-nowrap">
+                            {m.reputation > 0
+                              ? m.reputation.toLocaleString("en-US")
+                              : "—"}
+                          </td>
+                        )}
 
                         {/* Wage */}
-                        <td className="py-1.5 px-2 text-right text-[11.5px] tabular-nums ink-muted whitespace-nowrap">
-                          {formatWeeklyWage(m.wage, currencySymbol) || "—"}
-                        </td>
+                        {showStaffCol("wage") && (
+                          <td className="py-1.5 px-2 text-right text-[11.5px] tabular-nums ink-muted whitespace-nowrap">
+                            {formatWeeklyWage(m.wage, currencySymbol) || "—"}
+                          </td>
+                        )}
+
+                        {/* DDM (Determination · Discipline · Motivating) */}
+                        {showStaffCol("ddm") && (
+                          <td className="py-1.5 px-2 text-right whitespace-nowrap">
+                            {ddmStats ? (
+                              <div
+                                className="inline-flex items-center justify-end gap-1 font-mono-code tabular-nums"
+                                title={`Quyết tâm ${ddmStats.det} · Kỷ luật ${ddmStats.disc} · Động viên ${ddmStats.mot} (TB ${ddmStats.avg.toFixed(1)})`}
+                              >
+                                <span
+                                  className={`px-1.5 py-0.5 rounded-[5px] text-[10.5px] font-bold leading-none ${getCoachingAttrPillClass(
+                                    Math.round(ddmStats.avg),
+                                    true,
+                                    dark
+                                  )}`}
+                                >
+                                  {ddmStats.avg.toFixed(1)}
+                                </span>
+                                <span className="text-[10.5px] ink-muted">
+                                  {ddmStats.det}·{ddmStats.disc}·{ddmStats.mot}
+                                </span>
+                              </div>
+                            ) : (
+                              <span className="text-[11.5px] ink-muted">—</span>
+                            )}
+                          </td>
+                        )}
+
+                        {/* Coaching Attribute Columns */}
+                        {showStaffCol("attacking") && (
+                          <td className="py-1.5 px-2 text-right whitespace-nowrap">
+                            {renderStaffCoachingStatCell(
+                              getStaffCoachingAttrValue(m, "attacking"),
+                              "Tấn công",
+                              dark
+                            )}
+                          </td>
+                        )}
+
+                        {showStaffCol("defending") && (
+                          <td className="py-1.5 px-2 text-right whitespace-nowrap">
+                            {renderStaffCoachingStatCell(
+                              getStaffCoachingAttrValue(m, "defending"),
+                              "Phòng ngự",
+                              dark
+                            )}
+                          </td>
+                        )}
+
+                        {showStaffCol("tactical") && (
+                          <td className="py-1.5 px-2 text-right whitespace-nowrap">
+                            {renderStaffCoachingStatCell(
+                              getStaffCoachingAttrValue(m, "tactical"),
+                              "Chiến thuật",
+                              dark
+                            )}
+                          </td>
+                        )}
+
+                        {showStaffCol("technical") && (
+                          <td className="py-1.5 px-2 text-right whitespace-nowrap">
+                            {renderStaffCoachingStatCell(
+                              getStaffCoachingAttrValue(m, "technical"),
+                              "Kỹ thuật",
+                              dark
+                            )}
+                          </td>
+                        )}
+
+                        {showStaffCol("fitness") && (
+                          <td className="py-1.5 px-2 text-right whitespace-nowrap">
+                            {renderStaffCoachingStatCell(
+                              getStaffCoachingAttrValue(m, "fitness"),
+                              "Thể lực",
+                              dark
+                            )}
+                          </td>
+                        )}
+
+                        {showStaffCol("goalkeeping") && (
+                          <td className="py-1.5 px-2 text-right whitespace-nowrap">
+                            {renderStaffCoachingStatCell(
+                              getStaffCoachingAttrValue(m, "goalkeeping"),
+                              "Thủ môn",
+                              dark
+                            )}
+                          </td>
+                        )}
+
+                        {showStaffCol("youngsters") && (
+                          <td className="py-1.5 px-2 text-right whitespace-nowrap">
+                            {renderStaffCoachingStatCell(
+                              getStaffCoachingAttrValue(m, "youngsters"),
+                              "Đào tạo trẻ",
+                              dark
+                            )}
+                          </td>
+                        )}
+
+                        {showStaffCol("peopleMgmt") && (
+                          <td className="py-1.5 px-2 text-right whitespace-nowrap">
+                            {renderStaffCoachingStatCell(
+                              getStaffCoachingAttrValue(m, "peopleMgmt"),
+                              "Quản lý NS",
+                              dark
+                            )}
+                          </td>
+                        )}
+
+                        {/* UID */}
+                        {showStaffCol("uid") && (
+                          <td className="py-1.5 px-2 text-right font-mono-code text-[11px] tabular-nums ink-muted whitespace-nowrap">
+                            #{m.uid}
+                          </td>
+                        )}
 
                         {/* Action Arrow */}
                         <td className="py-1.5 pr-3 pl-1 text-right">
@@ -2578,7 +3432,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                   {staffRows.length === 0 && (
                     <tr>
                       <td
-                        colSpan={staffSelectable ? 9 : 8}
+                        colSpan={staffColSpan}
                         className="py-16 px-6 text-center"
                       >
                         {staffLoading ? (
@@ -3186,6 +4040,19 @@ export const SquadView: React.FC<SquadViewProps> = ({
                   )}
                 </div>
 
+                {/* Column Picker */}
+                <TableColumnPicker
+                  columns={PLAYER_COLUMNS}
+                  visibleSet={playerCols.visibleSet}
+                  onToggle={playerCols.toggleColumn}
+                  onResetDefaults={playerCols.setDefaults}
+                  onShowAll={playerCols.showAll}
+                  onSetMinimal={playerCols.setMinimal}
+                  visibleCount={playerCols.visibleCount}
+                  totalCount={playerCols.totalCount}
+                  dark={dark}
+                />
+
                 {/* Compact Refresh */}
                 <button
                   type="button"
@@ -3369,22 +4236,24 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       </button>
                     </th>
 
-                    <th className="py-2 px-1.5 w-9">
-                      <button
-                        type="button"
-                        onClick={() => toggleSort("squadNumber")}
-                        className={`group/sort inline-flex items-center gap-0.5 cursor-pointer transition ${
-                          sortBy === "squadNumber"
-                            ? "text-accent"
-                            : "hover:text-[var(--ink-primary)]"
-                        }`}
-                      >
-                        <span>#</span>
-                        {renderSortIcon("squadNumber")}
-                      </button>
-                    </th>
+                    {showPlayerCol("squadNumber") && (
+                      <th className="py-2 px-1.5 w-10 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleSort("squadNumber")}
+                          className={`group/sort inline-flex items-center gap-0.5 cursor-pointer transition ${
+                            sortBy === "squadNumber"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>#</span>
+                          {renderSortIcon("squadNumber")}
+                        </button>
+                      </th>
+                    )}
 
-                    <th className="py-2 px-2.5 min-w-[205px]">
+                    <th className="py-2 px-2.5 min-w-[205px] whitespace-nowrap">
                       <button
                         type="button"
                         onClick={() => toggleSort("name")}
@@ -3399,92 +4268,309 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       </button>
                     </th>
 
-                    <th className="py-2 px-1.5 w-12 text-right">
-                      <button
-                        type="button"
-                        onClick={() => toggleSort("age")}
-                        className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
-                          sortBy === "age"
-                            ? "text-accent"
-                            : "hover:text-[var(--ink-primary)]"
-                        }`}
-                      >
-                        <span>Tuổi</span>
-                        {renderSortIcon("age")}
-                      </button>
-                    </th>
-
-                    <th className="py-2 px-1.5 w-13 text-right">
-                      <button
-                        type="button"
-                        onClick={() => toggleSort("ca")}
-                        className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
-                          sortBy === "ca"
-                            ? "text-accent"
-                            : "hover:text-[var(--ink-primary)]"
-                        }`}
-                      >
-                        <span>CA</span>
-                        {renderSortIcon("ca")}
-                      </button>
-                    </th>
-
-                    <th className="py-2 px-1.5 w-14 text-right">
-                      <button
-                        type="button"
-                        onClick={() => toggleSort("pa")}
-                        className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
-                          sortBy === "pa"
-                            ? "text-accent"
-                            : "hover:text-[var(--ink-primary)]"
-                        }`}
-                      >
-                        <span>PA</span>
-                        {renderSortIcon("pa")}
-                      </button>
-                    </th>
-
-                    <th className="py-2 px-2 w-24">
-                      <button
-                        type="button"
-                        onClick={() => toggleSort("gap")}
-                        className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
-                          sortBy === "gap"
-                            ? "text-accent"
-                            : "hover:text-[var(--ink-primary)]"
-                        }`}
-                      >
-                        <span>Phát triển</span>
-                        {renderSortIcon("gap")}
-                      </button>
-                    </th>
-
-                    {hasFitnessData && (
-                      <th className="py-2 px-2 w-32">
+                    {showPlayerCol("position") && (
+                      <th className="py-2 px-2 whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleSort("condition")}
+                          onClick={() => toggleSort("position")}
+                          className={`group/sort inline-flex items-center gap-0.5 cursor-pointer transition ${
+                            sortBy === "position"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Vị trí</span>
+                          {renderSortIcon("position")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showPlayerCol("nationality") && (
+                      <th className="py-2 px-2 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleSort("nationality")}
+                          className={`group/sort inline-flex items-center gap-0.5 cursor-pointer transition ${
+                            sortBy === "nationality"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Quốc tịch</span>
+                          {renderSortIcon("nationality")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showPlayerCol("age") && (
+                      <th className="py-2 px-1.5 w-12 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleSort("age")}
+                          className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
+                            sortBy === "age"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Tuổi</span>
+                          {renderSortIcon("age")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showPlayerCol("height") && (
+                      <th className="py-2 px-2 w-20 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleSort("height")}
+                          className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
+                            sortBy === "height"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Chiều cao</span>
+                          {renderSortIcon("height")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showPlayerCol("ca") && (
+                      <th className="py-2 px-1.5 w-13 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleSort("ca")}
+                          className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
+                            sortBy === "ca"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>CA</span>
+                          {renderSortIcon("ca")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showPlayerCol("pa") && (
+                      <th className="py-2 px-1.5 w-14 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleSort("pa")}
+                          className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
+                            sortBy === "pa"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>PA</span>
+                          {renderSortIcon("pa")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showPlayerCol("gap") && (
+                      <th className="py-2 px-2 w-24 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleSort("gap")}
                           className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
-                            sortBy === "condition"
+                            sortBy === "gap"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Phát triển</span>
+                          {renderSortIcon("gap")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showPlayerCol("reputation") && (
+                      <th className="py-2 px-2 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleSort("reputation")}
+                          className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
+                            sortBy === "reputation"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Danh tiếng</span>
+                          {renderSortIcon("reputation")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showPlayerCol("value") && (
+                      <th className="py-2 px-2 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleSort("value")}
+                          className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
+                            sortBy === "value"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Giá trị</span>
+                          {renderSortIcon("value")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showPlayerCol("fitness") && (
+                      <th className="py-2 px-2 w-32 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleSort("fitness")}
+                          className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                            sortBy === "fitness"
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
                         >
                           <span>Thể lực</span>
-                          {renderSortIcon("condition")}
+                          {renderSortIcon("fitness")}
                         </button>
                       </th>
                     )}
 
-                    {hasContractData && (
-                      <th className="py-2 px-2 w-24 text-right whitespace-nowrap">
-                        Lương / HĐ
+                    {showPlayerCol("sharpness") && (
+                      <th className="py-2 px-2 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleSort("sharpness")}
+                          className={`group/sort inline-flex items-center gap-0.5 cursor-pointer transition ${
+                            sortBy === "sharpness"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Độ bén</span>
+                          {renderSortIcon("sharpness")}
+                        </button>
                       </th>
                     )}
 
-                    {showHeightColumn && (
-                      <th className="py-2 px-2.5 w-20 text-right whitespace-nowrap">
-                        Chiều cao
+                    {showPlayerCol("fatigue") && (
+                      <th className="py-2 px-2 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleSort("fatigue")}
+                          className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
+                            sortBy === "fatigue"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Mệt mỏi</span>
+                          {renderSortIcon("fatigue")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showPlayerCol("morale") && (
+                      <th className="py-2 px-2 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleSort("morale")}
+                          className={`group/sort inline-flex items-center gap-0.5 cursor-pointer transition ${
+                            sortBy === "morale"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Tinh thần</span>
+                          {renderSortIcon("morale")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showPlayerCol("status") && (
+                      <th className="py-2 px-2 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleSort("status")}
+                          className={`group/sort inline-flex items-center gap-0.5 cursor-pointer transition ${
+                            sortBy === "status"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Tình trạng</span>
+                          {renderSortIcon("status")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showPlayerCol("wageContract") && (
+                      <th className="py-2 px-2 w-24 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleSort("wageContract")}
+                          className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
+                            sortBy === "wageContract"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Lương / HĐ</span>
+                          {renderSortIcon("wageContract")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showPlayerCol("wage") && (
+                      <th className="py-2 px-2 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleSort("wage")}
+                          className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
+                            sortBy === "wage"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Lương tuần</span>
+                          {renderSortIcon("wage")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showPlayerCol("contractExpiry") && (
+                      <th className="py-2 px-2 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleSort("contractExpiry")}
+                          className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
+                            sortBy === "contractExpiry"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Hạn HĐ</span>
+                          {renderSortIcon("contractExpiry")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showPlayerCol("uid") && (
+                      <th className="py-2 px-2 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleSort("uid")}
+                          className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
+                            sortBy === "uid"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>UID</span>
+                          {renderSortIcon("uid")}
+                        </button>
                       </th>
                     )}
 
@@ -3566,9 +4652,11 @@ export const SquadView: React.FC<SquadViewProps> = ({
                         </td>
 
                         {/* Squad Number */}
-                        <td className="py-1.5 px-1.5 text-[11.5px] font-semibold tabular-nums ink-secondary">
-                          {p.squadNumber > 0 ? p.squadNumber : "—"}
-                        </td>
+                        {showPlayerCol("squadNumber") && (
+                          <td className="py-1.5 px-1.5 text-[11.5px] font-semibold tabular-nums ink-secondary whitespace-nowrap">
+                            {p.squadNumber > 0 ? p.squadNumber : "—"}
+                          </td>
+                        )}
 
                         {/* Player Identity + Position + Status Micro-Pills */}
                         <td className="py-1.5 px-2.5">
@@ -3651,115 +4739,174 @@ export const SquadView: React.FC<SquadViewProps> = ({
                             {p.nationality && (
                               <span className="truncate">· {p.nationality}</span>
                             )}
-                            {!showHeightColumn && p.height > 0 && (
+                            {!showPlayerCol("height") && p.height > 0 && (
                               <span className="shrink-0">· {p.height}cm</span>
                             )}
                           </div>
                         </td>
 
+                        {/* Standalone Position */}
+                        {showPlayerCol("position") && (
+                          <td className="py-1.5 px-2 whitespace-nowrap">
+                            {p.position ? (
+                              <span
+                                className={`inline-flex items-center px-1.5 py-0.5 rounded-[5px] text-[10px] font-bold tracking-tight leading-none ${getPositionBadgeClass(
+                                  posLine,
+                                  dark
+                                )}`}
+                              >
+                                {p.position}
+                              </span>
+                            ) : (
+                              <span className="text-[11.5px] ink-muted">—</span>
+                            )}
+                          </td>
+                        )}
+
+                        {/* Standalone Nationality */}
+                        {showPlayerCol("nationality") && (
+                          <td
+                            className="py-1.5 px-2 text-[11.5px] ink-secondary truncate max-w-[125px] whitespace-nowrap"
+                            title={p.nationality || undefined}
+                          >
+                            {p.nationality || "—"}
+                          </td>
+                        )}
+
                         {/* Age */}
-                        <td className="py-1.5 px-1.5 text-right text-[12px] font-medium tabular-nums ink-secondary">
-                          {typeof p.age === "number" && p.age > 0 ? p.age : "—"}
-                        </td>
+                        {showPlayerCol("age") && (
+                          <td className="py-1.5 px-1.5 text-right text-[12px] font-medium tabular-nums ink-secondary whitespace-nowrap">
+                            {typeof p.age === "number" && p.age > 0 ? p.age : "—"}
+                          </td>
+                        )}
+
+                        {/* Standalone Height */}
+                        {showPlayerCol("height") && (
+                          <td className="py-1.5 px-2 text-right text-[11.5px] tabular-nums ink-secondary whitespace-nowrap">
+                            {p.height > 0 ? `${p.height} cm` : "—"}
+                          </td>
+                        )}
 
                         {/* CA */}
-                        <td className="py-1.5 px-1.5 text-right">
-                          <span
-                            className={`text-[13px] font-bold tabular-nums ${
-                              p.ca >= 165
-                                ? "text-accent"
-                                : p.ca >= 145
-                                ? dark
-                                  ? "text-sky-400"
-                                  : "text-sky-600"
-                                : "ink-primary"
-                            }`}
-                          >
-                            {p.ca}
-                          </span>
-                        </td>
+                        {showPlayerCol("ca") && (
+                          <td className="py-1.5 px-1.5 text-right whitespace-nowrap">
+                            <span
+                              className={`text-[13px] font-bold tabular-nums ${
+                                p.ca >= 165
+                                  ? "text-accent"
+                                  : p.ca >= 145
+                                  ? dark
+                                    ? "text-sky-400"
+                                    : "text-sky-600"
+                                  : "ink-primary"
+                              }`}
+                            >
+                              {p.ca}
+                            </span>
+                          </td>
+                        )}
 
                         {/* PA (Negative Dynamic PA Aware) */}
-                        <td className="py-1.5 px-1.5 text-right">
-                          {paBadge.isDynamic ? (
-                            <span
-                              title={
-                                paBadge.rangeText
-                                  ? `Tiềm năng động: ${paBadge.rangeText} (ước tính ${effPa})`
-                                  : `Tiềm năng động ${p.pa}`
-                              }
-                              className={`inline-flex items-center px-1.5 py-0.5 rounded-[5px] text-[11px] font-bold tabular-nums leading-none ${
-                                dark
-                                  ? "bg-violet-400/16 text-violet-300"
-                                  : "bg-violet-500/14 text-violet-700"
-                              }`}
-                            >
-                              {p.pa}
-                            </span>
-                          ) : (
-                            <span
-                              className={`text-[13px] font-semibold tabular-nums ${
-                                dark ? "text-sky-400" : "text-sky-600"
-                              }`}
-                            >
-                              {paBadge.label}
-                            </span>
-                          )}
-                        </td>
-
-                        {/* Development Dual Bar */}
-                        <td className="py-1.5 px-2">
-                          <div className="flex items-center gap-1.5">
-                            <div className="flex-1 h-[4px] rounded-full surface-well overflow-hidden relative min-w-[44px]">
-                              <div
-                                className={`absolute inset-y-0 left-0 rounded-full ${
-                                  paBadge.isDynamic
-                                    ? dark
-                                      ? "bg-violet-400/45"
-                                      : "bg-violet-500/38"
-                                    : dark
-                                    ? "bg-sky-400/40"
-                                    : "bg-sky-500/35"
-                                }`}
-                                style={{ width: `${paWidth}%` }}
-                              />
-                              <div
-                                className="absolute inset-y-0 left-0 rounded-full"
-                                style={{
-                                  width: `${caWidth}%`,
-                                  backgroundColor: "var(--accent)",
-                                }}
-                              />
-                            </div>
+                        {showPlayerCol("pa") && (
+                          <td className="py-1.5 px-1.5 text-right whitespace-nowrap">
                             {paBadge.isDynamic ? (
                               <span
                                 title={
                                   paBadge.rangeText
-                                    ? `PA động ${paBadge.label}`
-                                    : `PA động ${p.pa}`
+                                    ? `Tiềm năng động: ${paBadge.rangeText} (ước tính ${effPa})`
+                                    : `Tiềm năng động ${p.pa}`
                                 }
-                                className={`px-1 py-0.5 rounded-[4px] text-[9.5px] font-semibold whitespace-nowrap leading-none shrink-0 ${
+                                className={`inline-flex items-center px-1.5 py-0.5 rounded-[5px] text-[11px] font-bold tabular-nums leading-none ${
                                   dark
-                                    ? "bg-violet-400/14 text-violet-300"
-                                    : "bg-violet-500/12 text-violet-700"
+                                    ? "bg-violet-400/16 text-violet-300"
+                                    : "bg-violet-500/14 text-violet-700"
                                 }`}
                               >
-                                Động
+                                {p.pa}
                               </span>
                             ) : (
                               <span
-                                className={`text-[11px] font-semibold tabular-nums w-8 text-right shrink-0 ${
-                                  gap > 0 ? "ink-secondary" : "text-accent"
+                                className={`text-[13px] font-semibold tabular-nums ${
+                                  dark ? "text-sky-400" : "text-sky-600"
                                 }`}
                               >
-                                {gap > 0 ? `+${gap}` : "Max"}
+                                {paBadge.label}
                               </span>
                             )}
-                          </div>
-                        </td>
+                          </td>
+                        )}
 
-                        {/* Condition / Sharpness / Morale (Bridge v3.0+) */}
-                        {hasFitnessData && (
+                        {/* Development Dual Bar */}
+                        {showPlayerCol("gap") && (
+                          <td className="py-1.5 px-2 whitespace-nowrap">
+                            <div className="flex items-center gap-1.5">
+                              <div className="flex-1 h-[4px] rounded-full surface-well overflow-hidden relative min-w-[44px]">
+                                <div
+                                  className={`absolute inset-y-0 left-0 rounded-full ${
+                                    paBadge.isDynamic
+                                      ? dark
+                                        ? "bg-violet-400/45"
+                                        : "bg-violet-500/38"
+                                      : dark
+                                      ? "bg-sky-400/40"
+                                      : "bg-sky-500/35"
+                                  }`}
+                                  style={{ width: `${paWidth}%` }}
+                                />
+                                <div
+                                  className="absolute inset-y-0 left-0 rounded-full"
+                                  style={{
+                                    width: `${caWidth}%`,
+                                    backgroundColor: "var(--accent)",
+                                  }}
+                                />
+                              </div>
+                              {paBadge.isDynamic ? (
+                                <span
+                                  title={
+                                    paBadge.rangeText
+                                      ? `PA động ${paBadge.label}`
+                                      : `PA động ${p.pa}`
+                                  }
+                                  className={`px-1 py-0.5 rounded-[4px] text-[9.5px] font-semibold whitespace-nowrap leading-none shrink-0 ${
+                                    dark
+                                      ? "bg-violet-400/14 text-violet-300"
+                                      : "bg-violet-500/12 text-violet-700"
+                                  }`}
+                                >
+                                  Động
+                                </span>
+                              ) : (
+                                <span
+                                  className={`text-[11px] font-semibold tabular-nums w-8 text-right shrink-0 ${
+                                    gap > 0 ? "ink-secondary" : "text-accent"
+                                  }`}
+                                >
+                                  {gap > 0 ? `+${gap}` : "Max"}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                        )}
+
+                        {/* Standalone Reputation */}
+                        {showPlayerCol("reputation") && (
+                          <td className="py-1.5 px-2 text-right text-[11.5px] font-medium tabular-nums ink-secondary whitespace-nowrap">
+                            {p.reputation && p.reputation > 0
+                              ? p.reputation.toLocaleString("en-US")
+                              : "—"}
+                          </td>
+                        )}
+
+                        {/* Standalone Market Value */}
+                        {showPlayerCol("value") && (
+                          <td className="py-1.5 px-2 text-right text-[11.5px] font-medium tabular-nums ink-secondary whitespace-nowrap">
+                            {safeValueStr || "—"}
+                          </td>
+                        )}
+
+                        {/* Condition / Sharpness / Morale Combined Cell */}
+                        {showPlayerCol("fitness") && (
                           <td className="py-1.5 px-2">
                             {isZeroFitnessSentinel ||
                             (condPct === null &&
@@ -3833,8 +4980,152 @@ export const SquadView: React.FC<SquadViewProps> = ({
                           </td>
                         )}
 
-                        {/* Wage / Contract Expiry (Bridge v3.0) */}
-                        {hasContractData && (
+                        {/* Standalone Sharpness */}
+                        {showPlayerCol("sharpness") && (
+                          <td className="py-1.5 px-2 whitespace-nowrap">
+                            {sharpPct !== null ? (
+                              <div
+                                className="inline-flex items-center gap-1.5"
+                                title={`Độ bén trận đấu: ${sharpPct}%`}
+                              >
+                                <div className="w-9 h-[3.5px] rounded-full surface-well overflow-hidden shrink-0">
+                                  <div
+                                    className={`h-full rounded-full ${getFitnessBarColor(
+                                      sharpPct,
+                                      dark
+                                    )}`}
+                                    style={{ width: `${sharpPct}%` }}
+                                  />
+                                </div>
+                                <span className="text-[11px] font-semibold tabular-nums ink-primary leading-none">
+                                  {sharpPct}%
+                                </span>
+                              </div>
+                            ) : (
+                              <span className="text-[11.5px] ink-muted">—</span>
+                            )}
+                          </td>
+                        )}
+
+                        {/* Standalone Fatigue (Smart Inverse Color) */}
+                        {showPlayerCol("fatigue") && (
+                          <td className="py-1.5 px-2 text-right whitespace-nowrap">
+                            {typeof p.fatigue === "number" &&
+                            Number.isFinite(p.fatigue) ? (
+                              <span
+                                title={`Mệt mỏi: ${p.fatigue}`}
+                                className={`text-[11.5px] font-semibold tabular-nums ${
+                                  p.fatigue <= 150
+                                    ? dark
+                                      ? "text-emerald-400"
+                                      : "text-emerald-600"
+                                    : p.fatigue >= 500
+                                    ? dark
+                                      ? "text-rose-400"
+                                      : "text-rose-600"
+                                    : p.fatigue >= 300
+                                    ? dark
+                                      ? "text-amber-400"
+                                      : "text-amber-600"
+                                    : "ink-secondary"
+                                }`}
+                              >
+                                {p.fatigue}
+                              </span>
+                            ) : (
+                              <span className="text-[11.5px] ink-muted">—</span>
+                            )}
+                          </td>
+                        )}
+
+                        {/* Standalone Morale */}
+                        {showPlayerCol("morale") && (
+                          <td className="py-1.5 px-2 whitespace-nowrap">
+                            {p.moraleText?.trim() ? (
+                              <span
+                                className={`inline-flex items-center px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold leading-none ${getMoraleToneClass(
+                                  p.moraleText,
+                                  p.morale,
+                                  dark
+                                )}`}
+                                title={
+                                  typeof p.morale === "number" && p.morale > 0
+                                    ? `Tinh thần: ${p.moraleText} (${p.morale}/20)`
+                                    : `Tinh thần: ${p.moraleText}`
+                                }
+                              >
+                                {p.moraleText}
+                              </span>
+                            ) : typeof p.morale === "number" && p.morale > 0 ? (
+                              <span
+                                className={`inline-flex items-center px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold tabular-nums leading-none ${getMoraleToneClass(
+                                  undefined,
+                                  p.morale,
+                                  dark
+                                )}`}
+                              >
+                                {p.morale}/20
+                              </span>
+                            ) : (
+                              <span className="text-[11.5px] ink-muted">—</span>
+                            )}
+                          </td>
+                        )}
+
+                        {/* Standalone Status */}
+                        {showPlayerCol("status") && (
+                          <td className="py-1.5 px-2 whitespace-nowrap">
+                            {injured || suspended || p.isLoanIn ? (
+                              <div className="inline-flex items-center gap-1">
+                                {injured && (
+                                  <span
+                                    title={p.injuryText?.trim() || "Đang chấn thương"}
+                                    className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold leading-none max-w-[120px] ${
+                                      dark
+                                        ? "bg-rose-400/16 text-rose-300"
+                                        : "bg-rose-500/15 text-rose-700"
+                                    }`}
+                                  >
+                                    <HeartPulse className="w-2.5 h-2.5 shrink-0" />
+                                    <span className="truncate">
+                                      {p.injuryText?.trim() || "CT"}
+                                    </span>
+                                  </span>
+                                )}
+                                {suspended && (
+                                  <span
+                                    title={`Đang bị treo giò (${p.suspensions} trận)`}
+                                    className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold leading-none ${
+                                      dark
+                                        ? "bg-amber-400/16 text-amber-300"
+                                        : "bg-amber-500/15 text-amber-700"
+                                    }`}
+                                  >
+                                    <Ban className="w-2.5 h-2.5 shrink-0" />
+                                    <span>Treo {p.suspensions}t</span>
+                                  </span>
+                                )}
+                                {p.isLoanIn && (
+                                  <span
+                                    title="Cầu thủ đang mượn về CLB"
+                                    className={`inline-flex items-center px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold leading-none ${
+                                      dark
+                                        ? "bg-sky-400/16 text-sky-300"
+                                        : "bg-sky-500/15 text-sky-700"
+                                    }`}
+                                  >
+                                    Mượn
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-[11px] ink-muted">Sẵn sàng</span>
+                            )}
+                          </td>
+                        )}
+
+                        {/* Combined Wage / Contract Expiry */}
+                        {showPlayerCol("wageContract") && (
                           <td className="py-1.5 px-2 text-right">
                             {formattedWage || contractExp ? (
                               <div
@@ -3860,10 +5151,24 @@ export const SquadView: React.FC<SquadViewProps> = ({
                           </td>
                         )}
 
-                        {/* Height (Bridge v1/v2 fallback column) */}
-                        {showHeightColumn && (
-                          <td className="py-1.5 px-2.5 text-right text-[11.5px] tabular-nums ink-muted whitespace-nowrap">
-                            {p.height > 0 ? `${p.height} cm` : "—"}
+                        {/* Standalone Weekly Wage */}
+                        {showPlayerCol("wage") && (
+                          <td className="py-1.5 px-2 text-right text-[11.5px] font-medium tabular-nums ink-secondary whitespace-nowrap">
+                            {formattedWage || "—"}
+                          </td>
+                        )}
+
+                        {/* Standalone Contract Expiry */}
+                        {showPlayerCol("contractExpiry") && (
+                          <td className="py-1.5 px-2 text-right text-[11.5px] tabular-nums ink-muted whitespace-nowrap">
+                            {contractExp || "—"}
+                          </td>
+                        )}
+
+                        {/* Standalone UID */}
+                        {showPlayerCol("uid") && (
+                          <td className="py-1.5 px-2 text-right font-mono-code text-[11px] tabular-nums ink-muted whitespace-nowrap">
+                            #{p.uid}
                           </td>
                         )}
 
