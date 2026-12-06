@@ -73,6 +73,31 @@ function pctBarColor(pct: number): string {
   return "#6e778c";
 }
 
+function getPercentileTier(value: number, dark: boolean): { fill: string; text: string } {
+  if (value >= 80) {
+    return {
+      fill: dark ? "#22d36b" : "#16a34a",
+      text: dark ? "#3ce682" : "#15803d",
+    };
+  }
+  if (value >= 65) {
+    return {
+      fill: dark ? "#38bdf8" : "#0284c7",
+      text: dark ? "#5cd0ff" : "#0369a1",
+    };
+  }
+  if (value >= 45) {
+    return {
+      fill: dark ? "#f4b731" : "#d97706",
+      text: dark ? "#f8c64e" : "#b45309",
+    };
+  }
+  return {
+    fill: dark ? "#8692a6" : "#64748b",
+    text: dark ? "#9ca7bb" : "#475569",
+  };
+}
+
 const PercentileRadarSvg: React.FC<{
   axes: SeasonReportRadarAxis[];
   size?: number;
@@ -101,7 +126,10 @@ const PercentileRadarSvg: React.FC<{
   const polygonStr = dataPoints
     .map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`)
     .join(" ");
-  const gradId = `season-radar-${uid}`;
+  const axisTiers = axes.map((a) => getPercentileTier(a.value, dark));
+  const avgVal = axes.reduce((sum, a) => sum + a.value, 0) / count;
+  const baseTier = getPercentileTier(avgVal, dark);
+  const clipId = `season-radar-clip-${uid}`;
 
   return (
     <div
@@ -115,10 +143,23 @@ const PercentileRadarSvg: React.FC<{
         className="overflow-visible"
       >
         <defs>
-          <radialGradient id={gradId} cx="50%" cy="50%" r="55%">
-            <stop offset="0%" stopColor="rgb(var(--accent-rgb))" stopOpacity={dark ? 0.22 : 0.18} />
-            <stop offset="100%" stopColor="rgb(var(--accent-rgb))" stopOpacity={dark ? 0.52 : 0.44} />
-          </radialGradient>
+          <clipPath id={clipId}>
+            <polygon points={polygonStr} />
+          </clipPath>
+          {dataPoints.map((p, i) => (
+            <radialGradient
+              key={i}
+              id={`season-radar-ax-${uid}-${i}`}
+              gradientUnits="userSpaceOnUse"
+              cx={p.x}
+              cy={p.y}
+              r={maxR * 1.18}
+            >
+              <stop offset="0%" stopColor={axisTiers[i].fill} stopOpacity={dark ? 0.78 : 0.68} />
+              <stop offset="48%" stopColor={axisTiers[i].fill} stopOpacity={dark ? 0.34 : 0.28} />
+              <stop offset="100%" stopColor={axisTiers[i].fill} stopOpacity={0} />
+            </radialGradient>
+          ))}
         </defs>
 
         {levels.map((lvl) => {
@@ -153,12 +194,24 @@ const PercentileRadarSvg: React.FC<{
           );
         })}
 
-        <polygon
-          points={polygonStr}
-          fill={`url(#${gradId})`}
-          stroke="none"
-          style={{ transition: "all 0.3s cubic-bezier(0.22, 1, 0.36, 1)" }}
-        />
+        <g clipPath={`url(#${clipId})`}>
+          <polygon
+            points={polygonStr}
+            fill={baseTier.fill}
+            fillOpacity={dark ? 0.14 : 0.1}
+            stroke="none"
+          />
+          {dataPoints.map((_, i) => (
+            <rect
+              key={i}
+              x={0}
+              y={0}
+              width={size}
+              height={size}
+              fill={`url(#season-radar-ax-${uid}-${i})`}
+            />
+          ))}
+        </g>
 
         {axes.map((a, i) => {
           const lp = pointAt(i, 1.35);
@@ -178,7 +231,7 @@ const PercentileRadarSvg: React.FC<{
                 dy="10.5"
                 fontSize="11"
                 fontWeight="800"
-                fill={dark ? "#f2f4f8" : "#141720"}
+                fill={axisTiers[i].text}
                 style={{ fontVariantNumeric: "tabular-nums" }}
               >
                 {a.value}

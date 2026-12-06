@@ -13,6 +13,31 @@ interface AttributeRadarProps {
   dark: boolean;
 }
 
+function getTierPalette(ratio: number, dark: boolean): { fill: string; text: string } {
+  if (ratio >= 0.8) {
+    return {
+      fill: dark ? "#22d36b" : "#16a34a",
+      text: dark ? "#3ce682" : "#15803d",
+    };
+  }
+  if (ratio >= 0.65) {
+    return {
+      fill: dark ? "#38bdf8" : "#0284c7",
+      text: dark ? "#5cd0ff" : "#0369a1",
+    };
+  }
+  if (ratio >= 0.45) {
+    return {
+      fill: dark ? "#f4b731" : "#d97706",
+      text: dark ? "#f8c64e" : "#b45309",
+    };
+  }
+  return {
+    fill: dark ? "#8692a6" : "#64748b",
+    text: dark ? "#9ca7bb" : "#475569",
+  };
+}
+
 export const AttributeRadar: React.FC<AttributeRadarProps> = ({
   axes,
   compareAxes,
@@ -47,6 +72,13 @@ export const AttributeRadar: React.FC<AttributeRadarProps> = ({
     ? comparePoints.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ")
     : null;
 
+  const isCompare = Boolean(comparePolyStr);
+  const axisTiers = axes.map((a) => getTierPalette(Math.max(0, Math.min(1, a.value / 20)), dark));
+  const avgRatio =
+    axes.reduce((sum, a) => sum + Math.max(0, Math.min(1, a.value / 20)), 0) / count;
+  const baseTier = getTierPalette(avgRatio, dark);
+
+  const clipId = `radar-clip-${uid}`;
   const primaryGradId = `radar-pri-${uid}`;
   const compareGradId = `radar-cmp-${uid}`;
 
@@ -54,14 +86,38 @@ export const AttributeRadar: React.FC<AttributeRadarProps> = ({
     <div className="relative flex items-center justify-center shrink-0" style={{ width: size, height: size }}>
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="overflow-visible">
         <defs>
-          <radialGradient id={primaryGradId} cx="50%" cy="50%" r="55%">
-            <stop offset="0%" stopColor="rgb(var(--accent-rgb))" stopOpacity={dark ? 0.22 : 0.18} />
-            <stop offset="100%" stopColor="rgb(var(--accent-rgb))" stopOpacity={dark ? 0.52 : 0.44} />
-          </radialGradient>
-          <radialGradient id={compareGradId} cx="50%" cy="50%" r="55%">
-            <stop offset="0%" stopColor={dark ? "#38bdf8" : "#0ea5e9"} stopOpacity={dark ? 0.18 : 0.16} />
-            <stop offset="100%" stopColor={dark ? "#38bdf8" : "#0ea5e9"} stopOpacity={dark ? 0.46 : 0.38} />
-          </radialGradient>
+          {isCompare ? (
+            <>
+              <radialGradient id={primaryGradId} cx="50%" cy="50%" r="55%">
+                <stop offset="0%" stopColor="rgb(var(--accent-rgb))" stopOpacity={dark ? 0.22 : 0.18} />
+                <stop offset="100%" stopColor="rgb(var(--accent-rgb))" stopOpacity={dark ? 0.52 : 0.44} />
+              </radialGradient>
+              <radialGradient id={compareGradId} cx="50%" cy="50%" r="55%">
+                <stop offset="0%" stopColor={dark ? "#38bdf8" : "#0ea5e9"} stopOpacity={dark ? 0.18 : 0.16} />
+                <stop offset="100%" stopColor={dark ? "#38bdf8" : "#0ea5e9"} stopOpacity={dark ? 0.46 : 0.38} />
+              </radialGradient>
+            </>
+          ) : (
+            <>
+              <clipPath id={clipId}>
+                <polygon points={polygonStr} />
+              </clipPath>
+              {dataPoints.map((p, i) => (
+                <radialGradient
+                  key={i}
+                  id={`radar-ax-${uid}-${i}`}
+                  gradientUnits="userSpaceOnUse"
+                  cx={p.x}
+                  cy={p.y}
+                  r={maxR * 1.18}
+                >
+                  <stop offset="0%" stopColor={axisTiers[i].fill} stopOpacity={dark ? 0.78 : 0.68} />
+                  <stop offset="48%" stopColor={axisTiers[i].fill} stopOpacity={dark ? 0.34 : 0.28} />
+                  <stop offset="100%" stopColor={axisTiers[i].fill} stopOpacity={0} />
+                </radialGradient>
+              ))}
+            </>
+          )}
         </defs>
 
         {/* Borderless Stepped Tonal Backdrop Tiers */}
@@ -98,25 +154,48 @@ export const AttributeRadar: React.FC<AttributeRadarProps> = ({
           );
         })}
 
-        {/* Optional Comparison Overlay Polygon (Pure Borderless & Dotless Fill) */}
-        {comparePolyStr && (
-          <polygon
-            points={comparePolyStr}
-            fill={`url(#${compareGradId})`}
-            stroke="none"
-            style={{ transition: "all 0.3s cubic-bezier(0.22, 1, 0.36, 1)" }}
-          />
+        {isCompare ? (
+          <>
+            {/* Comparison Overlay Polygon (Pure Borderless & Dotless Fill) */}
+            {comparePolyStr && (
+              <polygon
+                points={comparePolyStr}
+                fill={`url(#${compareGradId})`}
+                stroke="none"
+                style={{ transition: "all 0.3s cubic-bezier(0.22, 1, 0.36, 1)" }}
+              />
+            )}
+            {/* Primary Accent Polygon (Pure Borderless & Dotless Fill) */}
+            <polygon
+              points={polygonStr}
+              fill={`url(#${primaryGradId})`}
+              stroke="none"
+              style={{ transition: "all 0.3s cubic-bezier(0.22, 1, 0.36, 1)" }}
+            />
+          </>
+        ) : (
+          /* Directional Multi-Color Stat-Tier Mesh Gradient Clipped to Polygon */
+          <g clipPath={`url(#${clipId})`}>
+            <polygon
+              points={polygonStr}
+              fill={baseTier.fill}
+              fillOpacity={dark ? 0.14 : 0.1}
+              stroke="none"
+            />
+            {dataPoints.map((_, i) => (
+              <rect
+                key={i}
+                x={0}
+                y={0}
+                width={size}
+                height={size}
+                fill={`url(#radar-ax-${uid}-${i})`}
+              />
+            ))}
+          </g>
         )}
 
-        {/* Primary Accent Polygon (Pure Borderless & Dotless Fill) */}
-        <polygon
-          points={polygonStr}
-          fill={`url(#${primaryGradId})`}
-          stroke="none"
-          style={{ transition: "all 0.3s cubic-bezier(0.22, 1, 0.36, 1)" }}
-        />
-
-        {/* Clean Axis Labels + Values */}
+        {/* Clean Axis Labels + Tier-Tinted Values */}
         {axes.map((a, i) => {
           const lp = pointAt(i, 1.38);
           return (
@@ -136,7 +215,7 @@ export const AttributeRadar: React.FC<AttributeRadarProps> = ({
                 dy="9"
                 fontSize="10"
                 fontWeight="700"
-                fill={dark ? "#f2f4f8" : "#141720"}
+                fill={isCompare ? (dark ? "#f2f4f8" : "#141720") : axisTiers[i].text}
                 style={{ fontVariantNumeric: "tabular-nums" }}
               >
                 {a.value.toFixed(1)}
