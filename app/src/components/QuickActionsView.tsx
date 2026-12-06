@@ -1,11 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Activity,
   AlertTriangle,
+  ArrowRight,
   Ban,
   Bookmark,
   Brain,
   Check,
+  ChevronRight,
   ClipboardCheck,
   Download,
   Eye,
@@ -16,8 +19,10 @@ import {
   HeartHandshake,
   HeartPulse,
   Home,
+  Info,
   Loader2,
   Plane,
+  Play,
   Save,
   Search,
   ShieldCheck,
@@ -33,9 +38,22 @@ import {
   X,
 } from "lucide-react";
 import { bridgeApi, desktopApi } from "../api";
-import type { PresetEntry, PresetItem, ToastMsg } from "../types";
-import { BUILT_IN_PRESETS, normalizePresetCategory } from "../utils/presets";
-import { matchesQuery } from "../utils/text";
+import type {
+  ClubAuditResponse,
+  PresetEntry,
+  PresetItem,
+  SquadPlayer,
+  StatusResponse,
+  ToastMsg,
+} from "../types";
+import { formatIsoDateDisplay, isValidIsoDate } from "../utils/fieldMeta";
+import {
+  BUILT_IN_PRESETS,
+  getPresetDisplayItems,
+  normalizePresetCategory,
+  type PresetDisplayItem,
+} from "../utils/presets";
+import { matchesQuery, normalizeSearch } from "../utils/text";
 
 export interface QuickActionsViewProps {
   onRunQuickAction: (action: string, target: string, label: string) => Promise<void>;
@@ -53,6 +71,10 @@ export interface QuickActionsViewProps {
   onToast: (title: string, detail?: string, tone?: ToastMsg["tone"]) => void;
   dark: boolean;
   connected?: boolean;
+  status?: StatusResponse | null;
+  squad?: SquadPlayer[];
+  clubAudit?: ClubAuditResponse | null;
+  currencySymbol?: string;
   onRunEvent?: (
     event: string,
     label: string,
@@ -307,19 +329,386 @@ const IGE_ADMIN_ACTIONS: ActionSpec[] = [
   },
 ];
 
-function getPresetFieldCount(p: PresetItem): number {
-  if (Array.isArray(p.entries) && p.entries.length > 0) {
-    const uniqueNames = new Set<string>();
-    for (const e of p.entries) {
-      if (!e || typeof e !== "object" || typeof e.name !== "string") continue;
-      uniqueNames.add(`${e.path ?? ""}::${e.value ?? ""}::${e.name}`);
+interface ActionPreviewDiffRow {
+  subject: string;
+  before: string;
+  after: string;
+}
+
+interface ActionLivePreview {
+  scopeLabel: string;
+  beforeHeadline: string;
+  beforeDetails: string[];
+  afterHeadline: string;
+  afterDetails: string[];
+  affectedRows: ActionPreviewDiffRow[];
+  affectedOverflow: number;
+  revertNote: string;
+}
+
+function buildActionLivePreview(
+  spec: ActionSpec,
+  ctx: {
+    status?: StatusResponse | null;
+    squad: SquadPlayer[];
+    clubAudit?: ClubAuditResponse | null;
+    connected: boolean;
+  }
+): ActionLivePreview {
+  const clubName = ctx.status?.club?.name || "CLB hiện tại";
+  const mgrName = ctx.status?.manager?.name || "HLV của bạn";
+  const rawDate = ctx.status?.gameDate?.trim() || "";
+  const gameDateLabel = rawDate
+    ? isValidIsoDate(rawDate)
+      ? formatIsoDateDisplay(rawDate)
+      : rawDate
+    : "Chưa rõ ngày save";
+  const squad = ctx.squad;
+  const auditPlayers = ctx.clubAudit?.players ?? [];
+  const totalPlayers = squad.length || auditPlayers.length || ctx.status?.squadCount || 0;
+  const scopeBase =
+    spec.target === "manager"
+      ? `HLV ${mgrName} · ${clubName}`
+      : spec.target === "game"
+      ? `Save ${clubName} · ${gameDateLabel}`
+      : spec.target === "club"
+      ? `CLB ${clubName}${ctx.status?.club?.uid ? ` (#${ctx.status.club.uid})` : ""}`
+      : `Đội một ${clubName} · ${totalPlayers} cầu thủ`;
+
+  const nativeNote = spec.warningNote
+    ? `${spec.warningNote}. Lệnh chạy trực tiếp trong nhân C++ của FM27 — hãy lưu file save trước nếu muốn quay lại trạng thái cũ.`
+    : "Thực thi trực tiếp qua Native ActionID của FM27 (không lưu trong Kho gốc — nên lưu file save trước khi chạy).";
+
+  const make = (
+    beforeHeadline: string,
+    beforeDetails: string[],
+    afterHeadline: string,
+    afterDetails: string[],
+    affectedRows: ActionPreviewDiffRow[] = [],
+    affectedOverflow = 0
+  ): ActionLivePreview => ({
+    scopeLabel: scopeBase,
+    beforeHeadline,
+    beforeDetails,
+    afterHeadline,
+    afterDetails,
+    affectedRows,
+    affectedOverflow,
+    revertNote: nativeNote,
+  });
+
+  if (!ctx.connected) {
+    return make(
+      "Chưa kết nối tới Football Manager 27",
+      ["Kết nối FM27 và nạp Save để đọc trạng thái trực tiếp trước khi chạy."],
+      spec.title,
+      [spec.desc]
+    );
+  }
+
+  switch (spec.action) {
+    case "TeamRemoveAllInjuries": {
+      const injuredFromAudit = auditPlayers.filter((p) => p.isInjured);
+      const injured =
+        injuredFromAudit.length > 0
+          ? injuredFromAudit.map((p) => ({
+              name: p.name,
+              pos: p.position,
+              detail: p.injuryText?.trim() || "Đang chấn thương",
+            }))
+          : squad
+              .filter((p) => p.isInjured || Boolean(p.injuryText?.trim()))
+              .map((p) => ({
+                name: p.name,
+                pos: p.position,
+                detail: p.injuryText?.trim() || "Đang chấn thương",
+              }));
+      const rows = injured.slice(0, 8).map((p) => ({
+        subject: p.pos ? `${p.name} (${p.pos})` : p.name,
+        before: p.detail,
+        after: "Khỏe mạnh · Sẵn sàng thi đấu",
+      }));
+      return make(
+        injured.length > 0
+          ? `${injured.length}/${totalPlayers} cầu thủ đang chấn thương`
+          : `0/${totalPlayers} cầu thủ đang chấn thương`,
+        injured.length > 0
+          ? [
+              `Hiện có ${injured.length} ca chấn thương không thể ra sân trong đội một.`,
+            ]
+          : ["Đội một hiện không ghi nhận ca chấn thương nào."],
+        "0 ca chấn thương · Toàn đội khỏe mạnh",
+        [
+          "Xóa sạch toàn bộ chấn thương hiện có và đưa các cầu thủ trở lại tập luyện/thi đấu ngay lập tức.",
+        ],
+        rows,
+        Math.max(0, injured.length - rows.length)
+      );
     }
-    return uniqueNames.size;
+
+    case "TeamRemoveAllBans": {
+      const bannedFromAudit = auditPlayers.filter((p) => p.suspensions > 0);
+      const banned =
+        bannedFromAudit.length > 0
+          ? bannedFromAudit.map((p) => ({
+              name: p.name,
+              pos: p.position,
+              count: p.suspensions,
+            }))
+          : squad
+              .filter((p) => (p.suspensions ?? 0) > 0)
+              .map((p) => ({
+                name: p.name,
+                pos: p.position,
+                count: p.suspensions ?? 1,
+              }));
+      const rows = banned.slice(0, 8).map((p) => ({
+        subject: p.pos ? `${p.name} (${p.pos})` : p.name,
+        before: `Treo giò ${p.count} trận`,
+        after: "Hết án treo giò (0 trận)",
+      }));
+      return make(
+        banned.length > 0
+          ? `${banned.length}/${totalPlayers} cầu thủ đang bị treo giò`
+          : `0/${totalPlayers} cầu thủ bị treo giò`,
+        banned.length > 0
+          ? [`Có ${banned.length} cầu thủ đang nhận án phạt thẻ hoặc kỷ luật.`]
+          : ["Hiện không phát hiện cầu thủ nào đang bị treo giò."],
+        "Gỡ sạch toàn bộ án treo giò",
+        ["Xóa toàn bộ thẻ đỏ, cấm thi đấu và án phạt kỷ luật của toàn đội một."],
+        rows,
+        Math.max(0, banned.length - rows.length)
+      );
+    }
+
+    case "TeamRemoveAllUnhappiness":
+    case "TeamResolveGroupUnhappiness":
+    case "TeamResolvePlayerConcerns": {
+      const unhappy = auditPlayers.filter((p) => p.unhappy);
+      const rows = unhappy.slice(0, 8).map((p) => ({
+        subject: p.position ? `${p.name} (${p.position})` : p.name,
+        before: `Đang bất mãn (Tinh thần: ${p.moraleText?.trim() || `${p.morale}/20`})`,
+        after: "Hết bất mãn · Hài lòng tại CLB",
+      }));
+      return make(
+        unhappy.length > 0
+          ? `${unhappy.length}/${totalPlayers} cầu thủ đang bất mãn`
+          : `Không ghi nhận bất mãn nghiêm trọng (${totalPlayers} cầu thủ)`,
+        unhappy.length > 0
+          ? [
+              "Các cầu thủ có vấn đề tâm lý / yêu cầu thời gian thi đấu hoặc hợp đồng đang ảnh hưởng phòng thay đồ.",
+            ]
+          : [
+              "Có thể vẫn còn các lo ngại nhỏ hoặc xung đột nhóm nội bộ trong phòng thay đồ FM27.",
+            ],
+        spec.action === "TeamResolveGroupUnhappiness"
+          ? "Hòa giải toàn bộ xung đột nhóm"
+          : spec.action === "TeamResolvePlayerConcerns"
+          ? "Dập tắt mọi lo ngại cá nhân"
+          : "Xóa sạch toàn bộ bất mãn phòng thay đồ",
+        [spec.desc],
+        rows,
+        Math.max(0, unhappy.length - rows.length)
+      );
+    }
+
+    case "TeamChangeAllMorale": {
+      const src =
+        squad.length > 0
+          ? squad.map((p) => ({
+              name: p.name,
+              pos: p.position,
+              morale: p.morale ?? 0,
+              moraleText: p.moraleText?.trim() || "",
+            }))
+          : auditPlayers.map((p) => ({
+              name: p.name,
+              pos: p.position,
+              morale: p.morale,
+              moraleText: p.moraleText?.trim() || "",
+            }));
+      const notPeak = src.filter((p) => {
+        const norm = normalizeSearch(p.moraleText);
+        if (norm && /(tuyet voi|superb|perfec|rat cao)/.test(norm)) return false;
+        if (p.morale >= 19) return false;
+        return Boolean(p.moraleText || p.morale > 0);
+      });
+      const rows = notPeak.slice(0, 8).map((p) => ({
+        subject: p.pos ? `${p.name} (${p.pos})` : p.name,
+        before: p.moraleText || `${p.morale}/20`,
+        after: "Tuyệt vời (Max Morale)",
+      }));
+      return make(
+        notPeak.length > 0
+          ? `${notPeak.length}/${totalPlayers} cầu thủ chưa đạt Morale tối đa`
+          : `Toàn bộ ${totalPlayers} cầu thủ đang có tinh thần tốt`,
+        [
+          notPeak.length > 0
+            ? "Nhiều cầu thủ đang ở mức tinh thần trung bình hoặc thấp, có thể ảnh hưởng phong độ trận đấu."
+            : "Tất cả cầu thủ hiện đã có tinh thần khá cao.",
+        ],
+        `100% đội hình (${totalPlayers} cầu thủ) lên Max Morale`,
+        ["Đẩy chỉ số Morale của toàn bộ cầu thủ đội một lên mức hưng phấn cao nhất."],
+        rows,
+        Math.max(0, notPeak.length - rows.length)
+      );
+    }
+
+    case "TeamImproveTeamCohesion":
+      return make(
+        `Độ gắn kết hiện tại của ${clubName}`,
+        [
+          `Áp dụng cho toàn bộ ${totalPlayers} cầu thủ đội một (Team Cohesion theo tiến trình mùa giải hiện tại).`,
+        ],
+        "Tăng mạnh Team Cohesion toàn đội",
+        ["Đẩy độ ăn ý giữa các tuyến và sự gắn kết phòng thay đồ lên mức tối ưu."],
+        [{ subject: `Đội một ${clubName}`, before: "Team Cohesion hiện tại", after: "Gắn kết cao / Tối đa" }]
+      );
+
+    case "TeamMaximiseTacticalUnderstanding":
+      return make(
+        `Độ thông thạo chiến thuật hiện tại của ${clubName}`,
+        [
+          `Các sơ đồ chiến thuật đang tập của ${totalPlayers} cầu thủ sẽ được cập nhật đồng loạt.`,
+        ],
+        "Tactical Familiarity → 100%",
+        ["Toàn bộ thanh thông thạo chiến thuật (Mentality, Passing, Pressing, Formation...) đạt 100%."],
+        [{ subject: `Sơ đồ chiến thuật ${clubName}`, before: "Đang rèn luyện", after: "100% Thông thạo (Fluid)" }]
+      );
+
+    case "EventFmxSaveGame":
+      return make(
+        `Ngày trong save: ${gameDateLabel}`,
+        [
+          ctx.status?.lastSaveDate
+            ? `Lần lưu gần nhất: ${ctx.status.lastSaveDate}`
+            : `Đang chơi save CLB ${clubName} (HLV ${mgrName}).`,
+        ],
+        "Lưu ngay file Save FM27 hiện tại",
+        ["Gửi sự kiện lưu game trực tiếp vào FM27 giống thao tác Ctrl+S trong game."]
+      );
+
+    case "EventFmxRequestInstantResult":
+      return make(
+        `Chế độ trận đấu hiện tại · ${gameDateLabel}`,
+        ["FM27 sẽ đưa bạn vào màn hình trận đấu 3D bình thường khi nhấn Continue."],
+        "Kích hoạt mô phỏng nhanh (Instant Result)",
+        ["Bỏ qua màn hình sân 3D và cho nhân FM27 tính ngay kết quả trận đấu kế tiếp."]
+      );
+
+    case "EventFmxGoOnHoliday":
+      return make(
+        `HLV ${mgrName} đang trực tiếp cầm quân`,
+        [`Đang điều hành ${clubName} tại ngày ${gameDateLabel}.`],
+        "Chuyển sang chế độ Đi nghỉ phép (Go on Holiday)",
+        ["Trợ lý HLV sẽ tạm thời tiếp quản lịch thi đấu & nhấn Continue cho đến khi bạn quay lại."]
+      );
+
+    case "EventFmxReturnFromHoliday":
+      return make(
+        `Trạng thái nghỉ phép của HLV ${mgrName}`,
+        [`Nếu đang Go on Holiday, trợ lý đang tạm điều hành ${clubName}.`],
+        "Kết thúc nghỉ phép · Lấy lại quyền điều hành",
+        ["Ngắt ngay chế độ nghỉ phép và trả quyền cầm quân về cho bạn."]
+      );
+
+    case "TeamSetRecommendedMentoringGroups":
+      return make(
+        `Nhóm Mentoring hiện tại của ${clubName}`,
+        [`Thiết lập nhóm kèm cặp thủ công hiện có trong đội một (${totalPlayers} cầu thủ).`],
+        "Sắp xếp lại nhóm Mentoring tối ưu",
+        ["Tự động ghép các trụ cột có tính cách tốt kèm cặp nhóm cầu thủ trẻ theo gợi ý AI FM27."]
+      );
+
+    case "TeamSetRecommendedTrainingIntensity":
+      return make(
+        `Cường độ tập luyện hiện tại của ${clubName}`,
+        [`Mức cường độ tập theo từng nấc thể trạng của ${totalPlayers} cầu thủ.`],
+        "Tối ưu cường độ tập tự động",
+        ["Cân bằng khối lượng tập theo mức Condition nhằm giảm nguy cơ quá tải và chấn thương."]
+      );
+
+    case "BecomeUnsackable":
+      return make(
+        `HLV ${mgrName} · Chế độ tiêu chuẩn`,
+        [
+          `Ban lãnh đạo ${clubName} vẫn đánh giá niềm tin và có thể sa thải bạn nếu chuỗi kết quả tệ.`,
+        ],
+        "Bất tử ghế HLV (Unsackable = BẬT)",
+        [
+          `Gắn cờ Unsackable vĩnh viễn cho HLV ${mgrName} trong file save hiện tại — không bao giờ bị sa thải.`,
+        ],
+        [{ subject: `Ghế HLV (${mgrName})`, before: "Có thể bị sa thải", after: "Bất tử (Unsackable)" }]
+      );
+
+    case "TeamContainerShowAllPlayersInSearch":
+      return make(
+        "Player Search bị giới hạn theo gói tuyển trạch",
+        [`${clubName} chỉ thấy cầu thủ trong phạm vi Scouting Package hiện tại.`],
+        "Mở toàn bộ cầu thủ trong Player Search",
+        ["Gỡ giới hạn tầm tuyển trạch, hiển thị 100% cầu thủ trong cơ sở dữ liệu khi tìm kiếm."]
+      );
+
+    case "TeamContainerShowAllStaffInSearch":
+      return make(
+        "Staff Search bị giới hạn theo phạm vi CLB",
+        [`${clubName} chỉ thấy danh sách nhân sự trong phạm vi tuyển dụng bình thường.`],
+        "Mở toàn bộ nhân sự trong Staff Search",
+        ["Hiển thị toàn bộ HLV, tuyển trạch viên, bác sĩ & chuyên gia phân tích trong database."]
+      );
+
+    case "TeamContainerAllowSquadRegistrationAnytime":
+      return make(
+        "Đăng ký đội hình bị khóa ngoài kỳ chuyển nhượng",
+        [`Chỉ được đổi danh sách đăng ký thi đấu của ${clubName} khi cửa sổ đăng ký mở.`],
+        "Mở khóa đăng ký đội hình mọi lúc",
+        ["Cho phép chỉnh sửa danh sách đăng ký cầu thủ vào bất kỳ ngày nào trong mùa giải."]
+      );
+
+    case "TeamContainerAllowSquadNumbersAnytime":
+      return make(
+        "Số áo thi đấu bị khóa sau khi nộp danh sách",
+        [`Không thể đổi số áo cầu thủ ${clubName} ngoài thời điểm nộp số áo đầu mùa.`],
+        "Cho phép đổi số áo mọi lúc",
+        ["Mở khóa chỉnh sửa số áo cầu thủ tự do bất cứ lúc nào trong mùa giải."]
+      );
+
+    case "TeamContainerAllowLicensedKits":
+      return make(
+        "Áo đấu bản quyền bị khóa chỉnh sửa",
+        [`Các CLB có bản quyền chính thức như ${clubName} mặc định bị ẩn/khóa phần sửa áo đấu.`],
+        "Mở khóa sửa áo đấu bản quyền",
+        ["Cho phép tùy biến màu sắc & mẫu áo đấu cho các CLB có bản quyền trong FM27."]
+      );
+
+    case "ClubRemoveBoardObjective":
+      return make(
+        `Mục tiêu hiện tại của Ban lãnh đạo ${clubName}`,
+        ["CLB đang chịu các chỉ tiêu bắt buộc về thứ hạng, danh hiệu và chính sách chuyển nhượng từ BĐH."],
+        "Gỡ bỏ mục tiêu Ban lãnh đạo",
+        ["Xóa các yêu cầu/mục tiêu khắt khe hiện tại của Ban lãnh đạo CLB."]
+      );
+
+    case "ClubRemoveSupporterObjective":
+      return make(
+        `Mục tiêu hiện tại của Hội CĐV ${clubName}`,
+        ["Đội bóng đang chịu áp lực kỳ vọng về lối chơi, derby và thành tích từ cổ động viên."],
+        "Gỡ bỏ mục tiêu Cổ động viên",
+        ["Xóa bỏ các mục tiêu và áp lực đánh giá từ nhóm CĐV của CLB."]
+      );
+
+    default:
+      return make(
+        `Trạng thái hiện tại · ${scopeBase}`,
+        ["Thực thi trực tiếp lên dữ liệu save FM27 đang mở."],
+        spec.title,
+        [spec.desc]
+      );
   }
-  if (p.values && typeof p.values === "object" && !Array.isArray(p.values)) {
-    return Object.keys(p.values).length;
-  }
-  return 0;
+}
+
+function getPresetFieldCount(p: PresetItem, currencySymbol = "£"): number {
+  return getPresetDisplayItems(p, currencySymbol).length;
 }
 
 function getCategoryBadgeCls(category: string, dark: boolean): string {
@@ -367,9 +756,14 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
   onToast,
   dark,
   connected,
+  status,
+  squad = [],
+  clubAudit,
+  currencySymbol = "£",
   onRunEvent,
 }) => {
   const isOffline = connected === false;
+  const rootRef = useRef<HTMLDivElement | null>(null);
 
   const [activeCategory, setActiveCategory] = useState<FilterCategory>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -378,6 +772,52 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
   const [confirmAction, setConfirmAction] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [previewBeforeRun, setPreviewBeforeRun] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem("fm27.quickActions.previewBeforeRun");
+      if (saved === "0" || saved === "false") return false;
+    } catch {
+      // ignore storage errors
+    }
+    return true;
+  });
+  const [previewActionSpec, setPreviewActionSpec] = useState<ActionSpec | null>(null);
+  const [inspectedPreset, setInspectedPreset] = useState<PresetItem | null>(null);
+  const [presetSearch, setPresetSearch] = useState("");
+  const [presetGroupFilter, setPresetGroupFilter] = useState<string>("all");
+  const [portalAccent, setPortalAccent] = useState<string | undefined>(undefined);
+
+  const syncPortalAccent = () => {
+    const accentHost = rootRef.current?.closest("[data-accent]");
+    setPortalAccent(accentHost?.getAttribute("data-accent") || undefined);
+  };
+
+  const togglePreviewBeforeRun = () => {
+    setPreviewBeforeRun((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(
+          "fm27.quickActions.previewBeforeRun",
+          next ? "1" : "0"
+        );
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const openActionPreview = (spec: ActionSpec) => {
+    syncPortalAccent();
+    setPreviewActionSpec(spec);
+  };
+
+  const openPresetDetail = (preset: PresetItem) => {
+    syncPortalAccent();
+    setPresetSearch("");
+    setPresetGroupFilter("all");
+    setInspectedPreset(preset);
+  };
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const timersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
@@ -406,9 +846,21 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
   }, [isOffline]);
 
   useEffect(() => {
-    if (!confirmAction && !confirmDeleteId) return;
+    if (!confirmAction && !confirmDeleteId && !previewActionSpec && !inspectedPreset) {
+      return;
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (inspectedPreset) {
+          setInspectedPreset(null);
+          return;
+        }
+        if (previewActionSpec) {
+          if (!runningRef.current[previewActionSpec.action]) {
+            setPreviewActionSpec(null);
+          }
+          return;
+        }
         if (confirmTimerRef.current) {
           clearTimeout(confirmTimerRef.current);
           confirmTimerRef.current = null;
@@ -423,7 +875,7 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [confirmAction, confirmDeleteId]);
+  }, [confirmAction, confirmDeleteId, previewActionSpec, inspectedPreset]);
 
   const clearConfirm = () => {
     if (confirmTimerRef.current) {
@@ -461,10 +913,10 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
     }, 6000);
   };
 
-  const executeAction = async (spec: ActionSpec) => {
+  const executeAction = async (spec: ActionSpec, bypassConfirm = false) => {
     if (isOffline || runningRef.current[spec.action]) return;
 
-    if (spec.confirm && confirmAction !== spec.action) {
+    if (!bypassConfirm && spec.confirm && confirmAction !== spec.action) {
       armConfirm(spec.action);
       return;
     }
@@ -874,6 +1326,62 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
   const hasAnyVisibleContent =
     visibleSections.length > 0 || (showPresetsSection && hasVisiblePresets);
 
+  const inspectedPresetItems = useMemo<PresetDisplayItem[]>(
+    () => (inspectedPreset ? getPresetDisplayItems(inspectedPreset, currencySymbol) : []),
+    [inspectedPreset, currencySymbol]
+  );
+
+  const inspectedPresetGroups = useMemo(() => {
+    const order: string[] = [];
+    const counts = new Map<string, number>();
+    for (const item of inspectedPresetItems) {
+      if (!counts.has(item.group)) order.push(item.group);
+      counts.set(item.group, (counts.get(item.group) ?? 0) + 1);
+    }
+    return order.map((name) => ({ name, count: counts.get(name) ?? 0 }));
+  }, [inspectedPresetItems]);
+
+  const filteredPresetItems = useMemo(() => {
+    return inspectedPresetItems.filter((item) => {
+      if (presetGroupFilter !== "all" && item.group !== presetGroupFilter) {
+        return false;
+      }
+      if (!presetSearch.trim()) return true;
+      return matchesQuery(
+        `${item.label} ${item.englishAlias ?? ""} ${item.group} ${item.scope ?? ""} ${item.displayValue} ${item.rawValue}`,
+        presetSearch
+      );
+    });
+  }, [inspectedPresetItems, presetGroupFilter, presetSearch]);
+
+  const groupedPresetItems = useMemo(() => {
+    const groups: Array<{ group: string; items: PresetDisplayItem[] }> = [];
+    const map = new Map<string, PresetDisplayItem[]>();
+    for (const item of filteredPresetItems) {
+      let arr = map.get(item.group);
+      if (!arr) {
+        arr = [];
+        map.set(item.group, arr);
+        groups.push({ group: item.group, items: arr });
+      }
+      arr.push(item);
+    }
+    return groups;
+  }, [filteredPresetItems]);
+
+  const activeActionPreview = useMemo(
+    () =>
+      previewActionSpec
+        ? buildActionLivePreview(previewActionSpec, {
+            status,
+            squad,
+            clubAudit,
+            connected: !isOffline,
+          })
+        : null,
+    [previewActionSpec, status, squad, clubAudit, isOffline]
+  );
+
   const renderActionTile = (spec: ActionSpec) => {
     const Icon = spec.icon;
     const isRunning = Boolean(runningMap[spec.action]);
@@ -884,38 +1392,24 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
       <div
         key={spec.action}
         role="button"
-        aria-disabled={isOffline}
-        tabIndex={isOffline ? -1 : 0}
-        title={
-          isOffline
-            ? "Cần kết nối FM27 đang chạy để thực thi lệnh"
-            : spec.warningNote
-            ? `${spec.desc} (${spec.warningNote})`
-            : spec.desc
-        }
+        tabIndex={0}
+        title="Bấm vào thẻ để xem trước thông tin gốc và thay đổi sau khi áp dụng"
         onClick={() => {
-          if (isOffline || isConfirming || isRunning) return;
-          void executeAction(spec);
+          if (isRunning) return;
+          openActionPreview(spec);
         }}
         onKeyDown={(e) => {
-          if (
-            isOffline ||
-            e.target !== e.currentTarget ||
-            isConfirming ||
-            isRunning
-          ) {
-            return;
-          }
+          if (e.target !== e.currentTarget || isRunning) return;
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
-            void executeAction(spec);
+            openActionPreview(spec);
           }
         }}
         className={`group rounded-xl px-3 py-2.5 flex items-center justify-between gap-2.5 select-none transition-colors duration-150 min-w-0 ${
           isOffline
-            ? "surface-card opacity-55 cursor-not-allowed"
+            ? "bg-[var(--bg-card)] shadow-[var(--shadow-card)] opacity-75 hover:bg-[var(--bg-elevated)] cursor-pointer"
             : isConfirming
-            ? "surface-elevated"
+            ? "surface-elevated cursor-pointer"
             : "bg-[var(--bg-card)] shadow-[var(--shadow-card)] hover:bg-[var(--bg-elevated)] cursor-pointer"
         }`}
       >
@@ -939,14 +1433,11 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
                   className={`w-3 h-3 shrink-0 ${
                     dark ? "text-amber-400/80" : "text-amber-600/80"
                   }`}
-                  aria-label={spec.warningNote || "Xác nhận 2 bước"}
+                  aria-label={spec.warningNote || "Xác nhận trước khi chạy"}
                 />
               )}
             </div>
-            <div
-              className="text-[11px] leading-snug ink-muted line-clamp-1 mt-0.5"
-              title={spec.desc}
-            >
+            <div className="text-[11px] leading-snug ink-muted line-clamp-1 mt-0.5">
               {spec.desc}
             </div>
           </div>
@@ -1006,7 +1497,20 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
             <button
               type="button"
               disabled={isOffline}
-              onClick={() => void executeAction(spec)}
+              onClick={() => {
+                if (previewBeforeRun || spec.confirm) {
+                  openActionPreview(spec);
+                } else {
+                  void executeAction(spec);
+                }
+              }}
+              title={
+                isOffline
+                  ? "Cần kết nối FM27 đang chạy để thực thi lệnh"
+                  : previewBeforeRun || spec.confirm
+                  ? "Xem trước thay đổi gốc → mới và thực thi"
+                  : "Thực thi ngay lệnh này"
+              }
               className={`h-7 px-2.5 rounded-lg text-[11.5px] font-semibold transition-colors whitespace-nowrap ${
                 isOffline
                   ? "surface-well ink-muted cursor-not-allowed"
@@ -1022,7 +1526,7 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
   };
 
   return (
-    <div className="space-y-4 pb-6 min-w-0 animate-enter">
+    <div ref={rootRef} className="space-y-4 pb-6 min-w-0 animate-enter">
       {/* Hidden JSON Preset File Input (always mounted) */}
       <input
         ref={fileInputRef}
@@ -1080,27 +1584,48 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
           })}
         </nav>
 
-        {/* Quick Search Filter Input */}
-        <div className="surface-well rounded-xl h-8 px-2.5 flex items-center gap-1.5 w-full sm:w-48 lg:w-56 ml-auto min-w-0">
-          <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Tìm lệnh nhanh..."
-            aria-label="Tìm kiếm lệnh nhanh hoặc preset"
-            className="w-full min-w-0 bg-transparent text-[12px] ink-primary placeholder:text-[var(--ink-muted)] placeholder:opacity-70 focus:outline-none"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery("")}
-              aria-label="Xóa từ khóa tìm kiếm"
-              className="btn-ghost rounded-md p-0.5 shrink-0 cursor-pointer"
-            >
-              <X className="w-3 h-3" />
-            </button>
-          )}
+        {/* Right Controls: Preview Toggle + Quick Search Filter Input */}
+        <div className="flex items-center gap-2 ml-auto min-w-0 w-full sm:w-auto">
+          <button
+            type="button"
+            onClick={togglePreviewBeforeRun}
+            aria-pressed={previewBeforeRun}
+            title={
+              previewBeforeRun
+                ? "Đang bật: Bấm Chạy sẽ hiển thị thông tin gốc → sau khi đổi trước khi thực thi"
+                : "Đang tắt: Bấm Chạy sẽ thực thi ngay (bấm vào thẻ vẫn mở bảng xem trước)"
+            }
+            className={`h-8 px-2.5 rounded-xl text-[11.5px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition shrink-0 ${
+              previewBeforeRun
+                ? "bg-accent-soft text-accent"
+                : "btn-tonal ink-secondary"
+            }`}
+          >
+            <Eye className="w-3.5 h-3.5 shrink-0" />
+            <span>Xem trước</span>
+          </button>
+
+          <div className="surface-well rounded-xl h-8 px-2.5 flex items-center gap-1.5 flex-1 sm:w-44 lg:w-52 min-w-0">
+            <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Tìm lệnh nhanh..."
+              aria-label="Tìm kiếm lệnh nhanh hoặc preset"
+              className="w-full min-w-0 bg-transparent text-[12px] ink-primary placeholder:text-[var(--ink-muted)] placeholder:opacity-70 focus:outline-none"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                aria-label="Xóa từ khóa tìm kiếm"
+                className="btn-ghost rounded-md p-0.5 shrink-0 cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
+          </div>
         </div>
       </header>
 
@@ -1115,7 +1640,7 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
         >
           <WifiOff className="w-3.5 h-3.5 shrink-0 opacity-85" />
           <span className="min-w-0 truncate">
-            <strong>Cần kết nối FM27 đang chạy</strong> để thực thi lệnh trực tiếp. Bạn vẫn có thể quản lý và xuất/nhập Preset bên dưới.
+            <strong>Cần kết nối FM27 đang chạy</strong> để thực thi lệnh trực tiếp. Bạn vẫn có thể xem trước mô tả lệnh, chi tiết Preset và xuất/nhập JSON bên dưới.
           </span>
         </div>
       )}
@@ -1123,13 +1648,20 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
       {/* Dense 3-Column Action Sections */}
       {visibleSections.map((section) => (
         <section key={section.id} className="space-y-2 min-w-0">
-          <div className="flex items-center gap-1.5 px-1">
-            <h3 className="text-[11px] font-bold uppercase tracking-wider ink-muted">
-              {section.label}
-            </h3>
-            <span className="text-[10.5px] font-semibold tabular-nums ink-muted opacity-70">
-              ({section.items.length})
-            </span>
+          <div className="flex items-center justify-between gap-2 px-1">
+            <div className="flex items-center gap-1.5">
+              <h3 className="text-[11px] font-bold uppercase tracking-wider ink-muted">
+                {section.label}
+              </h3>
+              <span className="text-[10.5px] font-semibold tabular-nums ink-muted opacity-70">
+                ({section.items.length})
+              </span>
+            </div>
+            {section.id === visibleSections[0]?.id && (
+              <span className="hidden sm:inline text-[10.5px] ink-muted opacity-75">
+                Bấm vào thẻ để xem trước thông tin gốc &amp; thay đổi
+              </span>
+            )}
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
             {section.items.map(renderActionTile)}
@@ -1150,7 +1682,7 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
                 ({filteredPresetsTotal})
               </span>
               <span className="hidden sm:inline text-[11px] ink-muted opacity-75 truncate">
-                · Áp dụng nhanh trong Trình sửa hoặc Sửa hàng loạt
+                · Bấm vào Preset để xem chi tiết từng chỉ số sẽ thay đổi
               </span>
             </div>
 
@@ -1174,19 +1706,19 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
             </div>
           </div>
 
-          {/* Built-in Presets Grid */}
+          {/* Built-in Presets Grid (Clickable to Inspect Exact Attributes) */}
           {filteredBuiltInPresets.length > 0 && (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
               {filteredBuiltInPresets.map((p) => (
-                <div
+                <button
                   key={p.id}
-                  className="surface-card rounded-xl px-3 py-2.5 flex flex-col justify-between gap-1 min-w-0"
+                  type="button"
+                  onClick={() => openPresetDetail(p)}
+                  title={`Bấm để xem chi tiết ${getPresetFieldCount(p, currencySymbol)} chỉ số trong "${p.name}"`}
+                  className="group bg-[var(--bg-card)] shadow-[var(--shadow-card)] hover:bg-[var(--bg-elevated)] rounded-xl px-3 py-2.5 flex flex-col justify-between gap-1 text-left transition-colors duration-150 cursor-pointer min-w-0"
                 >
-                  <div className="flex items-center justify-between gap-2 min-w-0">
-                    <span
-                      className="text-[12.5px] font-bold ink-primary truncate"
-                      title={p.name}
-                    >
+                  <div className="flex items-center justify-between gap-2 min-w-0 w-full">
+                    <span className="text-[12.5px] font-bold ink-primary group-hover:text-accent transition-colors truncate">
                       {p.name}
                     </span>
                     <div className="flex items-center gap-1 shrink-0">
@@ -1199,20 +1731,18 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
                         {p.category}
                       </span>
                       <span className="surface-well ink-secondary px-1.5 py-0.5 rounded-md text-[10px] font-semibold tabular-nums">
-                        {getPresetFieldCount(p)} chỉ số
+                        {getPresetFieldCount(p, currencySymbol)} chỉ số
                       </span>
                       <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-accent-soft text-accent">
                         Sẵn có
                       </span>
+                      <ChevronRight className="w-3.5 h-3.5 ink-muted opacity-60 group-hover:opacity-100 group-hover:text-accent group-hover:translate-x-0.5 transition shrink-0" />
                     </div>
                   </div>
-                  <p
-                    className="text-[11px] ink-muted line-clamp-1 leading-snug"
-                    title={p.description}
-                  >
+                  <p className="text-[11px] ink-muted line-clamp-1 leading-snug w-full">
                     {p.description}
                   </p>
-                </div>
+                </button>
               ))}
             </div>
           )}
@@ -1230,14 +1760,22 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
                   return (
                     <div
                       key={p.id}
-                      className="surface-card rounded-xl px-3 py-2.5 flex items-center justify-between gap-2.5 min-w-0"
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => openPresetDetail(p)}
+                      onKeyDown={(e) => {
+                        if (e.target !== e.currentTarget) return;
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          openPresetDetail(p);
+                        }
+                      }}
+                      title={`Bấm để xem chi tiết ${getPresetFieldCount(p, currencySymbol)} chỉ số trong "${p.name}"`}
+                      className="group bg-[var(--bg-card)] shadow-[var(--shadow-card)] hover:bg-[var(--bg-elevated)] rounded-xl px-3 py-2.5 flex items-center justify-between gap-2.5 transition-colors duration-150 cursor-pointer min-w-0"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 min-w-0">
-                          <span
-                            className="text-[12.5px] font-bold ink-primary truncate"
-                            title={p.name}
-                          >
+                          <span className="text-[12.5px] font-bold ink-primary group-hover:text-accent transition-colors truncate">
                             {p.name}
                           </span>
                           <span
@@ -1249,55 +1787,61 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
                             {p.category}
                           </span>
                           <span className="surface-well ink-secondary px-1.5 py-0.5 rounded-md text-[10px] font-semibold tabular-nums shrink-0">
-                            {getPresetFieldCount(p)} chỉ số
+                            {getPresetFieldCount(p, currencySymbol)} chỉ số
                           </span>
                         </div>
-                        <div
-                          className="text-[11px] ink-muted line-clamp-1 mt-0.5"
-                          title={p.description}
-                        >
+                        <div className="text-[11px] ink-muted line-clamp-1 mt-0.5">
                           {p.description}
                         </div>
                       </div>
 
-                      {confirming ? (
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            disabled={deleting}
-                            onClick={() => void handleConfirmDelete(p.id)}
-                            className={`h-7 px-2 rounded-lg text-[11px] font-bold cursor-pointer ${
-                              dark
-                                ? "bg-rose-500/25 text-rose-200 hover:bg-rose-500/35"
-                                : "bg-rose-500/18 text-rose-700 hover:bg-rose-500/28"
-                            }`}
-                          >
-                            {deleting ? "..." : "Xóa?"}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={clearDeleteConfirm}
-                            aria-label="Hủy xóa Preset"
-                            className="btn-ghost h-7 w-7 rounded-lg inline-flex items-center justify-center cursor-pointer"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => armDeleteConfirm(p.id)}
-                          className={`h-7 w-7 rounded-lg inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
-                            dark
-                              ? "text-rose-400 hover:bg-rose-500/15"
-                              : "text-rose-600 hover:bg-rose-500/12"
-                          }`}
-                          title="Xóa Preset"
-                          aria-label={`Xóa Preset ${p.name}`}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
+                      <div
+                        className="flex items-center gap-1 shrink-0"
+                        onClick={(e) => e.stopPropagation()}
+                        onKeyDown={(e) => e.stopPropagation()}
+                      >
+                        {confirming ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={deleting}
+                              onClick={() => void handleConfirmDelete(p.id)}
+                              className={`h-7 px-2 rounded-lg text-[11px] font-bold cursor-pointer ${
+                                dark
+                                  ? "bg-rose-500/25 text-rose-200 hover:bg-rose-500/35"
+                                  : "bg-rose-500/18 text-rose-700 hover:bg-rose-500/28"
+                              }`}
+                            >
+                              {deleting ? "..." : "Xóa?"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={clearDeleteConfirm}
+                              aria-label="Hủy xóa Preset"
+                              className="btn-ghost h-7 w-7 rounded-lg inline-flex items-center justify-center cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => armDeleteConfirm(p.id)}
+                              className={`h-7 w-7 rounded-lg inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                                dark
+                                  ? "text-rose-400 hover:bg-rose-500/15"
+                                  : "text-rose-600 hover:bg-rose-500/12"
+                              }`}
+                              title="Xóa Preset"
+                              aria-label={`Xóa Preset ${p.name}`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                            <ChevronRight className="w-3.5 h-3.5 ink-muted opacity-60 group-hover:opacity-100 group-hover:text-accent transition shrink-0" />
+                          </>
+                        )}
+                      </div>
                     </div>
                   );
                 })}
@@ -1334,6 +1878,437 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
           </button>
         </div>
       )}
+
+      {/* =================================================================
+          1-CLICK CHEAT BEFORE -> AFTER LIVE PREVIEW MODAL (Portal)
+         ================================================================= */}
+      {previewActionSpec &&
+        activeActionPreview &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            data-accent={portalAccent}
+            className={`${dark ? "dark" : ""} fixed inset-0 z-[120] bg-black/55 backdrop-blur-sm flex items-center justify-center p-4 animate-enter`}
+            onMouseDown={(e) => {
+              if (
+                e.target === e.currentTarget &&
+                !runningMap[previewActionSpec.action]
+              ) {
+                setPreviewActionSpec(null);
+              }
+            }}
+          >
+            {(() => {
+              const Icon = previewActionSpec.icon;
+              const isBusy = Boolean(runningMap[previewActionSpec.action]);
+              return (
+                <div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label={`Xem trước ${previewActionSpec.title}`}
+                  className="surface-modal rounded-[20px] w-full max-w-[620px] max-h-[85vh] flex flex-col overflow-hidden"
+                >
+                  {/* Header */}
+                  <div className="px-5 pt-4 pb-3 flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
+                          dark ? previewActionSpec.tintDark : previewActionSpec.tintLight
+                        }`}
+                      >
+                        <Icon className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10.5px] font-bold uppercase tracking-wider text-accent">
+                            Xem trước thay đổi
+                          </span>
+                          <span className="surface-well px-1.5 py-0.5 rounded-md font-mono-code text-[10px] ink-muted">
+                            {previewActionSpec.action}
+                          </span>
+                        </div>
+                        <h3 className="text-[16px] font-bold tracking-[-0.02em] ink-primary mt-0.5">
+                          {previewActionSpec.title}
+                        </h3>
+                        <p className="text-[11.5px] ink-secondary mt-0.5">
+                          {activeActionPreview.scopeLabel}
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => setPreviewActionSpec(null)}
+                      aria-label="Đóng hộp xem trước"
+                      className="btn-ghost w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-40"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Body: Before vs After Cards + Live Affected Rows */}
+                  <div className="px-5 pb-4 overflow-y-auto space-y-3 flex-1 min-h-0">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {/* Left: Original / Current State */}
+                      <div className="surface-well rounded-xl p-3 space-y-1.5">
+                        <div className="text-[10px] font-bold uppercase tracking-wider ink-muted">
+                          Thông tin gốc (Hiện tại)
+                        </div>
+                        <div className="text-[13px] font-bold ink-primary leading-snug">
+                          {activeActionPreview.beforeHeadline}
+                        </div>
+                        {activeActionPreview.beforeDetails.map((line, i) => (
+                          <p
+                            key={i}
+                            className="text-[11.5px] ink-secondary leading-relaxed"
+                          >
+                            {line}
+                          </p>
+                        ))}
+                      </div>
+
+                      {/* Right: After Execution */}
+                      <div
+                        className={`rounded-xl p-3 space-y-1.5 ${
+                          dark ? "bg-emerald-500/12" : "bg-emerald-500/10"
+                        }`}
+                      >
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-accent">
+                          Sau khi áp dụng (Thay đổi)
+                        </div>
+                        <div className="text-[13px] font-bold text-accent leading-snug">
+                          {activeActionPreview.afterHeadline}
+                        </div>
+                        {activeActionPreview.afterDetails.map((line, i) => (
+                          <p
+                            key={i}
+                            className="text-[11.5px] ink-primary leading-relaxed"
+                          >
+                            {line}
+                          </p>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Specific Live Affected Players / Items */}
+                    {activeActionPreview.affectedRows.length > 0 && (
+                      <div className="surface-card rounded-xl overflow-hidden">
+                        <div className="surface-elevated px-3 py-1.5 flex items-center justify-between text-[10.5px] font-bold uppercase tracking-wider ink-muted">
+                          <span>Chi tiết đối tượng bị ảnh hưởng</span>
+                          <span className="tabular-nums">
+                            {activeActionPreview.affectedRows.length +
+                              activeActionPreview.affectedOverflow}{" "}
+                            mục
+                          </span>
+                        </div>
+                        <div className="p-1.5 space-y-0.5 max-h-[210px] overflow-y-auto">
+                          {activeActionPreview.affectedRows.map((row, idx) => (
+                            <div
+                              key={idx}
+                              className="row-zebra rounded-lg px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11.5px]"
+                            >
+                              <span className="font-semibold ink-primary truncate max-w-[200px]">
+                                {row.subject}
+                              </span>
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="ink-muted truncate max-w-[165px]">
+                                  {row.before}
+                                </span>
+                                <ArrowRight className="w-3 h-3 ink-muted shrink-0" />
+                                <span className="text-accent font-semibold truncate max-w-[165px]">
+                                  {row.after}
+                                </span>
+                              </div>
+                            </div>
+                          ))}
+                          {activeActionPreview.affectedOverflow > 0 && (
+                            <div className="px-2.5 py-1 text-[11px] ink-muted text-center">
+                              … và {activeActionPreview.affectedOverflow} cầu thủ khác trong đội hình
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Warning / Revert Notice */}
+                    <div
+                      className={`rounded-xl px-3 py-2 flex items-start gap-2 text-[11px] leading-relaxed ${
+                        previewActionSpec.confirm
+                          ? dark
+                            ? "bg-amber-500/14 text-amber-200"
+                            : "bg-amber-500/14 text-amber-900"
+                          : "surface-well ink-muted"
+                      }`}
+                    >
+                      {previewActionSpec.confirm ? (
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      ) : (
+                        <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 opacity-80" />
+                      )}
+                      <span>{activeActionPreview.revertNote}</span>
+                    </div>
+                  </div>
+
+                  {/* Footer */}
+                  <div className="px-5 py-3 surface-well flex items-center justify-between gap-3">
+                    <span className="text-[11px] ink-muted truncate">
+                      {isOffline
+                        ? "Kết nối FM27 đang chạy để thực thi lệnh này"
+                        : "Áp dụng trực tiếp vào file save FM27 đang mở"}
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => setPreviewActionSpec(null)}
+                        className="btn-tonal h-8 px-3.5 rounded-lg text-[12px] font-semibold cursor-pointer disabled:opacity-45"
+                      >
+                        Đóng
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isOffline || isBusy}
+                        onClick={async () => {
+                          const targetSpec = previewActionSpec;
+                          await executeAction(targetSpec, true);
+                          setPreviewActionSpec(null);
+                        }}
+                        className="btn-primary inline-flex items-center gap-1.5 h-8 px-4 rounded-lg text-[12px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                      >
+                        {isBusy ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                        ) : (
+                          <Play className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span>
+                          {isBusy
+                            ? "Đang thực thi..."
+                            : previewActionSpec.confirm
+                            ? "Xác nhận & Thực thi"
+                            : "Thực thi ngay"}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>,
+          document.body
+        )}
+
+      {/* =================================================================
+          PRESET DETAIL INSPECTOR MODAL (Portal — Exact Attributes & Target Values)
+         ================================================================= */}
+      {inspectedPreset &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            data-accent={portalAccent}
+            className={`${dark ? "dark" : ""} fixed inset-0 z-[120] bg-black/55 backdrop-blur-sm flex items-center justify-center p-4 animate-enter`}
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) {
+                setInspectedPreset(null);
+              }
+            }}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Chi tiết Preset ${inspectedPreset.name}`}
+              className="surface-modal rounded-[20px] w-full max-w-[680px] max-h-[85vh] flex flex-col overflow-hidden"
+            >
+              {/* Modal Header */}
+              <div className="px-5 pt-4 pb-3 flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-wider text-accent">
+                      <Bookmark className="w-3.5 h-3.5 shrink-0" />
+                      Chi tiết Preset
+                    </span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold ${getCategoryBadgeCls(
+                        inspectedPreset.category,
+                        dark
+                      )}`}
+                    >
+                      {inspectedPreset.category}
+                    </span>
+                    <span className="surface-well ink-secondary px-1.5 py-0.5 rounded-md text-[10px] font-semibold tabular-nums">
+                      {inspectedPresetItems.length} chỉ số sẽ đổi
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-accent-soft text-accent">
+                      {inspectedPreset.builtIn ? "Sẵn có" : "Cá nhân"}
+                    </span>
+                  </div>
+                  <h3 className="text-[16px] font-bold tracking-[-0.02em] ink-primary mt-1">
+                    {inspectedPreset.name}
+                  </h3>
+                  {inspectedPreset.description && (
+                    <p className="text-[11.5px] ink-secondary mt-0.5 leading-snug">
+                      {inspectedPreset.description}
+                    </p>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setInspectedPreset(null)}
+                  aria-label="Đóng chi tiết Preset"
+                  className="btn-ghost w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Filter & Search Bar */}
+              <div className="px-5 pb-2.5 flex flex-wrap items-center gap-2">
+                {inspectedPresetGroups.length > 1 && (
+                  <div className="surface-well p-0.5 rounded-lg inline-flex flex-wrap items-center gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setPresetGroupFilter("all")}
+                      className={`h-6 px-2 rounded-md text-[11px] font-semibold cursor-pointer transition ${
+                        presetGroupFilter === "all"
+                          ? dark
+                            ? "surface-elevated text-accent"
+                            : "surface-card text-accent"
+                          : "ink-secondary hover:ink-primary"
+                      }`}
+                    >
+                      Tất cả ({inspectedPresetItems.length})
+                    </button>
+                    {inspectedPresetGroups.map((g) => (
+                      <button
+                        key={g.name}
+                        type="button"
+                        onClick={() => setPresetGroupFilter(g.name)}
+                        className={`h-6 px-2 rounded-md text-[11px] font-semibold cursor-pointer transition ${
+                          presetGroupFilter === g.name
+                            ? dark
+                              ? "surface-elevated text-accent"
+                              : "surface-card text-accent"
+                            : "ink-secondary hover:ink-primary"
+                        }`}
+                      >
+                        {g.name} ({g.count})
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <div className="surface-well rounded-lg h-7.5 px-2.5 flex items-center gap-1.5 flex-1 min-w-[170px]">
+                  <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
+                  <input
+                    type="text"
+                    value={presetSearch}
+                    onChange={(e) => setPresetSearch(e.target.value)}
+                    placeholder="Tìm chỉ số trong preset..."
+                    className="w-full min-w-0 bg-transparent text-[11.5px] ink-primary placeholder:opacity-65 focus:outline-none"
+                  />
+                  {presetSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setPresetSearch("")}
+                      className="btn-ghost p-0.5 rounded cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Grouped Compact Attribute Diff Grid */}
+              <div className="px-5 pb-4 overflow-y-auto space-y-3 flex-1 min-h-0">
+                {groupedPresetItems.length === 0 ? (
+                  <div className="surface-well rounded-xl py-6 text-center text-[12px] ink-muted">
+                    Không có chỉ số nào khớp từ khóa lọc.
+                  </div>
+                ) : (
+                  groupedPresetItems.map((grp) => (
+                    <div
+                      key={grp.group}
+                      className="surface-card rounded-xl overflow-hidden"
+                    >
+                      <div className="surface-elevated px-3 py-1.5 flex items-center justify-between text-[10.5px] font-bold uppercase tracking-wider ink-secondary">
+                        <span>{grp.group}</span>
+                        <span className="ink-muted tabular-nums">
+                          {grp.items.length} chỉ số
+                        </span>
+                      </div>
+                      <div className="p-1.5 grid grid-cols-1 sm:grid-cols-2 gap-1">
+                        {grp.items.map((item) => {
+                          const valBadgeCls =
+                            item.tone === "accent"
+                              ? "bg-accent-soft text-accent"
+                              : item.tone === "sky"
+                              ? dark
+                                ? "bg-sky-500/16 text-sky-300"
+                                : "bg-sky-500/14 text-sky-700"
+                              : item.tone === "amber"
+                              ? dark
+                                ? "bg-amber-500/16 text-amber-300"
+                                : "bg-amber-500/15 text-amber-700"
+                              : item.tone === "rose"
+                              ? dark
+                                ? "bg-rose-500/16 text-rose-300"
+                                : "bg-rose-500/14 text-rose-700"
+                              : "surface-well ink-primary";
+                          return (
+                            <div
+                              key={item.key}
+                              className="surface-well rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 min-w-0 hover:bg-[var(--bg-row-hover)] transition-colors"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="text-[12px] font-semibold ink-primary truncate">
+                                    {item.label}
+                                  </span>
+                                  {item.scope && (
+                                    <span className="surface-elevated px-1 py-0.5 rounded text-[9px] font-semibold ink-muted shrink-0">
+                                      {item.scope}
+                                    </span>
+                                  )}
+                                </div>
+                                {item.englishAlias && (
+                                  <div className="text-[10px] ink-muted truncate">
+                                    {item.englishAlias}
+                                  </div>
+                                )}
+                              </div>
+                              <span
+                                className={`px-2 py-0.5 rounded-md text-[11.5px] font-mono-code font-bold tabular-nums shrink-0 ${valBadgeCls}`}
+                              >
+                                → {item.displayValue}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* Modal Footer */}
+              <div className="px-5 py-3 surface-well flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] ink-muted">
+                  Áp dụng nhanh tại <strong className="ink-secondary">Trình sửa → Preset</strong> hoặc{" "}
+                  <strong className="ink-secondary">Đội hình → Chọn cầu thủ → Preset</strong> (tự lưu bản gốc vào Kho gốc).
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setInspectedPreset(null)}
+                  className="btn-primary h-8 px-4 rounded-lg text-[12px] cursor-pointer shrink-0"
+                >
+                  Đóng
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

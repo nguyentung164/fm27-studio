@@ -10687,6 +10687,10 @@ export default function App() {
                 onDeletePreset={handleDeletePreset}
                 onImportPresets={handleImportPresets}
                 onToast={handleQuickActionsToast}
+                status={status}
+                squad={dashboardSquad}
+                clubAudit={clubAudit}
+                currencySymbol={currencySymbol}
                 dark={dark}
               />
             )}

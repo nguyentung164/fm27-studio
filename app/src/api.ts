@@ -24,6 +24,7 @@ import type {
   PresetItem,
   RawEditorTableDetail,
   RawEntityResponse,
+  RawFieldItem,
   ScanEntityType,
   ScanItem,
   SetFieldResponse,
@@ -49,6 +50,126 @@ export { extractCurrencySymbol, formatMoney } from "./utils/text";
 
 const BASE = "http://127.0.0.1:27027";
 const BRIDGE_TIMEOUT_MS = 35_000;
+
+interface FieldNameTemplateEntry {
+  name: string;
+  kind: string;
+}
+
+const entityFieldTemplateCache = new Map<string, FieldNameTemplateEntry[]>();
+
+function getEntitySchemaPrefix(raw: RawEntityResponse): string {
+  if (raw.kind === "person") {
+    return `person::${raw.isPlayer ? "player" : "nonplayer"}`;
+  }
+  return `${raw.kind}::entity`;
+}
+
+function areTemplateKindsCompatible(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (a === "null" || b === "null" || a === "unknown" || b === "unknown") {
+    return true;
+  }
+  const numericLike = new Set(["number", "cash", "enum"]);
+  if (numericLike.has(a) && numericLike.has(b)) return true;
+  const refLike = new Set(["ref", "dbrecord", "string", "date", "color"]);
+  if (refLike.has(a) && refLike.has(b)) return true;
+  return false;
+}
+
+function hydrateUnnamedEntityFields(raw: RawEntityResponse): {
+  raw: RawEntityResponse;
+  unnamedRemaining: number;
+} {
+  if (!raw || !Array.isArray(raw.fields) || raw.fields.length === 0) {
+    return { raw, unnamedRemaining: 0 };
+  }
+
+  const prefix = getEntitySchemaPrefix(raw);
+  const buckets = new Map<
+    string,
+    { wildcardKey: string; indices: number[] }
+  >();
+
+  for (let i = 0; i < raw.fields.length; i += 1) {
+    const f = raw.fields[i];
+    const grp = (f.group ?? "").trim();
+    const pth = (f.path ?? "").trim();
+    const exactKey = `${prefix}::${grp}::${pth}`;
+    const wildcardKey = `${prefix}::*::${pth}`;
+    let entry = buckets.get(exactKey);
+    if (!entry) {
+      entry = { wildcardKey, indices: [] };
+      buckets.set(exactKey, entry);
+    }
+    entry.indices.push(i);
+  }
+
+  // Pass 1: Learn templates from every cleanly-named section bucket
+  for (const [exactKey, { wildcardKey, indices }] of buckets) {
+    let namedInBucket = 0;
+    for (const idx of indices) {
+      if ((raw.fields[idx].name ?? "").trim()) namedInBucket += 1;
+    }
+    if (namedInBucket === indices.length && indices.length > 0) {
+      const tpl: FieldNameTemplateEntry[] = indices.map((idx) => ({
+        name: (raw.fields![idx].name ?? "").trim(),
+        kind: raw.fields![idx].kind ?? "unknown",
+      }));
+      entityFieldTemplateCache.set(exactKey, tpl);
+      entityFieldTemplateCache.set(wildcardKey, tpl);
+    }
+  }
+
+  // Pass 2: Hydrate any unnamed fields from matching schema templates
+  let nextFields: RawFieldItem[] | null = null;
+  let unnamedRemaining = 0;
+
+  for (const [exactKey, { wildcardKey, indices }] of buckets) {
+    let bucketUnnamed = 0;
+    for (const idx of indices) {
+      if (!(raw.fields[idx].name ?? "").trim()) bucketUnnamed += 1;
+    }
+    if (bucketUnnamed === 0) continue;
+
+    const tpl =
+      entityFieldTemplateCache.get(exactKey) ??
+      entityFieldTemplateCache.get(wildcardKey);
+
+    let canApply = Boolean(tpl && tpl.length === indices.length);
+    if (canApply && tpl) {
+      for (let k = 0; k < indices.length; k += 1) {
+        const f = raw.fields[indices[k]];
+        const curName = (f.name ?? "").trim();
+        if (curName && curName !== tpl[k].name) {
+          canApply = false;
+          break;
+        }
+        if (!areTemplateKindsCompatible(f.kind ?? "unknown", tpl[k].kind)) {
+          canApply = false;
+          break;
+        }
+      }
+    }
+
+    if (canApply && tpl) {
+      if (!nextFields) nextFields = [...raw.fields];
+      for (let k = 0; k < indices.length; k += 1) {
+        const idx = indices[k];
+        if (!(nextFields[idx].name ?? "").trim()) {
+          nextFields[idx] = { ...nextFields[idx], name: tpl[k].name };
+        }
+      }
+    } else {
+      unnamedRemaining += bucketUnnamed;
+    }
+  }
+
+  return {
+    raw: nextFields ? { ...raw, fields: nextFields } : raw,
+    unnamedRemaining,
+  };
+}
 
 const STORAGE_KEYS = {
   presets: "fm27_presets",
@@ -260,7 +381,26 @@ export const bridgeApi = {
       `/api/entity?${qs.toString()}`
     );
     if (raw.error) throw new Error(raw.error);
-    return enrichEntity(raw);
+
+    let hydrated = hydrateUnnamedEntityFields(raw);
+    if (
+      hydrated.unnamedRemaining > 0 &&
+      Array.isArray(raw.fields) &&
+      raw.fields.length >= 4 &&
+      hydrated.unnamedRemaining >= Math.ceil(raw.fields.length * 0.35)
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 4200));
+      const retryRaw = await fetchJson<RawEntityResponse>(
+        `/api/entity?${qs.toString()}`
+      );
+      if (!retryRaw.error && Array.isArray(retryRaw.fields)) {
+        const retryHydrated = hydrateUnnamedEntityFields(retryRaw);
+        if (retryHydrated.unnamedRemaining <= hydrated.unnamedRemaining) {
+          hydrated = retryHydrated;
+        }
+      }
+    }
+    return enrichEntity(hydrated.raw);
   },
 
   getEntity: async (params: {

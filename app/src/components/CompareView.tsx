@@ -1230,7 +1230,10 @@ export const CompareView: React.FC<CompareViewProps> = ({
           try {
             const resA = await loadEntityByRef(refA);
             if (cancelled) return;
-            cacheRef.current.set(refA, resA);
+            const hasNamedA =
+              resA.fields.length === 0 ||
+              resA.fields.some((f) => Boolean(f.name?.trim()));
+            if (hasNamedA) cacheRef.current.set(refA, resA);
             loadedA = resA;
             setEntityA(resA);
             setLoadingA(false);
@@ -1276,7 +1279,10 @@ export const CompareView: React.FC<CompareViewProps> = ({
             try {
               const resB = await loadEntityByRef(refB);
               if (cancelled) return;
-              cacheRef.current.set(refB, resB);
+              const hasNamedB =
+                resB.fields.length === 0 ||
+                resB.fields.some((f) => Boolean(f.name?.trim()));
+              if (hasNamedB) cacheRef.current.set(refB, resB);
               setEntityB(resB);
               setLoadingB(false);
             } catch (err) {

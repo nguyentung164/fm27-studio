@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  AlertCircle,
   ArchiveRestore,
   ArrowDown,
   ArrowUp,
@@ -382,6 +383,211 @@ function getAuditQuickActionMeta(
       };
   }
 }
+
+interface AuditIssueTooltipCellProps {
+  issue: ClubAuditIssue;
+  sev: { label: string; cls: string };
+  categoryLabel: string;
+  actionMeta: ReturnType<typeof getAuditQuickActionMeta>;
+  isGoalkeeper?: boolean;
+  dark: boolean;
+}
+
+const AuditIssueTooltipCell: React.FC<AuditIssueTooltipCellProps> = ({
+  issue,
+  sev,
+  categoryLabel,
+  actionMeta,
+  isGoalkeeper,
+  dark,
+}) => {
+  const triggerRef = useRef<HTMLDivElement | null>(null);
+  const [tipPos, setTipPos] = useState<{
+    left: number;
+    top?: number;
+    bottom?: number;
+    accent?: string;
+  } | null>(null);
+
+  const showTip = useCallback(() => {
+    const el = triggerRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const tipW = Math.min(344, vw - 24);
+    const left = Math.max(12, Math.min(vw - tipW - 12, rect.left));
+    const accent = el.closest("[data-accent]")?.getAttribute("data-accent") || undefined;
+    if (rect.top > 190) {
+      setTipPos({ left, bottom: vh - rect.top + 8, accent });
+    } else {
+      setTipPos({ left, top: rect.bottom + 8, accent });
+    }
+  }, []);
+
+  const hideTip = useCallback(() => setTipPos(null), []);
+
+  useEffect(() => {
+    if (!tipPos) return;
+    const dismiss = () => setTipPos(null);
+    window.addEventListener("scroll", dismiss, true);
+    window.addEventListener("resize", dismiss);
+    window.addEventListener("blur", dismiss);
+    return () => {
+      window.removeEventListener("scroll", dismiss, true);
+      window.removeEventListener("resize", dismiss);
+      window.removeEventListener("blur", dismiss);
+    };
+  }, [tipPos]);
+
+  const iconCls =
+    issue.severity === "critical"
+      ? dark
+        ? "text-rose-400"
+        : "text-rose-600"
+      : issue.severity === "warning"
+      ? dark
+        ? "text-amber-400"
+        : "text-amber-600"
+      : dark
+      ? "text-sky-400"
+      : "text-sky-600";
+
+  const iconBgCls =
+    issue.severity === "critical"
+      ? dark
+        ? "bg-rose-400/14 text-rose-400"
+        : "bg-rose-500/14 text-rose-600"
+      : issue.severity === "warning"
+      ? dark
+        ? "bg-amber-400/14 text-amber-400"
+        : "bg-amber-500/14 text-amber-600"
+      : dark
+      ? "bg-sky-400/14 text-sky-400"
+      : "bg-sky-500/14 text-sky-600";
+
+  const ActionIcon = actionMeta.icon;
+
+  return (
+    <>
+      <div
+        ref={triggerRef}
+        onMouseEnter={showTip}
+        onMouseLeave={hideTip}
+        onFocus={showTip}
+        onBlur={hideTip}
+        tabIndex={0}
+        className="group/issue flex items-center gap-1.5 min-w-0 py-0.5 outline-none"
+      >
+        <span
+          aria-hidden="true"
+          className={`inline-flex items-center justify-center w-[16px] h-[16px] rounded-full shrink-0 transition-transform group-hover/issue:scale-110 ${iconBgCls}`}
+        >
+          <svg
+            viewBox="0 0 12 12"
+            className="w-2.5 h-2.5 shrink-0"
+            fill="none"
+            aria-hidden="true"
+          >
+            <path
+              d="M6 2.2v4.3"
+              stroke="currentColor"
+              strokeWidth="1.9"
+              strokeLinecap="round"
+            />
+            <circle cx="6" cy="9.25" r="1.05" fill="currentColor" />
+          </svg>
+        </span>
+        <div className="text-[11.5px] ink-secondary truncate min-w-0">
+          <span className="font-semibold ink-primary">{issue.title}</span>
+          {issue.detail && (
+            <>
+              <span className="ink-muted mx-1">·</span>
+              <span>{issue.detail}</span>
+            </>
+          )}
+        </div>
+      </div>
+
+      {tipPos &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            role="tooltip"
+            data-accent={tipPos.accent}
+            className={`${
+              dark ? "dark" : ""
+            } fixed z-[140] w-[344px] max-w-[calc(100vw-24px)] surface-modal rounded-xl p-3 pointer-events-none space-y-2 animate-enter`}
+            style={{
+              left: tipPos.left,
+              top: tipPos.top,
+              bottom: tipPos.bottom,
+            }}
+          >
+            {/* Header pills + player identity */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span
+                  className={`inline-flex items-center px-1.5 py-0.5 rounded-[5px] text-[10px] font-bold leading-none shrink-0 ${sev.cls}`}
+                >
+                  {sev.label}
+                </span>
+                <span className="surface-well ink-secondary inline-flex items-center px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold leading-none truncate">
+                  {categoryLabel}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 min-w-0 shrink-0">
+                <span className="text-[11px] font-bold ink-primary truncate max-w-[120px]">
+                  {issue.playerName}
+                </span>
+                {issue.position && (
+                  <span
+                    className={`inline-flex items-center px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-bold tracking-tight leading-none shrink-0 ${getPositionBadgeClass(
+                      issue.position,
+                      isGoalkeeper,
+                      dark
+                    )}`}
+                  >
+                    {issue.position}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Issue title + full untruncated description */}
+            <div className="space-y-1">
+              <div className="flex items-center gap-1.5">
+                <AlertCircle
+                  className={`w-3.5 h-3.5 shrink-0 ${iconCls}`}
+                  strokeWidth={2.3}
+                />
+                <span className="text-[12.5px] font-bold ink-primary leading-snug">
+                  {issue.title}
+                </span>
+              </div>
+              {issue.detail && (
+                <p className="text-[11.5px] ink-secondary leading-relaxed break-words">
+                  {issue.detail}
+                </p>
+              )}
+            </div>
+
+            {/* Suggested quick action footer */}
+            <div className="surface-well rounded-lg px-2.5 py-1.5 flex items-start gap-2 text-[11px]">
+              <ActionIcon
+                className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${actionMeta.iconCls}`}
+              />
+              <div className="min-w-0 flex-1 leading-snug">
+                <span className="font-semibold ink-primary">{actionMeta.label}</span>
+                <span className="ink-muted"> · {actionMeta.previewChange}</span>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+    </>
+  );
+};
 
 interface QuickActionDef {
   action: string;
@@ -2118,16 +2324,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           )}
 
                           <td className="py-1.5 px-2.5 max-w-0 align-middle">
-                            <div
-                              className="text-[11.5px] ink-secondary truncate"
-                              title={`${issue.title} — ${issue.detail}`}
-                            >
-                              <span className="font-semibold ink-primary">
-                                {issue.title}
-                              </span>
-                              <span className="ink-muted mx-1">·</span>
-                              <span>{issue.detail}</span>
-                            </div>
+                            <AuditIssueTooltipCell
+                              issue={issue}
+                              sev={sev}
+                              categoryLabel={AUDIT_CATEGORY_LABELS[issue.category]}
+                              actionMeta={actionMeta}
+                              isGoalkeeper={meta?.isGoalkeeper}
+                              dark={dark}
+                            />
                           </td>
 
                           {showAuditCol("ca") && (

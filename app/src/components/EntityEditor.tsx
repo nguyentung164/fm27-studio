@@ -3384,7 +3384,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   };
 
   // =========================================================================
-  // Specialized Tonal Field Cards (Pure Tonal Elevation)
+  // Ultra-Compact Tonal Field Rows (Pure No-Border Inspector Density)
   // =========================================================================
   const renderGeneralFieldCard = (f: FieldItem) => {
     const val = getValue(f);
@@ -3392,14 +3392,18 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     const vaultRec = getVaultRecord(f);
     const freezeRule = getFreezeRule(f);
     const sem = f.semanticType;
-    const showPathHint = isSearching || activeTabObj.key === "all";
+    const showPathHint = isSearching;
     const pathLabel = showPathHint ? cleanPathLabel(f.path) : "";
 
-    const cardTone = `surface-card rounded-xl transition min-w-0 ${
-      isDirty ? "field-dirty" : vaultRec ? "field-vault-modified" : ""
+    const rowTone = `rounded-lg transition-colors min-w-0 ${
+      isDirty
+        ? "field-dirty"
+        : vaultRec
+        ? "field-vault-modified bg-[var(--bg-row-alt)] hover:bg-[var(--bg-row-hover)]"
+        : "bg-[var(--bg-row-alt)] hover:bg-[var(--bg-row-hover)]"
     }`;
 
-    // 1. CURRENCY Card (Balance, Transfer Budget, Scouting Budget, Match Bonuses, Ticket Prices)
+    // 1. CURRENCY Compact Row
     if (sem === "currency") {
       const parsed = parseInt(val || "0", 10);
       const safeNum = Number.isNaN(parsed) ? 0 : parsed;
@@ -3410,121 +3414,75 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       const isBonusCurrency = !isTicketCurrency && maxVal <= 5_000_000;
       const isScoutingCurrency =
         !isTicketCurrency && !isBonusCurrency && maxVal <= 50_000_000;
-      const useFiveChipLayout = isBonusCurrency || isScoutingCurrency;
-      const deltaStep = isTicketCurrency ? 10 : 1_000_000;
 
       const quickChips = isTicketCurrency
         ? [
             { label: `+${currencySymbol}10`, v: Math.min(maxVal, safeNum + 10) },
             { label: `+${currencySymbol}50`, v: Math.min(maxVal, safeNum + 50) },
             { label: `+${currencySymbol}100`, v: Math.min(maxVal, safeNum + 100) },
-            { label: `Đặt ${currencySymbol}0`, v: Math.max(minVal, 0) },
+            { label: `${currencySymbol}0`, v: Math.max(minVal, 0) },
           ]
         : isBonusCurrency
         ? [
-            { label: `−${currencySymbol}5K`, v: Math.max(minVal, safeNum - 5_000) },
-            { label: `+${currencySymbol}5K`, v: Math.min(maxVal, safeNum + 5_000) },
-            { label: `+${currencySymbol}10K`, v: Math.min(maxVal, safeNum + 10_000) },
-            { label: `+${currencySymbol}25K`, v: Math.min(maxVal, safeNum + 25_000) },
-            { label: `+${currencySymbol}50K`, v: Math.min(maxVal, safeNum + 50_000) },
+            { label: `−5K`, v: Math.max(minVal, safeNum - 5_000) },
+            { label: `+5K`, v: Math.min(maxVal, safeNum + 5_000) },
+            { label: `+25K`, v: Math.min(maxVal, safeNum + 25_000) },
+            { label: `+50K`, v: Math.min(maxVal, safeNum + 50_000) },
           ]
         : isScoutingCurrency
         ? [
-            { label: `−${currencySymbol}100K`, v: Math.max(minVal, safeNum - 100_000) },
-            { label: `+${currencySymbol}100K`, v: Math.min(maxVal, safeNum + 100_000) },
-            { label: `+${currencySymbol}500K`, v: Math.min(maxVal, safeNum + 500_000) },
-            { label: `+${currencySymbol}1M`, v: Math.min(maxVal, safeNum + 1_000_000) },
-            { label: `+${currencySymbol}5M`, v: Math.min(maxVal, safeNum + 5_000_000) },
+            { label: `−100K`, v: Math.max(minVal, safeNum - 100_000) },
+            { label: `+500K`, v: Math.min(maxVal, safeNum + 500_000) },
+            { label: `+1M`, v: Math.min(maxVal, safeNum + 1_000_000) },
+            { label: `+5M`, v: Math.min(maxVal, safeNum + 5_000_000) },
           ]
         : [
-            { label: `+${currencySymbol}10M`, v: Math.min(maxVal, safeNum + 10_000_000) },
-            { label: `+${currencySymbol}50M`, v: Math.min(maxVal, safeNum + 50_000_000) },
-            { label: `+${currencySymbol}100M`, v: Math.min(maxVal, safeNum + 100_000_000) },
-            { label: `Đặt ${currencySymbol}1B`, v: Math.min(maxVal, 1_000_000_000) },
+            { label: `+10M`, v: Math.min(maxVal, safeNum + 10_000_000) },
+            { label: `+50M`, v: Math.min(maxVal, safeNum + 50_000_000) },
+            { label: `+100M`, v: Math.min(maxVal, safeNum + 100_000_000) },
+            { label: `${currencySymbol}1B`, v: Math.min(maxVal, 1_000_000_000) },
           ];
 
-      const normCurrName = normalizeSearch(f.name);
-      const isTransferField = /\b(chuyen nhuong|transfer)\b/i.test(normCurrName);
-      const isScoutingField = /\b(tuyen trach|scout)\b/i.test(normCurrName);
-      const currencyRoleHint = isBalanceField
-        ? "Tổng số dư ngân quỹ CLB"
-        : isTransferField
-        ? "Quỹ mua sắm chuyển nhượng"
-        : isScoutingField || isScoutingCurrency
-        ? "Quỹ tuyển trạch & di chuyển"
-        : isTicketCurrency
-        ? "Giá vé / Doanh thu trận đấu"
-        : isBonusCurrency
-        ? "Khoản thưởng hợp đồng"
-        : "Ngân sách tài chính CLB";
-      const currencySubtitle = pathLabel
-        ? `${pathLabel} · ${currencyRoleHint}`
-        : currencyRoleHint;
-
       return (
-        <div key={f.id} className={`${cardTone} h-full p-3 flex flex-col justify-between gap-2`}>
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="text-[12.5px] font-semibold ink-primary truncate" title={f.name}>
-                  {f.name}
-                </span>
-                {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
-              </div>
-              <div className="text-[10px] ink-muted truncate mt-0.5">{currencySubtitle}</div>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              {renderCardBadges(f, val, vaultRec, freezeRule)}
-              <span className="text-[16px] leading-none font-bold tabular-nums text-accent">
+        <div key={f.id} className={`${rowTone} px-2.5 py-1.5 space-y-1.5`}>
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+              <span
+                className="text-[12px] font-medium ink-primary truncate"
+                title={pathLabel ? `${f.name} · ${pathLabel}` : f.name}
+              >
+                {f.name}
+              </span>
+              {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+              <span className="text-[11.5px] font-bold tabular-nums text-accent shrink-0">
                 {formatMoney(safeNum, currencySymbol)}
               </span>
             </div>
-          </div>
 
-          <div className="flex items-center gap-1">
-            {!f.isReadOnly && !useFiveChipLayout && (
-              <button
-                type="button"
-                onClick={() =>
-                  commitFieldChange(f, String(Math.max(minVal, safeNum - deltaStep)))
-                }
-                className="btn-tonal h-7 px-2 rounded-lg text-[11px] font-semibold cursor-pointer shrink-0"
-              >
-                {isTicketCurrency ? `−${currencySymbol}10` : "−1M"}
-              </button>
-            )}
-            <input
-              type="text"
-              inputMode="numeric"
-              disabled={f.isReadOnly}
-              value={val}
-              onFocus={() => handleNumericInputFocus(f)}
-              onChange={(e) => handleNumericInputChange(f, e.target.value)}
-              onKeyDown={handleNumericInputKeyDown}
-              onBlur={() => handleNumericInputBlur(f, val, minVal, maxVal)}
-              className="surface-well flex-1 min-w-0 h-7 px-2.5 rounded-lg text-[12.5px] font-mono-code font-semibold tabular-nums ink-primary outline-none disabled:opacity-55"
-            />
-            {!f.isReadOnly && !useFiveChipLayout && (
-              <button
-                type="button"
-                onClick={() =>
-                  commitFieldChange(f, String(Math.min(maxVal, safeNum + deltaStep)))
-                }
-                className="btn-tonal h-7 px-2 rounded-lg text-[11px] font-semibold cursor-pointer shrink-0"
-              >
-                {isTicketCurrency ? `+${currencySymbol}10` : "+1M"}
-              </button>
-            )}
+            <div className="flex items-center gap-1.5 shrink-0">
+              {renderCardBadges(f, val, vaultRec, freezeRule)}
+              <input
+                type="text"
+                inputMode="numeric"
+                disabled={f.isReadOnly}
+                value={val}
+                onFocus={() => handleNumericInputFocus(f)}
+                onChange={(e) => handleNumericInputChange(f, e.target.value)}
+                onKeyDown={handleNumericInputKeyDown}
+                onBlur={() => handleNumericInputBlur(f, val, minVal, maxVal)}
+                className="surface-well w-28 h-6.5 px-2 rounded-md text-[12px] font-mono-code font-semibold tabular-nums text-right ink-primary outline-none disabled:opacity-55"
+              />
+            </div>
           </div>
 
           {!f.isReadOnly && (
-            <div className="flex flex-wrap items-center gap-1">
+            <div className="flex items-center justify-end gap-1 flex-wrap">
               {quickChips.map((chip) => (
                 <button
                   key={chip.label}
                   type="button"
                   onClick={() => commitFieldChange(f, String(chip.v))}
-                  className="btn-tonal flex-1 px-2 py-0.5 rounded-lg text-[11px] font-semibold whitespace-nowrap cursor-pointer"
+                  className="btn-tonal h-5.5 px-2 rounded-md text-[10.5px] font-semibold whitespace-nowrap cursor-pointer"
                 >
                   {chip.label}
                 </button>
@@ -3535,7 +3493,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       );
     }
 
-    // 2. WAGE Card (Club Weekly Wage Budget vs Player/Staff Weekly Wage — capped at 50M!)
+    // 2. WAGE Compact Row
     if (sem === "wage") {
       const parsed = parseInt(val || "0", 10);
       const safeNum = Number.isNaN(parsed) ? 0 : parsed;
@@ -3545,73 +3503,59 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
 
       const wageChips = isClubWageBudget
         ? [
-            { label: `−${currencySymbol}500K`, v: Math.max(minVal, safeNum - 500_000) },
-            { label: `+${currencySymbol}500K`, v: Math.min(maxVal, safeNum + 500_000) },
-            { label: `+${currencySymbol}1M`, v: Math.min(maxVal, safeNum + 1_000_000) },
-            { label: `+${currencySymbol}5M`, v: Math.min(maxVal, safeNum + 5_000_000) },
-            { label: `+${currencySymbol}10M`, v: Math.min(maxVal, safeNum + 10_000_000) },
+            { label: `−500K`, v: Math.max(minVal, safeNum - 500_000) },
+            { label: `+500K`, v: Math.min(maxVal, safeNum + 500_000) },
+            { label: `+1M`, v: Math.min(maxVal, safeNum + 1_000_000) },
+            { label: `+5M`, v: Math.min(maxVal, safeNum + 5_000_000) },
           ]
         : [
-            { label: `−${currencySymbol}10K`, v: Math.max(minVal, safeNum - 10_000) },
-            { label: `+${currencySymbol}10K`, v: Math.min(maxVal, safeNum + 10_000) },
-            { label: `+${currencySymbol}50K`, v: Math.min(maxVal, safeNum + 50_000) },
-            { label: `+${currencySymbol}100K`, v: Math.min(maxVal, safeNum + 100_000) },
-            { label: `+${currencySymbol}250K`, v: Math.min(maxVal, safeNum + 250_000) },
+            { label: `−10K`, v: Math.max(minVal, safeNum - 10_000) },
+            { label: `+10K`, v: Math.min(maxVal, safeNum + 10_000) },
+            { label: `+50K`, v: Math.min(maxVal, safeNum + 50_000) },
+            { label: `+100K`, v: Math.min(maxVal, safeNum + 100_000) },
           ];
 
-      const wageSubtitle = isClubWageBudget
-        ? pathLabel
-          ? `${pathLabel} · Quỹ lương CLB mỗi tuần`
-          : "Quỹ lương CLB mỗi tuần"
-        : pathLabel
-        ? `${pathLabel} · mỗi tuần`
-        : "Đơn vị mỗi tuần";
-
       return (
-        <div key={f.id} className={`${cardTone} h-full p-3 flex flex-col justify-between gap-2`}>
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="text-[12.5px] font-semibold ink-primary truncate" title={f.name}>
-                  {f.name}
-                </span>
-                {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
-              </div>
-              <div className="text-[10px] ink-muted truncate mt-0.5">
-                {wageSubtitle}
-              </div>
+        <div key={f.id} className={`${rowTone} px-2.5 py-1.5 space-y-1.5`}>
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+              <span
+                className="text-[12px] font-medium ink-primary truncate"
+                title={pathLabel ? `${f.name} · ${pathLabel}` : f.name}
+              >
+                {f.name}
+              </span>
+              {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+              <span className="text-[11.5px] font-bold tabular-nums text-accent shrink-0">
+                {formatMoney(safeNum, currencySymbol)}
+                <span className="text-[10px] font-normal ink-muted">/w</span>
+              </span>
             </div>
+
             <div className="flex items-center gap-1.5 shrink-0">
               {renderCardBadges(f, val, vaultRec, freezeRule)}
-              <div className="text-right">
-                <span className="text-[15.5px] leading-none font-bold tabular-nums text-accent">
-                  {formatMoney(safeNum, currencySymbol)}
-                </span>
-                <span className="text-[10px] ink-muted ml-0.5">/w</span>
-              </div>
+              <input
+                type="text"
+                inputMode="numeric"
+                disabled={f.isReadOnly}
+                value={val}
+                onFocus={() => handleNumericInputFocus(f)}
+                onChange={(e) => handleNumericInputChange(f, e.target.value)}
+                onKeyDown={handleNumericInputKeyDown}
+                onBlur={() => handleNumericInputBlur(f, val, minVal, maxVal)}
+                className="surface-well w-28 h-6.5 px-2 rounded-md text-[12px] font-mono-code font-semibold tabular-nums text-right ink-primary outline-none disabled:opacity-55"
+              />
             </div>
           </div>
 
-          <input
-            type="text"
-            inputMode="numeric"
-            disabled={f.isReadOnly}
-            value={val}
-            onFocus={() => handleNumericInputFocus(f)}
-            onChange={(e) => handleNumericInputChange(f, e.target.value)}
-            onKeyDown={handleNumericInputKeyDown}
-            onBlur={() => handleNumericInputBlur(f, val, minVal, maxVal)}
-            className="surface-well w-full h-7 px-2.5 rounded-lg text-[12.5px] font-mono-code font-semibold tabular-nums ink-primary outline-none disabled:opacity-55"
-          />
-
           {!f.isReadOnly && (
-            <div className="flex flex-wrap items-center gap-1">
+            <div className="flex items-center justify-end gap-1 flex-wrap">
               {wageChips.map((chip) => (
                 <button
                   key={chip.label}
                   type="button"
                   onClick={() => commitFieldChange(f, String(chip.v))}
-                  className="btn-tonal flex-1 px-2 py-0.5 rounded-lg text-[11px] font-semibold whitespace-nowrap cursor-pointer"
+                  className="btn-tonal h-5.5 px-2 rounded-md text-[10.5px] font-semibold whitespace-nowrap cursor-pointer"
                 >
                   {chip.label}
                 </button>
@@ -3622,7 +3566,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       );
     }
 
-    // 3. FITNESS 10K Card (Condition & Match Sharpness: 0..10000, smooth 1-commit slider)
+    // 3. FITNESS 10K Compact Row
     if (sem === "fitness10k") {
       const isDragging = sliderDrag?.fieldId === f.id;
       const displayRaw = isDragging ? sliderDrag.value : val;
@@ -3632,80 +3576,76 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       const maxVal = f.max ?? 10000;
       const pct = Math.max(0, Math.min(100, Math.round((safeNum / maxVal) * 100)));
 
-      const fitnessSubtitle = pathLabel
-        ? `${pathLabel} · Thang 0–10,000`
-        : "Thang 0–10,000 · càng cao càng sung sức";
-
       return (
-        <div key={f.id} className={`${cardTone} h-full p-3 flex flex-col justify-between gap-2`}>
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="text-[12.5px] font-semibold ink-primary truncate" title={f.name}>
-                  {f.name}
-                </span>
-                {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
-              </div>
-              <div className="text-[10px] ink-muted truncate mt-0.5">{fitnessSubtitle}</div>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              {renderCardBadges(f, val, vaultRec, freezeRule)}
-              <span className={`text-[15px] font-bold tabular-nums ${numTone(safeNum, minVal, maxVal, dark)}`}>
-                {pct}%
-              </span>
-            </div>
+        <div
+          key={f.id}
+          className={`${rowTone} px-2.5 py-1.5 min-h-[38px] flex items-center justify-between gap-2`}
+        >
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+            <span className="text-[12px] font-medium ink-primary truncate" title={f.name}>
+              {f.name}
+            </span>
+            {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+            <span
+              className={`text-[11.5px] font-bold tabular-nums shrink-0 ${numTone(
+                safeNum,
+                minVal,
+                maxVal,
+                dark
+              )}`}
+            >
+              {pct}%
+            </span>
           </div>
 
-          <input
-            type="range"
-            min={minVal}
-            max={maxVal}
-            step={100}
-            disabled={f.isReadOnly}
-            value={Math.max(minVal, Math.min(maxVal, safeNum))}
-            onChange={(e) => {
-              if (f.isReadOnly) return;
-              sliderDragRef.current = { field: f, value: e.target.value };
-              setSliderDrag({ fieldId: f.id, value: e.target.value });
-            }}
-            onPointerUp={() => commitSliderDragRef.current()}
-            onMouseUp={() => commitSliderDragRef.current()}
-            onTouchEnd={() => commitSliderDragRef.current()}
-            onKeyUp={() => commitSliderDragRef.current()}
-            onBlur={() => commitSliderDragRef.current()}
-            className="studio-slider w-full disabled:opacity-45"
-          />
-
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              <input
-                type="text"
-                inputMode="numeric"
-                disabled={f.isReadOnly}
-                value={displayRaw}
-                onFocus={() => handleNumericInputFocus(f)}
-                onChange={(e) => handleNumericInputChange(f, e.target.value)}
-                onKeyDown={handleNumericInputKeyDown}
-                onBlur={() => handleNumericInputBlur(f, val, minVal, maxVal)}
-                className="surface-well w-20 h-7 px-2 text-center rounded-[8px] text-[12px] font-bold tabular-nums ink-primary outline-none disabled:opacity-55"
-              />
-              <span className="text-[11px] ink-muted tabular-nums">/ 10,000</span>
-            </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <input
+              type="range"
+              min={minVal}
+              max={maxVal}
+              step={100}
+              disabled={f.isReadOnly}
+              value={Math.max(minVal, Math.min(maxVal, safeNum))}
+              onChange={(e) => {
+                if (f.isReadOnly) return;
+                sliderDragRef.current = { field: f, value: e.target.value };
+                setSliderDrag({ fieldId: f.id, value: e.target.value });
+              }}
+              onPointerUp={() => commitSliderDragRef.current()}
+              onMouseUp={() => commitSliderDragRef.current()}
+              onTouchEnd={() => commitSliderDragRef.current()}
+              onKeyUp={() => commitSliderDragRef.current()}
+              onBlur={() => commitSliderDragRef.current()}
+              className="studio-slider w-20 hidden sm:block disabled:opacity-45"
+            />
+            <input
+              type="text"
+              inputMode="numeric"
+              disabled={f.isReadOnly}
+              value={displayRaw}
+              title="Thang 0–10,000"
+              onFocus={() => handleNumericInputFocus(f)}
+              onChange={(e) => handleNumericInputChange(f, e.target.value)}
+              onKeyDown={handleNumericInputKeyDown}
+              onBlur={() => handleNumericInputBlur(f, val, minVal, maxVal)}
+              className="surface-well w-16 h-6.5 px-1.5 text-center rounded-md text-[12px] font-bold tabular-nums ink-primary outline-none disabled:opacity-55"
+            />
             {!f.isReadOnly && (
               <button
                 type="button"
                 onClick={() => commitFieldChange(f, String(maxVal))}
-                className="btn-primary h-7 px-3 rounded-[8px] text-[11.5px] cursor-pointer"
+                className="btn-primary h-6.5 px-2 rounded-md text-[10.5px] cursor-pointer"
               >
                 100%
               </button>
             )}
+            {renderCardBadges(f, val, vaultRec, freezeRule)}
           </div>
         </div>
       );
     }
 
-    // 4. FATIGUE Card (Supports negative values like -125, smooth 1-commit slider + "0 (Khỏe hẳn)")
+    // 4. FATIGUE Compact Row
     if (sem === "fatigue") {
       const isDragging = sliderDrag?.fieldId === f.id;
       const displayRaw = isDragging ? sliderDrag.value : val;
@@ -3717,83 +3657,71 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       const fTone = fatigueTone(safeNum, dark);
 
       return (
-        <div key={f.id} className={`${cardTone} h-full p-3 flex flex-col justify-between gap-2`}>
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="text-[12.5px] font-semibold ink-primary truncate" title={f.name}>
-                  {f.name}
-                </span>
-                {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
-              </div>
-              <div className="text-[10px] ink-muted truncate mt-0.5">
-                {pathLabel ? `${pathLabel} · ` : ""}Giá trị càng thấp càng khỏe
-              </div>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              {renderCardBadges(f, val, vaultRec, freezeRule)}
-              <span className={`px-2 py-0.5 rounded-full surface-elevated text-[10.5px] font-semibold ${fTone.text}`}>
-                {fTone.label}
-              </span>
-            </div>
+        <div
+          key={f.id}
+          className={`${rowTone} px-2.5 py-1.5 min-h-[38px] flex items-center justify-between gap-2`}
+        >
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+            <span className="text-[12px] font-medium ink-primary truncate" title={f.name}>
+              {f.name}
+            </span>
+            {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+            <span
+              className={`px-1.5 py-0.5 rounded-md surface-elevated text-[10px] font-semibold shrink-0 ${fTone.text}`}
+            >
+              {fTone.label}
+            </span>
           </div>
 
-          <input
-            type="range"
-            min={minVal}
-            max={sliderMax}
-            step={50}
-            disabled={f.isReadOnly}
-            value={Math.max(minVal, Math.min(sliderMax, safeNum))}
-            onChange={(e) => {
-              if (f.isReadOnly) return;
-              sliderDragRef.current = { field: f, value: e.target.value };
-              setSliderDrag({ fieldId: f.id, value: e.target.value });
-            }}
-            onPointerUp={() => commitSliderDragRef.current()}
-            onMouseUp={() => commitSliderDragRef.current()}
-            onTouchEnd={() => commitSliderDragRef.current()}
-            onKeyUp={() => commitSliderDragRef.current()}
-            onBlur={() => commitSliderDragRef.current()}
-            className="studio-slider w-full disabled:opacity-45"
-          />
-
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 shrink-0">
+            <input
+              type="range"
+              min={minVal}
+              max={sliderMax}
+              step={50}
+              disabled={f.isReadOnly}
+              value={Math.max(minVal, Math.min(sliderMax, safeNum))}
+              onChange={(e) => {
+                if (f.isReadOnly) return;
+                sliderDragRef.current = { field: f, value: e.target.value };
+                setSliderDrag({ fieldId: f.id, value: e.target.value });
+              }}
+              onPointerUp={() => commitSliderDragRef.current()}
+              onMouseUp={() => commitSliderDragRef.current()}
+              onTouchEnd={() => commitSliderDragRef.current()}
+              onKeyUp={() => commitSliderDragRef.current()}
+              onBlur={() => commitSliderDragRef.current()}
+              className="studio-slider w-20 hidden sm:block disabled:opacity-45"
+            />
             <input
               type="text"
               inputMode="numeric"
               disabled={f.isReadOnly}
               value={displayRaw}
+              title="Càng thấp càng khỏe (-1000..10000)"
               onFocus={() => handleNumericInputFocus(f)}
               onChange={(e) => handleNumericInputChange(f, e.target.value)}
               onKeyDown={handleNumericInputKeyDown}
               onBlur={() => handleNumericInputBlur(f, val, minVal, maxVal)}
-              className={`surface-well w-20 h-7 px-2 text-center rounded-[8px] text-[12.5px] font-bold tabular-nums outline-none disabled:opacity-55 ${fTone.text}`}
+              className={`surface-well w-14 h-6.5 px-1.5 text-center rounded-md text-[12px] font-bold tabular-nums outline-none disabled:opacity-55 ${fTone.text}`}
             />
             {!f.isReadOnly && (
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => commitFieldChange(f, "-500")}
-                  className="btn-tonal h-7 px-2.5 rounded-[8px] text-[11px] font-semibold cursor-pointer"
-                >
-                  −500
-                </button>
-                <button
-                  type="button"
-                  onClick={() => commitFieldChange(f, "0")}
-                  className="btn-primary h-7 px-3 rounded-[8px] text-[11.5px] cursor-pointer"
-                >
-                  0 (Khỏe hẳn)
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => commitFieldChange(f, "0")}
+                title="Đặt về 0 (Khỏe hẳn)"
+                className="btn-primary h-6.5 px-2 rounded-md text-[10.5px] cursor-pointer"
+              >
+                0
+              </button>
             )}
+            {renderCardBadges(f, val, vaultRec, freezeRule)}
           </div>
         </div>
       );
     }
 
-    // 5. ENUM Card (Display label + safe stepper + Lazy-Loaded Searchable Dropdown keyed by stableKey)
+    // 5. ENUM Compact Row (Single-Line Trigger + Expandable Searchable Dropdown)
     if (sem === "enum" || f.kind === "enum") {
       const sk = f.stableKey;
       const trimmedVal = val.trim();
@@ -3838,109 +3766,109 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         : [];
 
       return (
-        <div key={f.id} className={`${cardTone} h-full p-3 flex flex-col justify-between gap-2`}>
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="text-[12.5px] font-semibold ink-primary truncate" title={f.name}>
-                  {f.name}
-                </span>
-                {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
-              </div>
-              <div className="text-[10px] ink-muted truncate mt-0.5">
-                {pathLabel || "Lựa chọn theo danh mục FM27"}
-              </div>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              {renderCardBadges(f, val, vaultRec, freezeRule)}
+        <div
+          key={f.id}
+          className={`${rowTone} px-2.5 py-1.5 space-y-1.5 ${
+            isDropdownOpen ? "lg:col-span-2" : ""
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0 flex-1">
               <span
-                className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-accent-soft text-accent truncate max-w-[145px]"
-                title={enumLabel}
+                className="text-[12px] font-medium ink-primary truncate"
+                title={pathLabel ? `${f.name} · ${pathLabel}` : f.name}
               >
-                {enumLabel}
+                {f.name}
               </span>
+              {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
             </div>
-          </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            {!f.isReadOnly && onLoadFieldMeta ? (
-              <button
-                type="button"
-                disabled={!connected}
-                title={!connected ? "Chưa kết nối FM27" : undefined}
-                onClick={() => handleToggleEnumDropdown(f)}
-                className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[8px] text-[11px] font-semibold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                  isDropdownOpen
-                    ? "bg-accent-soft text-accent"
-                    : "btn-tonal ink-secondary hover:text-[var(--ink-primary)]"
-                }`}
-              >
-                {isLoadingOptions ? (
-                  <Loader2 className="w-3 h-3 animate-spin text-accent" />
-                ) : (
-                  <ListFilter className="w-3 h-3" />
-                )}
-                <span>Chọn từ danh sách</span>
-                <ChevronDown
-                  className={`w-3 h-3 transition-transform ${
-                    isDropdownOpen ? "rotate-180" : ""
+            <div className="flex items-center gap-1.5 shrink-0">
+              {!f.isReadOnly && onLoadFieldMeta ? (
+                <button
+                  type="button"
+                  disabled={!connected}
+                  title={!connected ? "Chưa kết nối FM27" : `${enumLabel} — bấm để chọn từ danh sách`}
+                  onClick={() => handleToggleEnumDropdown(f)}
+                  className={`inline-flex items-center gap-1 h-6.5 px-2 rounded-md text-[11px] font-semibold transition cursor-pointer max-w-[168px] disabled:opacity-45 disabled:cursor-not-allowed ${
+                    isDropdownOpen
+                      ? "bg-accent-soft text-accent"
+                      : "bg-accent-soft text-accent hover:brightness-110"
                   }`}
-                />
-              </button>
-            ) : (
-              <span className="text-[11px] ink-muted">Mã Enum FM27</span>
-            )}
+                >
+                  {isLoadingOptions ? (
+                    <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                  ) : (
+                    <ListFilter className="w-3 h-3 shrink-0 opacity-80" />
+                  )}
+                  <span className="truncate">{enumLabel}</span>
+                  <ChevronDown
+                    className={`w-3 h-3 shrink-0 transition-transform ${
+                      isDropdownOpen ? "rotate-180" : ""
+                    }`}
+                  />
+                </button>
+              ) : (
+                <span
+                  className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-accent-soft text-accent truncate max-w-[150px]"
+                  title={enumLabel}
+                >
+                  {enumLabel}
+                </span>
+              )}
 
-            <div className="flex items-center gap-1">
-              {!f.isReadOnly && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    commitFieldChange(f, String(Math.max(minVal, safeNum - 1)))
-                  }
-                  className="btn-tonal w-7 h-7 rounded-[8px] flex items-center justify-center cursor-pointer"
-                >
-                  <Minus className="w-3 h-3" />
-                </button>
-              )}
-              <input
-                type="text"
-                inputMode="numeric"
-                disabled={f.isReadOnly}
-                value={val}
-                onFocus={() => handleNumericInputFocus(f)}
-                onChange={(e) => handleNumericInputChange(f, e.target.value)}
-                onKeyDown={handleNumericInputKeyDown}
-                onBlur={() => handleNumericInputBlur(f, val, minVal, f.max)}
-                className="surface-well w-16 h-7 text-center text-[12.5px] font-bold tabular-nums rounded-[8px] ink-primary outline-none disabled:opacity-55"
-              />
-              {!f.isReadOnly && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    commitFieldChange(
-                      f,
-                      String(f.max !== undefined ? Math.min(f.max, safeNum + 1) : safeNum + 1)
-                    )
-                  }
-                  className="btn-tonal w-7 h-7 rounded-[8px] flex items-center justify-center cursor-pointer"
-                >
-                  <Plus className="w-3 h-3" />
-                </button>
-              )}
+              <div className="flex items-center gap-0.5">
+                {!f.isReadOnly && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      commitFieldChange(f, String(Math.max(minVal, safeNum - 1)))
+                    }
+                    className="btn-tonal w-6 h-6.5 rounded-md flex items-center justify-center cursor-pointer"
+                  >
+                    <Minus className="w-2.5 h-2.5" />
+                  </button>
+                )}
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  disabled={f.isReadOnly}
+                  value={val}
+                  onFocus={() => handleNumericInputFocus(f)}
+                  onChange={(e) => handleNumericInputChange(f, e.target.value)}
+                  onKeyDown={handleNumericInputKeyDown}
+                  onBlur={() => handleNumericInputBlur(f, val, minVal, f.max)}
+                  className="surface-well w-10 h-6.5 text-center text-[11.5px] font-bold tabular-nums rounded-md ink-primary outline-none disabled:opacity-55"
+                />
+                {!f.isReadOnly && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      commitFieldChange(
+                        f,
+                        String(f.max !== undefined ? Math.min(f.max, safeNum + 1) : safeNum + 1)
+                      )
+                    }
+                    className="btn-tonal w-6 h-6.5 rounded-md flex items-center justify-center cursor-pointer"
+                  >
+                    <Plus className="w-2.5 h-2.5" />
+                  </button>
+                )}
+              </div>
+
+              {renderCardBadges(f, val, vaultRec, freezeRule)}
             </div>
           </div>
 
-          {/* Inline Lazy-Loaded Searchable Enum List */}
           {isDropdownOpen && (
-            <div className="surface-well rounded-[12px] p-2.5 space-y-2 animate-enter">
+            <div className="surface-well rounded-xl p-2 space-y-1.5 animate-enter">
               {isLoadingOptions ? (
-                <div className="flex items-center justify-center gap-2 py-4 text-[11.5px] ink-muted">
+                <div className="flex items-center justify-center gap-2 py-3 text-[11.5px] ink-muted">
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-accent" />
                   <span>Đang tải danh sách lựa chọn từ FM27...</span>
                 </div>
               ) : metaError ? (
-                <div className="py-3 px-2 text-center space-y-2">
+                <div className="py-2 px-2 text-center space-y-1.5">
                   <div
                     className={`text-[11.5px] font-medium ${
                       dark ? "text-rose-400" : "text-rose-600"
@@ -3952,26 +3880,26 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                     type="button"
                     disabled={!connected}
                     onClick={() => void loadFieldMetaForField(f)}
-                    className="btn-tonal inline-flex items-center gap-1.5 h-7 px-3 rounded-[8px] text-[11.5px] font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                    className="btn-tonal inline-flex items-center gap-1.5 h-7 px-3 rounded-lg text-[11.5px] font-semibold cursor-pointer disabled:opacity-45"
                   >
                     <RefreshCw className="w-3 h-3" />
                     <span>Thử lại</span>
                   </button>
                 </div>
               ) : cachedOptions.length === 0 ? (
-                <div className="py-3 px-2 text-center text-[11.5px] ink-muted">
+                <div className="py-2 px-2 text-center text-[11.5px] ink-muted">
                   Không có danh sách chọn — dùng nút − / + hoặc nhập số
                 </div>
               ) : (
                 <>
-                  <div className="surface-card flex items-center gap-1.5 h-8 px-2.5 rounded-[8px]">
+                  <div className="surface-card flex items-center gap-1.5 h-7.5 px-2.5 rounded-lg">
                     <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
                     <input
                       type="text"
                       value={enumSearch}
                       onChange={(e) => setEnumSearch(e.target.value)}
                       placeholder={`Tìm trong ${cachedOptions.length} lựa chọn...`}
-                      className="flex-1 bg-transparent outline-none text-[12px] ink-primary placeholder:text-[var(--ink-muted)] min-w-0"
+                      className="flex-1 bg-transparent outline-none text-[11.5px] ink-primary placeholder:text-[var(--ink-muted)] min-w-0"
                     />
                     {enumSearch && (
                       <button
@@ -3984,9 +3912,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                     )}
                   </div>
 
-                  <div className="max-h-[196px] overflow-y-auto space-y-0.5 pr-0.5">
+                  <div className="max-h-[180px] overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-0.5 pr-0.5">
                     {filteredOptions.length === 0 ? (
-                      <div className="py-3 text-center text-[11.5px] ink-muted">
+                      <div className="col-span-full py-2.5 text-center text-[11.5px] ink-muted">
                         Không có mục nào khớp &ldquo;{enumSearch}&rdquo;
                       </div>
                     ) : (
@@ -4001,14 +3929,14 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                               setOpenEnumKey(null);
                               setEnumSearch("");
                             }}
-                            className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[8px] text-left text-[12px] transition cursor-pointer ${
+                            className={`w-full flex items-center justify-between gap-2 px-2 py-1 rounded-md text-left text-[11.5px] transition cursor-pointer ${
                               isSelected
                                 ? "bg-accent-soft text-accent font-semibold"
                                 : "row-interactive ink-primary"
                             }`}
                           >
                             <span className="truncate">{opt.label}</span>
-                            <span className="inline-flex items-center gap-1.5 shrink-0 text-[10.5px] font-mono-code tabular-nums ink-muted">
+                            <span className="inline-flex items-center gap-1 shrink-0 text-[10px] font-mono-code tabular-nums ink-muted">
                               <span>#{opt.value}</span>
                               {isSelected && <Check className="w-3 h-3 text-accent" />}
                             </span>
@@ -4025,7 +3953,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       );
     }
 
-    // 6. MEASUREMENT Card (Height cm / Weight kg / Pitch m — smooth 1-commit slider)
+    // 6. MEASUREMENT Compact Row (Height cm / Weight kg / Pitch m)
     if (sem === "measurement") {
       const isDragging = sliderDrag?.fieldId === f.id;
       const displayRaw = isDragging ? sliderDrag.value : val;
@@ -4036,61 +3964,50 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       const unit = f.unit || "cm";
 
       return (
-        <div key={f.id} className={`${cardTone} h-full p-3 flex flex-col justify-between gap-2`}>
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="text-[12.5px] font-semibold ink-primary truncate" title={f.name}>
-                  {f.name}
-                </span>
-                {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
-              </div>
-              <div className="text-[10px] ink-muted truncate mt-0.5">
-                {pathLabel ? `${pathLabel} · ` : ""}Thông số đo ({unit})
-              </div>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              {renderCardBadges(f, val, vaultRec, freezeRule)}
-              <span className="px-2 py-0.5 rounded-full surface-elevated text-[11.5px] font-bold tabular-nums ink-primary">
-                {safeNum} <span className="font-semibold text-accent">{unit}</span>
-              </span>
-            </div>
+        <div
+          key={f.id}
+          className={`${rowTone} px-2.5 py-1.5 min-h-[38px] flex items-center justify-between gap-2`}
+        >
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+            <span
+              className="text-[12px] font-medium ink-primary truncate"
+              title={`${f.name} (${minVal}–${maxVal} ${unit})`}
+            >
+              {f.name}
+            </span>
+            {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
           </div>
 
-          <input
-            type="range"
-            min={minVal}
-            max={maxVal}
-            step={f.step ?? 1}
-            disabled={f.isReadOnly}
-            value={Math.max(minVal, Math.min(maxVal, safeNum))}
-            onChange={(e) => {
-              if (f.isReadOnly) return;
-              sliderDragRef.current = { field: f, value: e.target.value };
-              setSliderDrag({ fieldId: f.id, value: e.target.value });
-            }}
-            onPointerUp={() => commitSliderDragRef.current()}
-            onMouseUp={() => commitSliderDragRef.current()}
-            onTouchEnd={() => commitSliderDragRef.current()}
-            onKeyUp={() => commitSliderDragRef.current()}
-            onBlur={() => commitSliderDragRef.current()}
-            className="studio-slider w-full disabled:opacity-45"
-          />
-
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] ink-muted tabular-nums">
-              {minVal}–{maxVal} {unit}
-            </span>
-            <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1.5 shrink-0">
+            <input
+              type="range"
+              min={minVal}
+              max={maxVal}
+              step={f.step ?? 1}
+              disabled={f.isReadOnly}
+              value={Math.max(minVal, Math.min(maxVal, safeNum))}
+              onChange={(e) => {
+                if (f.isReadOnly) return;
+                sliderDragRef.current = { field: f, value: e.target.value };
+                setSliderDrag({ fieldId: f.id, value: e.target.value });
+              }}
+              onPointerUp={() => commitSliderDragRef.current()}
+              onMouseUp={() => commitSliderDragRef.current()}
+              onTouchEnd={() => commitSliderDragRef.current()}
+              onKeyUp={() => commitSliderDragRef.current()}
+              onBlur={() => commitSliderDragRef.current()}
+              className="studio-slider w-20 hidden sm:block disabled:opacity-45"
+            />
+            <div className="flex items-center gap-0.5">
               {!f.isReadOnly && (
                 <button
                   type="button"
                   onClick={() =>
                     commitFieldChange(f, String(Math.max(minVal, safeNum - 1)))
                   }
-                  className="btn-tonal w-6 h-6 rounded-[7px] flex items-center justify-center cursor-pointer"
+                  className="btn-tonal w-6 h-6.5 rounded-md flex items-center justify-center cursor-pointer"
                 >
-                  <Minus className="w-3 h-3" />
+                  <Minus className="w-2.5 h-2.5" />
                 </button>
               )}
               <input
@@ -4102,7 +4019,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 onChange={(e) => handleNumericInputChange(f, e.target.value)}
                 onKeyDown={handleNumericInputKeyDown}
                 onBlur={() => handleNumericInputBlur(f, val, minVal, maxVal)}
-                className="surface-well w-16 h-6 text-center text-[12.5px] font-bold tabular-nums rounded-[7px] ink-primary outline-none disabled:opacity-55"
+                className="surface-well w-14 h-6.5 text-center text-[12px] font-bold tabular-nums rounded-md ink-primary outline-none disabled:opacity-55"
               />
               {!f.isReadOnly && (
                 <button
@@ -4110,39 +4027,38 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                   onClick={() =>
                     commitFieldChange(f, String(Math.min(maxVal, safeNum + 1)))
                   }
-                  className="btn-tonal w-6 h-6 rounded-[7px] flex items-center justify-center cursor-pointer"
+                  className="btn-tonal w-6 h-6.5 rounded-md flex items-center justify-center cursor-pointer"
                 >
-                  <Plus className="w-3 h-3" />
+                  <Plus className="w-2.5 h-2.5" />
                 </button>
               )}
             </div>
+            <span className="text-[10.5px] font-semibold text-accent w-6">{unit}</span>
+            {renderCardBadges(f, val, vaultRec, freezeRule)}
           </div>
         </div>
       );
     }
 
-    // 7. BOOLEAN Card (Tactile Toggle Switch using normalizeBoolString)
+    // 7. BOOLEAN Compact Row (Single-Line Toggle)
     if (sem === "boolean" || f.kind === "boolean" || f.kind === "bool") {
       const checked = normalizeBoolString(val) === "true";
       return (
         <div
           key={f.id}
-          className={`${cardTone} h-full px-3 py-2.5 flex items-center justify-between gap-2.5`}
+          className={`${rowTone} px-2.5 py-1.5 min-h-[36px] flex items-center justify-between gap-2`}
         >
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[12.5px] font-semibold ink-primary truncate" title={f.name}>
-                {f.name}
-              </span>
-              {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
-            </div>
-            <div className="text-[10px] ink-muted truncate mt-0.5">
-              {pathLabel || (checked ? "Trạng thái: Đang bật" : "Trạng thái: Đang tắt")}
-            </div>
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+            <span
+              className="text-[12px] font-medium ink-primary truncate"
+              title={pathLabel ? `${f.name} · ${pathLabel}` : f.name}
+            >
+              {f.name}
+            </span>
+            {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            {renderCardBadges(f, val, vaultRec, freezeRule)}
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               role="switch"
@@ -4152,7 +4068,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 if (f.isReadOnly) return;
                 commitFieldChange(f, checked ? "false" : "true");
               }}
-              className={`w-11 h-6 rounded-full p-0.5 transition-colors duration-150 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0 ${
+              className={`w-9 h-5 rounded-full p-0.5 transition-colors duration-150 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0 ${
                 checked
                   ? "bg-accent"
                   : dark
@@ -4161,17 +4077,18 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
               }`}
             >
               <div
-                className={`w-5 h-5 rounded-full bg-white shadow-sm transition-transform duration-150 ${
-                  checked ? "translate-x-5" : "translate-x-0"
+                className={`w-4 h-4 rounded-full bg-white shadow-sm transition-transform duration-150 ${
+                  checked ? "translate-x-4" : "translate-x-0"
                 }`}
               />
             </button>
+            {renderCardBadges(f, val, vaultRec, freezeRule)}
           </div>
         </div>
       );
     }
 
-    // 8. NATIVE COLOR PICKER Card (Bridge v3.0 Hex Color + 8 Classic Club Swatches + Vault)
+    // 8. NATIVE COLOR PICKER Compact Row
     if (f.kind === "color" || sem === "color") {
       const sk = f.stableKey;
       const rgba = parseRgba(val || f.displayValue || "");
@@ -4226,43 +4143,30 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         return (
           <div
             key={f.id}
-            className={`${cardTone} h-full px-3.5 py-3 flex items-center justify-between gap-3`}
+            className={`${rowTone} px-2.5 py-1.5 min-h-[38px] flex items-center justify-between gap-2`}
           >
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="text-[12.5px] font-semibold ink-primary truncate" title={f.name}>
-                  {f.name}
-                </span>
-                <Lock className="w-3 h-3 ink-muted shrink-0" />
-              </div>
-              <div className="text-[10px] ink-muted truncate mt-0.5">
-                {pathLabel || "Màu hiển thị chính thức"}
-              </div>
+            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+              <Palette className="w-3.5 h-3.5 ink-muted shrink-0" />
+              <span className="text-[12px] font-medium ink-primary truncate" title={f.name}>
+                {f.name}
+              </span>
+              <Lock className="w-3 h-3 ink-muted shrink-0" />
             </div>
             {resolvedHex ? (
-              <div className="inline-flex items-center gap-2.5 surface-elevated px-2.5 py-1.5 rounded-[10px] shrink-0">
+              <div className="inline-flex items-center gap-1.5 surface-elevated px-2 py-0.5 rounded-md shrink-0">
                 <span
-                  className="w-5 h-5 rounded-[6px] shrink-0"
+                  className="w-4 h-4 rounded-[4px] shrink-0"
                   style={{
                     backgroundColor: resolvedHex,
-                    boxShadow: dark
-                      ? `${swatchInsetShadow}, 0 2px 6px rgba(0,0,0,0.22)`
-                      : `${swatchInsetShadow}, 0 2px 6px rgba(15,23,42,0.12)`,
+                    boxShadow: swatchInsetShadow,
                   }}
                 />
-                <div className="text-right leading-tight">
-                  <div className="text-[11.5px] font-mono-code font-bold ink-primary">
-                    {resolvedHex}
-                  </div>
-                  {rgba && (
-                    <div className="text-[10px] font-mono-code ink-muted">
-                      rgb({rgba.r},{rgba.g},{rgba.b})
-                    </div>
-                  )}
-                </div>
+                <span className="text-[11px] font-mono-code font-bold ink-primary">
+                  {resolvedHex}
+                </span>
               </div>
             ) : (
-              <span className="text-[12px] ink-muted truncate max-w-[180px]">
+              <span className="text-[11.5px] ink-muted truncate max-w-[160px]">
                 {f.displayValue || val || "—"}
               </span>
             )}
@@ -4271,39 +4175,66 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       }
 
       return (
-        <div key={f.id} className={`${cardTone} h-full p-3 flex flex-col justify-between gap-2`}>
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <Palette className="w-3.5 h-3.5 text-accent shrink-0" />
-                <span className="text-[12.5px] font-semibold ink-primary truncate" title={f.name}>
-                  {f.name}
-                </span>
-              </div>
-              <div className="text-[10px] ink-muted truncate mt-0.5">
-                {pathLabel || "Mã màu hiển thị (Hex / RGB)"}
-              </div>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              {renderCardBadges(f, resolvedHex ?? val, vaultRec, freezeRule)}
-              {resolvedHex && (
-                <span className="px-2 py-0.5 rounded-full surface-elevated text-[10.5px] font-mono-code font-bold ink-primary">
-                  {resolvedHex}
-                </span>
-              )}
-            </div>
+        <div
+          key={f.id}
+          className={`${rowTone} px-2.5 py-1.5 min-h-[38px] flex items-center justify-between gap-2`}
+        >
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+            <Palette className="w-3.5 h-3.5 text-accent shrink-0" />
+            <span className="text-[12px] font-medium ink-primary truncate" title={f.name}>
+              {f.name}
+            </span>
           </div>
 
-          {/* Live Color Swatch + Native Picker + Validated Hex Input */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 shrink-0">
+            <div className="hidden sm:flex items-center gap-1">
+              {CLUB_COLOR_SWATCHES.slice(0, 6).map((sw) => {
+                const isCurrent = resolvedHex === sw.hex;
+                return (
+                  <button
+                    key={sw.hex}
+                    type="button"
+                    title={`${sw.name} (${sw.hex})`}
+                    onClick={() => {
+                      if (
+                        pendingColorCommitRef.current &&
+                        pendingColorCommitRef.current.field.stableKey !== sk
+                      ) {
+                        flushPendingColorCommitRef.current();
+                      } else {
+                        if (colorCommitTimerRef.current) {
+                          clearTimeout(colorCommitTimerRef.current);
+                          colorCommitTimerRef.current = null;
+                        }
+                        pendingColorCommitRef.current = null;
+                        setColorPickerPreview(null);
+                      }
+                      setColorTextDrafts((prev) => {
+                        if (!(sk in prev)) return prev;
+                        const next = { ...prev };
+                        delete next[sk];
+                        return next;
+                      });
+                      commitFieldChange(f, sw.hex);
+                    }}
+                    style={{
+                      backgroundColor: sw.hex,
+                      boxShadow: isCurrent
+                        ? "0 0 0 1.5px var(--accent)"
+                        : swatchInsetShadow,
+                    }}
+                    className="w-4 h-4 rounded-[4px] shrink-0 transition-transform hover:scale-115 cursor-pointer"
+                  />
+                );
+              })}
+            </div>
+
             <label
-              className="relative w-9 h-9 rounded-[10px] overflow-hidden shrink-0 cursor-pointer transition-transform hover:scale-105"
+              className="relative w-6 h-6 rounded-md overflow-hidden shrink-0 cursor-pointer transition-transform hover:scale-105"
               title="Mở bảng chọn màu hệ thống"
               style={{
                 backgroundColor: resolvedHex ?? "#111827",
-                boxShadow: dark
-                  ? `${swatchInsetShadow}, 0 3px 10px rgba(0,0,0,0.24)`
-                  : `${swatchInsetShadow}, 0 3px 10px rgba(15,23,42,0.12)`,
+                boxShadow: swatchInsetShadow,
               }}
             >
               <input
@@ -4347,7 +4278,6 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 const raw = e.target.value.toUpperCase();
                 if (!/^#?[0-9A-F]{0,6}$/.test(raw)) return;
                 setColorTextDrafts((prev) => ({ ...prev, [sk]: raw }));
-                // Only auto-commit on full 6-digit #RRGGBB; leave #RGB & #-less expansion to onBlur/Enter
                 if (/^#[0-9A-F]{6}$/.test(raw)) {
                   if (
                     pendingColorCommitRef.current &&
@@ -4377,69 +4307,15 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 }
               }}
               onBlur={() => commitHexText(hexInputVal)}
-              className="surface-well flex-1 h-9 px-3 rounded-[9px] text-[12.5px] font-mono-code font-bold uppercase ink-primary outline-none"
+              className="surface-well w-[78px] h-6.5 px-2 rounded-md text-[11.5px] font-mono-code font-bold uppercase text-center ink-primary outline-none"
             />
-          </div>
-
-          {/* 8 Quick Classic Football Club Color Swatches */}
-          <div className="flex items-center justify-between gap-1.5 flex-wrap">
-            {CLUB_COLOR_SWATCHES.map((sw) => {
-              const isCurrent = resolvedHex === sw.hex;
-              return (
-                <button
-                  key={sw.hex}
-                  type="button"
-                  title={`${sw.name} (${sw.hex})`}
-                  onClick={() => {
-                    if (
-                      pendingColorCommitRef.current &&
-                      pendingColorCommitRef.current.field.stableKey !== sk
-                    ) {
-                      flushPendingColorCommitRef.current();
-                    } else {
-                      if (colorCommitTimerRef.current) {
-                        clearTimeout(colorCommitTimerRef.current);
-                        colorCommitTimerRef.current = null;
-                      }
-                      pendingColorCommitRef.current = null;
-                      setColorPickerPreview(null);
-                    }
-                    setColorTextDrafts((prev) => {
-                      if (!(sk in prev)) return prev;
-                      const next = { ...prev };
-                      delete next[sk];
-                      return next;
-                    });
-                    commitFieldChange(f, sw.hex);
-                  }}
-                  style={{
-                    backgroundColor: sw.hex,
-                    boxShadow: isCurrent
-                      ? "0 0 0 2px var(--accent), 0 3px 10px rgba(0,0,0,0.28)"
-                      : dark
-                      ? `${swatchInsetShadow}, 0 2px 6px rgba(0,0,0,0.20)`
-                      : `${swatchInsetShadow}, 0 2px 6px rgba(15,23,42,0.12)`,
-                  }}
-                  className="w-6 h-6 rounded-[7px] shrink-0 transition-transform hover:scale-110 cursor-pointer flex items-center justify-center"
-                >
-                  {isCurrent && (
-                    <Check
-                      className={`w-3 h-3 ${
-                        sw.hex === "#F8FAFC" || sw.hex === "#FDE100"
-                          ? "text-slate-900"
-                          : "text-white"
-                      }`}
-                    />
-                  )}
-                </button>
-              );
-            })}
+            {renderCardBadges(f, resolvedHex ?? val, vaultRec, freezeRule)}
           </div>
         </div>
       );
     }
 
-    // 9. NATIVE DATE PICKER Card (DOB + Age Badge, Contract Expiry + Remaining Years, Year Quick Chips)
+    // 9. NATIVE DATE PICKER Compact Row
     if (f.kind === "date" || sem === "date") {
       const sk = f.stableKey;
       const trimmedVal = val.trim();
@@ -4467,45 +4343,39 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
           : null;
 
       if (!canEditDate) {
-        const rawCandidate =
-          isoVal
-            ? formatIsoDateDisplay(isoVal)
-            : val && !/gamedate/i.test(val)
-            ? val
-            : f.displayValue && !/gamedate/i.test(f.displayValue)
-            ? f.displayValue
-            : "";
+        const rawCandidate = isoVal
+          ? formatIsoDateDisplay(isoVal)
+          : val && !/gamedate/i.test(val)
+          ? val
+          : f.displayValue && !/gamedate/i.test(f.displayValue)
+          ? f.displayValue
+          : "";
 
         return (
           <div
             key={f.id}
-            className={`${cardTone} h-full px-3.5 py-3 flex items-center justify-between gap-3`}
+            className={`${rowTone} px-2.5 py-1.5 min-h-[36px] flex items-center justify-between gap-2`}
           >
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <Calendar className="w-3.5 h-3.5 ink-muted shrink-0" />
-                <span className="text-[12.5px] font-semibold ink-primary truncate" title={f.name}>
-                  {f.name}
-                </span>
-                <Lock className="w-3 h-3 ink-muted shrink-0" />
-              </div>
-              <div className="text-[10px] ink-muted truncate mt-0.5">
-                {pathLabel || "Mốc thời gian FM27 (Chỉ đọc)"}
-              </div>
+            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+              <Calendar className="w-3.5 h-3.5 ink-muted shrink-0" />
+              <span className="text-[12px] font-medium ink-primary truncate" title={f.name}>
+                {f.name}
+              </span>
+              <Lock className="w-3 h-3 ink-muted shrink-0" />
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
               {age !== null && (
-                <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10.5px] font-bold tabular-nums">
-                  {age} tuổi
+                <span className="px-1.5 py-0.5 rounded-md bg-accent-soft text-accent text-[10px] font-bold tabular-nums">
+                  {age}t
                 </span>
               )}
               {remainingLabel && (
-                <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10.5px] font-semibold">
+                <span className="px-1.5 py-0.5 rounded-md bg-accent-soft text-accent text-[10px] font-semibold">
                   {remainingLabel}
                 </span>
               )}
-              <span className="px-2.5 py-1 rounded-full surface-elevated text-[11px] font-medium ink-secondary">
-                {rawCandidate || "Ngày (FM GameDate — Chỉ đọc)"}
+              <span className="px-2 py-0.5 rounded-md surface-elevated text-[11px] font-medium ink-secondary">
+                {rawCandidate || "Chỉ đọc"}
               </span>
             </div>
           </div>
@@ -4513,79 +4383,71 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       }
 
       const yearChips = [
-        { label: "−1 năm", delta: -1 },
-        { label: "+1 năm", delta: 1 },
-        { label: "+3 năm", delta: 3 },
-        { label: "+5 năm", delta: 5 },
+        { label: "−1n", delta: -1 },
+        { label: "+1n", delta: 1 },
+        { label: "+3n", delta: 3 },
+        { label: "+5n", delta: 5 },
       ];
 
       return (
-        <div key={f.id} className={`${cardTone} h-full p-3 flex flex-col justify-between gap-2`}>
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <Calendar className="w-3.5 h-3.5 text-accent shrink-0" />
-                <span className="text-[12.5px] font-semibold ink-primary truncate" title={f.name}>
-                  {f.name}
-                </span>
-              </div>
-              <div className="text-[10px] ink-muted truncate mt-0.5">
-                {pathLabel || "Mốc thời gian FM27 (GameDate)"}
-              </div>
-            </div>
-            <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
-              {renderCardBadges(f, val, vaultRec, freezeRule)}
+        <div key={f.id} className={`${rowTone} px-2.5 py-1.5 space-y-1.5`}>
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+              <Calendar className="w-3.5 h-3.5 text-accent shrink-0" />
+              <span className="text-[12px] font-medium ink-primary truncate" title={f.name}>
+                {f.name}
+              </span>
               {age !== null && (
-                <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10.5px] font-bold tabular-nums">
-                  {age} tuổi
+                <span className="px-1.5 py-0.5 rounded-md bg-accent-soft text-accent text-[10px] font-bold tabular-nums shrink-0">
+                  {age}t
                 </span>
               )}
               {remainingLabel && (
-                <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10.5px] font-semibold">
+                <span className="px-1.5 py-0.5 rounded-md bg-accent-soft text-accent text-[10px] font-semibold shrink-0">
                   {remainingLabel}
                 </span>
               )}
-              <span className="px-2 py-0.5 rounded-full surface-elevated text-[11px] font-semibold tabular-nums ink-primary">
-                {isoVal ? formatIsoDateDisplay(isoVal) : "Chưa đặt"}
-              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <input
+                type="date"
+                min="1900-01-01"
+                max="2150-12-31"
+                disabled={f.isReadOnly}
+                value={dateInputVal}
+                onChange={(e) => {
+                  const nextDate = e.target.value;
+                  if (nextDate && isWritableGameDate(nextDate)) {
+                    setDateTextDrafts((prev) => {
+                      if (!(sk in prev)) return prev;
+                      const next = { ...prev };
+                      delete next[sk];
+                      return next;
+                    });
+                    if (nextDate !== isoVal) {
+                      commitFieldChange(f, nextDate);
+                    }
+                  } else {
+                    setDateTextDrafts((prev) => ({ ...prev, [sk]: nextDate }));
+                  }
+                }}
+                onBlur={() => {
+                  setDateTextDrafts((prev) => {
+                    if (!(sk in prev)) return prev;
+                    const next = { ...prev };
+                    delete next[sk];
+                    return next;
+                  });
+                }}
+                style={{ colorScheme: dark ? "dark" : "light" }}
+                className="surface-well h-6.5 px-2 rounded-md text-[11.5px] font-mono-code font-semibold tabular-nums ink-primary outline-none disabled:opacity-55"
+              />
+              {renderCardBadges(f, val, vaultRec, freezeRule)}
             </div>
           </div>
 
-          <input
-            type="date"
-            min="1900-01-01"
-            max="2150-12-31"
-            disabled={f.isReadOnly}
-            value={dateInputVal}
-            onChange={(e) => {
-              const nextDate = e.target.value;
-              if (nextDate && isWritableGameDate(nextDate)) {
-                setDateTextDrafts((prev) => {
-                  if (!(sk in prev)) return prev;
-                  const next = { ...prev };
-                  delete next[sk];
-                  return next;
-                });
-                if (nextDate !== isoVal) {
-                  commitFieldChange(f, nextDate);
-                }
-              } else {
-                setDateTextDrafts((prev) => ({ ...prev, [sk]: nextDate }));
-              }
-            }}
-            onBlur={() => {
-              setDateTextDrafts((prev) => {
-                if (!(sk in prev)) return prev;
-                const next = { ...prev };
-                delete next[sk];
-                return next;
-              });
-            }}
-            style={{ colorScheme: dark ? "dark" : "light" }}
-            className="surface-well w-full h-8 px-3 rounded-[9px] text-[12.5px] font-mono-code font-semibold tabular-nums ink-primary outline-none disabled:opacity-55"
-          />
-
-          <div className="grid grid-cols-4 gap-1.5">
+          <div className="flex items-center justify-end gap-1">
             {yearChips.map((chip) => (
               <button
                 key={chip.label}
@@ -4604,7 +4466,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                     commitFieldChange(f, shifted);
                   }
                 }}
-                className="btn-tonal h-7 rounded-[8px] text-[11px] font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                className="btn-tonal h-5.5 px-2 rounded-md text-[10.5px] font-semibold cursor-pointer disabled:opacity-40"
               >
                 {chip.label}
               </button>
@@ -4614,7 +4476,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       );
     }
 
-    // 9.5 DBRECORD Card (Bridge v4.0 Database Record Picker Field)
+    // 9.5 DBRECORD Compact Row
     if (f.kind === "dbrecord" || sem === "dbrecord") {
       const hasVal = Boolean(
         (f.displayValue && f.displayValue.trim()) || (val && val.trim())
@@ -4623,45 +4485,33 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       const dbTypeLabel = getDbTableTypeLabel(f.dbTableType);
 
       return (
-        <div key={f.id} className={`${cardTone} h-full p-3 flex flex-col justify-between gap-2`}>
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <Database className="w-3.5 h-3.5 text-accent shrink-0" />
-                <span
-                  className="text-[12.5px] font-semibold ink-primary truncate"
-                  title={f.name}
-                >
-                  {f.name}
-                </span>
-                {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
-              </div>
-              <div className="text-[10px] ink-muted truncate mt-0.5">
-                {pathLabel || `Liên kết bản ghi ${dbTypeLabel}`}
-              </div>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
-              {renderCardBadges(f, val, vaultRec, freezeRule)}
-              <span className="px-2 py-0.5 rounded-full surface-elevated text-[10px] font-semibold ink-secondary">
-                {dbTypeLabel}
-              </span>
-            </div>
+        <div
+          key={f.id}
+          className={`${rowTone} px-2.5 py-1.5 min-h-[38px] flex items-center justify-between gap-2`}
+        >
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+            <Database className="w-3.5 h-3.5 text-accent shrink-0" />
+            <span
+              className="text-[12px] font-medium ink-primary truncate"
+              title={`${f.name} (${dbTypeLabel})`}
+            >
+              {f.name}
+            </span>
+            {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
           </div>
 
-          <div className="flex items-center justify-between gap-2">
-            <div
-              className={`surface-well flex-1 min-w-0 h-8 px-3 rounded-[9px] flex items-center text-[12.5px] font-semibold truncate ${
+          <div className="flex items-center gap-1.5 shrink-0 min-w-0">
+            <span
+              className={`surface-well h-6.5 px-2 rounded-md inline-flex items-center text-[11.5px] font-semibold truncate max-w-[160px] ${
                 hasVal ? "ink-primary" : "ink-muted italic font-normal"
               }`}
               title={f.displayValue || val || "Chưa chọn"}
             >
-              <span className="truncate">
-                {f.displayValue || val || "Chưa chọn"}
-              </span>
-            </div>
+              {f.displayValue || val || "Chưa chọn"}
+            </span>
 
             {!f.isReadOnly && onSetDbRecordField && (
-              <div className="flex items-center gap-1.5 shrink-0">
+              <>
                 {onSearchDbRecords && (
                   <button
                     type="button"
@@ -4674,10 +4524,10 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                       setDbPickerSubmitError(null);
                       setDbPickerField(f);
                     }}
-                    className="btn-tonal inline-flex items-center gap-1 h-8 px-2.5 rounded-[9px] text-[11.5px] font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                    className="btn-tonal inline-flex items-center gap-1 h-6.5 px-2 rounded-md text-[11px] font-semibold cursor-pointer disabled:opacity-45"
                   >
                     <Search className="w-3 h-3 text-accent" />
-                    <span>Đổi...</span>
+                    <span>Đổi</span>
                   </button>
                 )}
                 {hasVal && (
@@ -4686,7 +4536,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                     disabled={!connected || isClearing}
                     title={!connected ? "Chưa kết nối FM27" : "Xóa bản ghi hiện tại"}
                     onClick={() => void handleClearDbRecordField(f)}
-                    className={`inline-flex items-center gap-1 h-8 px-2.5 rounded-[9px] text-[11.5px] font-semibold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                    className={`inline-flex items-center justify-center h-6.5 w-6.5 rounded-md transition cursor-pointer disabled:opacity-45 ${
                       dark
                         ? "bg-rose-500/15 text-rose-300 hover:bg-rose-500/24"
                         : "bg-rose-500/14 text-rose-700 hover:bg-rose-500/22"
@@ -4697,17 +4547,17 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                     ) : (
                       <Trash2 className="w-3 h-3" />
                     )}
-                    <span>Xóa</span>
                   </button>
                 )}
-              </div>
+              </>
             )}
+            {renderCardBadges(f, val, vaultRec, freezeRule)}
           </div>
         </div>
       );
     }
 
-    // 10. NATION ID Card (Shows live resolveNationName pill right beside numeric input, supports -1 = Chưa chọn!)
+    // 10. NATION ID Compact Row
     if (sem === "nationId") {
       const parsed = parseInt(val || "0", 10);
       const safeNum = Number.isNaN(parsed) ? 0 : parsed;
@@ -4715,37 +4565,31 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       const nationName = resolveNationName(safeNum);
 
       return (
-        <div key={f.id} className={`${cardTone} h-full p-3 flex flex-col justify-between gap-2`}>
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="text-[12.5px] font-semibold ink-primary truncate" title={f.name}>
-                  {f.name}
-                </span>
-                {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
-              </div>
-              <div className="text-[10px] ink-muted truncate mt-0.5">
-                {pathLabel || "Mã quốc tịch trong DB FM27"}
-              </div>
-            </div>
-            {renderCardBadges(f, val, vaultRec, freezeRule)}
+        <div
+          key={f.id}
+          className={`${rowTone} px-2.5 py-1.5 min-h-[38px] flex items-center justify-between gap-2`}
+        >
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+            <span className="text-[12px] font-medium ink-primary truncate" title={f.name}>
+              {f.name}
+            </span>
+            {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+            <span className="px-1.5 py-0.5 rounded-md bg-accent-soft text-accent text-[10.5px] font-semibold truncate max-w-[120px]">
+              {nationName ?? (safeNum < 0 ? "Chưa chọn" : `#${safeNum}`)}
+            </span>
           </div>
 
-          <div className="flex items-center justify-between gap-2">
-            <span className="px-2.5 py-1 rounded-full bg-accent-soft text-accent text-[11.5px] font-semibold truncate">
-              {nationName ?? (safeNum < 0 ? "Chưa chọn" : `Quốc gia #${safeNum}`)}
-            </span>
-
-            <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
+            <div className="flex items-center gap-0.5">
               {!f.isReadOnly && (
                 <button
                   type="button"
                   onClick={() =>
                     commitFieldChange(f, String(Math.max(minVal, safeNum - 1)))
                   }
-                  className="btn-tonal w-6 h-6 rounded-[7px] flex items-center justify-center cursor-pointer"
+                  className="btn-tonal w-6 h-6.5 rounded-md flex items-center justify-center cursor-pointer"
                 >
-                  <Minus className="w-3 h-3" />
+                  <Minus className="w-2.5 h-2.5" />
                 </button>
               )}
               <input
@@ -4757,7 +4601,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 onChange={(e) => handleNumericInputChange(f, e.target.value)}
                 onKeyDown={handleNumericInputKeyDown}
                 onBlur={() => handleNumericInputBlur(f, val, minVal, f.max)}
-                className="surface-well w-20 h-7 text-center text-[12.5px] font-bold tabular-nums rounded-[7px] ink-primary outline-none disabled:opacity-55"
+                className="surface-well w-14 h-6.5 text-center text-[12px] font-bold tabular-nums rounded-md ink-primary outline-none disabled:opacity-55"
               />
               {!f.isReadOnly && (
                 <button
@@ -4768,18 +4612,19 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                       String(f.max !== undefined ? Math.min(f.max, safeNum + 1) : safeNum + 1)
                     )
                   }
-                  className="btn-tonal w-6 h-6 rounded-[7px] flex items-center justify-center cursor-pointer"
+                  className="btn-tonal w-6 h-6.5 rounded-md flex items-center justify-center cursor-pointer"
                 >
-                  <Plus className="w-3 h-3" />
+                  <Plus className="w-2.5 h-2.5" />
                 </button>
               )}
             </div>
+            {renderCardBadges(f, val, vaultRec, freezeRule)}
           </div>
         </div>
       );
     }
 
-    // 11. GENERAL NUMERIC Card (ability200, reputation10k, capacity, percentage, attr20, number)
+    // 11. GENERAL NUMERIC Compact Row (ability200, reputation10k, capacity, percentage, attr20, number)
     if (f.kind === "number") {
       const isFloat = isFloatNumericField(f);
       const parsed = isFloat ? parseFloat(val || "0") : parseInt(val || "0", 10);
@@ -4807,6 +4652,11 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
             : 0
         )
       );
+      const rangeHint = dynamicPaInfo?.rangeText
+        ? `PA động ${dynamicPaInfo.label}`
+        : maxVal !== undefined
+        ? `${minVal.toLocaleString("en-US")}–${maxVal.toLocaleString("en-US")}${f.unit ? f.unit : ""}`
+        : "";
 
       const handleStepDown = () => {
         let next = safeNum - step;
@@ -4822,66 +4672,51 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         commitFieldChange(f, String(next));
       };
 
-      const numericSubtitle =
-        pathLabel ||
-        (sem === "reputation10k"
-          ? "Thang danh tiếng 0–10,000"
-          : sem === "ability200"
-          ? "Thang năng lực 1–200"
-          : sem === "attr20"
-          ? "Thang chỉ số 1–20"
-          : sem === "percentage"
-          ? "Tỷ lệ phần trăm (%)"
-          : sem === "capacity"
-          ? "Sức chứa / Quy mô"
-          : "Thông số định lượng");
-
       return (
-        <div key={f.id} className={`${cardTone} h-full p-3 flex flex-col justify-between gap-2`}>
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="text-[12px] font-semibold ink-primary truncate" title={f.name}>
-                  {f.name}
-                </span>
-                {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
-              </div>
-              <div className="text-[10px] ink-muted truncate mt-0.5">{numericSubtitle}</div>
-            </div>
-            {renderCardBadges(f, val, vaultRec, freezeRule)}
+        <div
+          key={f.id}
+          className={`${rowTone} px-2.5 py-1.5 min-h-[38px] flex items-center justify-between gap-2`}
+        >
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+            <span
+              className="text-[12px] font-medium ink-primary truncate"
+              title={[f.name, rangeHint, pathLabel].filter(Boolean).join(" · ")}
+            >
+              {f.name}
+            </span>
+            {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+            {dynamicPaInfo?.rangeText && (
+              <span className="px-1.5 py-0.5 rounded-md bg-sky-500/14 text-sky-400 text-[10px] font-semibold shrink-0">
+                {dynamicPaInfo.label}
+              </span>
+            )}
           </div>
 
-          {showBar && (
-            <div className="h-[4px] rounded-full overflow-hidden surface-well">
-              <div
-                className="h-full rounded-full transition-all duration-150"
-                style={{
-                  width: `${pct}%`,
-                  backgroundColor: barTone(Math.max(displayMin, safeNum), displayMin, displayMax),
-                }}
-              />
-            </div>
-          )}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {showBar && (
+              <div className="w-14 h-1 rounded-full overflow-hidden surface-well hidden sm:block">
+                <div
+                  className="h-full rounded-full transition-all duration-150"
+                  style={{
+                    width: `${pct}%`,
+                    backgroundColor: barTone(
+                      Math.max(displayMin, safeNum),
+                      displayMin,
+                      displayMax
+                    ),
+                  }}
+                />
+              </div>
+            )}
 
-          <div className="flex items-center justify-between gap-2">
-            <div className="text-[11px] ink-muted tabular-nums">
-              {dynamicPaInfo?.rangeText
-                ? `PA động ${dynamicPaInfo.label}`
-                : isDynamicPa
-                ? "−10..−1 (PA động) · 1..200"
-                : maxVal !== undefined
-                ? `${minVal.toLocaleString("en-US")}–${maxVal.toLocaleString("en-US")}${f.unit ? f.unit : ""}`
-                : "Giá trị số"}
-            </div>
-
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex items-center gap-0.5">
               {!f.isReadOnly && (
                 <button
                   type="button"
                   onClick={handleStepDown}
-                  className="btn-tonal w-6 h-6 rounded-[7px] flex items-center justify-center cursor-pointer"
+                  className="btn-tonal w-6 h-6.5 rounded-md flex items-center justify-center cursor-pointer"
                 >
-                  <Minus className="w-3 h-3" />
+                  <Minus className="w-2.5 h-2.5" />
                 </button>
               )}
               <input
@@ -4889,6 +4724,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 inputMode={isFloat ? "decimal" : "numeric"}
                 disabled={f.isReadOnly}
                 value={val}
+                title={rangeHint || undefined}
                 onFocus={() => handleNumericInputFocus(f)}
                 onChange={(e) => handleNumericInputChange(f, e.target.value)}
                 onKeyDown={handleNumericInputKeyDown}
@@ -4896,8 +4732,8 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                   handleNumericInputBlur(f, val, minVal, maxVal, isDynamicPa)
                 }
                 className={`surface-well ${
-                  (maxVal ?? 0) > 200 || Math.abs(safeNum) >= 1000 ? "w-20" : "w-14"
-                } h-7 px-1.5 text-center text-[12.5px] font-bold tabular-nums rounded-[7px] outline-none disabled:opacity-55 ${
+                  (maxVal ?? 0) > 200 || Math.abs(safeNum) >= 1000 ? "w-20" : "w-12"
+                } h-6.5 px-1.5 text-center text-[12px] font-bold tabular-nums rounded-md outline-none disabled:opacity-55 ${
                   isDynamicPa && safeNum < 0
                     ? dark
                       ? "text-[#38bdf8]"
@@ -4911,9 +4747,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 <button
                   type="button"
                   onClick={handleStepUp}
-                  className="btn-tonal w-6 h-6 rounded-[7px] flex items-center justify-center cursor-pointer"
+                  className="btn-tonal w-6 h-6.5 rounded-md flex items-center justify-center cursor-pointer"
                 >
-                  <Plus className="w-3 h-3" />
+                  <Plus className="w-2.5 h-2.5" />
                 </button>
               )}
               {!f.isReadOnly &&
@@ -4922,54 +4758,117 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                   <button
                     type="button"
                     onClick={() => commitFieldChange(f, String(maxVal))}
-                    className="btn-tonal h-6 px-2 rounded-[7px] text-[10.5px] font-semibold cursor-pointer ml-0.5"
+                    className="btn-tonal h-6.5 px-1.5 rounded-md text-[10px] font-semibold cursor-pointer ml-0.5"
                     title={`Đặt tối đa ${maxVal.toLocaleString("en-US")}`}
                   >
                     Max
                   </button>
                 )}
             </div>
+
+            {renderCardBadges(f, val, vaultRec, freezeRule)}
           </div>
         </div>
       );
     }
 
-    // 12. STRING / REF / FALLBACK Card
+    // 12. STRING / REF / FALLBACK Compact Row
     return (
       <div
         key={f.id}
-        className={`${cardTone} h-full px-3.5 py-3 flex items-center justify-between gap-3`}
+        className={`${rowTone} px-2.5 py-1.5 min-h-[38px] flex items-center justify-between gap-2`}
       >
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
-            <span className="text-[12.5px] font-semibold ink-primary truncate" title={f.name}>
-              {f.name}
-            </span>
-            {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
-          </div>
-          <div className="text-[10px] ink-muted truncate mt-0.5">
-            {pathLabel || (f.isReadOnly ? "Thông tin chỉ đọc" : "Trường văn bản hiển thị")}
-          </div>
+        <div className="flex items-center gap-1.5 min-w-0 flex-1">
+          <span
+            className="text-[12px] font-medium ink-primary truncate"
+            title={pathLabel ? `${f.name} · ${pathLabel}` : f.name}
+          >
+            {f.name}
+          </span>
+          {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          {renderCardBadges(f, val, vaultRec, freezeRule)}
+        <div className="flex items-center gap-1.5 shrink-0">
           {f.kind === "string" && !f.isReadOnly ? (
             <input
               type="text"
               value={val}
               onChange={(e) => commitFieldChange(f, e.target.value)}
-              className="surface-well w-48 h-7 px-2.5 rounded-[8px] text-[12.5px] ink-primary outline-none"
+              className="surface-well w-44 h-6.5 px-2 rounded-md text-[12px] ink-primary outline-none"
             />
           ) : (
             <span
-              className="text-[12px] ink-secondary truncate max-w-[200px]"
+              className="text-[11.5px] ink-secondary truncate max-w-[190px]"
               title={formatFieldDisplay(f, val, currencySymbol)}
             >
               {formatFieldDisplay(f, val, currencySymbol)}
             </span>
           )}
+          {renderCardBadges(f, val, vaultRec, freezeRule)}
         </div>
+      </div>
+    );
+  };
+
+  const renderCompactFieldPanels = (fieldsList: FieldItem[], fallbackGroupTitle?: string) => {
+    if (fieldsList.length === 0) return null;
+    const groups: Array<{ title: string; items: FieldItem[] }> = [];
+    const byTitle = new Map<string, FieldItem[]>();
+
+    for (const f of fieldsList) {
+      const cleaned = cleanPathLabel(f.path);
+      const title = cleaned || fallbackGroupTitle || "Thông tin chi tiết";
+      let arr = byTitle.get(title);
+      if (!arr) {
+        arr = [];
+        byTitle.set(title, arr);
+        groups.push({ title, items: arr });
+      }
+      arr.push(f);
+    }
+
+    return (
+      <div className="space-y-2.5">
+        {groups.map((grp) => {
+          const editableAttr20 = grp.items.filter(
+            (f) => !f.isReadOnly && f.semanticType === "attr20" && (f.max ?? 20) === 20
+          );
+          return (
+            <section
+              key={grp.title}
+              className="surface-card rounded-xl overflow-hidden min-w-0"
+            >
+              <div className="surface-elevated px-3 py-1.5 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="text-[11px] font-bold uppercase tracking-wider ink-secondary truncate">
+                    {grp.title}
+                  </span>
+                  <span className="text-[10.5px] font-semibold tabular-nums ink-muted">
+                    {grp.items.length}
+                  </span>
+                </div>
+                {editableAttr20.length >= 2 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      commitBatchChanges(
+                        editableAttr20.map((field) => ({ field, value: "20" }))
+                      )
+                    }
+                    title={`Đặt toàn bộ ${editableAttr20.length} chỉ số 1–20 trong nhóm này lên tối đa 20`}
+                    className="text-[10.5px] font-semibold text-accent hover:brightness-110 transition cursor-pointer shrink-0"
+                  >
+                    Max 20 ({editableAttr20.length})
+                  </button>
+                )}
+              </div>
+
+              <div className="p-1.5 grid grid-cols-1 lg:grid-cols-2 gap-1">
+                {grp.items.map(renderGeneralFieldCard)}
+              </div>
+            </section>
+          );
+        })}
       </div>
     );
   };
@@ -5123,19 +5022,6 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         },
       ].filter((b) => b.fields.length > 0)
     : [];
-
-  const hasWideCards = visibleFields.some(
-    (f) =>
-      f.semanticType === "currency" ||
-      f.semanticType === "wage" ||
-      f.semanticType === "enum" ||
-      f.semanticType === "fitness10k" ||
-      f.semanticType === "fatigue" ||
-      f.semanticType === "date" ||
-      f.semanticType === "color" ||
-      f.semanticType === "dbrecord" ||
-      f.kind === "dbrecord"
-  );
 
   const posNonNumericFields =
     activeTabObj.key === "positions" && isPlayer && !isSearching
@@ -6226,11 +6112,8 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
             onBatchChange={onBatchChangeFields}
             dark={dark}
           />
-          {posNonNumericFields.length > 0 && (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {posNonNumericFields.map(renderGeneralFieldCard)}
-            </div>
-          )}
+          {posNonNumericFields.length > 0 &&
+            renderCompactFieldPanels(posNonNumericFields, "Thông tin vị trí khác")}
         </div>
       ) : showThreeColumnGrid ? (
         <div className="space-y-2.5">
@@ -6317,12 +6200,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
             })}
           </div>
 
-          {/* Non-numeric fields that landed on attributes/coaching tab render cleanly as cards */}
-          {colExtraNonNumeric.length > 0 && (
-            <div className="grid items-stretch grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {colExtraNonNumeric.map(renderGeneralFieldCard)}
-            </div>
-          )}
+          {/* Non-numeric fields that landed on attributes/coaching tab render cleanly as compact rows */}
+          {colExtraNonNumeric.length > 0 &&
+            renderCompactFieldPanels(colExtraNonNumeric, "Thông tin bổ sung")}
         </div>
       ) : showHiddenMatrix ? (
         <div className="space-y-2.5">
@@ -6430,11 +6310,8 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
           </div>
 
           {/* Non-1..20 / non-reputation hidden fields rendered below so zero fields vanish */}
-          {hiddenOtherFields.length > 0 && (
-            <div className="grid items-stretch grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {hiddenOtherFields.map(renderGeneralFieldCard)}
-            </div>
-          )}
+          {hiddenOtherFields.length > 0 &&
+            renderCompactFieldPanels(hiddenOtherFields, "Chỉ số ẩn bổ sung")}
         </div>
       ) : (
         <div className="space-y-2.5">
@@ -6611,33 +6488,26 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
               </section>
             )}
 
-          <div
-            className={`grid items-stretch gap-2.5 ${
-              isClub || hasWideCards
-                ? "grid-cols-1 md:grid-cols-2 xl:grid-cols-3"
-                : "grid-cols-1 md:grid-cols-2 lg:grid-cols-3"
-            }`}
-          >
-            {visibleFields.map(renderGeneralFieldCard)}
-            {visibleFields.length === 0 && (
-              <div className="col-span-full surface-card rounded-xl py-8 text-center">
-                <div className="text-[13px] font-semibold ink-primary">
-                  {isSearching
-                    ? `Không tìm thấy trường nào khớp "${filter}"`
-                    : "Không có trường dữ liệu nào trong mục này."}
-                </div>
-                {isSearching && (
-                  <button
-                    type="button"
-                    onClick={() => setFilter("")}
-                    className="btn-tonal h-7 px-3 rounded-lg text-[11.5px] mt-2.5 cursor-pointer"
-                  >
-                    Xóa bộ lọc tìm kiếm
-                  </button>
-                )}
+          {visibleFields.length > 0 ? (
+            renderCompactFieldPanels(visibleFields, activeTabObj.title || activeTabObj.label)
+          ) : (
+            <div className="surface-card rounded-xl py-8 text-center">
+              <div className="text-[13px] font-semibold ink-primary">
+                {isSearching
+                  ? `Không tìm thấy trường nào khớp "${filter}"`
+                  : "Không có trường dữ liệu nào trong mục này."}
               </div>
-            )}
-          </div>
+              {isSearching && (
+                <button
+                  type="button"
+                  onClick={() => setFilter("")}
+                  className="btn-tonal h-7 px-3 rounded-lg text-[11.5px] mt-2.5 cursor-pointer"
+                >
+                  Xóa bộ lọc tìm kiếm
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 
