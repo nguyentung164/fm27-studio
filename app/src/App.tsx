@@ -10578,6 +10578,8 @@ export default function App() {
                 saveGuid={currentSaveGuid || undefined}
                 initialPlayers={compareInitialPlayers}
                 onLoadEntity={handleLoadCompareEntity}
+                onGlobalSearch={handleGlobalSearch}
+                scoutedPlayers={scanItems}
                 cacheVersion={compareCacheVersion}
                 onOpenPlayer={handleOpenPlayer}
                 onCloneAttributes={handleCloneAttributes}

@@ -7,6 +7,7 @@ import {
   Check,
   ChevronDown,
   Copy,
+  Globe,
   Loader2,
   RefreshCw,
   Scale,
@@ -20,6 +21,8 @@ import { bridgeApi } from "../api";
 import type {
   EntityResponse,
   FieldItem,
+  GlobalSearchResult,
+  ScanItem,
   SquadPlayer,
   ToastMsg,
 } from "../types";
@@ -48,6 +51,8 @@ export interface CompareViewProps {
   onToast: (title: string, detail?: string, tone?: ToastMsg["tone"]) => void;
   dark: boolean;
   onLoadEntity?: (refKey: string) => Promise<EntityResponse>;
+  onGlobalSearch?: (query: string) => Promise<GlobalSearchResult[]>;
+  scoutedPlayers?: ScanItem[];
   cacheVersion?: number;
 }
 
@@ -313,14 +318,90 @@ function computeCoreAverage(entity: EntityResponse | null): number | null {
   return sum / visible.length;
 }
 
+function inferEntityPosition(entity: EntityResponse | null, fallbackPos?: string): string {
+  if (fallbackPos && fallbackPos.trim()) return fallbackPos.trim();
+  if (!entity) return "";
+  for (const f of entity.fields) {
+    const n = normalizeSearch(f.name);
+    if (
+      (f.kind === "string" || f.kind === "enum") &&
+      /\b(position|vi tri)\b/.test(n) &&
+      f.value.trim()
+    ) {
+      return f.value.trim();
+    }
+  }
+  const posRatings: Array<{ label: string; rating: number }> = [];
+  for (const f of entity.fields) {
+    if (classifyEditorTab(f, "person", true) !== "positions") continue;
+    const n = normalizeSearch(f.name);
+    if (/\b(foot|chan|thuan)\b/.test(n)) continue;
+    const v = Number(f.value);
+    if (Number.isFinite(v) && v >= 15) {
+      posRatings.push({ label: f.name.trim(), rating: v });
+    }
+  }
+  if (posRatings.length === 0) return "";
+  posRatings.sort((a, b) => b.rating - a.rating);
+  const topRating = posRatings[0].rating;
+  return posRatings
+    .filter((p) => p.rating >= Math.max(18, topRating - 1))
+    .slice(0, 2)
+    .map((p) => p.label)
+    .join(", ");
+}
+
+function scanItemToComparePlayer(item: ScanItem): SquadPlayer & { clubName?: string } {
+  return {
+    refKey: item.refKey,
+    uid: item.uid,
+    name: item.name,
+    sortName: item.name,
+    ca: item.ca ?? 0,
+    pa: item.pa ?? 0,
+    height: 0,
+    squadNumber: 0,
+    position: item.position ?? "",
+    age: item.age,
+    nationality: item.nationality,
+    clubName: item.clubName,
+  };
+}
+
+function globalResultToComparePlayer(
+  r: GlobalSearchResult
+): SquadPlayer & { clubName?: string; isGlobalStub?: boolean } {
+  return {
+    refKey: r.refKey,
+    uid: r.uid,
+    name: r.name,
+    sortName: r.name,
+    ca: 0,
+    pa: 0,
+    height: 0,
+    squadNumber: 0,
+    position: "",
+    clubName: r.category && !/^person$/i.test(r.category) ? r.category : undefined,
+    isGlobalStub: true,
+  };
+}
+
+type PickerOptionItem = {
+  player: SquadPlayer & { clubName?: string; isGlobalStub?: boolean };
+  source: "squad" | "scout" | "global";
+};
+
 interface PlayerPickerProps {
   label: string;
   slotTone: "accent" | "sky";
-  selected: SquadPlayer | null;
+  selected: (SquadPlayer & { clubName?: string }) | null;
   otherRefKey: string;
-  players: SquadPlayer[];
+  squadPlayers: SquadPlayer[];
+  scoutPlayers: Array<SquadPlayer & { clubName?: string }>;
+  connected?: boolean;
+  onGlobalSearch?: (query: string) => Promise<GlobalSearchResult[]>;
   disabled?: boolean;
-  onSelect: (p: SquadPlayer) => void;
+  onSelect: (p: SquadPlayer & { clubName?: string }) => void;
   onSwap: () => void;
   dark: boolean;
 }
@@ -330,7 +411,10 @@ const PlayerPicker: React.FC<PlayerPickerProps> = ({
   slotTone,
   selected,
   otherRefKey,
-  players,
+  squadPlayers,
+  scoutPlayers,
+  connected = true,
+  onGlobalSearch,
   disabled = false,
   onSelect,
   onSwap,
@@ -339,9 +423,15 @@ const PlayerPicker: React.FC<PlayerPickerProps> = ({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [highlightIdx, setHighlightIdx] = useState(0);
+  const [globalResults, setGlobalResults] = useState<GlobalSearchResult[]>([]);
+  const [globalLoading, setGlobalLoading] = useState(false);
+  const [globalError, setGlobalError] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const searchSeqRef = useRef(0);
+  const onGlobalSearchRef = useRef(onGlobalSearch);
+  onGlobalSearchRef.current = onGlobalSearch;
 
   useEffect(() => {
     if (disabled && open) {
@@ -377,37 +467,133 @@ const PlayerPicker: React.FC<PlayerPickerProps> = ({
     if (!open) return;
     setQuery("");
     setHighlightIdx(0);
+    setGlobalResults([]);
+    setGlobalLoading(false);
+    setGlobalError(null);
     const timer = setTimeout(() => inputRef.current?.focus(), 20);
     return () => clearTimeout(timer);
   }, [open]);
 
-  const filtered = useMemo(() => {
-    if (!query.trim()) return players;
-    return players.filter((p) => {
-      const numPart =
-        p.squadNumber > 0 ? `#${p.squadNumber} ${p.squadNumber}` : "";
+  // Debounced native FM27 Global Search across ALL players in save when query >= 2 chars
+  const triggerGlobalSearch = useCallback(
+    async (raw: string) => {
+      const fn = onGlobalSearchRef.current;
+      const trimmed = raw.trim();
+      if (!fn || !connected || trimmed.length < 2) {
+        setGlobalResults([]);
+        setGlobalLoading(false);
+        setGlobalError(null);
+        return;
+      }
+      const seq = ++searchSeqRef.current;
+      setGlobalLoading(true);
+      setGlobalError(null);
+      try {
+        const res = await fn(trimmed);
+        if (searchSeqRef.current !== seq) return;
+        const people = (Array.isArray(res) ? res : []).filter(
+          (r) => r && r.kind === "person" && Boolean(r.refKey)
+        );
+        setGlobalResults(people);
+      } catch (err) {
+        if (searchSeqRef.current !== seq) return;
+        setGlobalResults([]);
+        setGlobalError(
+          err instanceof Error ? err.message : "Không thể tìm kiếm toàn save."
+        );
+      } finally {
+        if (searchSeqRef.current === seq) {
+          setGlobalLoading(false);
+        }
+      }
+    },
+    [connected]
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    const trimmed = query.trim();
+    if (!onGlobalSearch || !connected || trimmed.length < 2) {
+      searchSeqRef.current += 1;
+      setGlobalResults([]);
+      setGlobalLoading(false);
+      setGlobalError(null);
+      return;
+    }
+    const timer = setTimeout(() => {
+      void triggerGlobalSearch(trimmed);
+    }, 240);
+    return () => clearTimeout(timer);
+  }, [open, query, connected, onGlobalSearch, triggerGlobalSearch]);
+
+  const { squadMatches, scoutMatches, globalMatches, flatOptions } = useMemo(() => {
+    const trimmed = query.trim();
+    const seenKeys = new Set<string>();
+    const seenUids = new Set<number>();
+
+    const register = (p: { refKey: string; uid: number }) => {
+      if (p.refKey) seenKeys.add(p.refKey);
+      if (p.uid > 0) seenUids.add(p.uid);
+    };
+    const isSeen = (p: { refKey: string; uid: number }) =>
+      (p.refKey && seenKeys.has(p.refKey)) || (p.uid > 0 && seenUids.has(p.uid));
+
+    const matchLocal = (p: SquadPlayer & { clubName?: string }) => {
+      if (!trimmed) return true;
+      const numPart = p.squadNumber > 0 ? `#${p.squadNumber} ${p.squadNumber}` : "";
       return matchesQuery(
-        `${p.name} ${p.sortName} ${p.position} ${p.uid} ${numPart}`,
-        query
+        `${p.name} ${p.sortName} ${p.position} ${p.clubName ?? ""} ${p.uid} ${numPart}`,
+        trimmed
       );
-    });
-  }, [players, query]);
+    };
+
+    const sMatches: PickerOptionItem[] = [];
+    for (const p of squadPlayers) {
+      if (!matchLocal(p) || isSeen(p)) continue;
+      register(p);
+      sMatches.push({ player: p, source: "squad" });
+    }
+
+    const scMatches: PickerOptionItem[] = [];
+    for (const p of scoutPlayers) {
+      if (!matchLocal(p) || isSeen(p)) continue;
+      register(p);
+      scMatches.push({ player: p, source: "scout" });
+    }
+
+    const gMatches: PickerOptionItem[] = [];
+    for (const r of globalResults) {
+      if (isSeen(r)) continue;
+      register(r);
+      gMatches.push({
+        player: globalResultToComparePlayer(r),
+        source: "global",
+      });
+    }
+
+    return {
+      squadMatches: sMatches,
+      scoutMatches: scMatches,
+      globalMatches: gMatches,
+      flatOptions: [...sMatches, ...scMatches, ...gMatches],
+    };
+  }, [squadPlayers, scoutPlayers, globalResults, query]);
 
   useEffect(() => {
     setHighlightIdx(0);
-  }, [query]);
+  }, [query, globalResults.length]);
 
-  const safeHighlight = filtered.length
-    ? Math.min(highlightIdx, filtered.length - 1)
+  const safeHighlight = flatOptions.length
+    ? Math.min(highlightIdx, flatOptions.length - 1)
     : 0;
 
   useEffect(() => {
-    if (!open || filtered.length === 0) return;
+    if (!open || flatOptions.length === 0) return;
     optionRefs.current[safeHighlight]?.scrollIntoView({ block: "nearest" });
-  }, [open, safeHighlight, filtered.length]);
+  }, [open, safeHighlight, flatOptions.length]);
 
   const choosePlayer = useCallback(
-    (p: SquadPlayer) => {
+    (p: SquadPlayer & { clubName?: string }) => {
       if (otherRefKey && p.refKey === otherRefKey) {
         onSwap();
       } else {
@@ -423,22 +609,30 @@ const PlayerPicker: React.FC<PlayerPickerProps> = ({
     if (e.key === "ArrowDown") {
       e.preventDefault();
       setHighlightIdx((i) => {
-        if (!filtered.length) return 0;
-        const cur = Math.min(i, filtered.length - 1);
-        return (cur + 1) % filtered.length;
+        if (!flatOptions.length) return 0;
+        const cur = Math.min(i, flatOptions.length - 1);
+        return (cur + 1) % flatOptions.length;
       });
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       setHighlightIdx((i) => {
-        if (!filtered.length) return 0;
-        const cur = Math.min(i, filtered.length - 1);
-        return (cur - 1 + filtered.length) % filtered.length;
+        if (!flatOptions.length) return 0;
+        const cur = Math.min(i, flatOptions.length - 1);
+        return (cur - 1 + flatOptions.length) % flatOptions.length;
       });
     } else if (e.key === "Enter") {
-      const target = filtered[safeHighlight];
+      const target = flatOptions[safeHighlight];
       if (target) {
         e.preventDefault();
-        choosePlayer(target);
+        choosePlayer(target.player);
+      } else if (
+        query.trim().length >= 2 &&
+        onGlobalSearch &&
+        connected &&
+        !globalLoading
+      ) {
+        e.preventDefault();
+        void triggerGlobalSearch(query);
       }
     } else if (e.key === "Escape") {
       e.preventDefault();
@@ -454,6 +648,94 @@ const PlayerPicker: React.FC<PlayerPickerProps> = ({
       : "bg-sky-600/12 text-sky-700";
 
   const dotTone = slotTone === "accent" ? "bg-accent" : "bg-sky-400";
+  const hasStats = Boolean(selected && (selected.ca > 0 || selected.pa > 0));
+
+  const renderOptionRow = (item: PickerOptionItem, flatIdx: number) => {
+    const p = item.player;
+    const isSelected =
+      selected?.refKey === p.refKey ||
+      Boolean(selected && selected.uid > 0 && p.uid > 0 && selected.uid === p.uid);
+    const isOther = otherRefKey === p.refKey;
+    const isHighlighted = flatIdx === safeHighlight;
+    const showStats = p.ca > 0 || p.pa > 0;
+    return (
+      <button
+        key={`${item.source}::${p.refKey}`}
+        ref={(el) => {
+          optionRefs.current[flatIdx] = el;
+        }}
+        type="button"
+        onMouseEnter={() => setHighlightIdx(flatIdx)}
+        onFocus={() => setHighlightIdx(flatIdx)}
+        onClick={() => choosePlayer(p)}
+        className={`w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
+          isSelected
+            ? "bg-accent-soft"
+            : isHighlighted
+            ? "surface-elevated"
+            : "row-interactive"
+        }`}
+      >
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5">
+            <span
+              className={`text-[12.5px] font-semibold truncate ${
+                isSelected ? "text-accent" : "ink-primary"
+              }`}
+            >
+              {p.name}
+            </span>
+            {isOther && (
+              <span className="surface-well px-1.5 py-0.5 rounded-md text-[9.5px] ink-muted shrink-0">
+                Hoán đổi
+              </span>
+            )}
+          </div>
+          <div className="text-[10.5px] ink-muted tabular-nums truncate">
+            {p.position || (item.source === "global" ? "Cầu thủ / Nhân sự" : "Cầu thủ")}
+            {p.clubName ? ` · ${p.clubName}` : ""}
+            {p.squadNumber > 0 ? ` · #${p.squadNumber}` : ""}
+            {p.uid > 0 ? ` · UID #${p.uid}` : ""}
+          </div>
+        </div>
+
+        {showStats ? (
+          <div className="flex items-center gap-1 shrink-0 font-mono-code text-[11px] tabular-nums">
+            <span className="bg-accent-soft text-accent px-1.5 py-0.5 rounded-md font-bold">
+              {p.ca}
+            </span>
+            <span
+              title={
+                formatPotentialBadge(p.pa).isDynamic
+                  ? `PA động ${formatPotentialBadge(p.pa).label}`
+                  : undefined
+              }
+              className={`px-1.5 py-0.5 rounded-md font-semibold ${
+                dark
+                  ? "bg-sky-500/14 text-sky-400"
+                  : "bg-sky-600/12 text-sky-700"
+              }`}
+            >
+              {formatPotentialBadge(p.pa).label}
+            </span>
+          </div>
+        ) : (
+          <span
+            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold shrink-0 ${
+              dark
+                ? "bg-sky-500/14 text-sky-300"
+                : "bg-sky-600/12 text-sky-700"
+            }`}
+          >
+            <Globe className="w-2.5 h-2.5" />
+            Toàn save
+          </span>
+        )}
+      </button>
+    );
+  };
+
+  let runningIdx = 0;
 
   return (
     <div ref={containerRef} className="relative flex-1 min-w-0">
@@ -462,7 +744,11 @@ const PlayerPicker: React.FC<PlayerPickerProps> = ({
         disabled={disabled}
         title={
           selected
-            ? `${selected.name}${selected.position ? ` · ${selected.position}` : ""} · CA ${selected.ca} / PA ${formatPotentialBadge(selected.pa).label}`
+            ? `${selected.name}${selected.position ? ` · ${selected.position}` : ""}${
+                hasStats
+                  ? ` · CA ${selected.ca} / PA ${formatPotentialBadge(selected.pa).label}`
+                  : ""
+              }`
             : undefined
         }
         onClick={() => {
@@ -484,12 +770,18 @@ const PlayerPicker: React.FC<PlayerPickerProps> = ({
               <span className="text-[12.5px] font-bold ink-primary truncate min-w-0">
                 {selected.name}
               </span>
-              <span className="text-[10.5px] ink-muted tabular-nums shrink-0 hidden md:inline">
-                CA {selected.ca} · PA {formatPotentialBadge(selected.pa).label}
-              </span>
+              {hasStats ? (
+                <span className="text-[10.5px] ink-muted tabular-nums shrink-0 hidden md:inline">
+                  CA {selected.ca} · PA {formatPotentialBadge(selected.pa).label}
+                </span>
+              ) : selected.uid > 0 ? (
+                <span className="text-[10.5px] ink-muted tabular-nums shrink-0 hidden md:inline">
+                  UID #{selected.uid}
+                </span>
+              ) : null}
             </div>
           ) : (
-            <span className="text-[12px] ink-muted">Chọn cầu thủ...</span>
+            <span className="text-[12px] ink-muted">Chọn cầu thủ bất kỳ...</span>
           )}
         </div>
 
@@ -503,16 +795,24 @@ const PlayerPicker: React.FC<PlayerPickerProps> = ({
       {open && !disabled && (
         <div
           onKeyDown={handleDropdownKeyDown}
-          className="surface-modal rounded-xl p-1.5 absolute left-0 right-0 top-[calc(100%+5px)] z-40 animate-enter"
+          className="surface-modal rounded-xl p-1.5 absolute left-0 right-0 top-[calc(100%+5px)] z-40 shadow-[var(--shadow-float)] animate-enter"
         >
-          <div className="surface-well flex items-center gap-2 h-7.5 px-2.5 rounded-lg mb-1.5">
-            <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
+          <div className="surface-well flex items-center gap-2 h-8 px-2.5 rounded-lg mb-1.5">
+            {globalLoading ? (
+              <Loader2 className="w-3.5 h-3.5 text-accent animate-spin shrink-0" />
+            ) : (
+              <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
+            )}
             <input
               ref={inputRef}
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Tìm tên, vị trí, UID..."
+              placeholder={
+                onGlobalSearch
+                  ? "Tìm toàn bộ cầu thủ trong save (tên, CLB, UID)..."
+                  : "Tìm tên, vị trí, UID..."
+              }
               className="flex-1 bg-transparent outline-none text-[12px] ink-primary placeholder:opacity-60 min-w-0"
             />
             {query && (
@@ -526,78 +826,72 @@ const PlayerPicker: React.FC<PlayerPickerProps> = ({
             )}
           </div>
 
-          <div className="max-h-60 overflow-y-auto space-y-0.5 pr-0.5">
-            {filtered.length === 0 ? (
+          {onGlobalSearch && query.trim().length < 2 && (
+            <div className="px-2 pb-1.5 flex items-center gap-1.5 text-[10.5px] ink-muted">
+              <Globe className="w-3 h-3 text-accent shrink-0" />
+              <span className="truncate">
+                Gõ từ 2 ký tự để tìm cầu thủ bất kỳ trên toàn save FM27 (Mbappé, Yamal, Haaland…)
+              </span>
+            </div>
+          )}
+
+          <div className="max-h-72 overflow-y-auto space-y-1.5 pr-0.5">
+            {squadMatches.length > 0 && (
+              <div className="space-y-0.5">
+                <div className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ink-muted flex items-center justify-between">
+                  <span>Đội hình CLB</span>
+                  <span className="font-mono-code tabular-nums">{squadMatches.length}</span>
+                </div>
+                {squadMatches.map((item) => renderOptionRow(item, runningIdx++))}
+              </div>
+            )}
+
+            {scoutMatches.length > 0 && (
+              <div className="space-y-0.5">
+                <div className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-accent flex items-center justify-between">
+                  <span>Genie Scout · Đã chọn</span>
+                  <span className="font-mono-code tabular-nums">{scoutMatches.length}</span>
+                </div>
+                {scoutMatches.map((item) => renderOptionRow(item, runningIdx++))}
+              </div>
+            )}
+
+            {onGlobalSearch && query.trim().length >= 2 && (
+              <div className="space-y-0.5">
+                <div className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ink-secondary flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1">
+                    <Globe className="w-3 h-3 text-accent" />
+                    Toàn bộ Database FM27
+                  </span>
+                  {globalLoading ? (
+                    <span className="text-[10px] font-medium text-accent">Đang tìm...</span>
+                  ) : (
+                    <span className="font-mono-code tabular-nums ink-muted">
+                      {globalMatches.length}
+                    </span>
+                  )}
+                </div>
+
+                {globalError ? (
+                  <div className="px-2.5 py-2 rounded-lg surface-well text-[11px] text-rose-400">
+                    {globalError}
+                  </div>
+                ) : globalMatches.length > 0 ? (
+                  globalMatches.map((item) => renderOptionRow(item, runningIdx++))
+                ) : !globalLoading ? (
+                  <div className="px-2.5 py-2 text-[11px] ink-muted">
+                    {connected
+                      ? `Không có thêm cầu thủ nào ngoài CLB khớp "${query.trim()}".`
+                      : "Chưa kết nối FM27 để tìm toàn save."}
+                  </div>
+                ) : null}
+              </div>
+            )}
+
+            {flatOptions.length === 0 && !globalLoading && (
               <div className="py-5 text-center text-[11.5px] ink-muted">
                 Không tìm thấy cầu thủ phù hợp
               </div>
-            ) : (
-              filtered.map((p, idx) => {
-                const isSelected = selected?.refKey === p.refKey;
-                const isOther = otherRefKey === p.refKey;
-                const isHighlighted = idx === safeHighlight;
-                return (
-                  <button
-                    key={p.refKey}
-                    ref={(el) => {
-                      optionRefs.current[idx] = el;
-                    }}
-                    type="button"
-                    onMouseEnter={() => setHighlightIdx(idx)}
-                    onFocus={() => setHighlightIdx(idx)}
-                    onClick={() => choosePlayer(p)}
-                    className={`w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
-                      isSelected
-                        ? "bg-accent-soft"
-                        : isHighlighted
-                        ? "surface-elevated"
-                        : "row-interactive"
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className={`text-[12.5px] font-semibold truncate ${
-                            isSelected ? "text-accent" : "ink-primary"
-                          }`}
-                        >
-                          {p.name}
-                        </span>
-                        {isOther && (
-                          <span className="surface-well px-1.5 py-0.5 rounded-md text-[9.5px] ink-muted shrink-0">
-                            Hoán đổi
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[10.5px] ink-muted tabular-nums">
-                        {p.position || "Cầu thủ"}
-                        {p.squadNumber > 0 ? ` · #${p.squadNumber}` : ""} · UID #
-                        {p.uid}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-1 shrink-0 font-mono-code text-[11px] tabular-nums">
-                      <span className="bg-accent-soft text-accent px-1.5 py-0.5 rounded-md font-bold">
-                        {p.ca}
-                      </span>
-                      <span
-                        title={
-                          formatPotentialBadge(p.pa).isDynamic
-                            ? `PA động ${formatPotentialBadge(p.pa).label}`
-                            : undefined
-                        }
-                        className={`px-1.5 py-0.5 rounded-md font-semibold ${
-                          dark
-                            ? "bg-sky-500/14 text-sky-400"
-                            : "bg-sky-600/12 text-sky-700"
-                        }`}
-                      >
-                        {formatPotentialBadge(p.pa).label}
-                      </span>
-                    </div>
-                  </button>
-                );
-              })
             )}
           </div>
         </div>
@@ -616,34 +910,107 @@ export const CompareView: React.FC<CompareViewProps> = ({
   onToast,
   dark,
   onLoadEntity,
+  onGlobalSearch,
+  scoutedPlayers = [],
   cacheVersion,
 }) => {
-  // Build allPlayers with fresh `squad` FIRST (up-to-date CA/PA wins!) and `initialPlayers` only as fallback.
-  // Deduplicate by `uid` (when uid > 0) alongside `refKey` so stale/alternate refKeys never duplicate rows.
-  const { allPlayers, uidToRefKey } = useMemo(() => {
-    const map = new Map<string, SquadPlayer>();
+  const [externalPlayers, setExternalPlayers] = useState<
+    Array<SquadPlayer & { clubName?: string }>
+  >([]);
+
+  // Build deduplicated pools: Club squad first, then Genie Scout + externally picked global players.
+  const { squadSorted, scoutPool, allPlayers, uidToRefKey } = useMemo(() => {
+    const map = new Map<string, SquadPlayer & { clubName?: string }>();
     const byUid = new Map<number, string>();
+    const squadList: SquadPlayer[] = [];
+    const extList: Array<SquadPlayer & { clubName?: string }> = [];
+
+    const sortByAbility = <T extends SquadPlayer>(arr: T[]) =>
+      arr.sort(
+        (a, b) =>
+          b.ca - a.ca ||
+          effectivePotential(b.pa) - effectivePotential(a.pa) ||
+          a.name.localeCompare(b.name, "vi")
+      );
+
     for (const p of squad) {
       if (!p?.refKey) continue;
       if (p.uid > 0 && byUid.has(p.uid)) continue;
       map.set(p.refKey, p);
       if (p.uid > 0) byUid.set(p.uid, p.refKey);
+      squadList.push(p);
     }
-    for (const p of initialPlayers) {
-      if (!p?.refKey) continue;
-      if (map.has(p.refKey)) continue;
-      if (p.uid > 0 && byUid.has(p.uid)) continue;
+
+    const addExternal = (p: SquadPlayer & { clubName?: string }) => {
+      if (!p?.refKey) return;
+      if (map.has(p.refKey)) return;
+      if (p.uid > 0 && byUid.has(p.uid)) return;
       map.set(p.refKey, p);
       if (p.uid > 0) byUid.set(p.uid, p.refKey);
+      extList.push(p);
+    };
+
+    for (const p of externalPlayers) addExternal(p);
+    for (const p of initialPlayers) addExternal(p);
+    for (const item of scoutedPlayers) {
+      if (item.kind === "player" || item.kind === "staff") {
+        addExternal(scanItemToComparePlayer(item));
+      }
     }
-    const sorted = Array.from(map.values()).sort(
-      (a, b) =>
-        b.ca - a.ca ||
-        effectivePotential(b.pa) - effectivePotential(a.pa) ||
-        a.name.localeCompare(b.name, "vi")
-    );
-    return { allPlayers: sorted, uidToRefKey: byUid };
-  }, [squad, initialPlayers]);
+
+    sortByAbility(squadList);
+    sortByAbility(extList);
+    const combined = sortByAbility(Array.from(map.values()));
+    return {
+      squadSorted: squadList,
+      scoutPool: extList,
+      allPlayers: combined,
+      uidToRefKey: byUid,
+    };
+  }, [squad, initialPlayers, externalPlayers, scoutedPlayers]);
+
+  const upsertExternalPlayer = useCallback(
+    (candidate: SquadPlayer & { clubName?: string }) => {
+      if (!candidate.refKey) return;
+      setExternalPlayers((prev) => {
+        const idx = prev.findIndex(
+          (p) =>
+            p.refKey === candidate.refKey ||
+            (candidate.uid > 0 && p.uid === candidate.uid)
+        );
+        if (idx >= 0) {
+          const cur = prev[idx];
+          const merged: SquadPlayer & { clubName?: string } = {
+            ...cur,
+            ...candidate,
+            refKey: cur.refKey || candidate.refKey,
+            ca: candidate.ca > 0 ? candidate.ca : cur.ca,
+            pa: candidate.pa !== 0 ? candidate.pa : cur.pa,
+            height: candidate.height > 0 ? candidate.height : cur.height,
+            squadNumber:
+              candidate.squadNumber > 0 ? candidate.squadNumber : cur.squadNumber,
+            position: candidate.position || cur.position,
+            clubName: candidate.clubName || cur.clubName,
+          };
+          if (
+            cur.refKey === merged.refKey &&
+            cur.name === merged.name &&
+            cur.ca === merged.ca &&
+            cur.pa === merged.pa &&
+            cur.height === merged.height &&
+            cur.position === merged.position
+          ) {
+            return prev;
+          }
+          const next = [...prev];
+          next[idx] = merged;
+          return next;
+        }
+        return [candidate, ...prev];
+      });
+    },
+    []
+  );
 
   const resolveCanonicalRef = useCallback(
     (p?: SquadPlayer): string => {
@@ -656,8 +1023,6 @@ export const CompareView: React.FC<CompareViewProps> = ({
     },
     [uidToRefKey]
   );
-
-  const hasEnoughPlayers = allPlayers.length >= 2;
 
   const [refA, setRefA] = useState<string>(() => {
     if (initialPlayers[0]?.refKey) {
@@ -676,6 +1041,8 @@ export const CompareView: React.FC<CompareViewProps> = ({
     }
     return allPlayers.find((p) => p.refKey !== first)?.refKey ?? "";
   });
+
+  const hasEnoughPlayers = Boolean(refA && refB);
 
   const refBRef = useRef(refB);
   refBRef.current = refB;
@@ -773,6 +1140,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
     if (prevSaveGuidRef.current !== saveGuid) {
       prevSaveGuidRef.current = saveGuid;
       cacheRef.current.clear();
+      setExternalPlayers([]);
       setEntityA(null);
       setEntityB(null);
       setLoadingA(false);
@@ -781,6 +1149,36 @@ export const CompareView: React.FC<CompareViewProps> = ({
       setConfirmClone(false);
     }
   }, [saveGuid]);
+
+  // Enrich external/global picked players with real CA/PA/Position/Height once entity loads
+  useEffect(() => {
+    const enrichFromEntity = (ent: EntityResponse | null, slotRef: string) => {
+      if (!ent?.refKey || !slotRef) return;
+      if (
+        squad.some(
+          (p) =>
+            p.refKey === slotRef ||
+            p.refKey === ent.refKey ||
+            (ent.uid > 0 && p.uid === ent.uid)
+        )
+      ) {
+        return;
+      }
+      upsertExternalPlayer({
+        refKey: slotRef,
+        uid: ent.uid,
+        name: ent.name,
+        sortName: ent.name,
+        ca: ent.ca ?? 0,
+        pa: ent.pa ?? 0,
+        height: ent.height ?? 0,
+        squadNumber: ent.squadNumber ?? 0,
+        position: inferEntityPosition(ent),
+      });
+    };
+    enrichFromEntity(entityA, refA);
+    enrichFromEntity(entityB, refB);
+  }, [entityA, entityB, refA, refB, squad, upsertExternalPlayer]);
 
   // Fix [C3]/[M3]: Invalidate stale cached entities whenever App bumps cacheVersion
   useEffect(() => {
@@ -1147,7 +1545,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
     ? "bg-sky-500/16 text-sky-400"
     : "bg-sky-600/14 text-sky-700";
 
-  if (allPlayers.length < 2) {
+  if (allPlayers.length < 2 && !(connected && onGlobalSearch)) {
     return (
       <div className="space-y-2.5 min-w-0 animate-enter">
         <div className="surface-hero rounded-xl px-4 py-3">
@@ -1160,7 +1558,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
                 So Sánh Cầu Thủ Trực Diện
               </h1>
               <p className="text-[12px] ink-secondary truncate">
-                Đặt hai cầu thủ cạnh nhau trên biểu đồ Radar chồng lớp, phân tích từng chỉ số và sao chép chỉ số 1-click.
+                Đặt hai cầu thủ bất kỳ trong save cạnh nhau trên biểu đồ Radar chồng lớp, phân tích từng chỉ số và sao chép chỉ số 1-click.
               </p>
             </div>
           </div>
@@ -1174,8 +1572,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
             Cần tối thiểu 2 cầu thủ để so sánh
           </h2>
           <p className="text-[12.5px] ink-secondary mt-1 max-w-md mx-auto">
-            Hãy kết nối với FM27 và nạp danh sách Đội hình (Squad) hoặc chọn 2
-            cầu thủ từ mục Đội hình để bắt đầu so sánh trực diện.
+            Hãy kết nối với FM27 để tìm và chọn bất kỳ 2 cầu thủ nào trên toàn save.
           </p>
         </div>
       </div>
@@ -1191,24 +1588,51 @@ export const CompareView: React.FC<CompareViewProps> = ({
   const paA = entityA?.pa ?? playerA?.pa ?? 0;
   const paBadgeA = formatPotentialBadge(paA);
   const heightA = entityA?.height ?? playerA?.height ?? 0;
+  const posA = isGkA
+    ? "Thủ môn"
+    : inferEntityPosition(entityA, playerA?.position) || "Cầu thủ sân";
+  const squadNumA = entityA?.squadNumber ?? playerA?.squadNumber ?? 0;
 
   const caB = entityB?.ca ?? playerB?.ca ?? 0;
   const paB = entityB?.pa ?? playerB?.pa ?? 0;
   const paBadgeB = formatPotentialBadge(paB);
   const heightB = entityB?.height ?? playerB?.height ?? 0;
+  const posB = isGkB
+    ? "Thủ môn"
+    : inferEntityPosition(entityB, playerB?.position) || "Cầu thủ sân";
+  const squadNumB = entityB?.squadNumber ?? playerB?.squadNumber ?? 0;
+
+  const handleSelectSlotA = (p: SquadPlayer & { clubName?: string }) => {
+    const canonical = resolveCanonicalRef(p);
+    if (!squadSorted.some((s) => s.refKey === canonical)) {
+      upsertExternalPlayer({ ...p, refKey: canonical });
+    }
+    setRefA(canonical);
+  };
+
+  const handleSelectSlotB = (p: SquadPlayer & { clubName?: string }) => {
+    const canonical = resolveCanonicalRef(p);
+    if (!squadSorted.some((s) => s.refKey === canonical)) {
+      upsertExternalPlayer({ ...p, refKey: canonical });
+    }
+    setRefB(canonical);
+  };
 
   return (
     <div className="space-y-2.5 min-w-0 animate-enter">
-      {/* Slim A/B Picker Bar */}
+      {/* Slim A/B Global Player Picker Bar */}
       <div className="surface-card rounded-xl px-3 py-2 flex flex-col sm:flex-row items-stretch sm:items-center gap-2 min-w-0">
         <PlayerPicker
           label="A"
           slotTone="accent"
           selected={playerA}
           otherRefKey={refB}
-          players={allPlayers}
+          squadPlayers={squadSorted}
+          scoutPlayers={scoutPool}
+          connected={connected}
+          onGlobalSearch={onGlobalSearch}
           disabled={cloning}
-          onSelect={(p) => setRefA(p.refKey)}
+          onSelect={handleSelectSlotA}
           onSwap={handleSwap}
           dark={dark}
         />
@@ -1216,7 +1640,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
         <div className="flex items-center justify-center gap-1 shrink-0">
           <button
             type="button"
-            disabled={cloning}
+            disabled={cloning || !refA || !refB}
             onClick={handleSwap}
             title="Hoán đổi Cầu thủ A và B"
             aria-label="Hoán đổi Cầu thủ A và B"
@@ -1228,7 +1652,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
           <button
             type="button"
             onClick={handleForceRefresh}
-            disabled={!connected || isLoadingEither || cloning}
+            disabled={!connected || isLoadingEither || cloning || !refA || !refB}
             title={
               !connected
                 ? "Chưa kết nối FM27"
@@ -1248,13 +1672,31 @@ export const CompareView: React.FC<CompareViewProps> = ({
           slotTone="sky"
           selected={playerB}
           otherRefKey={refA}
-          players={allPlayers}
+          squadPlayers={squadSorted}
+          scoutPlayers={scoutPool}
+          connected={connected}
+          onGlobalSearch={onGlobalSearch}
           disabled={cloning}
-          onSelect={(p) => setRefB(p.refKey)}
+          onSelect={handleSelectSlotB}
           onSwap={handleSwap}
           dark={dark}
         />
       </div>
+
+      {!hasEnoughPlayers ? (
+        <div className="surface-card rounded-xl py-8 px-5 text-center">
+          <div className="w-11 h-11 rounded-xl surface-elevated mx-auto flex items-center justify-center mb-3">
+            <Globe className="w-5 h-5 text-accent" />
+          </div>
+          <h2 className="text-[14.5px] font-bold ink-primary">
+            Chọn 2 cầu thủ bất kỳ trong save để so sánh
+          </h2>
+          <p className="text-[12px] ink-secondary mt-1 max-w-md mx-auto">
+            Mở ô chọn A hoặc B ở trên và gõ tên (VD: Mbappé, Yamal, Haaland…) để tìm trực tiếp trên toàn bộ Database FM27.
+          </p>
+        </div>
+      ) : (
+        <>
 
       {/* Error Banner */}
       {loadError && (
@@ -1366,13 +1808,13 @@ export const CompareView: React.FC<CompareViewProps> = ({
                       A
                     </span>
                     <span className="surface-well px-1.5 py-0.5 rounded-md text-[10.5px] font-semibold ink-secondary shrink-0">
-                      {isGkA ? "Thủ môn" : playerA?.position || "Cầu thủ sân"}
+                      {posA}
                     </span>
-                    {playerA && playerA.squadNumber > 0 && (
+                    {squadNumA > 0 && (
                       <>
                         <span className="ink-muted opacity-45">·</span>
                         <span className="font-mono-code ink-muted tabular-nums">
-                          #{playerA.squadNumber}
+                          #{squadNumA}
                         </span>
                       </>
                     )}
@@ -1462,16 +1904,16 @@ export const CompareView: React.FC<CompareViewProps> = ({
                         </span>
                       </>
                     )}
-                    {playerB && playerB.squadNumber > 0 && (
+                    {squadNumB > 0 && (
                       <>
                         <span className="ink-muted opacity-45">·</span>
                         <span className="font-mono-code ink-muted tabular-nums">
-                          #{playerB.squadNumber}
+                          #{squadNumB}
                         </span>
                       </>
                     )}
                     <span className="surface-well px-1.5 py-0.5 rounded-md text-[10.5px] font-semibold ink-secondary shrink-0">
-                      {isGkB ? "Thủ môn" : playerB?.position || "Cầu thủ sân"}
+                      {posB}
                     </span>
                     <span
                       className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider shrink-0 ${skyBadge}`}
@@ -2288,6 +2730,8 @@ export const CompareView: React.FC<CompareViewProps> = ({
             </div>
           );
         })()
+      )}
+        </>
       )}
     </div>
   );
