@@ -8140,6 +8140,235 @@ export default function App() {
     ]
   );
 
+  const handleAuditQuickFixAll = useCallback(
+    async (
+      issues: ClubAuditIssue[],
+      onProgress?: (done: number, total: number, currentLabel: string) => void
+    ): Promise<void> => {
+      if (!statusRef.current?.ready) {
+        pushToast(
+          "Chưa kết nối FM27 / Chưa nạp Save",
+          "Hãy mở game FM27 và nạp file save trước khi xử lý hàng loạt.",
+          "warning"
+        );
+        return;
+      }
+
+      // Deduplicate auto-fixable issues by (quickAction, playerRefKey)
+      const seen = new Set<string>();
+      const directItems: Array<{
+        issue: ClubAuditIssue;
+        actionName: string;
+        label: string;
+      }> = [];
+      const fitnessTargets: MassEditTarget[] = [];
+      const contractTargets: MassEditTarget[] = [];
+
+      for (const issue of issues) {
+        const action = issue.quickAction;
+        if (!action || action === "open_editor" || !issue.playerRefKey) continue;
+        const dedupeKey = `${action}::${issue.playerRefKey}`;
+        if (seen.has(dedupeKey)) continue;
+        seen.add(dedupeKey);
+
+        if (action === "heal_injury") {
+          directItems.push({
+            issue,
+            actionName: "PlayerRemoveAllInjuries",
+            label: "Chữa chấn thương",
+          });
+        } else if (action === "remove_ban") {
+          directItems.push({
+            issue,
+            actionName: "PlayerRemoveAllBans",
+            label: "Gỡ án treo giò",
+          });
+        } else if (action === "clear_unhappiness") {
+          directItems.push({
+            issue,
+            actionName: "PlayerRemoveAllUnhappiness",
+            label: "Xóa bất mãn",
+          });
+        } else if (action === "peak_fitness") {
+          fitnessTargets.push({
+            refKey: issue.playerRefKey,
+            uid: issue.playerUid,
+            name: issue.playerName,
+            kind: "person",
+            isStaff: false,
+          });
+        } else if (action === "extend_contract") {
+          contractTargets.push({
+            refKey: issue.playerRefKey,
+            uid: issue.playerUid,
+            name: issue.playerName,
+            kind: "person",
+            isStaff: false,
+          });
+        }
+      }
+
+      const totalSteps =
+        directItems.length + fitnessTargets.length + contractTargets.length;
+      if (totalSteps === 0) return;
+
+      let completed = 0;
+      let directSucceeded = 0;
+      let directFailed = 0;
+      const startSaveGuid = getActiveSaveGuid();
+
+      if (directItems.length > 0) {
+        await runExclusiveBridgeJob(async () => {
+          await hydrationPromiseRef.current;
+          const newEntries: ActionLogEntry[] = [];
+          let touchedOpenEntity = false;
+
+          for (const item of directItems) {
+            if (!statusRef.current?.ready) break;
+            if (startSaveGuid > 0 && getActiveSaveGuid() !== startSaveGuid) break;
+
+            onProgress?.(
+              completed,
+              totalSteps,
+              `${item.label} · ${item.issue.playerName}`
+            );
+
+            try {
+              const res = await bridgeApi.runAction(
+                item.actionName,
+                "ref",
+                item.issue.playerRefKey
+              );
+              if (!res.ok) throw new Error(res.error || "Action failed");
+
+              directSucceeded += 1;
+              newEntries.push({
+                id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+                saveGuid: getActiveSaveGuid(),
+                action: item.actionName,
+                label: item.label,
+                target: "ref",
+                entityName: item.issue.playerName || item.issue.playerRefKey,
+                entityUid: item.issue.playerUid > 0 ? item.issue.playerUid : undefined,
+                timestamp: new Date().toISOString(),
+              });
+
+              if (
+                entityRef.current &&
+                entityRef.current.kind === "person" &&
+                ((item.issue.playerUid > 0 &&
+                  entityRef.current.uid === item.issue.playerUid) ||
+                  entityRef.current.refKey === item.issue.playerRefKey)
+              ) {
+                touchedOpenEntity = true;
+              }
+            } catch {
+              directFailed += 1;
+            }
+            completed += 1;
+            onProgress?.(
+              completed,
+              totalSteps,
+              `${item.label} · ${item.issue.playerName}`
+            );
+          }
+
+          if (newEntries.length > 0) {
+            const nextLog = [...newEntries.reverse(), ...actionLogRef.current].slice(
+              0,
+              200
+            );
+            actionLogRef.current = nextLog;
+            setActionLog(nextLog);
+            desktopApi.saveActionLog(nextLog).catch(() => {});
+            bumpCompareCache();
+          }
+
+          if (touchedOpenEntity) {
+            editorScopeDirtyRef.current = true;
+            if (
+              Object.keys(draftsRef.current).length === 0 &&
+              Object.keys(instantTimers.current).length === 0
+            ) {
+              await refreshOpenEntityIfDirty();
+            }
+          }
+        });
+      }
+
+      if (fitnessTargets.length > 0) {
+        onProgress?.(
+          completed,
+          totalSteps,
+          `Hồi thể lực (${fitnessTargets.length} cầu thủ)`
+        );
+        await runMassEditTargets(
+          fitnessTargets,
+          { type: "peak_fitness" },
+          { skipClubAuditRefresh: true }
+        );
+        completed += fitnessTargets.length;
+        onProgress?.(completed, totalSteps, "Đã hồi thể lực");
+      }
+
+      if (contractTargets.length > 0) {
+        onProgress?.(
+          completed,
+          totalSteps,
+          `Gia hạn hợp đồng +2 năm (${contractTargets.length} cầu thủ)`
+        );
+        await runMassEditTargets(
+          contractTargets,
+          { type: "extend_contract", years: 2 },
+          { skipClubAuditRefresh: true }
+        );
+        completed += contractTargets.length;
+        onProgress?.(completed, totalSteps, "Đã gia hạn hợp đồng");
+      }
+
+      if (directItems.length > 0) {
+        if (directSucceeded > 0) {
+          pushToast(
+            `Bác sĩ CLB: Đã xử lý ${directSucceeded}/${directItems.length} lệnh trực tiếp`,
+            directFailed > 0
+              ? `${directFailed} lệnh không thực thi được — hãy kiểm tra lại trạng thái cầu thủ.`
+              : "Chấn thương, thẻ phạt & tinh thần đã được cập nhật vào FM27.",
+            directFailed > 0 ? "warning" : "success"
+          );
+        } else if (directFailed > 0) {
+          pushToast(
+            "Không thể thực thi lệnh trực tiếp",
+            `${directFailed} mục gặp lỗi khi gửi sang FM27 Bridge.`,
+            "error"
+          );
+        }
+
+        refreshStatus();
+        await refreshActiveSquadOrStaff();
+        if (
+          activeTeamScopeRef.current.scope !== "first" ||
+          (activeTeamScopeRef.current.teamIndex ?? 0) !== 0
+        ) {
+          await refreshFirstTeamSquadBackground();
+        }
+      }
+
+      await refreshClubAudit(true);
+    },
+    [
+      bumpCompareCache,
+      getActiveSaveGuid,
+      pushToast,
+      refreshActiveSquadOrStaff,
+      refreshClubAudit,
+      refreshFirstTeamSquadBackground,
+      refreshOpenEntityIfDirty,
+      refreshStatus,
+      runExclusiveBridgeJob,
+      runMassEditTargets,
+    ]
+  );
+
   const runOptimizeCoachAssignments = useCallback(
     async (
       assignments: Array<{ coach: StaffMember; categoryId: CoachingCategoryId }>,
@@ -9467,6 +9696,7 @@ export default function App() {
                 clubAuditLoading={clubAuditLoading}
                 onRefreshClubAudit={() => refreshClubAudit(true)}
                 onAuditQuickFix={handleAuditQuickFix}
+                onAuditQuickFixAll={handleAuditQuickFixAll}
                 onOpenCoachingOptimizer={handleOpenCoachingOptimizer}
                 onNavigate={handleNavigate}
                 onOpenStaffScope={handleOpenStaffScope}

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   ArchiveRestore,
   ArrowUpRight,
@@ -15,6 +16,7 @@ import {
   ChevronUp,
   Crown,
   HeartPulse,
+  Info,
   Layers,
   Loader2,
   PlugZap,
@@ -26,6 +28,7 @@ import {
   Star,
   User,
   Users,
+  Wand2,
   WifiOff,
   X,
   Zap,
@@ -66,6 +69,10 @@ export interface DashboardViewProps {
   clubAuditLoading?: boolean;
   onRefreshClubAudit?: () => Promise<void>;
   onAuditQuickFix?: (issue: ClubAuditIssue) => Promise<void>;
+  onAuditQuickFixAll?: (
+    issues: ClubAuditIssue[],
+    onProgress?: (done: number, total: number, currentLabel: string) => void
+  ) => Promise<void>;
   onOpenCoachingOptimizer?: () => void;
 }
 
@@ -174,6 +181,8 @@ function getAuditQuickActionMeta(
   dark: boolean
 ): {
   label: string;
+  previewChange: string;
+  isDirectFix: boolean;
   icon: React.ComponentType<{ className?: string }>;
   iconCls: string;
 } {
@@ -181,30 +190,40 @@ function getAuditQuickActionMeta(
     case "extend_contract":
       return {
         label: "Gia hạn +2 năm",
+        previewChange: "Gia hạn hạn hợp đồng thêm +2 năm (tự lưu Kho gốc)",
+        isDirectFix: true,
         icon: CalendarPlus,
         iconCls: dark ? "text-violet-400" : "text-violet-600",
       };
     case "peak_fitness":
       return {
         label: "Hồi thể lực",
+        previewChange: "Đặt Thể lực & Độ bén trận đấu lên 100% (tự lưu Kho gốc)",
+        isDirectFix: true,
         icon: Zap,
         iconCls: dark ? "text-sky-400" : "text-sky-600",
       };
     case "heal_injury":
       return {
         label: "Chữa chấn thương",
+        previewChange: "Xóa sạch toàn bộ chấn thương hiện tại (Native FM27)",
+        isDirectFix: true,
         icon: HeartPulse,
         iconCls: dark ? "text-emerald-400" : "text-emerald-600",
       };
     case "remove_ban":
       return {
         label: "Gỡ treo giò",
+        previewChange: "Xóa toàn bộ án treo giò & thẻ phạt (Native FM27)",
+        isDirectFix: true,
         icon: Ban,
         iconCls: dark ? "text-amber-400" : "text-amber-600",
       };
     case "clear_unhappiness":
       return {
         label: "Xóa bất mãn",
+        previewChange: "Hóa giải bất mãn & cải thiện tâm lý phòng thay đồ (Native FM27)",
+        isDirectFix: true,
         icon: Smile,
         iconCls: dark ? "text-cyan-400" : "text-cyan-600",
       };
@@ -212,6 +231,8 @@ function getAuditQuickActionMeta(
     default:
       return {
         label: "Mở Trình sửa",
+        previewChange: "Mở hồ sơ cầu thủ trong Trình chỉnh sửa",
+        isDirectFix: false,
         icon: ArrowUpRight,
         iconCls: "text-[var(--ink-muted)] group-hover:text-[var(--accent)] transition-colors",
       };
@@ -303,6 +324,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   clubAuditLoading = false,
   onRefreshClubAudit,
   onAuditQuickFix,
+  onAuditQuickFixAll,
   onOpenCoachingOptimizer,
 }) => {
   const [runningActions, setRunningActions] = useState<Record<string, boolean>>({});
@@ -311,8 +333,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [categoryFilter, setCategoryFilter] = useState<"all" | AuditIssueCategory>("all");
   const [showCategoryMenu, setShowCategoryMenu] = useState(false);
   const categoryMenuRef = useRef<HTMLDivElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const [showAllAudit, setShowAllAudit] = useState(false);
   const [fixingIssueId, setFixingIssueId] = useState<string | null>(null);
+  const [showFixAllModal, setShowFixAllModal] = useState(false);
+  const [fixAllSelectedIds, setFixAllSelectedIds] = useState<Set<string>>(() => new Set());
+  const [fixingAll, setFixingAll] = useState(false);
+  const [fixAllProgress, setFixAllProgress] = useState<{
+    done: number;
+    total: number;
+    label: string;
+  } | null>(null);
+  const [portalAccent, setPortalAccent] = useState<string | undefined>(undefined);
 
   const isConnected = Boolean(status?.connected);
   const isReady = Boolean(status?.connected && status?.ready);
@@ -452,6 +484,108 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     () => (showAllAudit ? filteredAuditIssues : filteredAuditIssues.slice(0, 8)),
     [filteredAuditIssues, showAllAudit]
   );
+
+  const fixableAuditIssues = useMemo(
+    () =>
+      filteredAuditIssues.filter(
+        (issue) =>
+          Boolean(issue.quickAction) &&
+          issue.quickAction !== "open_editor" &&
+          Boolean(issue.playerRefKey)
+      ),
+    [filteredAuditIssues]
+  );
+
+  const manualOnlyAuditIssues = useMemo(
+    () =>
+      filteredAuditIssues.filter(
+        (issue) =>
+          !issue.quickAction ||
+          issue.quickAction === "open_editor" ||
+          !issue.playerRefKey
+      ),
+    [filteredAuditIssues]
+  );
+
+  const selectedFixAllIssues = useMemo(
+    () => fixableAuditIssues.filter((issue) => fixAllSelectedIds.has(issue.id)),
+    [fixableAuditIssues, fixAllSelectedIds]
+  );
+
+  useEffect(() => {
+    if (!showFixAllModal) return;
+    if (!isReady || (!fixingAll && fixableAuditIssues.length === 0)) {
+      setShowFixAllModal(false);
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === "Escape" && !fixingAll) {
+        setShowFixAllModal(false);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [showFixAllModal, isReady, fixingAll, fixableAuditIssues.length]);
+
+  const openFixAllPreview = () => {
+    if (!isReady || fixableAuditIssues.length === 0 || fixingAll || fixingIssueId !== null) {
+      return;
+    }
+    const accentHost = rootRef.current?.closest("[data-accent]");
+    setPortalAccent(accentHost?.getAttribute("data-accent") || undefined);
+    setShowCategoryMenu(false);
+    setFixAllSelectedIds(new Set(fixableAuditIssues.map((i) => i.id)));
+    setFixAllProgress(null);
+    setShowFixAllModal(true);
+  };
+
+  const toggleFixAllItem = (id: string) => {
+    if (fixingAll) return;
+    setFixAllSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleConfirmFixAll = async () => {
+    if (fixingAll || !isReady || selectedFixAllIssues.length === 0) return;
+    const targets = [...selectedFixAllIssues];
+    setFixingAll(true);
+    setFixAllProgress({
+      done: 0,
+      total: targets.length,
+      label: "Đang chuẩn bị xử lý...",
+    });
+    try {
+      if (onAuditQuickFixAll) {
+        await onAuditQuickFixAll(targets, (done, total, label) => {
+          setFixAllProgress({ done, total, label });
+        });
+      } else if (onAuditQuickFix) {
+        for (let idx = 0; idx < targets.length; idx += 1) {
+          const item = targets[idx];
+          setFixAllProgress({
+            done: idx,
+            total: targets.length,
+            label: `${getAuditQuickActionMeta(item.quickAction, dark).label} · ${item.playerName}`,
+          });
+          await onAuditQuickFix(item);
+        }
+        setFixAllProgress({
+          done: targets.length,
+          total: targets.length,
+          label: "Hoàn tất",
+        });
+      }
+      setShowFixAllModal(false);
+    } finally {
+      setFixingAll(false);
+      setFixAllProgress(null);
+    }
+  };
 
   const squadLookup = useMemo(() => {
     const byRefKey = new Map<string, SquadPlayer>();
@@ -598,7 +732,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const hasProtection = activeVaultCount > 0 || activeFreezeCount > 0;
 
   return (
-    <div className="space-y-3 animate-enter">
+    <div ref={rootRef} className="space-y-3 animate-enter">
       {/* Compact Editorial Club Hero */}
       <section className="surface-hero rounded-2xl px-4 py-3.5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -1088,6 +1222,29 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
           {/* Right Compact Action Pills */}
           <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            {isReady &&
+              fixableAuditIssues.length > 0 &&
+              (onAuditQuickFixAll || onAuditQuickFix) && (
+                <button
+                  type="button"
+                  disabled={fixingAll || fixingIssueId !== null || clubAuditLoading}
+                  onClick={openFixAllPreview}
+                  title={`Xem trước và xác nhận sửa nhanh ${fixableAuditIssues.length} vấn đề có thể tự xử lý`}
+                  className="bg-accent-soft text-accent hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] inline-flex items-center gap-1.5 h-7.5 px-2.5 rounded-lg text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap tabular-nums disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  {fixingAll ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <Wand2 className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>
+                    {fixingAll
+                      ? "Đang sửa..."
+                      : `Sửa tất cả (${fixableAuditIssues.length})`}
+                  </span>
+                </button>
+              )}
+
             {onOpenCoachingOptimizer && (
               <button
                 type="button"
@@ -1376,7 +1533,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               return (
                 <div
                   key={issue.id}
-                  className="row-zebra row-interactive rounded-xl px-3 py-2 flex items-center justify-between gap-2.5 min-w-0"
+                  className="group row-zebra row-interactive rounded-xl px-3 py-2 flex items-center justify-between gap-3 min-w-0"
                 >
                   {/* Single-Line Compact Issue Summary */}
                   <div className="flex items-center gap-1.5 min-w-0 flex-1">
@@ -1417,18 +1574,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     </span>
                   </div>
 
-                  {/* Right 1-Click Compact Quick Fix Button */}
-                  <div className="shrink-0">
+                  {/* Right Fixed-Width Ghost-to-Pill Action Column (Option 1: Straight Vertical Axis) */}
+                  <div className="w-[148px] shrink-0 flex items-center justify-end">
                     <button
                       type="button"
-                      disabled={isFixing || fixingIssueId !== null || !isReady}
+                      disabled={isFixing || fixingIssueId !== null || fixingAll || !isReady}
                       title={
                         !isReady
                           ? "Cần kết nối và nạp Save FM27"
                           : `${actionMeta.label} cho ${issue.playerName}`
                       }
                       onClick={() => handleAuditQuickFix(issue)}
-                      className="btn-tonal group h-7 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                      className={
+                        actionMeta.isDirectFix
+                          ? "w-full h-7 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center justify-start gap-2 whitespace-nowrap cursor-pointer transition ink-primary group-hover:bg-[var(--bg-elevated)] hover:bg-[var(--accent-soft)]! hover:text-[var(--accent-ink)]! disabled:opacity-45 disabled:cursor-not-allowed"
+                          : "w-full h-7 px-2.5 rounded-lg text-[11.5px] font-medium inline-flex items-center justify-start gap-2 whitespace-nowrap cursor-pointer transition ink-muted group-hover:ink-secondary hover:ink-primary! hover:bg-[var(--bg-elevated)] disabled:opacity-45 disabled:cursor-not-allowed"
+                      }
                     >
                       {isFixing ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-accent" />
@@ -1437,7 +1598,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           className={`w-3.5 h-3.5 shrink-0 ${actionMeta.iconCls}`}
                         />
                       )}
-                      <span>{isFixing ? "Đang xử lý..." : actionMeta.label}</span>
+                      <span className="truncate">
+                        {isFixing ? "Đang xử lý..." : actionMeta.label}
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -1797,6 +1960,239 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
       </section>
+      {/* =================================================================
+          FIX ALL CONFIRMATION PREVIEW MODAL (Portal, Pure Tonal Depth)
+         ================================================================= */}
+      {showFixAllModal &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            data-accent={portalAccent}
+            className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4 animate-enter"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget && !fixingAll) {
+                setShowFixAllModal(false);
+              }
+            }}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Xác nhận sửa hàng loạt Bác sĩ CLB"
+              className="surface-modal rounded-[20px] w-full max-w-[580px] max-h-[84vh] flex flex-col overflow-hidden"
+            >
+              {/* Modal Header */}
+              <div className="px-5 pt-4 pb-3 flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-wider text-accent">
+                    <Wand2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>Bác sĩ CLB · Xác nhận sửa hàng loạt</span>
+                  </div>
+                  <h3 className="text-[16px] font-bold tracking-[-0.02em] ink-primary mt-0.5">
+                    Xem trước các thay đổi sẽ áp dụng ({selectedFixAllIssues.length}/
+                    {fixableAuditIssues.length})
+                  </h3>
+                  <p className="text-[11.5px] ink-muted mt-0.5">
+                    Tích chọn những mục bạn muốn xử lý. Thay đổi hợp đồng &amp; thể lực đều tự động sao lưu vào Kho gốc.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={fixingAll}
+                  onClick={() => setShowFixAllModal(false)}
+                  aria-label="Đóng hộp xác nhận"
+                  className="btn-ghost w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-40"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Quick Select All / Scope Strip */}
+              <div className="px-5 pb-2 flex items-center justify-between gap-2 text-[11px]">
+                <span className="ink-secondary font-medium">
+                  {severityFilter !== "all" || categoryFilter !== "all"
+                    ? "Đang áp dụng theo bộ lọc hiện tại"
+                    : "Danh sách mục có hỗ trợ xử lý 1 chạm"}
+                </span>
+                {fixableAuditIssues.length > 1 && (
+                  <button
+                    type="button"
+                    disabled={fixingAll}
+                    onClick={() => {
+                      if (selectedFixAllIssues.length === fixableAuditIssues.length) {
+                        setFixAllSelectedIds(new Set());
+                      } else {
+                        setFixAllSelectedIds(new Set(fixableAuditIssues.map((i) => i.id)));
+                      }
+                    }}
+                    className="btn-ghost px-2 py-0.5 rounded-md text-[11px] font-semibold text-accent cursor-pointer disabled:opacity-45"
+                  >
+                    {selectedFixAllIssues.length === fixableAuditIssues.length
+                      ? "Bỏ chọn tất cả"
+                      : "Chọn tất cả"}
+                  </button>
+                )}
+              </div>
+
+              {/* Checkable Preview List */}
+              <div className="px-5 pb-3 overflow-y-auto space-y-1.5 flex-1 min-h-0">
+                {fixableAuditIssues.map((issue) => {
+                  const checked = fixAllSelectedIds.has(issue.id);
+                  const meta = getAuditQuickActionMeta(issue.quickAction, dark);
+                  const Icon = meta.icon;
+                  const sev = getAuditSeverityMeta(issue.severity, dark);
+
+                  return (
+                    <button
+                      key={issue.id}
+                      type="button"
+                      disabled={fixingAll}
+                      onClick={() => toggleFixAllItem(issue.id)}
+                      className={`w-full text-left rounded-xl px-3 py-2.5 flex items-start gap-2.5 transition cursor-pointer disabled:cursor-wait ${
+                        checked
+                          ? "surface-elevated"
+                          : "surface-well opacity-60 hover:opacity-85"
+                      }`}
+                    >
+                      <span
+                        className={`mt-0.5 w-4 h-4 rounded-[5px] flex items-center justify-center shrink-0 transition ${
+                          checked
+                            ? "bg-accent"
+                            : "bg-[var(--bg-card)]"
+                        }`}
+                      >
+                        {checked && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                      </span>
+
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                          <span className="text-[12.5px] font-bold ink-primary truncate">
+                            {issue.playerName}
+                          </span>
+                          {issue.position && (
+                            <span
+                              className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-bold leading-none shrink-0 ${getPositionBadgeClass(
+                                issue.position,
+                                undefined,
+                                dark
+                              )}`}
+                            >
+                              {issue.position}
+                            </span>
+                          )}
+                          <span
+                            className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-bold leading-none shrink-0 ${sev.cls}`}
+                          >
+                            {sev.label}
+                          </span>
+                          <span className="text-[11px] ink-muted truncate">
+                            · {issue.title}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 text-[11.5px] font-semibold ink-secondary">
+                          <Icon className={`w-3.5 h-3.5 shrink-0 ${meta.iconCls}`} />
+                          <span className="ink-primary">{meta.label}:</span>
+                          <span className="font-normal ink-secondary truncate">
+                            {meta.previewChange}
+                          </span>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+
+                {/* Transparent Notice of Manual-Only Issues That Will NOT Be Touched */}
+                {manualOnlyAuditIssues.length > 0 && (
+                  <div className="surface-well rounded-xl px-3 py-2 flex items-start gap-2 text-[11px] ink-muted mt-2">
+                    <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 opacity-80" />
+                    <div className="leading-relaxed min-w-0">
+                      <span className="font-semibold ink-secondary">
+                        {manualOnlyAuditIssues.length} mục giữ nguyên (cần sửa thủ công):{" "}
+                      </span>
+                      <span>
+                        {manualOnlyAuditIssues
+                          .map(
+                            (m) =>
+                              `${m.playerName} (${AUDIT_CATEGORY_LABELS[m.category]})`
+                          )
+                          .join(", ")}
+                        .
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Live Progress Bar While Applying */}
+              {fixingAll && fixAllProgress && (
+                <div className="px-5 pb-3 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                    <span className="inline-flex items-center gap-1.5 font-semibold ink-primary truncate">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-accent shrink-0" />
+                      <span className="truncate">{fixAllProgress.label}</span>
+                    </span>
+                    <span className="font-mono-code font-bold text-accent tabular-nums shrink-0">
+                      {fixAllProgress.done}/{fixAllProgress.total}
+                    </span>
+                  </div>
+                  <div className="h-1.5 rounded-full surface-well overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-accent transition-all duration-300"
+                      style={{
+                        width: `${
+                          fixAllProgress.total > 0
+                            ? Math.round(
+                                (fixAllProgress.done / fixAllProgress.total) * 100
+                              )
+                            : 0
+                        }%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Modal Footer */}
+              <div className="px-5 py-3 surface-well flex items-center justify-between gap-3">
+                <span className="text-[11px] ink-muted tabular-nums">
+                  {selectedFixAllIssues.length > 0
+                    ? `Sẽ thực thi ${selectedFixAllIssues.length} thay đổi vào FM27`
+                    : "Hãy chọn ít nhất 1 mục để thực thi"}
+                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={fixingAll}
+                    onClick={() => setShowFixAllModal(false)}
+                    className="btn-tonal h-8 px-3.5 rounded-lg text-[12px] font-semibold cursor-pointer disabled:opacity-45"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="button"
+                    disabled={fixingAll || selectedFixAllIssues.length === 0 || !isReady}
+                    onClick={() => void handleConfirmFixAll()}
+                    className="btn-primary inline-flex items-center gap-1.5 h-8 px-4 rounded-lg text-[12px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                  >
+                    {fixingAll ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <Wand2 className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>
+                      {fixingAll
+                        ? "Đang áp dụng..."
+                        : `Xác nhận sửa (${selectedFixAllIssues.length})`}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };
