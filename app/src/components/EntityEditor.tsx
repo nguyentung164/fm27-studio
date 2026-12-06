@@ -219,6 +219,7 @@ interface EditorTabDef {
   id: string;
   key: string;
   label: string;
+  title?: string;
 }
 
 interface ExtendedActionDef {
@@ -626,51 +627,58 @@ function isCompactNumericAttr(f: FieldItem): boolean {
 
 function EditorSkeleton() {
   return (
-    <div className="space-y-4 pb-16 animate-enter" aria-busy="true" aria-label="Đang tải dữ liệu FM27">
-      {/* Hero Skeleton */}
-      <section className="surface-hero rounded-[18px] px-6 py-5">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-          <div className="flex items-center gap-5 flex-1 min-w-0">
-            <div className="w-[88px] h-[88px] rounded-[16px] skeleton shrink-0" />
-            <div className="flex-1 min-w-0 space-y-3">
-              <div className="flex items-center gap-2">
-                <div className="h-5 w-20 rounded-full skeleton" />
-                <div className="h-5 w-24 rounded-full skeleton" />
-                <div className="h-5 w-24 rounded-full skeleton" />
+    <div className="space-y-2.5 pb-6 animate-enter min-w-0" aria-busy="true" aria-label="Đang tải dữ liệu FM27">
+      {/* Compact Hero Skeleton */}
+      <section className="surface-hero rounded-xl px-4 py-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
+          <div className="flex items-center gap-3 flex-1 min-w-0">
+            <div className="w-14 h-14 rounded-xl skeleton shrink-0" />
+            <div className="flex-1 min-w-0 space-y-2">
+              <div className="flex items-center gap-1.5">
+                <div className="h-4 w-16 rounded-full skeleton" />
+                <div className="h-4 w-20 rounded-full skeleton" />
+                <div className="h-4 w-20 rounded-full skeleton" />
               </div>
-              <div className="h-7 w-64 max-w-full rounded-[10px] skeleton" />
-              <div className="flex flex-wrap gap-2 pt-0.5">
-                <div className="h-8 w-36 rounded-[10px] skeleton" />
-                <div className="h-8 w-24 rounded-[10px] skeleton" />
-                <div className="h-8 w-32 rounded-[10px] skeleton" />
-                <div className="h-8 w-24 rounded-[10px] skeleton" />
+              <div className="h-5 w-56 max-w-full rounded-lg skeleton" />
+              <div className="flex flex-wrap gap-1.5">
+                <div className="h-7 w-28 rounded-lg skeleton" />
+                <div className="h-7 w-20 rounded-lg skeleton" />
+                <div className="h-7 w-28 rounded-lg skeleton" />
+                <div className="h-7 w-20 rounded-lg skeleton" />
               </div>
             </div>
           </div>
-          <div className="w-[172px] h-[172px] rounded-full skeleton shrink-0 self-center" />
+          <div className="w-[116px] h-[116px] rounded-full skeleton shrink-0 self-center" />
         </div>
       </section>
 
-      {/* Tabs + Search Skeleton */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="h-10 w-[440px] max-w-full rounded-[12px] skeleton" />
-        <div className="h-9 w-64 rounded-[10px] skeleton" />
+      {/* Single-Row Tabs + Inline Search Skeleton */}
+      <div className="surface-card rounded-xl p-1.5 flex items-center justify-between gap-2">
+        <div className="h-7 w-[460px] max-w-full rounded-lg skeleton" />
+        <div className="h-7 w-40 rounded-lg skeleton shrink-0" />
+      </div>
+
+      {/* Compact CA/PA Strip Skeleton */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="h-14 rounded-xl skeleton" />
+        ))}
       </div>
 
       {/* 3-Column Inspector Skeleton */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
         {[0, 1, 2].map((col) => (
-          <div key={col} className="surface-card rounded-[16px] overflow-hidden">
-            <div className="surface-elevated px-4 py-3 flex items-center justify-between">
-              <div className="h-3.5 w-24 rounded skeleton" />
-              <div className="h-3.5 w-12 rounded skeleton" />
+          <div key={col} className="surface-card rounded-xl overflow-hidden">
+            <div className="surface-elevated px-3 py-2 flex items-center justify-between">
+              <div className="h-3 w-20 rounded skeleton" />
+              <div className="h-3 w-10 rounded skeleton" />
             </div>
-            <div className="p-2 space-y-1.5">
-              {Array.from({ length: 9 }).map((_, idx) => (
-                <div key={idx} className="flex items-center gap-3 px-2 py-1.5">
-                  <div className="h-3.5 w-28 rounded skeleton shrink-0" />
-                  <div className="h-2 flex-1 rounded-full skeleton" />
-                  <div className="h-5 w-8 rounded skeleton shrink-0" />
+            <div className="p-1.5 space-y-1">
+              {Array.from({ length: 10 }).map((_, idx) => (
+                <div key={idx} className="flex items-center gap-2 px-1.5 py-1">
+                  <div className="h-3 w-24 rounded skeleton shrink-0" />
+                  <div className="h-1.5 flex-1 rounded-full skeleton" />
+                  <div className="h-4 w-7 rounded skeleton shrink-0" />
                 </div>
               ))}
             </div>
@@ -678,7 +686,7 @@ function EditorSkeleton() {
         ))}
       </div>
 
-      <div className="flex items-center justify-center gap-2 text-[12px] ink-muted pt-1">
+      <div className="flex items-center justify-center gap-2 text-[11.5px] ink-muted pt-0.5">
         <Loader2 className="w-3.5 h-3.5 text-accent animate-spin" />
         <span>Đang đọc dữ liệu trực tiếp từ nhân C++ của FM27...</span>
       </div>
@@ -763,64 +771,69 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
 
   const tabs: EditorTabDef[] = useMemo(() => {
     const tablesTab: EditorTabDef[] = hasTables
-      ? [{ id: "tables", key: "tables", label: "Bảng dữ liệu" }]
+      ? [{ id: "tables", key: "tables", label: "Bảng", title: "Bảng dữ liệu động" }]
       : [];
 
     if (isClub) {
       return [
         { id: "primary", key: "finances", label: "Tài chính" },
-        { id: "facilities", key: "facilities", label: "Cơ sở vật chất & Sân" },
-        { id: "details", key: "details", label: "Chi tiết & Danh tiếng" },
+        { id: "facilities", key: "facilities", label: "Cơ sở vật chất", title: "Cơ sở vật chất & Sân" },
+        { id: "details", key: "details", label: "Chi tiết", title: "Chi tiết & Danh tiếng" },
         ...tablesTab,
         { id: "all", key: "all", label: "Tất cả" },
       ];
     }
     if (isCompetition) {
       return [
-        { id: "primary", key: "details", label: "Chi tiết & Danh tiếng" },
-        { id: "finances", key: "finances", label: "Tài chính & Tiền thưởng" },
-        { id: "rules", key: "rules", label: "Luật & Quy định" },
+        { id: "primary", key: "details", label: "Chi tiết", title: "Chi tiết & Danh tiếng" },
+        { id: "finances", key: "finances", label: "Tài chính", title: "Tài chính & Tiền thưởng" },
+        { id: "rules", key: "rules", label: "Luật lệ", title: "Luật & Quy định" },
         ...tablesTab,
         { id: "all", key: "all", label: "Tất cả" },
       ];
     }
     if (isNationalTeam) {
       return [
-        { id: "primary", key: "details", label: "Chi tiết & Danh tiếng" },
-        { id: "youth", key: "youth", label: "Đội trẻ & Xếp hạng" },
-        { id: "finances", key: "finances", label: "Tài chính & Liên đoàn" },
+        { id: "primary", key: "details", label: "Chi tiết", title: "Chi tiết & Danh tiếng" },
+        { id: "youth", key: "youth", label: "Đội trẻ", title: "Đội trẻ & Xếp hạng" },
+        { id: "finances", key: "finances", label: "Tài chính", title: "Tài chính & Liên đoàn" },
         ...tablesTab,
         { id: "all", key: "all", label: "Tất cả" },
       ];
     }
     if (isNation) {
       return [
-        { id: "primary", key: "details", label: "Chi tiết & Danh tiếng" },
-        { id: "youth", key: "youth", label: "Đào tạo trẻ & Xếp hạng" },
-        { id: "finances", key: "finances", label: "Kinh tế & Tài chính" },
+        { id: "primary", key: "details", label: "Chi tiết", title: "Chi tiết & Danh tiếng" },
+        { id: "youth", key: "youth", label: "Đào tạo trẻ", title: "Đào tạo trẻ & Xếp hạng" },
+        { id: "finances", key: "finances", label: "Kinh tế", title: "Kinh tế & Tài chính" },
         ...tablesTab,
         { id: "all", key: "all", label: "Tất cả" },
       ];
     }
     if (isPlayer) {
       return [
-        { id: "primary", key: "attributes", label: isGk ? "Thủ môn & CA/PA" : "Chỉ số & CA/PA" },
+        {
+          id: "primary",
+          key: "attributes",
+          label: isGk ? "Thủ môn" : "Chỉ số",
+          title: isGk ? "Thủ môn & CA/PA" : "Chỉ số & CA/PA",
+        },
         { id: "hidden", key: "hidden", label: "Chỉ số ẩn" },
-        { id: "positions", key: "positions", label: "Vị trí & 2 Chân" },
-        { id: "traits", key: "traits", label: "Thể lực & Traits" },
-        { id: "details", key: "details", label: "Hồ sơ & Hợp đồng" },
+        { id: "positions", key: "positions", label: "Vị trí", title: "Vị trí & 2 Chân" },
+        { id: "traits", key: "traits", label: "Thể lực", title: "Thể lực & Traits" },
+        { id: "details", key: "details", label: "Hồ sơ", title: "Hồ sơ & Hợp đồng" },
         ...(hasStatsTab
-          ? [{ id: "stats", key: "stats", label: "Thống kê mùa" }]
+          ? [{ id: "stats", key: "stats", label: "Mùa giải", title: "Thống kê mùa giải" }]
           : []),
-        { id: "growth", key: "growth", label: "Tăng trưởng" },
+        { id: "growth", key: "growth", label: "Tăng trưởng", title: "Nhật ký tăng trưởng" },
         ...tablesTab,
         { id: "all", key: "all", label: "Tất cả" },
       ];
     }
     return [
-      { id: "primary", key: "coaching", label: "Năng lực & Huấn luyện" },
-      { id: "hidden", key: "hidden", label: "Chỉ số ẩn & Xu hướng" },
-      { id: "roles", key: "roles", label: "Vai trò nhân viên" },
+      { id: "primary", key: "coaching", label: "Huấn luyện", title: "Năng lực & Huấn luyện" },
+      { id: "hidden", key: "hidden", label: "Chỉ số ẩn", title: "Chỉ số ẩn & Xu hướng" },
+      { id: "roles", key: "roles", label: "Vai trò", title: "Vai trò nhân viên" },
       { id: "details", key: "details", label: "Hồ sơ" },
       ...tablesTab,
       { id: "all", key: "all", label: "Tất cả" },
@@ -1597,14 +1610,14 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
 
   if (!entity) {
     return (
-      <div className="surface-card rounded-[18px] px-8 py-16 text-center animate-enter">
-        <div className="w-12 h-12 rounded-[14px] surface-elevated mx-auto mb-3.5 flex items-center justify-center">
+      <div className="surface-card rounded-xl px-6 py-10 text-center animate-enter">
+        <div className="w-10 h-10 rounded-xl surface-elevated mx-auto mb-3 flex items-center justify-center">
           <Sparkles className="w-5 h-5 text-accent" />
         </div>
-        <div className="text-[15.5px] font-bold ink-primary mb-1">
+        <div className="text-[14.5px] font-bold ink-primary mb-1">
           Chưa chọn đối tượng chỉnh sửa
         </div>
-        <div className="text-[12.5px] ink-secondary max-w-md mx-auto leading-relaxed">
+        <div className="text-[12px] ink-secondary max-w-md mx-auto leading-relaxed">
           Chọn một cầu thủ từ Đội hình, tìm kiếm trong Database, hoặc bấm{" "}
           <span className="font-semibold ink-primary">&ldquo;Đọc màn hình FM27&rdquo;</span>{" "}
           trên thanh công cụ để tải trực tiếp từ game.
@@ -2453,6 +2466,268 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   };
 
   // =========================================================================
+  // Compact CA / Recommended CA / PA Card (Slim ~56px strip with inline stepper + scrub bar)
+  // =========================================================================
+  const renderCompactAbilityCard = (f: FieldItem) => {
+    const val = getValue(f);
+    const isDirty = drafts[f.id] !== undefined && drafts[f.id] !== f.value;
+    const vaultRec = getVaultRecord(f);
+    const freezeRule = getFreezeRule(f);
+    const isFreezeActive = Boolean(freezeRule && freezeRule.enabled);
+    const isFreezePaused = Boolean(freezeRule && !freezeRule.enabled);
+    const freezeConflict = hasFreezeValueConflict(f, val, freezeRule);
+    const parsed = parseInt(val || "0", 10);
+    const safeNum = Number.isNaN(parsed) ? 0 : parsed;
+    const minVal = f.min ?? 0;
+    const maxVal = f.max ?? 200;
+    const step = Math.max(1, f.step ?? 1);
+    const isDynamicPa = f.semanticType === "ability200" && minVal === -10;
+    const dynamicPaInfo =
+      isDynamicPa && safeNum < 0 ? formatPotentialBadge(safeNum) : null;
+    const isScrubbing = scrubPreview?.fieldId === f.id;
+    const displayNum = isScrubbing ? scrubPreview.value : safeNum;
+    const displayVal = isScrubbing ? String(scrubPreview.value) : val;
+    const barMin = isDynamicPa ? 1 : Math.max(0, minVal);
+    const barMax = Math.max(barMin + 1, maxVal);
+    const pct = Math.max(
+      0,
+      Math.min(
+        100,
+        displayNum < barMin
+          ? 0
+          : ((displayNum - barMin) / (barMax - barMin)) * 100
+      )
+    );
+
+    const computeAbilityScrub = (e: React.PointerEvent<HTMLDivElement>): number => {
+      const rect = e.currentTarget.getBoundingClientRect();
+      if (rect.width <= 0) return Math.max(barMin, safeNum);
+      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      const raw = barMin + ratio * (barMax - barMin);
+      const snapped = barMin + Math.round((raw - barMin) / step) * step;
+      return Math.max(barMin, Math.min(barMax, snapped));
+    };
+
+    const handleStepDown = () => {
+      let next = safeNum - step;
+      if (isDynamicPa && next === 0) next = -1;
+      next = Math.max(minVal, next);
+      commitFieldChange(f, String(next));
+    };
+
+    const handleStepUp = () => {
+      let next = safeNum + step;
+      if (isDynamicPa && next === 0) next = 1;
+      next = Math.min(maxVal, next);
+      commitFieldChange(f, String(next));
+    };
+
+    return (
+      <div
+        key={f.id}
+        className={`surface-card rounded-xl p-2.5 flex flex-col gap-1.5 transition min-w-0 ${
+          isDirty ? "field-dirty" : vaultRec ? "field-vault-modified" : ""
+        }`}
+      >
+        {/* Top Row: Title + Freeze/Vault + Inline Stepper/Input */}
+        <div className="flex items-center justify-between gap-1.5 min-w-0">
+          <div className="flex items-center gap-1 min-w-0 flex-1">
+            <span
+              className="text-[12px] font-semibold ink-primary truncate"
+              title={f.name}
+            >
+              {f.name}
+            </span>
+            {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+            {vaultRec && (
+              <button
+                type="button"
+                onClick={() => onRestoreField(vaultRec)}
+                title={`Khôi phục giá trị gốc (${
+                  vaultRec.originalDisplay ||
+                  formatFieldDisplay(f, vaultRec.originalValue, currencySymbol)
+                })`}
+                className="shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-accent-soft text-accent text-[9.5px] font-semibold cursor-pointer hover:brightness-110 transition"
+              >
+                {vaultRec.originalValue}
+              </button>
+            )}
+            {freezeRule && freezeConflict && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (onUpdateFreezeTarget) {
+                    onUpdateFreezeTarget(
+                      freezeRule.id,
+                      val,
+                      formatFieldDisplay(f, val, currencySymbol)
+                    );
+                  }
+                }}
+                title={
+                  onUpdateFreezeTarget
+                    ? `Đang khóa ở ${freezeRule.displayValue || freezeRule.targetValue}, khác giá trị hiện tại (${val}) — bấm để đồng bộ`
+                    : `Đang khóa ở ${freezeRule.displayValue || freezeRule.targetValue}`
+                }
+                className={`shrink-0 px-1.5 py-0.5 rounded-full text-[9.5px] font-bold tabular-nums max-w-[72px] truncate ${
+                  dark
+                    ? "bg-amber-500/18 text-amber-300 hover:bg-amber-500/28"
+                    : "bg-amber-500/18 text-amber-800 hover:bg-amber-500/28"
+                } ${onUpdateFreezeTarget ? "cursor-pointer" : "cursor-default"}`}
+              >
+                Khóa {freezeRule.displayValue || freezeRule.targetValue}
+              </button>
+            )}
+            {!f.isReadOnly && (
+              <button
+                type="button"
+                onClick={() => onToggleFreezeField(f, val)}
+                title={
+                  isFreezeActive
+                    ? `Đang đóng băng (${freezeRule!.displayValue || freezeRule!.targetValue}) — bấm để bỏ`
+                    : isFreezePaused
+                    ? "Đóng băng đang tạm dừng — bấm để bật lại"
+                    : "Đóng băng trường này (Auto-Freeze)"
+                }
+                className={`shrink-0 w-5 h-5 rounded-full flex items-center justify-center transition cursor-pointer ${
+                  isFreezeActive
+                    ? dark
+                      ? "text-sky-400 bg-sky-400/15"
+                      : "text-sky-600 bg-sky-500/15"
+                    : isFreezePaused
+                    ? `${
+                        dark
+                          ? "bg-white/[0.06] hover:text-sky-400"
+                          : "bg-slate-900/[0.07] hover:text-sky-600"
+                      } ink-muted opacity-70 hover:opacity-100`
+                    : `btn-ghost ink-muted ${
+                        dark ? "hover:text-sky-400" : "hover:text-sky-600"
+                      }`
+                }`}
+              >
+                <Snowflake className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-0.5 shrink-0">
+            {!f.isReadOnly && (
+              <button
+                type="button"
+                onClick={handleStepDown}
+                aria-label={`Giảm ${f.name}`}
+                className="btn-tonal w-5 h-5 rounded-md flex items-center justify-center cursor-pointer"
+              >
+                <Minus className="w-2.5 h-2.5" />
+              </button>
+            )}
+            <input
+              type="text"
+              inputMode="numeric"
+              disabled={f.isReadOnly}
+              value={displayVal}
+              onFocus={() => handleNumericInputFocus(f)}
+              onChange={(e) => handleNumericInputChange(f, e.target.value)}
+              onKeyDown={handleNumericInputKeyDown}
+              onBlur={() =>
+                handleNumericInputBlur(f, val, minVal, maxVal, isDynamicPa)
+              }
+              className={`surface-well w-11 h-6 px-1 text-center text-[12.5px] font-bold tabular-nums rounded-md outline-none disabled:opacity-55 ${
+                isDynamicPa && displayNum < 0
+                  ? dark
+                    ? "text-[#38bdf8]"
+                    : "text-[#0369a1]"
+                  : numTone(Math.max(barMin, displayNum), barMin, barMax, dark)
+              }`}
+            />
+            {!f.isReadOnly && (
+              <button
+                type="button"
+                onClick={handleStepUp}
+                aria-label={`Tăng ${f.name}`}
+                className="btn-tonal w-5 h-5 rounded-md flex items-center justify-center cursor-pointer"
+              >
+                <Plus className="w-2.5 h-2.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Bottom Row: Interactive Slim Slider Bar + Compact Range Caption */}
+        <div className="flex items-center gap-2">
+          <div
+            onPointerDown={(e) => {
+              if (f.isReadOnly) return;
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // Ignore synthetic pointer events
+              }
+              const next = computeAbilityScrub(e);
+              scrubPreviewRef.current = { fieldId: f.id, value: next };
+              setScrubPreview({ fieldId: f.id, value: next });
+            }}
+            onPointerMove={(e) => {
+              if (f.isReadOnly || scrubPreviewRef.current?.fieldId !== f.id) return;
+              if ((e.buttons & 1) === 0) return;
+              const next = computeAbilityScrub(e);
+              if (next !== scrubPreviewRef.current.value) {
+                scrubPreviewRef.current = { fieldId: f.id, value: next };
+                setScrubPreview({ fieldId: f.id, value: next });
+              }
+            }}
+            onPointerUp={(e) => {
+              if (f.isReadOnly || scrubPreviewRef.current?.fieldId !== f.id) return;
+              const finalVal = computeAbilityScrub(e);
+              scrubPreviewRef.current = null;
+              setScrubPreview(null);
+              if (String(finalVal) !== val) commitFieldChange(f, String(finalVal));
+            }}
+            onPointerCancel={() => {
+              if (scrubPreviewRef.current?.fieldId === f.id) {
+                scrubPreviewRef.current = null;
+                setScrubPreview(null);
+              }
+            }}
+            title={
+              f.isReadOnly
+                ? undefined
+                : `Kéo trực tiếp (${barMin}–${barMax})`
+            }
+            className={`flex-1 py-1 touch-none ${
+              f.isReadOnly ? "" : "cursor-ew-resize"
+            }`}
+          >
+            <div className="h-1.5 rounded-full overflow-hidden surface-well">
+              <div
+                className={`h-full rounded-full ${
+                  isScrubbing ? "" : "transition-all duration-100"
+                }`}
+                style={{
+                  width: `${pct}%`,
+                  backgroundColor: barTone(
+                    Math.max(barMin, displayNum),
+                    barMin,
+                    barMax
+                  ),
+                }}
+              />
+            </div>
+          </div>
+
+          <span className="text-[10px] ink-muted tabular-nums shrink-0">
+            {dynamicPaInfo?.rangeText
+              ? `PA ${dynamicPaInfo.label}`
+              : isDynamicPa
+              ? "−10..200"
+              : `${minVal}–${maxVal}`}
+          </span>
+        </div>
+      </div>
+    );
+  };
+
+  // =========================================================================
   // Compact Attribute Scrub Row (3-Column Inspector — Pure Tonal Depth)
   // =========================================================================
   const renderCompactAttrRow = (f: FieldItem) => {
@@ -2486,19 +2761,19 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     return (
       <div
         key={f.id}
-        className={`group row-zebra row-interactive flex items-center gap-2 px-3 min-h-[36px] py-1 transition-colors ${
+        className={`group row-zebra row-interactive rounded-lg flex items-center gap-2 px-1.5 py-1 min-h-[26px] transition-colors ${
           isDirty ? "field-dirty" : vaultRec ? "field-vault-modified" : ""
         }`}
       >
-        {/* Name + Vault Original + Freeze Conflict / Status */}
-        <div className="flex items-center gap-1 w-[126px] xl:w-[140px] shrink-0 min-w-0">
+        {/* Name + Vault Original + Freeze Conflict / Subtle Hover Freeze */}
+        <div className="flex items-center gap-1 w-[108px] xl:w-[134px] shrink-0 min-w-0">
           <span
-            className="text-[12.5px] font-medium ink-primary truncate"
+            className="text-[12px] font-medium ink-primary truncate"
             title={`${f.name}${f.path ? ` — ${cleanPathLabel(f.path)}` : ""}`}
           >
             {f.name}
           </span>
-          {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+          {f.isReadOnly && <Lock className="w-2.5 h-2.5 ink-muted shrink-0" />}
           {vaultRec && (
             <button
               type="button"
@@ -2507,7 +2782,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 vaultRec.originalDisplay ||
                 formatFieldDisplay(f, vaultRec.originalValue, currencySymbol)
               })`}
-              className="shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-accent-soft text-accent text-[9.5px] font-semibold cursor-pointer hover:brightness-110 transition"
+              className="shrink-0 inline-flex items-center px-1 py-0.5 rounded-full bg-accent-soft text-accent text-[9px] font-semibold leading-none cursor-pointer hover:brightness-110 transition"
             >
               {vaultRec.originalValue}
             </button>
@@ -2529,7 +2804,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                   ? `Đang khóa ở ${freezeRule.displayValue || freezeRule.targetValue}, khác giá trị hiện tại (${val}) — bấm để đồng bộ mục tiêu khóa`
                   : `Đang khóa ở ${freezeRule.displayValue || freezeRule.targetValue} — lưu thay đổi sẽ đồng bộ mục tiêu khóa`
               }
-              className={`shrink-0 px-1.5 py-0.5 rounded-full text-[9.5px] font-bold tabular-nums transition max-w-[96px] truncate ${
+              className={`shrink-0 px-1 py-0.5 rounded-full text-[9px] font-bold leading-none tabular-nums transition max-w-[64px] truncate ${
                 dark
                   ? "bg-amber-500/18 text-amber-300 hover:bg-amber-500/28"
                   : "bg-amber-500/18 text-amber-800 hover:bg-amber-500/28"
@@ -2549,28 +2824,28 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                   ? "Đóng băng đang tạm dừng — bấm để bật lại"
                   : "Đóng băng chỉ số này (Auto-Freeze)"
               }
-              className={`shrink-0 w-5 h-5 rounded-full flex items-center justify-center transition cursor-pointer ${
+              className={`shrink-0 w-4 h-4 rounded-full items-center justify-center transition cursor-pointer ${
                 isFreezeActive
                   ? dark
-                    ? "text-sky-400 bg-sky-400/15 opacity-100"
-                    : "text-sky-600 bg-sky-500/15 opacity-100"
+                    ? "flex text-sky-400 bg-sky-400/15"
+                    : "flex text-sky-600 bg-sky-500/15"
                   : isFreezePaused
-                  ? `${
+                  ? `flex ${
                       dark
                         ? "bg-white/[0.06] hover:text-sky-400"
                         : "bg-slate-900/[0.07] hover:text-sky-600"
                     } ink-muted opacity-70 hover:opacity-100`
-                  : `ink-muted opacity-0 group-hover:opacity-100 ${
+                  : `hidden group-hover:flex ink-muted ${
                       dark ? "hover:text-sky-400" : "hover:text-sky-600"
                     }`
               }`}
             >
-              <Snowflake className="w-3 h-3" />
+              <Snowflake className="w-2.5 h-2.5" />
             </button>
           )}
         </div>
 
-        {/* Interactive Click-or-Drag Scrub Bar (commits once on pointerUp to avoid undo flood!) */}
+        {/* Interactive Click-or-Drag Slim Scrub Bar */}
         <div
           onPointerDown={(e) => {
             if (f.isReadOnly) return;
@@ -2610,11 +2885,11 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
               ? undefined
               : `Bấm hoặc kéo trực tiếp (${minVal}–${maxVal})`
           }
-          className={`flex-1 min-w-[32px] py-2 touch-none ${
+          className={`flex-1 min-w-[36px] py-1.5 touch-none ${
             f.isReadOnly ? "" : "cursor-ew-resize"
           }`}
         >
-          <div className="h-[5px] rounded-full overflow-hidden surface-well">
+          <div className="h-1.5 rounded-full overflow-hidden surface-well">
             <div
               className={`h-full rounded-full ${
                 isScrubbing ? "" : "transition-all duration-100"
@@ -2627,7 +2902,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
           </div>
         </div>
 
-        {/* Tactile Steppers + Tabular Numeric Input */}
+        {/* Tactile Hover Steppers + Crisp Right-Aligned Value Input */}
         <div className="flex items-center gap-0.5 shrink-0">
           {!f.isReadOnly && (
             <button
@@ -2636,7 +2911,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 commitFieldChange(f, String(Math.max(minVal, safeNum - step)))
               }
               aria-label={`Giảm ${f.name}`}
-              className="btn-ghost w-5 h-5 rounded-[6px] flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition cursor-pointer"
+              className="btn-ghost w-4 h-4 rounded-[5px] flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition cursor-pointer"
             >
               <Minus className="w-2.5 h-2.5" />
             </button>
@@ -2650,7 +2925,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
             onChange={(e) => handleNumericInputChange(f, e.target.value)}
             onKeyDown={handleNumericInputKeyDown}
             onBlur={() => handleNumericInputBlur(f, val, minVal, maxVal)}
-            className={`w-9 h-6 text-center text-[13px] font-bold tabular-nums rounded-[6px] bg-transparent outline-none focus:bg-[var(--bg-well)] transition ${numTone(
+            className={`w-7 h-5 text-right pr-0.5 focus:text-center focus:pr-0 text-[12px] font-bold tabular-nums rounded-[5px] bg-transparent outline-none focus:bg-[var(--bg-well)] transition ${numTone(
               displayNum,
               minVal,
               maxVal,
@@ -2664,7 +2939,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 commitFieldChange(f, String(Math.min(maxVal, safeNum + step)))
               }
               aria-label={`Tăng ${f.name}`}
-              className="btn-ghost w-5 h-5 rounded-[6px] flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition cursor-pointer"
+              className="btn-ghost w-4 h-4 rounded-[5px] flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition cursor-pointer"
             >
               <Plus className="w-2.5 h-2.5" />
             </button>
@@ -2821,7 +3096,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     const showPathHint = isSearching || activeTabObj.key === "all";
     const pathLabel = showPathHint ? cleanPathLabel(f.path) : "";
 
-    const cardTone = `surface-card rounded-[16px] transition ${
+    const cardTone = `surface-card rounded-xl transition min-w-0 ${
       isDirty ? "field-dirty" : vaultRec ? "field-vault-modified" : ""
     }`;
 
@@ -2870,35 +3145,35 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
           ];
 
       return (
-        <div key={f.id} className={`${cardTone} p-4 flex flex-col gap-3`}>
+        <div key={f.id} className={`${cardTone} p-3 flex flex-col gap-2`}>
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <span className="text-[13px] font-semibold ink-primary truncate" title={f.name}>
+                <span className="text-[12.5px] font-semibold ink-primary truncate" title={f.name}>
                   {f.name}
                 </span>
                 {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
               </div>
               {pathLabel && (
-                <div className="text-[10.5px] ink-muted truncate mt-0.5">{pathLabel}</div>
+                <div className="text-[10px] ink-muted truncate mt-0.5">{pathLabel}</div>
               )}
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
               {renderCardBadges(f, val, vaultRec, freezeRule)}
-              <span className="text-[19px] leading-none font-bold tabular-nums text-accent">
+              <span className="text-[16px] leading-none font-bold tabular-nums text-accent">
                 {formatMoney(safeNum, currencySymbol)}
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1">
             {!f.isReadOnly && !useFiveChipLayout && (
               <button
                 type="button"
                 onClick={() =>
                   commitFieldChange(f, String(Math.max(minVal, safeNum - deltaStep)))
                 }
-                className="btn-tonal h-8 px-2.5 rounded-[9px] text-[11.5px] font-semibold cursor-pointer shrink-0"
+                className="btn-tonal h-7 px-2 rounded-lg text-[11px] font-semibold cursor-pointer shrink-0"
               >
                 {isTicketCurrency ? `−${currencySymbol}10` : "−1M"}
               </button>
@@ -2912,7 +3187,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
               onChange={(e) => handleNumericInputChange(f, e.target.value)}
               onKeyDown={handleNumericInputKeyDown}
               onBlur={() => handleNumericInputBlur(f, val, minVal, maxVal)}
-              className="surface-well flex-1 h-8 px-3 rounded-[9px] text-[13px] font-mono-code font-semibold tabular-nums ink-primary outline-none disabled:opacity-55"
+              className="surface-well flex-1 min-w-0 h-7 px-2.5 rounded-lg text-[12.5px] font-mono-code font-semibold tabular-nums ink-primary outline-none disabled:opacity-55"
             />
             {!f.isReadOnly && !useFiveChipLayout && (
               <button
@@ -2920,7 +3195,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 onClick={() =>
                   commitFieldChange(f, String(Math.min(maxVal, safeNum + deltaStep)))
                 }
-                className="btn-tonal h-8 px-2.5 rounded-[9px] text-[11.5px] font-semibold cursor-pointer shrink-0"
+                className="btn-tonal h-7 px-2 rounded-lg text-[11px] font-semibold cursor-pointer shrink-0"
               >
                 {isTicketCurrency ? `+${currencySymbol}10` : "+1M"}
               </button>
@@ -2928,17 +3203,13 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
           </div>
 
           {!f.isReadOnly && (
-            <div
-              className={`grid gap-1.5 ${
-                useFiveChipLayout ? "grid-cols-5" : "grid-cols-4"
-              }`}
-            >
+            <div className="flex flex-wrap items-center gap-1">
               {quickChips.map((chip) => (
                 <button
                   key={chip.label}
                   type="button"
                   onClick={() => commitFieldChange(f, String(chip.v))}
-                  className="btn-tonal h-7 rounded-[8px] text-[11px] font-semibold cursor-pointer"
+                  className="btn-tonal flex-1 px-2 py-0.5 rounded-lg text-[11px] font-semibold whitespace-nowrap cursor-pointer"
                 >
                   {chip.label}
                 </button>
@@ -2982,26 +3253,26 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         : "Đơn vị mỗi tuần";
 
       return (
-        <div key={f.id} className={`${cardTone} p-4 flex flex-col gap-3`}>
+        <div key={f.id} className={`${cardTone} p-3 flex flex-col gap-2`}>
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <span className="text-[13px] font-semibold ink-primary truncate" title={f.name}>
+                <span className="text-[12.5px] font-semibold ink-primary truncate" title={f.name}>
                   {f.name}
                 </span>
                 {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
               </div>
-              <div className="text-[10.5px] ink-muted truncate mt-0.5">
+              <div className="text-[10px] ink-muted truncate mt-0.5">
                 {wageSubtitle}
               </div>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
               {renderCardBadges(f, val, vaultRec, freezeRule)}
               <div className="text-right">
-                <span className="text-[18px] leading-none font-bold tabular-nums text-accent">
+                <span className="text-[15.5px] leading-none font-bold tabular-nums text-accent">
                   {formatMoney(safeNum, currencySymbol)}
                 </span>
-                <span className="text-[10.5px] ink-muted ml-1">/tuần</span>
+                <span className="text-[10px] ink-muted ml-0.5">/w</span>
               </div>
             </div>
           </div>
@@ -3015,17 +3286,17 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
             onChange={(e) => handleNumericInputChange(f, e.target.value)}
             onKeyDown={handleNumericInputKeyDown}
             onBlur={() => handleNumericInputBlur(f, val, minVal, maxVal)}
-            className="surface-well w-full h-8 px-3 rounded-[9px] text-[13px] font-mono-code font-semibold tabular-nums ink-primary outline-none disabled:opacity-55"
+            className="surface-well w-full h-7 px-2.5 rounded-lg text-[12.5px] font-mono-code font-semibold tabular-nums ink-primary outline-none disabled:opacity-55"
           />
 
           {!f.isReadOnly && (
-            <div className="grid grid-cols-5 gap-1.5">
+            <div className="flex flex-wrap items-center gap-1">
               {wageChips.map((chip) => (
                 <button
                   key={chip.label}
                   type="button"
                   onClick={() => commitFieldChange(f, String(chip.v))}
-                  className="btn-tonal h-7 rounded-[8px] text-[11px] font-semibold cursor-pointer"
+                  className="btn-tonal flex-1 px-2 py-0.5 rounded-lg text-[11px] font-semibold whitespace-nowrap cursor-pointer"
                 >
                   {chip.label}
                 </button>
@@ -3047,22 +3318,22 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       const pct = Math.max(0, Math.min(100, Math.round((safeNum / maxVal) * 100)));
 
       return (
-        <div key={f.id} className={`${cardTone} p-4 flex flex-col gap-3`}>
+        <div key={f.id} className={`${cardTone} p-3 flex flex-col gap-2`}>
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <span className="text-[13px] font-semibold ink-primary truncate" title={f.name}>
+                <span className="text-[12.5px] font-semibold ink-primary truncate" title={f.name}>
                   {f.name}
                 </span>
                 {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
               </div>
               {pathLabel && (
-                <div className="text-[10.5px] ink-muted truncate mt-0.5">{pathLabel}</div>
+                <div className="text-[10px] ink-muted truncate mt-0.5">{pathLabel}</div>
               )}
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
               {renderCardBadges(f, val, vaultRec, freezeRule)}
-              <span className={`text-[17px] font-bold tabular-nums ${numTone(safeNum, minVal, maxVal, dark)}`}>
+              <span className={`text-[15px] font-bold tabular-nums ${numTone(safeNum, minVal, maxVal, dark)}`}>
                 {pct}%
               </span>
             </div>
@@ -3129,22 +3400,22 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       const fTone = fatigueTone(safeNum, dark);
 
       return (
-        <div key={f.id} className={`${cardTone} p-4 flex flex-col gap-3`}>
+        <div key={f.id} className={`${cardTone} p-3 flex flex-col gap-2`}>
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <span className="text-[13px] font-semibold ink-primary truncate" title={f.name}>
+                <span className="text-[12.5px] font-semibold ink-primary truncate" title={f.name}>
                   {f.name}
                 </span>
                 {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
               </div>
-              <div className="text-[10.5px] ink-muted mt-0.5">
+              <div className="text-[10px] ink-muted mt-0.5">
                 {pathLabel ? `${pathLabel} · ` : ""}Giá trị càng thấp càng khỏe
               </div>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
               {renderCardBadges(f, val, vaultRec, freezeRule)}
-              <span className={`px-2 py-0.5 rounded-full surface-elevated text-[11px] font-semibold ${fTone.text}`}>
+              <span className={`px-2 py-0.5 rounded-full surface-elevated text-[10.5px] font-semibold ${fTone.text}`}>
                 {fTone.label}
               </span>
             </div>
@@ -3250,23 +3521,23 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         : [];
 
       return (
-        <div key={f.id} className={`${cardTone} p-4 flex flex-col justify-between gap-3`}>
+        <div key={f.id} className={`${cardTone} p-3 flex flex-col justify-between gap-2`}>
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <span className="text-[13px] font-semibold ink-primary truncate" title={f.name}>
+                <span className="text-[12.5px] font-semibold ink-primary truncate" title={f.name}>
                   {f.name}
                 </span>
                 {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
               </div>
               {pathLabel && (
-                <div className="text-[10.5px] ink-muted truncate mt-0.5">{pathLabel}</div>
+                <div className="text-[10px] ink-muted truncate mt-0.5">{pathLabel}</div>
               )}
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
               {renderCardBadges(f, val, vaultRec, freezeRule)}
               <span
-                className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-accent-soft text-accent truncate max-w-[165px]"
+                className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-accent-soft text-accent truncate max-w-[145px]"
                 title={enumLabel}
               >
                 {enumLabel}
@@ -3448,22 +3719,22 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       const unit = f.unit || "cm";
 
       return (
-        <div key={f.id} className={`${cardTone} p-4 flex flex-col gap-3`}>
+        <div key={f.id} className={`${cardTone} p-3 flex flex-col gap-2`}>
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <span className="text-[13px] font-semibold ink-primary truncate" title={f.name}>
+                <span className="text-[12.5px] font-semibold ink-primary truncate" title={f.name}>
                   {f.name}
                 </span>
                 {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
               </div>
               {pathLabel && (
-                <div className="text-[10.5px] ink-muted truncate mt-0.5">{pathLabel}</div>
+                <div className="text-[10px] ink-muted truncate mt-0.5">{pathLabel}</div>
               )}
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
               {renderCardBadges(f, val, vaultRec, freezeRule)}
-              <span className="px-2.5 py-0.5 rounded-full surface-elevated text-[12px] font-bold tabular-nums ink-primary">
+              <span className="px-2 py-0.5 rounded-full surface-elevated text-[11.5px] font-bold tabular-nums ink-primary">
                 {safeNum} <span className="font-semibold text-accent">{unit}</span>
               </span>
             </div>
@@ -3539,7 +3810,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       return (
         <div
           key={f.id}
-          className={`${cardTone} px-4 py-3 flex items-center justify-between gap-3`}
+          className={`${cardTone} px-3 py-2.5 flex items-center justify-between gap-2.5`}
         >
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
@@ -3683,23 +3954,23 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       }
 
       return (
-        <div key={f.id} className={`${cardTone} p-4 flex flex-col gap-3`}>
+        <div key={f.id} className={`${cardTone} p-3 flex flex-col gap-2`}>
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <Palette className="w-3.5 h-3.5 text-accent shrink-0" />
-                <span className="text-[13px] font-semibold ink-primary truncate" title={f.name}>
+                <span className="text-[12.5px] font-semibold ink-primary truncate" title={f.name}>
                   {f.name}
                 </span>
               </div>
               {pathLabel && (
-                <div className="text-[10.5px] ink-muted truncate mt-0.5">{pathLabel}</div>
+                <div className="text-[10px] ink-muted truncate mt-0.5">{pathLabel}</div>
               )}
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
               {renderCardBadges(f, resolvedHex ?? val, vaultRec, freezeRule)}
               {resolvedHex && (
-                <span className="px-2 py-0.5 rounded-full surface-elevated text-[11px] font-mono-code font-bold ink-primary">
+                <span className="px-2 py-0.5 rounded-full surface-elevated text-[10.5px] font-mono-code font-bold ink-primary">
                   {resolvedHex}
                 </span>
               )}
@@ -3932,32 +4203,32 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       ];
 
       return (
-        <div key={f.id} className={`${cardTone} p-4 flex flex-col gap-3`}>
+        <div key={f.id} className={`${cardTone} p-3 flex flex-col gap-2`}>
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <Calendar className="w-3.5 h-3.5 text-accent shrink-0" />
-                <span className="text-[13px] font-semibold ink-primary truncate" title={f.name}>
+                <span className="text-[12.5px] font-semibold ink-primary truncate" title={f.name}>
                   {f.name}
                 </span>
               </div>
               {pathLabel && (
-                <div className="text-[10.5px] ink-muted truncate mt-0.5">{pathLabel}</div>
+                <div className="text-[10px] ink-muted truncate mt-0.5">{pathLabel}</div>
               )}
             </div>
-            <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+            <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
               {renderCardBadges(f, val, vaultRec, freezeRule)}
               {age !== null && (
-                <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[11px] font-bold tabular-nums">
+                <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10.5px] font-bold tabular-nums">
                   {age} tuổi
                 </span>
               )}
               {remainingLabel && (
-                <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[11px] font-semibold">
+                <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10.5px] font-semibold">
                   {remainingLabel}
                 </span>
               )}
-              <span className="px-2.5 py-0.5 rounded-full surface-elevated text-[11.5px] font-semibold tabular-nums ink-primary">
+              <span className="px-2 py-0.5 rounded-full surface-elevated text-[11px] font-semibold tabular-nums ink-primary">
                 {isoVal ? formatIsoDateDisplay(isoVal) : "Chưa đặt"}
               </span>
             </div>
@@ -4035,13 +4306,13 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       const dbTypeLabel = getDbTableTypeLabel(f.dbTableType);
 
       return (
-        <div key={f.id} className={`${cardTone} p-4 flex flex-col gap-3`}>
+        <div key={f.id} className={`${cardTone} p-3 flex flex-col gap-2`}>
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <Database className="w-3.5 h-3.5 text-accent shrink-0" />
                 <span
-                  className="text-[13px] font-semibold ink-primary truncate"
+                  className="text-[12.5px] font-semibold ink-primary truncate"
                   title={f.name}
                 >
                   {f.name}
@@ -4049,14 +4320,14 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
               </div>
               {pathLabel && (
-                <div className="text-[10.5px] ink-muted truncate mt-0.5">
+                <div className="text-[10px] ink-muted truncate mt-0.5">
                   {pathLabel}
                 </div>
               )}
             </div>
             <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
               {renderCardBadges(f, val, vaultRec, freezeRule)}
-              <span className="px-2 py-0.5 rounded-full surface-elevated text-[10.5px] font-semibold ink-secondary">
+              <span className="px-2 py-0.5 rounded-full surface-elevated text-[10px] font-semibold ink-secondary">
                 {dbTypeLabel}
               </span>
             </div>
@@ -4129,17 +4400,17 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       const nationName = resolveNationName(safeNum);
 
       return (
-        <div key={f.id} className={`${cardTone} p-4 flex flex-col gap-2.5`}>
+        <div key={f.id} className={`${cardTone} p-3 flex flex-col gap-2`}>
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <span className="text-[13px] font-semibold ink-primary truncate" title={f.name}>
+                <span className="text-[12.5px] font-semibold ink-primary truncate" title={f.name}>
                   {f.name}
                 </span>
                 {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
               </div>
               {pathLabel && (
-                <div className="text-[10.5px] ink-muted truncate mt-0.5">{pathLabel}</div>
+                <div className="text-[10px] ink-muted truncate mt-0.5">{pathLabel}</div>
               )}
             </div>
             {renderCardBadges(f, val, vaultRec, freezeRule)}
@@ -4237,17 +4508,17 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       };
 
       return (
-        <div key={f.id} className={`${cardTone} p-3.5 flex flex-col gap-2.5`}>
+        <div key={f.id} className={`${cardTone} p-3 flex flex-col gap-2`}>
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <span className="text-[12.5px] font-semibold ink-primary truncate" title={f.name}>
+                <span className="text-[12px] font-semibold ink-primary truncate" title={f.name}>
                   {f.name}
                 </span>
                 {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
               </div>
               {pathLabel && (
-                <div className="text-[10.5px] ink-muted truncate mt-0.5">{pathLabel}</div>
+                <div className="text-[10px] ink-muted truncate mt-0.5">{pathLabel}</div>
               )}
             </div>
             {renderCardBadges(f, val, vaultRec, freezeRule)}
@@ -4493,7 +4764,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
           setShowMoreActions((o) => !o);
           setConfirmDangerAction(null);
         }}
-        className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[10px] text-[11.5px] font-medium whitespace-nowrap transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+        className={`inline-flex items-center gap-1.5 h-7 px-2.5 py-1 rounded-lg text-[11.5px] font-medium whitespace-nowrap transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
           showMoreActions
             ? "bg-accent-soft text-accent font-semibold"
             : "btn-tonal"
@@ -4502,14 +4773,14 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         <MoreHorizontal className="w-3.5 h-3.5" />
         Lệnh mở rộng
         <ChevronDown
-          className={`w-3.5 h-3.5 transition-transform ${
+          className={`w-3 h-3 transition-transform ${
             showMoreActions ? "rotate-180" : ""
           }`}
         />
       </button>
 
       {showMoreActions && connected && (
-        <div className="surface-modal absolute right-0 top-10 z-40 w-[312px] max-w-[calc(100vw-2rem)] max-h-[420px] overflow-y-auto rounded-[16px] p-1.5 animate-enter">
+        <div className="surface-modal absolute right-0 top-8.5 z-40 w-[300px] max-w-[calc(100vw-2rem)] max-h-[400px] overflow-y-auto rounded-2xl p-1.5 animate-enter">
           <div className="px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
             Hành động Native FM27
           </div>
@@ -4598,111 +4869,120 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     </div>
   );
 
+  const showInlineSearch =
+    isSearching ||
+    (activeTabObj.key !== "stats" && activeTabObj.key !== "growth");
+
   return (
-    <div className="space-y-4 pb-8 animate-enter">
+    <div className="space-y-2.5 pb-6 animate-enter min-w-0">
       {/* =================================================================
-          HERO HEADER (surface-hero rounded-[18px] px-6 py-5, Pure Tonal Depth)
+          COMPACT HERO CARD (surface-hero rounded-xl px-4 py-3, Pure Tonal Depth)
          ================================================================= */}
-      <section className="surface-hero rounded-[18px] px-6 py-5 relative">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-          <div className="flex items-center gap-5 min-w-0 flex-1">
-            {/* Tactile Rating Badge */}
+      <section className="surface-hero rounded-xl px-4 py-3 relative">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 min-w-0">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
+            {/* Compact CA/PA or Reputation Square Badge */}
             <div
-              className="surface-elevated w-[88px] h-[88px] rounded-[16px] shrink-0 flex flex-col items-center justify-center px-2"
+              className="surface-elevated w-14 h-14 rounded-xl shrink-0 flex flex-col items-center justify-center px-1"
               title={
                 isPerson
                   ? `Current Ability ${liveCa} · Potential Ability ${paBadge.label}`
                   : `Danh tiếng: ${liveRep.toLocaleString("en-US")}`
               }
             >
-              <span className="text-[30px] leading-none font-bold tracking-tight tabular-nums text-accent">
+              <span className="text-xl leading-none font-bold tracking-tight tabular-nums text-accent">
                 {isPerson
                   ? liveCa
                   : liveRep >= 1000
                   ? `${(liveRep / 1000).toFixed(1)}k`
                   : liveRep}
               </span>
-              <span className="text-[10px] font-semibold ink-secondary mt-1.5 tracking-wider tabular-nums uppercase">
-                {isPerson ? `PA ${livePa}` : "DANH TIẾNG"}
+              <span
+                className={`font-semibold ink-secondary mt-1 tracking-tight tabular-nums leading-none ${
+                  isPerson ? "text-[10.5px] uppercase" : "text-[9.5px]"
+                }`}
+              >
+                {isPerson ? `PA ${livePa}` : "Danh tiếng"}
               </span>
             </div>
 
-            {/* Entity Identity + Metadata + Role/CA Widget + Action Row */}
-            <div className="min-w-0 flex-1 space-y-2.5">
-              <div>
-                <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium ink-secondary">
-                  <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent font-semibold">
-                    {entityKindLabel}
-                  </span>
+            {/* Entity Identity + Inline Best-Role Pills + Single Sleek Action Toolbar */}
+            <div className="min-w-0 flex-1 space-y-1.5">
+              {/* Tight Header Meta Row */}
+              <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] font-medium ink-secondary">
+                <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent font-semibold">
+                  {entityKindLabel}
+                </span>
 
-                  {/* Copyable UID Pill */}
-                  <button
-                    type="button"
-                    onClick={handleCopyUid}
-                    title="Bấm để sao chép UID"
-                    className="btn-tonal inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-mono-code tabular-nums cursor-pointer"
-                  >
-                    {copiedUid ? (
-                      <>
-                        <Check className="w-3 h-3 text-accent" />
-                        <span className="text-accent font-semibold">Đã chép #{entity.uid}</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-2.5 h-2.5 opacity-65" />
-                        <span>UID #{entity.uid}</span>
-                      </>
-                    )}
-                  </button>
-
-                  <span className="ink-muted">· {entity.fields.length} thuộc tính</span>
-
-                  {/* Vault Status Pill & Restore Entity Button */}
-                  {activeVaultCount > 0 && (
+                {/* Copyable UID Pill */}
+                <button
+                  type="button"
+                  onClick={handleCopyUid}
+                  title="Bấm để sao chép UID"
+                  className="btn-tonal inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-mono-code tabular-nums cursor-pointer"
+                >
+                  {copiedUid ? (
                     <>
-                      <button
-                        type="button"
-                        onClick={onOpenVault}
-                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-accent-soft text-accent font-semibold cursor-pointer hover:brightness-110 transition"
-                        title="Mở Change Vault để xem bản gốc đã lưu"
-                      >
-                        <History className="w-3 h-3" />
-                        {activeVaultCount} bản gốc đã lưu
-                      </button>
-                      <button
-                        type="button"
-                        disabled={restoringAll}
-                        onClick={handleRestoreEntityAllClick}
-                        className="btn-ghost inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer disabled:opacity-50"
-                        title="Khôi phục toàn bộ thuộc tính đã lưu về bản gốc"
-                      >
-                        {restoringAll ? (
-                          <Loader2 className="w-3 h-3 animate-spin" />
-                        ) : (
-                          <RotateCcw className="w-3 h-3" />
-                        )}
-                        Khôi phục gốc
-                      </button>
+                      <Check className="w-2.5 h-2.5 text-accent" />
+                      <span className="text-accent font-semibold">Đã chép #{entity.uid}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-2.5 h-2.5 opacity-65" />
+                      <span>UID #{entity.uid}</span>
                     </>
                   )}
-                </div>
+                </button>
 
-                <h1 className="text-[24px] leading-tight font-bold tracking-[-0.025em] ink-primary truncate mt-1">
+                <span className="ink-muted tabular-nums">· {entity.fields.length} thuộc tính</span>
+
+                {/* Vault Status Pill & Restore Entity Button */}
+                {activeVaultCount > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={onOpenVault}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-soft text-accent font-semibold cursor-pointer hover:brightness-110 transition"
+                      title="Mở Change Vault để xem bản gốc đã lưu"
+                    >
+                      <History className="w-2.5 h-2.5" />
+                      {activeVaultCount} bản gốc đã lưu
+                    </button>
+                    <button
+                      type="button"
+                      disabled={restoringAll}
+                      onClick={handleRestoreEntityAllClick}
+                      className="btn-ghost inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10.5px] font-semibold cursor-pointer disabled:opacity-50"
+                      title="Khôi phục toàn bộ thuộc tính đã lưu về bản gốc"
+                    >
+                      {restoringAll ? (
+                        <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                      ) : (
+                        <RotateCcw className="w-2.5 h-2.5" />
+                      )}
+                      Khôi phục gốc
+                    </button>
+                  </>
+                )}
+              </div>
+
+              {/* Entity Name + Inline Best-Role Pills + Over-CA Alert */}
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
+                <h1 className="text-lg md:text-xl font-bold leading-tight tracking-[-0.02em] ink-primary truncate max-w-full">
                   {entity.name}
                 </h1>
 
-                {/* Live CA / Tactical Role Balance Widget (Player Hero) */}
                 {isPlayer &&
                   attrLoad &&
                   (attrLoad.topRoles.length > 0 || attrLoad.overCaWarning) && (
-                    <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                    <div className="flex flex-wrap items-center gap-1">
                       {attrLoad.topRoles.map((r) => (
                         <span
                           key={r.role}
-                          className="surface-elevated inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold ink-secondary"
+                          className="surface-elevated inline-flex items-center gap-1 py-0.5 px-2 rounded-full text-[10.5px] font-semibold ink-secondary"
                           title={`Độ phù hợp vai trò ${r.role}: ${r.score}% (TB chỉ số cốt lõi ${attrLoad.avgCore})`}
                         >
-                          <span className="truncate max-w-[140px]">{r.role}</span>
+                          <span className="truncate max-w-[125px]">{r.role}</span>
                           <span className="text-accent font-bold tabular-nums">
                             {r.score}%
                           </span>
@@ -4711,7 +4991,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
 
                       {attrLoad.overCaWarning && (
                         <div
-                          className={`inline-flex flex-wrap items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold ${
+                          className={`inline-flex flex-wrap items-center gap-1 py-0.5 px-2 rounded-full text-[10.5px] font-semibold ${
                             dark
                               ? "bg-amber-500/15 text-amber-300"
                               : "bg-amber-500/16 text-amber-800"
@@ -4719,7 +4999,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                         >
                           <AlertTriangle className="w-3 h-3 shrink-0" />
                           <span>
-                            Chỉ số vượt CA (ước tính ~{attrLoad.estimatedCa} vs CA{" "}
+                            Chỉ số vượt CA (~{attrLoad.estimatedCa} vs CA{" "}
                             {attrLoad.currentCa ?? liveCa})
                           </span>
                           {caField && !caField.isReadOnly && (() => {
@@ -4748,7 +5028,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                                     ? `Nâng CA và PA cùng lên ${targetCa} để tránh CA > PA`
                                     : `Nâng CA lên ${targetCa} khớp với bộ chỉ số`
                                 }
-                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold transition cursor-pointer ${
+                                className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold transition cursor-pointer ${
                                   dark
                                     ? "bg-amber-400/20 text-amber-200 hover:bg-amber-400/32"
                                     : "bg-amber-600/18 text-amber-900 hover:bg-amber-600/28"
@@ -4766,15 +5046,15 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                   )}
               </div>
 
-              {/* Contextual Single-Row Actions */}
-              <div className="flex flex-wrap items-center gap-1.5">
+              {/* Sleek Compact Action Toolbar Row */}
+              <div className="flex flex-wrap items-center gap-1">
                 {/* PLAYER ACTIONS */}
                 {isPlayer && (
                   <>
                     <button
                       type="button"
                       onClick={applyPlayerSuperstar}
-                      className="btn-primary inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] text-[11.5px] whitespace-nowrap cursor-pointer"
+                      className="btn-primary inline-flex items-center gap-1.5 h-7 px-2.5 py-1 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer"
                     >
                       <Wand2 className="w-3.5 h-3.5" /> Siêu sao 195/200
                     </button>
@@ -4788,7 +5068,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                           ? `Đặt ${visibleCorePlayerAttrs.length} chỉ số cốt lõi đang hiển thị lên 20 (tự động giữ an toàn chỉ số ẩn tiêu cực & Độ lập dị)`
                           : "Chỉ áp dụng cho chỉ số cầu thủ 1–20 đang hiển thị (bỏ qua chỉ số ẩn tiêu cực)"
                       }
-                      className="btn-tonal inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[10px] text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      className="btn-tonal inline-flex items-center gap-1.5 h-7 px-2.5 py-1 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       <Sparkles
                         className={`w-3.5 h-3.5 ${
@@ -4808,7 +5088,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                           "Chữa chấn thương cầu thủ"
                         )
                       }
-                      className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] text-[11.5px] font-semibold whitespace-nowrap transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                      className={`inline-flex items-center gap-1.5 h-7 px-2.5 py-1 rounded-lg text-[11.5px] font-semibold whitespace-nowrap transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                         dark
                           ? "bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/24"
                           : "bg-emerald-500/14 text-emerald-700 hover:bg-emerald-500/22"
@@ -4828,7 +5108,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                         disabled={!connected}
                         title={!connected ? "Chưa kết nối FM27" : undefined}
                         onClick={openTransferModal}
-                        className="btn-tonal inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[10px] text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                        className="btn-tonal inline-flex items-center gap-1.5 h-7 px-2.5 py-1 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                       >
                         <ArrowLeftRight className="w-3.5 h-3.5 text-accent" />
                         Chuyển CLB / Cho mượn
@@ -4849,7 +5129,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                           setSwapFormError(null);
                           setShowSwapModal(true);
                         }}
-                        className="btn-tonal inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[10px] text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                        className="btn-tonal inline-flex items-center gap-1.5 h-7 px-2.5 py-1 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                       >
                         <Repeat className="w-3.5 h-3.5 text-accent" />
                         Đổi cầu thủ
@@ -4870,14 +5150,14 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                           setShowMoreActions(false);
                           setSimilarModalOpen(true);
                         }}
-                        className="btn-tonal inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[10px] text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                        className="btn-tonal inline-flex items-center gap-1.5 h-7 px-2.5 py-1 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                       >
                         <ScanSearch className="w-3.5 h-3.5 text-accent" />
                         Tìm truyền nhân
                       </button>
                     )}
 
-                    {/* Extended FM27 Actions Popover (right-0 aligned) */}
+                    {/* Extended FM27 Actions Popover */}
                     {renderExtendedActionsMenu()}
                   </>
                 )}
@@ -4890,7 +5170,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                       disabled={clubBudgetTargetFields.length === 0}
                       onClick={applyClubMoneyBoost}
                       title={`Cộng +${currencySymbol}100M vào Số dư & Ngân sách chuyển nhượng (tối đa ${currencySymbol}2B)`}
-                      className="btn-primary inline-flex items-center gap-1.5 h-8 px-3.5 rounded-[10px] text-[12px] cursor-pointer disabled:opacity-40"
+                      className="btn-primary inline-flex items-center gap-1.5 h-7 px-2.5 py-1 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-40"
                     >
                       <Plus className="w-3.5 h-3.5" /> +{currencySymbol}100M Ngân sách
                     </button>
@@ -4900,7 +5180,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                       disabled={clubFacilityFields.length === 0}
                       onClick={applyClubFacilitiesMax20}
                       title={`Đặt toàn bộ ${clubFacilityFields.length} hạng mục cơ sở vật chất lên 20/20`}
-                      className="btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] text-[12px] cursor-pointer disabled:opacity-40"
+                      className="btn-tonal inline-flex items-center gap-1.5 h-7 px-2.5 py-1 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-40"
                     >
                       <Sparkles
                         className={`w-3.5 h-3.5 ${
@@ -4920,7 +5200,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                           "Xóa mục tiêu Ban lãnh đạo"
                         )
                       }
-                      className="btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] text-[12px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                      className="btn-tonal inline-flex items-center gap-1.5 h-7 px-2.5 py-1 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                     >
                       {runningAction === "ClubRemoveBoardObjective" ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin text-accent" />
@@ -4942,7 +5222,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                     <button
                       type="button"
                       onClick={applyStaffWorldClass}
-                      className="btn-primary inline-flex items-center gap-1.5 h-8 px-3.5 rounded-[10px] text-[12px] cursor-pointer"
+                      className="btn-primary inline-flex items-center gap-1.5 h-7 px-2.5 py-1 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer"
                     >
                       <Wand2 className="w-3.5 h-3.5" /> HLV Thế giới (195/200)
                     </button>
@@ -4951,7 +5231,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                       type="button"
                       disabled={visibleStaffAttrs.length === 0}
                       onClick={applyStaffMax20Visible}
-                      className="btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] text-[12px] cursor-pointer disabled:opacity-40"
+                      className="btn-tonal inline-flex items-center gap-1.5 h-7 px-2.5 py-1 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-40"
                     >
                       <Sparkles
                         className={`w-3.5 h-3.5 ${
@@ -4967,7 +5247,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                         disabled={!connected}
                         title={!connected ? "Chưa kết nối FM27" : undefined}
                         onClick={openTransferModal}
-                        className="btn-tonal inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[10px] text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                        className="btn-tonal inline-flex items-center gap-1.5 h-7 px-2.5 py-1 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                       >
                         <ArrowLeftRight className="w-3.5 h-3.5 text-accent" />
                         {isManager ? "Chuyển CLB / ĐTQG" : "Chuyển CLB"}
@@ -4985,7 +5265,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                       <button
                         type="button"
                         onClick={applyMaxReputation}
-                        className="btn-primary inline-flex items-center gap-1.5 h-8 px-3.5 rounded-[10px] text-[12px] cursor-pointer"
+                        className="btn-primary inline-flex items-center gap-1.5 h-7 px-2.5 py-1 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer"
                       >
                         <Sparkles className="w-3.5 h-3.5" /> Danh tiếng Max (
                         {(editableRepFields[0]?.max ?? 10000).toLocaleString("en-US")})
@@ -5002,7 +5282,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                             },
                           ])
                         }
-                        className="btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] text-[12px] cursor-pointer"
+                        className="btn-tonal inline-flex items-center gap-1.5 h-7 px-2.5 py-1 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer"
                       >
                         <Wand2
                           className={`w-3.5 h-3.5 ${
@@ -5020,7 +5300,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowPresetModal((o) => !o)}
-                  className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[10px] text-[11.5px] font-medium whitespace-nowrap transition cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 h-7 px-2.5 py-1 rounded-lg text-[11.5px] font-medium whitespace-nowrap transition cursor-pointer ${
                     showPresetModal
                       ? "bg-accent-soft text-accent font-semibold"
                       : "btn-tonal"
@@ -5032,7 +5312,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 <button
                   type="button"
                   onClick={handleReloadClick}
-                  className="btn-tonal w-8 h-8 rounded-[10px] flex items-center justify-center cursor-pointer"
+                  className="btn-tonal w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer shrink-0"
                   title="Tải lại dữ liệu từ FM27"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
@@ -5041,15 +5321,19 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
             </div>
           </div>
 
-          {/* Crisp Floating Live SVG Radar */}
-          <AttributeRadar axes={radarAxes} size={172} dark={dark} />
+          {/* Crisp Compact Floating Live SVG Radar */}
+          {radarAxes.length >= 3 && (
+            <div className="shrink-0 self-center pr-1">
+              <AttributeRadar axes={radarAxes} size={116} dark={dark} />
+            </div>
+          )}
         </div>
 
         {/* ===============================================================
             PRESET TRAY (Built-in Pro Templates + Custom User Presets)
            =============================================================== */}
         {showPresetModal && (
-          <div className="mt-4 surface-well rounded-[14px] p-4 space-y-3.5 animate-enter">
+          <div className="mt-3 surface-well rounded-xl p-3 space-y-2.5 animate-enter">
             {/* Save New Preset Input Row */}
             <div className="flex flex-wrap items-center gap-2">
               <input
@@ -5064,13 +5348,13 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                   }
                 }}
                 placeholder={`Lưu cấu hình hiện tại làm Preset (${entityKindLabel})...`}
-                className="surface-card flex-1 min-w-[220px] h-9 px-3.5 rounded-[10px] text-[12.5px] ink-primary outline-none placeholder:text-[var(--ink-muted)]"
+                className="surface-card flex-1 min-w-[200px] h-8 px-3 rounded-lg text-[12px] ink-primary outline-none placeholder:text-[var(--ink-muted)]"
               />
               <button
                 type="button"
                 disabled={!presetName.trim() || savingPreset}
                 onClick={handleSavePresetSubmit}
-                className="btn-primary inline-flex items-center gap-1.5 h-9 px-4 rounded-[10px] text-[12px] cursor-pointer disabled:opacity-45"
+                className="btn-primary inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg text-[11.5px] cursor-pointer disabled:opacity-45"
               >
                 {savingPreset ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -5083,11 +5367,11 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
 
             {/* Built-in Pro Templates */}
             {builtInCategoryPresets.length > 0 && (
-              <div className="space-y-1.5">
-                <div className="text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
+              <div className="space-y-1">
+                <div className="text-[10px] font-semibold uppercase tracking-wider ink-muted">
                   Mẫu Pro dựng sẵn · {presetCategory}
                 </div>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-1.5">
                   {builtInCategoryPresets.map((pr) => (
                     <button
                       key={pr.id}
@@ -5097,9 +5381,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                         onApplyPreset(pr);
                         setShowPresetModal(false);
                       }}
-                      className="surface-card-interactive inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] text-[12px] font-semibold ink-primary cursor-pointer"
+                      className="surface-card-interactive inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] font-semibold ink-primary cursor-pointer"
                     >
-                      <Sparkles className="w-3.5 h-3.5 text-accent shrink-0" />
+                      <Sparkles className="w-3 h-3 text-accent shrink-0" />
                       <span>{pr.name}</span>
                     </button>
                   ))}
@@ -5108,12 +5392,12 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
             )}
 
             {/* User Saved Presets */}
-            <div className="space-y-1.5">
-              <div className="text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
+            <div className="space-y-1">
+              <div className="text-[10px] font-semibold uppercase tracking-wider ink-muted">
                 Preset của bạn · {presetCategory} ({customCategoryPresets.length})
               </div>
               {customCategoryPresets.length > 0 ? (
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-1.5">
                   {customCategoryPresets.map((pr) => (
                     <button
                       key={pr.id}
@@ -5123,14 +5407,14 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                         onApplyPreset(pr);
                         setShowPresetModal(false);
                       }}
-                      className="btn-tonal h-8 px-3 rounded-[10px] text-[12px] font-medium cursor-pointer"
+                      className="btn-tonal h-7 px-2.5 rounded-lg text-[11.5px] font-medium cursor-pointer"
                     >
                       Nạp: {pr.name}
                     </button>
                   ))}
                 </div>
               ) : (
-                <div className="text-[11.5px] ink-muted">
+                <div className="text-[11px] ink-muted">
                   Chưa có preset tùy chỉnh nào cho nhóm {entityKindLabel}. Nhập tên ở trên rồi bấm Enter để lưu.
                 </div>
               )}
@@ -5140,11 +5424,11 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       </section>
 
       {/* =================================================================
-          SEGMENTED SUB-TABS + GLOBAL SEARCH ACROSS ALL TABS
+          SINGLE-ROW SUB-TABS BAR + INTEGRATED INLINE SEARCH
          ================================================================= */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="surface-card rounded-xl p-1.5 flex items-center gap-1.5 min-w-0">
         <div
-          className={`surface-well inline-flex flex-wrap items-center p-1 rounded-[12px] gap-0.5 transition-opacity ${
+          className={`flex items-center gap-0.5 overflow-x-auto no-scrollbar flex-1 min-w-0 transition-opacity ${
             isSearching ? "opacity-55" : "opacity-100"
           }`}
         >
@@ -5154,30 +5438,31 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
               <button
                 key={t.id}
                 type="button"
+                title={t.title ?? t.label}
                 onClick={() => {
                   setSubTab(t.id);
                   if (isSearching) setFilter("");
                 }}
-                className={`h-8 px-3 rounded-[9px] text-[12px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                className={`shrink-0 whitespace-nowrap px-2 xl:px-2.5 py-1 rounded-lg text-[11px] xl:text-[11.5px] inline-flex items-center gap-1 transition cursor-pointer ${
                   active
-                    ? "surface-card ink-primary"
-                    : "ink-secondary hover:text-[var(--ink-primary)]"
+                    ? "bg-accent-soft text-accent font-semibold"
+                    : "font-medium ink-secondary hover:bg-[var(--bg-row-hover)] hover:text-[var(--ink-primary)]"
                 }`}
               >
                 {t.key === "stats" && (
-                  <BarChart3 className={`w-3.5 h-3.5 ${active ? "text-accent" : "opacity-70"}`} />
+                  <BarChart3 className={`w-3 h-3 ${active ? "text-accent" : "opacity-70"}`} />
                 )}
                 {t.key === "growth" && (
-                  <TrendingUp className={`w-3.5 h-3.5 ${active ? "text-accent" : "opacity-70"}`} />
+                  <TrendingUp className={`w-3 h-3 ${active ? "text-accent" : "opacity-70"}`} />
                 )}
                 {t.key === "tables" && (
-                  <Table2 className={`w-3.5 h-3.5 ${active ? "text-accent" : "opacity-70"}`} />
+                  <Table2 className={`w-3 h-3 ${active ? "text-accent" : "opacity-70"}`} />
                 )}
                 <span>{t.label}</span>
                 {t.key === "growth" ? (
                   (devSnapshots?.length ?? 0) > 0 && (
                     <span
-                      className={`text-[10.5px] tabular-nums ${
+                      className={`text-[10px] tabular-nums ${
                         active ? "text-accent font-bold" : "ink-muted"
                       }`}
                     >
@@ -5187,7 +5472,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 ) : (
                   t.key !== "stats" && (
                     <span
-                      className={`text-[10.5px] tabular-nums ${
+                      className={`text-[10px] tabular-nums ${
                         active ? "text-accent font-bold" : "ink-muted"
                       }`}
                     >
@@ -5200,33 +5485,36 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
           })}
         </div>
 
-        <div className="flex items-center gap-2">
-          {isSearching && (
-            <span className="px-2.5 py-1 rounded-full bg-accent-soft text-accent text-[11.5px] font-semibold tabular-nums">
-              Tìm thấy {visibleFields.length} trường
-            </span>
-          )}
-          <div className="surface-well flex items-center gap-2 h-9 px-3 rounded-[10px] w-64">
-            <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
-            <input
-              type="text"
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-              placeholder="Tìm xuyên suốt tất cả tab..."
-              className="flex-1 bg-transparent outline-none text-[12.5px] ink-primary placeholder:text-[var(--ink-muted)] min-w-0"
-            />
+        {showInlineSearch && (
+          <div className="flex items-center gap-1.5 shrink-0">
             {isSearching && (
-              <button
-                type="button"
-                onClick={() => setFilter("")}
-                aria-label="Xóa tìm kiếm"
-                className="btn-ghost w-5 h-5 rounded-full flex items-center justify-center cursor-pointer shrink-0"
-              >
-                <X className="w-3 h-3" />
-              </button>
+              <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10.5px] font-bold tabular-nums whitespace-nowrap">
+                {visibleFields.length}
+              </span>
             )}
+            <div className="relative w-40 xl:w-48 shrink-0">
+              <Search className="w-3.5 h-3.5 ink-muted pointer-events-none absolute left-2 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                placeholder="Tìm xuyên suốt..."
+                aria-label="Tìm thuộc tính xuyên suốt tất cả tab"
+                className="surface-well w-full h-7 rounded-lg pl-7 pr-6 text-[11.5px] ink-primary placeholder:text-[var(--ink-muted)] outline-none"
+              />
+              {isSearching && (
+                <button
+                  type="button"
+                  onClick={() => setFilter("")}
+                  aria-label="Xóa tìm kiếm"
+                  className="btn-ghost w-5 h-5 rounded-full flex items-center justify-center cursor-pointer absolute right-1 top-1/2 -translate-y-1/2"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* =================================================================
@@ -5272,7 +5560,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
           onOpenRelatedEntity={onOpenRelatedEntity}
         />
       ) : activeTabObj.key === "positions" && isPlayer && !isSearching ? (
-        <div className="space-y-4">
+        <div className="space-y-2.5">
           <PitchVisualizer
             fields={visibleFields}
             drafts={drafts}
@@ -5282,27 +5570,22 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
             dark={dark}
           />
           {posNonNumericFields.length > 0 && (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
               {posNonNumericFields.map(renderGeneralFieldCard)}
             </div>
           )}
         </div>
       ) : showThreeColumnGrid ? (
-        <div className="space-y-4">
-          {/* Năng lực CA / PA Highlight Strip */}
+        <div className="space-y-2.5">
+          {/* Compact CA / Recommended CA / PA Highlight Strip */}
           {colAbility.length > 0 && (
-            <div className="space-y-2">
-              <div className="px-1 text-[11px] font-semibold uppercase tracking-wider ink-muted">
-                Năng lực CA / PA
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                {colAbility.map(renderGeneralFieldCard)}
-              </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+              {colAbility.map(renderCompactAbilityCard)}
             </div>
           )}
 
-          {/* 3-Column FM Attribute Inspector (Pure Zebra & Tonal Depth) */}
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {/* Denser 3-Column FM Attribute Matrix (All 3 Columns Side-by-Side at 1060px!) */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
             {inspectorColumns.map((col) => {
               const allColFields = [...col.primary, ...col.secondary];
               const editableAttr20 = allColFields.filter((f) => {
@@ -5322,14 +5605,14 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
               return (
                 <div
                   key={col.title}
-                  className="surface-card rounded-[16px] overflow-hidden flex flex-col"
+                  className="surface-card rounded-xl overflow-hidden flex flex-col min-w-0"
                 >
-                  <div className="surface-elevated px-4 py-2.5 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[11.5px] font-bold uppercase tracking-wider ink-secondary">
+                  <div className="surface-elevated px-3 py-2 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-[11px] font-bold uppercase tracking-wider ink-secondary truncate">
                         {col.title}
                       </span>
-                      <span className="text-[11px] font-semibold tabular-nums ink-muted">
+                      <span className="text-[10.5px] font-semibold tabular-nums ink-muted">
                         {allColFields.length}
                       </span>
                     </div>
@@ -5346,7 +5629,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                             ? "Đặt các chỉ số tích cực trong cột này lên 20 (bỏ qua Độ lập dị & chỉ số ẩn tiêu cực)"
                             : "Đặt tất cả chỉ số trong cột này lên 20"
                         }
-                        className="text-[11px] font-semibold ink-secondary hover:text-[var(--accent)] transition cursor-pointer"
+                        className="text-[10.5px] font-semibold ink-secondary hover:text-[var(--accent)] transition cursor-pointer shrink-0"
                       >
                         Max 20
                       </button>
@@ -5354,16 +5637,16 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                   </div>
 
                   {allColFields.length === 0 ? (
-                    <div className="py-10 text-center text-[12px] ink-muted">
+                    <div className="py-8 text-center text-[11.5px] ink-muted">
                       Không có chỉ số trong nhóm này
                     </div>
                   ) : (
-                    <div className="py-1">
+                    <div className="p-1">
                       {col.primary.map(renderCompactAttrRow)}
                       {col.secondary.length > 0 && (
                         <>
                           {col.secondaryTitle && (
-                            <div className="px-3.5 pt-3 pb-1 text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
+                            <div className="px-2 pt-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider ink-muted">
                               {col.secondaryTitle}
                             </div>
                           )}
@@ -5379,32 +5662,32 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
 
           {/* Non-numeric fields that landed on attributes/coaching tab render cleanly as cards */}
           {colExtraNonNumeric.length > 0 && (
-            <div className="grid items-start grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            <div className="grid items-start grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
               {colExtraNonNumeric.map(renderGeneralFieldCard)}
             </div>
           )}
         </div>
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-2.5">
           {/* Club Youth Intake Preview Card (Cơ sở vật chất & Sân / Tất cả) */}
           {isClub &&
             onLoadYouthIntake &&
             !isSearching &&
             (activeTabObj.key === "facilities" || activeTabObj.key === "all") && (
-              <section className="surface-card rounded-[16px] p-4 space-y-3 animate-enter">
-                <div className="flex flex-wrap items-start justify-between gap-3">
+              <section className="surface-card rounded-xl p-3 space-y-2 animate-enter">
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-[11px] bg-accent-soft text-accent flex items-center justify-center shrink-0">
+                    <div className="w-8 h-8 rounded-lg bg-accent-soft text-accent flex items-center justify-center shrink-0">
                       <Sprout className="w-4 h-4" />
                     </div>
                     <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-[14px] font-bold ink-primary">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <h3 className="text-[13.5px] font-bold ink-primary">
                           Lứa cầu thủ trẻ (Youth Intake)
                         </h3>
                         {youthIntake?.grade && (
                           <span
-                            className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${
+                            className={`px-2 py-0.5 rounded-full text-[10.5px] font-extrabold ${
                               /^a/i.test(youthIntake.grade.trim())
                                 ? dark
                                   ? "bg-emerald-500/18 text-emerald-300"
@@ -5424,17 +5707,17 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                           </span>
                         )}
                         {youthIntake?.setupCategory && (
-                          <span className="px-2 py-0.5 rounded-full surface-elevated text-[10.5px] font-semibold ink-secondary">
+                          <span className="px-2 py-0.5 rounded-full surface-elevated text-[10px] font-semibold ink-secondary">
                             {youthIntake.setupCategory}
                           </span>
                         )}
                         {youthIntake?.status && (
-                          <span className="px-2 py-0.5 rounded-full surface-well text-[10.5px] font-semibold ink-muted">
+                          <span className="px-2 py-0.5 rounded-full surface-well text-[10px] font-semibold ink-muted">
                             {youthIntake.status}
                           </span>
                         )}
                       </div>
-                      <div className="text-[11px] ink-muted mt-0.5">
+                      <div className="text-[11px] ink-muted mt-0.5 truncate">
                         Dự báo chất lượng và lịch trình khóa đào tạo trẻ sắp tới của{" "}
                         {youthIntake?.clubName || entity.name}
                       </div>
@@ -5445,7 +5728,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                     type="button"
                     disabled={!connected || youthIntakeLoading}
                     onClick={() => void loadYouthIntake(entity.refKey)}
-                    className="btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[11.5px] font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
+                    className="btn-tonal inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
                   >
                     <RefreshCw
                       className={`w-3.5 h-3.5 ${
@@ -5457,15 +5740,15 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 </div>
 
                 {youthIntakeLoading && !youthIntake ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    <div className="h-14 rounded-[11px] skeleton" />
-                    <div className="h-14 rounded-[11px] skeleton" />
-                    <div className="h-14 rounded-[11px] skeleton" />
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div className="h-12 rounded-xl skeleton" />
+                    <div className="h-12 rounded-xl skeleton" />
+                    <div className="h-12 rounded-xl skeleton" />
                   </div>
                 ) : youthIntakeError && !youthIntake ? (
-                  <div className="surface-well rounded-[12px] px-3.5 py-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="surface-well rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2">
                     <span
-                      className={`text-[12px] font-medium ${
+                      className={`text-[11.5px] font-medium ${
                         dark ? "text-rose-400" : "text-rose-600"
                       }`}
                     >
@@ -5475,30 +5758,30 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                       type="button"
                       disabled={!connected}
                       onClick={() => void loadYouthIntake(entity.refKey)}
-                      className="btn-tonal h-7 px-3 rounded-[8px] text-[11.5px] font-semibold cursor-pointer disabled:opacity-45"
+                      className="btn-tonal h-6.5 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer disabled:opacity-45"
                     >
                       Thử lại
                     </button>
                   </div>
                 ) : youthIntake ? (
-                  <div className="space-y-2.5">
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                      <div className="surface-well rounded-[11px] px-3 py-2">
-                        <div className="text-[10px] font-semibold uppercase tracking-wider ink-muted">
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      <div className="surface-well rounded-xl px-2.5 py-1.5">
+                        <div className="text-[9.5px] font-semibold uppercase tracking-wider ink-muted">
                           Đếm ngược
                         </div>
-                        <div className="text-[15px] font-bold tabular-nums text-accent mt-0.5">
+                        <div className="text-[14px] font-bold tabular-nums text-accent mt-0.5">
                           {youthIntake.daysUntilIntake >= 0
                             ? `${youthIntake.daysUntilIntake} ngày`
                             : "Chưa rõ"}
                         </div>
                       </div>
 
-                      <div className="surface-well rounded-[11px] px-3 py-2">
-                        <div className="text-[10px] font-semibold uppercase tracking-wider ink-muted">
+                      <div className="surface-well rounded-xl px-2.5 py-1.5">
+                        <div className="text-[9.5px] font-semibold uppercase tracking-wider ink-muted">
                           Ngày đón lứa trẻ
                         </div>
-                        <div className="text-[14px] font-bold tabular-nums ink-primary mt-0.5 truncate">
+                        <div className="text-[13.5px] font-bold tabular-nums ink-primary mt-0.5 truncate">
                           {youthIntake.intakeDate
                             ? isValidIsoDate(youthIntake.intakeDate)
                               ? formatIsoDateDisplay(youthIntake.intakeDate)
@@ -5507,20 +5790,20 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                         </div>
                       </div>
 
-                      <div className="surface-well rounded-[11px] px-3 py-2">
-                        <div className="text-[10px] font-semibold uppercase tracking-wider ink-muted">
+                      <div className="surface-well rounded-xl px-2.5 py-1.5">
+                        <div className="text-[9.5px] font-semibold uppercase tracking-wider ink-muted">
                           Ứng viên thử việc
                         </div>
-                        <div className="text-[15px] font-bold tabular-nums ink-primary mt-0.5">
+                        <div className="text-[14px] font-bold tabular-nums ink-primary mt-0.5">
                           {youthIntake.candidatesCount} cầu thủ
                         </div>
                       </div>
 
-                      <div className="surface-well rounded-[11px] px-3 py-2">
-                        <div className="text-[10px] font-semibold uppercase tracking-wider ink-muted">
+                      <div className="surface-well rounded-xl px-2.5 py-1.5">
+                        <div className="text-[9.5px] font-semibold uppercase tracking-wider ink-muted">
                           Đánh giá / Cấp độ
                         </div>
-                        <div className="text-[14px] font-bold tabular-nums ink-primary mt-0.5 truncate">
+                        <div className="text-[13.5px] font-bold tabular-nums ink-primary mt-0.5 truncate">
                           {youthIntake.grade || "—"}
                           {youthIntake.rating > 0
                             ? ` · ${youthIntake.rating}`
@@ -5532,19 +5815,19 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                     {(youthIntake.previewTitle ||
                       youthIntake.previewDescription ||
                       youthIntake.feedback) && (
-                      <div className="surface-well rounded-[12px] p-3 space-y-1.5">
+                      <div className="surface-well rounded-xl p-2.5 space-y-1">
                         {youthIntake.previewTitle && (
-                          <div className="text-[12.5px] font-bold ink-primary">
+                          <div className="text-[12px] font-bold ink-primary">
                             {youthIntake.previewTitle}
                           </div>
                         )}
                         {youthIntake.previewDescription && (
-                          <div className="text-[12px] ink-secondary leading-relaxed">
+                          <div className="text-[11.5px] ink-secondary leading-snug">
                             {youthIntake.previewDescription}
                           </div>
                         )}
                         {youthIntake.feedback && (
-                          <div className="text-[11.5px] text-accent font-medium pt-0.5">
+                          <div className="text-[11px] text-accent font-medium">
                             &ldquo;{youthIntake.feedback}&rdquo;
                           </div>
                         )}
@@ -5552,7 +5835,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                     )}
                   </div>
                 ) : (
-                  <div className="surface-well rounded-[12px] px-3.5 py-3 text-[12px] ink-muted">
+                  <div className="surface-well rounded-xl px-3 py-2 text-[11.5px] ink-muted">
                     Bấm &ldquo;Xem dự báo lứa trẻ&rdquo; để đọc đánh giá học viện trực tiếp từ FM27.
                   </div>
                 )}
@@ -5560,16 +5843,16 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
             )}
 
           <div
-            className={`grid items-start gap-3 ${
-              hasWideCards
-                ? "grid-cols-1 md:grid-cols-2"
+            className={`grid items-start gap-2.5 ${
+              isClub || hasWideCards
+                ? "grid-cols-1 md:grid-cols-2 xl:grid-cols-3"
                 : "grid-cols-1 md:grid-cols-2 lg:grid-cols-3"
             }`}
           >
             {visibleFields.map(renderGeneralFieldCard)}
             {visibleFields.length === 0 && (
-              <div className="col-span-full surface-card rounded-[16px] py-14 text-center">
-                <div className="text-[13.5px] font-semibold ink-primary">
+              <div className="col-span-full surface-card rounded-xl py-8 text-center">
+                <div className="text-[13px] font-semibold ink-primary">
                   {isSearching
                     ? `Không tìm thấy trường nào khớp "${filter}"`
                     : "Không có trường dữ liệu nào trong mục này."}
@@ -5578,7 +5861,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                   <button
                     type="button"
                     onClick={() => setFilter("")}
-                    className="btn-tonal h-8 px-3.5 rounded-[10px] text-[12px] mt-3 cursor-pointer"
+                    className="btn-tonal h-7 px-3 rounded-lg text-[11.5px] mt-2.5 cursor-pointer"
                   >
                     Xóa bộ lọc tìm kiếm
                   </button>

@@ -106,7 +106,7 @@ function getHealthScoreTone(score: number, dark: boolean): {
   badgeCls: string;
   textCls: string;
 } {
-  if (score >= 80) {
+  if (score >= 85) {
     return {
       stroke: dark ? "#34d399" : "#10b981",
       badgeCls: dark
@@ -115,7 +115,7 @@ function getHealthScoreTone(score: number, dark: boolean): {
       textCls: dark ? "text-emerald-400" : "text-emerald-600",
     };
   }
-  if (score >= 65) {
+  if (score >= 70) {
     return {
       stroke: dark ? "#38bdf8" : "#0ea5e9",
       badgeCls: dark ? "bg-sky-400/18 text-sky-300" : "bg-sky-500/15 text-sky-700",
@@ -463,8 +463,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   };
 
   const healthTone = getHealthScoreTone(auditReport.healthScore, dark);
-  const healthRingSize = 58;
-  const healthRingStroke = 5;
+  const healthRingSize = 44;
+  const healthRingStroke = 4;
   const healthRingCenter = healthRingSize / 2;
   const healthRingR = (healthRingSize - healthRingStroke * 2) / 2;
   const healthRingCirc = 2 * Math.PI * healthRingR;
@@ -567,13 +567,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const hasProtection = activeVaultCount > 0 || activeFreezeCount > 0;
 
   return (
-    <div className="space-y-3.5 animate-enter">
-      {/* Editorial Club Hero */}
-      <section className="surface-hero rounded-[18px] px-6 py-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-          <div className="flex items-start sm:items-center gap-4.5 min-w-0">
-            {/* Tonal Club Crest */}
-            <div className="surface-elevated w-16 h-16 rounded-[16px] shrink-0 flex items-center justify-center relative overflow-hidden">
+    <div className="space-y-3 animate-enter">
+      {/* Compact Editorial Club Hero */}
+      <section className="surface-hero rounded-2xl px-4 py-3.5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-start gap-3 min-w-0 flex-1">
+            {/* Compact Tonal Club Crest */}
+            <div className="surface-elevated w-10 h-10 rounded-xl shrink-0 flex items-center justify-center relative overflow-hidden mt-0.5">
               <div
                 className="absolute inset-0 opacity-45 pointer-events-none"
                 style={{
@@ -581,16 +581,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     "radial-gradient(circle at 25% 20%, rgba(var(--accent-rgb), 0.28), transparent 70%)",
                 }}
               />
-              <span className="relative text-[20px] font-extrabold tracking-tight text-accent">
+              <span className="relative text-[14px] font-extrabold tracking-tight text-accent">
                 {clubInitials}
               </span>
             </div>
 
             <div className="min-w-0 flex-1">
-              {/* True Connection Status + Telemetry Line */}
-              <div className="flex flex-wrap items-center gap-2 text-[11.5px] ink-muted">
+              {/* Row 1: Club Name + Inline Status & Date Telemetry */}
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <h1 className="text-xl leading-tight font-bold tracking-[-0.025em] ink-primary truncate">
+                  {effectiveClub?.name
+                    ? effectiveClub.name
+                    : isConnected
+                    ? "Chờ nạp Save FM27"
+                    : "Chưa kết nối FM27"}
+                </h1>
+
                 {isReady ? (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-accent-soft text-accent font-semibold">
+                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10.5px] font-semibold shrink-0 leading-none">
                     <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
                     Live C++
                     {status?.version ? (
@@ -599,59 +607,54 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </span>
                 ) : isConnected ? (
                   <span
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-semibold ${
+                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10.5px] font-semibold shrink-0 leading-none ${
                       dark
                         ? "bg-amber-400/14 text-amber-300"
                         : "bg-amber-500/14 text-amber-700"
                     }`}
                   >
                     <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
-                    Chờ nạp Save FM27
+                    Chờ nạp Save
                   </span>
                 ) : (
                   <span
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-semibold ${
+                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10.5px] font-semibold shrink-0 leading-none ${
                       dark
                         ? "bg-rose-400/14 text-rose-300"
                         : "bg-rose-500/14 text-rose-700"
                     }`}
                   >
                     <span className="w-1.5 h-1.5 rounded-full bg-current" />
-                    Chưa kết nối FM27
+                    Ngoại tuyến
+                  </span>
+                )}
+
+                {effectiveGameDate && (
+                  <span
+                    title="Ngày hiện tại trong Save FM27"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full surface-elevated ink-secondary text-[10.5px] font-medium tabular-nums shrink-0 leading-none"
+                  >
+                    <Calendar className="w-2.5 h-2.5 opacity-75 shrink-0" />
+                    <span>{effectiveGameDate}</span>
                   </span>
                 )}
 
                 {effectiveClub?.uid !== undefined && effectiveClub.uid > 0 && (
-                  <span className="font-mono-code tabular-nums">
-                    · UID #{effectiveClub.uid}
+                  <span className="text-[10.5px] font-mono-code tabular-nums ink-muted shrink-0">
+                    #{effectiveClub.uid}
                   </span>
                 )}
-                {effectiveGameDate && (
-                  <span
-                    title="Ngày hiện tại trong Save FM27"
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full surface-elevated ink-secondary font-medium tabular-nums"
-                  >
-                    <Calendar className="w-3 h-3 opacity-75 shrink-0" />
-                    <span>{effectiveGameDate}</span>
-                  </span>
-                )}
+
                 {effectiveLastSaveDate &&
                   effectiveLastSaveDate !== effectiveGameDate && (
-                    <span className="tabular-nums">· {effectiveLastSaveDate}</span>
+                    <span className="text-[10.5px] ink-muted tabular-nums shrink-0">
+                      · {effectiveLastSaveDate}
+                    </span>
                   )}
               </div>
 
-              {/* Club Name */}
-              <h1 className="text-[28px] leading-[1.16] font-extrabold tracking-[-0.03em] ink-primary truncate mt-1.5">
-                {effectiveClub?.name
-                  ? effectiveClub.name
-                  : isConnected
-                  ? "Chờ nạp Save FM27"
-                  : "Chưa kết nối FM27"}
-              </h1>
-
-              {/* Manager + Captain + Squad Count + v3.0 Club Structure Pills */}
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[12.5px] ink-secondary mt-1">
+              {/* Row 2: Single Tight Meta Line (HLV · Đội trưởng · Squad · Teams · BHL) */}
+              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11.5px] ink-secondary mt-1">
                 <span>
                   HLV{" "}
                   <span className="ink-primary font-semibold">
@@ -662,7 +665,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <span className="inline-flex items-center gap-1">
                     <span className="ink-muted">·</span>
                     <Crown
-                      className={`w-3.5 h-3.5 shrink-0 ${
+                      className={`w-3 h-3 shrink-0 ${
                         dark ? "text-amber-400" : "text-amber-600"
                       }`}
                     />
@@ -677,44 +680,50 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 {squadTotal > 0 && (
                   <span className="inline-flex items-center gap-1 tabular-nums">
                     <span className="ink-muted">·</span>
-                    <Users className="w-3.5 h-3.5 ink-muted shrink-0" />
-                    <span>{squadTotal} cầu thủ đội một</span>
+                    <Users className="w-3 h-3 ink-muted shrink-0" />
+                    <span>{squadTotal} cầu thủ</span>
                   </span>
                 )}
                 {isReady && typeof teamsCount === "number" && teamsCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => onNavigate("squad")}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full surface-elevated text-[11px] font-semibold ink-secondary hover:ink-primary transition cursor-pointer tabular-nums"
-                    title="Xem các tuyến đội hình CLB"
-                  >
-                    <Layers className="w-3 h-3 opacity-75 shrink-0" />
-                    <span>{teamsCount} đội hình</span>
-                  </button>
+                  <>
+                    <span className="ink-muted">·</span>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate("squad")}
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md surface-elevated text-[10.5px] font-semibold ink-secondary hover:ink-primary transition cursor-pointer tabular-nums leading-none"
+                      title="Xem các tuyến đội hình CLB"
+                    >
+                      <Layers className="w-2.5 h-2.5 opacity-75 shrink-0" />
+                      <span>{teamsCount} đội hình</span>
+                    </button>
+                  </>
                 )}
                 {isReady && typeof staffCount === "number" && staffCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onOpenStaffScope ? onOpenStaffScope() : onNavigate("squad")
-                    }
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full surface-elevated text-[11px] font-semibold ink-secondary hover:ink-primary transition cursor-pointer tabular-nums"
-                    title="Xem Ban huấn luyện & Ban lãnh đạo CLB"
-                  >
-                    <Briefcase className="w-3 h-3 opacity-75 shrink-0" />
-                    <span>{staffCount} BHL</span>
-                  </button>
+                  <>
+                    <span className="ink-muted">·</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenStaffScope ? onOpenStaffScope() : onNavigate("squad")
+                      }
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md surface-elevated text-[10.5px] font-semibold ink-secondary hover:ink-primary transition cursor-pointer tabular-nums leading-none"
+                      title="Xem Ban huấn luyện & Ban lãnh đạo CLB"
+                    >
+                      <Briefcase className="w-2.5 h-2.5 opacity-75 shrink-0" />
+                      <span>{staffCount} BHL</span>
+                    </button>
+                  </>
                 )}
               </div>
 
-              {/* Single Clean Row of Actions */}
-              <div className="flex flex-wrap items-center gap-2.5 mt-4">
+              {/* Row 3: Sleek Compact Action Pills */}
+              <div className="flex flex-wrap items-center gap-2 mt-2.5">
                 <button
                   type="button"
                   disabled={!isReady}
                   title={!isReady ? "Cần kết nối và nạp Save FM27" : undefined}
                   onClick={onLoadViewed}
-                  className="btn-primary inline-flex items-center gap-1.5 h-9 px-4 rounded-[10px] text-[12.5px] cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
+                  className="btn-primary inline-flex items-center gap-1.5 py-1.5 px-3 rounded-lg text-[12px] cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   <Eye className="w-3.5 h-3.5" />
                   Đọc màn hình FM27
@@ -724,7 +733,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   disabled={!isReady}
                   title={!isReady ? "Cần kết nối và nạp Save FM27" : undefined}
                   onClick={() => onNavigate("club")}
-                  className="btn-tonal inline-flex items-center gap-1.5 h-9 px-3.5 rounded-[10px] text-[12.5px] cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
+                  className="btn-tonal inline-flex items-center gap-1.5 py-1.5 px-3 rounded-lg text-[12px] cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   <Building2 className="w-3.5 h-3.5 opacity-75" />
                   Sửa CLB
@@ -734,7 +743,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   disabled={!isReady}
                   title={!isReady ? "Cần kết nối và nạp Save FM27" : undefined}
                   onClick={() => onNavigate("manager")}
-                  className="btn-tonal inline-flex items-center gap-1.5 h-9 px-3.5 rounded-[10px] text-[12.5px] cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
+                  className="btn-tonal inline-flex items-center gap-1.5 py-1.5 px-3 rounded-lg text-[12px] cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   <User className="w-3.5 h-3.5 opacity-75" />
                   Hồ sơ HLV
@@ -743,14 +752,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
           </div>
 
-          {/* Right Telemetry Cluster */}
-          <div className="flex items-center justify-start lg:justify-end gap-6 shrink-0 pt-2 lg:pt-0">
+          {/* Right Compact 52px Telemetry Gauges (CA / PA / HLV) */}
+          <div className="compact-rings flex items-center justify-start lg:justify-end gap-4 shrink-0">
             <AbilityRing
               value={avgCa}
               max={200}
               label="TB Đội CA"
               color="accent"
-              size={80}
+              size={52}
               dark={dark}
             />
             <AbilityRing
@@ -758,20 +767,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               max={200}
               label="TB Đội PA"
               color="sky"
-              size={80}
+              size={52}
               dark={dark}
             />
             <AbilityRing
               value={effectiveMgr?.ca ?? 0}
               max={200}
-              label="HLV CA / PA"
-              sublabel={
+              label={
                 effectiveMgr && mgrPaBadge
-                  ? `PA ${mgrPaBadge.isDynamic ? effectiveMgr.pa : mgrPaBadge.label}`
-                  : "PA —"
+                  ? `HLV · PA ${mgrPaBadge.isDynamic ? effectiveMgr.pa : mgrPaBadge.label}`
+                  : "HLV CA"
               }
               color="amber"
-              size={80}
+              size={52}
               dark={dark}
             />
           </div>
@@ -780,33 +788,33 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* Tonal Disconnected Onboarding Card */}
       {!isConnected && (
-        <section className="surface-card rounded-[18px] p-5 animate-enter">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-            <div className="flex items-center gap-3 min-w-0">
+        <section className="surface-card rounded-2xl p-4 animate-enter">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-3">
+            <div className="flex items-center gap-2.5 min-w-0">
               <div
-                className={`w-10 h-10 rounded-[12px] shrink-0 flex items-center justify-center ${
+                className={`w-9 h-9 rounded-xl shrink-0 flex items-center justify-center ${
                   dark
                     ? "bg-rose-400/14 text-rose-300"
                     : "bg-rose-500/12 text-rose-600"
                 }`}
               >
-                <WifiOff className="w-4.5 h-4.5" />
+                <WifiOff className="w-4 h-4" />
               </div>
               <div className="min-w-0">
-                <h2 className="text-[14.5px] font-bold ink-primary">
+                <h2 className="text-[13.5px] font-bold ink-primary">
                   Hướng dẫn kết nối Football Manager 27
                 </h2>
-                <p className="text-[12px] ink-secondary mt-0.5">
+                <p className="text-[11.5px] ink-secondary mt-0.5">
                   FM27 Studio tự động dò cầu nối native mà không cần thao tác thủ công.
                 </p>
               </div>
             </div>
-            <span className="surface-well px-3 py-1.5 rounded-[10px] font-mono-code text-[11.5px] ink-secondary shrink-0 self-start sm:self-center">
+            <span className="surface-well px-2.5 py-1 rounded-lg font-mono-code text-[11px] ink-secondary shrink-0 self-start sm:self-center">
               127.0.0.1:27027
             </span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
             {[
               {
                 step: "01",
@@ -826,16 +834,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             ].map((item) => (
               <div
                 key={item.step}
-                className="surface-elevated rounded-[14px] px-4 py-3.5 flex items-start gap-3"
+                className="surface-elevated rounded-xl px-3.5 py-2.5 flex items-start gap-2.5"
               >
-                <span className="px-2 py-0.5 rounded-[7px] bg-accent-soft text-accent font-mono-code text-[11px] font-bold shrink-0 mt-0.5">
+                <span className="px-1.5 py-0.5 rounded-md bg-accent-soft text-accent font-mono-code text-[10.5px] font-bold shrink-0 mt-0.5">
                   {item.step}
                 </span>
                 <div className="min-w-0">
-                  <div className="text-[13px] font-semibold ink-primary">
+                  <div className="text-[12.5px] font-semibold ink-primary">
                     {item.title}
                   </div>
-                  <p className="text-[11.5px] ink-secondary leading-relaxed mt-0.5">
+                  <p className="text-[11px] ink-secondary leading-snug mt-0.5">
                     {item.desc}
                   </p>
                 </div>
@@ -847,10 +855,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* Waiting-for-Save Sleek Notice (Connected to DLL, Save not loaded yet) */}
       {isConnected && !isReady && (
-        <section className="surface-card rounded-[16px] px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 animate-enter">
-          <div className="flex items-center gap-3 min-w-0">
+        <section className="surface-card rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 animate-enter">
+          <div className="flex items-center gap-2.5 min-w-0">
             <div
-              className={`w-9 h-9 rounded-[11px] shrink-0 flex items-center justify-center ${
+              className={`w-8 h-8 rounded-xl shrink-0 flex items-center justify-center ${
                 dark
                   ? "bg-amber-400/14 text-amber-300"
                   : "bg-amber-500/14 text-amber-700"
@@ -859,10 +867,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <PlugZap className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <div className="text-[13px] font-semibold ink-primary">
+              <div className="text-[12.5px] font-semibold ink-primary">
                 Đã kết nối FM27 Bridge — đang chờ nạp Save
               </div>
-              <div className="text-[11.5px] ink-secondary mt-0.5">
+              <div className="text-[11px] ink-secondary mt-0.5">
                 Mở file save trong FM27 để đồng bộ dữ liệu CLB, tài chính và đội hình tại{" "}
                 <span className="font-mono-code">127.0.0.1:27027</span>.
               </div>
@@ -871,8 +879,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </section>
       )}
 
-      {/* 4 KPI Cards */}
-      <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* 4 Compact Finance KPIs */}
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
         {kpiCards.map((stat) => (
           <button
             key={stat.key}
@@ -880,21 +888,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             disabled={!isReady}
             title={!isReady ? "Cần kết nối và nạp Save FM27" : undefined}
             onClick={() => onNavigate("club", stat.clubSubTab)}
-            className={`group rounded-[16px] p-4.5 text-left flex flex-col justify-between ${
+            className={`group rounded-xl px-3.5 py-2.5 text-left flex flex-col justify-between min-w-0 ${
               isReady
                 ? "surface-card-interactive cursor-pointer"
                 : "surface-card opacity-70 cursor-not-allowed"
             }`}
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[12px] font-medium ink-secondary">
+              <span className="text-[11.5px] font-medium ink-secondary truncate">
                 {stat.label}
               </span>
-              <ArrowUpRight className="w-3.5 h-3.5 text-[var(--ink-muted)] group-hover:text-[var(--accent)] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition shrink-0" />
+              <ArrowUpRight className="w-3 h-3 text-[var(--ink-muted)] group-hover:text-[var(--accent)] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition shrink-0" />
             </div>
 
             <div
-              className={`text-[24px] leading-tight font-extrabold tracking-[-0.03em] tabular-nums mt-2 ${
+              className={`text-lg leading-tight font-bold tracking-[-0.02em] tabular-nums mt-1 truncate ${
                 stat.negative
                   ? dark
                     ? "text-rose-400"
@@ -906,7 +914,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
 
             <div
-              className={`text-[11px] truncate mt-1 mb-3.5 ${
+              className={`text-[10.5px] truncate mt-0.5 mb-2 ${
                 stat.negative
                   ? dark
                     ? "text-rose-300/80"
@@ -917,7 +925,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               {stat.sub}
             </div>
 
-            <div className="h-[4px] rounded-full surface-well overflow-hidden">
+            <div className="h-1 rounded-full surface-well overflow-hidden">
               <div
                 className="h-full rounded-full transition-all duration-500"
                 style={{
@@ -931,11 +939,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       </section>
 
       {/* Bác sĩ CLB — Save Health & Squad Audit */}
-      <section className="surface-card rounded-[18px] p-5 space-y-4">
-        {/* Audit Header Row */}
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5 min-w-0 flex-1">
-            {/* Circular SVG Health Ring (58px) */}
+      <section className="surface-card rounded-2xl px-4 py-3 space-y-2.5">
+        {/* Compact Audit Header Row */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
+            {/* Circular SVG Health Ring (44px) */}
             <div
               className="relative flex items-center justify-center shrink-0"
               style={{ width: healthRingSize, height: healthRingSize }}
@@ -955,7 +963,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   cy={healthRingCenter}
                   r={healthRingR}
                   fill="none"
-                  stroke={isReady ? healthTone.stroke : dark ? "rgba(255,255,255,0.18)" : "rgba(15,23,42,0.18)"}
+                  stroke={
+                    isReady
+                      ? healthTone.stroke
+                      : dark
+                      ? "rgba(255,255,255,0.18)"
+                      : "rgba(15,23,42,0.18)"
+                  }
                   strokeWidth={healthRingStroke}
                   strokeLinecap="round"
                   strokeDasharray={`${isReady ? healthRingDash : 0} ${healthRingCirc}`}
@@ -967,7 +981,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </svg>
               <div className="absolute inset-0 flex items-center justify-center">
                 <span
-                  className={`text-[15px] leading-none font-extrabold tabular-nums ${
+                  className={`text-[13px] leading-none font-extrabold tabular-nums ${
                     isReady ? healthTone.textCls : "ink-muted"
                   }`}
                 >
@@ -976,29 +990,29 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
             </div>
 
-            {/* Title + Grade + Summary Subtitle */}
+            {/* Title + Grade Pill + Inline Summary */}
             <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-[15.5px] font-bold tracking-[-0.015em] ink-primary">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <h2 className="text-[14px] font-bold tracking-[-0.015em] ink-primary">
                   Bác sĩ CLB — Sức khỏe Đội hình
                 </h2>
                 {isReady && (
                   <span
-                    className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold tracking-tight shrink-0 ${healthTone.badgeCls}`}
+                    className={`px-2 py-0.5 rounded-full text-[10.5px] font-extrabold tracking-tight leading-none shrink-0 ${healthTone.badgeCls}`}
                   >
                     Hạng {auditReport.grade}
                   </span>
                 )}
               </div>
 
-              <div className="text-[12px] ink-secondary mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
+              <div className="text-[11.5px] ink-secondary mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
                 {!isReady ? (
                   <span className="ink-muted">
                     Kết nối FM27 và nạp Save để chẩn đoán hợp đồng, y tế, thể lực &amp; phòng thay đồ
                   </span>
                 ) : (
                   <>
-                    <span>{auditReport.summary.totalPlayers} cầu thủ được quét</span>
+                    <span>{auditReport.summary.totalPlayers} cầu thủ</span>
                     <span className="ink-muted">·</span>
                     <span
                       className={
@@ -1041,13 +1055,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
           </div>
 
-          {/* Right Action Buttons */}
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {/* Right Compact Action Pills */}
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
             {onOpenCoachingOptimizer && (
               <button
                 type="button"
                 onClick={onOpenCoachingOptimizer}
-                className="btn-tonal inline-flex items-center gap-1.5 h-8.5 px-3 rounded-[10px] text-[12px] font-semibold cursor-pointer whitespace-nowrap"
+                className="btn-tonal inline-flex items-center gap-1.5 h-7.5 px-2.5 rounded-lg text-[11.5px] font-semibold cursor-pointer whitespace-nowrap"
                 title="Mở bộ tối ưu 5★ cho Ban huấn luyện"
               >
                 <Star
@@ -1070,7 +1084,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   ? "Cần kết nối và nạp Save FM27"
                   : "Quét lại toàn bộ đội hình"
               }
-              className="btn-tonal inline-flex items-center gap-1.5 h-8.5 px-3 rounded-[10px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
+              className="btn-tonal inline-flex items-center gap-1.5 h-7.5 px-2.5 rounded-lg text-[11.5px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 shrink-0 ${clubAuditLoading ? "animate-spin" : ""}`}
@@ -1080,11 +1094,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
 
-        {/* Filter Strip (Severity + Categories) */}
+        {/* Single Clean Filter Row (Severity + Categories) */}
         {isReady && auditReport.issues.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             {/* Severity Pills */}
-            <div className="surface-well p-1 rounded-[10px] inline-flex flex-wrap items-center gap-0.5">
+            <div className="surface-well p-0.5 rounded-xl inline-flex flex-wrap items-center gap-0.5">
               {(
                 [
                   { id: "all", label: "Tất cả", count: auditReport.issues.length },
@@ -1123,14 +1137,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     key={item.id}
                     type="button"
                     onClick={() => setSeverityFilter(item.id)}
-                    className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1 tabular-nums ${
+                    className={`py-1 px-2.5 rounded-lg text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1 tabular-nums leading-tight ${
                       active
                         ? activeTone
                         : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
                     }`}
                   >
                     <span>{item.label}</span>
-                    <span className="opacity-75">({item.count})</span>
+                    <span className="opacity-70">{item.count}</span>
                   </button>
                 );
               })}
@@ -1138,11 +1152,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
             {/* Category Pills */}
             {activeAuditCategories.length > 0 && (
-              <div className="surface-well p-1 rounded-[10px] inline-flex flex-wrap items-center gap-0.5">
+              <div className="surface-well p-0.5 rounded-xl inline-flex flex-wrap items-center gap-0.5">
                 <button
                   type="button"
                   onClick={() => setCategoryFilter("all")}
-                  className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                  className={`py-1 px-2.5 rounded-lg text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap leading-tight ${
                     categoryFilter === "all"
                       ? dark
                         ? "surface-elevated ink-primary"
@@ -1159,7 +1173,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       key={cat}
                       type="button"
                       onClick={() => setCategoryFilter(cat)}
-                      className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1 tabular-nums ${
+                      className={`py-1 px-2.5 rounded-lg text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1 tabular-nums leading-tight ${
                         active
                           ? dark
                             ? "surface-elevated text-accent"
@@ -1168,7 +1182,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       }`}
                     >
                       <span>{AUDIT_CATEGORY_LABELS[cat]}</span>
-                      <span className="opacity-70">({auditCategoryCounts[cat]})</span>
+                      <span className="opacity-70">{auditCategoryCounts[cat]}</span>
                     </button>
                   );
                 })}
@@ -1179,36 +1193,36 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
         {/* Audit Issue List / States */}
         {!isReady ? (
-          <div className="surface-well rounded-[14px] px-4 py-5 flex items-center gap-3">
-            <HeartPulse className="w-4.5 h-4.5 ink-muted shrink-0" />
-            <p className="text-[12px] ink-muted">
+          <div className="surface-well rounded-xl px-3.5 py-3.5 flex items-center gap-2.5">
+            <HeartPulse className="w-4 h-4 ink-muted shrink-0" />
+            <p className="text-[11.5px] ink-muted">
               Khi Save FM27 sẵn sàng, Bác sĩ CLB sẽ tự động phát hiện hợp đồng sắp hết hạn, chấn thương, quá tải thể lực, điều khoản giải phóng thấp, bất mãn và lương vượt năng lực.
             </p>
           </div>
         ) : clubAuditLoading && auditReport.summary.totalPlayers === 0 ? (
-          <div className="surface-well rounded-[14px] px-4 py-6 flex items-center justify-center gap-2.5">
+          <div className="surface-well rounded-xl px-4 py-4 flex items-center justify-center gap-2">
             <Loader2 className="w-4 h-4 text-accent animate-spin shrink-0" />
-            <span className="text-[12.5px] font-semibold ink-secondary">
+            <span className="text-[12px] font-semibold ink-secondary">
               Đang chẩn đoán sức khỏe đội hình...
             </span>
           </div>
         ) : filteredAuditIssues.length === 0 ? (
           auditReport.issues.length === 0 ? (
             <div
-              className={`rounded-[14px] px-4 py-3.5 flex items-center gap-3 ${
+              className={`rounded-xl px-3.5 py-3 flex items-center gap-2.5 ${
                 dark
                   ? "bg-emerald-400/12 text-emerald-300"
                   : "bg-emerald-500/12 text-emerald-800"
               }`}
             >
-              <CheckCircle2 className="w-5 h-5 shrink-0" />
-              <span className="text-[13px] font-semibold">
+              <CheckCircle2 className="w-4.5 h-4.5 shrink-0" />
+              <span className="text-[12.5px] font-semibold">
                 Đội hình đang rất khỏe mạnh — không phát hiện rủi ro hợp đồng, thể lực hay bất mãn!
               </span>
             </div>
           ) : (
-            <div className="surface-well rounded-[14px] px-4 py-5 flex flex-wrap items-center justify-between gap-3">
-              <span className="text-[12.5px] ink-muted">
+            <div className="surface-well rounded-xl px-3.5 py-3.5 flex flex-wrap items-center justify-between gap-2.5">
+              <span className="text-[12px] ink-muted">
                 Không có mục nào khớp bộ lọc hiện tại.
               </span>
               <button
@@ -1217,14 +1231,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   setSeverityFilter("all");
                   setCategoryFilter("all");
                 }}
-                className="btn-tonal h-7.5 px-3 rounded-[8px] text-[11.5px] font-semibold cursor-pointer"
+                className="btn-tonal h-7 px-2.5 rounded-lg text-[11.5px] font-semibold cursor-pointer"
               >
                 Xóa bộ lọc
               </button>
             </div>
           )
         ) : (
-          <div className="space-y-2">
+          <div className="space-y-1.5">
             {visibleAuditIssues.map((issue) => {
               const sev = getAuditSeverityMeta(issue.severity, dark);
               const actionMeta = getAuditQuickActionMeta(issue.quickAction, dark);
@@ -1234,49 +1248,48 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               return (
                 <div
                   key={issue.id}
-                  className="surface-elevated rounded-xl px-3.5 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3"
+                  className="surface-elevated rounded-lg px-3 py-2 flex items-center justify-between gap-2.5 min-w-0"
                 >
-                  <div className="min-w-0 flex-1">
-                    {/* Top Line: Severity + Category + Player Name + Position */}
-                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                  {/* Single-Line Compact Issue Summary */}
+                  <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                    <span
+                      className={`px-1.5 py-0.5 rounded-[5px] text-[10px] font-bold leading-none shrink-0 ${sev.cls}`}
+                    >
+                      {sev.label}
+                    </span>
+                    <span className="surface-well ink-secondary px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold leading-none shrink-0 hidden sm:inline">
+                      {AUDIT_CATEGORY_LABELS[issue.category]}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenAuditPlayer(issue)}
+                      className="text-[12.5px] font-bold ink-primary hover:text-accent transition truncate max-w-[160px] cursor-pointer text-left shrink-0"
+                      title={`Mở ${issue.playerName} trong Trình chỉnh sửa`}
+                    >
+                      {issue.playerName}
+                    </button>
+                    {issue.position && (
                       <span
-                        className={`px-2 py-0.5 rounded-[6px] text-[10.5px] font-bold leading-none shrink-0 ${sev.cls}`}
+                        className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-bold tracking-tight leading-none shrink-0 ${getPositionBadgeClass(
+                          issue.position,
+                          undefined,
+                          dark
+                        )}`}
                       >
-                        {sev.label}
+                        {issue.position}
                       </span>
-                      <span className="surface-well ink-secondary px-2 py-0.5 rounded-[6px] text-[10.5px] font-semibold leading-none shrink-0">
-                        {AUDIT_CATEGORY_LABELS[issue.category]}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleOpenAuditPlayer(issue)}
-                        className="text-[13px] font-bold ink-primary hover:text-accent transition truncate max-w-[220px] cursor-pointer text-left"
-                        title={`Mở ${issue.playerName} trong Trình chỉnh sửa`}
-                      >
-                        {issue.playerName}
-                      </button>
-                      {issue.position && (
-                        <span
-                          className={`px-1.5 py-0.5 rounded-[6px] text-[10px] font-bold tracking-tight shrink-0 ${getPositionBadgeClass(
-                            issue.position,
-                            undefined,
-                            dark
-                          )}`}
-                        >
-                          {issue.position}
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Bottom Line: Issue Title + Detail */}
-                    <div className="mt-1 text-[12px] leading-snug min-w-0 break-words">
+                    )}
+                    <span
+                      className="text-[11.5px] ink-secondary truncate min-w-0 flex-1"
+                      title={`${issue.title} — ${issue.detail}`}
+                    >
                       <span className="font-semibold ink-primary">{issue.title}</span>
-                      <span className="ink-muted mx-1.5">·</span>
-                      <span className="ink-secondary">{issue.detail}</span>
-                    </div>
+                      <span className="ink-muted mx-1">·</span>
+                      <span>{issue.detail}</span>
+                    </span>
                   </div>
 
-                  {/* Right 1-Click Quick Fix Action Button */}
+                  {/* Right 1-Click Compact Quick Fix Button */}
                   <div className="shrink-0">
                     <button
                       type="button"
@@ -1287,12 +1300,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           : `${actionMeta.label} cho ${issue.playerName}`
                       }
                       onClick={() => handleAuditQuickFix(issue)}
-                      className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed ${actionMeta.btnCls}`}
+                      className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11px] font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed ${actionMeta.btnCls}`}
                     >
                       {isFixing ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                        <Loader2 className="w-3 h-3 animate-spin shrink-0" />
                       ) : (
-                        <ActionIcon className="w-3.5 h-3.5 shrink-0" />
+                        <ActionIcon className="w-3 h-3 shrink-0" />
                       )}
                       <span>{isFixing ? "Đang xử lý..." : actionMeta.label}</span>
                     </button>
@@ -1303,11 +1316,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
             {/* Expand / Collapse Toggle when > 8 Issues */}
             {filteredAuditIssues.length > 8 && (
-              <div className="pt-1 flex justify-center">
+              <div className="pt-0.5 flex justify-center">
                 <button
                   type="button"
                   onClick={() => setShowAllAudit((prev) => !prev)}
-                  className="btn-tonal inline-flex items-center gap-1.5 h-8 px-3.5 rounded-[9px] text-[12px] font-semibold cursor-pointer"
+                  className="btn-tonal inline-flex items-center gap-1.5 h-7 px-3 rounded-lg text-[11.5px] font-semibold cursor-pointer"
                 >
                   {showAllAudit ? (
                     <>
@@ -1329,26 +1342,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* Compact Safety & Protection Strip */}
       {hasProtection && (
-        <section className="surface-card rounded-[16px] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 text-[12px] font-semibold ink-secondary px-1">
+        <section className="surface-card rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2 text-[11.5px] font-semibold ink-secondary px-1">
             <ShieldCheck className="w-4 h-4 text-accent shrink-0" />
             <span>Bảo vệ dữ liệu Save đang hoạt động</span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => onNavigate("vault")}
-              className="btn-tonal group inline-flex items-center gap-2.5 px-3.5 py-2 rounded-[11px] text-[12px] cursor-pointer"
+              className="btn-tonal group inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-[11.5px] cursor-pointer"
             >
               <span
-                className={`w-6 h-6 rounded-[7px] flex items-center justify-center shrink-0 ${
+                className={`w-5.5 h-5.5 rounded-md flex items-center justify-center shrink-0 ${
                   activeVaultCount > 0
                     ? "bg-accent-soft text-accent"
                     : "surface-well ink-muted"
                 }`}
               >
-                <ArchiveRestore className="w-3.5 h-3.5" />
+                <ArchiveRestore className="w-3 h-3" />
               </span>
               <span className="text-left">
                 <span className="font-semibold ink-primary">Kho Giá trị gốc</span>
@@ -1356,7 +1369,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <strong className={activeVaultCount > 0 ? "text-accent" : "ink-primary"}>
                     {activeVaultCount}
                   </strong>{" "}
-                  trường đang có bản gốc để khôi phục 1-click
+                  trường có bản gốc
                 </span>
               </span>
               <ChevronRight className="w-3.5 h-3.5 text-[var(--ink-muted)] group-hover:text-[var(--accent)] group-hover:translate-x-0.5 transition shrink-0" />
@@ -1365,10 +1378,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <button
               type="button"
               onClick={() => onNavigate("freeze")}
-              className="btn-tonal group inline-flex items-center gap-2.5 px-3.5 py-2 rounded-[11px] text-[12px] cursor-pointer"
+              className="btn-tonal group inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-[11.5px] cursor-pointer"
             >
               <span
-                className={`w-6 h-6 rounded-[7px] flex items-center justify-center shrink-0 ${
+                className={`w-5.5 h-5.5 rounded-md flex items-center justify-center shrink-0 ${
                   activeFreezeCount > 0
                     ? dark
                       ? "bg-sky-400/14 text-sky-400"
@@ -1376,7 +1389,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     : "surface-well ink-muted"
                 }`}
               >
-                <Snowflake className="w-3.5 h-3.5" />
+                <Snowflake className="w-3 h-3" />
               </span>
               <span className="text-left">
                 <span className="font-semibold ink-primary">Freeze</span>
@@ -1402,22 +1415,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       )}
 
       {/* Bottom 12-Col Split */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-3">
         {/* Left 7 Cols: Top 6 Squad Stars */}
-        <div className="lg:col-span-7 surface-card rounded-[18px] p-5 flex flex-col">
-          <div className="flex items-center justify-between gap-3 px-1 pb-3.5">
+        <div className="lg:col-span-7 surface-card rounded-2xl p-3.5 flex flex-col">
+          <div className="flex items-center justify-between gap-2.5 px-1 pb-2.5">
             <div>
-              <h2 className="text-[15px] font-bold tracking-[-0.015em] ink-primary">
+              <h2 className="text-[14px] font-bold tracking-[-0.015em] ink-primary">
                 Ngôi sao đội hình
               </h2>
-              <p className="text-[12px] ink-muted mt-0.5">
+              <p className="text-[11px] ink-muted mt-0.5">
                 Top 6 cầu thủ theo CA · Bấm để mở trình chỉnh sửa chi tiết
               </p>
             </div>
             <button
               type="button"
               onClick={() => onNavigate("squad")}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[9px] bg-accent-soft text-accent text-[12px] font-semibold hover:brightness-110 transition cursor-pointer shrink-0 tabular-nums"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-accent-soft text-accent text-[11.5px] font-semibold hover:brightness-110 transition cursor-pointer shrink-0 tabular-nums"
             >
               Xem tất cả ({effectiveSquad.length})
               <ChevronRight className="w-3.5 h-3.5" />
@@ -1437,21 +1450,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   key={p.refKey}
                   type="button"
                   onClick={() => onOpenPlayer(p)}
-                  className="row-zebra row-interactive group w-full px-3.5 py-2.5 rounded-[12px] flex items-center justify-between gap-4 cursor-pointer text-left"
+                  className="row-zebra row-interactive group w-full px-3 py-2 rounded-xl flex items-center justify-between gap-3 cursor-pointer text-left"
                 >
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <span className="surface-elevated w-8 h-8 rounded-[10px] shrink-0 flex items-center justify-center text-[12px] font-bold tabular-nums ink-secondary">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="surface-elevated w-7 h-7 rounded-lg shrink-0 flex items-center justify-center text-[11.5px] font-bold tabular-nums ink-secondary">
                       {p.squadNumber > 0 ? p.squadNumber : "—"}
                     </span>
 
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="text-[13.5px] font-semibold ink-primary truncate">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-[12.5px] font-semibold ink-primary truncate">
                           {p.name}
                         </span>
                         {p.position && (
                           <span
-                            className={`px-1.5 py-0.5 rounded-[6px] text-[10px] font-bold tracking-tight shrink-0 ${getPositionBadgeClass(
+                            className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-bold tracking-tight leading-none shrink-0 ${getPositionBadgeClass(
                               p.position,
                               p.isGoalkeeper,
                               dark
@@ -1463,7 +1476,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         {(p.isInjured || p.injuryText?.trim()) && (
                           <span
                             title={p.injuryText?.trim() || "Đang chấn thương"}
-                            className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[6px] text-[10px] font-semibold shrink-0 ${
+                            className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-semibold leading-none shrink-0 ${
                               dark
                                 ? "bg-rose-400/16 text-rose-300"
                                 : "bg-rose-500/15 text-rose-700"
@@ -1475,8 +1488,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         )}
                       </div>
 
-                      <div className="flex items-center gap-2.5 mt-1.5">
-                        <div className="w-32 h-[4px] rounded-full surface-well overflow-hidden relative">
+                      <div className="flex items-center gap-2 mt-1">
+                        <div className="w-28 h-[3.5px] rounded-full surface-well overflow-hidden relative">
                           <div
                             className={`absolute inset-y-0 left-0 rounded-full ${
                               paBadge.isDynamic
@@ -1504,7 +1517,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                                 ? `Tiềm năng động: ${paBadge.rangeText}`
                                 : `PA động ${p.pa}`
                             }
-                            className={`px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold leading-none ${
+                            className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-semibold leading-none ${
                               dark
                                 ? "bg-violet-400/14 text-violet-300"
                                 : "bg-violet-500/12 text-violet-700"
@@ -1514,7 +1527,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           </span>
                         ) : (
                           <span
-                            className={`text-[10.5px] font-medium tabular-nums ${
+                            className={`text-[10px] font-medium tabular-nums ${
                               gap > 0 ? "ink-muted" : "text-accent"
                             }`}
                           >
@@ -1525,17 +1538,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-4 shrink-0 tabular-nums">
+                  <div className="flex items-center gap-3.5 shrink-0 tabular-nums">
                     <div className="text-right">
-                      <div className="text-[9.5px] font-semibold uppercase tracking-wider ink-muted leading-none">
+                      <div className="text-[9px] font-semibold uppercase tracking-wider ink-muted leading-none">
                         CA
                       </div>
-                      <div className="text-[14.5px] font-bold text-accent mt-1 leading-none">
+                      <div className="text-[13.5px] font-bold text-accent mt-0.5 leading-none">
                         {p.ca}
                       </div>
                     </div>
                     <div className="text-right">
-                      <div className="text-[9.5px] font-semibold uppercase tracking-wider ink-muted leading-none">
+                      <div className="text-[9px] font-semibold uppercase tracking-wider ink-muted leading-none">
                         PA
                       </div>
                       {paBadge.isDynamic ? (
@@ -1545,7 +1558,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                               ? `Tiềm năng động: ${paBadge.rangeText} (ước tính ${effPa})`
                               : `Tiềm năng động ${p.pa}`
                           }
-                          className={`inline-flex items-center px-1.5 py-0.5 rounded-[6px] text-[12px] font-bold mt-0.5 leading-none ${
+                          className={`inline-flex items-center px-1.5 py-0.5 rounded-[5px] text-[11.5px] font-bold mt-0.5 leading-none ${
                             dark
                               ? "bg-violet-400/16 text-violet-300"
                               : "bg-violet-500/14 text-violet-700"
@@ -1555,7 +1568,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         </div>
                       ) : (
                         <div
-                          className={`text-[14.5px] font-semibold mt-1 leading-none ${
+                          className={`text-[13.5px] font-semibold mt-0.5 leading-none ${
                             dark ? "text-sky-400" : "text-sky-600"
                           }`}
                         >
@@ -1563,23 +1576,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         </div>
                       )}
                     </div>
-                    <ChevronRight className="w-4 h-4 text-[var(--ink-muted)] group-hover:text-[var(--accent)] group-hover:translate-x-0.5 transition" />
+                    <ChevronRight className="w-3.5 h-3.5 text-[var(--ink-muted)] group-hover:text-[var(--accent)] group-hover:translate-x-0.5 transition" />
                   </div>
                 </button>
               );
             })}
 
             {topPlayers.length === 0 && (
-              <div className="flex-1 surface-well rounded-[14px] py-12 px-6 flex flex-col items-center justify-center text-center">
-                <Users className="w-6 h-6 ink-muted mb-2 opacity-70" />
-                <div className="text-[13px] font-semibold ink-secondary">
+              <div className="flex-1 surface-well rounded-xl py-9 px-5 flex flex-col items-center justify-center text-center">
+                <Users className="w-5 h-5 ink-muted mb-1.5 opacity-70" />
+                <div className="text-[12.5px] font-semibold ink-secondary">
                   {!isConnected
                     ? "Chưa kết nối tới FM27"
                     : !isReady
                     ? "Đang chờ bạn nạp Save trong FM27"
                     : "Chưa có dữ liệu đội hình"}
                 </div>
-                <p className="text-[11.5px] ink-muted mt-1 max-w-xs">
+                <p className="text-[11px] ink-muted mt-1 max-w-xs">
                   {!isConnected
                     ? "Mở FM27 và Load Save để danh sách cầu thủ đội một tự động hiển thị tại đây."
                     : "Khi Save đã nạp xong, các ngôi sao có CA cao nhất sẽ xuất hiện ở đây."}
@@ -1590,20 +1603,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         {/* Right 5 Cols: 1-Click Quick Actions */}
-        <div className="lg:col-span-5 surface-card rounded-[18px] p-5 flex flex-col">
-          <div className="flex items-center justify-between gap-3 px-1 pb-3.5">
+        <div className="lg:col-span-5 surface-card rounded-2xl p-3.5 flex flex-col">
+          <div className="flex items-center justify-between gap-2.5 px-1 pb-2.5">
             <div>
-              <h2 className="text-[15px] font-bold tracking-[-0.015em] ink-primary">
+              <h2 className="text-[14px] font-bold tracking-[-0.015em] ink-primary">
                 Thao tác nhanh 1-Click
               </h2>
-              <p className="text-[12px] ink-muted mt-0.5">
+              <p className="text-[11px] ink-muted mt-0.5">
                 Gọi trực tiếp ActionID trong nhân FM27
               </p>
             </div>
             <button
               type="button"
               onClick={() => onNavigate("actions")}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[9px] bg-accent-soft text-accent text-[12px] font-semibold hover:brightness-110 transition cursor-pointer shrink-0"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-accent-soft text-accent text-[11.5px] font-semibold hover:brightness-110 transition cursor-pointer shrink-0"
             >
               Tất cả (22)
               <ChevronRight className="w-3.5 h-3.5" />
@@ -1621,32 +1634,32 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   disabled={!isReady || isRunning}
                   title={!isReady ? "Cần kết nối và nạp Save FM27" : undefined}
                   onClick={() => handleQuickAction(item.action, item.target, item.title)}
-                  className={`row-zebra row-interactive group w-full px-3.5 py-2.5 rounded-[12px] flex items-center justify-between gap-3 text-left cursor-pointer disabled:opacity-50 ${
+                  className={`row-zebra row-interactive group w-full px-3 py-2 rounded-xl flex items-center justify-between gap-2.5 text-left cursor-pointer disabled:opacity-50 ${
                     isRunning ? "disabled:cursor-wait" : "disabled:cursor-not-allowed"
                   }`}
                 >
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex items-center gap-2.5 min-w-0">
                     <div
-                      className={`w-9 h-9 rounded-[11px] flex items-center justify-center shrink-0 ${
+                      className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
                         dark ? item.toneDark : item.toneLight
                       }`}
                     >
                       <Icon className="w-4 h-4" />
                     </div>
                     <div className="min-w-0">
-                      <div className="text-[13px] font-semibold ink-primary truncate">
+                      <div className="text-[12.5px] font-semibold ink-primary truncate leading-tight">
                         {item.title}
                       </div>
-                      <div className="text-[11.5px] ink-muted truncate mt-0.5">
+                      <div className="text-[11px] ink-muted truncate mt-0.5 leading-tight">
                         {item.sub}
                       </div>
                     </div>
                   </div>
 
                   {isRunning ? (
-                    <Loader2 className="w-4 h-4 text-accent animate-spin shrink-0" />
+                    <Loader2 className="w-3.5 h-3.5 text-accent animate-spin shrink-0" />
                   ) : (
-                    <ChevronRight className="w-4 h-4 text-[var(--ink-muted)] group-hover:text-[var(--accent)] group-hover:translate-x-0.5 transition shrink-0" />
+                    <ChevronRight className="w-3.5 h-3.5 text-[var(--ink-muted)] group-hover:text-[var(--accent)] group-hover:translate-x-0.5 transition shrink-0" />
                   )}
                 </button>
               );

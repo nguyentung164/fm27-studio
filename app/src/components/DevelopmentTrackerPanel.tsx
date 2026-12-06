@@ -37,11 +37,11 @@ export interface DevelopmentTrackerPanelProps {
 type ChartMode = "capa" | "attrs";
 
 const SVG_W = 640;
-const SVG_H = 210;
-const PAD_LEFT = 42;
-const PAD_RIGHT = 22;
-const PAD_TOP = 18;
-const PAD_BOTTOM = 32;
+const SVG_H = 175;
+const PAD_LEFT = 40;
+const PAD_RIGHT = 20;
+const PAD_TOP = 14;
+const PAD_BOTTOM = 26;
 const PLOT_W = SVG_W - PAD_LEFT - PAD_RIGHT;
 const PLOT_H = SVG_H - PAD_TOP - PAD_BOTTOM;
 
@@ -414,42 +414,38 @@ export function DevelopmentTrackerPanel({
   const vertexBg = dark ? "#1a1e28" : "#ffffff";
 
   return (
-    <div className="space-y-4 animate-enter min-w-0">
+    <div className="space-y-2.5 animate-enter min-w-0">
       {/* =================================================================
-          TOP CONTROL HEADER
+          SLIM SINGLE-ROW TOP CONTROL HEADER
          ================================================================= */}
-      <div className="surface-card rounded-[18px] p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0 space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="w-8 h-8 rounded-[11px] bg-accent-soft text-accent flex items-center justify-center shrink-0">
-              <TrendingUp className="w-4 h-4" />
-            </div>
-            <h3 className="text-[16px] font-bold ink-primary tracking-tight">
-              Nhật ký tăng trưởng
-            </h3>
-            <span className="px-2.5 py-0.5 rounded-full bg-accent-soft text-accent text-[11px] font-bold tabular-nums">
-              {sorted.length} mốc
-            </span>
-            {gameDate && (
-              <span className="surface-elevated inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold ink-secondary tabular-nums">
-                <Calendar className="w-3 h-3 text-accent shrink-0" />
-                {formatIsoDateDisplay(gameDate)}
-              </span>
-            )}
+      <div
+        className="surface-card rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5"
+        title={`Theo dõi biến động CA, PA và toàn bộ chỉ số 1–20 của ${entity.name} theo tiến trình ngày game.`}
+      >
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <div className="w-7 h-7 rounded-lg bg-accent-soft text-accent flex items-center justify-center shrink-0">
+            <TrendingUp className="w-3.5 h-3.5" />
           </div>
-          <p className="text-[12px] ink-muted truncate">
-            Theo dõi biến động CA, PA và toàn bộ chỉ số 1–20 của{" "}
-            <span className="font-semibold ink-secondary">{entity.name}</span>{" "}
-            theo tiến trình ngày game.
-          </p>
+          <h3 className="text-[14.5px] font-bold ink-primary tracking-tight whitespace-nowrap">
+            Nhật ký tăng trưởng
+          </h3>
+          <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[11px] font-bold tabular-nums whitespace-nowrap">
+            {sorted.length} mốc
+          </span>
+          {gameDate && (
+            <span className="surface-elevated inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold ink-secondary tabular-nums whitespace-nowrap">
+              <Calendar className="w-3 h-3 text-accent shrink-0" />
+              {formatIsoDateDisplay(gameDate)}
+            </span>
+          )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             disabled={!onCaptureSnapshot || capturing}
             onClick={handleCapture}
-            className="btn-primary inline-flex items-center gap-1.5 h-8 px-3.5 rounded-[10px] text-[12px] whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+            className="btn-primary inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
           >
             {capturing ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -463,7 +459,7 @@ export function DevelopmentTrackerPanel({
             type="button"
             disabled={!onExportSnapshots || sorted.length === 0 || exporting}
             onClick={handleExport}
-            className="btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] text-[12px] whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+            className="btn-tonal inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
           >
             {exporting ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -479,15 +475,15 @@ export function DevelopmentTrackerPanel({
           EMPTY STATE
          ================================================================= */}
       {sorted.length === 0 ? (
-        <div className="surface-card rounded-[18px] px-6 py-10 flex flex-col items-center text-center gap-3.5">
-          <div className="w-12 h-12 rounded-[15px] bg-accent-soft text-accent flex items-center justify-center">
-            <TrendingUp className="w-6 h-6" />
+        <div className="surface-card rounded-xl px-5 py-6 flex flex-col items-center text-center gap-2.5">
+          <div className="w-10 h-10 rounded-xl bg-accent-soft text-accent flex items-center justify-center">
+            <TrendingUp className="w-5 h-5" />
           </div>
-          <div className="max-w-md space-y-1.5">
-            <h4 className="text-[15px] font-bold ink-primary">
+          <div className="max-w-md space-y-1">
+            <h4 className="text-[14px] font-bold ink-primary">
               Chưa có mốc nhật ký nào cho {entity.name}
             </h4>
-            <p className="text-[12.5px] ink-secondary leading-relaxed">
+            <p className="text-[12px] ink-secondary leading-relaxed">
               FM27 Studio sẽ tự động chụp lại một mốc phát triển mỗi khi bạn mở
               hồ sơ cầu thủ vào một ngày game mới
               {gameDate ? ` (${formatIsoDateDisplay(gameDate)})` : ""}. Bạn cũng
@@ -500,12 +496,12 @@ export function DevelopmentTrackerPanel({
               type="button"
               disabled={capturing}
               onClick={handleCapture}
-              className="btn-primary inline-flex items-center gap-2 h-9 px-4 rounded-[11px] text-[12.5px] cursor-pointer disabled:opacity-45"
+              className="btn-primary inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg text-[12px] cursor-pointer disabled:opacity-45"
             >
               {capturing ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
-                <Camera className="w-4 h-4" />
+                <Camera className="w-3.5 h-3.5" />
               )}
               Chụp mốc đầu tiên
             </button>
@@ -516,26 +512,26 @@ export function DevelopmentTrackerPanel({
           {/* ===============================================================
               PURE SVG GROWTH TIMELINE CHART
              =============================================================== */}
-          <div className="surface-card rounded-[18px] p-4 sm:p-5 space-y-3.5">
+          <div className="surface-card rounded-xl p-3 space-y-2.5">
             {/* Mode Switcher + Legend */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex flex-wrap items-center gap-3 min-w-0">
-                <span className="text-[13px] font-bold ink-primary">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+                <span className="text-[12.5px] font-bold ink-primary">
                   Biểu đồ tăng trưởng
                 </span>
 
                 {chartMode === "capa" ? (
-                  <div className="flex flex-wrap items-center gap-3 text-[11.5px] font-semibold ink-secondary">
+                  <div className="flex flex-wrap items-center gap-2.5 text-[11px] font-semibold ink-secondary">
                     <span className="inline-flex items-center gap-1.5">
                       <span
-                        className="w-2.5 h-2.5 rounded-full inline-block"
+                        className="w-2 h-2 rounded-full inline-block"
                         style={{ backgroundColor: caStrokeColor }}
                       />
                       CA
                     </span>
                     <span className="inline-flex items-center gap-1.5">
                       <span
-                        className="w-3.5 h-[2px] inline-block rounded-full"
+                        className="w-3 h-[2px] inline-block rounded-full"
                         style={{
                           backgroundImage: `repeating-linear-gradient(to right, ${paStrokeColor} 0 4px, transparent 4px 7px)`,
                         }}
@@ -544,37 +540,37 @@ export function DevelopmentTrackerPanel({
                     </span>
                   </div>
                 ) : (
-                  <div className="flex flex-wrap items-center gap-3 text-[11.5px] font-semibold ink-secondary">
-                    <span className="inline-flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-2.5 text-[11px] font-semibold ink-secondary">
+                    <span className="inline-flex items-center gap-1">
                       <span
-                        className="w-2.5 h-2.5 rounded-full inline-block"
+                        className="w-2 h-2 rounded-full inline-block"
                         style={{
                           backgroundColor: dark ? "#38bdf8" : "#0284c7",
                         }}
                       />
                       Kỹ thuật
                     </span>
-                    <span className="inline-flex items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1">
                       <span
-                        className="w-2.5 h-2.5 rounded-full inline-block"
+                        className="w-2 h-2 rounded-full inline-block"
                         style={{
                           backgroundColor: dark ? "#a78bfa" : "#7c3aed",
                         }}
                       />
                       Tinh thần
                     </span>
-                    <span className="inline-flex items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1">
                       <span
-                        className="w-2.5 h-2.5 rounded-full inline-block"
+                        className="w-2 h-2 rounded-full inline-block"
                         style={{
                           backgroundColor: dark ? "#f4b731" : "#d97706",
                         }}
                       />
                       Thể chất
                     </span>
-                    <span className="inline-flex items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1">
                       <span
-                        className="w-2.5 h-2.5 rounded-full inline-block"
+                        className="w-2 h-2 rounded-full inline-block"
                         style={{
                           backgroundColor: dark ? "#22d36b" : "#15803d",
                         }}
@@ -585,11 +581,11 @@ export function DevelopmentTrackerPanel({
                 )}
               </div>
 
-              <div className="surface-well inline-flex items-center p-1 rounded-[11px] gap-0.5 shrink-0">
+              <div className="surface-well inline-flex items-center p-0.5 rounded-lg gap-0.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => setChartMode("capa")}
-                  className={`h-7 px-3 rounded-[8px] text-[11.5px] font-semibold transition cursor-pointer ${
+                  className={`h-6.5 px-2.5 rounded-md text-[11px] font-semibold transition cursor-pointer ${
                     chartMode === "capa"
                       ? "surface-card ink-primary"
                       : "ink-secondary hover:text-[var(--ink-primary)]"
@@ -600,7 +596,7 @@ export function DevelopmentTrackerPanel({
                 <button
                   type="button"
                   onClick={() => setChartMode("attrs")}
-                  className={`h-7 px-3 rounded-[8px] text-[11.5px] font-semibold transition cursor-pointer ${
+                  className={`h-6.5 px-2.5 rounded-md text-[11px] font-semibold transition cursor-pointer ${
                     chartMode === "attrs"
                       ? "surface-card ink-primary"
                       : "ink-secondary hover:text-[var(--ink-primary)]"
@@ -611,20 +607,20 @@ export function DevelopmentTrackerPanel({
               </div>
             </div>
 
-            {/* Inline Crisp Point Inspector Strip (never clips outside SVG!) */}
+            {/* Inline Crisp Point Inspector Strip */}
             {inspectedPoint && inspectedIdx !== null && (
-              <div className="surface-well rounded-[12px] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
-                <div className="flex flex-wrap items-center gap-2 min-w-0">
-                  <span className="inline-flex items-center gap-1.5 font-bold ink-primary tabular-nums">
-                    <Calendar className="w-3.5 h-3.5 text-accent shrink-0" />
+              <div className="surface-well rounded-lg px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                  <span className="inline-flex items-center gap-1 font-bold ink-primary tabular-nums">
+                    <Calendar className="w-3 h-3 text-accent shrink-0" />
                     {formatIsoDateDisplay(inspectedPoint.gameDate)}
                   </span>
-                  <span className="px-2 py-0.5 rounded-full surface-elevated text-[10.5px] font-semibold ink-muted tabular-nums">
+                  <span className="px-1.5 py-0.5 rounded-full surface-elevated text-[10px] font-semibold ink-muted tabular-nums">
                     Mốc {inspectedIdx + 1}/{timeline.length}
                   </span>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 tabular-nums">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 tabular-nums">
                   <span className="ink-secondary">
                     CA{" "}
                     <strong
@@ -678,13 +674,13 @@ export function DevelopmentTrackerPanel({
             {/* Responsive SVG Canvas */}
             {chartGeometry && (
               <div
-                className={`w-full overflow-hidden rounded-[12px] ${
+                className={`w-full overflow-hidden rounded-xl ${
                   dark ? "bg-white/[0.025]" : "bg-black/[0.025]"
                 }`}
               >
                 <svg
                   viewBox={`0 0 ${SVG_W} ${SVG_H}`}
-                  className="w-full h-[210px] block select-none"
+                  className="w-full h-[175px] block select-none"
                   role="img"
                   aria-label="Biểu đồ tăng trưởng cầu thủ theo thời gian"
                   onMouseLeave={() => setHoveredIdx(null)}
@@ -921,8 +917,8 @@ export function DevelopmentTrackerPanel({
 
             {/* Friendly info note when only 1 snapshot exists */}
             {timeline.length === 1 && (
-              <div className="surface-well rounded-[12px] px-3.5 py-2.5 flex items-center gap-2 text-[12px] ink-secondary">
-                <Info className="w-4 h-4 text-accent shrink-0" />
+              <div className="surface-well rounded-lg px-3 py-1.5 flex items-center gap-2 text-[11.5px] ink-secondary">
+                <Info className="w-3.5 h-3.5 text-accent shrink-0" />
                 <span>
                   Cần ít nhất 2 mốc ngày game khác nhau để vẽ đường tăng trưởng
                   và so sánh chênh lệch.
@@ -935,22 +931,22 @@ export function DevelopmentTrackerPanel({
               SNAPSHOT DIFF COMPARISON (when >= 2 snapshots)
              =============================================================== */}
           {diffBundle && (
-            <div className="surface-card rounded-[18px] p-4 sm:p-5 space-y-4">
+            <div className="surface-card rounded-xl p-3 space-y-2.5">
               {/* Diff Header & Selectors */}
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="min-w-0 space-y-0.5">
-                  <h4 className="text-[14px] font-bold ink-primary">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-baseline gap-2 min-w-0">
+                  <h4 className="text-[13px] font-bold ink-primary">
                     So sánh biến động giữa 2 mốc
                   </h4>
-                  <div className="text-[11.5px] ink-muted tabular-nums">
+                  <span className="text-[11px] ink-muted tabular-nums">
                     {formatIsoDateDisplay(diffBundle.earlierSnap.gameDate)} →{" "}
                     {formatIsoDateDisplay(diffBundle.laterSnap.gameDate)}
-                  </div>
+                  </span>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <label className="surface-well rounded-xl px-3 py-1.5 inline-flex items-center gap-2 text-[12px]">
-                    <span className="text-[11px] font-semibold ink-muted shrink-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <label className="surface-well rounded-lg px-2.5 py-1 inline-flex items-center gap-1.5 text-[11.5px]">
+                    <span className="text-[10.5px] font-semibold ink-muted shrink-0">
                       Mốc đầu
                     </span>
                     <select
@@ -958,7 +954,7 @@ export function DevelopmentTrackerPanel({
                       onChange={(e) => handleSelectFromIdx(Number(e.target.value))}
                       style={{ colorScheme: dark ? "dark" : "light" }}
                       aria-label="Chọn mốc đầu"
-                      className="bg-transparent outline-none text-[12px] font-semibold ink-primary cursor-pointer tabular-nums"
+                      className="bg-transparent outline-none text-[11.5px] font-semibold ink-primary cursor-pointer tabular-nums"
                     >
                       {sorted.map((s, idx) => (
                         <option
@@ -976,10 +972,10 @@ export function DevelopmentTrackerPanel({
                     </select>
                   </label>
 
-                  <span className="text-[12px] font-bold ink-muted">→</span>
+                  <span className="text-[11.5px] font-bold ink-muted">→</span>
 
-                  <label className="surface-well rounded-xl px-3 py-1.5 inline-flex items-center gap-2 text-[12px]">
-                    <span className="text-[11px] font-semibold ink-muted shrink-0">
+                  <label className="surface-well rounded-lg px-2.5 py-1 inline-flex items-center gap-1.5 text-[11.5px]">
+                    <span className="text-[10.5px] font-semibold ink-muted shrink-0">
                       Mốc cuối
                     </span>
                     <select
@@ -987,7 +983,7 @@ export function DevelopmentTrackerPanel({
                       onChange={(e) => handleSelectToIdx(Number(e.target.value))}
                       style={{ colorScheme: dark ? "dark" : "light" }}
                       aria-label="Chọn mốc cuối"
-                      className="bg-transparent outline-none text-[12px] font-semibold ink-primary cursor-pointer tabular-nums"
+                      className="bg-transparent outline-none text-[11.5px] font-semibold ink-primary cursor-pointer tabular-nums"
                     >
                       {sorted.map((s, idx) => (
                         <option
@@ -1008,7 +1004,7 @@ export function DevelopmentTrackerPanel({
               </div>
 
               {diffBundle.sameSnapshot && (
-                <div className="surface-well rounded-[11px] px-3.5 py-2 flex items-center gap-2 text-[12px] ink-muted">
+                <div className="surface-well rounded-lg px-3 py-1.5 flex items-center gap-2 text-[11.5px] ink-muted">
                   <Info className="w-3.5 h-3.5 text-accent shrink-0" />
                   <span>
                     Đang chọn cùng một mốc — hãy chọn 2 mốc khác nhau để xem chi
@@ -1018,64 +1014,64 @@ export function DevelopmentTrackerPanel({
               )}
 
               {/* 4 Summary KPI Tiles */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-                <div className="surface-well rounded-[14px] p-3.5 space-y-1 min-w-0">
-                  <div className="text-[11px] font-semibold ink-muted truncate">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+                <div className="surface-well rounded-xl px-3 py-2 space-y-0.5 min-w-0">
+                  <div className="text-[10.5px] font-semibold ink-muted truncate">
                     Thay đổi CA
                   </div>
                   <div
-                    className={`text-[21px] font-extrabold leading-tight tabular-nums ${deltaToneClass(
+                    className={`text-[18px] font-extrabold leading-tight tabular-nums ${deltaToneClass(
                       diffBundle.diff.caDelta,
                       dark
                     )}`}
                   >
                     {formatSignedDelta(diffBundle.diff.caDelta)}
                   </div>
-                  <div className="text-[11px] ink-muted tabular-nums">
+                  <div className="text-[10.5px] ink-muted tabular-nums">
                     {diffBundle.earlierSnap.ca} → {diffBundle.laterSnap.ca}
                   </div>
                 </div>
 
-                <div className="surface-well rounded-[14px] p-3.5 space-y-1 min-w-0">
-                  <div className="text-[11px] font-semibold ink-muted truncate">
+                <div className="surface-well rounded-xl px-3 py-2 space-y-0.5 min-w-0">
+                  <div className="text-[10.5px] font-semibold ink-muted truncate">
                     Thay đổi PA
                   </div>
                   <div
-                    className={`text-[21px] font-extrabold leading-tight tabular-nums ${deltaToneClass(
+                    className={`text-[18px] font-extrabold leading-tight tabular-nums ${deltaToneClass(
                       diffBundle.diff.paDelta,
                       dark
                     )}`}
                   >
                     {formatSignedDelta(diffBundle.diff.paDelta)}
                   </div>
-                  <div className="text-[11px] ink-muted tabular-nums truncate">
+                  <div className="text-[10.5px] ink-muted tabular-nums truncate">
                     {formatPotentialBadge(diffBundle.earlierSnap.pa).label} →{" "}
                     {formatPotentialBadge(diffBundle.laterSnap.pa).label}
                   </div>
                 </div>
 
-                <div className="surface-well rounded-[14px] p-3.5 space-y-1 min-w-0">
-                  <div className="text-[11px] font-semibold ink-muted truncate">
+                <div className="surface-well rounded-xl px-3 py-2 space-y-0.5 min-w-0">
+                  <div className="text-[10.5px] font-semibold ink-muted truncate">
                     Tổng biến động chỉ số
                   </div>
                   <div
-                    className={`text-[21px] font-extrabold leading-tight tabular-nums ${deltaToneClass(
+                    className={`text-[18px] font-extrabold leading-tight tabular-nums ${deltaToneClass(
                       diffBundle.diff.netAttrGain,
                       dark
                     )}`}
                   >
                     {formatSignedDelta(diffBundle.diff.netAttrGain)}
                   </div>
-                  <div className="text-[11px] ink-muted tabular-nums">
+                  <div className="text-[10.5px] ink-muted tabular-nums">
                     Tổng điểm tăng/giảm ròng
                   </div>
                 </div>
 
-                <div className="surface-well rounded-[14px] p-3.5 space-y-1 min-w-0">
-                  <div className="text-[11px] font-semibold ink-muted truncate">
+                <div className="surface-well rounded-xl px-3 py-2 space-y-0.5 min-w-0">
+                  <div className="text-[10.5px] font-semibold ink-muted truncate">
                     Số chỉ số thay đổi
                   </div>
-                  <div className="text-[15px] font-extrabold leading-tight tabular-nums flex flex-wrap items-center gap-1.5 pt-1">
+                  <div className="text-[14px] font-extrabold leading-tight tabular-nums flex flex-wrap items-center gap-1.5 pt-0.5">
                     <span
                       className={dark ? "text-emerald-300" : "text-emerald-700"}
                     >
@@ -1090,20 +1086,20 @@ export function DevelopmentTrackerPanel({
                       = {diffBundle.diff.unchangedCount}
                     </span>
                   </div>
-                  <div className="text-[11px] ink-muted tabular-nums">
+                  <div className="text-[10.5px] ink-muted tabular-nums">
                     Tăng · Giảm · Giữ nguyên
                   </div>
                 </div>
               </div>
 
               {/* 2-Column Attribute Diff Grid */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                 {/* Improved Column */}
-                <div className="surface-well rounded-[14px] p-3.5 space-y-2.5 min-w-0">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="inline-flex items-center gap-1.5 text-[12.5px] font-bold">
+                <div className="surface-well rounded-xl p-2.5 space-y-1.5 min-w-0">
+                  <div className="flex items-center justify-between gap-2 px-0.5">
+                    <div className="inline-flex items-center gap-1.5 text-[12px] font-bold">
                       <ArrowUpRight
-                        className={`w-4 h-4 ${
+                        className={`w-3.5 h-3.5 ${
                           dark ? "text-emerald-400" : "text-emerald-600"
                         }`}
                       />
@@ -1118,24 +1114,24 @@ export function DevelopmentTrackerPanel({
                   </div>
 
                   {diffBundle.diff.improved.length > 0 ? (
-                    <div className="space-y-1.5">
+                    <div className="space-y-1">
                       {diffBundle.diff.improved.map((attr) => (
                         <div
                           key={attr.name}
-                          className={`rounded-[10px] px-3 py-2 flex items-center justify-between gap-2.5 ${deltaPillBg(
+                          className={`rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 ${deltaPillBg(
                             attr.delta,
                             dark
                           )}`}
                         >
-                          <span className="text-[12.5px] font-semibold ink-primary truncate min-w-0">
+                          <span className="text-[12px] font-semibold ink-primary truncate min-w-0">
                             {attr.name}
                           </span>
                           <div className="flex items-center gap-2 shrink-0 tabular-nums">
-                            <span className="text-[11.5px] ink-secondary">
+                            <span className="text-[11px] ink-secondary">
                               {attr.from} → {attr.to}
                             </span>
                             <span
-                              className={`text-[12px] font-extrabold min-w-[28px] text-right ${
+                              className={`text-[11.5px] font-extrabold min-w-[26px] text-right ${
                                 dark ? "text-emerald-300" : "text-emerald-700"
                               }`}
                             >
@@ -1146,19 +1142,19 @@ export function DevelopmentTrackerPanel({
                       ))}
                     </div>
                   ) : (
-                    <div className="rounded-[10px] px-3 py-5 text-center text-[12px] ink-muted flex flex-col items-center gap-1">
-                      <Minus className="w-4 h-4 opacity-60" />
+                    <div className="rounded-lg px-2.5 py-3.5 text-center text-[11.5px] ink-muted flex flex-col items-center gap-1">
+                      <Minus className="w-3.5 h-3.5 opacity-60" />
                       <span>Không có chỉ số nào tăng giữa 2 mốc này.</span>
                     </div>
                   )}
                 </div>
 
                 {/* Declined Column */}
-                <div className="surface-well rounded-[14px] p-3.5 space-y-2.5 min-w-0">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="inline-flex items-center gap-1.5 text-[12.5px] font-bold">
+                <div className="surface-well rounded-xl p-2.5 space-y-1.5 min-w-0">
+                  <div className="flex items-center justify-between gap-2 px-0.5">
+                    <div className="inline-flex items-center gap-1.5 text-[12px] font-bold">
                       <ArrowDownRight
-                        className={`w-4 h-4 ${
+                        className={`w-3.5 h-3.5 ${
                           dark ? "text-rose-400" : "text-rose-600"
                         }`}
                       />
@@ -1171,24 +1167,24 @@ export function DevelopmentTrackerPanel({
                   </div>
 
                   {diffBundle.diff.declined.length > 0 ? (
-                    <div className="space-y-1.5">
+                    <div className="space-y-1">
                       {diffBundle.diff.declined.map((attr) => (
                         <div
                           key={attr.name}
-                          className={`rounded-[10px] px-3 py-2 flex items-center justify-between gap-2.5 ${deltaPillBg(
+                          className={`rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 ${deltaPillBg(
                             attr.delta,
                             dark
                           )}`}
                         >
-                          <span className="text-[12.5px] font-semibold ink-primary truncate min-w-0">
+                          <span className="text-[12px] font-semibold ink-primary truncate min-w-0">
                             {attr.name}
                           </span>
                           <div className="flex items-center gap-2 shrink-0 tabular-nums">
-                            <span className="text-[11.5px] ink-secondary">
+                            <span className="text-[11px] ink-secondary">
                               {attr.from} → {attr.to}
                             </span>
                             <span
-                              className={`text-[12px] font-extrabold min-w-[28px] text-right ${
+                              className={`text-[11.5px] font-extrabold min-w-[26px] text-right ${
                                 dark ? "text-rose-300" : "text-rose-700"
                               }`}
                             >
@@ -1199,8 +1195,8 @@ export function DevelopmentTrackerPanel({
                       ))}
                     </div>
                   ) : (
-                    <div className="rounded-[10px] px-3 py-5 text-center text-[12px] ink-muted flex flex-col items-center gap-1">
-                      <Minus className="w-4 h-4 opacity-60" />
+                    <div className="rounded-lg px-2.5 py-3.5 text-center text-[11.5px] ink-muted flex flex-col items-center gap-1">
+                      <Minus className="w-3.5 h-3.5 opacity-60" />
                       <span>Không có chỉ số nào sụt giảm giữa 2 mốc này.</span>
                     </div>
                   )}
@@ -1212,20 +1208,20 @@ export function DevelopmentTrackerPanel({
           {/* ===============================================================
               CHRONOLOGICAL SNAPSHOT HISTORY LIST (NEWEST FIRST)
              =============================================================== */}
-          <div className="surface-card rounded-[18px] overflow-hidden">
-            <div className="surface-elevated px-4 py-2.5 flex items-center justify-between gap-2">
-              <div className="inline-flex items-center gap-2 min-w-0">
+          <div className="surface-card rounded-xl overflow-hidden">
+            <div className="surface-elevated px-3.5 py-2 flex items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-1.5 min-w-0">
                 <History className="w-3.5 h-3.5 text-accent shrink-0" />
-                <span className="text-[11.5px] font-bold uppercase tracking-wider ink-secondary truncate">
+                <span className="text-[11px] font-bold uppercase tracking-wider ink-secondary truncate">
                   Lịch sử mốc đã lưu
                 </span>
               </div>
-              <span className="text-[11px] font-semibold ink-muted tabular-nums shrink-0">
+              <span className="text-[10.5px] font-semibold ink-muted tabular-nums shrink-0">
                 {reversed.length} bản ghi
               </span>
             </div>
 
-            <div className="p-2 space-y-1">
+            <div className="p-1.5 space-y-0.5">
               {reversed.map((snap, idx) => {
                 const attrCount = Object.keys(snap.attrs ?? {}).length;
                 const isDeleting = deletingId === snap.id;
@@ -1234,30 +1230,30 @@ export function DevelopmentTrackerPanel({
                 return (
                   <div
                     key={snap.id}
-                    className="row-zebra row-interactive rounded-[11px] px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+                    className="row-zebra row-interactive rounded-lg px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2"
                   >
-                    <div className="flex flex-wrap items-center gap-2 min-w-0">
-                      <span className="inline-flex items-center gap-1.5 text-[12.5px] font-bold ink-primary tabular-nums">
-                        <Calendar className="w-3.5 h-3.5 ink-muted shrink-0" />
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                      <span className="inline-flex items-center gap-1.5 text-[12px] font-bold ink-primary tabular-nums">
+                        <Calendar className="w-3 h-3 ink-muted shrink-0" />
                         {formatIsoDateDisplay(snap.gameDate)}
                       </span>
                       {idx === 0 && (
-                        <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10px] font-bold">
+                        <span className="px-1.5 py-0.5 rounded-full bg-accent-soft text-accent text-[10px] font-bold">
                           Mới nhất
                         </span>
                       )}
                       {snap.age !== undefined && (
-                        <span className="surface-elevated px-2 py-0.5 rounded-full text-[11px] font-semibold ink-secondary tabular-nums">
+                        <span className="surface-elevated px-1.5 py-0.5 rounded-full text-[10.5px] font-semibold ink-secondary tabular-nums">
                           {snap.age} tuổi
                         </span>
                       )}
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                      <span className="surface-elevated px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold ink-primary tabular-nums">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <span className="surface-elevated px-2 py-0.5 rounded-full text-[11px] font-semibold ink-primary tabular-nums">
                         CA {snap.ca || "—"} / PA {paBadge}
                       </span>
-                      <span className="text-[11.5px] ink-muted tabular-nums">
+                      <span className="text-[11px] ink-muted tabular-nums">
                         {attrCount} chỉ số
                       </span>
 
@@ -1267,16 +1263,16 @@ export function DevelopmentTrackerPanel({
                           disabled={deletingId !== null}
                           onClick={() => handleDelete(snap.id)}
                           title="Xóa mốc này"
-                          className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-[8px] text-[11.5px] font-semibold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                          className={`inline-flex items-center gap-1 h-6.5 px-2 rounded-md text-[11px] font-semibold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                             dark
                               ? "ink-muted hover:bg-rose-500/16 hover:text-rose-300"
                               : "ink-muted hover:bg-rose-500/14 hover:text-rose-700"
                           }`}
                         >
                           {isDeleting ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            <Loader2 className="w-3 h-3 animate-spin" />
                           ) : (
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <Trash2 className="w-3 h-3" />
                           )}
                           Xóa
                         </button>

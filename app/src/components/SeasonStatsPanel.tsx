@@ -77,7 +77,7 @@ const PercentileRadarSvg: React.FC<{
   axes: SeasonReportRadarAxis[];
   size?: number;
   dark: boolean;
-}> = ({ axes, size = 236, dark }) => {
+}> = ({ axes, size = 196, dark }) => {
   const count = axes.length;
   if (count < 3) return null;
 
@@ -219,31 +219,31 @@ const BreakdownCard: React.FC<{
   icon: React.ReactNode;
   rows: StatRowItem[];
 }> = ({ title, icon, rows }) => (
-  <div className="surface-card rounded-[16px] overflow-hidden flex flex-col">
-    <div className="surface-elevated px-4 py-2.5 flex items-center gap-2">
+  <div className="surface-card rounded-xl p-3 flex flex-col gap-2 min-w-0">
+    <div className="flex items-center gap-1.5 px-1">
       {icon}
-      <span className="text-[11.5px] font-bold uppercase tracking-wider ink-secondary">
+      <span className="text-[11px] font-bold uppercase tracking-wider ink-secondary truncate">
         {title}
       </span>
     </div>
-    <div className="p-2 space-y-0.5">
+    <div className="space-y-0.5">
       {rows.map((r) => (
         <div
           key={r.label}
-          className="row-zebra rounded-[9px] px-3 py-2 flex flex-col gap-1.5"
+          className="row-zebra rounded-lg px-2.5 py-1.5 flex flex-col gap-1"
         >
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-[12.5px] font-medium ink-secondary truncate">
+          <div className="flex items-center justify-between gap-2.5">
+            <span className="text-[12px] font-medium ink-secondary truncate">
               {r.label}
             </span>
             <div className="flex items-center gap-1.5 shrink-0 text-right">
               {r.sub && (
-                <span className="text-[11px] ink-muted tabular-nums">
+                <span className="text-[10.5px] ink-muted tabular-nums">
                   {r.sub}
                 </span>
               )}
               <span
-                className={`text-[13px] font-bold tabular-nums ${
+                className={`text-[12.5px] font-bold tabular-nums ${
                   r.toneClass ?? "ink-primary"
                 }`}
               >
@@ -252,7 +252,7 @@ const BreakdownCard: React.FC<{
             </div>
           </div>
           {r.pctBar !== undefined && (
-            <div className="h-[4px] rounded-full overflow-hidden surface-well">
+            <div className="h-[3.5px] rounded-full overflow-hidden surface-well">
               <div
                 className="h-full rounded-full transition-all duration-300"
                 style={{
@@ -373,27 +373,27 @@ export const SeasonStatsPanel: React.FC<SeasonStatsPanelProps> = ({
 
   if (loading && !effectiveStats) {
     return (
-      <div className="space-y-4 animate-enter" aria-busy="true">
-        <div className="surface-hero rounded-[18px] p-5 space-y-4">
-          <div className="flex items-center gap-4">
-            <div className="w-20 h-20 rounded-[16px] skeleton shrink-0" />
-            <div className="flex-1 space-y-2.5">
-              <div className="h-4 w-40 rounded skeleton" />
-              <div className="h-6 w-64 rounded skeleton" />
-              <div className="h-2.5 w-48 rounded-full skeleton" />
+      <div className="space-y-2.5 animate-enter min-w-0" aria-busy="true">
+        <div className="surface-hero rounded-xl px-4 py-3 space-y-2.5">
+          <div className="flex items-center gap-3">
+            <div className="w-14 h-14 rounded-xl skeleton shrink-0" />
+            <div className="flex-1 space-y-2">
+              <div className="h-3.5 w-36 rounded skeleton" />
+              <div className="h-5 w-52 rounded skeleton" />
+              <div className="h-1.5 w-44 rounded-full skeleton" />
             </div>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
             {Array.from({ length: 6 }).map((_, i) => (
-              <div key={i} className="h-16 rounded-[12px] skeleton" />
+              <div key={i} className="h-14 rounded-xl skeleton" />
             ))}
           </div>
         </div>
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="h-72 rounded-[16px] skeleton" />
-          <div className="h-72 rounded-[16px] skeleton" />
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
+          <div className="h-56 rounded-xl skeleton" />
+          <div className="h-56 rounded-xl skeleton" />
         </div>
-        <div className="flex items-center justify-center gap-2 text-[12px] ink-muted">
+        <div className="flex items-center justify-center gap-2 text-[11.5px] ink-muted">
           <Loader2 className="w-3.5 h-3.5 animate-spin text-accent" />
           <span>Đang phân tích thống kê mùa giải từ FM27...</span>
         </div>
@@ -403,14 +403,14 @@ export const SeasonStatsPanel: React.FC<SeasonStatsPanelProps> = ({
 
   if (error && !effectiveStats) {
     return (
-      <div className="surface-card rounded-[16px] p-10 text-center space-y-3 animate-enter">
+      <div className="surface-card rounded-xl py-6 px-4 text-center space-y-2.5 animate-enter">
         <AlertTriangle
-          className={`w-8 h-8 mx-auto ${
+          className={`w-7 h-7 mx-auto ${
             dark ? "text-rose-400" : "text-rose-600"
           }`}
         />
         <div
-          className={`text-[13.5px] font-semibold ${
+          className={`text-[13px] font-semibold ${
             dark ? "text-rose-400" : "text-rose-600"
           }`}
         >
@@ -420,7 +420,7 @@ export const SeasonStatsPanel: React.FC<SeasonStatsPanelProps> = ({
           type="button"
           disabled={!connected || loading}
           onClick={() => void loadStats()}
-          className="btn-tonal inline-flex items-center gap-1.5 h-8 px-4 rounded-[9px] text-[12px] font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+          className="btn-tonal inline-flex items-center gap-1.5 h-7 px-3 rounded-lg text-[11.5px] font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
           <span>Thử lại</span>
@@ -646,53 +646,55 @@ export const SeasonStatsPanel: React.FC<SeasonStatsPanelProps> = ({
   ];
 
   return (
-    <div className="space-y-4 animate-enter">
+    <div className="space-y-2.5 animate-enter min-w-0">
       {/* =================================================================
-          REPORT CARD HERO
+          COMPACT SEASON REPORT CARD HERO
          ================================================================= */}
-      <section className="surface-hero rounded-[18px] p-5 space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="flex items-center gap-4 min-w-0">
-            {/* Big Grade Badge */}
+      <section className="surface-hero rounded-xl px-4 py-3 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
+            {/* Crisp Grade Badge */}
             <div
-              className={`w-[84px] h-[84px] rounded-[16px] shrink-0 flex flex-col items-center justify-center ${gradeBadgeClass(
+              className={`w-14 h-14 rounded-xl shrink-0 flex flex-col items-center justify-center ${gradeBadgeClass(
                 report.grade,
                 dark
               )}`}
             >
-              <span className="text-[32px] leading-none font-extrabold tracking-tight tabular-nums">
+              <span className="text-[22px] leading-none font-extrabold tracking-tight tabular-nums">
                 {report.grade}
               </span>
-              <span className="text-[11px] font-bold tabular-nums mt-1 opacity-85">
+              <span className="text-[10px] font-bold tabular-nums mt-0.5 opacity-85">
                 {hasSeasonApps ? `${report.score}/100` : "Chưa đá"}
               </span>
             </div>
 
-            <div className="min-w-0 space-y-1.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-accent">
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10.5px] font-bold uppercase tracking-wider text-accent">
                   Báo cáo mùa giải FM27
                 </span>
-                <span className="px-2 py-0.5 rounded-full surface-elevated text-[10.5px] font-semibold ink-secondary">
+                <span className="px-2 py-0.5 rounded-full surface-elevated text-[10px] font-semibold ink-secondary">
                   {isGk ? "Thủ môn" : "Cầu thủ"}
                 </span>
               </div>
-              <h2 className="text-[19px] font-bold ink-primary truncate">
-                {effectiveStats.name || entityName}
-              </h2>
-              <div className="flex items-center gap-2.5 max-w-[260px]">
-                <div className="h-[6px] flex-1 rounded-full overflow-hidden surface-well">
-                  <div
-                    className="h-full rounded-full transition-all duration-300"
-                    style={{
-                      width: `${hasSeasonApps ? report.score : 0}%`,
-                      backgroundColor: gradeAccentColor(report.grade),
-                    }}
-                  />
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
+                <h2 className="text-[16px] font-bold ink-primary truncate leading-tight">
+                  {effectiveStats.name || entityName}
+                </h2>
+                <div className="flex items-center gap-2 w-44 sm:w-52 shrink-0">
+                  <div className="h-1.5 flex-1 rounded-full overflow-hidden surface-well">
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{
+                        width: `${hasSeasonApps ? report.score : 0}%`,
+                        backgroundColor: gradeAccentColor(report.grade),
+                      }}
+                    />
+                  </div>
+                  <span className="text-[11px] font-bold tabular-nums ink-secondary shrink-0">
+                    {hasSeasonApps ? `${report.score} điểm` : "0/100"}
+                  </span>
                 </div>
-                <span className="text-[11.5px] font-bold tabular-nums ink-secondary shrink-0">
-                  {hasSeasonApps ? `${report.score} điểm` : "0/100"}
-                </span>
               </div>
             </div>
           </div>
@@ -701,7 +703,7 @@ export const SeasonStatsPanel: React.FC<SeasonStatsPanelProps> = ({
             type="button"
             disabled={!connected || loading}
             onClick={() => void loadStats()}
-            className="btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] text-[12px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
+            className="btn-tonal inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
           >
             <RefreshCw
               className={`w-3.5 h-3.5 ${loading ? "animate-spin text-accent" : ""}`}
@@ -712,7 +714,7 @@ export const SeasonStatsPanel: React.FC<SeasonStatsPanelProps> = ({
 
         {error && (
           <div
-            className={`rounded-[11px] px-3 py-2 text-[12px] font-medium ${
+            className={`rounded-lg px-3 py-1.5 text-[11.5px] font-medium ${
               dark
                 ? "bg-rose-500/15 text-rose-300"
                 : "bg-rose-500/12 text-rose-700"
@@ -723,131 +725,131 @@ export const SeasonStatsPanel: React.FC<SeasonStatsPanelProps> = ({
         )}
 
         {!hasSeasonApps ? (
-          <div className="surface-well rounded-[14px] px-4 py-6 text-center space-y-1">
-            <div className="text-[13.5px] font-semibold ink-primary">
+          <div className="surface-well rounded-xl py-4 px-4 text-center space-y-0.5">
+            <div className="text-[13px] font-semibold ink-primary">
               Chưa ra sân trận nào trong mùa giải hiện tại (0 trận · 0 phút)
             </div>
-            <div className="text-[12px] ink-muted">
+            <div className="text-[11.5px] ink-muted">
               Khi cầu thủ có dữ liệu thi đấu chính thức, hệ thống sẽ tự chấm
               điểm Report Card (A+..F) và biểu đồ Radar 6 trục.
             </div>
           </div>
         ) : (
           <>
-            {/* Season Headline Strip */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-              <div className="surface-elevated rounded-[12px] px-3.5 py-2.5">
-                <div className="text-[10.5px] font-semibold uppercase tracking-wide ink-muted">
+            {/* Compact Season Headline Strip */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+              <div className="surface-elevated rounded-xl px-3 py-2">
+                <div className="text-[10px] font-semibold uppercase tracking-wide ink-muted">
                   Số trận
                 </div>
-                <div className="text-[20px] font-bold tabular-nums ink-primary mt-0.5">
+                <div className="text-[17px] font-bold tabular-nums ink-primary leading-tight mt-0.5">
                   {s.apps}
                 </div>
-                <div className="text-[10.5px] ink-muted tabular-nums">
+                <div className="text-[10px] ink-muted tabular-nums">
                   {s.starts} chính · {s.subs} dự bị
                 </div>
               </div>
 
-              <div className="surface-elevated rounded-[12px] px-3.5 py-2.5">
-                <div className="text-[10.5px] font-semibold uppercase tracking-wide ink-muted">
+              <div className="surface-elevated rounded-xl px-3 py-2">
+                <div className="text-[10px] font-semibold uppercase tracking-wide ink-muted">
                   Phút thi đấu
                 </div>
-                <div className="text-[20px] font-bold tabular-nums ink-primary mt-0.5">
+                <div className="text-[17px] font-bold tabular-nums ink-primary leading-tight mt-0.5">
                   {s.minutes.toLocaleString("en-US")}&apos;
                 </div>
-                <div className="text-[10.5px] ink-muted tabular-nums">
+                <div className="text-[10px] ink-muted tabular-nums">
                   {(s.minutes / 90).toFixed(1)} trận 90&apos;
                 </div>
               </div>
 
-              <div className="surface-elevated rounded-[12px] px-3.5 py-2.5">
-                <div className="text-[10.5px] font-semibold uppercase tracking-wide ink-muted">
+              <div className="surface-elevated rounded-xl px-3 py-2">
+                <div className="text-[10px] font-semibold uppercase tracking-wide ink-muted">
                   Điểm TB (ĐTB)
                 </div>
                 <div
-                  className={`text-[20px] font-bold tabular-nums mt-0.5 ${ratingToneClass(
+                  className={`text-[17px] font-bold tabular-nums leading-tight mt-0.5 ${ratingToneClass(
                     s.avgRating,
                     dark
                   )}`}
                 >
                   {s.avgRating > 0 ? s.avgRating.toFixed(2) : "—"}
                 </div>
-                <div className="text-[10.5px] ink-muted tabular-nums">
+                <div className="text-[10px] ink-muted tabular-nums">
                   {s.potm} lần POTM
                 </div>
               </div>
 
               {isGk ? (
                 <>
-                  <div className="surface-elevated rounded-[12px] px-3.5 py-2.5">
-                    <div className="text-[10.5px] font-semibold uppercase tracking-wide ink-muted">
+                  <div className="surface-elevated rounded-xl px-3 py-2">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide ink-muted">
                       Giữ sạch lưới
                     </div>
-                    <div className="text-[20px] font-bold tabular-nums text-accent mt-0.5">
+                    <div className="text-[17px] font-bold tabular-nums text-accent leading-tight mt-0.5">
                       {s.cleanSheets}
                     </div>
-                    <div className="text-[10.5px] ink-muted tabular-nums">
+                    <div className="text-[10px] ink-muted tabular-nums">
                       {s.apps > 0
                         ? `${Math.round((s.cleanSheets / s.apps) * 100)}% trận`
                         : "—"}
                     </div>
                   </div>
-                  <div className="surface-elevated rounded-[12px] px-3.5 py-2.5">
-                    <div className="text-[10.5px] font-semibold uppercase tracking-wide ink-muted">
+                  <div className="surface-elevated rounded-xl px-3 py-2">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide ink-muted">
                       Cứu thua
                     </div>
-                    <div className="text-[20px] font-bold tabular-nums ink-primary mt-0.5">
+                    <div className="text-[17px] font-bold tabular-nums ink-primary leading-tight mt-0.5">
                       {s.totalSaves}
                     </div>
-                    <div className="text-[10.5px] ink-muted tabular-nums">
+                    <div className="text-[10px] ink-muted tabular-nums">
                       {Math.round(s.savePct)}% cản phá
                     </div>
                   </div>
-                  <div className="surface-elevated rounded-[12px] px-3.5 py-2.5">
-                    <div className="text-[10.5px] font-semibold uppercase tracking-wide ink-muted">
+                  <div className="surface-elevated rounded-xl px-3 py-2">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide ink-muted">
                       xG cản phá
                     </div>
-                    <div className="text-[20px] font-bold tabular-nums ink-primary mt-0.5">
+                    <div className="text-[17px] font-bold tabular-nums ink-primary leading-tight mt-0.5">
                       {s.xgPrevented >= 0 ? "+" : ""}
                       {s.xgPrevented.toFixed(2)}
                     </div>
-                    <div className="text-[10.5px] ink-muted tabular-nums">
+                    <div className="text-[10px] ink-muted tabular-nums">
                       {s.conceded} bàn thua
                     </div>
                   </div>
                 </>
               ) : (
                 <>
-                  <div className="surface-elevated rounded-[12px] px-3.5 py-2.5">
-                    <div className="text-[10.5px] font-semibold uppercase tracking-wide ink-muted">
+                  <div className="surface-elevated rounded-xl px-3 py-2">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide ink-muted">
                       Bàn thắng
                     </div>
-                    <div className="text-[20px] font-bold tabular-nums text-accent mt-0.5">
+                    <div className="text-[17px] font-bold tabular-nums text-accent leading-tight mt-0.5">
                       {s.goals}
                     </div>
-                    <div className="text-[10.5px] ink-muted tabular-nums">
+                    <div className="text-[10px] ink-muted tabular-nums">
                       {g90.toFixed(2)} / 90&apos; · {s.xg.toFixed(1)} xG
                     </div>
                   </div>
-                  <div className="surface-elevated rounded-[12px] px-3.5 py-2.5">
-                    <div className="text-[10.5px] font-semibold uppercase tracking-wide ink-muted">
+                  <div className="surface-elevated rounded-xl px-3 py-2">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide ink-muted">
                       Kiến tạo
                     </div>
-                    <div className="text-[20px] font-bold tabular-nums ink-primary mt-0.5">
+                    <div className="text-[17px] font-bold tabular-nums ink-primary leading-tight mt-0.5">
                       {s.assists}
                     </div>
-                    <div className="text-[10.5px] ink-muted tabular-nums">
+                    <div className="text-[10px] ink-muted tabular-nums">
                       {a90.toFixed(2)} / 90&apos; · {s.xa.toFixed(1)} xA
                     </div>
                   </div>
-                  <div className="surface-elevated rounded-[12px] px-3.5 py-2.5">
-                    <div className="text-[10.5px] font-semibold uppercase tracking-wide ink-muted">
+                  <div className="surface-elevated rounded-xl px-3 py-2">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide ink-muted">
                       Đóng góp G+A
                     </div>
-                    <div className="text-[20px] font-bold tabular-nums ink-primary mt-0.5">
+                    <div className="text-[17px] font-bold tabular-nums ink-primary leading-tight mt-0.5">
                       {s.goals + s.assists}
                     </div>
-                    <div className="text-[10.5px] ink-muted tabular-nums">
+                    <div className="text-[10px] ink-muted tabular-nums">
                       {(g90 + a90).toFixed(2)} G+A / 90&apos;
                     </div>
                   </div>
@@ -855,14 +857,14 @@ export const SeasonStatsPanel: React.FC<SeasonStatsPanelProps> = ({
               )}
             </div>
 
-            {/* Last 5 Matches Form Pill Strip */}
-            <div className="surface-well rounded-[12px] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
-              <div className="inline-flex items-center gap-2 text-[12px] font-semibold ink-primary">
-                <Flame className="w-4 h-4 text-accent shrink-0" />
+            {/* Compact Last 5 Matches Form Pill Strip */}
+            <div className="surface-well rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold ink-primary">
+                <Flame className="w-3.5 h-3.5 text-accent shrink-0" />
                 <span>Phong độ 5 trận gần nhất</span>
               </div>
-              <div className="flex flex-wrap items-center gap-2 text-[12px] tabular-nums">
-                <span className="px-2.5 py-1 rounded-full surface-card font-bold inline-flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] tabular-nums">
+                <span className="px-2 py-0.5 rounded-full surface-card font-bold inline-flex items-center gap-1">
                   <span className="ink-muted font-medium">ĐTB:</span>
                   <span className={ratingToneClass(lastFive.rating, dark)}>
                     {lastFive.rating > 0 ? lastFive.rating.toFixed(2) : "—"}
@@ -870,16 +872,16 @@ export const SeasonStatsPanel: React.FC<SeasonStatsPanelProps> = ({
                 </span>
                 {!isGk && (
                   <>
-                    <span className="px-2.5 py-1 rounded-full surface-card font-semibold ink-primary">
+                    <span className="px-2 py-0.5 rounded-full surface-card font-semibold ink-primary">
                       {lastFive.goals} bàn
                     </span>
-                    <span className="px-2.5 py-1 rounded-full surface-card font-semibold ink-primary">
+                    <span className="px-2 py-0.5 rounded-full surface-card font-semibold ink-primary">
                       {lastFive.assists} kiến tạo
                     </span>
                   </>
                 )}
                 {(isGk || lastFive.cleanSheets > 0) && (
-                  <span className="px-2.5 py-1 rounded-full bg-accent-soft text-accent font-semibold">
+                  <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent font-semibold">
                     {lastFive.cleanSheets} giữ sạch lưới
                   </span>
                 )}
@@ -893,27 +895,27 @@ export const SeasonStatsPanel: React.FC<SeasonStatsPanelProps> = ({
           6-AXIS PERCENTILE RADAR + HIGHLIGHTS & CONCERNS
          ================================================================= */}
       {hasSeasonApps && (
-        <div className="grid grid-cols-1 lg:grid-cols-[340px_minmax(0,1fr)] gap-4 items-start">
+        <div className="grid grid-cols-1 lg:grid-cols-[296px_minmax(0,1fr)] gap-2.5 items-start">
           {/* 6-Axis Radar Card */}
-          <div className="surface-card rounded-[16px] p-4 space-y-3">
+          <div className="surface-card rounded-xl p-3 space-y-2">
             <div className="flex items-center justify-between">
-              <div className="inline-flex items-center gap-1.5 text-[11.5px] font-bold uppercase tracking-wider ink-secondary">
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider ink-secondary">
                 <Activity className="w-3.5 h-3.5 text-accent" />
                 <span>Biểu đồ hiệu suất (0–100)</span>
               </div>
-              <span className="text-[11px] font-semibold ink-muted">
+              <span className="text-[10.5px] font-semibold ink-muted">
                 6 trục
               </span>
             </div>
 
-            <div className="py-1">
-              <PercentileRadarSvg axes={report.radarAxes} dark={dark} />
+            <div className="py-0.5">
+              <PercentileRadarSvg axes={report.radarAxes} size={196} dark={dark} />
             </div>
 
-            <div className="space-y-1.5 pt-1">
+            <div className="space-y-1 pt-0.5">
               {report.radarAxes.map((axis) => (
-                <div key={axis.label} className="space-y-1">
-                  <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                <div key={axis.label} className="space-y-0.5">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
                     <span className="font-semibold ink-primary">
                       {axis.label}
                     </span>
@@ -924,7 +926,7 @@ export const SeasonStatsPanel: React.FC<SeasonStatsPanelProps> = ({
                       </strong>
                     </span>
                   </div>
-                  <div className="h-[4px] rounded-full overflow-hidden surface-well">
+                  <div className="h-[3.5px] rounded-full overflow-hidden surface-well">
                     <div
                       className="h-full rounded-full transition-all duration-300"
                       style={{
@@ -939,39 +941,39 @@ export const SeasonStatsPanel: React.FC<SeasonStatsPanelProps> = ({
           </div>
 
           {/* Highlights & Concerns */}
-          <div className="space-y-4">
+          <div className="space-y-2.5 min-w-0">
             {/* Highlights */}
-            <div className="surface-card rounded-[16px] p-4 space-y-3">
+            <div className="surface-card rounded-xl p-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="inline-flex items-center gap-2">
                   <div
-                    className={`w-7 h-7 rounded-[9px] flex items-center justify-center ${
+                    className={`w-6 h-6 rounded-lg flex items-center justify-center ${
                       dark
                         ? "bg-emerald-500/18 text-emerald-300"
                         : "bg-emerald-500/15 text-emerald-700"
                     }`}
                   >
-                    <TrendingUp className="w-4 h-4" />
+                    <TrendingUp className="w-3.5 h-3.5" />
                   </div>
-                  <h3 className="text-[13.5px] font-bold ink-primary">
+                  <h3 className="text-[13px] font-bold ink-primary">
                     Điểm nổi bật
                   </h3>
                 </div>
-                <span className="px-2 py-0.5 rounded-full surface-elevated text-[10.5px] font-bold tabular-nums ink-secondary">
+                <span className="px-2 py-0.5 rounded-full surface-elevated text-[10px] font-bold tabular-nums ink-secondary">
                   {report.highlights.length}
                 </span>
               </div>
 
               {report.highlights.length === 0 ? (
-                <div className="surface-well rounded-[11px] px-3.5 py-3 text-[12px] ink-muted">
+                <div className="surface-well rounded-lg px-3 py-2 text-[11.5px] ink-muted">
                   Chưa ghi nhận chỉ số vượt trội nổi bật trong mùa giải này.
                 </div>
               ) : (
-                <ul className="space-y-2">
+                <ul className="space-y-1.5">
                   {report.highlights.map((h, i) => (
                     <li
                       key={i}
-                      className="surface-well rounded-[11px] px-3.5 py-2.5 flex items-start gap-2.5 text-[12.5px] ink-primary"
+                      className="surface-well rounded-lg px-3 py-1.5 flex items-start gap-2 text-[12px] ink-primary"
                     >
                       <Sparkles
                         className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${
@@ -986,30 +988,30 @@ export const SeasonStatsPanel: React.FC<SeasonStatsPanelProps> = ({
             </div>
 
             {/* Concerns */}
-            <div className="surface-card rounded-[16px] p-4 space-y-3">
+            <div className="surface-card rounded-xl p-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="inline-flex items-center gap-2">
                   <div
-                    className={`w-7 h-7 rounded-[9px] flex items-center justify-center ${
+                    className={`w-6 h-6 rounded-lg flex items-center justify-center ${
                       dark
                         ? "bg-amber-500/18 text-amber-300"
                         : "bg-amber-500/16 text-amber-800"
                     }`}
                   >
-                    <AlertTriangle className="w-4 h-4" />
+                    <AlertTriangle className="w-3.5 h-3.5" />
                   </div>
-                  <h3 className="text-[13.5px] font-bold ink-primary">
+                  <h3 className="text-[13px] font-bold ink-primary">
                     Cần cải thiện
                   </h3>
                 </div>
-                <span className="px-2 py-0.5 rounded-full surface-elevated text-[10.5px] font-bold tabular-nums ink-secondary">
+                <span className="px-2 py-0.5 rounded-full surface-elevated text-[10px] font-bold tabular-nums ink-secondary">
                   {report.concerns.length}
                 </span>
               </div>
 
               {report.concerns.length === 0 ? (
                 <div
-                  className={`rounded-[11px] px-3.5 py-3 text-[12px] font-medium ${
+                  className={`rounded-lg px-3 py-2 text-[11.5px] font-medium ${
                     dark
                       ? "bg-emerald-500/12 text-emerald-300"
                       : "bg-emerald-500/12 text-emerald-700"
@@ -1019,11 +1021,11 @@ export const SeasonStatsPanel: React.FC<SeasonStatsPanelProps> = ({
                   mùa giải hiện tại.
                 </div>
               ) : (
-                <ul className="space-y-2">
+                <ul className="space-y-1.5">
                   {report.concerns.map((c, i) => (
                     <li
                       key={i}
-                      className="surface-well rounded-[11px] px-3.5 py-2.5 flex items-start gap-2.5 text-[12.5px] ink-primary"
+                      className="surface-well rounded-lg px-3 py-1.5 flex items-start gap-2 text-[12px] ink-primary"
                     >
                       <AlertTriangle
                         className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${
@@ -1043,7 +1045,7 @@ export const SeasonStatsPanel: React.FC<SeasonStatsPanelProps> = ({
       {/* =================================================================
           DETAILED SEASON & CAREER BREAKDOWN CARDS
          ================================================================= */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
         {hasSeasonApps && (
           <>
             <BreakdownCard

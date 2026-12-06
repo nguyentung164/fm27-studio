@@ -8994,7 +8994,7 @@ export default function App() {
         key={item.id}
         type="button"
         onClick={() => handleNavigate(item.id)}
-        className={`w-full h-[34px] flex items-center justify-between px-2.5 rounded-[9px] text-[13px] font-medium transition-colors cursor-pointer ${
+        className={`w-full h-8 flex items-center justify-between px-2.5 rounded-lg text-[12.5px] font-medium transition-colors cursor-pointer ${
           active
             ? "surface-elevated ink-primary font-semibold"
             : "ink-secondary hover:bg-[var(--bg-row-hover)] hover:text-[var(--ink-primary)]"
@@ -9002,7 +9002,7 @@ export default function App() {
       >
         <span className="inline-flex items-center gap-2.5 min-w-0">
           <Icon
-            className={`w-[15px] h-[15px] shrink-0 ${
+            className={`w-[14.5px] h-[14.5px] shrink-0 ${
               active ? "text-accent" : "opacity-75"
             } ${item.pulse ? "animate-pulse text-sky-400" : ""}`}
           />
@@ -9010,7 +9010,7 @@ export default function App() {
         </span>
         {item.badge && (
           <span
-            className={`px-1.5 py-0.5 rounded-full text-[10.5px] font-semibold tabular-nums ${
+            className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold tabular-nums leading-none ${
               active ? "bg-accent-soft text-accent" : "surface-well ink-muted"
             }`}
           >
@@ -9108,17 +9108,17 @@ export default function App() {
       className="h-screen w-screen overflow-hidden flex surface-canvas select-none"
     >
       {/* Tonal Navigation Sidebar */}
-      <aside className="w-[228px] shrink-0 flex flex-col surface-sidebar">
+      <aside className="w-[208px] shrink-0 flex flex-col surface-sidebar">
         {/* Sidebar Brand Header (NO fake traffic lights; macOS gets native 74px gutter) */}
         <div
           data-tauri-drag-region
-          className={`h-12 flex items-center justify-between shrink-0 ${
-            isMac ? "pl-[74px] pr-3" : "px-4"
+          className={`h-10 flex items-center justify-between shrink-0 ${
+            isMac ? "pl-[74px] pr-3" : "px-3"
           }`}
         >
           <div className="flex items-center gap-2 pointer-events-none">
             <span className="w-2.5 h-2.5 rounded-[4px] bg-accent shrink-0" />
-            <span className="text-[13.5px] font-bold tracking-tight ink-primary">
+            <span className="text-[13px] font-bold tracking-tight ink-primary">
               FM27 <span className="text-accent">Studio</span>
             </span>
           </div>
@@ -9130,43 +9130,43 @@ export default function App() {
         </div>
 
         {/* Spotlight Trigger */}
-        <div className="px-3 pb-3">
+        <div className="px-2.5 pb-2">
           <button
             type="button"
             onClick={() => setSpotlightOpen(true)}
-            className="surface-well w-full h-8 flex items-center justify-between px-2.5 rounded-[9px] text-[12px] ink-secondary hover:text-[var(--ink-primary)] transition-colors cursor-pointer"
+            className="surface-well w-full h-8 flex items-center justify-between px-2.5 rounded-lg text-[12px] ink-secondary hover:text-[var(--ink-primary)] transition-colors cursor-pointer"
           >
-            <span className="inline-flex items-center gap-2">
-              <Search className="w-3.5 h-3.5 opacity-75" />
-              <span>Tìm nhanh...</span>
+            <span className="inline-flex items-center gap-2 min-w-0">
+              <Search className="w-3.5 h-3.5 opacity-75 shrink-0" />
+              <span className="truncate">Tìm nhanh...</span>
             </span>
-            <kbd className="text-[10px] font-mono-code ink-muted">
+            <kbd className="text-[10px] font-mono-code ink-muted shrink-0">
               {isMac ? "⌘K" : "Ctrl+K"}
             </kbd>
           </button>
         </div>
 
         {/* Navigation Groups */}
-        <nav className="flex-1 px-2.5 space-y-5 overflow-y-auto">
+        <nav className="flex-1 px-2.5 overflow-y-auto no-scrollbar">
           <div className="space-y-0.5">
-            <div className="px-2.5 pb-1 text-[10.5px] font-semibold tracking-wide uppercase ink-muted">
+            <div className="px-2.5 mt-1 mb-1 text-[10px] font-semibold tracking-wider uppercase ink-muted">
               Quản lý Save
             </div>
             {navPrimary.map(renderNavBtn)}
           </div>
 
           <div className="space-y-0.5">
-            <div className="px-2.5 pb-1 text-[10.5px] font-semibold tracking-wide uppercase ink-muted">
+            <div className="px-2.5 mt-3 mb-1 text-[10px] font-semibold tracking-wider uppercase ink-muted">
               Công cụ nâng cao
             </div>
             {navTools.map(renderNavBtn)}
           </div>
         </nav>
 
-        {/* Live Bridge Connection Footer (Tonal Card) */}
-        <div className="p-3 pt-2">
-          <div className="surface-elevated rounded-[12px] px-3 py-2.5 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
+        {/* Live Bridge Connection Footer (Compact Tonal Card) */}
+        <div className="p-2.5 pt-1.5">
+          <div className="surface-elevated rounded-xl px-2.5 py-2 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
               <span
                 className={`w-2 h-2 rounded-full shrink-0 ${
                   isReady
@@ -9177,14 +9177,14 @@ export default function App() {
                 }`}
               />
               <div className="min-w-0">
-                <div className="text-[12px] font-semibold ink-primary truncate">
+                <div className="text-[11.5px] font-semibold ink-primary truncate leading-tight">
                   {isReady
                     ? status?.club?.name || "FM27 Live"
                     : isConnected
                     ? "Chờ Load Save"
                     : "Chưa kết nối"}
                 </div>
-                <div className="text-[10.5px] ink-muted truncate font-mono-code">
+                <div className="text-[10px] ink-muted truncate font-mono-code leading-tight mt-0.5">
                   {isReady
                     ? `Live C++ · v${status?.version || "1.0"}`
                     : "127.0.0.1:27027"}
@@ -9205,7 +9205,7 @@ export default function App() {
                   }
                 }
               }}
-              className="btn-ghost p-1.5 rounded-[8px] cursor-pointer shrink-0"
+              className="btn-ghost p-1 rounded-lg cursor-pointer shrink-0"
               title="Làm mới kết nối FM27 Bridge"
             >
               <RefreshCw
@@ -9220,24 +9220,24 @@ export default function App() {
 
       {/* Main Content Stage */}
       <div className="flex-1 flex flex-col min-w-0 surface-canvas">
-        {/* Unified 48px Titlebar (Tonal + Native Windows Controls on Win/Linux) */}
+        {/* Unified Slim 40px Titlebar (Tonal + Native Windows Controls on Win/Linux) */}
         <header
           data-tauri-drag-region
-          className="h-12 pl-5 pr-0 flex items-center justify-between shrink-0"
+          className="h-10 pl-4 pr-0 flex items-center justify-between shrink-0"
         >
           {/* Left Breadcrumb (pointer-events-none so dragging works seamlessly everywhere) */}
           <div
             data-tauri-drag-region
             className="flex items-center gap-1.5 min-w-0 pointer-events-none"
           >
-            <span className="text-[13px] font-semibold ink-primary pointer-events-none">
+            <span className="text-[12.5px] font-semibold ink-primary pointer-events-none truncate">
               {allNav.find((n) => n.id === tab)?.label}
             </span>
             {entity &&
               (tab === "editor" || tab === "club" || tab === "manager") && (
                 <>
                   <ChevronRight className="w-3.5 h-3.5 ink-muted shrink-0 pointer-events-none" />
-                  <span className="text-[13px] font-medium ink-secondary truncate max-w-[260px] pointer-events-none">
+                  <span className="text-[12.5px] font-medium ink-secondary truncate max-w-[240px] pointer-events-none">
                     {entity.name}
                   </span>
                 </>
@@ -9247,15 +9247,15 @@ export default function App() {
           {/* Right Toolbar + Native Window Controls */}
           <div className="flex items-center h-full">
             <div
-              className={`flex items-center gap-1.5 ${
-                isMac ? "pr-4" : "pr-3"
+              className={`flex items-center gap-1 ${
+                isMac ? "pr-4" : "pr-2.5"
               }`}
             >
               {/* Global 1-Click Sync Viewed Screen */}
               <button
                 type="button"
                 onClick={handleLoadViewed}
-                className="btn-tonal inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[8px] text-[12px] cursor-pointer whitespace-nowrap"
+                className="btn-tonal inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] cursor-pointer whitespace-nowrap"
                 title={`Đọc đối tượng bạn đang xem trong FM27 (${
                   isMac ? "⌘⇧V" : "Ctrl+Shift+V"
                 })`}
@@ -9268,7 +9268,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleToggleInstantMode}
-                className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[8px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap ${
                   instantMode
                     ? "bg-accent-soft text-accent"
                     : "btn-ghost ink-secondary"
@@ -9286,7 +9286,7 @@ export default function App() {
                 type="button"
                 data-tauri-drag-region="false"
                 onClick={() => handleToggleHudMode()}
-                className={`w-7 h-7 rounded-[8px] flex items-center justify-center transition cursor-pointer ${
+                className={`w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer ${
                   hudMode ? "bg-accent-soft text-accent" : "btn-ghost"
                 }`}
                 title={`Matchday HUD (${isMac ? "⌘⇧H" : "Ctrl+Shift+H"})`}
@@ -9299,7 +9299,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={togglePin}
-                className={`w-7 h-7 rounded-[8px] flex items-center justify-center transition cursor-pointer ${
+                className={`w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer ${
                   alwaysOnTop
                     ? "bg-accent-soft text-accent"
                     : "btn-ghost"
@@ -9318,7 +9318,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setThemeMenuOpen((o) => !o)}
-                  className={`w-7 h-7 rounded-[8px] flex items-center justify-center transition cursor-pointer ${
+                  className={`w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer ${
                     themeMenuOpen
                       ? "bg-accent-soft text-accent"
                       : "btn-ghost"
@@ -9331,21 +9331,21 @@ export default function App() {
                 {themeMenuOpen && (
                   <div
                     role="menu"
-                    className="animate-enter surface-modal absolute right-0 top-9 z-50 w-[236px] rounded-[14px] p-3.5 space-y-3.5"
+                    className="animate-enter surface-modal absolute right-0 top-8 z-50 w-[232px] rounded-2xl p-3 space-y-3"
                   >
                     {/* Appearance Switch */}
                     <div className="space-y-1.5">
-                      <div className="text-[10.5px] font-semibold uppercase tracking-wide ink-muted">
+                      <div className="text-[10px] font-semibold uppercase tracking-wider ink-muted">
                         Chế độ hiển thị
                       </div>
-                      <div className="surface-well grid grid-cols-2 p-1 rounded-[10px] gap-1">
+                      <div className="surface-well grid grid-cols-2 p-1 rounded-xl gap-1">
                         <button
                           type="button"
                           onClick={() => {
                             setDark(true);
                             setThemeMenuOpen(false);
                           }}
-                          className={`h-7 rounded-[7px] text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                          className={`h-7 rounded-lg text-[11.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
                             dark
                               ? "surface-card ink-primary"
                               : "ink-secondary hover:text-[var(--ink-primary)]"
@@ -9360,7 +9360,7 @@ export default function App() {
                             setDark(false);
                             setThemeMenuOpen(false);
                           }}
-                          className={`h-7 rounded-[7px] text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                          className={`h-7 rounded-lg text-[11.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
                             !dark
                               ? "surface-card ink-primary"
                               : "ink-secondary hover:text-[var(--ink-primary)]"
@@ -9374,7 +9374,7 @@ export default function App() {
 
                     {/* Accent Swatches */}
                     <div className="space-y-1.5">
-                      <div className="text-[10.5px] font-semibold uppercase tracking-wide ink-muted">
+                      <div className="text-[10px] font-semibold uppercase tracking-wider ink-muted">
                         Màu nhấn Studio
                       </div>
                       <div className="grid grid-cols-2 gap-1.5">
@@ -9385,14 +9385,14 @@ export default function App() {
                               key={t.id}
                               type="button"
                               onClick={() => setAccent(t.id)}
-                              className={`flex items-center gap-2 px-2.5 py-2 rounded-[9px] text-left transition cursor-pointer ${
+                              className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left transition cursor-pointer ${
                                 selected
                                   ? "surface-elevated ink-primary font-semibold"
                                   : "btn-ghost ink-secondary"
                               }`}
                             >
                               <span
-                                className="w-4 h-4 rounded-full flex items-center justify-center shrink-0"
+                                className="w-3.5 h-3.5 rounded-full flex items-center justify-center shrink-0"
                                 style={{ backgroundColor: t.swatch }}
                               >
                                 {selected && (
@@ -9414,37 +9414,37 @@ export default function App() {
 
             {/* Native-Style Windows / Linux Window Controls (flush top-right) */}
             {!isMac && (
-              <div className="flex items-stretch h-12 shrink-0">
+              <div className="flex items-stretch h-10 shrink-0">
                 <button
                   type="button"
                   onClick={() => desktopApi.minimize().catch(() => {})}
-                  className="w-[46px] h-12 flex items-center justify-center ink-secondary hover:bg-[var(--bg-row-hover)] hover:text-[var(--ink-primary)] transition-colors cursor-pointer"
+                  className="w-[42px] h-10 flex items-center justify-center ink-secondary hover:bg-[var(--bg-row-hover)] hover:text-[var(--ink-primary)] transition-colors cursor-pointer"
                   title="Thu nhỏ"
                   aria-label="Thu nhỏ"
                 >
-                  <Minus className="w-4 h-4 stroke-[1.75]" />
+                  <Minus className="w-3.5 h-3.5 stroke-[1.75]" />
                 </button>
                 <button
                   type="button"
                   onClick={() => desktopApi.toggleMaximize().catch(() => {})}
-                  className="w-[46px] h-12 flex items-center justify-center ink-secondary hover:bg-[var(--bg-row-hover)] hover:text-[var(--ink-primary)] transition-colors cursor-pointer"
+                  className="w-[42px] h-10 flex items-center justify-center ink-secondary hover:bg-[var(--bg-row-hover)] hover:text-[var(--ink-primary)] transition-colors cursor-pointer"
                   title={isMaximized ? "Khôi phục kích thước" : "Phóng to"}
                   aria-label={isMaximized ? "Khôi phục kích thước" : "Phóng to"}
                 >
                   {isMaximized ? (
-                    <Copy className="w-3.5 h-3.5 stroke-[1.75]" />
+                    <Copy className="w-3 h-3 stroke-[1.75]" />
                   ) : (
-                    <Square className="w-3.5 h-3.5 stroke-[1.75]" />
+                    <Square className="w-3 h-3 stroke-[1.75]" />
                   )}
                 </button>
                 <button
                   type="button"
                   onClick={() => desktopApi.close().catch(() => {})}
-                  className="w-[46px] h-12 flex items-center justify-center ink-secondary hover:bg-[#e81123] hover:text-white transition-colors cursor-pointer"
+                  className="w-[42px] h-10 flex items-center justify-center ink-secondary hover:bg-[#e81123] hover:text-white transition-colors cursor-pointer"
                   title="Đóng"
                   aria-label="Đóng"
                 >
-                  <X className="w-4 h-4 stroke-[1.75]" />
+                  <X className="w-3.5 h-3.5 stroke-[1.75]" />
                 </button>
               </div>
             )}
@@ -9452,7 +9452,7 @@ export default function App() {
         </header>
 
         {/* Scrollable Workspace */}
-        <main className="flex-1 overflow-y-auto px-6 py-5 select-text">
+        <main className="flex-1 overflow-y-auto px-4 py-3.5 md:px-5 md:py-3.5 select-text">
           <div key={tab} className="animate-enter max-w-[1280px] mx-auto">
             {tab === "dashboard" && (
               <DashboardView

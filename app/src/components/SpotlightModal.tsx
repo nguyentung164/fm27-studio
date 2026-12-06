@@ -748,16 +748,16 @@ export const SpotlightModal: React.FC<SpotlightModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[10vh] px-4 bg-black/55 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-start justify-center pt-[9vh] px-4 bg-black/55 backdrop-blur-sm"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="animate-enter surface-modal w-full max-w-[580px] rounded-[18px] overflow-hidden"
+        className="animate-enter surface-modal w-full max-w-[540px] rounded-2xl overflow-hidden"
       >
         {/* Search Input Header */}
-        <div className="p-3 pb-2">
-          <div className="surface-well flex items-center gap-3 px-3.5 h-11 rounded-[12px]">
+        <div className="p-2.5 pb-1.5">
+          <div className="surface-well flex items-center gap-2.5 px-3 h-10 rounded-xl">
             <Search className="w-4 h-4 text-accent shrink-0" />
             <input
               ref={inputRef}
@@ -768,25 +768,25 @@ export const SpotlightModal: React.FC<SpotlightModalProps> = ({
                   ? "Tìm cầu thủ, CLB toàn cầu FM27, hồ sơ hoặc lệnh..."
                   : "Tìm cầu thủ, hồ sơ đã sửa, mục hoặc lệnh FM27..."
               }
-              className="flex-1 bg-transparent outline-none text-[14px] font-medium ink-primary placeholder:text-[var(--ink-muted)]"
+              className="flex-1 min-w-0 bg-transparent outline-none text-[13.5px] font-medium ink-primary placeholder:text-[var(--ink-muted)]"
             />
-            <kbd className="surface-elevated px-1.5 py-0.5 rounded-md text-[10px] font-mono-code ink-muted">
+            <kbd className="surface-elevated px-1.5 py-0.5 rounded-md text-[10px] font-mono-code ink-muted shrink-0">
               ESC
             </kbd>
           </div>
         </div>
 
         {/* Results List */}
-        <div className="max-h-[410px] overflow-y-auto px-3 pb-3 space-y-3">
+        <div className="max-h-[385px] overflow-y-auto px-2.5 pb-2.5 space-y-2">
           {rows.length === 0 ? (
-            <div className="py-12 px-4 text-center space-y-2">
-              <div className="w-10 h-10 rounded-[12px] surface-elevated mx-auto flex items-center justify-center ink-muted">
+            <div className="py-10 px-4 text-center space-y-1.5">
+              <div className="w-9 h-9 rounded-xl surface-elevated mx-auto flex items-center justify-center ink-muted">
                 <Search className="w-4 h-4" />
               </div>
-              <div className="text-[13.5px] font-semibold ink-primary">
+              <div className="text-[13px] font-semibold ink-primary">
                 Không tìm thấy kết quả cho &ldquo;{query.trim()}&rdquo;
               </div>
-              <div className="text-[12px] ink-secondary">
+              <div className="text-[11.5px] ink-secondary">
                 Thử gõ không dấu tên cầu thủ, UID, mục điều hướng hoặc tên lệnh nhanh.
               </div>
             </div>
@@ -799,7 +799,7 @@ export const SpotlightModal: React.FC<SpotlightModalProps> = ({
 
               return (
                 <div key={groupKey} className="space-y-0.5">
-                  <div className="px-2.5 py-1 text-[10.5px] font-semibold ink-muted uppercase tracking-wide flex items-center gap-1.5">
+                  <div className="px-2.5 py-0.5 text-[10px] font-bold ink-muted uppercase tracking-wider flex items-center gap-1.5">
                     <GroupIcon className="w-3 h-3 opacity-80" />
                     <span>{meta.label}</span>
                   </div>
@@ -827,7 +827,7 @@ export const SpotlightModal: React.FC<SpotlightModalProps> = ({
                         onClick={() => {
                           if (!isDisabled) r.run();
                         }}
-                        className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-[11px] text-left transition-colors ${
+                        className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-left transition-colors ${
                           isDisabled
                             ? "opacity-50 cursor-not-allowed ink-secondary"
                             : active
@@ -838,7 +838,7 @@ export const SpotlightModal: React.FC<SpotlightModalProps> = ({
                         <div className="flex items-center gap-2.5 min-w-0 flex-1">
                           {RowIcon && (
                             <div
-                              className={`w-7 h-7 rounded-[8px] flex items-center justify-center shrink-0 ${
+                              className={`w-6.5 h-6.5 rounded-lg flex items-center justify-center shrink-0 ${
                                 active && !isDisabled
                                   ? "bg-accent-soft text-accent"
                                   : "surface-well ink-secondary"
@@ -852,19 +852,19 @@ export const SpotlightModal: React.FC<SpotlightModalProps> = ({
                             </div>
                           )}
                           <div className="min-w-0">
-                            <div className="text-[13px] font-semibold truncate">
+                            <div className="text-[12.5px] font-semibold truncate leading-tight">
                               {r.title}
                             </div>
-                            <div className="text-[11px] ink-secondary truncate tabular-nums">
+                            <div className="text-[10.5px] ink-secondary truncate tabular-nums leading-tight mt-0.5">
                               {r.subtitle}
                             </div>
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-1.5 shrink-0 text-[11px] font-semibold tabular-nums">
+                        <div className="flex items-center gap-1 shrink-0 text-[10.5px] font-semibold tabular-nums">
                           {r.badge && (
                             <span
-                              className={`px-2 py-0.5 rounded-full ${
+                              className={`px-2 py-0.5 rounded-full leading-none ${
                                 isDisabled
                                   ? "surface-well ink-muted"
                                   : "bg-accent-soft text-accent"
@@ -875,7 +875,7 @@ export const SpotlightModal: React.FC<SpotlightModalProps> = ({
                           )}
                           {r.badge2 && (
                             <span
-                              className={`px-2 py-0.5 rounded-full ${
+                              className={`px-2 py-0.5 rounded-full leading-none ${
                                 dark
                                   ? "bg-sky-500/15 text-sky-300"
                                   : "bg-sky-500/12 text-sky-700"
@@ -894,14 +894,27 @@ export const SpotlightModal: React.FC<SpotlightModalProps> = ({
           )}
         </div>
 
-        {/* Footer */}
-        <div className="surface-well px-4 py-2 flex items-center justify-between text-[11px] ink-muted">
-          <div className="flex items-center gap-3.5">
-            <span>↑↓ Chọn</span>
+        {/* Sleek Keyboard Hint Footer */}
+        <div className="surface-well px-3.5 py-1.5 flex items-center justify-between text-[10.5px] ink-muted">
+          <div className="flex items-center gap-3">
             <span className="inline-flex items-center gap-1">
-              <CornerDownLeft className="w-3 h-3" /> Mở
+              <kbd className="surface-elevated px-1 py-0.5 rounded text-[9.5px] font-mono-code leading-none">
+                ↑↓
+              </kbd>
+              <span>Chọn</span>
             </span>
-            <span>ESC Đóng</span>
+            <span className="inline-flex items-center gap-1">
+              <kbd className="surface-elevated px-1 py-0.5 rounded text-[9.5px] font-mono-code leading-none inline-flex items-center">
+                <CornerDownLeft className="w-2.5 h-2.5" />
+              </kbd>
+              <span>Mở</span>
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <kbd className="surface-elevated px-1 py-0.5 rounded text-[9.5px] font-mono-code leading-none">
+                ESC
+              </kbd>
+              <span>Đóng</span>
+            </span>
           </div>
           <span className="font-semibold ink-secondary">
             FM27 Studio Spotlight

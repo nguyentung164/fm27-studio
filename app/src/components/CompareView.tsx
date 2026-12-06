@@ -92,7 +92,7 @@ const COMPARE_TABS: Array<{ id: CompareCategory; label: string }> = [
   { id: "hidden", label: "Chỉ số ẩn" },
   { id: "positions", label: "Vị trí" },
   { id: "fitness", label: "Thể lực" },
-  { id: "diff", label: "Chỉ khác biệt (Diff)" },
+  { id: "diff", label: "Chỉ khác biệt" },
 ];
 
 const SUBGROUP_LABELS: Record<string, { label: string; weight: number }> = {
@@ -442,45 +442,45 @@ const PlayerPicker: React.FC<PlayerPickerProps> = ({
   const dotTone = slotTone === "accent" ? "bg-accent" : "bg-sky-400";
 
   return (
-    <div ref={containerRef} className="relative flex-1 min-w-[230px]">
+    <div ref={containerRef} className="relative flex-1 min-w-0">
       <button
         type="button"
         disabled={disabled}
+        title={
+          selected
+            ? `${selected.name}${selected.position ? ` · ${selected.position}` : ""} · CA ${selected.ca} / PA ${formatPotentialBadge(selected.pa).label}`
+            : undefined
+        }
         onClick={() => {
           if (disabled) return;
           setOpen((o) => !o);
         }}
-        className="w-full surface-well hover:bg-[var(--bg-well-focus)] rounded-[12px] px-3.5 py-2.5 flex items-center justify-between gap-3 text-left transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+        className="w-full surface-well hover:bg-[var(--bg-well-focus)] rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 text-left transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed min-w-0"
       >
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
           <span
-            className={`px-2 py-0.5 rounded-[7px] text-[11px] font-bold uppercase tracking-wider inline-flex items-center gap-1.5 shrink-0 ${badgeTone}`}
+            className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider inline-flex items-center gap-1 shrink-0 ${badgeTone}`}
           >
             <span className={`w-1.5 h-1.5 rounded-full ${dotTone}`} />
             {label}
           </span>
 
           {selected ? (
-            <div className="min-w-0">
-              <div className="text-[13.5px] font-bold ink-primary truncate">
+            <div className="flex items-baseline gap-2 min-w-0 flex-1">
+              <span className="text-[12.5px] font-bold ink-primary truncate min-w-0">
                 {selected.name}
-              </div>
-              <div className="flex items-center gap-2 text-[11px] ink-muted tabular-nums">
-                {selected.position && (
-                  <span className="font-semibold">{selected.position}</span>
-                )}
-                <span>
-                  CA {selected.ca} · PA {formatPotentialBadge(selected.pa).label}
-                </span>
-              </div>
+              </span>
+              <span className="text-[10.5px] ink-muted tabular-nums shrink-0 hidden md:inline">
+                CA {selected.ca} · PA {formatPotentialBadge(selected.pa).label}
+              </span>
             </div>
           ) : (
-            <span className="text-[13px] ink-muted">Chọn cầu thủ...</span>
+            <span className="text-[12px] ink-muted">Chọn cầu thủ...</span>
           )}
         </div>
 
         <ChevronDown
-          className={`w-4 h-4 ink-muted shrink-0 transition-transform ${
+          className={`w-3.5 h-3.5 ink-muted shrink-0 transition-transform ${
             open ? "rotate-180" : ""
           }`}
         />
@@ -489,9 +489,9 @@ const PlayerPicker: React.FC<PlayerPickerProps> = ({
       {open && !disabled && (
         <div
           onKeyDown={handleDropdownKeyDown}
-          className="surface-modal rounded-[14px] p-2 absolute left-0 right-0 top-[calc(100%+6px)] z-40 animate-enter"
+          className="surface-modal rounded-xl p-1.5 absolute left-0 right-0 top-[calc(100%+5px)] z-40 animate-enter"
         >
-          <div className="surface-well flex items-center gap-2 h-8 px-2.5 rounded-[9px] mb-1.5">
+          <div className="surface-well flex items-center gap-2 h-7.5 px-2.5 rounded-lg mb-1.5">
             <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
             <input
               ref={inputRef}
@@ -512,9 +512,9 @@ const PlayerPicker: React.FC<PlayerPickerProps> = ({
             )}
           </div>
 
-          <div className="max-h-64 overflow-y-auto space-y-0.5 pr-0.5">
+          <div className="max-h-60 overflow-y-auto space-y-0.5 pr-0.5">
             {filtered.length === 0 ? (
-              <div className="py-6 text-center text-[12px] ink-muted">
+              <div className="py-5 text-center text-[11.5px] ink-muted">
                 Không tìm thấy cầu thủ phù hợp
               </div>
             ) : (
@@ -532,7 +532,7 @@ const PlayerPicker: React.FC<PlayerPickerProps> = ({
                     onMouseEnter={() => setHighlightIdx(idx)}
                     onFocus={() => setHighlightIdx(idx)}
                     onClick={() => choosePlayer(p)}
-                    className={`w-full px-3 py-2 rounded-[9px] flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
+                    className={`w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
                       isSelected
                         ? "bg-accent-soft"
                         : isHighlighted
@@ -541,29 +541,29 @@ const PlayerPicker: React.FC<PlayerPickerProps> = ({
                     }`}
                   >
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1.5">
                         <span
-                          className={`text-[13px] font-semibold truncate ${
+                          className={`text-[12.5px] font-semibold truncate ${
                             isSelected ? "text-accent" : "ink-primary"
                           }`}
                         >
                           {p.name}
                         </span>
                         {isOther && (
-                          <span className="surface-well px-1.5 py-0.5 rounded-[5px] text-[10px] ink-muted shrink-0">
-                            Đang chọn bên kia · Hoán đổi
+                          <span className="surface-well px-1.5 py-0.5 rounded-md text-[9.5px] ink-muted shrink-0">
+                            Hoán đổi
                           </span>
                         )}
                       </div>
-                      <div className="text-[11px] ink-muted tabular-nums">
+                      <div className="text-[10.5px] ink-muted tabular-nums">
                         {p.position || "Cầu thủ"}
                         {p.squadNumber > 0 ? ` · #${p.squadNumber}` : ""} · UID #
                         {p.uid}
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0 font-mono-code text-[11.5px] tabular-nums">
-                      <span className="bg-accent-soft text-accent px-1.5 py-0.5 rounded-[6px] font-bold">
+                    <div className="flex items-center gap-1 shrink-0 font-mono-code text-[11px] tabular-nums">
+                      <span className="bg-accent-soft text-accent px-1.5 py-0.5 rounded-md font-bold">
                         {p.ca}
                       </span>
                       <span
@@ -572,7 +572,7 @@ const PlayerPicker: React.FC<PlayerPickerProps> = ({
                             ? `PA động ${formatPotentialBadge(p.pa).label}`
                             : undefined
                         }
-                        className={`px-1.5 py-0.5 rounded-[6px] font-semibold ${
+                        className={`px-1.5 py-0.5 rounded-md font-semibold ${
                           dark
                             ? "bg-sky-500/14 text-sky-400"
                             : "bg-sky-600/12 text-sky-700"
@@ -1072,32 +1072,31 @@ export const CompareView: React.FC<CompareViewProps> = ({
 
   if (allPlayers.length < 2) {
     return (
-      <div className="space-y-5 animate-enter">
-        <div className="surface-hero rounded-[18px] p-6">
-          <div className="flex items-start gap-4">
-            <div className="w-12 h-12 rounded-[14px] bg-accent-soft text-accent flex items-center justify-center shrink-0">
-              <Scale className="w-6 h-6" />
+      <div className="space-y-2.5 min-w-0 animate-enter">
+        <div className="surface-hero rounded-xl px-4 py-3">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-accent-soft text-accent flex items-center justify-center shrink-0">
+              <Scale className="w-4 h-4" />
             </div>
-            <div>
-              <h1 className="text-[22px] font-bold tracking-tight ink-primary">
+            <div className="min-w-0">
+              <h1 className="text-[15.5px] font-bold tracking-tight ink-primary">
                 So Sánh Cầu Thủ Trực Diện
               </h1>
-              <p className="text-[13.5px] ink-secondary mt-1">
-                Đặt hai cầu thủ cạnh nhau trên biểu đồ Radar chồng lớp, phân tích
-                từng chỉ số và sao chép nguyên bộ chỉ số chỉ với 1 click.
+              <p className="text-[12px] ink-secondary truncate">
+                Đặt hai cầu thủ cạnh nhau trên biểu đồ Radar chồng lớp, phân tích từng chỉ số và sao chép chỉ số 1-click.
               </p>
             </div>
           </div>
         </div>
 
-        <div className="surface-card rounded-[18px] py-14 px-6 text-center">
-          <div className="w-14 h-14 rounded-[16px] surface-elevated mx-auto flex items-center justify-center mb-4">
-            <Users className="w-7 h-7 ink-muted" />
+        <div className="surface-card rounded-xl py-8 px-5 text-center">
+          <div className="w-11 h-11 rounded-xl surface-elevated mx-auto flex items-center justify-center mb-3">
+            <Users className="w-5 h-5 ink-muted" />
           </div>
-          <h2 className="text-[16px] font-bold ink-primary">
+          <h2 className="text-[15px] font-bold ink-primary">
             Cần tối thiểu 2 cầu thủ để so sánh
           </h2>
-          <p className="text-[13px] ink-secondary mt-1.5 max-w-md mx-auto">
+          <p className="text-[12.5px] ink-secondary mt-1 max-w-md mx-auto">
             Hãy kết nối với FM27 và nạp danh sách Đội hình (Squad) hoặc chọn 2
             cầu thủ từ mục Đội hình để bắt đầu so sánh trực diện.
           </p>
@@ -1122,11 +1121,11 @@ export const CompareView: React.FC<CompareViewProps> = ({
   const heightB = entityB?.height ?? playerB?.height ?? 0;
 
   return (
-    <div className="space-y-5 animate-enter">
-      {/* 2-Player Picker Bar */}
-      <div className="surface-card rounded-[16px] p-4 flex flex-col md:flex-row items-stretch md:items-center gap-3">
+    <div className="space-y-2.5 min-w-0 animate-enter">
+      {/* Slim A/B Picker Bar */}
+      <div className="surface-card rounded-xl px-3 py-2 flex flex-col sm:flex-row items-stretch sm:items-center gap-2 min-w-0">
         <PlayerPicker
-          label="Cầu thủ A"
+          label="A"
           slotTone="accent"
           selected={playerA}
           otherRefKey={refB}
@@ -1137,16 +1136,16 @@ export const CompareView: React.FC<CompareViewProps> = ({
           dark={dark}
         />
 
-        <div className="flex items-center justify-center gap-2 shrink-0">
+        <div className="flex items-center justify-center gap-1 shrink-0">
           <button
             type="button"
             disabled={cloning}
             onClick={handleSwap}
             title="Hoán đổi Cầu thủ A và B"
             aria-label="Hoán đổi Cầu thủ A và B"
-            className="btn-tonal w-10 h-10 rounded-[11px] flex items-center justify-center cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+            className="btn-tonal w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
           >
-            <ArrowLeftRight className="w-4 h-4 text-accent" />
+            <ArrowLeftRight className="w-3.5 h-3.5 text-accent" />
           </button>
 
           <button
@@ -1159,16 +1158,16 @@ export const CompareView: React.FC<CompareViewProps> = ({
                 : "Tải lại dữ liệu mới nhất từ FM27"
             }
             aria-label="Tải lại dữ liệu mới nhất từ FM27"
-            className="btn-ghost w-10 h-10 rounded-[11px] flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            className="btn-ghost w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <RefreshCw
-              className={`w-4 h-4 ${isLoadingEither ? "animate-spin" : ""}`}
+              className={`w-3.5 h-3.5 ${isLoadingEither ? "animate-spin" : ""}`}
             />
           </button>
         </div>
 
         <PlayerPicker
-          label="Cầu thủ B"
+          label="B"
           slotTone="sky"
           selected={playerB}
           otherRefKey={refA}
@@ -1183,178 +1182,160 @@ export const CompareView: React.FC<CompareViewProps> = ({
       {/* Error Banner */}
       {loadError && (
         <div
-          className={`rounded-[14px] p-4 flex flex-wrap items-center justify-between gap-3 ${
+          className={`rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 ${
             dark
               ? "bg-rose-500/12 text-rose-300"
               : "bg-rose-600/10 text-rose-700"
           }`}
         >
-          <div className="flex items-center gap-2.5 text-[13px] font-medium">
+          <div className="flex items-center gap-2 text-[12px] font-medium">
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{loadError}</span>
           </div>
           <button
             type="button"
             onClick={handleForceRefresh}
-            className="btn-tonal h-8 px-3 rounded-[8px] text-[12px] cursor-pointer"
+            className="btn-tonal h-7 px-2.5 rounded-lg text-[11.5px] cursor-pointer"
           >
             Thử lại
           </button>
         </div>
       )}
 
-      {/* Top Visual Comparison Hero */}
-      <div className="surface-hero rounded-[18px] p-6">
+      {/* Ultra-Sleek Compact Hero Radar Card */}
+      <div className="surface-hero rounded-xl px-4 py-3 min-w-0">
         {isLoadingEither || !entityA || !entityB ? (
-          <div className="grid grid-cols-1 lg:grid-cols-[1fr_240px_1fr] gap-6 items-center">
-            <div className="space-y-3">
-              <div className="skeleton h-5 w-28 rounded-[7px]" />
-              <div className="skeleton h-7 w-48 rounded-[9px]" />
-              <div className="grid grid-cols-3 gap-2.5 pt-2">
-                <div className="skeleton h-16 rounded-[12px]" />
-                <div className="skeleton h-16 rounded-[12px]" />
-                <div className="skeleton h-16 rounded-[12px]" />
+          <div className="grid grid-cols-1 lg:grid-cols-[1fr_160px_1fr] gap-3 items-center">
+            <div className="space-y-2">
+              <div className="skeleton h-4 w-28 rounded-md" />
+              <div className="skeleton h-6 w-44 rounded-lg" />
+              <div className="flex items-center gap-1.5">
+                <div className="skeleton h-6 w-16 rounded-md" />
+                <div className="skeleton h-6 w-16 rounded-md" />
+                <div className="skeleton h-6 w-16 rounded-md" />
               </div>
-              <div className="skeleton h-9 w-36 rounded-[10px]" />
+              <div className="skeleton h-7 w-28 rounded-lg" />
             </div>
 
-            <div className="flex flex-col items-center gap-3">
-              <div className="skeleton w-[220px] h-[220px] rounded-full" />
-              <div className="skeleton h-4 w-40 rounded-full" />
+            <div className="flex flex-col items-center gap-2">
+              <div className="skeleton w-[126px] h-[126px] rounded-full" />
+              <div className="skeleton h-3.5 w-32 rounded-full" />
             </div>
 
-            <div className="space-y-3 lg:items-end flex flex-col">
-              <div className="skeleton h-5 w-28 rounded-[7px]" />
-              <div className="skeleton h-7 w-48 rounded-[9px]" />
-              <div className="grid grid-cols-3 gap-2.5 pt-2 w-full">
-                <div className="skeleton h-16 rounded-[12px]" />
-                <div className="skeleton h-16 rounded-[12px]" />
-                <div className="skeleton h-16 rounded-[12px]" />
+            <div className="space-y-2 lg:items-end flex flex-col">
+              <div className="skeleton h-4 w-28 rounded-md" />
+              <div className="skeleton h-6 w-44 rounded-lg" />
+              <div className="flex items-center gap-1.5">
+                <div className="skeleton h-6 w-16 rounded-md" />
+                <div className="skeleton h-6 w-16 rounded-md" />
+                <div className="skeleton h-6 w-16 rounded-md" />
               </div>
-              <div className="skeleton h-9 w-36 rounded-[10px]" />
+              <div className="skeleton h-7 w-28 rounded-lg" />
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-[1fr_auto_1fr] gap-6 items-center">
-            {/* Player A Card */}
-            <div className="p-1 space-y-4">
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-accent-soft text-accent text-[11px] font-bold uppercase tracking-wider">
-                    <span className="w-1.5 h-1.5 rounded-full bg-accent" />
-                    Cầu thủ A
+          <div className="grid grid-cols-1 lg:grid-cols-[1fr_auto_1fr] gap-3 items-center min-w-0">
+            {/* Player A Compact Identity + Inline Stat Badges */}
+            <div className="min-w-0 space-y-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10px] font-bold uppercase tracking-wider">
+                  <span className="w-1.5 h-1.5 rounded-full bg-accent" />
+                  Cầu thủ A
+                </span>
+                <span className="surface-well px-2 py-0.5 rounded-full text-[10.5px] font-semibold ink-secondary">
+                  {isGkA ? "Thủ môn" : playerA?.position || "Cầu thủ sân"}
+                </span>
+                {playerA && playerA.squadNumber > 0 && (
+                  <span className="font-mono-code text-[10.5px] ink-muted tabular-nums">
+                    #{playerA.squadNumber}
                   </span>
-                  <span className="surface-well px-2.5 py-0.5 rounded-full text-[11px] font-semibold ink-secondary">
-                    {isGkA
-                      ? "Thủ môn"
-                      : playerA?.position || "Cầu thủ sân"}
-                  </span>
-                  {playerA && playerA.squadNumber > 0 && (
-                    <span className="font-mono-code text-[11.5px] ink-muted tabular-nums">
-                      #{playerA.squadNumber}
-                    </span>
-                  )}
-                </div>
-
-                <h2 className="text-[21px] font-bold tracking-tight ink-primary mt-2 leading-tight">
-                  {nameA}
-                </h2>
-                <div className="text-[11.5px] font-mono-code ink-muted mt-0.5 tabular-nums">
+                )}
+                <span className="font-mono-code text-[10.5px] ink-muted tabular-nums">
                   UID #{entityA.uid}
-                  {avgA !== null && (
-                    <span className="ml-2 ink-secondary">
-                      · TB chỉ số {avgA.toFixed(1)}
-                    </span>
-                  )}
-                </div>
+                </span>
               </div>
 
-              <div className="grid grid-cols-3 gap-2.5">
-                <div className="surface-well rounded-[12px] px-3 py-2.5">
-                  <div className="text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
-                    CA
-                  </div>
-                  <div className="text-[20px] font-bold tabular-nums text-accent leading-tight mt-0.5">
-                    {caA}
-                  </div>
-                </div>
-                <div
-                  className="surface-well rounded-[12px] px-3 py-2.5"
+              <h2
+                className="text-[17px] font-extrabold tracking-tight ink-primary leading-tight truncate"
+                title={nameA}
+              >
+                {nameA}
+              </h2>
+
+              {/* Crisp Inline Stat Badges */}
+              <div className="flex flex-wrap items-center gap-1.5 tabular-nums">
+                <span className="px-2 py-0.5 rounded-md bg-accent-soft text-accent font-mono-code text-[11.5px] font-bold">
+                  CA {caA}
+                </span>
+                <span
                   title={paBadgeA.isDynamic ? `PA động ${paBadgeA.label}` : undefined}
+                  className={`px-2 py-0.5 rounded-md font-mono-code text-[11.5px] font-bold ${
+                    dark
+                      ? "bg-amber-500/14 text-amber-300"
+                      : "bg-amber-500/14 text-amber-700"
+                  }`}
                 >
-                  <div className="text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
-                    PA
-                  </div>
-                  <div
-                    className={`text-[20px] font-bold tabular-nums leading-tight mt-0.5 ${
-                      dark ? "text-amber-400" : "text-amber-600"
-                    }`}
-                  >
-                    {paA}
-                  </div>
-                  {paBadgeA.isDynamic && paBadgeA.rangeText && (
-                    <div className="text-[10px] font-mono-code ink-muted tabular-nums">
-                      {paBadgeA.rangeText}
-                    </div>
-                  )}
-                </div>
-                <div className="surface-well rounded-[12px] px-3 py-2.5">
-                  <div className="text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
-                    Chiều cao
-                  </div>
-                  <div className="text-[18px] font-bold tabular-nums ink-primary leading-tight mt-1">
-                    {heightA > 0 ? `${heightA} cm` : "—"}
-                  </div>
-                </div>
+                  PA {paA}
+                  {paBadgeA.isDynamic && paBadgeA.rangeText
+                    ? ` (${paBadgeA.rangeText})`
+                    : ""}
+                </span>
+                {heightA > 0 && (
+                  <span className="surface-well px-2 py-0.5 rounded-md text-[11px] font-semibold ink-primary">
+                    {heightA} cm
+                  </span>
+                )}
+                {avgA !== null && (
+                  <span className="surface-well px-2 py-0.5 rounded-md text-[11px] font-semibold ink-secondary">
+                    TB {avgA.toFixed(1)}
+                  </span>
+                )}
               </div>
 
               {playerA && (
                 <button
                   type="button"
                   onClick={() => onOpenPlayer(playerA)}
-                  className="btn-tonal h-9 px-3.5 rounded-[10px] text-[12.5px] inline-flex items-center gap-1.5 cursor-pointer"
+                  className="btn-tonal h-7 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  <ExternalLink className="w-3.5 h-3.5 ink-secondary" />
+                  <ExternalLink className="w-3 h-3 ink-secondary" />
                   <span>Mở Trình sửa</span>
                 </button>
               )}
             </div>
 
-            {/* Center Overlaid Dual-Polygon Radar + Legend + Clone Button */}
-            <div className="flex flex-col items-center justify-center gap-3.5 py-1">
+            {/* Center Dual-Polygon Radar (126px) + Compact Legend + Sleek Clone Pill */}
+            <div className="flex flex-col items-center justify-center gap-1.5 px-2 shrink-0">
               <AttributeRadar
                 axes={radarA}
                 compareAxes={radarB}
-                size={220}
+                size={126}
                 dark={dark}
               />
 
-              {/* Clear Color Legend */}
-              <div className="flex flex-wrap items-center justify-center gap-3 text-[12px]">
-                <span className="inline-flex items-center gap-1.5 font-semibold ink-primary">
-                  <span className="w-2.5 h-2.5 rounded-full bg-accent shrink-0" />
-                  <span className="max-w-[120px] truncate">{shortA}</span>
+              {/* Compact Color Legend */}
+              <div className="flex items-center justify-center gap-2 text-[11px]">
+                <span className="inline-flex items-center gap-1 font-semibold ink-primary">
+                  <span className="w-2 h-2 rounded-full bg-accent shrink-0" />
+                  <span className="max-w-[96px] truncate">{shortA}</span>
                 </span>
-                <span className="ink-muted text-[11px]">vs</span>
-                <span className="inline-flex items-center gap-1.5 font-semibold ink-primary">
-                  <span className="w-2.5 h-2.5 rounded-full bg-sky-400 shrink-0" />
-                  <span className="max-w-[120px] truncate">{shortB}</span>
+                <span className="ink-muted text-[10px]">vs</span>
+                <span className="inline-flex items-center gap-1 font-semibold ink-primary">
+                  <span className="w-2 h-2 rounded-full bg-sky-400 shrink-0" />
+                  <span className="max-w-[96px] truncate">{shortB}</span>
                 </span>
               </div>
 
               {isGkA !== isGkB && (
                 <div
-                  className={`px-3 py-1.5 rounded-[10px] text-[11px] font-medium inline-flex items-center gap-1.5 max-w-[290px] text-center leading-snug ${
+                  className={`px-2.5 py-1 rounded-lg text-[10px] font-medium inline-flex items-center gap-1 max-w-[240px] text-center leading-snug ${
                     dark
                       ? "bg-amber-500/15 text-amber-300"
                       : "bg-amber-500/14 text-amber-700"
                   }`}
                 >
-                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                  <span>
-                    So sánh chéo Thủ môn &amp; Cầu thủ sân — các chỉ số đặc thù
-                    sẽ lệch vai trò
-                  </span>
+                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                  <span>So sánh chéo Thủ môn &amp; Cầu thủ sân</span>
                 </div>
               )}
 
@@ -1365,53 +1346,53 @@ export const CompareView: React.FC<CompareViewProps> = ({
                   disabled={!connected || cloning || samePlayerSelected}
                   title={!connected ? "Chưa kết nối FM27" : undefined}
                   onClick={() => setConfirmClone(true)}
-                  className="btn-primary h-9 px-4 rounded-[10px] text-[12.5px] inline-flex items-center gap-2 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                  className="btn-primary py-1 px-3 rounded-lg text-[11.5px] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   {cloning ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   ) : (
-                    <Copy className="w-3.5 h-3.5" />
+                    <Copy className="w-3 h-3" />
                   )}
                   <span>Sao chép chỉ số A → B</span>
                 </button>
               ) : (
-                <div className="surface-elevated rounded-[12px] px-3 py-2.5 flex flex-col items-center gap-2 max-w-[290px] text-center">
-                  <span className="text-[11.5px] font-semibold ink-primary leading-snug">
+                <div className="surface-elevated rounded-xl px-2.5 py-2 flex flex-col items-center gap-1.5 max-w-[260px] text-center">
+                  <span className="text-[11px] font-semibold ink-primary leading-snug">
                     Ghi đè chỉ số từ {shortA} sang {shortB}?
-                    <span className="block text-[10.5px] font-normal ink-muted mt-0.5">
+                    <span className="block text-[10px] font-normal ink-muted mt-0.5">
                       Giá trị gốc của {shortB} sẽ tự động lưu vào Vault.
                     </span>
                   </span>
                   {isGkA !== isGkB && (
                     <div
-                      className={`w-full rounded-[8px] px-2.5 py-1.5 text-[10.5px] font-medium flex items-start gap-1.5 text-left leading-snug ${
+                      className={`w-full rounded-lg px-2 py-1 text-[10px] font-medium flex items-start gap-1 text-left leading-snug ${
                         dark
                           ? "bg-amber-500/16 text-amber-300"
                           : "bg-amber-500/14 text-amber-700"
                       }`}
                     >
-                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <AlertTriangle className="w-3 h-3 shrink-0 mt-0.5" />
                       <span>
-                        Cảnh báo: {shortA} là {isGkA ? "Thủ môn" : "Cầu thủ sân"}{" "}
-                        còn {shortB} là {isGkB ? "Thủ môn" : "Cầu thủ sân"} — chỉ
-                        những chỉ số chung mới được ghi đè.
+                        {shortA} là {isGkA ? "Thủ môn" : "Cầu thủ sân"} còn{" "}
+                        {shortB} là {isGkB ? "Thủ môn" : "Cầu thủ sân"} — chỉ ghi
+                        đè các chỉ số chung.
                       </span>
                     </div>
                   )}
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       disabled={cloning}
                       onClick={handleCloneConfirmed}
-                      className="btn-primary h-7 px-3 rounded-[8px] text-[12px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      className="btn-primary h-6.5 px-2.5 rounded-lg text-[11px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                     >
-                      <Check className="w-3.5 h-3.5" />
-                      <span>Xác nhận sao chép</span>
+                      <Check className="w-3 h-3" />
+                      <span>Xác nhận</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfirmClone(false)}
-                      className="btn-ghost h-7 px-2.5 rounded-[8px] text-[12px] cursor-pointer"
+                      className="btn-ghost h-6.5 px-2 rounded-lg text-[11px] cursor-pointer"
                     >
                       Hủy
                     </button>
@@ -1420,82 +1401,65 @@ export const CompareView: React.FC<CompareViewProps> = ({
               )}
             </div>
 
-            {/* Player B Card */}
-            <div className="p-1 space-y-4 lg:text-right">
-              <div>
-                <div className="flex flex-wrap items-center lg:justify-end gap-2">
-                  {playerB && playerB.squadNumber > 0 && (
-                    <span className="font-mono-code text-[11.5px] ink-muted tabular-nums">
-                      #{playerB.squadNumber}
-                    </span>
-                  )}
-                  <span className="surface-well px-2.5 py-0.5 rounded-full text-[11px] font-semibold ink-secondary">
-                    {isGkB
-                      ? "Thủ môn"
-                      : playerB?.position || "Cầu thủ sân"}
-                  </span>
-                  <span
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider ${skyBadge}`}
-                  >
-                    <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
-                    Cầu thủ B
-                  </span>
-                </div>
-
-                <h2 className="text-[21px] font-bold tracking-tight ink-primary mt-2 leading-tight">
-                  {nameB}
-                </h2>
-                <div className="text-[11.5px] font-mono-code ink-muted mt-0.5 tabular-nums">
+            {/* Player B Compact Identity + Inline Stat Badges */}
+            <div className="min-w-0 space-y-2 lg:text-right">
+              <div className="flex flex-wrap items-center lg:justify-end gap-1.5">
+                <span className="font-mono-code text-[10.5px] ink-muted tabular-nums">
                   UID #{entityB.uid}
-                  {avgB !== null && (
-                    <span className="ml-2 ink-secondary">
-                      · TB chỉ số {avgB.toFixed(1)}
-                    </span>
-                  )}
-                </div>
+                </span>
+                {playerB && playerB.squadNumber > 0 && (
+                  <span className="font-mono-code text-[10.5px] ink-muted tabular-nums">
+                    #{playerB.squadNumber}
+                  </span>
+                )}
+                <span className="surface-well px-2 py-0.5 rounded-full text-[10.5px] font-semibold ink-secondary">
+                  {isGkB ? "Thủ môn" : playerB?.position || "Cầu thủ sân"}
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${skyBadge}`}
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
+                  Cầu thủ B
+                </span>
               </div>
 
-              <div className="grid grid-cols-3 gap-2.5 text-left">
-                <div className="surface-well rounded-[12px] px-3 py-2.5">
-                  <div className="text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
-                    CA
-                  </div>
-                  <div
-                    className={`text-[20px] font-bold tabular-nums leading-tight mt-0.5 ${
-                      dark ? "text-sky-400" : "text-sky-600"
-                    }`}
-                  >
-                    {caB}
-                  </div>
-                </div>
-                <div
-                  className="surface-well rounded-[12px] px-3 py-2.5"
-                  title={paBadgeB.isDynamic ? `PA động ${paBadgeB.label}` : undefined}
+              <h2
+                className="text-[17px] font-extrabold tracking-tight ink-primary leading-tight truncate"
+                title={nameB}
+              >
+                {nameB}
+              </h2>
+
+              {/* Crisp Inline Stat Badges */}
+              <div className="flex flex-wrap items-center lg:justify-end gap-1.5 tabular-nums">
+                <span
+                  className={`px-2 py-0.5 rounded-md font-mono-code text-[11.5px] font-bold ${skyBadge}`}
                 >
-                  <div className="text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
-                    PA
-                  </div>
-                  <div
-                    className={`text-[20px] font-bold tabular-nums leading-tight mt-0.5 ${
-                      dark ? "text-amber-400" : "text-amber-600"
-                    }`}
-                  >
-                    {paB}
-                  </div>
-                  {paBadgeB.isDynamic && paBadgeB.rangeText && (
-                    <div className="text-[10px] font-mono-code ink-muted tabular-nums">
-                      {paBadgeB.rangeText}
-                    </div>
-                  )}
-                </div>
-                <div className="surface-well rounded-[12px] px-3 py-2.5">
-                  <div className="text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
-                    Chiều cao
-                  </div>
-                  <div className="text-[18px] font-bold tabular-nums ink-primary leading-tight mt-1">
-                    {heightB > 0 ? `${heightB} cm` : "—"}
-                  </div>
-                </div>
+                  CA {caB}
+                </span>
+                <span
+                  title={paBadgeB.isDynamic ? `PA động ${paBadgeB.label}` : undefined}
+                  className={`px-2 py-0.5 rounded-md font-mono-code text-[11.5px] font-bold ${
+                    dark
+                      ? "bg-amber-500/14 text-amber-300"
+                      : "bg-amber-500/14 text-amber-700"
+                  }`}
+                >
+                  PA {paB}
+                  {paBadgeB.isDynamic && paBadgeB.rangeText
+                    ? ` (${paBadgeB.rangeText})`
+                    : ""}
+                </span>
+                {heightB > 0 && (
+                  <span className="surface-well px-2 py-0.5 rounded-md text-[11px] font-semibold ink-primary">
+                    {heightB} cm
+                  </span>
+                )}
+                {avgB !== null && (
+                  <span className="surface-well px-2 py-0.5 rounded-md text-[11px] font-semibold ink-secondary">
+                    TB {avgB.toFixed(1)}
+                  </span>
+                )}
               </div>
 
               {playerB && (
@@ -1503,9 +1467,9 @@ export const CompareView: React.FC<CompareViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onOpenPlayer(playerB)}
-                    className="btn-tonal h-9 px-3.5 rounded-[10px] text-[12.5px] inline-flex items-center gap-1.5 cursor-pointer"
+                    className="btn-tonal h-7 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    <ExternalLink className="w-3.5 h-3.5 ink-secondary" />
+                    <ExternalLink className="w-3 h-3 ink-secondary" />
                     <span>Mở Trình sửa</span>
                   </button>
                 </div>
@@ -1515,9 +1479,9 @@ export const CompareView: React.FC<CompareViewProps> = ({
         )}
       </div>
 
-      {/* Head-to-Head Category Tabs + Search */}
-      <div className="surface-card rounded-[16px] p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5">
+      {/* Unified Filter Tabs + Search Bar */}
+      <div className="surface-card rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 min-w-0">
+        <div className="flex flex-wrap items-center gap-1">
           {COMPARE_TABS.map((tab) => {
             const active = activeTab === tab.id;
             const count = tabCounts[tab.id];
@@ -1526,7 +1490,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`h-8 px-3.5 rounded-[9px] text-[12.5px] font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                className={`h-7 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
                   active
                     ? "bg-accent"
                     : "surface-well ink-secondary hover:text-[var(--ink-primary)]"
@@ -1535,7 +1499,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
                 <span>{tab.label}</span>
                 {entityA && entityB && (
                   <span
-                    className={`font-mono-code text-[11px] tabular-nums ${
+                    className={`font-mono-code text-[10.5px] tabular-nums ${
                       active ? "opacity-90" : "opacity-70"
                     }`}
                   >
@@ -1547,14 +1511,14 @@ export const CompareView: React.FC<CompareViewProps> = ({
           })}
         </div>
 
-        <div className="surface-well flex items-center gap-2 h-8 px-3 rounded-[9px] w-full sm:w-60">
+        <div className="surface-well flex items-center gap-1.5 h-7 px-2.5 rounded-lg w-full sm:w-44 lg:w-48">
           <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
           <input
             type="text"
             value={attrSearch}
             onChange={(e) => setAttrSearch(e.target.value)}
             placeholder="Lọc tên chỉ số..."
-            className="flex-1 bg-transparent outline-none text-[12px] ink-primary placeholder:opacity-60 min-w-0"
+            className="flex-1 bg-transparent outline-none text-[11.5px] ink-primary placeholder:opacity-60 min-w-0"
           />
           {attrSearch && (
             <button
@@ -1570,43 +1534,43 @@ export const CompareView: React.FC<CompareViewProps> = ({
       </div>
 
       {/* Crisp Borderless Head-to-Head Comparison Table */}
-      <div className="surface-card rounded-[16px] overflow-hidden">
+      <div className="surface-card rounded-xl overflow-hidden min-w-0">
         {isLoadingEither || !entityA || !entityB ? (
-          <div className="p-5 space-y-3">
-            <div className="skeleton h-10 rounded-[10px]" />
+          <div className="p-3 space-y-2">
+            <div className="skeleton h-8 rounded-lg" />
             {Array.from({ length: 8 }).map((_, idx) => (
-              <div key={idx} className="skeleton h-11 rounded-[9px]" />
+              <div key={idx} className="skeleton h-7 rounded-md" />
             ))}
           </div>
         ) : (
           <>
-            {/* Summary Score Row */}
-            <div className="px-5 py-4 surface-elevated space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
-                <div className="flex flex-wrap items-center gap-2 font-semibold tabular-nums">
+            {/* Compact Summary Score Row */}
+            <div className="px-3 py-2 surface-elevated space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+                <div className="flex flex-wrap items-center gap-1.5 font-semibold tabular-nums">
                   <span
-                    className={`px-2.5 py-0.5 rounded-[7px] ${emeraldBadge}`}
+                    className={`px-2 py-0.5 rounded-md ${emeraldBadge}`}
                   >
-                    {shortA} thắng {scoreSummary.winsA} chỉ số
+                    {shortA} thắng {scoreSummary.winsA}
                   </span>
                   <span className="ink-muted">·</span>
-                  <span className="surface-well px-2.5 py-0.5 rounded-[7px] ink-secondary">
+                  <span className="surface-well px-2 py-0.5 rounded-md ink-secondary">
                     Hòa {scoreSummary.ties}
                   </span>
                   <span className="ink-muted">·</span>
-                  <span className={`px-2.5 py-0.5 rounded-[7px] ${skyBadge}`}>
-                    {shortB} thắng {scoreSummary.winsB} chỉ số
+                  <span className={`px-2 py-0.5 rounded-md ${skyBadge}`}>
+                    {shortB} thắng {scoreSummary.winsB}
                   </span>
                 </div>
 
-                <span className="text-[11.5px] font-mono-code ink-muted tabular-nums">
-                  Tổng {visibleRows.length} chỉ số đối chiếu
+                <span className="text-[11px] font-mono-code ink-muted tabular-nums">
+                  {visibleRows.length} chỉ số đối chiếu
                 </span>
               </div>
 
               {/* Split Tug-of-War Ratio Bar */}
               {visibleRows.length > 0 && (
-                <div className="h-2 rounded-full surface-well overflow-hidden flex gap-0.5">
+                <div className="h-1.5 rounded-full surface-well overflow-hidden flex gap-0.5">
                   {scoreSummary.winsA > 0 && (
                     <div
                       className="h-full bg-emerald-500 rounded-l-full transition-all duration-300"
@@ -1632,20 +1596,20 @@ export const CompareView: React.FC<CompareViewProps> = ({
             </div>
 
             {visibleRows.length === 0 ? (
-              <div className="py-12 px-6 text-center">
-                <div className="w-11 h-11 rounded-[13px] surface-elevated mx-auto flex items-center justify-center mb-3">
+              <div className="py-8 px-5 text-center">
+                <div className="w-9 h-9 rounded-xl surface-elevated mx-auto flex items-center justify-center mb-2.5">
                   {activeTab === "diff" ? (
-                    <Sparkles className="w-5 h-5 text-accent" />
+                    <Sparkles className="w-4 h-4 text-accent" />
                   ) : (
-                    <User className="w-5 h-5 ink-muted" />
+                    <User className="w-4 h-4 ink-muted" />
                   )}
                 </div>
-                <p className="text-[14px] font-semibold ink-primary">
+                <p className="text-[13px] font-semibold ink-primary">
                   {activeTab === "diff"
                     ? "Hai cầu thủ có chỉ số hoàn toàn giống nhau"
                     : "Không có chỉ số đối chiếu trong mục này"}
                 </p>
-                <p className="text-[12px] ink-muted mt-1">
+                <p className="text-[11.5px] ink-muted mt-0.5">
                   {attrSearch.trim()
                     ? "Thử xóa từ khóa lọc tên chỉ số."
                     : "Thử chọn tab chỉ số khác hoặc đổi cặp cầu thủ."}
@@ -1653,9 +1617,9 @@ export const CompareView: React.FC<CompareViewProps> = ({
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <div className="min-w-[568px]">
+                <div className="min-w-[490px]">
                   {/* Table Header Strip (Zero Borders) */}
-                  <div className="px-5 py-2.5 surface-well grid grid-cols-[minmax(140px,1.5fr)_76px_minmax(120px,1.4fr)_76px_76px] items-center gap-3 text-[11px] font-bold uppercase tracking-wider ink-muted">
+                  <div className="px-3 py-1.5 surface-well grid grid-cols-[minmax(130px,1.5fr)_64px_minmax(110px,1.3fr)_64px_64px] items-center gap-2 text-[10.5px] font-bold uppercase tracking-wider ink-muted">
                     <div>Chỉ số</div>
                     <div className="text-right truncate text-accent">
                       {shortA}
@@ -1671,7 +1635,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Comparison Rows */}
+                  {/* Dense Comparison Rows */}
                   <div className="pb-1">
                     {visibleRows.map((row) => {
                       const aWins = row.lowerIsBetter
@@ -1693,53 +1657,55 @@ export const CompareView: React.FC<CompareViewProps> = ({
                       return (
                         <div
                           key={row.key}
-                          className="row-zebra row-interactive px-5 py-2.5 grid grid-cols-[minmax(140px,1.5fr)_76px_minmax(120px,1.4fr)_76px_76px] items-center gap-3"
+                          className="row-zebra row-interactive px-3 py-1.5 grid grid-cols-[minmax(130px,1.5fr)_64px_minmax(110px,1.3fr)_64px_64px] items-center gap-2"
                         >
-                          {/* Attribute Name + Section */}
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="text-[13px] font-semibold ink-primary truncate">
-                                {row.name}
+                          {/* Attribute Name + Inline SubGroup */}
+                          <div className="min-w-0 flex items-center gap-1.5">
+                            <span
+                              className="text-[12.5px] font-semibold ink-primary truncate"
+                              title={`${row.name} · ${row.subGroup}`}
+                            >
+                              {row.name}
+                            </span>
+                            <span className="text-[10.5px] ink-muted shrink-0 hidden sm:inline">
+                              · {row.subGroup}
+                            </span>
+                            {row.lowerIsBetter && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded-md text-[9px] font-semibold shrink-0 ${
+                                  dark
+                                    ? "bg-amber-500/14 text-amber-300"
+                                    : "bg-amber-500/14 text-amber-700"
+                                }`}
+                                title="Chỉ số thấp hơn là tốt hơn"
+                              >
+                                Thấp tốt hơn
                               </span>
-                              {row.lowerIsBetter && (
-                                <span
-                                  className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-semibold shrink-0 ${
-                                    dark
-                                      ? "bg-amber-500/14 text-amber-300"
-                                      : "bg-amber-500/14 text-amber-700"
-                                  }`}
-                                >
-                                  Thấp hơn tốt hơn
-                                </span>
-                              )}
-                              {row.isDynamicPa && (
-                                <span
-                                  className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-semibold shrink-0 ${
-                                    dark
-                                      ? "bg-amber-500/14 text-amber-300"
-                                      : "bg-amber-500/14 text-amber-700"
-                                  }`}
-                                >
-                                  PA động
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-[11px] ink-muted truncate">
-                              {row.subGroup}
-                            </div>
+                            )}
+                            {row.isDynamicPa && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded-md text-[9px] font-semibold shrink-0 ${
+                                  dark
+                                    ? "bg-amber-500/14 text-amber-300"
+                                    : "bg-amber-500/14 text-amber-700"
+                                }`}
+                              >
+                                PA động
+                              </span>
+                            )}
                           </div>
 
                           {/* Val A */}
                           <div className="flex justify-end">
                             <span
                               title={row.tooltipA}
-                              className={`min-w-[44px] text-center px-2 py-1 rounded-[7px] font-mono-code text-[13px] font-bold tabular-nums leading-tight ${
+                              className={`min-w-[40px] text-center px-1.5 py-0.5 rounded-md font-mono-code text-[12px] font-bold tabular-nums leading-tight ${
                                 aWins ? emeraldStrong : "ink-secondary"
                               }`}
                             >
                               <span className="block">{row.displayA}</span>
                               {row.subDisplayA && (
-                                <span className="block text-[9.5px] font-medium opacity-75">
+                                <span className="block text-[9px] font-medium opacity-75">
                                   {row.subDisplayA}
                                 </span>
                               )}
@@ -1747,7 +1713,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
                           </div>
 
                           {/* Visual Comparative Bar (Dual Stacked Proportional Bars) */}
-                          <div className="space-y-1.5 px-1">
+                          <div className="space-y-1 px-0.5">
                             <div className="surface-well h-1.5 rounded-full overflow-hidden">
                               <div
                                 className={`h-full rounded-full transition-all duration-300 ${
@@ -1785,7 +1751,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
                                     ? `${shortA} tốt hơn (thấp hơn tốt hơn)`
                                     : `${shortA} tốt hơn`
                                 }
-                                className={`px-2.5 py-0.5 rounded-full font-mono-code text-[11.5px] font-bold tabular-nums ${emeraldBadge}`}
+                                className={`px-2 py-0.5 rounded-full font-mono-code text-[11px] font-bold tabular-nums ${emeraldBadge}`}
                               >
                                 {deltaSign}
                                 {formatDeltaNum(row.delta)}
@@ -1799,13 +1765,13 @@ export const CompareView: React.FC<CompareViewProps> = ({
                                     ? `${shortB} tốt hơn (thấp hơn tốt hơn)`
                                     : `${shortB} tốt hơn`
                                 }
-                                className={`px-2.5 py-0.5 rounded-full font-mono-code text-[11.5px] font-bold tabular-nums ${skyBadge}`}
+                                className={`px-2 py-0.5 rounded-full font-mono-code text-[11px] font-bold tabular-nums ${skyBadge}`}
                               >
                                 {deltaSign}
                                 {formatDeltaNum(row.delta)}
                               </span>
                             ) : (
-                              <span className="surface-well px-2.5 py-0.5 rounded-full font-mono-code text-[11.5px] font-semibold ink-muted">
+                              <span className="surface-well px-2 py-0.5 rounded-full font-mono-code text-[11px] font-semibold ink-muted">
                                 =
                               </span>
                             )}
@@ -1815,13 +1781,13 @@ export const CompareView: React.FC<CompareViewProps> = ({
                           <div className="flex justify-start">
                             <span
                               title={row.tooltipB}
-                              className={`min-w-[44px] text-center px-2 py-1 rounded-[7px] font-mono-code text-[13px] font-bold tabular-nums leading-tight ${
+                              className={`min-w-[40px] text-center px-1.5 py-0.5 rounded-md font-mono-code text-[12px] font-bold tabular-nums leading-tight ${
                                 bWins ? skyStrong : "ink-secondary"
                               }`}
                             >
                               <span className="block">{row.displayB}</span>
                               {row.subDisplayB && (
-                                <span className="block text-[9.5px] font-medium opacity-75">
+                                <span className="block text-[9px] font-medium opacity-75">
                                   {row.subDisplayB}
                                 </span>
                               )}

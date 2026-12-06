@@ -147,9 +147,9 @@ function formatExpiry(raw: string): string {
 }
 
 function scoreToGrade(score: number): ClubAuditReport["grade"] {
-  if (score >= 90) return "A+";
-  if (score >= 80) return "A";
-  if (score >= 65) return "B";
+  if (score >= 92) return "A+";
+  if (score >= 85) return "A";
+  if (score >= 70) return "B";
   if (score >= 50) return "C";
   return "D";
 }
@@ -407,18 +407,18 @@ export function computeClubAuditReport(
       }
     }
 
-    // 5. Morale & Unhappiness
+    // 5. Morale & Unhappiness (calibrated so preseason morale >= 7 / "Ổn" emits NO false positives)
     const normMoraleText = normalizeSearch(p.moraleText ?? "");
-    const hasLowMorale =
-      (p.morale > 0 && p.morale <= 8) ||
-      (p.morale === 0 && LOW_MORALE_TEXT_RX.test(normMoraleText));
     const hasVeryLowMorale =
-      (p.morale > 0 && p.morale <= 5) ||
+      (p.morale > 0 && p.morale <= 4) ||
       (p.morale === 0 && VERY_LOW_MORALE_TEXT_RX.test(normMoraleText));
+    const hasBelowAvgMorale =
+      (p.morale >= 5 && p.morale <= 6) ||
+      (p.morale === 0 && !hasVeryLowMorale && LOW_MORALE_TEXT_RX.test(normMoraleText));
 
     if (p.unhappy) {
       const severity: AuditIssueSeverity =
-        p.ca >= 130 || hasLowMorale ? "critical" : "warning";
+        p.ca >= 130 || hasVeryLowMorale ? "critical" : "warning";
       const moraleLabel = p.moraleText?.trim() || `${p.morale}/20`;
       issues.push({
         id: `morale::${p.uid}::unhappy`,
@@ -432,22 +432,32 @@ export function computeClubAuditReport(
         detail: `Đang có vấn đề tâm lý (Tinh thần: ${moraleLabel}) — có thể ảnh hưởng xấu đến phòng thay đồ.`,
         quickAction: "clear_unhappiness",
       });
-    } else if (hasLowMorale) {
-      const severity: AuditIssueSeverity =
-        hasVeryLowMorale || (p.ca >= 130 && p.morale > 0 && p.morale <= 7)
-          ? "warning"
-          : "info";
+    } else if (hasVeryLowMorale) {
       const moraleLabel = p.moraleText?.trim() || `${p.morale}/20`;
       issues.push({
         id: `morale::${p.uid}::low_morale`,
         category: "morale",
-        severity,
+        severity: "warning",
         playerRefKey: p.refKey,
         playerUid: p.uid,
         playerName: p.name,
         position: p.position,
         title: `Tinh thần xuống thấp (${moraleLabel})`,
-        detail: "Tinh thần thi đấu thấp dễ khiến cầu thủ đánh mất phong độ trên sân.",
+        detail: "Tinh thần thi đấu rất thấp, dễ ảnh hưởng trực tiếp tới phong độ trên sân.",
+        quickAction: "clear_unhappiness",
+      });
+    } else if (hasBelowAvgMorale) {
+      const moraleLabel = p.moraleText?.trim() || `${p.morale}/20`;
+      issues.push({
+        id: `morale::${p.uid}::low_morale`,
+        category: "morale",
+        severity: "info",
+        playerRefKey: p.refKey,
+        playerUid: p.uid,
+        playerName: p.name,
+        position: p.position,
+        title: `Tinh thần chưa cao (${moraleLabel})`,
+        detail: "Tinh thần dưới mức trung bình — nên khích lệ để sớm lấy lại sự hưng phấn.",
         quickAction: "clear_unhappiness",
       });
     }
@@ -511,8 +521,26 @@ export function computeClubAuditReport(
     else info += 1;
   }
 
-  const penalty = critical * 10 + warning * 4 + info * 1.5;
-  const healthScore = Math.max(0, Math.min(100, Math.round(100 - penalty)));
+  // Calibrated diminishing/capped penalty curve:
+  // 0 issues = 100 (A+), 7 critical injuries ~= -39 pts instead of collapsing straight to 0.
+  const critPenalty =
+    critical > 0
+      ? Math.min(48, Math.round(48 * (1 - Math.exp(-critical / 4.2))))
+      : 0;
+  const warnPenalty =
+    warning > 0
+      ? Math.min(28, Math.round(28 * (1 - Math.exp(-warning / 6.5))))
+      : 0;
+  const infoPenalty =
+    info > 0
+      ? Math.min(14, Math.round(14 * (1 - Math.exp(-info / 8.0))))
+      : 0;
+
+  const totalPenalty = critPenalty + warnPenalty + infoPenalty;
+  const healthScore =
+    totalPenalty === 0
+      ? 100
+      : Math.max(10, Math.min(100, Math.round(100 - totalPenalty)));
 
   return {
     healthScore,

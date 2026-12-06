@@ -285,169 +285,154 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
   const isAutoLive = connected && autoEnabled && enabledRulesCount > 0;
 
   return (
-    <div className="space-y-5 animate-enter">
-      {/* Hero Header */}
-      <div className="surface-hero rounded-[18px] p-6">
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
-          <div className="flex items-start gap-4 min-w-0">
+    <div className="space-y-2.5 min-w-0 animate-enter">
+      {/* Compact Hero + Inline KPI Strip */}
+      <div className="surface-hero rounded-xl px-4 py-3 space-y-2 min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0">
             <div
-              className={`w-12 h-12 rounded-[14px] flex items-center justify-center shrink-0 ${cyanPill}`}
+              className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${cyanPill}`}
             >
-              <Snowflake className="w-6 h-6" />
+              <Snowflake className="w-4 h-4" />
             </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <h1 className="text-[22px] font-bold tracking-tight ink-primary leading-tight">
-                  Đóng Băng Chỉ Số
-                </h1>
-                {saveGuid !== undefined && (
-                  <span className="surface-well px-2.5 py-0.5 rounded-full font-mono-code text-[11px] font-medium ink-secondary tabular-nums">
-                    Save #{saveGuid}
-                  </span>
-                )}
-                <span
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold ${
-                    !connected
-                      ? dark
-                        ? "bg-amber-500/14 text-amber-300"
-                        : "bg-amber-600/12 text-amber-700"
-                      : isAutoLive
-                      ? "bg-accent-soft text-accent"
-                      : "surface-well ink-secondary"
-                  }`}
-                >
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full ${
-                      isAutoLive
-                        ? "bg-accent animate-pulse"
-                        : "bg-current opacity-50"
-                    }`}
-                  />
-                  <span>
-                    {!connected
-                      ? "Chờ kết nối FM27"
-                      : isAutoLive
-                      ? `Auto-Keep mỗi ${intervalSec}s`
-                      : autoEnabled
-                      ? "Đang bật · Chờ quy tắc"
-                      : "Auto-Keep đang tắt"}
-                  </span>
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <h1 className="text-[15.5px] font-bold tracking-tight ink-primary leading-tight whitespace-nowrap">
+                Đóng Băng Chỉ Số
+              </h1>
+              {saveGuid !== undefined && (
+                <span className="surface-well px-2 py-0.5 rounded-full font-mono-code text-[10.5px] font-medium ink-secondary tabular-nums whitespace-nowrap">
+                  Save #{saveGuid}
                 </span>
-              </div>
-              <p className="text-[13.5px] ink-secondary mt-1.5 max-w-2xl leading-relaxed">
-                Khóa chặt chỉ số cầu thủ, thể lực, phong độ hoặc ngân sách CLB ở
-                đúng giá trị mục tiêu — tự động chống suy giảm do tuổi tác, mệt
-                mỏi hay cơ chế tái cân bằng CA trong game.
-              </p>
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 mt-2.5 text-[11.5px] ink-muted">
+              )}
+              <span
+                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap ${
+                  !connected
+                    ? dark
+                      ? "bg-amber-500/14 text-amber-300"
+                      : "bg-amber-600/12 text-amber-700"
+                    : isAutoLive
+                    ? "bg-accent-soft text-accent"
+                    : "surface-well ink-secondary"
+                }`}
+              >
                 <span
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] font-semibold ${
-                    dark
-                      ? "bg-emerald-500/14 text-emerald-300"
-                      : "bg-emerald-600/12 text-emerald-700"
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    isAutoLive
+                      ? "bg-accent animate-pulse"
+                      : "bg-current opacity-50"
                   }`}
-                >
-                  ↑ Chỉ chặn giảm
-                </span>
+                />
                 <span>
-                  Cho phép tự tăng trưởng, chỉ khóa chống tụt mốc (
-                  <strong className="ink-primary tabular-nums">
-                    {allowIncreaseCount}
-                  </strong>{" "}
-                  quy tắc)
+                  {!connected
+                    ? "Chờ kết nối FM27"
+                    : isAutoLive
+                    ? `Auto-Keep ${intervalSec}s`
+                    : autoEnabled
+                    ? "Auto-Keep · Chờ quy tắc"
+                    : "Auto-Keep tắt"}
                 </span>
-                <span className="opacity-45" aria-hidden="true">
-                  ·
-                </span>
-                <span className="surface-well px-2 py-0.5 rounded-[6px] font-semibold ink-secondary">
-                  = Khóa cứng
-                </span>
-                <span>Giữ cố định đúng giá trị mốc</span>
-              </div>
+              </span>
             </div>
           </div>
 
-          {/* Compact Stat Pills */}
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <div className="surface-well rounded-[12px] px-3.5 py-2.5 min-w-[96px]">
-              <div className="text-[11px] ink-muted font-medium">Đang khóa</div>
-              <div className="text-[20px] font-bold tabular-nums text-accent leading-tight mt-0.5">
+          {/* 4 Compact Inline KPI Chips */}
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0 tabular-nums">
+            <div className="surface-well rounded-lg px-2.5 py-1 inline-flex items-center gap-1.5 text-[11px]">
+              <span className="ink-muted font-medium">Đang khóa</span>
+              <span className="font-mono-code font-bold text-accent text-[12px]">
                 {enabledRulesCount}
-              </div>
+              </span>
             </div>
             <div
-              className="surface-well rounded-[12px] px-3.5 py-2.5 min-w-[108px]"
+              className="surface-well rounded-lg px-2.5 py-1 inline-flex items-center gap-1.5 text-[11px]"
               title="Số quy tắc đang ở chế độ Chỉ chặn giảm: cho phép chỉ số tự tăng khi phát triển, chỉ ghi lại nếu bị tụt xuống dưới mốc"
             >
-              <div className="text-[11px] ink-muted font-medium">
-                ↑ Chỉ chặn giảm
-              </div>
-              <div
-                className={`text-[20px] font-bold tabular-nums leading-tight mt-0.5 ${
+              <span className="ink-muted font-medium">Chỉ chặn giảm</span>
+              <span
+                className={`font-mono-code font-bold text-[12px] ${
                   dark ? "text-emerald-300" : "text-emerald-700"
                 }`}
               >
                 {allowIncreaseCount}
-              </div>
+              </span>
             </div>
-            <div className="surface-well rounded-[12px] px-3.5 py-2.5 min-w-[96px]">
-              <div className="text-[11px] ink-muted font-medium">Tạm dừng</div>
-              <div className="text-[20px] font-bold tabular-nums ink-secondary leading-tight mt-0.5">
+            <div className="surface-well rounded-lg px-2.5 py-1 inline-flex items-center gap-1.5 text-[11px]">
+              <span className="ink-muted font-medium">Tạm dừng</span>
+              <span className="font-mono-code font-bold ink-secondary text-[12px]">
                 {pausedRulesCount}
-              </div>
+              </span>
             </div>
-            <div className="surface-well rounded-[12px] px-3.5 py-2.5 min-w-[96px]">
-              <div className="text-[11px] ink-muted font-medium">Chu kỳ</div>
-              <div
-                className={`text-[20px] font-bold tabular-nums leading-tight mt-0.5 ${
+            <div className="surface-well rounded-lg px-2.5 py-1 inline-flex items-center gap-1.5 text-[11px]">
+              <span className="ink-muted font-medium">Chu kỳ</span>
+              <span
+                className={`font-mono-code font-bold text-[12px] ${
                   dark ? "text-cyan-300" : "text-cyan-700"
                 }`}
               >
                 {intervalSec}s
-              </div>
+              </span>
             </div>
           </div>
         </div>
+
+        {/* Concise 1-Line Legend */}
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] ink-muted">
+          <span
+            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md font-semibold ${
+              dark
+                ? "bg-emerald-500/14 text-emerald-300"
+                : "bg-emerald-600/12 text-emerald-700"
+            }`}
+          >
+            ↑ Chỉ chặn giảm
+          </span>
+          <span>Cho phép tăng trưởng, chỉ khóa chống tụt mốc</span>
+          <span className="opacity-45" aria-hidden="true">
+            ·
+          </span>
+          <span className="surface-well px-1.5 py-0.5 rounded-md font-semibold ink-secondary">
+            = Khóa cứng
+          </span>
+          <span>Giữ cố định đúng giá trị mốc chống suy giảm do tuổi tác &amp; CA</span>
+        </div>
       </div>
 
-      {/* Clean Control Row */}
-      <div className="surface-card rounded-[16px] p-4 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-5">
+      {/* Slim Auto-Keep Control Bar */}
+      <div className="surface-card rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2.5 min-w-0">
+        <div className="flex flex-wrap items-center gap-3.5 min-w-0">
           {/* Auto-Enforce Toggle Switch */}
-          <div className="flex items-center gap-3">
+          <div
+            className="flex items-center gap-2.5"
+            title="Tự động ghi lại các giá trị đang khóa vào FM27 theo chu kỳ"
+          >
             <button
               type="button"
               role="switch"
               aria-checked={autoEnabled}
               aria-label="Bật hoặc tắt tự động áp dụng Freeze"
               onClick={() => onToggleAuto(!autoEnabled)}
-              className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer shrink-0 ${
+              className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors cursor-pointer shrink-0 ${
                 autoEnabled ? "bg-accent" : "surface-well"
               }`}
             >
               <span
-                className={`inline-block h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${
-                  autoEnabled ? "translate-x-6" : "translate-x-1"
+                className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform ${
+                  autoEnabled ? "translate-x-[18px]" : "translate-x-[3px]"
                 }`}
               />
             </button>
-            <div>
-              <div className="text-[13px] font-semibold ink-primary leading-tight">
-                Tự động giữ chỉ số (Auto-Keep)
-              </div>
-              <div className="text-[11.5px] ink-muted mt-0.5">
-                Tự động ghi lại các giá trị đang khóa vào FM27 theo chu kỳ
-              </div>
-            </div>
+            <span className="text-[12.5px] font-semibold ink-primary whitespace-nowrap">
+              Tự động giữ chỉ số (Auto-Keep)
+            </span>
           </div>
 
           {/* Interval Segmented Selector */}
-          <div className="flex items-center gap-2">
-            <div className="flex items-center gap-1.5 text-[12px] font-medium ink-secondary">
+          <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1 text-[11.5px] font-medium ink-secondary">
               <Timer className="w-3.5 h-3.5 ink-muted" />
               <span>Chu kỳ:</span>
             </div>
-            <div className="surface-well p-1 rounded-[10px] inline-flex items-center gap-0.5">
+            <div className="surface-well p-0.5 rounded-lg inline-flex items-center gap-0.5">
               {INTERVAL_OPTIONS.map((sec) => {
                 const active = intervalSec === sec;
                 return (
@@ -455,7 +440,7 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
                     key={sec}
                     type="button"
                     onClick={() => onChangeInterval(sec)}
-                    className={`h-7 px-3 rounded-[7px] text-[12px] font-mono-code font-semibold tabular-nums transition-all cursor-pointer ${
+                    className={`h-6 px-2.5 rounded-[6px] text-[11.5px] font-mono-code font-semibold tabular-nums transition-all cursor-pointer ${
                       active
                         ? "bg-accent"
                         : "ink-secondary hover:text-[var(--ink-primary)]"
@@ -475,12 +460,12 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
           disabled={!connected || enforcing || enabledRulesCount === 0}
           title={!connected ? "Chờ kết nối FM27 để áp dụng đóng băng" : undefined}
           onClick={onEnforceNow}
-          className="btn-primary h-9 px-4 rounded-[10px] text-[12.5px] flex items-center gap-2 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
+          className="btn-primary h-7 px-3 rounded-lg text-[12px] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0 whitespace-nowrap"
         >
           {enforcing ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
           ) : (
-            <Play className="w-3.5 h-3.5 fill-current" />
+            <Play className="w-3 h-3 fill-current" />
           )}
           <span>Áp dụng tất cả Freeze ngay</span>
         </button>
@@ -488,7 +473,7 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
 
       {/* Subtle note when rules exist in other saves */}
       {otherSaveRulesCount > 0 && (
-        <div className="surface-well rounded-[12px] px-4 py-2.5 flex items-center justify-between gap-2 text-[12px] ink-secondary">
+        <div className="surface-well rounded-xl px-3.5 py-2 flex items-center justify-between gap-2 text-[11.5px] ink-secondary">
           <span>
             Đang hiển thị quy tắc của Save hiện tại (#{saveGuid}). Có{" "}
             <strong className="ink-primary tabular-nums">{otherSaveRulesCount}</strong>{" "}
@@ -499,19 +484,19 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
 
       {/* Enforce Progress Bar */}
       {enforceProgress && (
-        <div className="surface-card rounded-[14px] p-4 space-y-2.5 animate-enter">
+        <div className="surface-card rounded-xl px-3.5 py-2.5 space-y-1.5 animate-enter">
           <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <Loader2 className="w-4 h-4 text-accent animate-spin shrink-0" />
-              <span className="text-[13px] font-semibold ink-primary truncate">
+            <div className="flex items-center gap-2 min-w-0">
+              <Loader2 className="w-3.5 h-3.5 text-accent animate-spin shrink-0" />
+              <span className="text-[12.5px] font-semibold ink-primary truncate">
                 {enforceProgress.label || "Đang đồng bộ chỉ số đóng băng..."}
               </span>
             </div>
-            <span className="text-[12px] font-mono-code font-semibold text-accent tabular-nums shrink-0">
+            <span className="text-[11.5px] font-mono-code font-semibold text-accent tabular-nums shrink-0">
               {enforceProgress.current}/{enforceProgress.total} ({progressPct}%)
             </span>
           </div>
-          <div className="surface-well h-2 rounded-full overflow-hidden">
+          <div className="surface-well h-1.5 rounded-full overflow-hidden">
             <div
               className="h-full bg-accent rounded-full transition-all duration-300"
               style={{ width: `${progressPct}%` }}
@@ -522,8 +507,8 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
 
       {/* Search & Status Filter (shown when rules exist) */}
       {scopedRules.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="surface-well p-1 rounded-[10px] inline-flex items-center gap-1">
+        <div className="surface-card rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 min-w-0">
+          <div className="surface-well p-0.5 rounded-lg inline-flex items-center gap-0.5">
             {[
               { id: "all" as const, label: `Tất cả (${scopedRules.length})` },
               { id: "active" as const, label: `Đang khóa (${enabledRulesCount})` },
@@ -533,9 +518,11 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setStatusFilter(tab.id)}
-                className={`h-7 px-3 rounded-[7px] text-[12px] font-semibold transition-all cursor-pointer tabular-nums ${
+                className={`h-6.5 px-2.5 rounded-[6px] text-[11.5px] font-semibold transition-all cursor-pointer tabular-nums ${
                   statusFilter === tab.id
-                    ? "surface-card ink-primary"
+                    ? dark
+                      ? "surface-elevated text-accent"
+                      : "surface-card text-accent"
                     : "ink-secondary hover:text-[var(--ink-primary)]"
                 }`}
               >
@@ -544,14 +531,14 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
             ))}
           </div>
 
-          <div className="surface-well flex items-center gap-2 h-9 px-3 rounded-[10px] w-full sm:w-72">
+          <div className="surface-well flex items-center gap-2 h-7.5 px-2.5 rounded-lg w-full sm:w-64">
             <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Lọc đối tượng, chỉ số..."
-              className="flex-1 bg-transparent outline-none text-[12.5px] ink-primary placeholder:opacity-60 min-w-0"
+              className="flex-1 bg-transparent outline-none text-[12px] ink-primary placeholder:opacity-60 min-w-0"
             />
             {search && (
               <button
@@ -560,7 +547,7 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
                 className="ink-muted hover:text-[var(--ink-primary)] cursor-pointer"
                 aria-label="Xóa bộ lọc"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-3 h-3" />
               </button>
             )}
           </div>
@@ -569,20 +556,20 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
 
       {/* Empty State or Entity Groups */}
       {scopedRules.length === 0 ? (
-        <div className="surface-card rounded-[18px] py-14 px-6 text-center space-y-6">
-          <div>
+        <div className="surface-card rounded-xl py-6 px-5 text-center space-y-4">
+          <div className="space-y-1.5">
             <div
-              className={`w-14 h-14 rounded-[16px] mx-auto flex items-center justify-center mb-4 ${cyanPill}`}
+              className={`w-10 h-10 rounded-xl mx-auto flex items-center justify-center ${cyanPill}`}
             >
-              <Snowflake className="w-7 h-7" />
+              <Snowflake className="w-5 h-5" />
             </div>
-            <h2 className="text-[17px] font-bold ink-primary">
+            <h2 className="text-[15px] font-bold ink-primary">
               Chưa có chỉ số nào được đóng băng
             </h2>
-            <p className="text-[13.5px] ink-secondary mt-2 max-w-lg mx-auto leading-relaxed">
+            <p className="text-[12.5px] ink-secondary max-w-lg mx-auto leading-snug">
               Mở bất kỳ Cầu thủ hoặc CLB trong Trình sửa và bấm biểu tượng{" "}
               <span
-                className={`inline-flex items-center px-1.5 py-0.5 rounded-[6px] font-semibold ${cyanPill}`}
+                className={`inline-flex items-center px-1.5 py-0.5 rounded-md font-semibold ${cyanPill}`}
               >
                 ❄
               </span>{" "}
@@ -590,7 +577,7 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 max-w-2xl mx-auto text-left">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 max-w-3xl mx-auto text-left">
             {[
               {
                 title: "Chống tụt thể lực",
@@ -607,13 +594,13 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
             ].map((tip) => (
               <div
                 key={tip.title}
-                className="surface-well rounded-[13px] p-4 space-y-1.5"
+                className="surface-well rounded-xl p-3 space-y-1"
               >
-                <div className="flex items-center gap-1.5 text-[12.5px] font-bold ink-primary">
+                <div className="flex items-center gap-1.5 text-[12px] font-bold ink-primary">
                   <Sparkles className="w-3.5 h-3.5 text-accent shrink-0" />
                   <span>{tip.title}</span>
                 </div>
-                <p className="text-[12px] ink-secondary leading-relaxed">
+                <p className="text-[11.5px] ink-secondary leading-snug">
                   {tip.desc}
                 </p>
               </div>
@@ -621,8 +608,8 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
           </div>
         </div>
       ) : groupedRules.length === 0 ? (
-        <div className="surface-card rounded-[16px] py-12 px-6 text-center">
-          <p className="text-[14px] font-semibold ink-primary">
+        <div className="surface-card rounded-xl py-8 px-5 text-center space-y-2">
+          <p className="text-[13px] font-semibold ink-primary">
             Không có quy tắc đóng băng nào khớp bộ lọc
           </p>
           <button
@@ -631,13 +618,13 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
               setSearch("");
               setStatusFilter("all");
             }}
-            className="btn-tonal h-8 px-3.5 rounded-[9px] text-[12px] mt-3 cursor-pointer"
+            className="btn-tonal h-7 px-3 rounded-lg text-[11.5px] cursor-pointer"
           >
             Xem tất cả ({scopedRules.length})
           </button>
         </div>
       ) : (
-        <div className="space-y-3.5">
+        <div className="space-y-2.5">
           {groupedRules.map((grp) => {
             const meta =
               CATEGORY_META[grp.entityCategory] ?? CATEGORY_META.other;
@@ -646,42 +633,39 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
             return (
               <div
                 key={grp.key}
-                className="surface-card rounded-[16px] overflow-hidden"
+                className="surface-card rounded-xl overflow-hidden"
               >
                 {/* Entity Group Header */}
-                <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
+                <div className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
                     <span
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] text-[11.5px] font-semibold shrink-0 ${
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-semibold shrink-0 ${
                         dark ? meta.pillDark : meta.pillLight
                       }`}
                     >
-                      <CatIcon className="w-3.5 h-3.5" />
+                      <CatIcon className="w-3 h-3" />
                       <span>{meta.shortLabel}</span>
                     </span>
 
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-[15px] font-bold ink-primary truncate">
-                          {grp.entityName}
-                        </span>
-                        <span className="font-mono-code text-[11.5px] ink-muted tabular-nums">
-                          UID #{grp.entityUid}
-                        </span>
-                      </div>
-                      <div className="text-[11.5px] ink-muted mt-0.5 tabular-nums">
-                        <span
-                          className={
-                            grp.enabledCount > 0
-                              ? dark
-                                ? "text-cyan-300 font-semibold"
-                                : "text-cyan-700 font-semibold"
-                              : "ink-muted"
-                          }
-                        >
-                          {grp.enabledCount}/{grp.rules.length} chỉ số đang khóa
-                        </span>
-                      </div>
+                    <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className="text-[13.5px] font-bold ink-primary truncate">
+                        {grp.entityName}
+                      </span>
+                      <span className="font-mono-code text-[11px] ink-muted tabular-nums">
+                        UID #{grp.entityUid}
+                      </span>
+                      <span className="ink-muted opacity-45">·</span>
+                      <span
+                        className={`text-[11px] tabular-nums ${
+                          grp.enabledCount > 0
+                            ? dark
+                              ? "text-cyan-300 font-semibold"
+                              : "text-cyan-700 font-semibold"
+                            : "ink-muted"
+                        }`}
+                      >
+                        {grp.enabledCount}/{grp.rules.length} đang khóa
+                      </span>
                     </div>
                   </div>
 
@@ -698,9 +682,9 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
                         grp.entityUid
                       );
                     }}
-                    className="btn-tonal h-8 px-3 rounded-[9px] text-[12px] flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
+                    className="btn-tonal h-7 px-2.5 rounded-lg text-[11.5px] inline-flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
                   >
-                    <ExternalLink className="w-3.5 h-3.5 ink-secondary" />
+                    <ExternalLink className="w-3 h-3 ink-secondary" />
                     <span>Mở Trình sửa</span>
                   </button>
                 </div>
@@ -720,33 +704,33 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
                     return (
                       <div
                         key={rule.id}
-                        className={`row-zebra row-interactive px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-opacity ${
+                        className={`row-zebra row-interactive px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 transition-opacity ${
                           rule.enabled ? "opacity-100" : "opacity-65"
                         }`}
                       >
                         {/* Field Info */}
                         <div className="min-w-0 sm:w-[34%]">
-                          <div className="flex items-center gap-2">
-                            <span className="text-[13.5px] font-semibold ink-primary truncate">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-[12.5px] font-semibold ink-primary truncate">
                               {rule.fieldName}
                             </span>
                             {!rule.enabled && (
-                              <span className="surface-well px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold ink-muted uppercase tracking-wide shrink-0">
+                              <span className="surface-well px-1.5 py-0.5 rounded-md text-[9.5px] font-semibold ink-muted uppercase tracking-wide shrink-0">
                                 Tạm dừng
                               </span>
                             )}
                           </div>
                           {section && (
-                            <div className="text-[11.5px] ink-muted truncate mt-0.5">
+                            <div className="text-[10.5px] ink-muted truncate">
                               {section}
                             </div>
                           )}
                         </div>
 
                         {/* Locked Target Value Pill + Allow-Increase-Only Floor Mode Pill */}
-                        <div className="flex flex-wrap items-center gap-2 sm:flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5 sm:flex-1">
                           <span
-                            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-[8px] font-mono-code text-[12.5px] font-bold tabular-nums ${
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg font-mono-code text-[12px] font-bold tabular-nums ${
                               rule.enabled
                                 ? cyanPill
                                 : "surface-well ink-muted"
@@ -798,7 +782,7 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
                                     if (enforcing || disallowed) return;
                                     onToggleAllowIncrease(rule.id);
                                   }}
-                                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] text-[11.5px] font-semibold transition-colors cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed ${
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed ${
                                     isFloorActive
                                       ? dark
                                         ? "bg-emerald-500/16 text-emerald-300 hover:bg-emerald-500/24"
@@ -819,9 +803,9 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
                         </div>
 
                         {/* Timestamp + Switch + Delete */}
-                        <div className="flex items-center justify-between sm:justify-end gap-3.5 shrink-0">
-                          <span className="inline-flex items-center gap-1.5 text-[11.5px] ink-muted tabular-nums">
-                            <Clock className="w-3.5 h-3.5" />
+                        <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
+                          <span className="inline-flex items-center gap-1 text-[11px] ink-muted tabular-nums">
+                            <Clock className="w-3 h-3" />
                             <span>
                               {rule.lastEnforcedAt
                                 ? formatRelativeTime(rule.lastEnforcedAt)
@@ -861,13 +845,13 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
                             }}
                             title="Xóa quy tắc đóng băng"
                             aria-label={`Xóa quy tắc đóng băng ${rule.fieldName}`}
-                            className={`btn-ghost w-8 h-8 rounded-[8px] flex items-center justify-center cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                            className={`btn-ghost w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                               dark
                                 ? "hover:text-rose-400"
                                 : "hover:text-rose-600"
                             }`}
                           >
-                            <Trash2 className="w-4 h-4" />
+                            <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       </div>

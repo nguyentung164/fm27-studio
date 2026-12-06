@@ -2,9 +2,9 @@
 
 Real-time In-Game Editor, Pro Tactical Intelligence Suite, Advanced Genie Scout & Universal Mass Editor for **Football Manager 27**, built with **Tauri v2 (Rust)**, **React 19 + TypeScript + Tailwind CSS v4**, and a **BepInEx 6 IL2CPP C# Bridge** (`127.0.0.1:27027`).
 
-![FM27 Studio v5.0 — Save Health & Club Audit Dashboard (Obsidian Dark)](docs/screenshots/club-audit-dashboard.png)
+![FM27 Studio v5.2 — Compact Save Health & Club Audit Dashboard (Obsidian Dark)](docs/screenshots/club-audit-dashboard.png)
 
-## UI Showcase (v5.1.0 — Pro Intelligence & Matchday Suite)
+## UI Showcase (v5.2.0 — Compact Intelligence & Smart Discovery Suite)
 
 | Coaching 5★ Optimizer (11 FM27 Training Categories) | Player Development Tracker (`gameDate` Timeline & Diff) |
 | :---: | :---: |
@@ -26,8 +26,9 @@ Real-time In-Game Editor, Pro Tactical Intelligence Suite, Advanced Genie Scout 
 
 ```text
 fm27-studio/
-├── bridge/                  # BepInEx 6 IL2CPP plugin (FM27StudioBridge v5.1.0)
+├── bridge/                  # BepInEx 6 IL2CPP plugin (FM27StudioBridge v5.2.0)
 │   ├── Plugin.cs            # Live IL2CPP bindings, HTTP API on 127.0.0.1:27027
+│   ├── tests/               # Standalone C# unit test suite (181 tests)
 │   └── build.ps1            # Compile (/warn:4 /warnaserror+) & atomic -Deploy
 ├── app/                     # Tauri v2 + React 19 + Tailwind CSS v4 desktop app
 │   ├── src/                 # Frontend views, v5 Analytics Engines, Vault, Freeze, HUD
@@ -36,9 +37,14 @@ fm27-studio/
 └── Launch-FM27Studio.ps1    # Quick desktop launcher
 ```
 
-## Key Features (v5.1.0 — Pro Intelligence & Matchday Suite)
+## Key Features (v5.2.0 — Compact Intelligence & Smart Discovery Suite)
 
-### New in v5.1.0
+### New in v5.2.0
+- **Smart 2-Stage `/api/similar` Discovery Engine**: Replaces linear `Person[0..419]` scanning (which previously hit retired staff/legends) with a 2-stage active-player engine — **Stage 0** harvests top-reputation clubs' live `MainTeam.Players` squads (`Reputation >= 6800`) and **Stage 1** runs an adaptive multi-band probe across populated active/wonderkid DB ranges (`5k..155k`), prioritizing positional & CA/PA equivalents, sanitizing sentinel contract dates (`1900-01-02`), capping inactive veteran noise, and surfacing live coverage telemetry (`eliteClubsScanned` + `bandsScanned`).
+- **Global Compact & Airy Borderless UI Overhaul**: Redesigned all screens (App Shell, Dashboard, Bác sĩ CLB, Squad, Coaching 5★ 3-col grid, EntityEditor single-row sub-tabs + integrated search + dense 3-col attributes, Season Stats, Dev Tracker, Database, Compare, Opposition Scout, Vault, Freeze, Spotlight, and Matchday HUD) for high information density without clutter — **0px horizontal overflow** across `1060×720`, `1360×820`, and `388×470` HUD in both **Obsidian Dark** and **Porcelain Light**.
+- **Calibrated Save Health ("Bác sĩ CLB")**: Tuned preseason morale thresholds (`morale <= 4` warning, `5..6` info, `>= 7` healthy) and diminishing capped penalty curves so preseason squads with injuries grade realistically instead of collapsing to `0/100`.
+
+### Pro Intelligence & Matchday Suite (v5.0 – v5.1)
 - **Coaching 5★ Optimizer**: Calculates exact FM27 0.5★–5.0★ training ratings across all 11 categories (GK Shot Stopping/Handling, Fitness Quickness/Strength, Defending/Possession/Attacking Tactical & Technical, Set Pieces) using official DDM + primary/secondary formulas, excludes Board/Scouts/Physios, balances workload on tied star tiers, and offers 1-click **"Nâng 5★"** / **"Tối ưu tất cả mục yếu (< 4.5★)"** with full Vault backup & Freeze sync.
 - **Save Health & Squad Audit ("Bác sĩ CLB")**: Live club diagnostic panel on the Dashboard (`GET /api/club/audit`) computing a 0–100 Health Score (`A+..D`) across 6 risk domains — expiring contracts & Bosman risk, injuries & bans, fatigue/overload & hidden injury proneness, low release clauses vs market value, unhappiness & morale drops, and overpaid wage mismatches — with 1-click remediation actions.
 - **Player Development Tracker (`Tăng trưởng`)**: Persistent per-`saveGuid` snapshots (`dev_snapshots.json`) auto-captured per in-game `gameDate` (up to 60 snapshots/player, 200 players/save), interactive SVG growth timeline (`CA / PA` & `Tech / Mental / Physical / Overall` averages), snapshot pair comparator (`+N` emerald / `-N` rose attribute diffs), manual capture, delete, and native JSON export.

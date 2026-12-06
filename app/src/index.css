@@ -387,6 +387,31 @@ html.dark .studio-slider {
   background: rgba(132, 142, 163, 0.46);
 }
 
+/* Hide scrollbars cleanly on horizontal tab strips without removing scrollability */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Compact 52px AbilityRing proportions (Dashboard Hero) */
+.compact-rings svg circle {
+  stroke-width: 4.5;
+}
+.compact-rings .ink-primary {
+  font-size: 13.5px;
+  font-weight: 800;
+}
+.compact-rings .ink-muted {
+  font-size: 8.5px;
+}
+.compact-rings .ink-secondary {
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
 input[type="number"]::-webkit-inner-spin-button,
 input[type="number"]::-webkit-outer-spin-button {
   -webkit-appearance: none;

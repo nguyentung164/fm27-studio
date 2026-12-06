@@ -136,8 +136,8 @@ function DangerGauge({
   label: string;
   dark: boolean;
 }) {
-  const size = 94;
-  const strokeWidth = 7;
+  const size = 56;
+  const strokeWidth = 5;
   const center = size / 2;
   const radius = (size - strokeWidth * 2) / 2;
   const circumference = 2 * Math.PI * radius;
@@ -145,10 +145,11 @@ function DangerGauge({
   const dash = (clamped / 100) * circumference;
 
   return (
-    <div className="flex items-center gap-3.5 shrink-0">
+    <div className="flex items-center gap-2.5 shrink-0">
       <div
         className="relative flex items-center justify-center shrink-0"
         style={{ width: size, height: size }}
+        title={`Điểm nguy hiểm ${clamped}/100`}
       >
         <svg width={size} height={size} aria-label={`Điểm nguy hiểm ${clamped}/100`}>
           <circle
@@ -175,21 +176,21 @@ function DangerGauge({
           />
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center">
-          <span className="text-2xl leading-none font-extrabold tracking-tight tabular-nums ink-primary">
+          <span className="text-[15px] leading-none font-extrabold tracking-tight tabular-nums ink-primary">
             {clamped}
           </span>
-          <span className="text-[10px] font-medium mt-0.5 tabular-nums ink-muted">
+          <span className="text-[8.5px] font-medium mt-0.5 tabular-nums ink-muted leading-none">
             /100
           </span>
         </div>
       </div>
 
-      <div className="flex flex-col items-start gap-1.5 min-w-0">
-        <span className="text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
+      <div className="flex flex-col items-start gap-1 min-w-0">
+        <span className="text-[9.5px] font-semibold uppercase tracking-wider ink-muted">
           Mức độ đe dọa
         </span>
         <span
-          className={`inline-flex items-center px-2.5 py-1 rounded-xl text-xs font-bold whitespace-nowrap ${getDangerBadgeClass(
+          className={`inline-flex items-center px-2 py-0.5 rounded-lg text-[11px] font-bold whitespace-nowrap ${getDangerBadgeClass(
             level,
             dark
           )}`}
@@ -375,14 +376,14 @@ export function OppositionScoutView({
     return (
       <div
         key={`${slot.line}-${oppositionPlayerKey(p)}`}
-        className={`relative z-10 rounded-xl p-2.5 surface-card shadow-md flex flex-col gap-1.5 min-w-0 transition-transform duration-150 hover:-translate-y-0.5 ${
+        className={`relative z-10 rounded-lg px-2.5 py-1.5 surface-card shadow-sm flex flex-col gap-1 min-w-0 transition-transform duration-150 hover:-translate-y-0.5 ${
           !slot.isAvailable ? "opacity-80" : ""
         }`}
       >
         {/* Top badges: Position + Condition + CA */}
         <div className="flex items-center justify-between gap-1 min-w-0">
           <span
-            className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md truncate min-w-0 ${getLineBadgeClass(
+            className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded-md truncate min-w-0 ${getLineBadgeClass(
               slot.line,
               dark
             )}`}
@@ -392,7 +393,7 @@ export function OppositionScoutView({
           </span>
           <div className="flex items-center gap-1 shrink-0">
             <span
-              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md tabular-nums ${getConditionPillClass(
+              className={`text-[9.5px] font-semibold px-1 py-0.5 rounded-md tabular-nums ${getConditionPillClass(
                 condPct,
                 dark
               )}`}
@@ -401,93 +402,173 @@ export function OppositionScoutView({
               {condPct !== null ? `${condPct}%` : "—"}
             </span>
             <span
-              className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md tabular-nums ${
+              className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded-md tabular-nums ${
                 dark
                   ? "bg-white/[0.08] ink-primary"
                   : "bg-black/[0.06] ink-primary"
               }`}
               title={`CA ${p.ca} / PA ${p.pa}`}
             >
-              CA {p.ca}
+              {p.ca}
             </span>
           </div>
         </div>
 
-        {/* Clickable Player Name */}
-        <button
-          type="button"
-          onClick={() => onOpenPlayer(p)}
-          title={`Mở hồ sơ ${p.name}`}
-          className="text-left text-xs font-bold ink-primary hover:text-accent truncate transition-colors"
-        >
-          {p.name}
-        </button>
+        {/* Clickable Player Name + Status + Compare */}
+        <div className="flex items-center justify-between gap-1 min-w-0">
+          <button
+            type="button"
+            onClick={() => onOpenPlayer(p)}
+            title={`Mở hồ sơ ${p.name} (CA ${p.ca} / PA ${p.pa})`}
+            className="text-left text-[11.5px] font-bold ink-primary hover:text-accent truncate transition-colors min-w-0 flex-1 cursor-pointer"
+          >
+            {p.name}
+          </button>
 
-        {/* Bottom row: Status tags + Compare button */}
-        <div className="flex items-center justify-between gap-1 min-w-0 pt-0.5">
-          <div className="flex flex-wrap items-center gap-1 min-w-0">
+          <div className="flex items-center gap-1 shrink-0">
             {!slot.isAvailable && (
               <span
-                className={`text-[9.5px] font-semibold px-1.5 py-0.5 rounded-md ${
+                className={`text-[9px] font-semibold px-1 py-0.5 rounded-md ${
                   dark
                     ? "bg-rose-500/20 text-rose-300"
                     : "bg-rose-500/14 text-rose-700"
                 }`}
               >
-                Vắng mặt
+                Vắng
               </span>
             )}
             {!slot.naturalFit && (
               <span
-                className={`text-[9.5px] font-semibold px-1.5 py-0.5 rounded-md ${
+                className={`text-[9px] font-semibold px-1 py-0.5 rounded-md ${
                   dark
                     ? "bg-amber-500/18 text-amber-300"
                     : "bg-amber-500/15 text-amber-700"
                 }`}
+                title="Đá trái sở trường"
               >
-                Trái sở trường
+                Trái vị trí
               </span>
             )}
-            {slot.isAvailable && slot.naturalFit && (
-              <span className="text-[10px] ink-muted tabular-nums truncate">
-                {p.age > 0 ? `${p.age} tuổi` : "Sẵn sàng"}
+            {slot.isAvailable && slot.naturalFit && p.age > 0 && (
+              <span className="text-[9.5px] ink-muted tabular-nums">
+                {p.age}t
               </span>
+            )}
+            {onComparePlayer && (
+              <button
+                type="button"
+                onClick={() => onComparePlayer(p)}
+                title={`So sánh ${p.name}`}
+                aria-label={`So sánh ${p.name}`}
+                className="btn-ghost rounded-md p-0.5 shrink-0 cursor-pointer"
+              >
+                <Scale className="w-3 h-3" />
+              </button>
             )}
           </div>
-
-          {onComparePlayer && (
-            <button
-              type="button"
-              onClick={() => onComparePlayer(p)}
-              title={`So sánh ${p.name}`}
-              aria-label={`So sánh ${p.name}`}
-              className="btn-ghost rounded-lg p-1 shrink-0"
-            >
-              <Scale className="w-3.5 h-3.5" />
-            </button>
-          )}
         </div>
       </div>
     );
   };
 
   return (
-    <div className="space-y-4 pb-8 min-w-0 animate-enter">
-      {/* 1. Top Search & Opponent Picker Card */}
-      <section className="surface-card rounded-2xl p-4 sm:p-5 space-y-3.5 min-w-0">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="h-10 w-10 rounded-xl bg-accent-soft text-accent flex items-center justify-center shrink-0">
-              <Crosshair className="w-5 h-5" />
+    <div className="space-y-2.5 pb-6 min-w-0 animate-enter">
+      {/* 1. Unified Slim Search + Recent Clubs Toolbar */}
+      <section className="surface-card rounded-xl px-3.5 py-2.5 space-y-2 min-w-0">
+        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+          <div
+            className="flex items-center gap-2 shrink-0"
+            title="Phân tích Best XI dự kiến, mục tiêu ép Pressing, ngòi nổ nguy hiểm và cảnh báo lực lượng đối phương."
+          >
+            <div className="h-7 w-7 rounded-lg bg-accent-soft text-accent flex items-center justify-center shrink-0">
+              <Crosshair className="w-3.5 h-3.5" />
             </div>
-            <div className="min-w-0">
-              <h2 className="text-base sm:text-lg font-bold tracking-tight ink-primary truncate">
-                Soi đối thủ — Tình báo trước trận
-              </h2>
-              <p className="text-xs ink-secondary mt-0.5">
-                Phân tích Best XI dự kiến, mục tiêu ép Pressing, ngòi nổ nguy hiểm và cảnh báo lực lượng đối phương.
-              </p>
+            <h2 className="text-[14.5px] font-bold tracking-tight ink-primary whitespace-nowrap">
+              Soi đối thủ
+            </h2>
+          </div>
+
+          {/* Inline Live Club Search Input + Dropdown */}
+          <div ref={searchBoxRef} className="relative flex-1 min-w-[200px]">
+            <div className="surface-well rounded-lg h-8 px-2.5 flex items-center gap-2">
+              {searching ? (
+                <Loader2 className="w-3.5 h-3.5 text-accent animate-spin shrink-0" />
+              ) : (
+                <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
+              )}
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onFocus={() => {
+                  if (query.trim().length >= 2) setDropdownOpen(true);
+                }}
+                onKeyDown={handleSearchKeyDown}
+                disabled={!connected}
+                placeholder="Tìm CLB đối thủ (vd: Arsenal, Man City, Real Madrid)..."
+                className="w-full min-w-0 bg-transparent text-[12.5px] ink-primary placeholder:text-[var(--ink-muted)] placeholder:opacity-65 focus:outline-none disabled:opacity-50"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery("");
+                    setResults([]);
+                    setSearched(false);
+                    setDropdownOpen(false);
+                  }}
+                  aria-label="Xóa từ khóa"
+                  className="btn-ghost rounded-md p-0.5 shrink-0 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
             </div>
+
+            {dropdownOpen && query.trim().length >= 2 && (
+              <div className="absolute left-0 right-0 top-full mt-1 z-30 surface-modal rounded-xl p-1.5 max-h-60 overflow-y-auto shadow-xl">
+                {searching && results.length === 0 ? (
+                  <div className="px-3 py-3 text-xs ink-secondary flex items-center justify-center gap-2">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-accent" />
+                    <span>Đang tìm kiếm CLB trong cơ sở dữ liệu FM27...</span>
+                  </div>
+                ) : results.length > 0 ? (
+                  <ul className="space-y-0.5">
+                    {results.map((item, idx) => {
+                      const active = idx === highlightedIdx;
+                      return (
+                        <li key={item.refKey}>
+                          <button
+                            type="button"
+                            onMouseEnter={() => setHighlightedIdx(idx)}
+                            onClick={() => handlePickClub(item)}
+                            className={`w-full rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
+                              active
+                                ? "bg-accent-soft ink-primary"
+                                : "row-interactive ink-primary"
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <Shield className="w-3.5 h-3.5 text-accent shrink-0" />
+                              <span className="text-[12.5px] font-semibold truncate">
+                                {item.name}
+                              </span>
+                            </div>
+                            <span className="text-[10.5px] font-mono-code ink-muted shrink-0 tabular-nums">
+                              UID {item.uid}
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : searched ? (
+                  <div className="px-3 py-3 text-xs ink-muted text-center">
+                    Không tìm thấy CLB nào khớp với &ldquo;{query.trim()}&rdquo;.
+                  </div>
+                ) : null}
+              </div>
+            )}
           </div>
 
           {data?.club?.refKey && (
@@ -501,7 +582,7 @@ export function OppositionScoutView({
                 )
               }
               disabled={loading || !connected}
-              className="btn-tonal rounded-xl px-3 py-2 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
+              className="btn-tonal rounded-lg h-8 px-2.5 text-[11.5px] font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`}
@@ -511,93 +592,10 @@ export function OppositionScoutView({
           )}
         </div>
 
-        {/* Live Club Search Input + Dropdown */}
-        <div ref={searchBoxRef} className="relative min-w-0">
-          <div className="surface-well rounded-xl px-3.5 py-2.5 flex items-center gap-2.5">
-            {searching ? (
-              <Loader2 className="w-4 h-4 text-accent animate-spin shrink-0" />
-            ) : (
-              <Search className="w-4 h-4 ink-muted shrink-0" />
-            )}
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onFocus={() => {
-                if (query.trim().length >= 2) setDropdownOpen(true);
-              }}
-              onKeyDown={handleSearchKeyDown}
-              disabled={!connected}
-              placeholder="Nhập tên CLB đối thủ (vd: Arsenal, Man City, Real Madrid)..."
-              className="w-full min-w-0 bg-transparent text-sm ink-primary placeholder:text-[var(--ink-muted)] placeholder:opacity-65 focus:outline-none disabled:opacity-50"
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={() => {
-                  setQuery("");
-                  setResults([]);
-                  setSearched(false);
-                  setDropdownOpen(false);
-                }}
-                aria-label="Xóa từ khóa"
-                className="btn-ghost rounded-lg p-1 shrink-0"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-
-          {dropdownOpen && query.trim().length >= 2 && (
-            <div className="absolute left-0 right-0 top-full mt-1.5 z-30 surface-modal rounded-2xl p-1.5 max-h-64 overflow-y-auto shadow-xl">
-              {searching && results.length === 0 ? (
-                <div className="px-3 py-4 text-xs ink-secondary flex items-center justify-center gap-2">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-accent" />
-                  <span>Đang tìm kiếm CLB trong cơ sở dữ liệu FM27...</span>
-                </div>
-              ) : results.length > 0 ? (
-                <ul className="space-y-0.5">
-                  {results.map((item, idx) => {
-                    const active = idx === highlightedIdx;
-                    return (
-                      <li key={item.refKey}>
-                        <button
-                          type="button"
-                          onMouseEnter={() => setHighlightedIdx(idx)}
-                          onClick={() => handlePickClub(item)}
-                          className={`w-full rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-left transition-colors ${
-                            active
-                              ? "bg-accent-soft ink-primary"
-                              : "row-interactive ink-primary"
-                          }`}
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <Shield className="w-3.5 h-3.5 text-accent shrink-0" />
-                            <span className="text-xs sm:text-sm font-semibold truncate">
-                              {item.name}
-                            </span>
-                          </div>
-                          <span className="text-[11px] font-mono-code ink-muted shrink-0 tabular-nums">
-                            UID {item.uid}
-                          </span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : searched ? (
-                <div className="px-3 py-4 text-xs ink-muted text-center">
-                  Không tìm thấy CLB nào khớp với &ldquo;{query.trim()}&rdquo;.
-                </div>
-              ) : null}
-            </div>
-          )}
-        </div>
-
         {/* Recent Opponents Chips */}
         {recentClubs.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-            <span className="text-[11px] font-medium ink-muted mr-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-medium ink-muted mr-0.5">
               Gần đây:
             </span>
             {recentClubs.map((club) => {
@@ -613,7 +611,7 @@ export function OppositionScoutView({
                   onClick={() =>
                     void onSelectClub(club.refKey, club.name, club.uid)
                   }
-                  className={`rounded-xl px-2.5 py-1 text-xs font-semibold transition-all disabled:opacity-45 disabled:cursor-not-allowed max-w-[200px] truncate ${
+                  className={`rounded-lg px-2 py-0.5 text-[11px] font-semibold transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed max-w-[180px] truncate ${
                     isActive
                       ? "bg-accent shadow-sm"
                       : "btn-tonal ink-secondary hover:ink-primary"
@@ -630,122 +628,122 @@ export function OppositionScoutView({
 
       {error && (
         <div
-          className={`rounded-2xl px-4 py-3 text-xs font-medium flex items-center gap-2 ${
+          className={`rounded-xl px-3.5 py-2 text-xs font-medium flex items-center gap-2 ${
             dark
               ? "bg-rose-500/16 text-rose-300"
               : "bg-rose-500/12 text-rose-700"
           }`}
         >
-          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
       {/* 2. Offline / Loading / Empty States */}
       {!connected && !data ? (
-        <section className="surface-card rounded-2xl p-8 sm:p-10 text-center space-y-3">
+        <section className="surface-card rounded-xl p-6 text-center space-y-2.5">
           <div
-            className={`mx-auto h-12 w-12 rounded-2xl flex items-center justify-center ${
+            className={`mx-auto h-10 w-10 rounded-xl flex items-center justify-center ${
               dark
                 ? "bg-rose-500/14 text-rose-300"
                 : "bg-rose-500/12 text-rose-600"
             }`}
           >
-            <WifiOff className="w-6 h-6" />
+            <WifiOff className="w-5 h-5" />
           </div>
-          <h3 className="text-base font-bold ink-primary">
+          <h3 className="text-[15px] font-bold ink-primary">
             Chưa kết nối với FM27 Bridge
           </h3>
-          <p className="text-xs sm:text-sm ink-secondary max-w-md mx-auto leading-relaxed">
+          <p className="text-[12.5px] ink-secondary max-w-md mx-auto leading-snug">
             Hãy mở Football Manager 2027 và tải bản lưu để FM27 Studio đọc trực tiếp đội hình, phong độ và điểm yếu của mọi đối thủ.
           </p>
         </section>
       ) : loading && !data ? (
-        <section className="space-y-4">
-          <div className="surface-card rounded-2xl p-6 flex items-center justify-center gap-3">
-            <Loader2 className="w-5 h-5 text-accent animate-spin shrink-0" />
-            <span className="text-sm font-semibold ink-primary">
+        <section className="space-y-2.5">
+          <div className="surface-card rounded-xl p-4 flex items-center justify-center gap-2.5">
+            <Loader2 className="w-4 h-4 text-accent animate-spin shrink-0" />
+            <span className="text-[13px] font-semibold ink-primary">
               Đang phân tích đội hình và chiến thuật đối thủ...
             </span>
           </div>
-          <div className="surface-card rounded-2xl p-5 space-y-4">
+          <div className="surface-card rounded-xl p-4 space-y-3">
             <div className="flex items-center justify-between gap-4">
               <div className="space-y-2 flex-1">
-                <div className="skeleton h-6 w-52 rounded-lg" />
-                <div className="skeleton h-4 w-80 max-w-full rounded-lg" />
+                <div className="skeleton h-5 w-48 rounded-lg" />
+                <div className="skeleton h-3.5 w-72 max-w-full rounded-lg" />
               </div>
-              <div className="skeleton h-20 w-20 rounded-full shrink-0" />
+              <div className="skeleton h-14 w-14 rounded-full shrink-0" />
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
-              <div className="skeleton h-24 rounded-xl" />
-              <div className="skeleton h-24 rounded-xl" />
-              <div className="skeleton h-24 rounded-xl" />
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="skeleton h-20 rounded-xl" />
+              <div className="skeleton h-20 rounded-xl" />
+              <div className="skeleton h-20 rounded-xl" />
             </div>
           </div>
         </section>
       ) : !data || !analysis ? (
-        <section className="surface-card rounded-2xl p-6 sm:p-8 space-y-6">
-          <div className="flex flex-col items-center text-center space-y-2.5 max-w-lg mx-auto">
-            <div className="h-12 w-12 rounded-2xl bg-accent-soft text-accent flex items-center justify-center">
-              <Radar className="w-6 h-6" />
+        <section className="surface-card rounded-xl p-5 space-y-4">
+          <div className="flex flex-col items-center text-center space-y-1.5 max-w-lg mx-auto">
+            <div className="h-10 w-10 rounded-xl bg-accent-soft text-accent flex items-center justify-center">
+              <Radar className="w-5 h-5" />
             </div>
-            <h3 className="text-base sm:text-lg font-bold ink-primary">
+            <h3 className="text-[15px] font-bold ink-primary">
               Chọn CLB đối thủ để lập hồ sơ tình báo
             </h3>
-            <p className="text-xs sm:text-sm ink-secondary leading-relaxed">
+            <p className="text-[12px] ink-secondary leading-snug">
               Tìm tên bất kỳ câu lạc bộ nào ở ô phía trên để nhận báo cáo phân tích chuyên sâu trước trận đấu chỉ trong tích tắc.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <div className="surface-elevated rounded-xl p-3.5 space-y-1.5">
-              <div className="flex items-center gap-2 text-xs font-bold ink-primary">
-                <Shield className="w-4 h-4 text-accent shrink-0" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            <div className="surface-elevated rounded-xl p-3 space-y-1">
+              <div className="flex items-center gap-1.5 text-[12px] font-bold ink-primary">
+                <Shield className="w-3.5 h-3.5 text-accent shrink-0" />
                 <span>Đội hình Best XI</span>
               </div>
-              <p className="text-[11.5px] ink-secondary leading-relaxed">
+              <p className="text-[11px] ink-secondary leading-snug">
                 Dự đoán sơ đồ 1-4-3-3 mạnh nhất dựa trên CA, thể lực và trạng thái sẵn sàng ra sân.
               </p>
             </div>
 
-            <div className="surface-elevated rounded-xl p-3.5 space-y-1.5">
-              <div className="flex items-center gap-2 text-xs font-bold ink-primary">
+            <div className="surface-elevated rounded-xl p-3 space-y-1">
+              <div className="flex items-center gap-1.5 text-[12px] font-bold ink-primary">
                 <Target
-                  className={`w-4 h-4 shrink-0 ${
+                  className={`w-3.5 h-3.5 shrink-0 ${
                     dark ? "text-amber-300" : "text-amber-600"
                   }`}
                 />
                 <span>Điểm yếu Pressing</span>
               </div>
-              <p className="text-[11.5px] ink-secondary leading-relaxed">
+              <p className="text-[11px] ink-secondary leading-snug">
                 Phát hiện các mắt xích Bình tĩnh, Tập trung, Dũng cảm thấp để dồn lực áp sát.
               </p>
             </div>
 
-            <div className="surface-elevated rounded-xl p-3.5 space-y-1.5">
-              <div className="flex items-center gap-2 text-xs font-bold ink-primary">
+            <div className="surface-elevated rounded-xl p-3 space-y-1">
+              <div className="flex items-center gap-1.5 text-[12px] font-bold ink-primary">
                 <Flame
-                  className={`w-4 h-4 shrink-0 ${
+                  className={`w-3.5 h-3.5 shrink-0 ${
                     dark ? "text-rose-300" : "text-rose-600"
                   }`}
                 />
                 <span>Ngòi nổ nguy hiểm</span>
               </div>
-              <p className="text-[11.5px] ink-secondary leading-relaxed">
+              <p className="text-[11px] ink-secondary leading-snug">
                 Chấm điểm Top 5 ngôi sao sát thương cao nhất kèm phương án khóa chặt cụ thể.
               </p>
             </div>
 
-            <div className="surface-elevated rounded-xl p-3.5 space-y-1.5">
-              <div className="flex items-center gap-2 text-xs font-bold ink-primary">
+            <div className="surface-elevated rounded-xl p-3 space-y-1">
+              <div className="flex items-center gap-1.5 text-[12px] font-bold ink-primary">
                 <AlertTriangle
-                  className={`w-4 h-4 shrink-0 ${
+                  className={`w-3.5 h-3.5 shrink-0 ${
                     dark ? "text-sky-300" : "text-sky-600"
                   }`}
                 />
                 <span>Y tế · Mệt mỏi · Thẻ</span>
               </div>
-              <p className="text-[11.5px] ink-secondary leading-relaxed">
+              <p className="text-[11px] ink-secondary leading-snug">
                 Bóc tách ca chấn thương, treo giò, cầu thủ kiệt sức và các mục tiêu dễ dính thẻ phạt.
               </p>
             </div>
@@ -754,31 +752,14 @@ export function OppositionScoutView({
       ) : (
         /* 3. Full Tactical Dossier */
         <div
-          className={`space-y-4 min-w-0 transition-opacity duration-200 ${
+          className={`space-y-2.5 min-w-0 transition-opacity duration-200 ${
             loading ? "opacity-70" : "opacity-100"
           }`}
         >
-          {/* 3A. Opposition Hero Card */}
-          <section className="surface-hero rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-5 min-w-0">
-            <div className="min-w-0 flex-1 space-y-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[10.5px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-lg bg-accent-soft text-accent">
-                  Hồ sơ đối thủ
-                </span>
-                {analysis.club.uid > 0 && (
-                  <span className="text-[11px] font-mono-code ink-muted tabular-nums">
-                    UID #{analysis.club.uid}
-                  </span>
-                )}
-                {loading && (
-                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-accent">
-                    <Loader2 className="w-3 h-3 animate-spin" />
-                    Đang làm mới...
-                  </span>
-                )}
-              </div>
-
-              <div className="min-w-0">
+          {/* 3A. Compact Opponent Hero */}
+          <section className="surface-hero rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0">
+            <div className="min-w-0 flex-1 space-y-2">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
                 <button
                   type="button"
                   onClick={() =>
@@ -789,32 +770,47 @@ export function OppositionScoutView({
                     )
                   }
                   title="Mở hồ sơ CLB trong Trình chỉnh sửa"
-                  className="group inline-flex items-center gap-2 max-w-full text-left"
+                  className="group inline-flex items-center gap-1.5 max-w-full text-left cursor-pointer"
                 >
-                  <span className="text-xl sm:text-2xl font-extrabold tracking-tight ink-primary group-hover:text-accent transition-colors truncate">
+                  <span className="text-[18px] sm:text-[19px] font-extrabold tracking-tight ink-primary group-hover:text-accent transition-colors truncate">
                     {analysis.club.name || "CLB chưa xác định"}
                   </span>
                   <ArrowUpRight className="w-4 h-4 ink-muted group-hover:text-accent transition-colors shrink-0" />
                 </button>
+
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-accent-soft text-accent whitespace-nowrap">
+                  Hồ sơ đối thủ
+                </span>
+                {analysis.club.uid > 0 && (
+                  <span className="text-[10.5px] font-mono-code ink-muted tabular-nums whitespace-nowrap">
+                    UID #{analysis.club.uid}
+                  </span>
+                )}
+                {loading && (
+                  <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-accent">
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                    Đang làm mới...
+                  </span>
+                )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <span
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-semibold tabular-nums ${
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-semibold tabular-nums ${
                     dark
                       ? "bg-amber-500/15 text-amber-300"
                       : "bg-amber-500/14 text-amber-700"
                   }`}
                 >
-                  <Trophy className="w-3.5 h-3.5 shrink-0" />
+                  <Trophy className="w-3 h-3 shrink-0" />
                   <span>
                     Danh tiếng{" "}
                     {(analysis.club.reputation ?? 0).toLocaleString("en-US")}
                   </span>
                 </span>
 
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-medium surface-elevated ink-primary max-w-full">
-                  <Briefcase className="w-3.5 h-3.5 ink-muted shrink-0" />
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-medium surface-elevated ink-primary max-w-full">
+                  <Briefcase className="w-3 h-3 ink-muted shrink-0" />
                   <span className="truncate">
                     HLV: {analysis.club.managerName || "Chưa rõ"}
                     {analysis.club.managerCa > 0
@@ -824,26 +820,26 @@ export function OppositionScoutView({
                 </span>
 
                 <span
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-semibold tabular-nums ${
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-semibold tabular-nums ${
                     dark
                       ? "bg-emerald-500/14 text-emerald-300"
                       : "bg-emerald-500/12 text-emerald-700"
                   }`}
                 >
-                  <Users className="w-3.5 h-3.5 shrink-0" />
+                  <Users className="w-3 h-3 shrink-0" />
                   <span>
                     {analysis.availableCount}/{analysis.totalPlayers} sẵn sàng
                   </span>
                 </span>
 
                 <span
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-semibold tabular-nums ${
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-semibold tabular-nums ${
                     dark
                       ? "bg-sky-500/15 text-sky-300"
                       : "bg-sky-500/12 text-sky-700"
                   }`}
                 >
-                  <Activity className="w-3.5 h-3.5 shrink-0" />
+                  <Activity className="w-3 h-3 shrink-0" />
                   <span>CA TB Best XI: {analysis.bestXIAvgCa}</span>
                 </span>
               </div>
@@ -857,18 +853,18 @@ export function OppositionScoutView({
             />
           </section>
 
-          {/* 3B. Tactical Briefing Banner */}
-          <section className="surface-card rounded-2xl p-4 sm:p-5 space-y-3 min-w-0">
+          {/* 3B. Crisp Tactical Tips */}
+          <section className="surface-card rounded-xl p-3 space-y-2 min-w-0">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
-                <div className="h-7 w-7 rounded-lg bg-accent-soft text-accent flex items-center justify-center shrink-0">
-                  <ClipboardList className="w-4 h-4" />
+                <div className="h-6 w-6 rounded-md bg-accent-soft text-accent flex items-center justify-center shrink-0">
+                  <ClipboardList className="w-3.5 h-3.5" />
                 </div>
-                <h3 className="text-sm font-bold ink-primary truncate">
+                <h3 className="text-[12.5px] font-bold ink-primary truncate">
                   Khuyến nghị chiến thuật trước trận
                 </h3>
               </div>
-              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-lg surface-elevated ink-secondary tabular-nums shrink-0">
+              <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-md surface-elevated ink-secondary tabular-nums shrink-0">
                 {analysis.tacticalTips.length} chỉ dẫn
               </span>
             </div>
@@ -877,12 +873,12 @@ export function OppositionScoutView({
               {analysis.tacticalTips.map((tip, idx) => (
                 <div
                   key={idx}
-                  className="surface-elevated rounded-xl px-3.5 py-2.5 flex items-start gap-2.5 min-w-0"
+                  className="surface-elevated rounded-lg px-3 py-2 flex items-start gap-2 min-w-0"
                 >
-                  <span className="h-5 w-5 rounded-md bg-accent-soft text-accent text-[10.5px] font-bold flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
+                  <span className="h-4.5 w-4.5 rounded-md bg-accent-soft text-accent text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
                     {idx + 1}
                   </span>
-                  <p className="text-xs sm:text-[13px] leading-relaxed ink-primary min-w-0">
+                  <p className="text-[12px] leading-snug ink-primary min-w-0">
                     {tip}
                   </p>
                 </div>
@@ -890,27 +886,25 @@ export function OppositionScoutView({
             </div>
           </section>
 
-          {/* 3C. Projected Best XI Board (1 GK · 4 DEF · 3 MID · 3 ATT) */}
-          <section className="surface-card rounded-2xl p-4 sm:p-5 space-y-3.5 min-w-0">
+          {/* 3C. Sleek Projected Best XI Board (1 GK · 4 DEF · 3 MID · 3 ATT) */}
+          <section className="surface-card rounded-xl p-3 space-y-2 min-w-0">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <div
-                  className={`h-7 w-7 rounded-lg flex items-center justify-center shrink-0 ${
+                  className={`h-6 w-6 rounded-md flex items-center justify-center shrink-0 ${
                     dark
                       ? "bg-emerald-500/16 text-emerald-300"
                       : "bg-emerald-500/14 text-emerald-700"
                   }`}
                 >
-                  <Shield className="w-4 h-4" />
+                  <Shield className="w-3.5 h-3.5" />
                 </div>
-                <div className="min-w-0">
-                  <h3 className="text-sm font-bold ink-primary truncate">
-                    Đội hình dự kiến mạnh nhất (Best XI · 1-4-3-3)
-                  </h3>
-                </div>
+                <h3 className="text-[12.5px] font-bold ink-primary truncate">
+                  Đội hình dự kiến mạnh nhất (Best XI · 1-4-3-3)
+                </h3>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 text-[11px] ink-muted">
+              <div className="flex flex-wrap items-center gap-2 text-[10.5px] ink-muted">
                 <span className="inline-flex items-center gap-1">
                   <span className="h-2 w-2 rounded-full bg-rose-400" />
                   Tấn công
@@ -931,12 +925,12 @@ export function OppositionScoutView({
             </div>
 
             {analysis.bestXI.length === 0 ? (
-              <div className="surface-elevated rounded-xl p-6 text-center text-xs ink-muted">
+              <div className="surface-elevated rounded-xl p-4 text-center text-xs ink-muted">
                 Chưa đủ dữ liệu cầu thủ để xây dựng đội hình dự kiến.
               </div>
             ) : (
               <div
-                className="relative rounded-2xl p-3.5 sm:p-4 overflow-hidden space-y-3"
+                className="relative rounded-xl p-2.5 overflow-hidden space-y-2"
                 style={{
                   background: dark
                     ? "linear-gradient(180deg, rgba(16, 185, 129, 0.12) 0%, rgba(15, 23, 42, 0.42) 50%, rgba(16, 185, 129, 0.11) 100%), var(--bg-well)"
@@ -991,11 +985,11 @@ export function OppositionScoutView({
 
                 {/* Row 1: ATT (top) */}
                 {bestXIRows.ATT.length > 0 && (
-                  <div className="relative z-10 space-y-1.5">
-                    <div className="text-[10px] font-bold uppercase tracking-widest text-center ink-muted">
+                  <div className="relative z-10 space-y-1">
+                    <div className="text-[9.5px] font-bold uppercase tracking-widest text-center ink-muted">
                       Hàng công ({bestXIRows.ATT.length})
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 max-w-3xl mx-auto">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 max-w-3xl mx-auto">
                       {bestXIRows.ATT.map(renderBestXISlot)}
                     </div>
                   </div>
@@ -1003,11 +997,11 @@ export function OppositionScoutView({
 
                 {/* Row 2: MID */}
                 {bestXIRows.MID.length > 0 && (
-                  <div className="relative z-10 space-y-1.5">
-                    <div className="text-[10px] font-bold uppercase tracking-widest text-center ink-muted">
+                  <div className="relative z-10 space-y-1">
+                    <div className="text-[9.5px] font-bold uppercase tracking-widest text-center ink-muted">
                       Tuyến giữa ({bestXIRows.MID.length})
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 max-w-3xl mx-auto">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 max-w-3xl mx-auto">
                       {bestXIRows.MID.map(renderBestXISlot)}
                     </div>
                   </div>
@@ -1015,11 +1009,11 @@ export function OppositionScoutView({
 
                 {/* Row 3: DEF */}
                 {bestXIRows.DEF.length > 0 && (
-                  <div className="relative z-10 space-y-1.5">
-                    <div className="text-[10px] font-bold uppercase tracking-widest text-center ink-muted">
+                  <div className="relative z-10 space-y-1">
+                    <div className="text-[9.5px] font-bold uppercase tracking-widest text-center ink-muted">
                       Hàng thủ ({bestXIRows.DEF.length})
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
                       {bestXIRows.DEF.map(renderBestXISlot)}
                     </div>
                   </div>
@@ -1027,15 +1021,15 @@ export function OppositionScoutView({
 
                 {/* Row 4: GK (bottom) */}
                 {bestXIRows.GK.length > 0 && (
-                  <div className="relative z-10 space-y-1.5">
-                    <div className="text-[10px] font-bold uppercase tracking-widest text-center ink-muted">
+                  <div className="relative z-10 space-y-1">
+                    <div className="text-[9.5px] font-bold uppercase tracking-widest text-center ink-muted">
                       Thủ môn ({bestXIRows.GK.length})
                     </div>
-                    <div className="flex flex-wrap justify-center gap-2.5">
+                    <div className="flex flex-wrap justify-center gap-2">
                       {bestXIRows.GK.map((slot) => (
                         <div
                           key={`gk-wrap-${oppositionPlayerKey(slot.player)}`}
-                          className="w-full sm:w-[236px] min-w-0"
+                          className="w-full sm:w-[216px] min-w-0"
                         >
                           {renderBestXISlot(slot)}
                         </div>
@@ -1047,39 +1041,39 @@ export function OppositionScoutView({
             )}
           </section>
 
-          {/* 3D. 3-Column Intelligence Grid */}
-          <section className="grid grid-cols-1 xl:grid-cols-3 gap-4 min-w-0">
+          {/* 3D. Dense 3-Column Intelligence Grid */}
+          <section className="grid grid-cols-1 lg:grid-cols-3 gap-2.5 min-w-0">
             {/* Column 1: Pressing Targets (Weak Links) */}
-            <div className="surface-card rounded-2xl p-4 sm:p-5 flex flex-col gap-3 min-w-0">
-              <div className="flex items-start justify-between gap-2">
+            <div className="surface-card rounded-xl p-3 flex flex-col gap-2 min-w-0">
+              <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <div
-                    className={`h-8 w-8 rounded-xl flex items-center justify-center shrink-0 ${
+                    className={`h-7 w-7 rounded-lg flex items-center justify-center shrink-0 ${
                       dark
                         ? "bg-amber-500/16 text-amber-300"
                         : "bg-amber-500/14 text-amber-700"
                     }`}
                   >
-                    <Target className="w-4 h-4" />
+                    <Target className="w-3.5 h-3.5" />
                   </div>
                   <div className="min-w-0">
-                    <h3 className="text-sm font-bold ink-primary truncate">
+                    <h3 className="text-[12.5px] font-bold ink-primary truncate">
                       Mục tiêu ép Pressing
                     </h3>
-                    <p className="text-[11px] ink-muted truncate">
+                    <p className="text-[10.5px] ink-muted truncate">
                       Bình tĩnh · Tập trung · Dũng cảm yếu
                     </p>
                   </div>
                 </div>
-                <span className="text-[11px] font-bold px-2 py-0.5 rounded-lg surface-elevated ink-secondary tabular-nums shrink-0">
+                <span className="text-[10.5px] font-bold px-2 py-0.5 rounded-md surface-elevated ink-secondary tabular-nums shrink-0">
                   {analysis.weakLinks.length}
                 </span>
               </div>
 
-              <div className="space-y-2.5 max-h-[460px] overflow-y-auto pr-0.5 min-w-0">
+              <div className="space-y-1.5 max-h-[420px] overflow-y-auto pr-0.5 min-w-0">
                 {analysis.weakLinks.length === 0 ? (
                   <div
-                    className={`rounded-xl p-4 text-xs font-medium text-center ${
+                    className={`rounded-lg p-3 text-xs font-medium text-center ${
                       dark
                         ? "bg-emerald-500/12 text-emerald-300"
                         : "bg-emerald-500/10 text-emerald-700"
@@ -1091,26 +1085,26 @@ export function OppositionScoutView({
                   analysis.weakLinks.map((item) => (
                     <div
                       key={`weak-${oppositionPlayerKey(item.player)}`}
-                      className="surface-elevated rounded-xl p-3 space-y-2 min-w-0"
+                      className="surface-elevated rounded-lg px-2.5 py-1.5 space-y-1.5 min-w-0"
                     >
-                      <div className="flex items-start justify-between gap-2 min-w-0">
+                      <div className="flex items-start justify-between gap-1.5 min-w-0">
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5 min-w-0">
+                          <div className="flex items-center gap-1 min-w-0">
                             <button
                               type="button"
                               onClick={() => onOpenPlayer(item.player)}
-                              className="text-xs font-bold ink-primary hover:text-accent truncate text-left transition-colors"
+                              className="text-[12px] font-bold ink-primary hover:text-accent truncate text-left transition-colors cursor-pointer"
                               title={item.player.name}
                             >
                               {item.player.name}
                             </button>
                             {item.inBestXI && (
-                              <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded-md bg-accent-soft text-accent shrink-0">
-                                Đá chính
+                              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-accent-soft text-accent shrink-0">
+                                Chính
                               </span>
                             )}
                           </div>
-                          <div className="flex items-center gap-1.5 mt-0.5 text-[10.5px] ink-muted">
+                          <div className="flex items-center gap-1 text-[10px] ink-muted">
                             <span className="truncate">
                               {item.player.position || "—"}
                             </span>
@@ -1122,7 +1116,8 @@ export function OppositionScoutView({
                         </div>
 
                         <span
-                          className={`text-[10.5px] font-bold px-2 py-0.5 rounded-lg tabular-nums shrink-0 ${
+                          title={`Tâm lý TB ${item.mentalComposite}/20`}
+                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md tabular-nums shrink-0 ${
                             item.mentalComposite <= 9.5
                               ? dark
                                 ? "bg-rose-500/18 text-rose-300"
@@ -1132,15 +1127,15 @@ export function OppositionScoutView({
                               : "bg-amber-500/15 text-amber-700"
                           }`}
                         >
-                          Tâm lý TB {item.mentalComposite}/20
+                          TB {item.mentalComposite}/20
                         </span>
                       </div>
 
-                      <div className="flex flex-wrap gap-1.5">
+                      <div className="flex flex-wrap gap-1">
                         {item.weaknesses.map((w) => (
                           <span
                             key={w.attr}
-                            className={`text-[10.5px] font-semibold px-2 py-0.5 rounded-lg tabular-nums ${
+                            className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md tabular-nums ${
                               w.value <= 9
                                 ? dark
                                   ? "bg-rose-500/18 text-rose-300"
@@ -1157,13 +1152,13 @@ export function OppositionScoutView({
 
                       {item.weaknesses[0]?.tip && (
                         <div
-                          className={`rounded-lg px-2.5 py-1.5 text-[11px] leading-snug flex items-start gap-1.5 ${
+                          className={`rounded-md px-2 py-1 text-[10.5px] leading-snug flex items-start gap-1.5 ${
                             dark
                               ? "bg-white/[0.04] ink-secondary"
                               : "bg-black/[0.04] ink-secondary"
                           }`}
                         >
-                          <Zap className="w-3.5 h-3.5 text-accent shrink-0 mt-0.5" />
+                          <Zap className="w-3 h-3 text-accent shrink-0 mt-0.5" />
                           <span className="min-w-0">
                             {item.weaknesses[0].tip}
                           </span>
@@ -1176,35 +1171,35 @@ export function OppositionScoutView({
             </div>
 
             {/* Column 2: Key Threats (Top 5) */}
-            <div className="surface-card rounded-2xl p-4 sm:p-5 flex flex-col gap-3 min-w-0">
-              <div className="flex items-start justify-between gap-2">
+            <div className="surface-card rounded-xl p-3 flex flex-col gap-2 min-w-0">
+              <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <div
-                    className={`h-8 w-8 rounded-xl flex items-center justify-center shrink-0 ${
+                    className={`h-7 w-7 rounded-lg flex items-center justify-center shrink-0 ${
                       dark
                         ? "bg-rose-500/16 text-rose-300"
                         : "bg-rose-500/14 text-rose-700"
                     }`}
                   >
-                    <Flame className="w-4 h-4" />
+                    <Flame className="w-3.5 h-3.5" />
                   </div>
                   <div className="min-w-0">
-                    <h3 className="text-sm font-bold ink-primary truncate">
+                    <h3 className="text-[12.5px] font-bold ink-primary truncate">
                       Ngòi nổ nguy hiểm
                     </h3>
-                    <p className="text-[11px] ink-muted truncate">
+                    <p className="text-[10.5px] ink-muted truncate">
                       Top {analysis.keyThreats.length} mũi nhọn cần phong tỏa
                     </p>
                   </div>
                 </div>
-                <span className="text-[11px] font-bold px-2 py-0.5 rounded-lg surface-elevated ink-secondary tabular-nums shrink-0">
+                <span className="text-[10.5px] font-bold px-2 py-0.5 rounded-md surface-elevated ink-secondary tabular-nums shrink-0">
                   Top {analysis.keyThreats.length}
                 </span>
               </div>
 
-              <div className="space-y-2.5 max-h-[460px] overflow-y-auto pr-0.5 min-w-0">
+              <div className="space-y-1.5 max-h-[420px] overflow-y-auto pr-0.5 min-w-0">
                 {analysis.keyThreats.length === 0 ? (
-                  <div className="surface-elevated rounded-xl p-4 text-xs ink-muted text-center">
+                  <div className="surface-elevated rounded-lg p-3 text-xs ink-muted text-center">
                     Chưa có dữ liệu ngòi nổ nổi bật.
                   </div>
                 ) : (
@@ -1218,12 +1213,12 @@ export function OppositionScoutView({
                     return (
                       <div
                         key={`threat-${oppositionPlayerKey(item.player)}`}
-                        className="surface-elevated rounded-xl p-3 space-y-2 min-w-0"
+                        className="surface-elevated rounded-lg px-2.5 py-1.5 space-y-1.5 min-w-0"
                       >
-                        <div className="flex items-center justify-between gap-2 min-w-0">
-                          <div className="flex items-center gap-2 min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1.5 min-w-0">
+                          <div className="flex items-center gap-1.5 min-w-0 flex-1">
                             <span
-                              className={`text-[10.5px] font-extrabold px-1.5 py-0.5 rounded-md tabular-nums shrink-0 ${
+                              className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-md tabular-nums shrink-0 ${
                                 idx === 0
                                   ? dark
                                     ? "bg-rose-500/22 text-rose-300"
@@ -1238,19 +1233,19 @@ export function OppositionScoutView({
                             <button
                               type="button"
                               onClick={() => onOpenPlayer(item.player)}
-                              className="text-xs font-bold ink-primary hover:text-accent truncate text-left transition-colors"
+                              className="text-[12px] font-bold ink-primary hover:text-accent truncate text-left transition-colors cursor-pointer"
                               title={item.player.name}
                             >
                               {item.player.name}
                             </button>
                           </div>
 
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <span className="text-[10.5px] font-medium ink-muted max-w-[68px] truncate">
+                          <div className="flex items-center gap-1 shrink-0">
+                            <span className="text-[10px] font-medium ink-muted max-w-[48px] truncate">
                               {item.player.position || "—"}
                             </span>
                             <span
-                              className={`text-[10.5px] font-bold px-1.5 py-0.5 rounded-md tabular-nums ${
+                              className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md tabular-nums ${
                                 dark
                                   ? "bg-white/[0.08] ink-primary"
                                   : "bg-black/[0.06] ink-primary"
@@ -1264,19 +1259,19 @@ export function OppositionScoutView({
                                 onClick={() => onComparePlayer(item.player)}
                                 title={`So sánh ${item.player.name}`}
                                 aria-label={`So sánh ${item.player.name}`}
-                                className="btn-ghost rounded-lg p-1"
+                                className="btn-ghost rounded-md p-0.5 cursor-pointer"
                               >
-                                <Scale className="w-3.5 h-3.5" />
+                                <Scale className="w-3 h-3" />
                               </button>
                             )}
                           </div>
                         </div>
 
                         {/* Danger Bar */}
-                        <div className="space-y-1">
-                          <div className="flex items-center justify-between text-[10.5px]">
+                        <div className="space-y-0.5">
+                          <div className="flex items-center justify-between text-[10px]">
                             <span className="ink-muted font-medium">
-                              Chỉ số đe dọa
+                              Đe dọa
                             </span>
                             <span className="font-bold ink-primary tabular-nums">
                               {item.threatScore}/100
@@ -1304,7 +1299,7 @@ export function OppositionScoutView({
                             {item.threatTags.map((tag) => (
                               <span
                                 key={tag}
-                                className={`text-[10px] font-semibold px-2 py-0.5 rounded-md ${
+                                className={`text-[9.5px] font-semibold px-1.5 py-0.5 rounded-md ${
                                   dark
                                     ? "bg-rose-500/14 text-rose-300"
                                     : "bg-rose-500/12 text-rose-700"
@@ -1317,14 +1312,14 @@ export function OppositionScoutView({
                         )}
 
                         <div
-                          className={`rounded-lg px-2.5 py-1.5 text-[11px] leading-snug flex items-start gap-1.5 ${
+                          className={`rounded-md px-2 py-1 text-[10.5px] leading-snug flex items-start gap-1.5 ${
                             dark
                               ? "bg-white/[0.04] ink-secondary"
                               : "bg-black/[0.04] ink-secondary"
                           }`}
                         >
                           <ShieldAlert
-                            className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                            className={`w-3 h-3 shrink-0 mt-0.5 ${
                               dark ? "text-rose-300" : "text-rose-600"
                             }`}
                           />
@@ -1338,34 +1333,34 @@ export function OppositionScoutView({
             </div>
 
             {/* Column 3: Medical, Bans, Fatigue & Card-Prone Alerts */}
-            <div className="surface-card rounded-2xl p-4 sm:p-5 flex flex-col gap-3 min-w-0">
-              <div className="flex items-start justify-between gap-2">
+            <div className="surface-card rounded-xl p-3 flex flex-col gap-2 min-w-0">
+              <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <div
-                    className={`h-8 w-8 rounded-xl flex items-center justify-center shrink-0 ${
+                    className={`h-7 w-7 rounded-lg flex items-center justify-center shrink-0 ${
                       dark
                         ? "bg-sky-500/16 text-sky-300"
                         : "bg-sky-500/14 text-sky-700"
                     }`}
                   >
-                    <AlertTriangle className="w-4 h-4" />
+                    <AlertTriangle className="w-3.5 h-3.5" />
                   </div>
                   <div className="min-w-0">
-                    <h3 className="text-sm font-bold ink-primary truncate">
+                    <h3 className="text-[12.5px] font-bold ink-primary truncate">
                       Y tế · Mệt mỏi · Dễ ăn thẻ
                     </h3>
-                    <p className="text-[11px] ink-muted truncate">
-                      Cảnh báo nhân sự & kỷ luật đối phương
+                    <p className="text-[10.5px] ink-muted truncate">
+                      Cảnh báo nhân sự &amp; kỷ luật
                     </p>
                   </div>
                 </div>
-                <span className="text-[11px] font-bold px-2 py-0.5 rounded-lg surface-elevated ink-secondary tabular-nums shrink-0">
+                <span className="text-[10.5px] font-bold px-2 py-0.5 rounded-md surface-elevated ink-secondary tabular-nums shrink-0">
                   {totalAlerts}
                 </span>
               </div>
 
               {/* Segmented sub-pills */}
-              <div className="surface-well rounded-xl p-1 grid grid-cols-3 gap-1">
+              <div className="surface-well rounded-lg p-0.5 grid grid-cols-3 gap-0.5">
                 {(
                   [
                     {
@@ -1380,7 +1375,7 @@ export function OppositionScoutView({
                     },
                     {
                       id: "cardProne",
-                      label: "Dễ ăn thẻ",
+                      label: "Dễ thẻ",
                       count: analysis.alerts.cardProne.length,
                     },
                   ] as Array<{ id: AlertSubTab; label: string; count: number }>
@@ -1391,7 +1386,7 @@ export function OppositionScoutView({
                       key={tab.id}
                       type="button"
                       onClick={() => setAlertTab(tab.id)}
-                      className={`rounded-lg px-1.5 py-1.5 text-[10.5px] transition-all flex items-center justify-center gap-1 min-w-0 ${
+                      className={`rounded-md px-1 py-1 text-[10px] transition-all flex items-center justify-center gap-0.5 min-w-0 cursor-pointer ${
                         active
                           ? "surface-card ink-primary font-bold shadow-sm"
                           : "ink-secondary hover:ink-primary font-medium"
@@ -1407,32 +1402,32 @@ export function OppositionScoutView({
               </div>
 
               {/* Tab Content */}
-              <div className="space-y-2 max-h-[400px] overflow-y-auto pr-0.5 min-w-0">
+              <div className="space-y-1.5 max-h-[380px] overflow-y-auto pr-0.5 min-w-0">
                 {alertTab === "absentees" &&
                   (analysis.alerts.absentees.length === 0 ? (
-                    <div className="surface-elevated rounded-xl p-4 text-xs ink-muted text-center">
+                    <div className="surface-elevated rounded-lg p-3 text-xs ink-muted text-center">
                       Đối thủ không có cầu thủ chấn thương hay treo giò.
                     </div>
                   ) : (
                     analysis.alerts.absentees.map((a) => (
                       <div
                         key={`abs-${oppositionPlayerKey(a.player)}`}
-                        className="surface-elevated rounded-xl px-3 py-2.5 space-y-1.5 min-w-0"
+                        className="surface-elevated rounded-lg px-2.5 py-1.5 space-y-1 min-w-0"
                       >
-                        <div className="flex items-center justify-between gap-2 min-w-0">
+                        <div className="flex items-center justify-between gap-1.5 min-w-0">
                           <button
                             type="button"
                             onClick={() => onOpenPlayer(a.player)}
-                            className="text-xs font-bold ink-primary hover:text-accent truncate text-left transition-colors"
+                            className="text-[12px] font-bold ink-primary hover:text-accent truncate text-left transition-colors cursor-pointer"
                             title={a.player.name}
                           >
                             {a.player.name}
                           </button>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <span className="text-[10.5px] ink-muted max-w-[64px] truncate">
+                          <div className="flex items-center gap-1 shrink-0">
+                            <span className="text-[10px] ink-muted max-w-[52px] truncate">
                               {a.player.position || "—"}
                             </span>
-                            <span className="text-[10.5px] font-bold ink-secondary tabular-nums">
+                            <span className="text-[10px] font-bold ink-secondary tabular-nums">
                               CA {a.player.ca}
                             </span>
                           </div>
@@ -1440,19 +1435,19 @@ export function OppositionScoutView({
                         <div className="flex items-center gap-1.5 min-w-0">
                           {a.reason === "suspended" ? (
                             <Ban
-                              className={`w-3.5 h-3.5 shrink-0 ${
+                              className={`w-3 h-3 shrink-0 ${
                                 dark ? "text-amber-300" : "text-amber-600"
                               }`}
                             />
                           ) : (
                             <HeartPulse
-                              className={`w-3.5 h-3.5 shrink-0 ${
+                              className={`w-3 h-3 shrink-0 ${
                                 dark ? "text-rose-300" : "text-rose-600"
                               }`}
                             />
                           )}
                           <span
-                            className={`text-[11px] font-semibold truncate ${
+                            className={`text-[10.5px] font-semibold truncate ${
                               a.reason === "suspended"
                                 ? dark
                                   ? "text-amber-300"
@@ -1472,7 +1467,7 @@ export function OppositionScoutView({
 
                 {alertTab === "fatigued" &&
                   (analysis.alerts.fatigued.length === 0 ? (
-                    <div className="surface-elevated rounded-xl p-4 text-xs ink-muted text-center">
+                    <div className="surface-elevated rounded-lg p-3 text-xs ink-muted text-center">
                       Không ghi nhận cầu thủ đối thủ nào bị suy giảm thể lực.
                     </div>
                   ) : (
@@ -1481,18 +1476,18 @@ export function OppositionScoutView({
                       return (
                         <div
                           key={`fat-${oppositionPlayerKey(p)}`}
-                          className="surface-elevated rounded-xl px-3 py-2.5 flex items-center justify-between gap-2 min-w-0"
+                          className="surface-elevated rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 min-w-0"
                         >
                           <div className="min-w-0 flex-1">
                             <button
                               type="button"
                               onClick={() => onOpenPlayer(p)}
-                              className="block max-w-full text-xs font-bold ink-primary hover:text-accent truncate text-left transition-colors"
+                              className="block max-w-full text-[12px] font-bold ink-primary hover:text-accent truncate text-left transition-colors cursor-pointer"
                               title={p.name}
                             >
                               {p.name}
                             </button>
-                            <div className="text-[10.5px] ink-muted flex items-center gap-1.5 mt-0.5">
+                            <div className="text-[10px] ink-muted flex items-center gap-1">
                               <span className="truncate">
                                 {p.position || "—"}
                               </span>
@@ -1501,10 +1496,10 @@ export function OppositionScoutView({
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-1.5 shrink-0">
+                          <div className="flex items-center gap-1 shrink-0">
                             {condPct !== null && (
                               <span
-                                className={`text-[10.5px] font-bold px-2 py-0.5 rounded-lg tabular-nums ${getConditionPillClass(
+                                className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md tabular-nums ${getConditionPillClass(
                                   condPct,
                                   dark
                                 )}`}
@@ -1513,7 +1508,7 @@ export function OppositionScoutView({
                               </span>
                             )}
                             <span
-                              className={`text-[10.5px] font-bold px-2 py-0.5 rounded-lg tabular-nums ${
+                              className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md tabular-nums ${
                                 p.fatigue >= 400
                                   ? dark
                                     ? "bg-rose-500/18 text-rose-300"
@@ -1533,25 +1528,25 @@ export function OppositionScoutView({
 
                 {alertTab === "cardProne" &&
                   (analysis.alerts.cardProne.length === 0 ? (
-                    <div className="surface-elevated rounded-xl p-4 text-xs ink-muted text-center">
+                    <div className="surface-elevated rounded-lg p-3 text-xs ink-muted text-center">
                       Không có cầu thủ đối thủ nào có chỉ số chơi bẩn cao (≥ 14).
                     </div>
                   ) : (
                     analysis.alerts.cardProne.map((p) => (
                       <div
                         key={`card-${oppositionPlayerKey(p)}`}
-                        className="surface-elevated rounded-xl px-3 py-2.5 flex items-center justify-between gap-2 min-w-0"
+                        className="surface-elevated rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 min-w-0"
                       >
                         <div className="min-w-0 flex-1">
                           <button
                             type="button"
                             onClick={() => onOpenPlayer(p)}
-                            className="block max-w-full text-xs font-bold ink-primary hover:text-accent truncate text-left transition-colors"
+                            className="block max-w-full text-[12px] font-bold ink-primary hover:text-accent truncate text-left transition-colors cursor-pointer"
                             title={p.name}
                           >
                             {p.name}
                           </button>
-                          <div className="text-[10.5px] ink-muted flex items-center gap-1.5 mt-0.5">
+                          <div className="text-[10px] ink-muted flex items-center gap-1">
                             <span className="truncate">
                               {p.position || "—"}
                             </span>
@@ -1561,7 +1556,7 @@ export function OppositionScoutView({
                         </div>
 
                         <span
-                          className={`text-[10.5px] font-bold px-2 py-0.5 rounded-lg tabular-nums shrink-0 ${
+                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md tabular-nums shrink-0 ${
                             p.dirtiness >= 17
                               ? dark
                                 ? "bg-rose-500/18 text-rose-300"

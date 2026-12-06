@@ -820,14 +820,14 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
 
   if (tables.length === 0) {
     return (
-      <div className="surface-card rounded-[16px] py-14 px-6 text-center animate-enter">
-        <div className="w-11 h-11 rounded-[12px] surface-elevated mx-auto mb-3 flex items-center justify-center">
-          <Table2 className="w-5 h-5 ink-muted" />
+      <div className="surface-card rounded-xl py-8 px-4 text-center animate-enter">
+        <div className="w-10 h-10 rounded-xl surface-elevated mx-auto mb-2.5 flex items-center justify-center">
+          <Table2 className="w-4 h-4 ink-muted" />
         </div>
-        <div className="text-[14px] font-semibold ink-primary">
+        <div className="text-[13.5px] font-semibold ink-primary">
           Không có bảng dữ liệu động
         </div>
-        <div className="text-[12px] ink-muted mt-1 max-w-md mx-auto">
+        <div className="text-[11.5px] ink-muted mt-1 max-w-md mx-auto">
           Đối tượng này không có danh sách động khả dụng (quan hệ, kình địch,
           tài trợ, nợ, điều khoản, ngôn ngữ, chấn thương, án phạt...).
         </div>
@@ -868,21 +868,21 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
       return (
         <div
           key={cell.id}
-          className="surface-well rounded-[10px] px-3 py-2 flex flex-col justify-between gap-1 opacity-80"
+          className="surface-well rounded-lg px-2.5 py-1.5 flex flex-col justify-between gap-0.5 opacity-80 min-w-0"
         >
           <div className="flex items-center justify-between gap-1.5">
             <span
-              className="text-[11px] font-semibold ink-muted truncate"
+              className="text-[10.5px] font-semibold ink-muted truncate"
               title={cell.name}
             >
               {cell.name}
             </span>
-            <Lock className="w-3 h-3 ink-muted shrink-0" />
+            <Lock className="w-2.5 h-2.5 ink-muted shrink-0" />
           </div>
           <div className="flex items-center gap-1.5 min-w-0">
             {colorHex && (
               <span
-                className="w-3.5 h-3.5 rounded-[4px] shrink-0"
+                className="w-3 h-3 rounded-[4px] shrink-0"
                 style={{
                   backgroundColor: colorHex,
                   boxShadow: swatchInsetShadow,
@@ -890,7 +890,7 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
               />
             )}
             <span
-              className="text-[12.5px] font-medium ink-secondary truncate"
+              className="text-[12px] font-medium ink-secondary truncate"
               title={committedDisplay || committedVal || "—"}
             >
               {colorHex ?? (committedDisplay || committedVal || "—")}
@@ -910,12 +910,12 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
       return (
         <div
           key={cell.id}
-          className="surface-well rounded-[10px] px-3 py-2 flex items-center justify-between gap-2.5"
+          className="surface-well rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 min-w-0"
         >
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 min-w-0">
               <div
-                className="text-[11.5px] font-semibold ink-primary truncate"
+                className="text-[11px] font-semibold ink-primary truncate"
                 title={cell.name}
               >
                 {cell.name}
@@ -924,7 +924,7 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                 <Loader2 className="w-3 h-3 animate-spin text-accent shrink-0" />
               )}
             </div>
-            <div className="text-[10.5px] ink-muted">
+            <div className="text-[10px] ink-muted">
               {checked ? "Đang bật" : "Đang tắt"}
             </div>
           </div>
@@ -942,7 +942,7 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                 checked ? "false" : "true"
               )
             }
-            className={`w-10 h-5 rounded-full p-0.5 transition-colors duration-150 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0 ${
+            className={`w-9 h-5 rounded-full p-0.5 transition-colors duration-150 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0 ${
               checked
                 ? "bg-accent"
                 : dark
@@ -952,7 +952,7 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
           >
             <div
               className={`w-4 h-4 rounded-full bg-white shadow-sm transition-transform duration-150 ${
-                checked ? "translate-x-5" : "translate-x-0"
+                checked ? "translate-x-4" : "translate-x-0"
               }`}
             />
           </button>
@@ -970,11 +970,11 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
       return (
         <div
           key={cell.id}
-          className="surface-well rounded-[10px] px-3 py-2 flex flex-col gap-1.5"
+          className="surface-well rounded-lg px-2.5 py-1.5 flex flex-col gap-1 min-w-0"
         >
           <div className="flex items-center justify-between gap-1.5">
             <span
-              className="text-[11px] font-semibold ink-secondary truncate"
+              className="text-[10.5px] font-semibold ink-secondary truncate"
               title={cell.name}
             >
               {cell.name}
@@ -1016,7 +1016,7 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
               });
             }}
             style={{ colorScheme: dark ? "dark" : "light" }}
-            className="surface-card w-full h-7 px-2 rounded-[7px] text-[12px] font-mono-code font-semibold tabular-nums ink-primary outline-none disabled:opacity-50"
+            className="surface-card w-full h-6.5 px-2 rounded-md text-[11.5px] font-mono-code font-semibold tabular-nums ink-primary outline-none disabled:opacity-50"
           />
         </div>
       );
@@ -1047,11 +1047,11 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
       return (
         <div
           key={cell.id}
-          className="surface-well rounded-[10px] px-3 py-2 flex flex-col gap-1.5"
+          className="surface-well rounded-lg px-2.5 py-1.5 flex flex-col gap-1 min-w-0"
         >
           <div className="flex items-center justify-between gap-1.5">
             <span
-              className="inline-flex items-center gap-1 text-[11px] font-semibold ink-secondary truncate"
+              className="inline-flex items-center gap-1 text-[10.5px] font-semibold ink-secondary truncate"
               title={cell.name}
             >
               <Palette className="w-3 h-3 text-accent shrink-0" />
@@ -1067,7 +1067,7 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
           </div>
           <div className="flex items-center gap-1.5">
             <label
-              className="relative w-7 h-7 rounded-[7px] overflow-hidden shrink-0 cursor-pointer"
+              className="relative w-6.5 h-6.5 rounded-md overflow-hidden shrink-0 cursor-pointer"
               style={{
                 backgroundColor: resolvedHex,
                 boxShadow: swatchInsetShadow,
@@ -1113,7 +1113,7 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                 }
               }}
               onBlur={() => commitHex(hexDraft)}
-              className="surface-card flex-1 min-w-0 h-7 px-2 rounded-[7px] text-[12px] font-mono-code font-bold uppercase ink-primary outline-none disabled:opacity-50"
+              className="surface-card flex-1 min-w-0 h-6.5 px-2 rounded-md text-[11.5px] font-mono-code font-bold uppercase ink-primary outline-none disabled:opacity-50"
             />
           </div>
         </div>
@@ -1130,11 +1130,11 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
       return (
         <div
           key={cell.id}
-          className="surface-well rounded-[10px] px-3 py-2 flex flex-col gap-1.5"
+          className="surface-well rounded-lg px-2.5 py-1.5 flex flex-col gap-1 min-w-0"
         >
           <div className="flex items-center justify-between gap-1.5">
             <span
-              className="inline-flex items-center gap-1 text-[11px] font-semibold ink-secondary truncate"
+              className="inline-flex items-center gap-1 text-[10.5px] font-semibold ink-secondary truncate"
               title={cell.name}
             >
               <Database className="w-3 h-3 text-accent shrink-0" />
@@ -1150,7 +1150,7 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
           </div>
           <div className="flex items-center justify-between gap-1.5">
             <span
-              className={`text-[12px] font-semibold truncate flex-1 min-w-0 ${
+              className={`text-[11.5px] font-semibold truncate flex-1 min-w-0 ${
                 hasValue ? "ink-primary" : "ink-muted italic"
               }`}
               title={committedDisplay || "Chưa chọn"}
@@ -1165,7 +1165,7 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                   onClick={() =>
                     openPickerForCell(tableId, row.index, cellIndex, cell)
                   }
-                  className="btn-tonal h-6 px-2 rounded-[6px] text-[10.5px] font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                  className="btn-tonal h-6 px-2 rounded-md text-[10.5px] font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   Đổi...
                 </button>
@@ -1177,7 +1177,7 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                   onClick={() =>
                     void handleClearDbCell(tableId, row.index, cellIndex, cell)
                   }
-                  className={`h-6 px-2 rounded-[6px] text-[10.5px] font-semibold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                  className={`h-6 px-2 rounded-md text-[10.5px] font-semibold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                     dark
                       ? "bg-rose-500/15 text-rose-300 hover:bg-rose-500/24"
                       : "bg-rose-500/14 text-rose-700 hover:bg-rose-500/22"
@@ -1232,11 +1232,11 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
       return (
         <div
           key={cell.id}
-          className="surface-well rounded-[10px] px-3 py-2 flex flex-col gap-1.5"
+          className="surface-well rounded-lg px-2.5 py-1.5 flex flex-col gap-1 min-w-0"
         >
           <div className="flex items-center justify-between gap-1.5">
             <span
-              className="text-[11px] font-semibold ink-secondary truncate"
+              className="text-[10.5px] font-semibold ink-secondary truncate"
               title={cell.name}
             >
               {cell.name}
@@ -1244,7 +1244,7 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
             {isCellBusy ? (
               <Loader2 className="w-3 h-3 animate-spin text-accent shrink-0" />
             ) : badgeText ? (
-              <span className="text-[10.5px] font-semibold text-accent tabular-nums truncate max-w-[110px]">
+              <span className="text-[10px] font-semibold text-accent tabular-nums truncate max-w-[110px]">
                 {badgeText}
               </span>
             ) : null}
@@ -1270,7 +1270,7 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
               }
             }}
             onBlur={handleCommitNum}
-            className="surface-card w-full h-7 px-2.5 rounded-[7px] text-[12.5px] font-mono-code font-semibold tabular-nums ink-primary outline-none disabled:opacity-50"
+            className="surface-card w-full h-6.5 px-2 rounded-md text-[12px] font-mono-code font-semibold tabular-nums ink-primary outline-none disabled:opacity-50"
           />
         </div>
       );
@@ -1286,11 +1286,11 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
     return (
       <div
         key={cell.id}
-        className="surface-well rounded-[10px] px-3 py-2 flex flex-col gap-1.5"
+        className="surface-well rounded-lg px-2.5 py-1.5 flex flex-col gap-1 min-w-0"
       >
         <div className="flex items-center justify-between gap-1.5">
           <span
-            className="text-[11px] font-semibold ink-secondary truncate"
+            className="text-[10.5px] font-semibold ink-secondary truncate"
             title={cell.name}
           >
             {cell.name}
@@ -1315,7 +1315,7 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
             }
           }}
           onBlur={handleCommitText}
-          className="surface-card w-full h-7 px-2.5 rounded-[7px] text-[12.5px] ink-primary outline-none disabled:opacity-50"
+          className="surface-card w-full h-6.5 px-2 rounded-md text-[12px] ink-primary outline-none disabled:opacity-50"
         />
       </div>
     );
@@ -1333,48 +1333,48 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
     effectiveRows.every((r) => collapsedRows[r.rowId]);
 
   return (
-    <div className="space-y-4 animate-enter">
-      <div className="grid grid-cols-1 lg:grid-cols-[276px_minmax(0,1fr)] gap-4 items-start">
+    <div className="space-y-2.5 animate-enter min-w-0">
+      <div className="grid grid-cols-1 lg:grid-cols-[224px_minmax(0,1fr)] gap-2.5 items-start">
         {/* ===============================================================
-            LEFT MASTER LIST: DYNAMIC TABLES
+            LEFT MASTER LIST: COMPACT TABLE SWITCHER
            =============================================================== */}
-        <aside className="surface-card rounded-[16px] p-3 space-y-2.5">
-          <div className="flex items-center justify-between px-1">
-            <div className="flex items-center gap-1.5 text-[11.5px] font-bold uppercase tracking-wider ink-secondary">
+        <aside className="surface-card rounded-xl p-3 space-y-2 min-w-0">
+          <div className="flex items-center justify-between px-0.5">
+            <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider ink-secondary">
               <Table2 className="w-3.5 h-3.5 text-accent" />
               <span>Bảng dữ liệu</span>
             </div>
-            <span className="px-2 py-0.5 rounded-full surface-elevated text-[10.5px] font-bold tabular-nums ink-secondary">
+            <span className="px-1.5 py-0.5 rounded-full surface-elevated text-[10px] font-bold tabular-nums ink-secondary">
               {tables.length}
             </span>
           </div>
 
           {tables.length > 6 && (
-            <div className="surface-well flex items-center gap-1.5 h-8 px-2.5 rounded-[9px]">
-              <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
+            <div className="surface-well flex items-center gap-1.5 h-7 px-2 rounded-lg">
+              <Search className="w-3 h-3 ink-muted shrink-0" />
               <input
                 type="text"
                 value={tableFilter}
                 onChange={(e) => setTableFilter(e.target.value)}
-                placeholder="Lọc bảng dữ liệu..."
-                className="flex-1 bg-transparent outline-none text-[12px] ink-primary placeholder:text-[var(--ink-muted)] min-w-0"
+                placeholder="Lọc bảng..."
+                className="flex-1 bg-transparent outline-none text-[11.5px] ink-primary placeholder:text-[var(--ink-muted)] min-w-0"
               />
               {tableFilter && (
                 <button
                   type="button"
                   onClick={() => setTableFilter("")}
                   aria-label="Xóa bộ lọc bảng"
-                  className="btn-ghost w-5 h-5 rounded-full flex items-center justify-center cursor-pointer"
+                  className="btn-ghost w-4 h-4 rounded-full flex items-center justify-center cursor-pointer"
                 >
-                  <X className="w-3 h-3" />
+                  <X className="w-2.5 h-2.5" />
                 </button>
               )}
             </div>
           )}
 
-          <div className="space-y-1 max-h-[600px] overflow-y-auto pr-0.5">
+          <div className="space-y-0.5 max-h-[540px] overflow-y-auto pr-0.5">
             {filteredTables.length === 0 ? (
-              <div className="py-6 text-center text-[11.5px] ink-muted">
+              <div className="py-5 text-center text-[11px] ink-muted">
                 Không tìm thấy bảng phù hợp
               </div>
             ) : (
@@ -1392,22 +1392,22 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                     key={t.id}
                     type="button"
                     onClick={() => setSelectedTableId(t.id)}
-                    className={`w-full text-left px-3 py-2.5 rounded-[11px] transition cursor-pointer ${
+                    className={`w-full text-left px-2.5 py-1.5 rounded-lg transition cursor-pointer ${
                       active
                         ? "bg-accent-soft text-accent"
                         : "row-interactive ink-primary"
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[12.5px] font-semibold truncate">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-[12px] font-semibold truncate">
                         {t.name}
                       </span>
                       <span className="inline-flex items-center gap-1 shrink-0">
                         {t.isReadOnly && (
-                          <Lock className="w-3 h-3 opacity-60" />
+                          <Lock className="w-2.5 h-2.5 opacity-60" />
                         )}
                         <span
-                          className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums ${
+                          className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-bold tabular-nums leading-none ${
                             active
                               ? "bg-accent text-[var(--accent-fg)]"
                               : "surface-elevated ink-secondary"
@@ -1419,9 +1419,9 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                     </div>
 
                     {(pathClean || showDbPill) && (
-                      <div className="flex items-center justify-between gap-1.5 mt-1">
+                      <div className="flex items-center justify-between gap-1.5 mt-0.5">
                         <span
-                          className={`text-[10.5px] truncate ${
+                          className={`text-[10px] truncate ${
                             active ? "opacity-80" : "ink-muted"
                           }`}
                         >
@@ -1429,7 +1429,7 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                         </span>
                         {showDbPill && (
                           <span
-                            className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold shrink-0 ${
+                            className={`px-1.5 py-0.5 rounded-full text-[9px] font-semibold shrink-0 leading-none ${
                               active
                                 ? "surface-card text-accent"
                                 : "surface-well ink-secondary"
@@ -1448,44 +1448,44 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
         </aside>
 
         {/* ===============================================================
-            RIGHT DETAIL STAGE: TOOLBAR + EXPANDABLE ROWS
+            RIGHT DETAIL STAGE: COMPACT TOOLBAR + EXPANDABLE ROWS
            =============================================================== */}
-        <section className="space-y-3 min-w-0">
+        <section className="space-y-2.5 min-w-0">
           {effectiveTable && (
-            <div className="surface-card rounded-[16px] p-4 space-y-3">
+            <div className="surface-card rounded-xl p-3 space-y-2">
               {/* Header Toolbar */}
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-[15px] font-bold ink-primary truncate">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <h3 className="text-[14px] font-bold ink-primary truncate">
                       {effectiveTable.name}
                     </h3>
-                    <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[11px] font-bold tabular-nums">
+                    <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10.5px] font-bold tabular-nums">
                       {activeDetail
                         ? activeDetail.rows.length
                         : selectedSummary?.rowCount ?? 0}{" "}
                       dòng
                     </span>
                     {isDbKeyedTable && (
-                      <span className="px-2 py-0.5 rounded-full surface-elevated text-[10.5px] font-semibold ink-secondary">
+                      <span className="px-2 py-0.5 rounded-full surface-elevated text-[10px] font-semibold ink-secondary">
                         {getDbTableTypeLabel(effectiveTable.dbTableType)}
                       </span>
                     )}
                     {effectiveTable.isReadOnly && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full surface-well text-[10.5px] font-semibold ink-muted">
-                        <Lock className="w-3 h-3" /> Chỉ đọc
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full surface-well text-[10px] font-semibold ink-muted">
+                        <Lock className="w-2.5 h-2.5" /> Chỉ đọc
                       </span>
                     )}
                   </div>
                   {effectiveTable.path && (
-                    <div className="text-[11px] ink-muted truncate">
+                    <div className="text-[10.5px] ink-muted truncate mt-0.5">
                       {cleanPathLabel(effectiveTable.path)}
                     </div>
                   )}
                 </div>
 
-                {/* Toolbar Buttons */}
-                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                {/* Slim Toolbar Buttons */}
+                <div className="flex flex-wrap items-center gap-1 shrink-0">
                   {!effectiveTable.isReadOnly && onMutateTableRow && (
                     <button
                       type="button"
@@ -1514,12 +1514,12 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                           });
                         }
                       }}
-                      className="btn-primary inline-flex items-center gap-1.5 h-8 px-3 rounded-[9px] text-[11.5px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                      className="btn-primary inline-flex items-center gap-1 h-7 px-2.5 rounded-lg text-[11px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                     >
                       {mutatingKey === "add" ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <Loader2 className="w-3 h-3 animate-spin" />
                       ) : (
-                        <Plus className="w-3.5 h-3.5" />
+                        <Plus className="w-3 h-3" />
                       )}
                       <span>Thêm dòng</span>
                     </button>
@@ -1537,12 +1537,12 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                             op: "sort",
                           })
                         }
-                        className="btn-tonal inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[9px] text-[11.5px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                        className="btn-tonal inline-flex items-center gap-1 h-7 px-2 rounded-lg text-[11px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                       >
                         {mutatingKey === "sort" ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin text-accent" />
+                          <Loader2 className="w-3 h-3 animate-spin text-accent" />
                         ) : (
-                          <ListOrdered className="w-3.5 h-3.5" />
+                          <ListOrdered className="w-3 h-3" />
                         )}
                         <span>Sắp xếp</span>
                       </button>
@@ -1564,7 +1564,7 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                             op: "clear",
                           });
                         }}
-                        className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[9px] text-[11.5px] font-semibold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                        className={`inline-flex items-center gap-1 h-7 px-2 rounded-lg text-[11px] font-semibold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                           confirmClear
                             ? "bg-rose-500 text-white"
                             : dark
@@ -1573,9 +1573,9 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                         }`}
                       >
                         {mutatingKey === "clear" ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <Loader2 className="w-3 h-3 animate-spin" />
                         ) : (
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 className="w-3 h-3" />
                         )}
                         <span>
                           {confirmClear ? "Xác nhận xóa hết?" : "Xóa hết"}
@@ -1587,7 +1587,7 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => setConfirmClear(false)}
-                      className="btn-ghost h-8 px-2 rounded-[9px] text-[11.5px] cursor-pointer"
+                      className="btn-ghost h-7 px-2 rounded-lg text-[11px] cursor-pointer"
                     >
                       Hủy
                     </button>
@@ -1605,7 +1605,7 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                           setCollapsedRows(next);
                         }
                       }}
-                      className="btn-ghost h-8 px-2.5 rounded-[9px] text-[11px] font-semibold cursor-pointer"
+                      className="btn-ghost h-7 px-2 rounded-lg text-[11px] font-semibold cursor-pointer"
                     >
                       {allCollapsed ? "Mở tất cả" : "Thu gọn"}
                     </button>
@@ -1615,11 +1615,11 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                     type="button"
                     disabled={!connected || loadingTableId === effectiveTable.id}
                     onClick={() => void loadTableDetail(effectiveTable.id)}
-                    className="btn-tonal inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[9px] text-[11.5px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                    className="btn-tonal inline-flex items-center gap-1 h-7 px-2 rounded-lg text-[11px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                     title="Tải lại bảng từ FM27"
                   >
                     <RefreshCw
-                      className={`w-3.5 h-3.5 ${
+                      className={`w-3 h-3 ${
                         loadingTableId === effectiveTable.id
                           ? "animate-spin text-accent"
                           : ""
@@ -1633,14 +1633,14 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
               {/* Mutation Error Banner */}
               {mutationError && (
                 <div
-                  className={`rounded-[11px] px-3 py-2 flex items-center justify-between gap-2 text-[12px] font-medium ${
+                  className={`rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11.5px] font-medium ${
                     dark
                       ? "bg-rose-500/15 text-rose-300"
                       : "bg-rose-500/12 text-rose-700"
                   }`}
                 >
-                  <span className="inline-flex items-center gap-2 min-w-0">
-                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span className="inline-flex items-center gap-1.5 min-w-0">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                     <span className="truncate">{mutationError}</span>
                   </span>
                   <button
@@ -1657,37 +1657,37 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
 
           {/* Table Detail Content States */}
           {loadingTableId && !activeDetail ? (
-            <div className="surface-card rounded-[16px] p-5 space-y-3">
+            <div className="surface-card rounded-xl p-3 space-y-2">
               {[0, 1, 2].map((i) => (
                 <div
                   key={i}
-                  className="surface-well rounded-[12px] p-3.5 space-y-2.5"
+                  className="surface-well rounded-xl p-2.5 space-y-2"
                 >
                   <div className="flex items-center justify-between gap-3">
-                    <div className="h-4 w-44 rounded skeleton" />
-                    <div className="h-6 w-28 rounded-[8px] skeleton" />
+                    <div className="h-3.5 w-40 rounded skeleton" />
+                    <div className="h-5 w-24 rounded-md skeleton" />
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <div className="h-12 rounded-[9px] skeleton" />
-                    <div className="h-12 rounded-[9px] skeleton" />
-                    <div className="h-12 rounded-[9px] skeleton" />
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                    <div className="h-10 rounded-lg skeleton" />
+                    <div className="h-10 rounded-lg skeleton" />
+                    <div className="h-10 rounded-lg skeleton" />
                   </div>
                 </div>
               ))}
-              <div className="flex items-center justify-center gap-2 text-[11.5px] ink-muted pt-1">
+              <div className="flex items-center justify-center gap-2 text-[11px] ink-muted pt-0.5">
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-accent" />
                 <span>Đang tải chi tiết bảng từ FM27 Bridge...</span>
               </div>
             </div>
           ) : tableError && !activeDetail ? (
-            <div className="surface-card rounded-[16px] p-8 text-center space-y-3">
+            <div className="surface-card rounded-xl p-6 text-center space-y-2.5">
               <AlertTriangle
-                className={`w-7 h-7 mx-auto ${
+                className={`w-6 h-6 mx-auto ${
                   dark ? "text-rose-400" : "text-rose-600"
                 }`}
               />
               <div
-                className={`text-[13px] font-semibold ${
+                className={`text-[12.5px] font-semibold ${
                   dark ? "text-rose-400" : "text-rose-600"
                 }`}
               >
@@ -1698,19 +1698,19 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                   type="button"
                   disabled={!connected}
                   onClick={() => void loadTableDetail(selectedTableId)}
-                  className="btn-tonal inline-flex items-center gap-1.5 h-8 px-4 rounded-[9px] text-[12px] font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                  className="btn-tonal inline-flex items-center gap-1.5 h-7 px-3 rounded-lg text-[11.5px] font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" />
+                  <RefreshCw className="w-3 h-3" />
                   <span>Thử lại</span>
                 </button>
               )}
             </div>
           ) : activeDetail && activeDetail.rows.length === 0 ? (
-            <div className="surface-card rounded-[16px] py-12 px-6 text-center space-y-3">
-              <div className="text-[13.5px] font-semibold ink-primary">
+            <div className="surface-card rounded-xl py-7 px-4 text-center space-y-2">
+              <div className="text-[13px] font-semibold ink-primary">
                 Bảng này hiện đang trống (0 dòng)
               </div>
-              <div className="text-[12px] ink-muted">
+              <div className="text-[11.5px] ink-muted">
                 {activeDetail.isReadOnly
                   ? "Bảng chỉ đọc và chưa có mục dữ liệu nào."
                   : isDbKeyedTable
@@ -1739,7 +1739,7 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                         });
                       }
                     }}
-                    className="btn-primary inline-flex items-center gap-1.5 h-8 px-4 rounded-[9px] text-[12px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                    className="btn-primary inline-flex items-center gap-1.5 h-7 px-3 rounded-lg text-[11.5px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>Thêm dòng đầu tiên</span>
@@ -1747,10 +1747,10 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                 )}
             </div>
           ) : activeDetail ? (
-            <div className="space-y-2.5">
+            <div className="space-y-2">
               {tableError && (
                 <div
-                  className={`rounded-[12px] px-3.5 py-2.5 flex items-center justify-between gap-2 text-[12px] font-medium ${
+                  className={`rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-[11.5px] font-medium ${
                     dark
                       ? "bg-rose-500/15 text-rose-300"
                       : "bg-rose-500/12 text-rose-700"
@@ -1761,7 +1761,7 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                     type="button"
                     disabled={!connected}
                     onClick={() => void loadTableDetail(activeDetail.id)}
-                    className="btn-tonal h-7 px-2.5 rounded-[7px] text-[11px] font-semibold cursor-pointer shrink-0"
+                    className="btn-tonal h-6.5 px-2.5 rounded-md text-[11px] font-semibold cursor-pointer shrink-0"
                   >
                     Thử lại
                   </button>
@@ -1797,11 +1797,11 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                 return (
                   <div
                     key={`${row.rowId}_${row.index}`}
-                    className="surface-card rounded-[14px] overflow-hidden"
+                    className="surface-card rounded-xl overflow-hidden"
                   >
-                    {/* Row Header */}
-                    <div className="surface-elevated px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                    {/* Compact Row Header */}
+                    <div className="surface-elevated px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0 flex-1">
                         <button
                           type="button"
                           onClick={() =>
@@ -1811,7 +1811,7 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                             }))
                           }
                           aria-label={isCollapsed ? "Mở rộng dòng" : "Thu gọn dòng"}
-                          className="btn-ghost w-6 h-6 rounded-[7px] flex items-center justify-center cursor-pointer shrink-0"
+                          className="btn-ghost w-5 h-5 rounded-md flex items-center justify-center cursor-pointer shrink-0"
                         >
                           {isCollapsed ? (
                             <ChevronRight className="w-3.5 h-3.5" />
@@ -1820,20 +1820,20 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                           )}
                         </button>
 
-                        <span className="px-2 py-0.5 rounded-full surface-card text-[10.5px] font-mono-code font-bold tabular-nums ink-secondary shrink-0">
+                        <span className="px-1.5 py-0.5 rounded-full surface-card text-[10px] font-mono-code font-bold tabular-nums ink-secondary shrink-0">
                           #{row.index + 1}
                         </span>
 
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2 min-w-0">
+                          <div className="flex items-center gap-1.5 min-w-0">
                             <span
-                              className="text-[13px] font-semibold ink-primary truncate"
+                              className="text-[12.5px] font-semibold ink-primary truncate"
                               title={rowTitle}
                             >
                               {rowTitle}
                             </span>
                             {row.isReadOnly && (
-                              <Lock className="w-3 h-3 ink-muted shrink-0" />
+                              <Lock className="w-2.5 h-2.5 ink-muted shrink-0" />
                             )}
                             {row.rowRecordRefKey &&
                               jumpKind &&
@@ -1849,7 +1849,7 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                                     )
                                   }
                                   title={`Mở hồ sơ ${rowTitle}`}
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10.5px] font-semibold cursor-pointer hover:brightness-110 transition shrink-0"
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-accent-soft text-accent text-[10px] font-semibold cursor-pointer hover:brightness-110 transition shrink-0"
                                 >
                                   <span>Mở hồ sơ</span>
                                   <ExternalLink className="w-2.5 h-2.5" />
@@ -1857,18 +1857,18 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                               )}
                           </div>
                           {rowSub && (
-                            <div className="text-[11px] ink-muted truncate">
+                            <div className="text-[10.5px] ink-muted truncate">
                               {rowSub}
                             </div>
                           )}
                         </div>
                       </div>
 
-                      {/* Row Controls: Lên / Xuống / Nhân bản / Xóa */}
+                      {/* Slim Row Controls */}
                       {canMutateRow && (
-                        <div className="flex items-center gap-1 shrink-0">
+                        <div className="flex items-center gap-0.5 shrink-0">
                           {rowBusy && (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin text-accent mr-1" />
+                            <Loader2 className="w-3 h-3 animate-spin text-accent mr-1" />
                           )}
                           <button
                             type="button"
@@ -1884,7 +1884,7 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                               })
                             }
                             title="Di chuyển lên"
-                            className="btn-ghost h-7 px-2 rounded-[7px] inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                            className="btn-ghost h-6 px-1.5 rounded-md inline-flex items-center gap-1 text-[10.5px] font-medium cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
                           >
                             <ArrowUp className="w-3 h-3" />
                             <span className="hidden sm:inline">Lên</span>
@@ -1906,7 +1906,7 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                               })
                             }
                             title="Di chuyển xuống"
-                            className="btn-ghost h-7 px-2 rounded-[7px] inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                            className="btn-ghost h-6 px-1.5 rounded-md inline-flex items-center gap-1 text-[10.5px] font-medium cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
                           >
                             <ArrowDown className="w-3 h-3" />
                             <span className="hidden sm:inline">Xuống</span>
@@ -1924,7 +1924,7 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                               })
                             }
                             title="Nhân bản dòng này"
-                            className="btn-ghost h-7 px-2 rounded-[7px] inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                            className="btn-ghost h-6 px-1.5 rounded-md inline-flex items-center gap-1 text-[10.5px] font-medium cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
                           >
                             <Copy className="w-3 h-3" />
                             <span className="hidden sm:inline">Nhân bản</span>
@@ -1942,7 +1942,7 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                               })
                             }
                             title="Xóa dòng này"
-                            className={`h-7 px-2 rounded-[7px] inline-flex items-center gap-1 text-[11px] font-semibold transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                            className={`h-6 px-1.5 rounded-md inline-flex items-center gap-1 text-[10.5px] font-semibold transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
                               dark
                                 ? "text-rose-400 hover:bg-rose-500/16"
                                 : "text-rose-600 hover:bg-rose-500/14"
@@ -1957,13 +1957,13 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
 
                     {/* Editable Cells Compact Grid */}
                     {!isCollapsed && (
-                      <div className="p-3">
+                      <div className="p-2.5">
                         {row.cells.length === 0 ? (
-                          <div className="text-[11.5px] ink-muted px-1 py-1">
+                          <div className="text-[11px] ink-muted px-1 py-0.5">
                             Dòng này không có trường con bổ sung.
                           </div>
                         ) : (
-                          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-1.5">
                             {row.cells.map((cell, cellIndex) =>
                               renderEditableCell(
                                 activeDetail.id,
@@ -1997,18 +1997,18 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
             }
           }}
         >
-          <div className="surface-modal rounded-[20px] w-full max-w-[490px] max-h-[85vh] flex flex-col p-5 space-y-4 animate-enter">
+          <div className="surface-modal rounded-2xl w-full max-w-[470px] max-h-[85vh] flex flex-col p-4 space-y-3 animate-enter">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-accent">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10.5px] font-semibold uppercase tracking-wider text-accent">
                     Chọn bản ghi cơ sở dữ liệu
                   </span>
-                  <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10px] font-bold">
+                  <span className="px-1.5 py-0.5 rounded-full bg-accent-soft text-accent text-[10px] font-bold">
                     {getDbTableTypeLabel(pickerTarget.dbTableType)}
                   </span>
                 </div>
-                <h3 className="text-[16px] font-bold ink-primary truncate mt-1">
+                <h3 className="text-[15px] font-bold ink-primary truncate mt-0.5">
                   {pickerTarget.kind === "add_row"
                     ? `Thêm vào "${pickerTarget.tableName}"`
                     : `Đổi "${pickerTarget.field.name}"`}
@@ -2018,14 +2018,14 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                 type="button"
                 disabled={pickerSubmitting}
                 onClick={() => setPickerTarget(null)}
-                className="btn-ghost w-8 h-8 rounded-full flex items-center justify-center cursor-pointer shrink-0"
+                className="btn-ghost w-7 h-7 rounded-full flex items-center justify-center cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             {/* Search Input */}
-            <div className="surface-well flex items-center gap-2 h-9 px-3 rounded-[10px]">
+            <div className="surface-well flex items-center gap-2 h-8 px-2.5 rounded-lg">
               {pickerSearching ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-accent shrink-0" />
               ) : (
@@ -2049,7 +2049,7 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                 placeholder={`Tìm ${getDbTableTypeLabel(
                   pickerTarget.dbTableType
                 ).toLowerCase()}...`}
-                className="flex-1 bg-transparent outline-none text-[12.5px] ink-primary placeholder:text-[var(--ink-muted)] min-w-0"
+                className="flex-1 bg-transparent outline-none text-[12px] ink-primary placeholder:text-[var(--ink-muted)] min-w-0"
               />
               {pickerQuery && (
                 <button
@@ -2064,7 +2064,7 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
 
             {pickerSubmitError && (
               <div
-                className={`rounded-[10px] px-3 py-2 text-[12px] font-medium ${
+                className={`rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium ${
                   dark
                     ? "bg-rose-500/15 text-rose-300"
                     : "bg-rose-500/12 text-rose-700"
@@ -2075,16 +2075,16 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
             )}
 
             {/* Results List */}
-            <div className="surface-well rounded-[12px] p-1.5 flex-1 min-h-[200px] max-h-[340px] overflow-y-auto space-y-0.5">
+            <div className="surface-well rounded-xl p-1 flex-1 min-h-[180px] max-h-[320px] overflow-y-auto space-y-0.5">
               {pickerSearching ? (
-                <div className="py-10 flex items-center justify-center gap-2 text-[12px] ink-muted">
+                <div className="py-8 flex items-center justify-center gap-2 text-[11.5px] ink-muted">
                   <Loader2 className="w-4 h-4 animate-spin text-accent" />
                   <span>Đang tìm trong cơ sở dữ liệu FM27...</span>
                 </div>
               ) : pickerError ? (
-                <div className="py-8 px-4 text-center space-y-2.5">
+                <div className="py-6 px-4 text-center space-y-2">
                   <div
-                    className={`text-[12px] font-medium ${
+                    className={`text-[11.5px] font-medium ${
                       dark ? "text-rose-400" : "text-rose-600"
                     }`}
                   >
@@ -2099,14 +2099,14 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                         pickerQuery
                       )
                     }
-                    className="btn-tonal inline-flex items-center gap-1.5 h-7 px-3 rounded-[8px] text-[11.5px] font-semibold cursor-pointer disabled:opacity-45"
+                    className="btn-tonal inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer disabled:opacity-45"
                   >
                     <RefreshCw className="w-3 h-3" />
                     <span>Thử lại</span>
                   </button>
                 </div>
               ) : pickerResults.length === 0 ? (
-                <div className="py-10 px-4 text-center text-[12px] ink-muted">
+                <div className="py-8 px-4 text-center text-[11.5px] ink-muted">
                   {pickerQuery.trim()
                     ? `Không tìm thấy kết quả khớp "${pickerQuery}"`
                     : "Nhập từ khóa để tìm bản ghi trong cơ sở dữ liệu FM27."}
@@ -2118,7 +2118,7 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                     type="button"
                     disabled={pickerSubmitting}
                     onClick={() => void handleSelectPickerRecord(item)}
-                    className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-[9px] text-left text-[12.5px] row-interactive ink-primary transition cursor-pointer disabled:opacity-50"
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left text-[12px] row-interactive ink-primary transition cursor-pointer disabled:opacity-50"
                   >
                     <span className="truncate font-medium">{item.name}</span>
                     <span className="inline-flex items-center gap-1.5 shrink-0 text-[10.5px] font-mono-code tabular-nums ink-muted">
@@ -2143,7 +2143,7 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                 type="button"
                 disabled={pickerSubmitting}
                 onClick={() => setPickerTarget(null)}
-                className="btn-tonal h-8 px-4 rounded-[9px] text-[12px] cursor-pointer disabled:opacity-50"
+                className="btn-tonal h-7 px-3.5 rounded-lg text-[11.5px] cursor-pointer disabled:opacity-50"
               >
                 Đóng
               </button>

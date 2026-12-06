@@ -851,6 +851,12 @@ export const bridgeApi = {
         pa: 0,
       },
       scanned: typeof res.scanned === "number" ? res.scanned : 0,
+      eliteClubsScanned:
+        typeof res.eliteClubsScanned === "number"
+          ? res.eliteClubsScanned
+          : undefined,
+      bandsScanned:
+        typeof res.bandsScanned === "number" ? res.bandsScanned : undefined,
       count: typeof res.count === "number" ? res.count : matches.length,
       matches,
       error: res.error,

@@ -1,0 +1,488 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using FM27StudioBridge;
+
+namespace BridgeTests
+{
+    internal static class Program
+    {
+        private static int _passed;
+        private static int _failed;
+        private static readonly List<string> _failures = new List<string>();
+        private static string[] _probeDirs;
+
+        private static Assembly OnAssemblyResolve(object sender, ResolveEventArgs args)
+        {
+            string simpleName = new AssemblyName(args.Name).Name;
+            if (string.IsNullOrEmpty(simpleName) || _probeDirs == null) return null;
+            for (int i = 0; i < _probeDirs.Length; i++)
+            {
+                string candidate = Path.Combine(_probeDirs[i], simpleName + ".dll");
+                if (File.Exists(candidate))
+                {
+                    try { return Assembly.LoadFrom(candidate); }
+                    catch { }
+                }
+            }
+            return null;
+        }
+
+        private static void RegisterBepInExProbing()
+        {
+            string fmRoot = Environment.GetEnvironmentVariable("FM27_ROOT");
+            if (string.IsNullOrWhiteSpace(fmRoot))
+                fmRoot = @"B:\_AntiDenuvo\Football Manager 27";
+            _probeDirs = new[]
+            {
+                Path.Combine(fmRoot, "BepInEx", "core"),
+                Path.Combine(fmRoot, "BepInEx", "interop")
+            };
+            AppDomain.CurrentDomain.AssemblyResolve += OnAssemblyResolve;
+        }
+
+        private static void Check(bool condition, string name, string detail = null)
+        {
+            if (condition)
+            {
+                _passed++;
+            }
+            else
+            {
+                _failed++;
+                string msg = string.IsNullOrEmpty(detail) ? name : $"{name} ({detail})";
+                _failures.Add(msg);
+                Console.Error.WriteLine("FAIL: " + msg);
+            }
+        }
+
+        private static void Equal<T>(T expected, T actual, string name)
+        {
+            bool eq = EqualityComparer<T>.Default.Equals(expected, actual);
+            Check(eq, name, eq ? null : $"expected={expected}, actual={actual}");
+        }
+
+        private static int Main()
+        {
+            RegisterBepInExProbing();
+            return RunAllTests();
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int RunAllTests()
+        {
+            TestPluginVersionAndCapabilities();
+            TestSimilarityHelperBackwardsCompat();
+            TestSanitizeContractExpiry();
+            TestResolveEffectiveMaxAge();
+            TestComputePhase1Priority();
+            TestComputeSmartScanTargetRowsAndBandBuckets();
+            TestBuildAdaptiveScanIndices();
+            TestBuildEliteClubProbeIndices();
+            TestCoreCompanionHelpers();
+
+            Console.WriteLine($"BridgeTests summary: {_passed} passed, {_failed} failed (total {_passed + _failed})");
+            if (_failed > 0)
+            {
+                Console.Error.WriteLine("Failed assertions:");
+                for (int i = 0; i < _failures.Count; i++)
+                    Console.Error.WriteLine($"  - {_failures[i]}");
+                return 1;
+            }
+            return 0;
+        }
+
+        private static void TestPluginVersionAndCapabilities()
+        {
+            Equal("5.2.0", Plugin.BridgeVersion, "Plugin.BridgeVersion is 5.2.0");
+            Check(Plugin.BridgeCapabilities.Contains("similar_players"), "Capabilities include similar_players");
+            Check(Plugin.BridgeCapabilities.Contains("opposition_scout"), "Capabilities include opposition_scout");
+            Check(Plugin.BridgeCapabilities.Contains("club_audit"), "Capabilities include club_audit");
+            Check(Plugin.BridgeCapabilities.Contains("coaching_stars"), "Capabilities include coaching_stars");
+        }
+
+        private static void TestSimilarityHelperBackwardsCompat()
+        {
+            // Constants
+            Equal(23, SimilarityHelper.DefaultMaxAge, "DefaultMaxAge");
+            Equal(42, SimilarityHelper.DefaultActiveMaxAge, "DefaultActiveMaxAge");
+            Equal(14, SimilarityHelper.MinMaxAge, "MinMaxAge");
+            Equal(55, SimilarityHelper.MaxMaxAge, "MaxMaxAge");
+            Equal(99, SimilarityHelper.UnlimitedAge, "UnlimitedAge");
+            Equal(6800, SimilarityHelper.EliteClubMinReputation, "EliteClubMinReputation");
+            Equal(14, SimilarityHelper.MaxEliteClubsToHarvest, "MaxEliteClubsToHarvest");
+            Equal(16, SimilarityHelper.SmartProbeAnchors.Length, "SmartProbeAnchors count");
+            Equal(16, SimilarityHelper.GkAttrKeys.Length, "GkAttrKeys length");
+            Equal(16, SimilarityHelper.OutfieldAttrKeys.Length, "OutfieldAttrKeys length");
+
+            // ClampMaxAge preserved for backwards compatibility
+            Equal(23, SimilarityHelper.ClampMaxAge(null), "ClampMaxAge(null) == 23");
+            Equal(99, SimilarityHelper.ClampMaxAge(0), "ClampMaxAge(0) == UnlimitedAge");
+            Equal(99, SimilarityHelper.ClampMaxAge(-3), "ClampMaxAge(-3) == UnlimitedAge");
+            Equal(14, SimilarityHelper.ClampMaxAge(10), "ClampMaxAge(10) == MinMaxAge");
+            Equal(21, SimilarityHelper.ClampMaxAge(21), "ClampMaxAge(21) == 21");
+            Equal(55, SimilarityHelper.ClampMaxAge(55), "ClampMaxAge(55) == 55");
+            Equal(55, SimilarityHelper.ClampMaxAge(90), "ClampMaxAge(90) == MaxMaxAge");
+
+            // ClampMinPa / ClampContractMonths / ResolveEffectiveContractMonths
+            Equal(0, SimilarityHelper.ClampMinPa(null), "ClampMinPa(null)");
+            Equal(0, SimilarityHelper.ClampMinPa(-5), "ClampMinPa(-5)");
+            Equal(150, SimilarityHelper.ClampMinPa(150), "ClampMinPa(150)");
+            Equal(200, SimilarityHelper.ClampMinPa(250), "ClampMinPa(250)");
+
+            Equal(0, SimilarityHelper.ClampContractMonths(null), "ClampContractMonths(null)");
+            Equal(12, SimilarityHelper.ClampContractMonths(12), "ClampContractMonths(12)");
+            Equal(120, SimilarityHelper.ClampContractMonths(300), "ClampContractMonths(300)");
+            Equal(0, SimilarityHelper.ResolveEffectiveContractMonths(true, 12), "FreeAgent overrides contractMonths");
+            Equal(12, SimilarityHelper.ResolveEffectiveContractMonths(false, 12), "Non-freeAgent keeps contractMonths");
+
+            // ClampLimit / ClampScanLimit
+            Equal(15, SimilarityHelper.ClampLimit(null), "ClampLimit(null)");
+            Equal(1, SimilarityHelper.ClampLimit(0), "ClampLimit(0)");
+            Equal(25, SimilarityHelper.ClampLimit(100), "ClampLimit(100)");
+            Equal(420, SimilarityHelper.ClampScanLimit(null), "ClampScanLimit(null)");
+            Equal(60, SimilarityHelper.ClampScanLimit(10), "ClampScanLimit(10)");
+            Equal(900, SimilarityHelper.ClampScanLimit(2000), "ClampScanLimit(2000)");
+
+            // ComputeMaxRawRows / ComputePhase1EarlyStopTarget
+            Equal(420, SimilarityHelper.ComputeMaxRawRows(420, false, 0, false), "ComputeMaxRawRows standard");
+            Equal(1680, SimilarityHelper.ComputeMaxRawRows(420, true, 0, false), "ComputeMaxRawRows GK expands 4x");
+            Equal(2400, SimilarityHelper.ComputeMaxRawRows(900, false, 12, false), "ComputeMaxRawRows capped at 2400");
+            Equal(0, SimilarityHelper.ComputePhase1EarlyStopTarget(false, 0, false), "EarlyStop standard == 0");
+            Equal(90, SimilarityHelper.ComputePhase1EarlyStopTarget(false, 0, true), "EarlyStop freeAgent == 90");
+            Equal(240, SimilarityHelper.ComputePhase1EarlyStopTarget(true, 0, false), "EarlyStop GK == 240");
+
+            // Position compatibility
+            Equal(1.0, SimilarityHelper.ComputePositionCompatibility("AM (C)", "M/AM (C)"), "Exact pos match AM(C) vs M/AM(C)");
+            Equal(1.0, SimilarityHelper.ComputePositionCompatibility("AM (RLC)", "AML"), "Exact pos match AM(RLC) vs AML");
+            Equal(0.5, SimilarityHelper.ComputePositionCompatibility("AMC", "ST"), "Zone match AMC vs ST (ATT)");
+            Equal(0.0, SimilarityHelper.ComputePositionCompatibility("DC", "ST"), "Mismatch DC vs ST");
+            Equal(0.0, SimilarityHelper.ComputePositionCompatibility("GK", "MC"), "Mismatch GK vs MC");
+            Equal(-1.0, SimilarityHelper.ComputePositionCompatibility("", "MC"), "Unknown source pos returns -1");
+
+            // ComputeSimilarity
+            int[] bruno = new[] { 15, 14, 18, 17, 16, 18, 16, 16, 16, 16, 13, 14, 17, 11, 11, 10 };
+            int[] pedri = new[] { 13, 17, 18, 18, 18, 18, 17, 16, 16, 17, 14, 15, 16, 10, 12, 11 };
+            int[] weak = new[] { 5, 6, 7, 6, 7, 6, 7, 6, 6, 6, 8, 8, 7, 14, 15, 15 };
+
+            int selfSim = SimilarityHelper.ComputeSimilarity(bruno, bruno, "AM (C)", "AM (C)", SimilarityHelper.OutfieldAttrKeys, out var selfTop);
+            Equal(100, selfSim, "Identical vector + exact pos == 100");
+            Equal(4, selfTop.Count, "Top matching attrs count == 4");
+
+            int simPedri = SimilarityHelper.ComputeSimilarity(bruno, pedri, "AM (C)", "M/AM (C)");
+            int simWeak = SimilarityHelper.ComputeSimilarity(bruno, weak, "AM (C)", "DC");
+            Check(simPedri >= 85, "Bruno vs Pedri high similarity", $"got {simPedri}");
+            Check(simPedri > simWeak + 30, "Pedri vastly beats mismatched weak defender", $"pedri={simPedri}, weak={simWeak}");
+            Equal(0, SimilarityHelper.ComputeSimilarity(new int[16], bruno, "AMC", "AMC"), "Zero vector yields 0");
+        }
+
+        private static void TestSanitizeContractExpiry()
+        {
+            // Null / empty / whitespace
+            Equal("", SimilarityHelper.SanitizeContractExpiry(null), "Sanitize(null)");
+            Equal("", SimilarityHelper.SanitizeContractExpiry(""), "Sanitize(empty)");
+            Equal("", SimilarityHelper.SanitizeContractExpiry("   "), "Sanitize(whitespace)");
+
+            // FM27 sentinel & out-of-range dates MUST be stripped to ""
+            Equal("", SimilarityHelper.SanitizeContractExpiry("1900-01-02"), "Sanitize FM27 sentinel 1900-01-02");
+            Equal("", SimilarityHelper.SanitizeContractExpiry("02/01/1900"), "Sanitize FM27 sentinel 02/01/1900");
+            Equal("", SimilarityHelper.SanitizeContractExpiry("1946-05-14"), "Sanitize FM27 sentinel 1946-05-14");
+            Equal("", SimilarityHelper.SanitizeContractExpiry("14/05/1946"), "Sanitize FM27 sentinel 14/05/1946");
+            Equal("", SimilarityHelper.SanitizeContractExpiry("30 Jun 1900"), "Sanitize textual 1900 date");
+            Equal("", SimilarityHelper.SanitizeContractExpiry("Jun 1900"), "Sanitize partial month/year 1900");
+            Equal("", SimilarityHelper.SanitizeContractExpiry("0000-00-00"), "Sanitize 0000-00-00");
+            Equal("", SimilarityHelper.SanitizeContractExpiry("1899-12-31"), "Sanitize year < 1900");
+            Equal("", SimilarityHelper.SanitizeContractExpiry("2019-12-31"), "Sanitize year 2019 (< 2020)");
+            Equal("", SimilarityHelper.SanitizeContractExpiry("2101-01-01"), "Sanitize year 2101 (> 2100)");
+            Equal("", SimilarityHelper.SanitizeContractExpiry("2199-06-30"), "Sanitize year 2199 (> 2150)");
+            Equal("", SimilarityHelper.SanitizeContractExpiry("DateTime { Data1 = 0 }"), "Sanitize raw record dump");
+            Equal("", SimilarityHelper.SanitizeContractExpiry("[%date#1-short]"), "Sanitize raw translation token");
+
+            // Valid contract dates MUST be preserved (trimmed)
+            Equal("2028-06-30", SimilarityHelper.SanitizeContractExpiry("2028-06-30"), "Sanitize valid ISO 2028-06-30");
+            Equal("2028-06-30", SimilarityHelper.SanitizeContractExpiry("  2028-06-30  "), "Sanitize trims whitespace");
+            Equal("30/6/2029", SimilarityHelper.SanitizeContractExpiry("30/6/2029"), "Sanitize valid DMY 30/6/2029");
+            Equal("30/06/2027", SimilarityHelper.SanitizeContractExpiry("30/06/2027"), "Sanitize valid DMY 30/06/2027");
+            Equal("30 Jun 2027", SimilarityHelper.SanitizeContractExpiry("30 Jun 2027"), "Sanitize valid textual date");
+            Equal("Jun 2028", SimilarityHelper.SanitizeContractExpiry("Jun 2028"), "Sanitize valid partial month/year");
+            Equal("2020-01-01", SimilarityHelper.SanitizeContractExpiry("2020-01-01"), "Sanitize inclusive lower bound 2020");
+            Equal("2100-12-31", SimilarityHelper.SanitizeContractExpiry("2100-12-31"), "Sanitize inclusive upper bound 2100");
+        }
+
+        private static void TestResolveEffectiveMaxAge()
+        {
+            Equal(23, SimilarityHelper.ResolveEffectiveMaxAge(null, 31), "null -> DefaultMaxAge (23)");
+            Equal(42, SimilarityHelper.ResolveEffectiveMaxAge(0, 31), "0 for 31yo -> DefaultActiveMaxAge (42)");
+            Equal(42, SimilarityHelper.ResolveEffectiveMaxAge(-1, 25), "negative for 25yo -> 42");
+            Equal(42, SimilarityHelper.ResolveEffectiveMaxAge(0, 38), "0 for 38yo -> max(42, 42) = 42");
+            Equal(49, SimilarityHelper.ResolveEffectiveMaxAge(0, 45), "0 for 45yo -> 45+4 = 49");
+            Equal(55, SimilarityHelper.ResolveEffectiveMaxAge(0, 54), "0 for 54yo -> capped at MaxMaxAge (55)");
+            Equal(42, SimilarityHelper.ResolveEffectiveMaxAge(0, 0), "0 for unknown age 0 -> 42");
+            Equal(21, SimilarityHelper.ResolveEffectiveMaxAge(21, 31), "21 -> 21");
+            Equal(25, SimilarityHelper.ResolveEffectiveMaxAge(25, 31), "25 -> 25");
+            Equal(14, SimilarityHelper.ResolveEffectiveMaxAge(10, 31), "10 -> MinMaxAge (14)");
+            Equal(55, SimilarityHelper.ResolveEffectiveMaxAge(70, 31), "70 -> MaxMaxAge (55)");
+        }
+
+        private static void TestComputePhase1Priority()
+        {
+            // Bruno Fernandes sourceCa = 165
+            double wirtz = SimilarityHelper.ComputePhase1Priority(1.0, 188, 172, 165);
+            double pedri = SimilarityHelper.ComputePhase1Priority(1.0, 185, 170, 165);
+            double nicoPaz = SimilarityHelper.ComputePhase1Priority(1.0, 175, 145, 165);
+            double zoneHigh = SimilarityHelper.ComputePhase1Priority(0.5, 180, 165, 165);
+            double mismatchHigh = SimilarityHelper.ComputePhase1Priority(0.0, 180, 165, 165);
+            double lowRandomExact = SimilarityHelper.ComputePhase1Priority(1.0, 125, 95, 165);
+            double lowRandomMismatch = SimilarityHelper.ComputePhase1Priority(0.0, 140, 90, 165);
+
+            Check(wirtz > pedri, "Higher PA/CA Wirtz slightly ahead of Pedri", $"wirtz={wirtz}, pedri={pedri}");
+            Check(pedri > nicoPaz, "Elite Pedri ahead of prospect Nico Paz", $"pedri={pedri}, paz={nicoPaz}");
+            Check(nicoPaz > lowRandomExact, "High-PA exact-pos Nico Paz beats low-CA exact-pos random", $"paz={nicoPaz}, low={lowRandomExact}");
+            Check(nicoPaz > lowRandomMismatch, "Exact-pos high-PA beats low-CA non-matching pos", $"paz={nicoPaz}, lowMis={lowRandomMismatch}");
+
+            // Exact > zone > mismatch for equal CA/PA
+            double exactEq = SimilarityHelper.ComputePhase1Priority(1.0, 160, 150, 150);
+            double zoneEq = SimilarityHelper.ComputePhase1Priority(0.5, 160, 150, 150);
+            double misEq = SimilarityHelper.ComputePhase1Priority(0.0, 160, 150, 150);
+            Check(Math.Abs((exactEq - zoneEq) - 30.0) < 1e-6, "Exact pos beats zone pos by +30", $"diff={exactEq - zoneEq}");
+            Check(Math.Abs((zoneEq - misEq) - 25.0) < 1e-6, "Zone pos beats mismatch by +25", $"diff={zoneEq - misEq}");
+            Check(zoneHigh > mismatchHigh, "Zone high beats mismatch high");
+
+            // Closeness bonus rewards CA close to sourceCa
+            double closeCa = SimilarityHelper.ComputePhase1Priority(1.0, 170, 164, 165);
+            double farCa = SimilarityHelper.ComputePhase1Priority(1.0, 170, 90, 165);
+            Check(closeCa > farCa + 40.0, "CA closeness + CA weight beats distant low-CA", $"close={closeCa}, far={farCa}");
+
+            // Zero sourceCa & negative ability guard
+            double noSource = SimilarityHelper.ComputePhase1Priority(1.0, 150, 140, 0);
+            Check(Math.Abs(noSource - (55.0 + 150 * 0.65 + 140 * 0.35)) < 1e-6, "sourceCa == 0 omits closeness bonus");
+            double negGuard = SimilarityHelper.ComputePhase1Priority(0.0, -9, -5, 150);
+            Equal(0.0, negGuard, "Negative PA/CA safely clamped to 0");
+        }
+
+        private static void TestComputeSmartScanTargetRowsAndBandBuckets()
+        {
+            Equal(600, SimilarityHelper.ComputeSmartScanTargetRows(420, false, 0, false, 0), "Smart target standard default -> 600");
+            Equal(900, SimilarityHelper.ComputeSmartScanTargetRows(900, false, 0, false, 0), "Smart target scanLimit 900 -> 900");
+            Equal(840, SimilarityHelper.ComputeSmartScanTargetRows(420, false, 0, false, 160), "Smart target minPa>=160 -> 840");
+            Equal(1260, SimilarityHelper.ComputeSmartScanTargetRows(420, false, 0, true, 0), "Smart target freeAgent -> 1260");
+            Equal(1260, SimilarityHelper.ComputeSmartScanTargetRows(420, false, 12, false, 0), "Smart target contractMonths -> 1260");
+            Equal(1260, SimilarityHelper.ComputeSmartScanTargetRows(420, true, 0, false, 0), "Smart target GK -> 1260");
+            Equal(1500, SimilarityHelper.ComputeSmartScanTargetRows(900, true, 12, false, 0), "Smart target GK+900 capped at 1500");
+
+            Equal(0, SimilarityHelper.ResolveBandBucket(1200), "Band bucket for 1200 -> 0");
+            Equal(5000, SimilarityHelper.ResolveBandBucket(5000), "Band bucket for 5000 -> 5000");
+            Equal(58000, SimilarityHelper.ResolveBandBucket(60500), "Band bucket for 60500 -> 58000");
+            Equal(155000, SimilarityHelper.ResolveBandBucket(180000), "Band bucket for 180000 -> 155000");
+        }
+
+        private static void TestBuildAdaptiveScanIndices()
+        {
+            // 1. Dead/retired bands skipped; active high band focused
+            var probesDeadAndActive = new List<BandProbeStats>
+            {
+                new BandProbeStats { Anchor = 5000, Samples = 2, ValidRows = 2, ActivePlayers = 0, AgeMatches = 0, MaxCa = 0 },
+                new BandProbeStats { Anchor = 10000, Samples = 2, ValidRows = 2, ActivePlayers = 0, AgeMatches = 0, MaxCa = 0 },
+                new BandProbeStats { Anchor = 58000, Samples = 2, ValidRows = 2, ActivePlayers = 2, AgeMatches = 2, MaxCa = 158 },
+                new BandProbeStats { Anchor = 92000, Samples = 2, ValidRows = 0, ActivePlayers = 0, AgeMatches = 0, MaxCa = 0 }
+            };
+            var res1 = SimilarityHelper.BuildAdaptiveScanIndices(probesDeadAndActive, 200, 23, 120, 120000);
+            Equal(120, res1.Count, "Dead+active produces exact targetCount=120");
+            Equal(120, res1.Distinct().Count(), "Dead+active has no duplicates");
+            Check(res1.All(x => x >= 58000 && x <= 120000), "Dead bands (5000, 10000, 0..4999) completely skipped");
+
+            // 2. Young filter (maxAge <= 23) focuses heavily on young bands 42000..82000
+            var probesRealisticFm27 = new List<BandProbeStats>
+            {
+                new BandProbeStats { Anchor = 5000, Samples = 2, ValidRows = 2, ActivePlayers = 0, AgeMatches = 0, MaxCa = 0 },
+                new BandProbeStats { Anchor = 10000, Samples = 2, ValidRows = 2, ActivePlayers = 1, AgeMatches = 0, MaxCa = 148 },
+                new BandProbeStats { Anchor = 16000, Samples = 2, ValidRows = 2, ActivePlayers = 2, AgeMatches = 0, MaxCa = 162 },
+                new BandProbeStats { Anchor = 28000, Samples = 2, ValidRows = 2, ActivePlayers = 2, AgeMatches = 0, MaxCa = 155 },
+                new BandProbeStats { Anchor = 50000, Samples = 2, ValidRows = 2, ActivePlayers = 2, AgeMatches = 2, MaxCa = 152 },
+                new BandProbeStats { Anchor = 58000, Samples = 2, ValidRows = 2, ActivePlayers = 2, AgeMatches = 2, MaxCa = 160 },
+                new BandProbeStats { Anchor = 66000, Samples = 2, ValidRows = 2, ActivePlayers = 2, AgeMatches = 2, MaxCa = 148 },
+                new BandProbeStats { Anchor = 74000, Samples = 2, ValidRows = 2, ActivePlayers = 2, AgeMatches = 2, MaxCa = 140 },
+                new BandProbeStats { Anchor = 92000, Samples = 2, ValidRows = 0, ActivePlayers = 0, AgeMatches = 0, MaxCa = 0 }
+            };
+            var resYoung = SimilarityHelper.BuildAdaptiveScanIndices(probesRealisticFm27, 19500, 21, 300, 115000);
+            Equal(300, resYoung.Count, "Young scan count == 300");
+            Equal(300, resYoung.Distinct().Count(), "Young scan deduplicated");
+            Check(resYoung.All(x => x >= 0 && x <= 115000), "Young scan all in bounds");
+            int youngBandHits = resYoung.Count(x => x >= 42000 && x <= 86000);
+            Check(youngBandHits >= 220, "Young filter puts >73% of indices in 42000..82000 young bands", $"youngHits={youngBandHits}/300");
+            Check(resYoung.Any(x => Math.Abs(x - 19500) <= 20), "Includes compact neighborhood around srcDbIdx=19500");
+            Check(!resYoung.Any(x => x < 5000), "Never touches retired 0..4999 band");
+
+            // 3. Prime + Young balanced scan when maxAge > 23 (e.g. Mọi tuổi = 42)
+            var probesPrimeAndYoung = new List<BandProbeStats>
+            {
+                new BandProbeStats { Anchor = 5000, Samples = 2, ValidRows = 2, ActivePlayers = 0, AgeMatches = 0, MaxCa = 0 },
+                new BandProbeStats { Anchor = 16000, Samples = 2, ValidRows = 2, ActivePlayers = 2, AgeMatches = 2, MaxCa = 168 },
+                new BandProbeStats { Anchor = 28000, Samples = 2, ValidRows = 2, ActivePlayers = 2, AgeMatches = 2, MaxCa = 164 },
+                new BandProbeStats { Anchor = 50000, Samples = 2, ValidRows = 2, ActivePlayers = 2, AgeMatches = 2, MaxCa = 156 },
+                new BandProbeStats { Anchor = 66000, Samples = 2, ValidRows = 2, ActivePlayers = 2, AgeMatches = 2, MaxCa = 150 }
+            };
+            var resOpen = SimilarityHelper.BuildAdaptiveScanIndices(probesPrimeAndYoung, 19500, 42, 300, 115000);
+            Equal(300, resOpen.Count, "Open age scan count == 300");
+            Equal(300, resOpen.Distinct().Count(), "Open age scan deduplicated");
+            int primeHits = resOpen.Count(x => x >= 16000 && x < 42000);
+            int youngHitsOpen = resOpen.Count(x => x >= 42000 && x <= 82000);
+            Check(primeHits >= 90 && youngHitsOpen >= 90, "Balanced prime + young bands for maxAge=42", $"prime={primeHits}, young={youngHitsOpen}");
+
+            // Interleaving check: first 90 rows (1.5 waves) should touch >= 3 distinct bands
+            var first90Buckets = new HashSet<int>(resOpen.Take(90).Select(SimilarityHelper.ResolveBandBucket));
+            Check(first90Buckets.Count >= 3, "Round-robin interleaving spans >= 3 bands within first 90 rows", $"buckets={first90Buckets.Count}");
+
+            // 4. Retired srcDbIdx (1000..4999) with NO active low probe skips srcDbIdx neighborhood
+            var resRetiredSrc = SimilarityHelper.BuildAdaptiveScanIndices(probesPrimeAndYoung, 2500, 42, 120, 115000);
+            Equal(120, resRetiredSrc.Count, "Retired srcDbIdx scan count == 120");
+            Check(!resRetiredSrc.Any(x => x < 5000), "Retired srcDbIdx=2500 skipped when 0..4999 has no active probes");
+
+            // 5. Active low probe allows srcDbIdx neighborhood in 1000..4999
+            var probesWithActiveLow = new List<BandProbeStats>(probesPrimeAndYoung)
+            {
+                new BandProbeStats { Anchor = 2500, Samples = 2, ValidRows = 2, ActivePlayers = 2, AgeMatches = 2, MaxCa = 140 }
+            };
+            var resActiveLowSrc = SimilarityHelper.BuildAdaptiveScanIndices(probesWithActiveLow, 2500, 42, 120, 115000);
+            Check(resActiveLowSrc.Any(x => Math.Abs(x - 2500) <= 10), "Active low probe allows srcDbIdx=2500 neighborhood");
+
+            // 6. Tiny custom save fallback: NO probe >= 5000 has ValidRows > 0 -> exact [0..N)
+            var probesTinySave = new List<BandProbeStats>
+            {
+                new BandProbeStats { Anchor = 5000, Samples = 2, ValidRows = 0, ActivePlayers = 0, AgeMatches = 0, MaxCa = 0 },
+                new BandProbeStats { Anchor = 10000, Samples = 2, ValidRows = 0, ActivePlayers = 0, AgeMatches = 0, MaxCa = 0 },
+                new BandProbeStats { Anchor = 58000, Samples = 2, ValidRows = 0, ActivePlayers = 0, AgeMatches = 0, MaxCa = 0 }
+            };
+            var resTiny = SimilarityHelper.BuildAdaptiveScanIndices(probesTinySave, 120, 23, 150, 3000);
+            Equal(150, resTiny.Count, "Tiny save fallback count == 150");
+            bool exactSequential = true;
+            for (int i = 0; i < 150; i++)
+            {
+                if (resTiny[i] != i) { exactSequential = false; break; }
+            }
+            Check(exactSequential, "Tiny save fallback produces exact [0..149]");
+
+            var resNullProbes = SimilarityHelper.BuildAdaptiveScanIndices(null, 50, 23, 40, 25);
+            Equal(26, resNullProbes.Count, "Null probes clamped to maxDbIndex+1 (26)");
+            Equal(0, resNullProbes[0], "Null probes starts at 0");
+            Equal(25, resNullProbes[25], "Null probes ends at 25");
+
+            // 7. Boundary clamp near maxDbIndex + deduplication + determinism
+            var probesNearEnd = new List<BandProbeStats>
+            {
+                new BandProbeStats { Anchor = 60000, Samples = 2, ValidRows = 2, ActivePlayers = 2, AgeMatches = 2, MaxCa = 150 }
+            };
+            var resEnd1 = SimilarityHelper.BuildAdaptiveScanIndices(probesNearEnd, 60010, 23, 100, 60020);
+            var resEnd2 = SimilarityHelper.BuildAdaptiveScanIndices(probesNearEnd, 60010, 23, 100, 60020);
+            Equal(100, resEnd1.Count, "Boundary near maxDbIndex still returns 100 indices");
+            Equal(100, resEnd1.Distinct().Count(), "Boundary near maxDbIndex deduplicated");
+            Check(resEnd1.All(x => x >= 0 && x <= 60020), "Boundary near maxDbIndex stays within [0..60020]");
+            Check(resEnd1.SequenceEqual(resEnd2), "BuildAdaptiveScanIndices is 100% deterministic");
+
+            // Degenerate args & all-zero-ActivePlayers fallback on populated high bands
+            Equal(0, SimilarityHelper.BuildAdaptiveScanIndices(probesRealisticFm27, 1000, 23, 0, 100000).Count, "targetCount=0 -> empty");
+            Equal(0, SimilarityHelper.BuildAdaptiveScanIndices(probesRealisticFm27, 1000, 23, 100, -1).Count, "maxDbIndex=-1 -> empty");
+
+            var probesPopulatedNoActive = new List<BandProbeStats>
+            {
+                new BandProbeStats { Anchor = 5000, Samples = 2, ValidRows = 2, ActivePlayers = 0, AgeMatches = 0, MaxCa = 0 },
+                new BandProbeStats { Anchor = 58000, Samples = 2, ValidRows = 2, ActivePlayers = 0, AgeMatches = 0, MaxCa = 0 }
+            };
+            var resPopNoActive = SimilarityHelper.BuildAdaptiveScanIndices(probesPopulatedNoActive, 100, 21, 80, 120000);
+            Equal(80, resPopNoActive.Count, "Populated-but-0-active fallback still returns 80 indices");
+            Equal(80, resPopNoActive.Distinct().Count(), "Populated-but-0-active deduplicated");
+            Check(resPopNoActive.All(x => x >= 5000 && x <= 120000), "Populated-but-0-active avoids 0..4999 dead zone");
+            Check(resPopNoActive.Count(x => x >= 58000) > resPopNoActive.Count(x => x < 58000), "Populated-but-0-active prefers young band 58000 for maxAge=21");
+
+            // Duplicate anchors in probe list merge cleanly without duplicates in output
+            var probesDupAnchor = new List<BandProbeStats>
+            {
+                new BandProbeStats { Anchor = 58000, Samples = 1, ValidRows = 1, ActivePlayers = 1, AgeMatches = 1, MaxCa = 140 },
+                new BandProbeStats { Anchor = 58000, Samples = 1, ValidRows = 1, ActivePlayers = 1, AgeMatches = 1, MaxCa = 165 }
+            };
+            var resDupAnchor = SimilarityHelper.BuildAdaptiveScanIndices(probesDupAnchor, 200, 23, 60, 120000);
+            Equal(60, resDupAnchor.Count, "Duplicate anchor probes return 60 indices");
+            Equal(60, resDupAnchor.Distinct().Count(), "Duplicate anchor probes produce unique indices");
+        }
+
+        private static void TestBuildEliteClubProbeIndices()
+        {
+            // 1. Standard FM27 ownClubDbIdx inside 0..2800
+            var clubs = SimilarityHelper.BuildEliteClubProbeIndices(680, 5000);
+            Equal(96, clubs.Count, "Elite club probes count == 96");
+            Equal(96, clubs.Distinct().Count(), "Elite club probes deduplicated");
+            Check(clubs.All(x => x >= 0 && x <= 5000), "Elite club probes all in [0..5000]");
+            Check(clubs.Contains(680), "Includes ownClubDbIdx (680)");
+            Check(clubs.Contains(660) && clubs.Contains(700), "Includes ownClubDbIdx ±20 neighborhood");
+            Check(clubs.Any(x => x <= 50), "Spread includes low club indices near 0");
+            Check(clubs.Any(x => x >= 2700 && x <= 2800), "Spread reaches top of 0..2800 European range");
+
+            // 2. Deterministic
+            var clubs2 = SimilarityHelper.BuildEliteClubProbeIndices(680, 5000);
+            Check(clubs.SequenceEqual(clubs2), "BuildEliteClubProbeIndices is 100% deterministic");
+
+            // 3. Unknown ownClubDbIdx (< 0)
+            var noOwn = SimilarityHelper.BuildEliteClubProbeIndices(-1, 5000);
+            Equal(96, noOwn.Count, "Unknown ownClubDbIdx still yields 96 spread clubs");
+            Equal(96, noOwn.Distinct().Count(), "Unknown ownClubDbIdx deduplicated");
+            Check(noOwn.All(x => x >= 0 && x <= 2800), "Unknown ownClubDbIdx stays in 0..2800");
+            Check(noOwn.Contains(0) && noOwn.Contains(2800), "Spread covers 0 through 2800");
+
+            // 4. ownClubDbIdx == 0 edge
+            var edgeZero = SimilarityHelper.BuildEliteClubProbeIndices(0, 5000);
+            Equal(96, edgeZero.Count, "ownClubDbIdx=0 yields 96 clubs");
+            Equal(96, edgeZero.Distinct().Count(), "ownClubDbIdx=0 deduplicated");
+            Check(edgeZero.All(x => x >= 0 && x <= 5000), "ownClubDbIdx=0 never produces negative indices");
+            Check(edgeZero.Contains(0) && edgeZero.Contains(20), "ownClubDbIdx=0 includes 0..20");
+
+            // 5. ownClubDbIdx > 2800 (e.g. non-European club at 4500)
+            var highOwn = SimilarityHelper.BuildEliteClubProbeIndices(4500, 10000);
+            Equal(96, highOwn.Count, "ownClubDbIdx=4500 yields 96 clubs");
+            Equal(96, highOwn.Distinct().Count(), "ownClubDbIdx=4500 deduplicated");
+            Check(highOwn.Contains(4480) && highOwn.Contains(4500) && highOwn.Contains(4520), "Includes ownClubDbIdx=4500 ±20");
+            Check(highOwn.Any(x => x <= 50) && highOwn.Any(x => x >= 2700 && x <= 2800), "Still spreads across 0..2800");
+
+            // 6. Tiny maxDbIndex
+            var tiny = SimilarityHelper.BuildEliteClubProbeIndices(10, 30);
+            Equal(31, tiny.Count, "Tiny maxDbIndex=30 returns all 31 clubs");
+            Equal(31, tiny.Distinct().Count(), "Tiny maxDbIndex=30 deduplicated");
+            Check(tiny.All(x => x >= 0 && x <= 30), "Tiny maxDbIndex=30 in bounds");
+
+            // 7. Invalid maxDbIndex
+            Equal(0, SimilarityHelper.BuildEliteClubProbeIndices(10, -1).Count, "maxDbIndex=-1 -> empty");
+        }
+
+        private static void TestCoreCompanionHelpers()
+        {
+            // DateWriteHelper & GameDateFormatHelper
+            Check(GameDateFormatHelper.TryParseToIsoDate("30/06/2028", out string dmyIso) && dmyIso == "2028-06-30", "DMY date parse");
+            Check(GameDateFormatHelper.TryParseToIsoDate("2028-06-30", out string isoOut) && isoOut == "2028-06-30", "ISO date parse");
+            Check(!GameDateFormatHelper.TryParseToIsoDate("DateTime { Data1 = 1 }", out _), "Rejects raw DateTime dump");
+
+            // ScoutFilterHelper contract expiry check paired with SanitizeContractExpiry
+            Check(ScoutFilterHelper.IsContractExpiringWithinMonths("2027-06-30", false, "2026-08-01", 12), "Contract within 12 months passes");
+            Check(!ScoutFilterHelper.IsContractExpiringWithinMonths("2029-06-30", false, "2026-08-01", 12), "Contract in 3 years rejected");
+            string sanitizedSentinel = SimilarityHelper.SanitizeContractExpiry("1900-01-02");
+            Check(!ScoutFilterHelper.IsContractExpiringWithinMonths(sanitizedSentinel, false, "2026-08-01", 12), "Sanitized 1900-01-02 sentinel rejected");
+
+            // RefKeyHelper
+            Equal("p_12345_db_60000", RefKeyHelper.BuildRefKey(EntityCategory.Person, 12345, 60000), "RefKeyHelper Person uid+dbIdx");
+            Equal("p_db_60000", RefKeyHelper.BuildRefKey(EntityCategory.Person, 0, 60000), "RefKeyHelper Person dbIdx only");
+            Equal("c_680_db_680", RefKeyHelper.BuildRefKey(EntityCategory.Club, 680, 680), "RefKeyHelper Club uid+dbIdx");
+            Check(
+                RefKeyHelper.TryParseDbRefKey("p_12345_db_60000", out var pCat, out int pIdx, out long pUid)
+                && pCat == EntityCategory.Person && pIdx == 60000 && pUid == 12345,
+                "RefKeyHelper roundtrip parse");
+
+            // EffectivePotential dynamic negative PA bands (FM midpoints)
+            Equal(185L, ScoutFilterHelper.EffectivePotential(-10), "EffectivePotential(-10) == 185");
+            Equal(175L, ScoutFilterHelper.EffectivePotential(-95), "EffectivePotential(-95) == 175");
+            Equal(165L, ScoutFilterHelper.EffectivePotential(-9), "EffectivePotential(-9) == 165");
+            Equal(165L, ScoutFilterHelper.EffectivePotential(165), "EffectivePotential(165) == 165");
+        }
+    }
+}

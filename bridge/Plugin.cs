@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -23,10 +24,10 @@ using UnityEngine;
 
 namespace FM27StudioBridge
 {
-    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "5.1.0")]
+    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "5.2.0")]
     public class Plugin : BasePlugin
     {
-        internal const string BridgeVersion = "5.1.0";
+        internal const string BridgeVersion = "5.2.0";
         internal static readonly string[] BridgeCapabilities = new[]
         {
             "date", "color", "dynamic_ref", "batch_set", "reactive_readback",
@@ -2162,12 +2163,25 @@ namespace FM27StudioBridge
         public int TargetVal;
     }
 
+    internal struct BandProbeStats
+    {
+        public int Anchor;
+        public int Samples;
+        public int ValidRows;
+        public int ActivePlayers;
+        public int AgeMatches;
+        public int MaxCa;
+    }
+
     internal static class SimilarityHelper
     {
         public const int DefaultMaxAge = 23;
+        public const int DefaultActiveMaxAge = 42;
         public const int MinMaxAge = 14;
         public const int MaxMaxAge = 55;
         public const int UnlimitedAge = 99;
+        public const int MinValidContractYear = 2020;
+        public const int MaxValidContractYear = 2100;
         public const int DefaultLimit = 15;
         public const int MaxLimit = 25;
         public const int DefaultScanLimit = 420;
@@ -2180,7 +2194,24 @@ namespace FM27StudioBridge
         public const int ExpandedMaxRawRows = 2400;
         public const int EarlyStopWideCandidates = 240;
         public const int EarlyStopStandardCandidates = 90;
+        public const int SmartEarlyStopStandardCandidates = 180;
         public const int TopMatchCount = 4;
+        public const int EliteClubMinReputation = 6800;
+        public const int MaxEliteClubsToHarvest = 14;
+        public const int EliteClubProbeCount = 96;
+        public const int EliteClubProbeWaveSize = 48;
+        public const int MaxElitePlayersPerClub = 26;
+        public const int MaxElitePlayersToInspect = 360;
+        public const int Phase1SoftBudgetMs = 9500;
+        public const int Stage0SoftBudgetMs = 4500;
+        public const int AdaptiveChunkSize = 24;
+
+        // Well-spread Person DB probe anchors spanning small to huge FM27 databases
+        public static readonly int[] SmartProbeAnchors = new[]
+        {
+            5000, 10000, 16000, 22000, 28000, 35000, 42000, 50000,
+            58000, 66000, 74000, 82000, 92000, 105000, 125000, 155000
+        };
 
         // Verified 16 GK archetype attributes on FM.UI.PersonReference (ctx=[human])
         public static readonly string[] GkAttrKeys = new[]
@@ -2524,6 +2555,482 @@ namespace FM27StudioBridge
             if (finalPct < 0) return 0;
             if (finalPct > 100) return 100;
             return finalPct;
+        }
+
+        public static string SanitizeContractExpiry(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "";
+
+            string trimmed = MiniJson.CleanRichText(raw).Trim();
+            if (trimmed.Length == 0
+                || GameDateFormatHelper.IsRawRecordDump(trimmed)
+                || DynamicValueHelper.IsRawTypeNameDump(trimmed)
+                || trimmed.IndexOf("[%", StringComparison.Ordinal) >= 0)
+            {
+                return "";
+            }
+
+            if (GameDateFormatHelper.TryParseToIsoDate(trimmed, out string iso)
+                && DateWriteHelper.TryParseIsoDate(iso, out int parsedYear, out _, out _, out _))
+            {
+                if (parsedYear < MinValidContractYear || parsedYear > MaxValidContractYear)
+                    return "";
+                return trimmed;
+            }
+
+            // Fallback: inspect any 4-digit year token (bounded by non-digits) so sentinel years outside
+            // DateWriteHelper bounds (e.g. 0000/1899/2155) or partial strings like "Jun 1900" are sanitized.
+            for (int i = 0; i <= trimmed.Length - 4; i++)
+            {
+                char c0 = trimmed[i];
+                char c1 = trimmed[i + 1];
+                char c2 = trimmed[i + 2];
+                char c3 = trimmed[i + 3];
+                bool isFourDigits = c0 >= '0' && c0 <= '9'
+                    && c1 >= '0' && c1 <= '9'
+                    && c2 >= '0' && c2 <= '9'
+                    && c3 >= '0' && c3 <= '9';
+                if (!isFourDigits) continue;
+
+                bool prevIsDigit = i > 0 && trimmed[i - 1] >= '0' && trimmed[i - 1] <= '9';
+                bool nextIsDigit = i + 4 < trimmed.Length && trimmed[i + 4] >= '0' && trimmed[i + 4] <= '9';
+                if (prevIsDigit || nextIsDigit) continue;
+
+                int tokenYear = (c0 - '0') * 1000 + (c1 - '0') * 100 + (c2 - '0') * 10 + (c3 - '0');
+                if (tokenYear < MinValidContractYear || tokenYear > MaxValidContractYear)
+                    return "";
+                return trimmed;
+            }
+
+            return trimmed;
+        }
+
+        public static int ResolveEffectiveMaxAge(int? maxAgeRaw, long sourceAge)
+        {
+            if (maxAgeRaw.HasValue && maxAgeRaw.Value <= 0)
+            {
+                long cappedSourcePlus = sourceAge + 4L;
+                if (cappedSourcePlus < 0L) cappedSourcePlus = 0L;
+                if (cappedSourcePlus > MaxMaxAge) cappedSourcePlus = MaxMaxAge;
+                return Math.Max(DefaultActiveMaxAge, (int)cappedSourcePlus);
+            }
+            return ClampMaxAge(maxAgeRaw);
+        }
+
+        public static double ComputePhase1Priority(double posCompat, long effPa, long ca, long sourceCa)
+        {
+            double posBonus = posCompat >= 0.99 ? 55.0 : (posCompat >= 0.49 ? 25.0 : 0.0);
+            long safePa = effPa > 0 ? effPa : 0;
+            long safeCa = ca > 0 ? ca : 0;
+            double abilityScore = safePa * 0.65 + safeCa * 0.35;
+            double closenessBonus = (sourceCa > 0 && safeCa > 0)
+                ? Math.Max(0.0, 20.0 - Math.Abs(sourceCa - safeCa) * 0.25)
+                : 0.0;
+            return posBonus + abilityScore + closenessBonus;
+        }
+
+        public static int ComputeSmartScanTargetRows(int scanLimit, bool sourceIsGk, int contractMonths, bool freeAgentOnly, int minPa)
+        {
+            int clamped = ClampScanLimit(scanLimit);
+            if (sourceIsGk || contractMonths > 0 || freeAgentOnly)
+            {
+                int expanded = clamped * 3;
+                if (expanded < 1080) expanded = 1080;
+                if (expanded > 1500) expanded = 1500;
+                return expanded;
+            }
+            if (minPa >= 160)
+            {
+                int expanded = clamped * 2;
+                if (expanded < 780) expanded = 780;
+                if (expanded > 1200) expanded = 1200;
+                return expanded;
+            }
+            int std = clamped < 600 ? 600 : clamped;
+            return std > 1200 ? 1200 : std;
+        }
+
+        public static int ResolveBandBucket(int dbIdx)
+        {
+            if (dbIdx < SmartProbeAnchors[0]) return 0;
+            int bucket = SmartProbeAnchors[0];
+            for (int i = 0; i < SmartProbeAnchors.Length; i++)
+            {
+                if (SmartProbeAnchors[i] <= dbIdx)
+                    bucket = SmartProbeAnchors[i];
+                else
+                    break;
+            }
+            return bucket;
+        }
+
+        private sealed class AdaptiveBandCursor
+        {
+            public int Anchor;
+            public double Score;
+            public int ActivePlayers;
+            public int AgeMatches;
+            public int MaxCa;
+            public int Quota;
+            public int Emitted;
+            public int NextFwd;
+            public int NextBack;
+            public int MinBack;
+            public int ChunkSize;
+        }
+
+        public static List<int> BuildAdaptiveScanIndices(
+            IList<BandProbeStats> probes,
+            int srcDbIdx,
+            int maxAge,
+            int targetCount,
+            int maxDbIndex)
+        {
+            var result = new List<int>();
+            if (targetCount <= 0 || maxDbIndex < 0) return result;
+
+            int desired = targetCount > maxDbIndex + 1 ? maxDbIndex + 1 : targetCount;
+            result.Capacity = desired;
+
+            bool hasHighBand = false;
+            bool hasActiveLowBand = false;
+            var byAnchor = new Dictionary<int, BandProbeStats>();
+
+            if (probes != null)
+            {
+                for (int i = 0; i < probes.Count; i++)
+                {
+                    var p = probes[i];
+                    if (p.Anchor < 0 || p.Anchor > maxDbIndex || p.ValidRows <= 0) continue;
+
+                    if (p.Anchor >= 5000) hasHighBand = true;
+                    if (p.Anchor < 5000 && p.ActivePlayers > 0) hasActiveLowBand = true;
+
+                    if (byAnchor.TryGetValue(p.Anchor, out var existing))
+                    {
+                        existing.Samples += p.Samples;
+                        existing.ValidRows += p.ValidRows;
+                        existing.ActivePlayers += p.ActivePlayers;
+                        existing.AgeMatches += p.AgeMatches;
+                        if (p.MaxCa > existing.MaxCa) existing.MaxCa = p.MaxCa;
+                        byAnchor[p.Anchor] = existing;
+                    }
+                    else
+                    {
+                        byAnchor[p.Anchor] = p;
+                    }
+                }
+            }
+
+            // Tiny custom save fallback (< 5,000 persons): cleanly scan [0..desired)
+            if (!hasHighBand)
+            {
+                for (int i = 0; i < desired; i++)
+                    result.Add(i);
+                return result;
+            }
+
+            bool anyActiveBand = false;
+            bool anyAgeMatchBand = false;
+            foreach (var kv in byAnchor)
+            {
+                if (kv.Value.ActivePlayers > 0) anyActiveBand = true;
+                if (kv.Value.AgeMatches > 0) anyAgeMatchBand = true;
+            }
+
+            var cursors = new List<AdaptiveBandCursor>(byAnchor.Count);
+            bool preferYoung = maxAge > 0 && maxAge <= 23;
+
+            foreach (var kv in byAnchor)
+            {
+                var p = kv.Value;
+                if (anyActiveBand && p.ActivePlayers <= 0) continue;
+                if (!anyActiveBand && p.Anchor < 5000) continue;
+
+                double denom = Math.Max(1, p.Samples > 0 ? p.Samples : p.ValidRows);
+                double activeRate = (double)p.ActivePlayers / denom;
+                double ageMatchRate = (double)p.AgeMatches / denom;
+                double score;
+
+                if (p.ActivePlayers > 0)
+                {
+                    score = p.ActivePlayers * 35.0
+                        + activeRate * 40.0
+                        + p.AgeMatches * 45.0
+                        + ageMatchRate * 50.0
+                        + Math.Min(200, Math.Max(0, p.MaxCa)) * 0.30;
+
+                    if (preferYoung)
+                    {
+                        if (p.Anchor >= 42000 && p.Anchor <= 82000) score += 70.0;
+                        else if (p.Anchor >= 28000 && p.Anchor < 42000) score += 15.0;
+                        else if (p.Anchor < 16000) score -= 25.0;
+                    }
+                    else
+                    {
+                        if (p.Anchor >= 16000 && p.Anchor <= 82000) score += 25.0;
+                        else if (p.Anchor >= 5000 && p.Anchor < 16000) score += 10.0;
+                    }
+                    if (score < 1.0) score = 1.0;
+                }
+                else
+                {
+                    score = 10.0 + ((double)p.ValidRows / denom) * 10.0;
+                    if (preferYoung && p.Anchor >= 42000 && p.Anchor <= 82000)
+                        score += 20.0;
+                    else if (p.Anchor >= 16000 && p.Anchor <= 82000)
+                        score += 10.0;
+                }
+
+                cursors.Add(new AdaptiveBandCursor
+                {
+                    Anchor = p.Anchor,
+                    Score = score,
+                    ActivePlayers = p.ActivePlayers,
+                    AgeMatches = p.AgeMatches,
+                    MaxCa = p.MaxCa,
+                    NextFwd = p.Anchor,
+                    NextBack = p.Anchor - 1,
+                    MinBack = p.Anchor >= 5000 ? Math.Max(5000, p.Anchor - 2000) : Math.Max(0, p.Anchor - 500),
+                    ChunkSize = AdaptiveChunkSize
+                });
+            }
+
+            cursors.Sort((a, b) =>
+            {
+                int cmp = b.Score.CompareTo(a.Score);
+                if (cmp != 0) return cmp;
+                cmp = b.AgeMatches.CompareTo(a.AgeMatches);
+                if (cmp != 0) return cmp;
+                cmp = b.ActivePlayers.CompareTo(a.ActivePlayers);
+                if (cmp != 0) return cmp;
+                cmp = b.MaxCa.CompareTo(a.MaxCa);
+                if (cmp != 0) return cmp;
+                return a.Anchor.CompareTo(b.Anchor);
+            });
+
+            if (cursors.Count > 10)
+                cursors.RemoveRange(10, cursors.Count - 10);
+
+            var used = new HashSet<int>();
+
+            // Compact neighborhood around srcDbIdx (skip retired 0..4999 unless an active low probe exists)
+            bool allowSrcNeighborhood = srcDbIdx >= 1000
+                && srcDbIdx <= maxDbIndex
+                && (srcDbIdx >= 5000 || hasActiveLowBand);
+            if (allowSrcNeighborhood)
+            {
+                int srcBudget = Math.Min(32, Math.Max(8, desired / 10));
+                int maxSrcShare = desired / 3;
+                if (srcBudget > maxSrcShare) srcBudget = maxSrcShare;
+                int minFloor = srcDbIdx >= 5000 ? 5000 : 0;
+
+                int addedSrc = 0;
+                for (int d = 1; addedSrc < srcBudget && d <= 200; d++)
+                {
+                    int up = srcDbIdx + d;
+                    if (up <= maxDbIndex && used.Add(up))
+                    {
+                        result.Add(up);
+                        addedSrc++;
+                        if (addedSrc >= srcBudget || result.Count >= desired) break;
+                    }
+                    int dn = srcDbIdx - d;
+                    if (dn >= minFloor && used.Add(dn))
+                    {
+                        result.Add(dn);
+                        addedSrc++;
+                        if (addedSrc >= srcBudget || result.Count >= desired) break;
+                    }
+                }
+            }
+
+            int remainingForBands = desired - result.Count;
+            if (remainingForBands > 0 && cursors.Count > 0)
+            {
+                double totalWeight = 0.0;
+                var weights = new double[cursors.Count];
+                for (int i = 0; i < cursors.Count; i++)
+                {
+                    var c = cursors[i];
+                    double w = c.Score;
+                    if (preferYoung && anyAgeMatchBand)
+                    {
+                        if (c.AgeMatches > 0) w *= 2.5;
+                        else w *= 0.35;
+                    }
+                    weights[i] = w;
+                    totalWeight += w;
+                    c.ChunkSize = i < 2 ? 28 : 22;
+                }
+
+                int assigned = 0;
+                for (int i = 0; i < cursors.Count; i++)
+                {
+                    int q = totalWeight > 0.0
+                        ? (int)Math.Floor(remainingForBands * (weights[i] / totalWeight))
+                        : (remainingForBands / cursors.Count);
+                    if (q < 1 && assigned < remainingForBands) q = 1;
+                    cursors[i].Quota = q;
+                    assigned += q;
+                }
+
+                int leftover = remainingForBands - assigned;
+                for (int i = 0; leftover > 0 && i < cursors.Count; i++)
+                {
+                    cursors[i].Quota++;
+                    leftover--;
+                }
+                for (int i = cursors.Count - 1; leftover < 0 && i >= 0; i--)
+                {
+                    int cut = Math.Min(-leftover, Math.Max(0, cursors[i].Quota - 1));
+                    cursors[i].Quota -= cut;
+                    leftover += cut;
+                }
+
+                // Interleaved round-robin across top-ranked bands in compact mini-chunks
+                while (result.Count < desired)
+                {
+                    bool progressed = false;
+                    for (int i = 0; i < cursors.Count && result.Count < desired; i++)
+                    {
+                        var c = cursors[i];
+                        if (c.Emitted >= c.Quota) continue;
+
+                        int want = Math.Min(c.ChunkSize, Math.Min(c.Quota - c.Emitted, desired - result.Count));
+                        int taken = 0;
+                        while (taken < want)
+                        {
+                            int candidate = -1;
+                            if (c.NextFwd <= maxDbIndex)
+                                candidate = c.NextFwd++;
+                            else if (c.NextBack >= c.MinBack)
+                                candidate = c.NextBack--;
+                            else
+                                break;
+
+                            if (used.Add(candidate))
+                            {
+                                result.Add(candidate);
+                                taken++;
+                                c.Emitted++;
+                                progressed = true;
+                            }
+                        }
+                    }
+                    if (!progressed) break;
+                }
+
+                // Backfill from active cursors if any top cursor hit maxDbIndex before filling its quota
+                while (result.Count < desired)
+                {
+                    bool progressed = false;
+                    for (int i = 0; i < cursors.Count && result.Count < desired; i++)
+                    {
+                        var c = cursors[i];
+                        int want = Math.Min(c.ChunkSize, desired - result.Count);
+                        int taken = 0;
+                        while (taken < want)
+                        {
+                            int candidate = -1;
+                            if (c.NextFwd <= maxDbIndex)
+                                candidate = c.NextFwd++;
+                            else if (c.NextBack >= c.MinBack)
+                                candidate = c.NextBack--;
+                            else
+                                break;
+
+                            if (used.Add(candidate))
+                            {
+                                result.Add(candidate);
+                                taken++;
+                                progressed = true;
+                            }
+                        }
+                    }
+                    if (!progressed) break;
+                }
+            }
+
+            // Final safety fill if maxDbIndex is very small and all band cursors exhausted
+            if (result.Count < desired)
+            {
+                int floor = hasHighBand && maxDbIndex - 5000 + 1 >= desired ? 5000 : 0;
+                for (int idx = floor; idx <= maxDbIndex && result.Count < desired; idx++)
+                {
+                    if (used.Add(idx)) result.Add(idx);
+                }
+                for (int idx = 0; idx < floor && result.Count < desired; idx++)
+                {
+                    if (used.Add(idx)) result.Add(idx);
+                }
+            }
+
+            return result;
+        }
+
+        public static List<int> BuildEliteClubProbeIndices(int ownClubDbIdx, int maxDbIndex)
+        {
+            var result = new List<int>(EliteClubProbeCount);
+            if (maxDbIndex < 0) return result;
+
+            int cap = Math.Min(EliteClubProbeCount, maxDbIndex + 1);
+            var seen = new HashSet<int>();
+
+            void TryAdd(int idx)
+            {
+                if (result.Count < cap && idx >= 0 && idx <= maxDbIndex && seen.Add(idx))
+                    result.Add(idx);
+            }
+
+            // 1. Dense neighborhood around ownClubDbIdx (±20) — FM groups top-division clubs densely by nation/league
+            if (ownClubDbIdx >= 0 && ownClubDbIdx <= maxDbIndex)
+            {
+                TryAdd(ownClubDbIdx);
+                for (int d = 1; d <= 20 && result.Count < cap; d++)
+                {
+                    TryAdd(ownClubDbIdx - d);
+                    TryAdd(ownClubDbIdx + d);
+                }
+            }
+
+            // 2. Deterministic spread stride samples across 0..2800 (classic European top-league club range in FM27)
+            int upper = Math.Min(2800, maxDbIndex);
+            int remaining = cap - result.Count;
+            if (remaining > 0)
+            {
+                if (upper + 1 <= cap)
+                {
+                    for (int i = 0; i <= upper && result.Count < cap; i++)
+                        TryAdd(i);
+                }
+                else
+                {
+                    for (int k = 0; k < remaining && result.Count < cap; k++)
+                    {
+                        int idx = remaining <= 1 ? 0 : (int)((long)k * upper / (remaining - 1));
+                        TryAdd(idx);
+                    }
+
+                    // Offset passes to cleanly top up to cap if spread samples collided with ownClubDbIdx ±20
+                    int[] offsets = new[] { 1, 7, 13, 3, 19 };
+                    for (int oi = 0; oi < offsets.Length && result.Count < cap; oi++)
+                    {
+                        int off = offsets[oi];
+                        for (int k = 0; k < remaining && result.Count < cap; k++)
+                        {
+                            int baseIdx = remaining <= 1 ? 0 : (int)((long)k * upper / (remaining - 1));
+                            int idx = (baseIdx + off) % (upper + 1);
+                            TryAdd(idx);
+                        }
+                    }
+
+                    for (int i = 0; i <= upper && result.Count < cap; i++)
+                        TryAdd(i);
+                }
+            }
+
+            return result;
         }
     }
 
@@ -14041,7 +14548,7 @@ namespace FM27StudioBridge
             public bool PassedContractFilter = true;
         }
 
-        // ==================== /api/similar (v5.0 Find Similar Players) ====================
+        // ==================== /api/similar (v5.2 Smart Discovery + Elite Clubs + Multi-Band Similar Players) ====================
         private void HandleSimilar(
             string refKey,
             int? maxAgeRaw,
@@ -14050,27 +14557,27 @@ namespace FM27StudioBridge
             int? contractMonthsRaw,
             int? limitRaw,
             int? scanLimitRaw,
-            int startIdxRaw,
+            int? startIdxRaw,
             Func<bool> isCancelled,
             Action<string> onDone)
         {
             if (!EnsureSubsystems(out var err))
             {
-                onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(err)},\"scanned\":0,\"count\":0,\"matches\":[]}}");
+                onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(err)},\"scanned\":0,\"eliteClubsScanned\":0,\"bandsScanned\":0,\"count\":0,\"matches\":[]}}");
                 return;
             }
             if (string.IsNullOrWhiteSpace(refKey))
             {
-                onDone("{\"ok\":false,\"error\":\"Missing 'refKey' query parameter\",\"scanned\":0,\"count\":0,\"matches\":[]}");
+                onDone("{\"ok\":false,\"error\":\"Missing 'refKey' query parameter\",\"scanned\":0,\"eliteClubsScanned\":0,\"bandsScanned\":0,\"count\":0,\"matches\":[]}");
                 return;
             }
 
-            int maxAge = SimilarityHelper.ClampMaxAge(maxAgeRaw);
             int minPa = SimilarityHelper.ClampMinPa(minPaRaw);
             int contractMonths = SimilarityHelper.ResolveEffectiveContractMonths(freeAgentOnly, contractMonthsRaw);
             int limit = SimilarityHelper.ClampLimit(limitRaw);
             int scanLimit = SimilarityHelper.ClampScanLimit(scanLimitRaw);
-            int startIdx = Math.Max(0, Math.Min(startIdxRaw, RefKeyHelper.MaxDbIndex));
+            bool smartDiscovery = !startIdxRaw.HasValue || startIdxRaw.Value <= 0;
+            int startIdx = startIdxRaw.HasValue ? Math.Max(0, Math.Min(startIdxRaw.Value, RefKeyHelper.MaxDbIndex)) : 0;
 
             EnsureSaveGuidThen(
                 () => EnsureContextRefsThen(() =>
@@ -14081,7 +14588,7 @@ namespace FM27StudioBridge
                         {
                             if (sourceRef == null)
                             {
-                                onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(rErr ?? $"Person not found: '{refKey}'")},\"scanned\":0,\"count\":0,\"matches\":[]}}");
+                                onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(rErr ?? $"Person not found: '{refKey}'")},\"scanned\":0,\"eliteClubsScanned\":0,\"bandsScanned\":0,\"count\":0,\"matches\":[]}}");
                                 return;
                             }
                             CaptureSaveGuid(sourceRef);
@@ -14090,7 +14597,7 @@ namespace FM27StudioBridge
                             {
                                 "UniqueId", "Name", "NameSortOrder", "Age",
                                 "IsGoalkeeper", "PositionCombinedString", "NaturalPositionShortString",
-                                "PlayerCurrentAbility", "PlayerPotentialAbility"
+                                "PlayerCurrentAbility", "PlayerPotentialAbility", "ContractClub"
                             };
 
                             BindObjPropsWithContext(sourceRef, srcMetaProps, 500, false, _cachedMgrRef, _cachedTeamRef, _cachedClubRef, (srcMeta, _) =>
@@ -14111,6 +14618,8 @@ namespace FM27StudioBridge
                                     if (string.IsNullOrEmpty(srcPos)) srcPos = TvToStr(srcMeta.GetValueOrDefault("NaturalPositionShortString"));
                                     long srcCa = TvToLong(srcMeta.GetValueOrDefault("PlayerCurrentAbility")) ?? 0;
                                     long srcPa = TvToLong(srcMeta.GetValueOrDefault("PlayerPotentialAbility")) ?? 0;
+                                    var srcClubRef = srcMeta.GetValueOrDefault("ContractClub")?.Get()?.TryCast<InteropReference>();
+                                    int effectiveMaxAge = SimilarityHelper.ResolveEffectiveMaxAge(maxAgeRaw, srcAge);
 
                                     string[] attrKeys = srcIsGk ? SimilarityHelper.GkAttrKeys : SimilarityHelper.OutfieldAttrKeys;
                                     var attrProps = new List<string>(attrKeys);
@@ -14129,7 +14638,8 @@ namespace FM27StudioBridge
                                                 sourceVec[ai] = CoachingAttrHelper.ClampAttr(TvToAttrInt(atv) ?? TvToLongOrDyn(atv));
                                             }
 
-                                            // Phase 1: wave scan DatabaseTableType.Person
+                                            var sw = Stopwatch.StartNew();
+
                                             var phase1Props = new List<string>
                                             {
                                                 "UniqueId", "Name", "NameSortOrder", "Age",
@@ -14144,16 +14654,13 @@ namespace FM27StudioBridge
                                             var seenUids = new HashSet<long>();
                                             var phase1Candidates = new List<SimilarCandidate>();
                                             int totalScanned = 0;
-
-                                            int maxRawRows = SimilarityHelper.ComputeMaxRawRows(scanLimit, srcIsGk, contractMonths, freeAgentOnly);
-                                            if (startIdx + maxRawRows - 1 > RefKeyHelper.MaxDbIndex)
-                                                maxRawRows = Math.Max(1, RefKeyHelper.MaxDbIndex - startIdx + 1);
-                                            int earlyStopTarget = SimilarityHelper.ComputePhase1EarlyStopTarget(srcIsGk, contractMonths, freeAgentOnly);
+                                            int eliteClubsScanned = 0;
+                                            int bandsScanned = 0;
 
                                             Comparison<SimilarCandidate> comparePhase1 = (a, b) =>
                                             {
-                                                double scoreA = (a.PosCompat >= 0.99 ? 40.0 : (a.PosCompat >= 0.49 ? 20.0 : 0.0)) + a.EffectivePa;
-                                                double scoreB = (b.PosCompat >= 0.99 ? 40.0 : (b.PosCompat >= 0.49 ? 20.0 : 0.0)) + b.EffectivePa;
+                                                double scoreA = SimilarityHelper.ComputePhase1Priority(a.PosCompat, a.EffectivePa, a.Ca, srcCa);
+                                                double scoreB = SimilarityHelper.ComputePhase1Priority(b.PosCompat, b.EffectivePa, b.Ca, srcCa);
                                                 int cmp = scoreB.CompareTo(scoreA);
                                                 if (cmp != 0) return cmp;
                                                 cmp = b.Ca.CompareTo(a.Ca);
@@ -14165,17 +14672,19 @@ namespace FM27StudioBridge
                                             {
                                                 if (isCancelled != null && isCancelled())
                                                 {
-                                                    onDone("{\"ok\":false,\"error\":\"Request timed out\",\"scanned\":0,\"count\":0,\"matches\":[]}");
+                                                    onDone("{\"ok\":false,\"error\":\"Request timed out\",\"scanned\":0,\"eliteClubsScanned\":0,\"bandsScanned\":0,\"count\":0,\"matches\":[]}");
                                                     return;
                                                 }
 
                                                 candidates.Sort(comparePhase1);
                                                 int cap = Math.Min(SimilarityHelper.MaxPhase2Candidates, candidates.Count);
                                                 var shortlist = candidates.GetRange(0, cap);
+                                                int scannedSnapshot = Volatile.Read(ref totalScanned);
+                                                int eliteClubsSnapshot = Volatile.Read(ref eliteClubsScanned);
 
                                                 if (shortlist.Count == 0)
                                                 {
-                                                    onDone($"{{\"ok\":true,\"source\":{sourceJson},\"scanned\":{MiniJson.Num(totalScanned)},\"count\":0,\"matches\":[]}}");
+                                                    onDone($"{{\"ok\":true,\"source\":{sourceJson},\"scanned\":{MiniJson.Num(scannedSnapshot)},\"eliteClubsScanned\":{MiniJson.Num(eliteClubsSnapshot)},\"bandsScanned\":{MiniJson.Num(bandsScanned)},\"count\":0,\"matches\":[]}}");
                                                     return;
                                                 }
 
@@ -14203,6 +14712,7 @@ namespace FM27StudioBridge
                                                         var m = ranked[ri];
                                                         CacheEntity(m.RefKey, m.PersonRef);
                                                         if (m.Uid > 0) CacheEntity($"p_{MiniJson.Num(m.Uid)}", m.PersonRef);
+                                                        string cleanExpiry = SimilarityHelper.SanitizeContractExpiry(m.ContractExpiry);
 
                                                         var msb = new StringBuilder(384);
                                                         msb.Append("{");
@@ -14217,7 +14727,7 @@ namespace FM27StudioBridge
                                                         msb.Append($"\"pa\":{MiniJson.Num(m.Pa)},");
                                                         msb.Append($"\"wage\":{MiniJson.Num(m.Wage)},");
                                                         msb.Append($"\"value\":{MiniJson.Esc(m.ValueRange ?? "")},");
-                                                        msb.Append($"\"contractExpiry\":{MiniJson.Esc(m.ContractExpiry ?? "")},");
+                                                        msb.Append($"\"contractExpiry\":{MiniJson.Esc(cleanExpiry)},");
                                                         msb.Append($"\"similarityPct\":{MiniJson.Num(m.SimilarityPct)},");
                                                         msb.Append("\"topMatchingAttrs\":[");
                                                         if (m.TopMatchingAttrs != null)
@@ -14233,7 +14743,7 @@ namespace FM27StudioBridge
                                                         matchJsons.Add(msb.ToString());
                                                     }
 
-                                                    onDone($"{{\"ok\":true,\"source\":{sourceJson},\"scanned\":{MiniJson.Num(totalScanned)},\"count\":{MiniJson.Num(matchJsons.Count)},\"matches\":[{string.Join(",", matchJsons)}]}}");
+                                                    onDone($"{{\"ok\":true,\"source\":{sourceJson},\"scanned\":{MiniJson.Num(scannedSnapshot)},\"eliteClubsScanned\":{MiniJson.Num(eliteClubsSnapshot)},\"bandsScanned\":{MiniJson.Num(bandsScanned)},\"count\":{MiniJson.Num(matchJsons.Count)},\"matches\":[{string.Join(",", matchJsons)}]}}");
                                                 };
 
                                                 for (int ci = 0; ci < shortlist.Count; ci++)
@@ -14243,6 +14753,7 @@ namespace FM27StudioBridge
                                                     int subPending = 1 + (cand.ClubRef != null ? 1 : 0) + (needContractBind ? 1 : 0);
                                                     var candVec = new int[attrKeys.Length];
                                                     bool expiringSoon = false;
+                                                    bool wasBogusSentinel = false;
                                                     string contractIso = "";
 
                                                     Action candSubDone = () =>
@@ -14250,10 +14761,13 @@ namespace FM27StudioBridge
                                                         if (Interlocked.Decrement(ref subPending) != 0) return;
                                                         try
                                                         {
+                                                            cand.ContractExpiry = SimilarityHelper.SanitizeContractExpiry(cand.ContractExpiry);
                                                             if (contractMonths > 0 && !cand.ContractChecked)
                                                             {
-                                                                cand.PassedContractFilter = ScoutFilterHelper.IsContractExpiringWithinMonths(
-                                                                    !string.IsNullOrEmpty(contractIso) ? contractIso : cand.ContractExpiry,
+                                                                string dateForFilter = SimilarityHelper.SanitizeContractExpiry(
+                                                                    !string.IsNullOrEmpty(contractIso) ? contractIso : cand.ContractExpiry);
+                                                                cand.PassedContractFilter = !wasBogusSentinel && ScoutFilterHelper.IsContractExpiringWithinMonths(
+                                                                    dateForFilter,
                                                                     expiringSoon,
                                                                     gameDateIso,
                                                                     contractMonths);
@@ -14301,7 +14815,13 @@ namespace FM27StudioBridge
                                                     {
                                                         BindObjProps(cand.ClubRef, new List<string> { "Name" }, 220, false, (cv, ___) =>
                                                         {
-                                                            try { cand.ClubName = TvToStr(cv.GetValueOrDefault("Name")); } catch { }
+                                                            try
+                                                            {
+                                                                string resolvedClub = TvToStr(cv.GetValueOrDefault("Name"));
+                                                                if (!string.IsNullOrEmpty(resolvedClub))
+                                                                    cand.ClubName = resolvedClub;
+                                                            }
+                                                            catch { }
                                                             candSubDone();
                                                         });
                                                     }
@@ -14318,11 +14838,15 @@ namespace FM27StudioBridge
                                                                     contractIso = parsedEndIso;
                                                                 else if (GameDateFormatHelper.TryParseToIsoDate(shortText, out string parsedShortIso))
                                                                     contractIso = parsedShortIso;
-                                                                cand.ContractExpiry = !string.IsNullOrEmpty(contractIso)
+                                                                string rawExpiry = !string.IsNullOrEmpty(contractIso)
                                                                     ? contractIso
                                                                     : (!string.IsNullOrEmpty(shortText) ? shortText : endRaw);
+                                                                string sanitized = SimilarityHelper.SanitizeContractExpiry(rawExpiry);
+                                                                wasBogusSentinel = !string.IsNullOrWhiteSpace(rawExpiry) && string.IsNullOrEmpty(sanitized);
+                                                                cand.ContractExpiry = sanitized;
+                                                                contractIso = SimilarityHelper.SanitizeContractExpiry(contractIso);
                                                                 if (contractMonths > 0)
-                                                                    expiringSoon = TvToBool(cv.GetValueOrDefault("IsContractExpiringSoon"));
+                                                                    expiringSoon = !wasBogusSentinel && TvToBool(cv.GetValueOrDefault("IsContractExpiringSoon"));
                                                             }
                                                             catch { }
                                                             candSubDone();
@@ -14335,7 +14859,7 @@ namespace FM27StudioBridge
                                             {
                                                 if (isCancelled != null && isCancelled())
                                                 {
-                                                    onDone("{\"ok\":false,\"error\":\"Request timed out\",\"scanned\":0,\"count\":0,\"matches\":[]}");
+                                                    onDone("{\"ok\":false,\"error\":\"Request timed out\",\"scanned\":0,\"eliteClubsScanned\":0,\"bandsScanned\":0,\"count\":0,\"matches\":[]}");
                                                     return;
                                                 }
 
@@ -14363,11 +14887,13 @@ namespace FM27StudioBridge
                                                 {
                                                     if (isCancelled != null && isCancelled())
                                                     {
-                                                        onDone("{\"ok\":false,\"error\":\"Request timed out\",\"scanned\":0,\"count\":0,\"matches\":[]}");
+                                                        onDone("{\"ok\":false,\"error\":\"Request timed out\",\"scanned\":0,\"eliteClubsScanned\":0,\"bandsScanned\":0,\"count\":0,\"matches\":[]}");
                                                         return;
                                                     }
 
-                                                    if (offset >= contractPool.Count || Volatile.Read(ref passedCount) >= SimilarityHelper.MaxPhase2Candidates)
+                                                    if (offset >= contractPool.Count
+                                                        || Volatile.Read(ref passedCount) >= SimilarityHelper.MaxPhase2Candidates
+                                                        || sw.ElapsedMilliseconds >= 18000)
                                                     {
                                                         var expiring = contractPool
                                                             .Where(c => c.ContractChecked && c.PassedContractFilter)
@@ -14407,12 +14933,15 @@ namespace FM27StudioBridge
                                                                     contractIso = parsedEndIso;
                                                                 else if (GameDateFormatHelper.TryParseToIsoDate(shortText, out string parsedShortIso))
                                                                     contractIso = parsedShortIso;
-                                                                cand.ContractExpiry = !string.IsNullOrEmpty(contractIso)
+                                                                string rawExpiry = !string.IsNullOrEmpty(contractIso)
                                                                     ? contractIso
                                                                     : (!string.IsNullOrEmpty(shortText) ? shortText : endRaw);
-                                                                bool expiringSoon = TvToBool(cv.GetValueOrDefault("IsContractExpiringSoon"));
-                                                                bool passed = ScoutFilterHelper.IsContractExpiringWithinMonths(
-                                                                    !string.IsNullOrEmpty(contractIso) ? contractIso : cand.ContractExpiry,
+                                                                string sanitizedExpiry = SimilarityHelper.SanitizeContractExpiry(rawExpiry);
+                                                                bool wasBogusSentinel = !string.IsNullOrWhiteSpace(rawExpiry) && string.IsNullOrEmpty(sanitizedExpiry);
+                                                                cand.ContractExpiry = sanitizedExpiry;
+                                                                bool expiringSoon = !wasBogusSentinel && TvToBool(cv.GetValueOrDefault("IsContractExpiringSoon"));
+                                                                bool passed = !wasBogusSentinel && ScoutFilterHelper.IsContractExpiringWithinMonths(
+                                                                    sanitizedExpiry,
                                                                     expiringSoon,
                                                                     gameDateIso,
                                                                     contractMonths);
@@ -14438,145 +14967,598 @@ namespace FM27StudioBridge
                                                 runContractWave(0);
                                             };
 
-                                            Action<int> runWave = null;
-                                            runWave = waveOffset =>
+                                            // Shared Phase 1 person record inspector (used by Stage 0 elite clubs, Stage 1 adaptive bands, and manual mode)
+                                            Action<InteropReference, int, string, Action> inspectPersonPhase1 = (pref, knownDbIdx, fallbackClubName, onSlotDone) =>
                                             {
-                                                if (isCancelled != null && isCancelled())
+                                                BindObjPropsWithContext(pref, phase1Props, 340, false, _cachedMgrRef, _cachedTeamRef, _cachedClubRef, (vals, ___) =>
                                                 {
-                                                    onDone("{\"ok\":false,\"error\":\"Request timed out\",\"scanned\":0,\"count\":0,\"matches\":[]}");
-                                                    return;
-                                                }
-                                                if (waveOffset >= maxRawRows)
-                                                {
-                                                    runAfterPhase1();
-                                                    return;
-                                                }
-                                                if (earlyStopTarget > 0)
-                                                {
-                                                    int currentCount;
-                                                    lock (candLock) currentCount = phase1Candidates.Count;
-                                                    if (currentCount >= earlyStopTarget)
-                                                    {
-                                                        runAfterPhase1();
-                                                        return;
-                                                    }
-                                                }
-
-                                                int waveCount = Math.Min(SimilarityHelper.WaveSize, maxRawRows - waveOffset);
-                                                int waveRem = waveCount;
-
-                                                Action finishSlot = () =>
-                                                {
-                                                    if (Interlocked.Decrement(ref waveRem) == 0)
-                                                    {
-                                                        totalScanned += waveCount;
-                                                        runWave(waveOffset + waveCount);
-                                                    }
-                                                };
-
-                                                for (int i = 0; i < waveCount; i++)
-                                                {
-                                                    int dbIdx = startIdx + waveOffset + i;
-                                                    InteropReference pref;
                                                     try
                                                     {
-                                                        pref = CreateDbRef(EntityCategory.Person, dbIdx);
-                                                    }
-                                                    catch
-                                                    {
-                                                        finishSlot();
-                                                        continue;
-                                                    }
+                                                        long uid = TvToLong(vals.GetValueOrDefault("UniqueId")) ?? 0;
+                                                        string name = TvToStr(vals.GetValueOrDefault("Name"));
+                                                        if (string.IsNullOrEmpty(name)) name = TvToStr(vals.GetValueOrDefault("NameSortOrder"));
 
-                                                    BindObjPropsWithContext(pref, phase1Props, 360, false, _cachedMgrRef, _cachedTeamRef, _cachedClubRef, (vals, ___) =>
-                                                    {
-                                                        try
+                                                        if (uid > 0 && uid != srcUid && !string.IsNullOrEmpty(name))
                                                         {
-                                                            long uid = TvToLong(vals.GetValueOrDefault("UniqueId")) ?? 0;
-                                                            string name = TvToStr(vals.GetValueOrDefault("Name"));
-                                                            if (string.IsNullOrEmpty(name)) name = TvToStr(vals.GetValueOrDefault("NameSortOrder"));
+                                                            long ca = TvToLong(vals.GetValueOrDefault("PlayerCurrentAbility")) ?? 0;
+                                                            long pa = TvToLong(vals.GetValueOrDefault("PlayerPotentialAbility")) ?? 0;
+                                                            bool hasIsPlayer = vals.TryGetValue("IsPlayer", out var ipTv) && ipTv != null && !ipTv.IsNull;
+                                                            bool isPlayer = hasIsPlayer ? TvToBool(ipTv) : IsPlayerAbilities(ca, pa);
+                                                            bool isGk = TvToBool(vals.GetValueOrDefault("IsGoalkeeper"));
+                                                            long age = TvToLong(vals.GetValueOrDefault("Age")) ?? 0;
+                                                            long effPa = ScoutFilterHelper.EffectivePotential(pa);
 
-                                                            if (uid > 0 && uid != srcUid && !string.IsNullOrEmpty(name))
+                                                            if (isPlayer
+                                                                && (ca > 0 || effPa > 0)
+                                                                && isGk == srcIsGk
+                                                                && age >= SimilarityHelper.MinMaxAge
+                                                                && age <= effectiveMaxAge
+                                                                && effPa >= minPa)
                                                             {
-                                                                long ca = TvToLong(vals.GetValueOrDefault("PlayerCurrentAbility")) ?? 0;
-                                                                long pa = TvToLong(vals.GetValueOrDefault("PlayerPotentialAbility")) ?? 0;
-                                                                bool isPlayer = TvToBool(vals.GetValueOrDefault("IsPlayer")) || IsPlayerAbilities(ca, pa);
-                                                                bool isGk = TvToBool(vals.GetValueOrDefault("IsGoalkeeper"));
-                                                                long age = TvToLong(vals.GetValueOrDefault("Age")) ?? 0;
-                                                                long effPa = ScoutFilterHelper.EffectivePotential(pa);
+                                                                var clubRef = vals.GetValueOrDefault("ContractClub")?.Get()?.TryCast<InteropReference>();
+                                                                var contractRef = vals.GetValueOrDefault("FullContract")?.Get()?.TryCast<InteropReference>();
+                                                                bool isUnemployed = TvToBool(vals.GetValueOrDefault("IsUnemployed"))
+                                                                    || (clubRef == null && string.IsNullOrEmpty(fallbackClubName));
 
-                                                                if (isPlayer && isGk == srcIsGk && age > 0 && age <= maxAge && effPa >= minPa)
+                                                                bool passFree = !freeAgentOnly || isUnemployed;
+                                                                bool passContractPresence = contractMonths <= 0 || contractRef != null;
+
+                                                                if (passFree && passContractPresence)
                                                                 {
-                                                                    var clubRef = vals.GetValueOrDefault("ContractClub")?.Get()?.TryCast<InteropReference>();
-                                                                    var contractRef = vals.GetValueOrDefault("FullContract")?.Get()?.TryCast<InteropReference>();
-                                                                    bool isUnemployed = TvToBool(vals.GetValueOrDefault("IsUnemployed")) || clubRef == null;
+                                                                    int dbIdx = knownDbIdx >= 0 ? knownDbIdx : ExtractCategoryDbIndex(pref, EntityCategory.Person);
+                                                                    string pos = TvToStr(vals.GetValueOrDefault("PositionCombinedString"));
+                                                                    if (string.IsNullOrEmpty(pos)) pos = TvToStr(vals.GetValueOrDefault("NaturalPositionShortString"));
+                                                                    string nat = TvToStr(vals.GetValueOrDefault("NationalityText"));
+                                                                    long wage = TvToLongOrDyn(vals.GetValueOrDefault("ContextContractWeeklyWage")) ?? 0;
+                                                                    string valRange = TvToTransferValueRange(vals.GetValueOrDefault("TransferValueRange"));
+                                                                    string candRefKey = RefKeyHelper.BuildRefKey(EntityCategory.Person, uid, dbIdx);
 
-                                                                    bool passFree = !freeAgentOnly || isUnemployed;
-                                                                    bool passContractPresence = contractMonths <= 0 || contractRef != null;
-
-                                                                    if (passFree && passContractPresence)
+                                                                    lock (candLock)
                                                                     {
-                                                                        string pos = TvToStr(vals.GetValueOrDefault("PositionCombinedString"));
-                                                                        if (string.IsNullOrEmpty(pos)) pos = TvToStr(vals.GetValueOrDefault("NaturalPositionShortString"));
-                                                                        string nat = TvToStr(vals.GetValueOrDefault("NationalityText"));
-                                                                        long wage = TvToLongOrDyn(vals.GetValueOrDefault("ContextContractWeeklyWage")) ?? 0;
-                                                                        string valRange = TvToTransferValueRange(vals.GetValueOrDefault("TransferValueRange"));
-                                                                        string candRefKey = RefKeyHelper.BuildRefKey(EntityCategory.Person, uid, dbIdx);
-
-                                                                        lock (candLock)
+                                                                        if (seenUids.Add(uid))
                                                                         {
-                                                                            if (seenUids.Add(uid))
+                                                                            phase1Candidates.Add(new SimilarCandidate
                                                                             {
-                                                                                phase1Candidates.Add(new SimilarCandidate
-                                                                                {
-                                                                                    DbIdx = dbIdx,
-                                                                                    PersonRef = pref,
-                                                                                    RefKey = candRefKey,
-                                                                                    Uid = uid,
-                                                                                    Name = name,
-                                                                                    Age = age,
-                                                                                    Position = pos,
-                                                                                    Nationality = nat,
-                                                                                    Ca = ca,
-                                                                                    Pa = pa,
-                                                                                    EffectivePa = effPa,
-                                                                                    Wage = wage,
-                                                                                    ValueRange = valRange,
-                                                                                    ClubRef = clubRef,
-                                                                                    ContractRef = contractRef,
-                                                                                    PosCompat = SimilarityHelper.ComputePositionCompatibility(srcPos, pos)
-                                                                                });
-                                                                            }
+                                                                                DbIdx = dbIdx,
+                                                                                PersonRef = pref,
+                                                                                RefKey = candRefKey,
+                                                                                Uid = uid,
+                                                                                Name = name,
+                                                                                Age = age,
+                                                                                Position = pos,
+                                                                                Nationality = nat,
+                                                                                Ca = ca,
+                                                                                Pa = pa,
+                                                                                EffectivePa = effPa,
+                                                                                Wage = wage,
+                                                                                ValueRange = valRange,
+                                                                                ClubRef = clubRef,
+                                                                                ClubName = fallbackClubName ?? "",
+                                                                                ContractRef = contractRef,
+                                                                                PosCompat = SimilarityHelper.ComputePositionCompatibility(srcPos, pos)
+                                                                            });
                                                                         }
                                                                     }
                                                                 }
                                                             }
                                                         }
-                                                        catch (Exception ex)
+                                                    }
+                                                    catch (Exception ex)
+                                                    {
+                                                        Plugin.WriteLog($"HandleSimilar phase1[{knownDbIdx}] error: {ex.Message}");
+                                                    }
+                                                    finally
+                                                    {
+                                                        onSlotDone();
+                                                    }
+                                                });
+                                            };
+
+                                            if (!smartDiscovery)
+                                            {
+                                                // Explicit manual contiguous offset mode (start > 0)
+                                                int maxRawRows = SimilarityHelper.ComputeMaxRawRows(scanLimit, srcIsGk, contractMonths, freeAgentOnly);
+                                                if (startIdx + maxRawRows - 1 > RefKeyHelper.MaxDbIndex)
+                                                    maxRawRows = Math.Max(1, RefKeyHelper.MaxDbIndex - startIdx + 1);
+                                                int earlyStopTarget = SimilarityHelper.ComputePhase1EarlyStopTarget(srcIsGk, contractMonths, freeAgentOnly);
+
+                                                Action<int> runManualWave = null;
+                                                runManualWave = waveOffset =>
+                                                {
+                                                    if (isCancelled != null && isCancelled())
+                                                    {
+                                                        onDone("{\"ok\":false,\"error\":\"Request timed out\",\"scanned\":0,\"eliteClubsScanned\":0,\"bandsScanned\":0,\"count\":0,\"matches\":[]}");
+                                                        return;
+                                                    }
+                                                    if (waveOffset >= maxRawRows || sw.ElapsedMilliseconds >= SimilarityHelper.Phase1SoftBudgetMs)
+                                                    {
+                                                        runAfterPhase1();
+                                                        return;
+                                                    }
+                                                    if (earlyStopTarget > 0)
+                                                    {
+                                                        int currentCount;
+                                                        lock (candLock) currentCount = phase1Candidates.Count;
+                                                        if (currentCount >= earlyStopTarget)
                                                         {
-                                                            Plugin.WriteLog($"HandleSimilar wave[{dbIdx}] error: {ex.Message}");
+                                                            runAfterPhase1();
+                                                            return;
                                                         }
-                                                        finally
+                                                    }
+
+                                                    int waveCount = Math.Min(SimilarityHelper.WaveSize, maxRawRows - waveOffset);
+                                                    int waveRem = waveCount;
+
+                                                    Action finishSlot = () =>
+                                                    {
+                                                        if (Interlocked.Decrement(ref waveRem) == 0)
+                                                        {
+                                                            Interlocked.Add(ref totalScanned, waveCount);
+                                                            runManualWave(waveOffset + waveCount);
+                                                        }
+                                                    };
+
+                                                    for (int i = 0; i < waveCount; i++)
+                                                    {
+                                                        int dbIdx = startIdx + waveOffset + i;
+                                                        InteropReference pref;
+                                                        try
+                                                        {
+                                                            pref = CreateDbRef(EntityCategory.Person, dbIdx);
+                                                        }
+                                                        catch
                                                         {
                                                             finishSlot();
+                                                            continue;
+                                                        }
+                                                        inspectPersonPhase1(pref, dbIdx, "", finishSlot);
+                                                    }
+                                                };
+
+                                                runManualWave(0);
+                                                return;
+                                            }
+
+                                            // ==================== SMART DISCOVERY MODE (v5.2) ====================
+                                            // Stage 1: Adaptive Multi-Band Person DB Scan (always runs after Stage 0, or solo for free agents)
+                                            Action runStage1Adaptive = () =>
+                                            {
+                                                if (isCancelled != null && isCancelled())
+                                                {
+                                                    onDone("{\"ok\":false,\"error\":\"Request timed out\",\"scanned\":0,\"eliteClubsScanned\":0,\"bandsScanned\":0,\"count\":0,\"matches\":[]}");
+                                                    return;
+                                                }
+                                                if (sw.ElapsedMilliseconds >= SimilarityHelper.Phase1SoftBudgetMs)
+                                                {
+                                                    runAfterPhase1();
+                                                    return;
+                                                }
+
+                                                var probeAnchors = new List<int>(SimilarityHelper.SmartProbeAnchors.Length + 1);
+                                                for (int ai = 0; ai < SimilarityHelper.SmartProbeAnchors.Length; ai++)
+                                                {
+                                                    int a = SimilarityHelper.SmartProbeAnchors[ai];
+                                                    if (a <= RefKeyHelper.MaxDbIndex) probeAnchors.Add(a);
+                                                }
+                                                if (srcDbIdx >= 1000 && srcDbIdx <= RefKeyHelper.MaxDbIndex)
+                                                {
+                                                    bool nearExisting = false;
+                                                    for (int ai = 0; ai < probeAnchors.Count; ai++)
+                                                    {
+                                                        if (Math.Abs(probeAnchors[ai] - srcDbIdx) <= 500)
+                                                        {
+                                                            nearExisting = true;
+                                                            break;
+                                                        }
+                                                    }
+                                                    if (!nearExisting) probeAnchors.Add(srcDbIdx);
+                                                }
+
+                                                var probeStatsArr = new BandProbeStats[probeAnchors.Count];
+                                                var probeTasks = new List<(int anchorSlot, int dbIdx)>(probeAnchors.Count * 2);
+                                                for (int ai = 0; ai < probeAnchors.Count; ai++)
+                                                {
+                                                    int anchor = probeAnchors[ai];
+                                                    int secondIdx = Math.Min(RefKeyHelper.MaxDbIndex, anchor + 17);
+                                                    int samples = secondIdx != anchor ? 2 : 1;
+                                                    probeStatsArr[ai] = new BandProbeStats
+                                                    {
+                                                        Anchor = anchor,
+                                                        Samples = samples
+                                                    };
+                                                    probeTasks.Add((ai, anchor));
+                                                    if (samples == 2) probeTasks.Add((ai, secondIdx));
+                                                }
+
+                                                var probeProps = new List<string> { "UniqueId", "IsPlayer", "Age", "PlayerCurrentAbility" };
+                                                var probeLock = new object();
+                                                int probeRem = probeTasks.Count;
+
+                                                Action startAdaptiveWaves = () =>
+                                                {
+                                                    if (isCancelled != null && isCancelled())
+                                                    {
+                                                        onDone("{\"ok\":false,\"error\":\"Request timed out\",\"scanned\":0,\"eliteClubsScanned\":0,\"bandsScanned\":0,\"count\":0,\"matches\":[]}");
+                                                        return;
+                                                    }
+
+                                                    int targetScanRows = SimilarityHelper.ComputeSmartScanTargetRows(
+                                                        scanLimit, srcIsGk, contractMonths, freeAgentOnly, minPa);
+                                                    List<int> scanIndices = SimilarityHelper.BuildAdaptiveScanIndices(
+                                                        probeStatsArr, srcDbIdx, effectiveMaxAge, targetScanRows, RefKeyHelper.MaxDbIndex);
+
+                                                    if (scanIndices.Count == 0)
+                                                    {
+                                                        runAfterPhase1();
+                                                        return;
+                                                    }
+
+                                                    int stage0CandCount;
+                                                    lock (candLock) stage0CandCount = phase1Candidates.Count;
+
+                                                    int stage1EarlyStopTarget;
+                                                    if (srcIsGk || contractMonths > 0)
+                                                        stage1EarlyStopTarget = Math.Max(SimilarityHelper.EarlyStopWideCandidates, stage0CandCount + 90);
+                                                    else if (freeAgentOnly)
+                                                        stage1EarlyStopTarget = SimilarityHelper.EarlyStopStandardCandidates;
+                                                    else
+                                                        stage1EarlyStopTarget = Math.Max(SimilarityHelper.SmartEarlyStopStandardCandidates, stage0CandCount + 72);
+
+                                                    int minStage1Rows = Math.Min(scanIndices.Count, SimilarityHelper.WaveSize * 3);
+                                                    var touchedBands = new HashSet<int>();
+
+                                                    Action<int> runAdaptiveWave = null;
+                                                    runAdaptiveWave = waveOffset =>
+                                                    {
+                                                        if (isCancelled != null && isCancelled())
+                                                        {
+                                                            onDone("{\"ok\":false,\"error\":\"Request timed out\",\"scanned\":0,\"eliteClubsScanned\":0,\"bandsScanned\":0,\"count\":0,\"matches\":[]}");
+                                                            return;
+                                                        }
+                                                        if (waveOffset >= scanIndices.Count || sw.ElapsedMilliseconds >= SimilarityHelper.Phase1SoftBudgetMs)
+                                                        {
+                                                            runAfterPhase1();
+                                                            return;
+                                                        }
+                                                        if (waveOffset >= minStage1Rows && stage1EarlyStopTarget > 0)
+                                                        {
+                                                            int currentCount;
+                                                            lock (candLock) currentCount = phase1Candidates.Count;
+                                                            if (currentCount >= stage1EarlyStopTarget)
+                                                            {
+                                                                runAfterPhase1();
+                                                                return;
+                                                            }
+                                                        }
+
+                                                        int waveCount = Math.Min(SimilarityHelper.WaveSize, scanIndices.Count - waveOffset);
+                                                        for (int wi = 0; wi < waveCount; wi++)
+                                                            touchedBands.Add(SimilarityHelper.ResolveBandBucket(scanIndices[waveOffset + wi]));
+                                                        bandsScanned = touchedBands.Count;
+
+                                                        int waveRem = waveCount;
+                                                        Action finishSlot = () =>
+                                                        {
+                                                            if (Interlocked.Decrement(ref waveRem) == 0)
+                                                            {
+                                                                Interlocked.Add(ref totalScanned, waveCount);
+                                                                runAdaptiveWave(waveOffset + waveCount);
+                                                            }
+                                                        };
+
+                                                        for (int i = 0; i < waveCount; i++)
+                                                        {
+                                                            int dbIdx = scanIndices[waveOffset + i];
+                                                            InteropReference pref;
+                                                            try
+                                                            {
+                                                                pref = CreateDbRef(EntityCategory.Person, dbIdx);
+                                                            }
+                                                            catch
+                                                            {
+                                                                finishSlot();
+                                                                continue;
+                                                            }
+                                                            inspectPersonPhase1(pref, dbIdx, "", finishSlot);
+                                                        }
+                                                    };
+
+                                                    runAdaptiveWave(0);
+                                                };
+
+                                                if (probeRem == 0)
+                                                {
+                                                    startAdaptiveWaves();
+                                                    return;
+                                                }
+
+                                                Action finishProbeSlot = () =>
+                                                {
+                                                    if (Interlocked.Decrement(ref probeRem) == 0)
+                                                        startAdaptiveWaves();
+                                                };
+
+                                                for (int pi = 0; pi < probeTasks.Count; pi++)
+                                                {
+                                                    int anchorSlot = probeTasks[pi].anchorSlot;
+                                                    int pDbIdx = probeTasks[pi].dbIdx;
+                                                    InteropReference pRef;
+                                                    try
+                                                    {
+                                                        pRef = CreateDbRef(EntityCategory.Person, pDbIdx);
+                                                    }
+                                                    catch
+                                                    {
+                                                        finishProbeSlot();
+                                                        continue;
+                                                    }
+
+                                                    BindObjPropsWithContext(pRef, probeProps, 280, false, _cachedMgrRef, _cachedTeamRef, _cachedClubRef, (pv, ___) =>
+                                                    {
+                                                        try
+                                                        {
+                                                            long uid = TvToLong(pv.GetValueOrDefault("UniqueId")) ?? 0;
+                                                            if (uid > 0)
+                                                            {
+                                                                long age = TvToLong(pv.GetValueOrDefault("Age")) ?? 0;
+                                                                long ca = TvToLong(pv.GetValueOrDefault("PlayerCurrentAbility")) ?? 0;
+                                                                bool hasIp = pv.TryGetValue("IsPlayer", out var ipTv) && ipTv != null && !ipTv.IsNull;
+                                                                bool isP = hasIp ? TvToBool(ipTv) : (ca > 0);
+                                                                bool isActive = isP && age >= SimilarityHelper.MinMaxAge && age <= 48 && ca > 0;
+                                                                bool isAgeMatch = isActive && age <= effectiveMaxAge;
+
+                                                                lock (probeLock)
+                                                                {
+                                                                    var st = probeStatsArr[anchorSlot];
+                                                                    st.ValidRows++;
+                                                                    if (isActive) st.ActivePlayers++;
+                                                                    if (isAgeMatch) st.AgeMatches++;
+                                                                    if (isActive && ca > st.MaxCa) st.MaxCa = (int)ca;
+                                                                    probeStatsArr[anchorSlot] = st;
+                                                                }
+                                                            }
+                                                        }
+                                                        catch { }
+                                                        finally
+                                                        {
+                                                            finishProbeSlot();
                                                         }
                                                     });
                                                 }
                                             };
 
-                                            runWave(0);
+                                            if (freeAgentOnly)
+                                            {
+                                                runStage1Adaptive();
+                                                return;
+                                            }
+
+                                            // Stage 0: Elite Top-Clubs Roster Harvest (direct MainTeam.Players from top-rep European clubs)
+                                            int cachedOwnClubIdx = ExtractCategoryDbIndex(_cachedClubRef, EntityCategory.Club);
+                                            int srcClubIdx = ExtractCategoryDbIndex(srcClubRef, EntityCategory.Club);
+                                            int ownClubDbIdx = cachedOwnClubIdx >= 0 ? cachedOwnClubIdx : srcClubIdx;
+
+                                            List<int> clubIndices = SimilarityHelper.BuildEliteClubProbeIndices(ownClubDbIdx, RefKeyHelper.MaxDbIndex);
+                                            if (srcClubIdx >= 0 && cachedOwnClubIdx >= 0 && srcClubIdx != cachedOwnClubIdx && !clubIndices.Contains(srcClubIdx))
+                                                clubIndices.Add(srcClubIdx);
+
+                                            var clubProbes = new List<(int dbIdx, InteropReference clubRef)>(clubIndices.Count + 2);
+                                            for (int ci = 0; ci < clubIndices.Count; ci++)
+                                            {
+                                                int cDbIdx = clubIndices[ci];
+                                                try { clubProbes.Add((cDbIdx, CreateDbRef(EntityCategory.Club, cDbIdx))); }
+                                                catch { }
+                                            }
+                                            if (_cachedClubRef != null && cachedOwnClubIdx < 0)
+                                                clubProbes.Add((-1, _cachedClubRef));
+                                            if (srcClubRef != null && srcClubIdx < 0 && srcClubRef != _cachedClubRef)
+                                                clubProbes.Add((-1, srcClubRef));
+
+                                            if (clubProbes.Count == 0)
+                                            {
+                                                runStage1Adaptive();
+                                                return;
+                                            }
+
+                                            var clubProbeProps = new List<string> { "UniqueId", "Name", "Reputation", "MainTeam" };
+                                            var clubLock = new object();
+                                            var seenClubUids = new HashSet<long>();
+                                            var probedClubs = new List<(long uid, int dbIdx, string name, long rep, InteropReference clubRef, InteropReference mainTeamRef)>();
+
+                                            Action harvestSelectedClubs = () =>
+                                            {
+                                                if (isCancelled != null && isCancelled())
+                                                {
+                                                    onDone("{\"ok\":false,\"error\":\"Request timed out\",\"scanned\":0,\"eliteClubsScanned\":0,\"bandsScanned\":0,\"count\":0,\"matches\":[]}");
+                                                    return;
+                                                }
+
+                                                List<(long uid, int dbIdx, string name, long rep, InteropReference clubRef, InteropReference mainTeamRef)> selectedClubs;
+                                                lock (clubLock)
+                                                {
+                                                    probedClubs.Sort((a, b) =>
+                                                    {
+                                                        bool aElite = a.rep >= SimilarityHelper.EliteClubMinReputation;
+                                                        bool bElite = b.rep >= SimilarityHelper.EliteClubMinReputation;
+                                                        int cmp = bElite.CompareTo(aElite);
+                                                        if (cmp != 0) return cmp;
+                                                        cmp = b.rep.CompareTo(a.rep);
+                                                        if (cmp != 0) return cmp;
+                                                        return a.uid.CompareTo(b.uid);
+                                                    });
+                                                    int takeClubs = Math.Min(SimilarityHelper.MaxEliteClubsToHarvest, probedClubs.Count);
+                                                    selectedClubs = probedClubs.GetRange(0, takeClubs);
+                                                }
+
+                                                if (selectedClubs.Count == 0 || sw.ElapsedMilliseconds >= SimilarityHelper.Stage0SoftBudgetMs)
+                                                {
+                                                    runStage1Adaptive();
+                                                    return;
+                                                }
+
+                                                var teamPlayersProps = new List<string> { "Players" };
+                                                var eliteLock = new object();
+                                                var seenEliteKeys = new HashSet<string>(StringComparer.Ordinal);
+                                                var elitePlayers = new List<(InteropReference pref, int dbIdx, string clubName)>(SimilarityHelper.MaxElitePlayersToInspect);
+                                                int teamsRem = selectedClubs.Count;
+
+                                                Action startElitePlayerWaves = () =>
+                                                {
+                                                    if (elitePlayers.Count == 0 || sw.ElapsedMilliseconds >= SimilarityHelper.Stage0SoftBudgetMs)
+                                                    {
+                                                        runStage1Adaptive();
+                                                        return;
+                                                    }
+
+                                                    Action<int> runElitePlayerWave = null;
+                                                    runElitePlayerWave = waveOffset =>
+                                                    {
+                                                        if (isCancelled != null && isCancelled())
+                                                        {
+                                                            onDone("{\"ok\":false,\"error\":\"Request timed out\",\"scanned\":0,\"eliteClubsScanned\":0,\"bandsScanned\":0,\"count\":0,\"matches\":[]}");
+                                                            return;
+                                                        }
+                                                        if (waveOffset >= elitePlayers.Count || sw.ElapsedMilliseconds >= SimilarityHelper.Stage0SoftBudgetMs)
+                                                        {
+                                                            runStage1Adaptive();
+                                                            return;
+                                                        }
+
+                                                        int waveCount = Math.Min(SimilarityHelper.WaveSize, elitePlayers.Count - waveOffset);
+                                                        int waveRem = waveCount;
+
+                                                        Action finishEliteSlot = () =>
+                                                        {
+                                                            if (Interlocked.Decrement(ref waveRem) == 0)
+                                                            {
+                                                                Interlocked.Add(ref totalScanned, waveCount);
+                                                                runElitePlayerWave(waveOffset + waveCount);
+                                                            }
+                                                        };
+
+                                                        for (int ei = 0; ei < waveCount; ei++)
+                                                        {
+                                                            var ep = elitePlayers[waveOffset + ei];
+                                                            inspectPersonPhase1(ep.pref, ep.dbIdx, ep.clubName, finishEliteSlot);
+                                                        }
+                                                    };
+
+                                                    runElitePlayerWave(0);
+                                                };
+
+                                                Action finishTeamSlot = () =>
+                                                {
+                                                    if (Interlocked.Decrement(ref teamsRem) == 0)
+                                                        startElitePlayerWaves();
+                                                };
+
+                                                for (int si = 0; si < selectedClubs.Count; si++)
+                                                {
+                                                    var sc = selectedClubs[si];
+                                                    BindObjPropsWithContext(sc.mainTeamRef, teamPlayersProps, 400, false, _cachedMgrRef, sc.mainTeamRef, sc.clubRef, (tVals, ___) =>
+                                                    {
+                                                        try
+                                                        {
+                                                            var list = tVals.GetValueOrDefault("Players")?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>();
+                                                            int pCount = list != null ? Math.Min(SimilarityHelper.MaxElitePlayersPerClub, list.Count) : 0;
+                                                            if (pCount > 0) Interlocked.Increment(ref eliteClubsScanned);
+                                                            for (int pi = 0; pi < pCount; pi++)
+                                                            {
+                                                                InteropReference pref = null;
+                                                                try { pref = list[pi]?.Get()?.TryCast<InteropReference>(); } catch { }
+                                                                if (pref == null) continue;
+
+                                                                int pDbIdx = ExtractCategoryDbIndex(pref, EntityCategory.Person);
+                                                                if (srcDbIdx >= 0 && pDbIdx == srcDbIdx) continue;
+
+                                                                string dedupKey = pDbIdx >= 0 ? $"i_{MiniJson.Num(pDbIdx)}" : SafePersistentId(pref);
+                                                                lock (eliteLock)
+                                                                {
+                                                                    if (elitePlayers.Count >= SimilarityHelper.MaxElitePlayersToInspect) break;
+                                                                    if (!string.IsNullOrEmpty(dedupKey) && !seenEliteKeys.Add(dedupKey)) continue;
+                                                                    elitePlayers.Add((pref, pDbIdx, sc.name));
+                                                                }
+                                                            }
+                                                        }
+                                                        catch (Exception ex)
+                                                        {
+                                                            Plugin.WriteLog($"HandleSimilar stage0 team[{sc.dbIdx}] error: {ex.Message}");
+                                                        }
+                                                        finally
+                                                        {
+                                                            finishTeamSlot();
+                                                        }
+                                                    });
+                                                }
+                                            };
+
+                                            Action<int> runClubProbeWave = null;
+                                            runClubProbeWave = cOffset =>
+                                            {
+                                                if (isCancelled != null && isCancelled())
+                                                {
+                                                    onDone("{\"ok\":false,\"error\":\"Request timed out\",\"scanned\":0,\"eliteClubsScanned\":0,\"bandsScanned\":0,\"count\":0,\"matches\":[]}");
+                                                    return;
+                                                }
+                                                if (cOffset >= clubProbes.Count || sw.ElapsedMilliseconds >= SimilarityHelper.Stage0SoftBudgetMs)
+                                                {
+                                                    harvestSelectedClubs();
+                                                    return;
+                                                }
+
+                                                int cWaveCount = Math.Min(SimilarityHelper.EliteClubProbeWaveSize, clubProbes.Count - cOffset);
+                                                int cWaveRem = cWaveCount;
+
+                                                Action finishClubProbeSlot = () =>
+                                                {
+                                                    if (Interlocked.Decrement(ref cWaveRem) == 0)
+                                                        runClubProbeWave(cOffset + cWaveCount);
+                                                };
+
+                                                for (int ci = 0; ci < cWaveCount; ci++)
+                                                {
+                                                    var cp = clubProbes[cOffset + ci];
+                                                    BindObjPropsWithContext(cp.clubRef, clubProbeProps, 320, false, _cachedMgrRef, _cachedTeamRef, cp.clubRef, (cv, ___) =>
+                                                    {
+                                                        try
+                                                        {
+                                                            long cUid = TvToLong(cv.GetValueOrDefault("UniqueId")) ?? 0;
+                                                            string cName = TvToStr(cv.GetValueOrDefault("Name"));
+                                                            long cRep = TvToLongOrDyn(cv.GetValueOrDefault("Reputation")) ?? 0;
+                                                            var mainTeam = cv.GetValueOrDefault("MainTeam")?.Get()?.TryCast<InteropReference>();
+                                                            if (mainTeam != null && (cUid > 0 || !string.IsNullOrEmpty(cName)))
+                                                            {
+                                                                lock (clubLock)
+                                                                {
+                                                                    if (cUid <= 0 || seenClubUids.Add(cUid))
+                                                                    {
+                                                                        probedClubs.Add((cUid, cp.dbIdx, cName ?? "", cRep, cp.clubRef, mainTeam));
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                        catch { }
+                                                        finally
+                                                        {
+                                                            finishClubProbeSlot();
+                                                        }
+                                                    });
+                                                }
+                                            };
+
+                                            runClubProbeWave(0);
                                         }
                                         catch (Exception ex)
                                         {
                                             Plugin.WriteLog("HandleSimilar srcAttrs error: " + ex);
-                                            onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"scanned\":0,\"count\":0,\"matches\":[]}}");
+                                            onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"scanned\":0,\"eliteClubsScanned\":0,\"bandsScanned\":0,\"count\":0,\"matches\":[]}}");
                                         }
                                     });
                                 }
                                 catch (Exception ex)
                                 {
                                     Plugin.WriteLog("HandleSimilar srcMeta error: " + ex);
-                                    onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"scanned\":0,\"count\":0,\"matches\":[]}}");
+                                    onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"scanned\":0,\"eliteClubsScanned\":0,\"bandsScanned\":0,\"count\":0,\"matches\":[]}}");
                                 }
                             });
                         });
@@ -14587,7 +15569,7 @@ namespace FM27StudioBridge
                     else
                         runWithGameDate(_cachedGameDateIso ?? "");
                 }),
-                guidErr => onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(guidErr)},\"scanned\":0,\"count\":0,\"matches\":[]}}"));
+                guidErr => onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(guidErr)},\"scanned\":0,\"eliteClubsScanned\":0,\"bandsScanned\":0,\"count\":0,\"matches\":[]}}"));
         }
 
         // ==================== /api/opposition (v5.0 Opposition Scout) ====================
@@ -15081,7 +16063,7 @@ namespace FM27StudioBridge
                                 int? simContractMonths = int.TryParse(qs["contractMonths"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int scm) ? scm : (int?)null;
                                 int? simLimit = int.TryParse(qs["limit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int slm) ? slm : (int?)null;
                                 int? simScanLimit = int.TryParse(qs["scanLimit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int ssl) ? ssl : (int?)null;
-                                int simStart = int.TryParse(qs["start"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int sst) ? sst : 0;
+                                int? simStart = int.TryParse(qs["start"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int sst) ? sst : (int?)null;
                                 HandleSimilar(qs["refKey"], simMaxAge, simMinPa, simFree, simContractMonths, simLimit, simScanLimit, simStart, isCancelled, res => tcs.TrySetResult(res));
                                 break;
                             case "/api/opposition":

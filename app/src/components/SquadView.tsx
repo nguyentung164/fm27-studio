@@ -1355,12 +1355,12 @@ export const SquadView: React.FC<SquadViewProps> = ({
     (showHeightColumn ? 1 : 0);
 
   return (
-    <div className="space-y-4 animate-enter pb-6">
-      {/* Multi-Squad & Club Staff Switcher Bar (v3.0) */}
+    <div className="space-y-2.5 animate-enter pb-5">
+      {/* Multi-Squad & Club Staff Switcher Bar (Compact Single-Row Pill Strip) */}
       {onChangeTeamScope && (
         <section
           aria-label="Chuyển đổi đội hình và nhân sự CLB"
-          className="surface-card rounded-[15px] p-1.5 flex flex-wrap items-center gap-1"
+          className="surface-card rounded-xl p-1.5 flex items-center gap-1 overflow-x-auto no-scrollbar"
         >
           {/* Đội 1 */}
           {(() => {
@@ -1371,7 +1371,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                 type="button"
                 disabled={massBusy}
                 onClick={() => onChangeTeamScope({ scope: "first", teamIndex: 0 })}
-                className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] text-[12px] font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed ${
+                className={`inline-flex items-center gap-1.5 py-1 px-2.5 rounded-lg text-[12px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
                   active
                     ? "bg-accent-soft text-accent"
                     : "btn-ghost ink-secondary hover:ink-primary"
@@ -1381,7 +1381,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                 <span>Đội 1</span>
                 {typeof firstTeamCount === "number" && (
                   <span
-                    className={`px-1.5 py-0.5 rounded-full text-[10.5px] font-bold tabular-nums leading-none ${
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums leading-none ${
                       active ? "bg-accent text-[var(--accent-fg)]" : "surface-well ink-muted"
                     }`}
                   >
@@ -1404,7 +1404,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                 onClick={() =>
                   onChangeTeamScope({ scope: "first", teamIndex: t.index })
                 }
-                className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] text-[12px] font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed ${
+                className={`inline-flex items-center gap-1.5 py-1 px-2.5 rounded-lg text-[12px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
                   active
                     ? "bg-accent-soft text-accent"
                     : "btn-ghost ink-secondary hover:ink-primary"
@@ -1413,7 +1413,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                 <Users className="w-3.5 h-3.5 shrink-0 opacity-80" />
                 <span>{t.name}</span>
                 <span
-                  className={`px-1.5 py-0.5 rounded-full text-[10.5px] font-bold tabular-nums leading-none ${
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums leading-none ${
                     active ? "bg-accent text-[var(--accent-fg)]" : "surface-well ink-muted"
                   }`}
                 >
@@ -1431,7 +1431,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                 type="button"
                 disabled={massBusy}
                 onClick={() => onChangeTeamScope({ scope: "loaned" })}
-                className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] text-[12px] font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed ${
+                className={`inline-flex items-center gap-1.5 py-1 px-2.5 rounded-lg text-[12px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
                   active
                     ? "bg-accent-soft text-accent"
                     : "btn-ghost ink-secondary hover:ink-primary"
@@ -1441,7 +1441,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                 <span>Cho mượn</span>
                 {typeof loanedOutCount === "number" && loanedOutCount > 0 && (
                   <span
-                    className={`px-1.5 py-0.5 rounded-full text-[10.5px] font-bold tabular-nums leading-none ${
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums leading-none ${
                       active ? "bg-accent text-[var(--accent-fg)]" : "surface-well ink-muted"
                     }`}
                   >
@@ -1460,7 +1460,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                 type="button"
                 disabled={massBusy}
                 onClick={() => onChangeTeamScope({ scope: "youth" })}
-                className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] text-[12px] font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed ${
+                className={`inline-flex items-center gap-1.5 py-1 px-2.5 rounded-lg text-[12px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
                   active
                     ? "bg-accent-soft text-accent"
                     : "btn-ghost ink-secondary hover:ink-primary"
@@ -1471,7 +1471,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                 {typeof youthCandidatesCount === "number" &&
                   youthCandidatesCount > 0 && (
                     <span
-                      className={`px-1.5 py-0.5 rounded-full text-[10.5px] font-bold tabular-nums leading-none ${
+                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums leading-none ${
                         active
                           ? "bg-accent text-[var(--accent-fg)]"
                           : "surface-well ink-muted"
@@ -1492,7 +1492,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                 type="button"
                 disabled={massBusy}
                 onClick={() => onChangeTeamScope({ scope: "staff" })}
-                className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] text-[12px] font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed ${
+                className={`inline-flex items-center gap-1.5 py-1 px-2.5 rounded-lg text-[12px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
                   active
                     ? "bg-accent-soft text-accent"
                     : "btn-ghost ink-secondary hover:ink-primary"
@@ -1502,7 +1502,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                 <span>Ban huấn luyện &amp; BLD</span>
                 {staff !== undefined && (
                   <span
-                    className={`px-1.5 py-0.5 rounded-full text-[10.5px] font-bold tabular-nums leading-none ${
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums leading-none ${
                       active ? "bg-accent text-[var(--accent-fg)]" : "surface-well ink-muted"
                     }`}
                   >
@@ -1521,18 +1521,18 @@ export const SquadView: React.FC<SquadViewProps> = ({
       {isStaffScope ? (
         <>
           {/* Staff Sub-mode Segmented Switcher (Directory vs Coaching 5★ Optimizer) */}
-          <section className="flex flex-wrap items-center justify-between gap-3">
+          <section className="flex flex-wrap items-center justify-between gap-2">
             <div
               role="tablist"
               aria-label="Chế độ xem Ban huấn luyện"
-              className="surface-well p-1 rounded-[12px] inline-flex flex-wrap items-center gap-1"
+              className="surface-well p-0.5 rounded-xl inline-flex flex-wrap items-center gap-0.5"
             >
               <button
                 type="button"
                 role="tab"
                 aria-selected={staffViewMode === "list"}
                 onClick={() => handleStaffViewModeChange("list")}
-                className={`h-8 px-3 rounded-[9px] text-[12px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
+                className={`h-7 px-2.5 rounded-lg text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
                   staffViewMode === "list"
                     ? dark
                       ? "surface-elevated ink-primary shadow-sm"
@@ -1542,7 +1542,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
               >
                 <Briefcase className="w-3.5 h-3.5 opacity-80 shrink-0" />
                 <span>Danh sách nhân sự</span>
-                <span className="px-1.5 py-0.5 rounded-full text-[10.5px] font-bold tabular-nums leading-none surface-well ink-muted">
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums leading-none surface-well ink-muted">
                   {staffList.length}
                 </span>
               </button>
@@ -1552,7 +1552,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                 role="tab"
                 aria-selected={staffViewMode === "optimizer"}
                 onClick={() => handleStaffViewModeChange("optimizer")}
-                className={`h-8 px-3 rounded-[9px] text-[12px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
+                className={`h-7 px-2.5 rounded-lg text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
                   staffViewMode === "optimizer"
                     ? dark
                       ? "surface-elevated text-accent shadow-sm"
@@ -1573,7 +1573,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                         ? `${coachingOpt.fiveStarCount}/${coachingOpt.slots.length} mục đạt 5★ · ${coachingOpt.weakSlotCount} mục dưới 4★`
                         : `${coachingOpt.fiveStarCount}/${coachingOpt.slots.length} mục đạt 5★`
                     }
-                    className={`px-1.5 py-0.5 rounded-full text-[10.5px] font-bold tabular-nums leading-none ${
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums leading-none ${
                       coachingOpt.fiveStarCount === coachingOpt.slots.length
                         ? dark
                           ? "bg-emerald-400/20 text-emerald-300"
@@ -1592,106 +1592,71 @@ export const SquadView: React.FC<SquadViewProps> = ({
             </div>
 
             {staffViewMode === "optimizer" && (
-              <div className="text-[11.5px] ink-muted">
-                Công thức chuẩn FM27 · Phân bổ tối ưu 11 hạng mục huấn luyện
+              <div className="text-[11px] ink-muted hidden sm:block">
+                Công thức chuẩn FM27 · 11 hạng mục huấn luyện
               </div>
             )}
           </section>
 
           {staffViewMode === "optimizer" ? (
             <>
-              {/* Coaching 5★ Optimizer KPI Strip */}
-              <section className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-                {[
-                  {
-                    label: "Trung bình số sao",
-                    value: coachingOpt.hasCoachingData
-                      ? `${coachingOpt.avgStars.toFixed(2)}★`
-                      : "—",
-                    sub: "Điểm trung bình toàn 11 hạng mục",
-                    cls: dark ? "text-amber-400" : "text-amber-600",
-                  },
-                  {
-                    label: "Đạt chuẩn 5★",
-                    value: `${coachingOpt.fiveStarCount} / ${coachingOpt.slots.length}`,
-                    sub: "Hạng mục đạt chất lượng tối đa",
-                    cls: dark ? "text-emerald-400" : "text-emerald-600",
-                  },
-                  {
-                    label: "Hạng mục cần nâng (< 4★)",
-                    value: coachingOpt.hasCoachingData ? coachingOpt.weakSlotCount : "—",
-                    sub: !coachingOpt.hasCoachingData
-                      ? "Chưa có dữ liệu chỉ số HLV"
-                      : coachingOpt.weakSlotCount > 0
-                      ? "Nên nâng chỉ số hoặc tuyển thêm HLV"
-                      : "Không có hạng mục yếu dưới 4★",
-                    cls: !coachingOpt.hasCoachingData
-                      ? "ink-muted"
-                      : coachingOpt.weakSlotCount > 0
-                      ? dark
-                        ? "text-rose-400"
-                        : "text-rose-600"
-                      : dark
-                      ? "text-emerald-400"
-                      : "text-emerald-600",
-                  },
-                  {
-                    label: "HLV đủ điều kiện",
-                    value: coachingOpt.hasCoachingData ? eligibleCoachCount : 0,
-                    sub: `Trong tổng số ${staffList.length} nhân sự CLB`,
-                    cls: dark ? "text-sky-400" : "text-sky-600",
-                  },
-                ].map((card) => (
-                  <div
-                    key={card.label}
-                    className="surface-card rounded-[16px] px-4 py-3.5 min-w-0"
-                  >
-                    <div className="text-[11.5px] font-medium ink-secondary truncate">
-                      {card.label}
-                    </div>
-                    <div
-                      className={`text-[24px] leading-tight font-extrabold tracking-[-0.03em] tabular-nums mt-1 ${card.cls}`}
-                    >
-                      {card.value}
-                    </div>
-                    <div className="text-[11px] ink-muted mt-0.5 truncate">
-                      {card.sub}
-                    </div>
-                  </div>
-                ))}
-              </section>
-
-              {/* Coaching Optimizer Action Bar */}
-              <section className="surface-card rounded-[15px] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                  <div
-                    className={`w-8 h-8 rounded-[10px] shrink-0 flex items-center justify-center ${
-                      coachingOpt.hasCoachingData && weakCoachAssignments.length === 0
+              {/* Unified Ultra-Sleek Coaching 5★ Top Bar (4 Inline Metrics + Actions) */}
+              <section className="surface-card rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                  {[
+                    {
+                      label: "TB Sao",
+                      value: coachingOpt.hasCoachingData
+                        ? `${coachingOpt.avgStars.toFixed(2)}★`
+                        : "—",
+                      cls: dark ? "text-amber-400" : "text-amber-600",
+                      title: "Điểm sao trung bình toàn 11 hạng mục huấn luyện",
+                    },
+                    {
+                      label: "Đạt chuẩn 5★",
+                      value: `${coachingOpt.fiveStarCount}/${coachingOpt.slots.length}`,
+                      cls: dark ? "text-emerald-400" : "text-emerald-600",
+                      title: "Số hạng mục đạt chất lượng tối đa 5★",
+                    },
+                    {
+                      label: "Cần nâng",
+                      value: coachingOpt.hasCoachingData ? coachingOpt.weakSlotCount : "—",
+                      cls: !coachingOpt.hasCoachingData
+                        ? "ink-muted"
+                        : coachingOpt.weakSlotCount > 0
                         ? dark
-                          ? "bg-emerald-400/16 text-emerald-300"
-                          : "bg-emerald-500/15 text-emerald-700"
+                          ? "text-rose-400"
+                          : "text-rose-600"
                         : dark
-                        ? "bg-amber-400/16 text-amber-300"
-                        : "bg-amber-500/15 text-amber-700"
-                    }`}
-                  >
-                    <Sparkles className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-[13px] font-bold ink-primary truncate">
-                      {!coachingOpt.hasCoachingData
-                        ? "Chưa phát hiện chỉ số huấn luyện từ BHL"
-                        : weakCoachAssignments.length > 0
-                        ? `${weakCoachAssignments.length} hạng mục dưới 4.5★ sẵn sàng nâng 5★`
-                        : "Tất cả 11 hạng mục đều đã đạt từ 4.5★ trở lên"}
+                        ? "text-emerald-400"
+                        : "text-emerald-600",
+                      title: "Số hạng mục dưới 4★ cần nâng chỉ số hoặc bổ sung HLV",
+                    },
+                    {
+                      label: "HLV đủ ĐK",
+                      value: coachingOpt.hasCoachingData ? eligibleCoachCount : 0,
+                      cls: dark ? "text-sky-400" : "text-sky-600",
+                      title: `HLV đủ điều kiện trong tổng số ${staffList.length} nhân sự CLB`,
+                    },
+                  ].map((m) => (
+                    <div
+                      key={m.label}
+                      title={m.title}
+                      className="surface-well rounded-lg px-2.5 py-1 inline-flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <span className="text-[11px] font-medium ink-muted">
+                        {m.label}
+                      </span>
+                      <span
+                        className={`text-[13px] font-extrabold tabular-nums leading-none ${m.cls}`}
+                      >
+                        {m.value}
+                      </span>
                     </div>
-                    <div className="text-[11.5px] ink-muted truncate mt-0.5">
-                      Tự động chọn HLV tối ưu từng mảng và cân bằng khối lượng công việc khi đồng sao
-                    </div>
-                  </div>
+                  ))}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                   <button
                     type="button"
                     disabled={
@@ -1712,7 +1677,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                         : `Nâng các HLV phụ trách ${weakCoachAssignments.length} mục dưới 4.5★ lên chuẩn 5★`
                     }
                     onClick={handleOptimizeAllWeak}
-                    className="btn-primary inline-flex items-center gap-1.5 h-9 px-3.5 rounded-[10px] text-[12px] cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
+                    className="btn-primary inline-flex items-center gap-1.5 h-7.5 px-3 rounded-lg text-[11.5px] cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
                   >
                     {optimizingAll ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
@@ -1721,8 +1686,8 @@ export const SquadView: React.FC<SquadViewProps> = ({
                     )}
                     <span>
                       {optimizingAll
-                        ? "Đang tối ưu HLV..."
-                        : `Tối ưu tất cả mục yếu (< 4.5★)${
+                        ? "Đang tối ưu..."
+                        : `Tối ưu tất cả (< 4.5★)${
                             weakCoachAssignments.length > 0
                               ? ` · ${weakCoachAssignments.length}`
                               : ""
@@ -1734,7 +1699,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                     type="button"
                     onClick={onRefresh}
                     disabled={staffLoading || optimizingAll || massBusy}
-                    className="btn-tonal inline-flex items-center gap-1.5 h-9 px-3 rounded-[10px] text-[12px] cursor-pointer whitespace-nowrap disabled:opacity-60"
+                    className="btn-tonal inline-flex items-center gap-1.5 h-7.5 px-2.5 rounded-lg text-[11.5px] cursor-pointer whitespace-nowrap disabled:opacity-60"
                     title="Làm mới dữ liệu Ban huấn luyện"
                   >
                     <RefreshCw
@@ -1747,19 +1712,19 @@ export const SquadView: React.FC<SquadViewProps> = ({
 
               {/* Inline Progress Bar when Mass Coaching Optimization runs */}
               {massProgress?.active && (
-                <section className="surface-card rounded-[14px] px-4.5 py-3.5 animate-enter">
+                <section className="surface-card rounded-xl px-3.5 py-2.5 animate-enter">
                   <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <Loader2 className="w-4 h-4 text-accent animate-spin shrink-0" />
-                      <span className="text-[12.5px] font-semibold ink-primary truncate">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Loader2 className="w-3.5 h-3.5 text-accent animate-spin shrink-0" />
+                      <span className="text-[12px] font-semibold ink-primary truncate">
                         {massProgress.label}
                       </span>
                     </div>
-                    <span className="text-[12px] font-bold tabular-nums text-accent shrink-0">
+                    <span className="text-[11.5px] font-bold tabular-nums text-accent shrink-0">
                       {massProgress.current} / {massProgress.total} ({massPct}%)
                     </span>
                   </div>
-                  <div className="h-1.5 rounded-full surface-well overflow-hidden mt-2.5">
+                  <div className="h-1 rounded-full surface-well overflow-hidden mt-2">
                     <div
                       className="h-full rounded-full transition-all duration-300"
                       style={{
@@ -1771,69 +1736,69 @@ export const SquadView: React.FC<SquadViewProps> = ({
                 </section>
               )}
 
-              {/* Empty State vs 11 FM27 Training Category Cards */}
+              {/* Empty State vs 11 FM27 Training Category Compact Grid */}
               {!coachingOpt.hasCoachingData ? (
-                <section className="surface-card rounded-[18px] py-14 px-6 text-center">
+                <section className="surface-card rounded-2xl py-12 px-6 text-center">
                   {staffLoading ? (
-                    <div className="flex flex-col items-center justify-center gap-2.5">
-                      <div className="w-11 h-11 rounded-[14px] surface-elevated flex items-center justify-center">
-                        <Loader2 className="w-5 h-5 text-accent animate-spin" />
+                    <div className="flex flex-col items-center justify-center gap-2">
+                      <div className="w-10 h-10 rounded-xl surface-elevated flex items-center justify-center">
+                        <Loader2 className="w-4.5 h-4.5 text-accent animate-spin" />
                       </div>
-                      <div className="text-[14px] font-semibold ink-primary">
+                      <div className="text-[13.5px] font-semibold ink-primary">
                         Đang phân tích chỉ số huấn luyện từ FM27...
                       </div>
-                      <p className="text-[12px] ink-muted max-w-md">
+                      <p className="text-[11.5px] ink-muted max-w-md">
                         Đọc các chỉ số chuyên môn và DDM (Quyết tâm · Kỷ luật · Động viên) của toàn bộ Ban huấn luyện.
                       </p>
                     </div>
                   ) : !connected ? (
-                    <div className="flex flex-col items-center justify-center gap-2.5">
+                    <div className="flex flex-col items-center justify-center gap-2">
                       <div
-                        className={`w-11 h-11 rounded-[14px] flex items-center justify-center ${
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center ${
                           dark
                             ? "bg-rose-400/14 text-rose-300"
                             : "bg-rose-500/12 text-rose-600"
                         }`}
                       >
-                        <WifiOff className="w-5 h-5" />
+                        <WifiOff className="w-4.5 h-4.5" />
                       </div>
-                      <div className="text-[14px] font-semibold ink-primary">
+                      <div className="text-[13.5px] font-semibold ink-primary">
                         Chưa kết nối FM27
                       </div>
-                      <p className="text-[12px] ink-muted max-w-md">
+                      <p className="text-[11.5px] ink-muted max-w-md">
                         Mở Football Manager 27 và nạp Save để tự động đọc chỉ số Ban huấn luyện và tính sao 5★.
                       </p>
                       <button
                         type="button"
                         onClick={onRefresh}
-                        className="btn-tonal mt-1 inline-flex items-center gap-1.5 h-8.5 px-3.5 rounded-[9px] text-[12px] cursor-pointer"
+                        className="btn-tonal mt-1 inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[11.5px] cursor-pointer"
                       >
                         <RefreshCw className="w-3.5 h-3.5" />
                         Thử kết nối lại
                       </button>
                     </div>
                   ) : (
-                    <div className="flex flex-col items-center justify-center gap-2.5">
+                    <div className="flex flex-col items-center justify-center gap-2">
                       <div
-                        className={`w-11 h-11 rounded-[14px] flex items-center justify-center ${
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center ${
                           dark
                             ? "bg-amber-400/14 text-amber-300"
                             : "bg-amber-500/15 text-amber-700"
                         }`}
                       >
-                        <Star className="w-5 h-5" />
+                        <Star className="w-4.5 h-4.5" />
                       </div>
-                      <div className="text-[14px] font-semibold ink-primary">
+                      <div className="text-[13.5px] font-semibold ink-primary">
                         Chưa có dữ liệu chỉ số huấn luyện cho Ban huấn luyện
                       </div>
-                      <p className="text-[12px] ink-muted max-w-md leading-relaxed">
+                      <p className="text-[11.5px] ink-muted max-w-md leading-relaxed">
                         Danh sách nhân sự hiện tại chưa có thông số huấn luyện (Tấn công, Phòng ngự, Thể lực, DDM...) hoặc FM27 Bridge cần nâng cấp lên phiên bản v5.0+ để trích xuất chỉ số HLV.
                       </p>
-                      <div className="flex flex-wrap items-center justify-center gap-2 mt-1.5">
+                      <div className="flex flex-wrap items-center justify-center gap-2 mt-1">
                         <button
                           type="button"
                           onClick={onRefresh}
-                          className="btn-primary inline-flex items-center gap-1.5 h-8.5 px-3.5 rounded-[9px] text-[12px] cursor-pointer"
+                          className="btn-primary inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[11.5px] cursor-pointer"
                         >
                           <RefreshCw className="w-3.5 h-3.5" />
                           Làm mới
@@ -1841,7 +1806,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                         <button
                           type="button"
                           onClick={() => handleStaffViewModeChange("list")}
-                          className="btn-tonal inline-flex items-center gap-1.5 h-8.5 px-3.5 rounded-[9px] text-[12px] cursor-pointer"
+                          className="btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[11.5px] cursor-pointer"
                         >
                           <Briefcase className="w-3.5 h-3.5 opacity-80" />
                           Xem danh sách nhân sự
@@ -1851,7 +1816,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                   )}
                 </section>
               ) : (
-                <section className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
                   {coachingOpt.slots.map((slot) => {
                     const pct =
                       slot.category.maxScore > 0
@@ -1872,31 +1837,31 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <article
                         key={slot.category.id}
                         style={getSlotCardTintStyle(slot, dark)}
-                        className="surface-card rounded-[16px] p-4 flex flex-col gap-3 min-w-0"
+                        className="surface-card rounded-xl p-3 flex flex-col gap-2 min-w-0"
                       >
-                        {/* Top Row: Category Title + 5-Star Rating */}
-                        <div className="flex items-start justify-between gap-3 min-w-0">
+                        {/* Row 1: Category Title + Compact Stars & Score */}
+                        <div className="flex items-start justify-between gap-2 min-w-0">
                           <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-1.5">
+                            <div className="flex items-center gap-1.5 min-w-0">
                               <span
-                                className={`px-2 py-0.5 rounded-[6px] text-[10px] font-bold tracking-wide shrink-0 ${getCoachingGroupPillClass(
+                                className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-bold tracking-wide leading-none shrink-0 ${getCoachingGroupPillClass(
                                   slot.category.accent,
                                   dark
                                 )}`}
                               >
                                 {groupLabel}
                               </span>
-                              <h3 className="text-[13.5px] font-bold ink-primary truncate">
+                              <h3
+                                className="text-[12.5px] font-bold ink-primary truncate"
+                                title={`${slot.category.label} · ${slot.category.enLabel}`}
+                              >
                                 {slot.category.label}
                               </h3>
                             </div>
-                            <div className="text-[11px] ink-muted truncate mt-0.5">
-                              {slot.category.enLabel}
-                            </div>
                           </div>
 
-                          <div className="shrink-0 flex flex-col items-end gap-1">
-                            {/* 5 Visual Stars (Full / Half / Empty) */}
+                          <div className="shrink-0 flex items-center gap-1.5">
+                            {/* 5 Compact Visual Stars */}
                             <div
                               className="flex items-center gap-0.5"
                               aria-label={`Đánh giá ${formatCoachingStars(slot.bestStars)}`}
@@ -1908,7 +1873,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                                   return (
                                     <Star
                                       key={idx}
-                                      className={`w-3.5 h-3.5 shrink-0 ${
+                                      className={`w-3 h-3 shrink-0 ${
                                         dark
                                           ? "text-amber-400 fill-amber-400"
                                           : "text-amber-500 fill-amber-500"
@@ -1920,16 +1885,16 @@ export const SquadView: React.FC<SquadViewProps> = ({
                                   return (
                                     <span
                                       key={idx}
-                                      className="relative inline-flex w-3.5 h-3.5 shrink-0"
+                                      className="relative inline-flex w-3 h-3 shrink-0"
                                     >
                                       <Star
-                                        className={`w-3.5 h-3.5 ${
+                                        className={`w-3 h-3 ${
                                           dark ? "text-white/15" : "text-slate-900/15"
                                         }`}
                                       />
                                       <span className="absolute inset-y-0 left-0 w-1/2 overflow-hidden">
                                         <Star
-                                          className={`w-3.5 h-3.5 shrink-0 ${
+                                          className={`w-3 h-3 shrink-0 ${
                                             dark
                                               ? "text-amber-400 fill-amber-400"
                                               : "text-amber-500 fill-amber-500"
@@ -1942,7 +1907,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                                 return (
                                   <Star
                                     key={idx}
-                                    className={`w-3.5 h-3.5 shrink-0 ${
+                                    className={`w-3 h-3 shrink-0 ${
                                       dark ? "text-white/15" : "text-slate-900/15"
                                     }`}
                                   />
@@ -1950,24 +1915,23 @@ export const SquadView: React.FC<SquadViewProps> = ({
                               })}
                             </div>
 
-                            <div className="flex items-center gap-1.5 tabular-nums">
-                              <span
-                                className={`px-1.5 py-0.5 rounded-[6px] text-[11px] font-extrabold leading-none ${getSlotStarBadgeClass(
-                                  slot,
-                                  dark
-                                )}`}
-                              >
-                                {formatCoachingStars(slot.bestStars)}
-                              </span>
-                              <span className="text-[11px] font-medium ink-muted">
-                                {slot.score}/{slot.category.maxScore}
-                              </span>
-                            </div>
+                            <span
+                              className={`px-1.5 py-0.5 rounded-[5px] text-[10px] font-extrabold leading-none tabular-nums ${getSlotStarBadgeClass(
+                                slot,
+                                dark
+                              )}`}
+                              title={`Điểm công thức: ${slot.score}/${slot.category.maxScore}`}
+                            >
+                              {formatCoachingStars(slot.bestStars)}
+                            </span>
+                            <span className="text-[10px] font-medium ink-muted tabular-nums">
+                              {slot.score}/{slot.category.maxScore}
+                            </span>
                           </div>
                         </div>
 
-                        {/* Thin Progress Bar */}
-                        <div className="h-1.5 rounded-full surface-well overflow-hidden">
+                        {/* Slim Progress Bar */}
+                        <div className="h-1 rounded-full surface-well overflow-hidden">
                           <div
                             className={`h-full rounded-full transition-all duration-300 ${getSlotBarColorClass(
                               slot,
@@ -1977,21 +1941,21 @@ export const SquadView: React.FC<SquadViewProps> = ({
                           />
                         </div>
 
-                        {/* Assigned Best Coach Block */}
+                        {/* Row 2 & 3a: Assigned Coach + Nâng 5★ + 4 Crisp Attribute Chips */}
                         {slot.bestCoach ? (
-                          <div className="surface-elevated rounded-[12px] p-3 space-y-2.5 min-w-0">
-                            <div className="flex items-center justify-between gap-2.5 min-w-0">
+                          <div className="surface-elevated rounded-lg px-2.5 py-2 space-y-1.5 min-w-0">
+                            <div className="flex items-center justify-between gap-2 min-w-0">
                               <div className="min-w-0 flex-1">
                                 <button
                                   type="button"
                                   onClick={() => onOpenStaff?.(slot.bestCoach!)}
                                   disabled={!onOpenStaff}
-                                  className="text-[13px] font-bold ink-primary hover:text-accent transition truncate block max-w-full text-left cursor-pointer disabled:cursor-default"
+                                  className="text-[12px] font-bold ink-primary hover:text-accent transition truncate block max-w-full text-left cursor-pointer disabled:cursor-default leading-tight"
                                   title="Mở hồ sơ HLV trong Trình chỉnh sửa"
                                 >
                                   {slot.bestCoach.name}
                                 </button>
-                                <div className="flex items-center gap-1.5 text-[11px] ink-muted mt-0.5 min-w-0">
+                                <div className="flex items-center gap-1 text-[10.5px] ink-muted mt-0.5 min-w-0 leading-tight">
                                   <span className="truncate ink-secondary">
                                     {slot.bestCoach.job || "Huấn luyện viên"}
                                   </span>
@@ -2005,13 +1969,13 @@ export const SquadView: React.FC<SquadViewProps> = ({
                               <div className="shrink-0">
                                 {slot.bestStars >= 5 ? (
                                   <span
-                                    className={`inline-flex items-center gap-1 px-2.5 h-7 rounded-[8px] text-[11px] font-bold whitespace-nowrap ${
+                                    className={`inline-flex items-center gap-1 px-2 h-6.5 rounded-md text-[10.5px] font-bold whitespace-nowrap ${
                                       dark
                                         ? "bg-emerald-400/18 text-emerald-300"
                                         : "bg-emerald-500/16 text-emerald-700"
                                     }`}
                                   >
-                                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                    <CheckCircle2 className="w-3 h-3 shrink-0" />
                                     <span>Đạt 5★</span>
                                   </span>
                                 ) : onOptimizeCoach ? (
@@ -2029,7 +1993,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                                         : `Nâng chỉ số ${slot.bestCoach.name} để đạt 5★ cho mục ${slot.category.label}`
                                     }
                                     onClick={() => handleOptimizeSlot(slot)}
-                                    className={`inline-flex items-center gap-1.5 h-7.5 px-2.5 rounded-[8px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed ${
+                                    className={`inline-flex items-center gap-1 h-6.5 px-2 rounded-md text-[10.5px] font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed ${
                                       slot.needsUpgrade
                                         ? "btn-primary"
                                         : dark
@@ -2048,14 +2012,14 @@ export const SquadView: React.FC<SquadViewProps> = ({
                               </div>
                             </div>
 
-                            {/* Relevant Coaching Stats + DDM Pill Row */}
+                            {/* Crisp Coaching Attribute Chips */}
                             {attrPills.length > 0 && (
-                              <div className="flex flex-wrap items-center gap-1.5">
+                              <div className="flex flex-wrap items-center gap-1">
                                 {attrPills.map((pill) => (
                                   <span
                                     key={`${slot.category.id}-${pill.code}`}
                                     title={`${pill.label}: ${pill.value}/20`}
-                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] text-[10.5px] font-semibold tabular-nums ${getCoachingAttrPillClass(
+                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold leading-none tabular-nums ${getCoachingAttrPillClass(
                                       pill.value,
                                       pill.isCore,
                                       dark
@@ -2069,21 +2033,21 @@ export const SquadView: React.FC<SquadViewProps> = ({
                             )}
                           </div>
                         ) : (
-                          <div className="surface-well rounded-[12px] px-3 py-2.5 text-[11.5px] ink-muted">
+                          <div className="surface-well rounded-lg px-2.5 py-2 text-[11px] ink-muted">
                             Chưa có HLV phù hợp cho hạng mục này.
                           </div>
                         )}
 
-                        {/* Runner-up Line */}
+                        {/* Row 3b: Compact Backup Coach Footer */}
                         {slot.runnerUp && (
                           <button
                             type="button"
                             onClick={() => onOpenStaff?.(slot.runnerUp!.coach)}
                             disabled={!onOpenStaff}
-                            className="group/runner flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[9px] row-interactive text-left min-w-0 cursor-pointer disabled:cursor-default"
+                            className="group/runner flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg row-interactive text-left min-w-0 cursor-pointer disabled:cursor-default mt-auto"
                             title="Mở hồ sơ HLV dự bị trong Trình chỉnh sửa"
                           >
-                            <div className="flex items-center gap-1.5 text-[11.5px] min-w-0">
+                            <div className="flex items-center gap-1 text-[10.5px] min-w-0">
                               <span className="ink-muted shrink-0">Dự bị:</span>
                               <span className="font-semibold ink-secondary group-hover/runner:text-accent transition truncate">
                                 {slot.runnerUp.coach.name}
@@ -2093,7 +2057,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                               </span>
                             </div>
                             {onOpenStaff && (
-                              <ChevronRight className="w-3.5 h-3.5 text-[var(--ink-muted)] group-hover/runner:text-[var(--accent)] group-hover/runner:translate-x-0.5 transition shrink-0" />
+                              <ChevronRight className="w-3 h-3 text-[var(--ink-muted)] group-hover/runner:text-[var(--accent)] group-hover/runner:translate-x-0.5 transition shrink-0" />
                             )}
                           </button>
                         )}
@@ -2105,73 +2069,75 @@ export const SquadView: React.FC<SquadViewProps> = ({
             </>
           ) : (
             <>
-              {/* 4 Tonal Summary Cards for Staff */}
-              <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              {/* Compact Horizontal Metric Strip for Staff */}
+              <section className="grid grid-cols-2 md:grid-cols-4 gap-2">
             {[
               {
                 label: "Tổng nhân sự",
                 value: staffList.length,
                 sub: isStaffFiltered
-                  ? `Đang lọc ${staffRows.length} nhân sự`
-                  : "Ban huấn luyện & Ban lãnh đạo",
+                  ? `Đang lọc ${staffRows.length}`
+                  : "BHL & Ban lãnh đạo",
                 cls: "ink-primary",
               },
               {
                 label: "Ban huấn luyện",
                 value: coachingCount,
-                sub: "HLV, tuyển trạch, phân tích & y tế",
+                sub: "HLV, tuyển trạch & y tế",
                 cls: "text-accent",
               },
               {
                 label: "Ban lãnh đạo",
                 value: boardCount,
-                sub: "Chủ tịch & giám đốc điều hành",
+                sub: "Chủ tịch & giám đốc",
                 cls: dark ? "text-amber-400" : "text-amber-600",
               },
               {
                 label: "TB CA nhân sự",
                 value: avgStaffCa > 0 ? avgStaffCa : "—",
-                sub: "Năng lực hiện tại trung bình",
+                sub: "Năng lực trung bình",
                 cls: dark ? "text-sky-400" : "text-sky-600",
               },
             ].map((card) => (
               <div
                 key={card.label}
-                className="surface-card rounded-[16px] px-4.5 py-3.5"
+                className="surface-card rounded-xl px-3 py-2 flex items-center justify-between gap-2 min-w-0"
               >
-                <div className="text-[11.5px] font-medium ink-secondary">
-                  {card.label}
+                <div className="min-w-0">
+                  <div className="text-[11.5px] font-semibold ink-secondary truncate leading-tight">
+                    {card.label}
+                  </div>
+                  <div className="text-[10px] ink-muted truncate mt-0.5 leading-tight">
+                    {card.sub}
+                  </div>
                 </div>
                 <div
-                  className={`text-[24px] leading-tight font-extrabold tracking-[-0.03em] tabular-nums mt-1 ${card.cls}`}
+                  className={`text-lg leading-none font-extrabold tracking-[-0.02em] tabular-nums shrink-0 ${card.cls}`}
                 >
                   {card.value}
-                </div>
-                <div className="text-[11px] ink-muted mt-0.5 truncate">
-                  {card.sub}
                 </div>
               </div>
             ))}
           </section>
 
-          {/* Staff Search + Role Filter + Sort Toolbar */}
-          <section className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2.5">
+          {/* Unified Compact Staff Search + Role Filter + Sort Toolbar */}
+          <section className="surface-card rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
               {/* Search Input */}
-              <div className="surface-well h-9 px-3 rounded-[10px] w-60 sm:w-64 flex items-center gap-2">
+              <div className="surface-well h-8 px-2.5 rounded-lg w-52 sm:w-56 flex items-center gap-1.5">
                 <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
                 <input
                   value={staffSearch}
                   onChange={(e) => setStaffSearch(e.target.value)}
                   placeholder="Tìm tên, chức vụ, quốc tịch..."
-                  className="flex-1 min-w-0 bg-transparent outline-none text-[12.5px] ink-primary placeholder:opacity-55"
+                  className="flex-1 min-w-0 bg-transparent outline-none text-[12px] ink-primary placeholder:opacity-55"
                 />
                 {staffSearch.length > 0 && (
                   <button
                     type="button"
                     onClick={() => setStaffSearch("")}
                     aria-label="Xóa tìm kiếm nhân sự"
-                    className="w-5 h-5 rounded-full flex items-center justify-center btn-ghost cursor-pointer shrink-0"
+                    className="w-4.5 h-4.5 rounded-full flex items-center justify-center btn-ghost cursor-pointer shrink-0"
                   >
                     <X className="w-3 h-3" />
                   </button>
@@ -2179,12 +2145,12 @@ export const SquadView: React.FC<SquadViewProps> = ({
               </div>
 
               {/* Segmented Role Filter */}
-              <div className="surface-well p-1 rounded-[10px] h-9 inline-flex items-center gap-0.5">
+              <div className="surface-well p-0.5 rounded-lg inline-flex items-center gap-0.5">
                 {(
                   [
                     { id: "all", label: "Tất cả", count: staffList.length },
-                    { id: "coaching", label: "Ban huấn luyện", count: coachingCount },
-                    { id: "board", label: "Ban lãnh đạo", count: boardCount },
+                    { id: "coaching", label: "BHL", count: coachingCount },
+                    { id: "board", label: "BLĐ", count: boardCount },
                   ] as const
                 ).map((item) => {
                   const active = staffRoleFilter === item.id;
@@ -2193,7 +2159,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       key={item.id}
                       type="button"
                       onClick={() => setStaffRoleFilter(item.id)}
-                      className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
+                      className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1 ${
                         active
                           ? dark
                             ? "surface-elevated ink-primary"
@@ -2202,7 +2168,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       }`}
                     >
                       <span>{item.label}</span>
-                      <span className="text-[10.5px] opacity-65 tabular-nums">
+                      <span className="text-[10px] opacity-65 tabular-nums">
                         {item.count}
                       </span>
                     </button>
@@ -2212,11 +2178,8 @@ export const SquadView: React.FC<SquadViewProps> = ({
             </div>
 
             {/* Staff Quick Sort + Refresh */}
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="surface-well p-1 rounded-[10px] h-9 inline-flex items-center gap-0.5">
-                <span className="px-2 text-[10.5px] font-semibold uppercase tracking-wide ink-muted hidden sm:inline">
-                  Xếp theo
-                </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div className="surface-well p-0.5 rounded-lg inline-flex items-center gap-0.5">
                 {STAFF_SORT_OPTIONS.map((opt) => {
                   const active = staffSortBy === opt.id;
                   return (
@@ -2224,7 +2187,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       key={opt.id}
                       type="button"
                       onClick={() => toggleStaffSort(opt.id)}
-                      className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1 ${
+                      className={`h-7 px-2 rounded-[7px] text-[11px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1 ${
                         active
                           ? dark
                             ? "surface-elevated text-accent"
@@ -2248,7 +2211,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                 type="button"
                 onClick={onRefresh}
                 disabled={staffLoading || massBusy}
-                className="btn-tonal w-9 h-9 rounded-[10px] flex items-center justify-center cursor-pointer disabled:opacity-60"
+                className="btn-tonal w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer disabled:opacity-60"
                 title="Làm mới danh sách nhân sự"
               >
                 <RefreshCw
@@ -2260,19 +2223,19 @@ export const SquadView: React.FC<SquadViewProps> = ({
 
           {/* Inline Mass Edit Progress Bar (Staff Scope) */}
           {massProgress?.active && (
-            <section className="surface-card rounded-[14px] px-4.5 py-3.5 animate-enter">
+            <section className="surface-card rounded-xl px-3.5 py-2.5 animate-enter">
               <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <Loader2 className="w-4 h-4 text-accent animate-spin shrink-0" />
-                  <span className="text-[12.5px] font-semibold ink-primary truncate">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Loader2 className="w-3.5 h-3.5 text-accent animate-spin shrink-0" />
+                  <span className="text-[12px] font-semibold ink-primary truncate">
                     {massProgress.label}
                   </span>
                 </div>
-                <span className="text-[12px] font-bold tabular-nums text-accent shrink-0">
+                <span className="text-[11.5px] font-bold tabular-nums text-accent shrink-0">
                   {massProgress.current} / {massProgress.total} ({massPct}%)
                 </span>
               </div>
-              <div className="h-1.5 rounded-full surface-well overflow-hidden mt-2.5">
+              <div className="h-1 rounded-full surface-well overflow-hidden mt-2">
                 <div
                   className="h-full rounded-full transition-all duration-300"
                   style={{
@@ -2284,14 +2247,14 @@ export const SquadView: React.FC<SquadViewProps> = ({
             </section>
           )}
 
-          {/* Clean Tonal Staff & Board Directory Table */}
-          <section className="surface-card rounded-[18px] overflow-hidden">
+          {/* Denser Clean Tonal Staff & Board Directory Table */}
+          <section className="surface-card rounded-2xl overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left">
                 <thead>
-                  <tr className="surface-elevated text-[11px] font-semibold uppercase tracking-[0.04em] ink-muted">
+                  <tr className="surface-elevated text-[10.5px] font-semibold uppercase tracking-[0.04em] ink-muted">
                     {staffSelectable && (
-                      <th className="py-3 pl-4 pr-2 w-11">
+                      <th className="py-2 pl-3 pr-1.5 w-9">
                         <button
                           type="button"
                           onClick={toggleSelectAllFilteredStaff}
@@ -2302,7 +2265,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                               ? "Bỏ chọn tất cả nhân sự đang hiển thị"
                               : "Chọn tất cả nhân sự đang hiển thị"
                           }
-                          className={`w-5 h-5 rounded-[7px] flex items-center justify-center transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                          className={`w-4 h-4 rounded-[5px] flex items-center justify-center transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
                             allFilteredStaffSelected
                               ? "bg-accent"
                               : someFilteredStaffSelected
@@ -2311,14 +2274,14 @@ export const SquadView: React.FC<SquadViewProps> = ({
                           }`}
                         >
                           {allFilteredStaffSelected ? (
-                            <Check className="w-3 h-3 stroke-[3]" />
+                            <Check className="w-2.5 h-2.5 stroke-[3]" />
                           ) : someFilteredStaffSelected ? (
-                            <Minus className="w-3 h-3 stroke-[3]" />
+                            <Minus className="w-2.5 h-2.5 stroke-[3]" />
                           ) : null}
                         </button>
                       </th>
                     )}
-                    <th className={`py-3 ${staffSelectable ? "px-3" : "pl-4 pr-3"}`}>
+                    <th className={`py-2 ${staffSelectable ? "px-2.5" : "pl-3.5 pr-2.5"}`}>
                       <button
                         type="button"
                         onClick={() => toggleStaffSort("name")}
@@ -2332,9 +2295,9 @@ export const SquadView: React.FC<SquadViewProps> = ({
                         {renderStaffSortIcon("name")}
                       </button>
                     </th>
-                    <th className="py-3 px-3 w-16 text-right">Tuổi</th>
-                    <th className="py-3 px-3 w-36">Quốc tịch</th>
-                    <th className="py-3 px-3 w-20 text-right">
+                    <th className="py-2 px-2 w-12 text-right">Tuổi</th>
+                    <th className="py-2 px-2 w-28">Quốc tịch</th>
+                    <th className="py-2 px-2 w-14 text-right">
                       <button
                         type="button"
                         onClick={() => toggleStaffSort("ca")}
@@ -2348,7 +2311,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                         {renderStaffSortIcon("ca")}
                       </button>
                     </th>
-                    <th className="py-3 px-3 w-20 text-right">
+                    <th className="py-2 px-2 w-14 text-right">
                       <button
                         type="button"
                         onClick={() => toggleStaffSort("pa")}
@@ -2362,7 +2325,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                         {renderStaffSortIcon("pa")}
                       </button>
                     </th>
-                    <th className="py-3 px-3 w-28 text-right">
+                    <th className="py-2 px-2 w-24 text-right">
                       <button
                         type="button"
                         onClick={() => toggleStaffSort("reputation")}
@@ -2376,8 +2339,8 @@ export const SquadView: React.FC<SquadViewProps> = ({
                         {renderStaffSortIcon("reputation")}
                       </button>
                     </th>
-                    <th className="py-3 px-3 w-32 text-right">Lương</th>
-                    <th className="py-3 pr-4 pl-1 w-9" />
+                    <th className="py-2 px-2 w-28 text-right">Lương</th>
+                    <th className="py-2 pr-3 pl-1 w-6" />
                   </tr>
                 </thead>
 
@@ -2407,7 +2370,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       >
                         {staffSelectable && (
                           <td
-                            className="py-3 pl-4 pr-2"
+                            className="py-1.5 pl-3 pr-1.5"
                             onClick={(e) => {
                               e.stopPropagation();
                               if (!massBusy && connected) {
@@ -2426,28 +2389,28 @@ export const SquadView: React.FC<SquadViewProps> = ({
                                 }
                               }}
                               aria-label={`Chọn ${m.name}`}
-                              className={`w-5 h-5 rounded-[7px] flex items-center justify-center transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                              className={`w-4 h-4 rounded-[5px] flex items-center justify-center transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                                 isStaffSelected
                                   ? "bg-accent"
                                   : "bg-[var(--bg-well)] group-hover:bg-[var(--bg-elevated)]"
                               }`}
                             >
                               {isStaffSelected && (
-                                <Check className="w-3 h-3 stroke-[3]" />
+                                <Check className="w-2.5 h-2.5 stroke-[3]" />
                               )}
                             </button>
                           </td>
                         )}
 
                         {/* Name + Job + Board Badge */}
-                        <td className={`py-3 ${staffSelectable ? "px-3" : "pl-4 pr-3"}`}>
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className="text-[13.5px] font-semibold ink-primary truncate">
+                        <td className={`py-1.5 ${staffSelectable ? "px-2.5" : "pl-3.5 pr-2.5"}`}>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-[12.5px] font-semibold ink-primary truncate leading-tight">
                               {m.name}
                             </span>
                             {m.isBoard && (
                               <span
-                                className={`px-1.5 py-0.5 rounded-[6px] text-[10px] font-bold tracking-wide shrink-0 ${
+                                className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-bold tracking-wide leading-none shrink-0 ${
                                   dark
                                     ? "bg-amber-400/16 text-amber-300"
                                     : "bg-amber-500/16 text-amber-700"
@@ -2457,30 +2420,30 @@ export const SquadView: React.FC<SquadViewProps> = ({
                               </span>
                             )}
                           </div>
-                          <div className="flex items-center gap-2 text-[11px] ink-muted mt-0.5">
+                          <div className="flex items-center gap-1.5 text-[10.5px] ink-muted mt-0.5 leading-tight">
                             <span className="truncate ink-secondary">
                               {m.job || (m.isBoard ? "Ban lãnh đạo" : "Ban huấn luyện")}
                             </span>
                             <span className="font-mono-code tabular-nums shrink-0">
-                              · UID #{m.uid}
+                              · #{m.uid}
                             </span>
                           </div>
                         </td>
 
                         {/* Age */}
-                        <td className="py-3 px-3 text-right text-[12.5px] tabular-nums ink-secondary">
+                        <td className="py-1.5 px-2 text-right text-[12px] tabular-nums ink-secondary">
                           {m.age > 0 ? m.age : "—"}
                         </td>
 
                         {/* Nationality */}
-                        <td className="py-3 px-3 text-[12px] ink-secondary truncate max-w-[160px]">
+                        <td className="py-1.5 px-2 text-[11.5px] ink-secondary truncate max-w-[120px]">
                           {m.nationality || "—"}
                         </td>
 
                         {/* CA */}
-                        <td className="py-3 px-3 text-right">
+                        <td className="py-1.5 px-2 text-right">
                           <span
-                            className={`text-[14px] font-bold tabular-nums ${
+                            className={`text-[13px] font-bold tabular-nums ${
                               m.ca >= 165
                                 ? "text-accent"
                                 : m.ca >= 140
@@ -2495,9 +2458,9 @@ export const SquadView: React.FC<SquadViewProps> = ({
                         </td>
 
                         {/* PA */}
-                        <td className="py-3 px-3 text-right">
+                        <td className="py-1.5 px-2 text-right">
                           {m.pa === 0 ? (
-                            <span className="text-[12.5px] ink-muted tabular-nums">—</span>
+                            <span className="text-[12px] ink-muted tabular-nums">—</span>
                           ) : paBadge.isDynamic ? (
                             <span
                               title={
@@ -2505,7 +2468,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                                   ? `Tiềm năng động: ${paBadge.rangeText} (ước tính ${effPa})`
                                   : `Tiềm năng động ${m.pa}`
                               }
-                              className={`inline-flex items-center px-1.5 py-0.5 rounded-[6px] text-[12px] font-bold tabular-nums ${
+                              className={`inline-flex items-center px-1.5 py-0.5 rounded-[5px] text-[11px] font-bold tabular-nums leading-none ${
                                 dark
                                   ? "bg-violet-400/16 text-violet-300"
                                   : "bg-violet-500/14 text-violet-700"
@@ -2515,7 +2478,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                             </span>
                           ) : (
                             <span
-                              className={`text-[14px] font-semibold tabular-nums ${
+                              className={`text-[13px] font-semibold tabular-nums ${
                                 dark ? "text-sky-400" : "text-sky-600"
                               }`}
                             >
@@ -2525,21 +2488,21 @@ export const SquadView: React.FC<SquadViewProps> = ({
                         </td>
 
                         {/* Reputation */}
-                        <td className="py-3 px-3 text-right text-[12.5px] font-medium tabular-nums ink-secondary">
+                        <td className="py-1.5 px-2 text-right text-[12px] font-medium tabular-nums ink-secondary">
                           {m.reputation > 0
                             ? m.reputation.toLocaleString("en-US")
                             : "—"}
                         </td>
 
                         {/* Wage */}
-                        <td className="py-3 px-3 text-right text-[12px] tabular-nums ink-muted whitespace-nowrap">
+                        <td className="py-1.5 px-2 text-right text-[11.5px] tabular-nums ink-muted whitespace-nowrap">
                           {formatWeeklyWage(m.wage, currencySymbol) || "—"}
                         </td>
 
                         {/* Action Arrow */}
-                        <td className="py-3 pr-4 pl-1 text-right">
+                        <td className="py-1.5 pr-3 pl-1 text-right">
                           {onOpenStaff && (
-                            <ChevronRight className="w-4 h-4 text-[var(--ink-muted)] group-hover:text-[var(--accent)] group-hover:translate-x-0.5 transition inline" />
+                            <ChevronRight className="w-3.5 h-3.5 text-[var(--ink-muted)] group-hover:text-[var(--accent)] group-hover:translate-x-0.5 transition inline" />
                           )}
                         </td>
                       </tr>
@@ -2901,8 +2864,8 @@ export const SquadView: React.FC<SquadViewProps> = ({
           {/* PLAYER SQUAD SCOPE (Đội 1 / U21 / U18 / Cho mượn / Học viện)        */}
           {/* =================================================================== */}
 
-          {/* 4 Tonal Summary Cards */}
-          <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          {/* Compact Single-Row Horizontal Metric Strip */}
+          <section className="grid grid-cols-2 md:grid-cols-4 gap-2">
             {[
               {
                 label: "Tổng quân số",
@@ -2915,67 +2878,113 @@ export const SquadView: React.FC<SquadViewProps> = ({
               {
                 label: "TB CA",
                 value: avgCa,
-                sub: "Năng lực hiện tại trung bình",
+                sub: "Năng lực hiện tại",
                 cls: "text-accent",
               },
               {
                 label: "TB PA",
                 value: avgPa,
-                sub: "Tiềm năng ước tính trung bình",
+                sub: "Tiềm năng ước tính",
                 cls: dark ? "text-sky-400" : "text-sky-600",
               },
               {
                 label: "Tiềm năng 165+",
                 value: highPotCount,
-                sub: "Gồm cả PA động (-9, -95, -10)",
+                sub: "Gồm PA động (-9..-10)",
                 cls: dark ? "text-amber-400" : "text-amber-600",
               },
             ].map((card) => (
               <div
                 key={card.label}
-                className="surface-card rounded-[16px] px-4.5 py-3.5"
+                className="surface-card rounded-xl px-3 py-2 flex items-center justify-between gap-2 min-w-0"
               >
-                <div className="text-[11.5px] font-medium ink-secondary">
-                  {card.label}
+                <div className="min-w-0">
+                  <div className="text-[11.5px] font-semibold ink-secondary truncate leading-tight">
+                    {card.label}
+                  </div>
+                  <div className="text-[10px] ink-muted truncate mt-0.5 leading-tight">
+                    {card.sub}
+                  </div>
                 </div>
                 <div
-                  className={`text-[24px] leading-tight font-extrabold tracking-[-0.03em] tabular-nums mt-1 ${card.cls}`}
+                  className={`text-lg leading-none font-extrabold tracking-[-0.02em] tabular-nums shrink-0 ${card.cls}`}
                 >
                   {card.value}
-                </div>
-                <div className="text-[11px] ink-muted mt-0.5 truncate">
-                  {card.sub}
                 </div>
               </div>
             ))}
           </section>
 
-          {/* Balanced Search + Quick Filters + Team 1-Click Actions Toolbar */}
-          <section className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
+          {/* Unified Search + Filter Chips + Team 1-Click Actions Toolbar */}
+          <section className="surface-card rounded-xl p-2.5 space-y-2">
+            {/* Row 1: Search Input + Team 1-Click Quick Actions */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
               {/* Diacritic-insensitive Search Input */}
-              <div className="surface-well h-9 px-3 rounded-[10px] w-56 sm:w-60 flex items-center gap-2">
+              <div className="surface-well h-8 px-2.5 rounded-lg flex-1 min-w-[180px] max-w-[270px] flex items-center gap-1.5">
                 <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
                 <input
                   value={search}
                   onChange={(e) => onSearchChange(e.target.value)}
                   placeholder="Tìm tên, vị trí, quốc tịch..."
-                  className="flex-1 min-w-0 bg-transparent outline-none text-[12.5px] ink-primary placeholder:opacity-55"
+                  className="flex-1 min-w-0 bg-transparent outline-none text-[12px] ink-primary placeholder:opacity-55"
                 />
                 {search.length > 0 && (
                   <button
                     type="button"
                     onClick={() => onSearchChange("")}
                     aria-label="Xóa tìm kiếm"
-                    className="w-5 h-5 rounded-full flex items-center justify-center btn-ghost cursor-pointer shrink-0"
+                    className="w-4.5 h-4.5 rounded-full flex items-center justify-center btn-ghost cursor-pointer shrink-0"
                   >
                     <X className="w-3 h-3" />
                   </button>
                 )}
               </div>
 
-              {/* Segmented Tier + Position + Injury Filter Pills */}
-              <div className="surface-well p-1 rounded-[10px] inline-flex flex-wrap items-center gap-0.5">
+              {/* Team 1-Click Actions + Refresh */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {teamActions.map((item) => {
+                  const Icon = item.icon;
+                  const isRunning = Boolean(runningActions[item.action]);
+                  return (
+                    <button
+                      key={item.action}
+                      type="button"
+                      disabled={!connected || isRunning || massBusy}
+                      title={!connected ? "Chưa kết nối FM27" : undefined}
+                      onClick={() =>
+                        handleQuickAction(item.action, "team", item.toastLabel)
+                      }
+                      className={`btn-tonal inline-flex items-center gap-1.5 h-7.5 px-2.5 rounded-lg text-[11.5px] cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                        isRunning || massBusy
+                          ? "disabled:cursor-wait"
+                          : "disabled:cursor-not-allowed"
+                      }`}
+                    >
+                      {isRunning ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-accent" />
+                      ) : (
+                        <Icon className={`w-3.5 h-3.5 ${item.iconCls}`} />
+                      )}
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  onClick={onRefresh}
+                  disabled={loading || massBusy}
+                  className="btn-tonal w-7.5 h-7.5 rounded-lg flex items-center justify-center cursor-pointer disabled:opacity-60"
+                  title="Làm mới đội hình"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+                </button>
+              </div>
+            </div>
+
+            {/* Row 2: Segmented Tier + Position + Injury Filter Chips */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="surface-well p-0.5 rounded-lg inline-flex flex-wrap items-center gap-0.5">
                 {TIER_FILTERS.map((t) => {
                   const active = quickRoleFilter === "none" && tier === t.id;
                   return (
@@ -2986,7 +2995,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                         setQuickRoleFilter("none");
                         onTierChange(t.id);
                       }}
-                      className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                      className={`h-6.5 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap ${
                         active
                           ? dark
                             ? "surface-elevated ink-primary"
@@ -3006,7 +3015,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                     setQuickRoleFilter(next);
                     if (next !== "none" && tier !== "all") onTierChange("all");
                   }}
-                  className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                  className={`h-6.5 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap ${
                     quickRoleFilter === "gk"
                       ? dark
                         ? "surface-elevated text-amber-300"
@@ -3024,7 +3033,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                     setQuickRoleFilter(next);
                     if (next !== "none" && tier !== "all") onTierChange("all");
                   }}
-                  className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                  className={`h-6.5 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap ${
                     quickRoleFilter === "outfield"
                       ? dark
                         ? "surface-elevated ink-primary"
@@ -3043,7 +3052,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       setQuickRoleFilter(next);
                       if (next !== "none" && tier !== "all") onTierChange("all");
                     }}
-                    className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
+                    className={`h-6.5 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1 ${
                       quickRoleFilter === "injured"
                         ? dark
                           ? "bg-rose-400/20 text-rose-300"
@@ -3055,71 +3064,50 @@ export const SquadView: React.FC<SquadViewProps> = ({
                   >
                     <HeartPulse className="w-3 h-3 shrink-0" />
                     <span>Chấn thương</span>
-                    <span className="text-[10.5px] font-bold tabular-nums opacity-85">
+                    <span className="text-[10px] font-bold tabular-nums opacity-85">
                       {injuredCount}
                     </span>
                   </button>
                 )}
               </div>
-            </div>
 
-            {/* Team 1-Click Actions + Refresh */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              {teamActions.map((item) => {
-                const Icon = item.icon;
-                const isRunning = Boolean(runningActions[item.action]);
-                return (
+              {isFiltered && (
+                <div className="flex items-center gap-1.5 text-[11px] ink-muted tabular-nums">
+                  <span>
+                    Hiển thị <strong className="ink-primary">{rows.length}</strong>/{squad.length}
+                  </span>
                   <button
-                    key={item.action}
                     type="button"
-                    disabled={!connected || isRunning || massBusy}
-                    title={!connected ? "Chưa kết nối FM27" : undefined}
-                    onClick={() =>
-                      handleQuickAction(item.action, "team", item.toastLabel)
-                    }
-                    className={`btn-tonal inline-flex items-center gap-1.5 h-9 px-3 rounded-[10px] text-[12px] cursor-pointer whitespace-nowrap disabled:opacity-50 ${
-                      isRunning || massBusy
-                        ? "disabled:cursor-wait"
-                        : "disabled:cursor-not-allowed"
-                    }`}
+                    onClick={() => {
+                      onSearchChange("");
+                      onTierChange("all");
+                      setQuickRoleFilter("none");
+                    }}
+                    className="btn-ghost h-6 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                   >
-                    {isRunning ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-accent" />
-                    ) : (
-                      <Icon className={`w-3.5 h-3.5 ${item.iconCls}`} />
-                    )}
-                    <span>{item.label}</span>
+                    <X className="w-3 h-3" />
+                    Xóa lọc
                   </button>
-                );
-              })}
-
-              <button
-                type="button"
-                onClick={onRefresh}
-                disabled={loading || massBusy}
-                className="btn-tonal w-9 h-9 rounded-[10px] flex items-center justify-center cursor-pointer disabled:opacity-60"
-                title="Làm mới đội hình"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-              </button>
+                </div>
+              )}
             </div>
           </section>
 
           {/* Inline Mass Edit Progress Bar */}
           {massProgress?.active && (
-            <section className="surface-card rounded-[14px] px-4.5 py-3.5 animate-enter">
+            <section className="surface-card rounded-xl px-3.5 py-2.5 animate-enter">
               <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <Loader2 className="w-4 h-4 text-accent animate-spin shrink-0" />
-                  <span className="text-[12.5px] font-semibold ink-primary truncate">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Loader2 className="w-3.5 h-3.5 text-accent animate-spin shrink-0" />
+                  <span className="text-[12px] font-semibold ink-primary truncate">
                     {massProgress.label}
                   </span>
                 </div>
-                <span className="text-[12px] font-bold tabular-nums text-accent shrink-0">
+                <span className="text-[11.5px] font-bold tabular-nums text-accent shrink-0">
                   {massProgress.current} / {massProgress.total} ({massPct}%)
                 </span>
               </div>
-              <div className="h-1.5 rounded-full surface-well overflow-hidden mt-2.5">
+              <div className="h-1 rounded-full surface-well overflow-hidden mt-2">
                 <div
                   className="h-full rounded-full transition-all duration-300"
                   style={{
@@ -3131,13 +3119,13 @@ export const SquadView: React.FC<SquadViewProps> = ({
             </section>
           )}
 
-          {/* Tonal Editorial Squad Table */}
-          <section className="surface-card rounded-[18px] overflow-hidden">
+          {/* Denser Crisp Player Table */}
+          <section className="surface-card rounded-2xl overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left">
                 <thead>
-                  <tr className="surface-elevated text-[11px] font-semibold uppercase tracking-[0.04em] ink-muted">
-                    <th className="py-3 pl-4 pr-2 w-11">
+                  <tr className="surface-elevated text-[10.5px] font-semibold uppercase tracking-[0.04em] ink-muted">
+                    <th className="py-2 pl-3 pr-1.5 w-9">
                       <button
                         type="button"
                         onClick={toggleSelectAllFiltered}
@@ -3147,7 +3135,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                             ? "Bỏ chọn tất cả cầu thủ đang hiển thị"
                             : "Chọn tất cả cầu thủ đang hiển thị"
                         }
-                        className={`w-5 h-5 rounded-[7px] flex items-center justify-center transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                        className={`w-4 h-4 rounded-[5px] flex items-center justify-center transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
                           allFilteredSelected
                             ? "bg-accent"
                             : someFilteredSelected
@@ -3156,18 +3144,18 @@ export const SquadView: React.FC<SquadViewProps> = ({
                         }`}
                       >
                         {allFilteredSelected ? (
-                          <Check className="w-3 h-3 stroke-[3]" />
+                          <Check className="w-2.5 h-2.5 stroke-[3]" />
                         ) : someFilteredSelected ? (
-                          <Minus className="w-3 h-3 stroke-[3]" />
+                          <Minus className="w-2.5 h-2.5 stroke-[3]" />
                         ) : null}
                       </button>
                     </th>
 
-                    <th className="py-3 px-2.5 w-12">
+                    <th className="py-2 px-1.5 w-9">
                       <button
                         type="button"
                         onClick={() => toggleSort("squadNumber")}
-                        className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                        className={`group/sort inline-flex items-center gap-0.5 cursor-pointer transition ${
                           sortBy === "squadNumber"
                             ? "text-accent"
                             : "hover:text-[var(--ink-primary)]"
@@ -3178,7 +3166,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       </button>
                     </th>
 
-                    <th className="py-3 px-3 min-w-[210px]">
+                    <th className="py-2 px-2.5 min-w-[170px]">
                       <button
                         type="button"
                         onClick={() => toggleSort("name")}
@@ -3193,11 +3181,11 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       </button>
                     </th>
 
-                    <th className="py-3 px-2.5 w-14 text-right">
+                    <th className="py-2 px-1.5 w-12 text-right">
                       <button
                         type="button"
                         onClick={() => toggleSort("age")}
-                        className={`group/sort inline-flex items-center justify-end gap-1 cursor-pointer transition ${
+                        className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
                           sortBy === "age"
                             ? "text-accent"
                             : "hover:text-[var(--ink-primary)]"
@@ -3208,11 +3196,11 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       </button>
                     </th>
 
-                    <th className="py-3 px-2.5 w-16 text-right">
+                    <th className="py-2 px-1.5 w-13 text-right">
                       <button
                         type="button"
                         onClick={() => toggleSort("ca")}
-                        className={`group/sort inline-flex items-center justify-end gap-1 cursor-pointer transition ${
+                        className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
                           sortBy === "ca"
                             ? "text-accent"
                             : "hover:text-[var(--ink-primary)]"
@@ -3223,11 +3211,11 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       </button>
                     </th>
 
-                    <th className="py-3 px-2.5 w-18 text-right">
+                    <th className="py-2 px-1.5 w-14 text-right">
                       <button
                         type="button"
                         onClick={() => toggleSort("pa")}
-                        className={`group/sort inline-flex items-center justify-end gap-1 cursor-pointer transition ${
+                        className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
                           sortBy === "pa"
                             ? "text-accent"
                             : "hover:text-[var(--ink-primary)]"
@@ -3238,7 +3226,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       </button>
                     </th>
 
-                    <th className="py-3 px-3 w-44">
+                    <th className="py-2 px-2 w-32">
                       <button
                         type="button"
                         onClick={() => toggleSort("gap")}
@@ -3248,13 +3236,13 @@ export const SquadView: React.FC<SquadViewProps> = ({
                             : "hover:text-[var(--ink-primary)]"
                         }`}
                       >
-                        <span>Độ phát triển</span>
+                        <span>Phát triển</span>
                         {renderSortIcon("gap")}
                       </button>
                     </th>
 
                     {hasFitnessData && (
-                      <th className="py-3 px-3 w-40">
+                      <th className="py-2 px-2 w-36">
                         <button
                           type="button"
                           onClick={() => toggleSort("condition")}
@@ -3271,18 +3259,18 @@ export const SquadView: React.FC<SquadViewProps> = ({
                     )}
 
                     {hasContractData && (
-                      <th className="py-3 px-3 w-36 text-right whitespace-nowrap">
+                      <th className="py-2 px-2 w-28 text-right whitespace-nowrap">
                         Lương / HĐ
                       </th>
                     )}
 
                     {showHeightColumn && (
-                      <th className="py-3 px-3.5 w-24 text-right whitespace-nowrap">
+                      <th className="py-2 px-2.5 w-20 text-right whitespace-nowrap">
                         Chiều cao
                       </th>
                     )}
 
-                    <th className="py-3 pr-4 pl-1 w-8" />
+                    <th className="py-2 pr-3 pl-1 w-6" />
                   </tr>
                 </thead>
 
@@ -3335,7 +3323,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       >
                         {/* Multi-select Checkbox */}
                         <td
-                          className="py-2.5 pl-4 pr-2"
+                          className="py-1.5 pl-3 pr-1.5"
                           onClick={(e) => {
                             e.stopPropagation();
                             if (!massBusy) toggleSelectOne(p.refKey);
@@ -3349,31 +3337,34 @@ export const SquadView: React.FC<SquadViewProps> = ({
                               if (!massBusy) toggleSelectOne(p.refKey);
                             }}
                             aria-label={`Chọn ${p.name}`}
-                            className={`w-5 h-5 rounded-[7px] flex items-center justify-center transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                            className={`w-4 h-4 rounded-[5px] flex items-center justify-center transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                               isSelected
                                 ? "bg-accent"
                                 : "bg-[var(--bg-well)] group-hover:bg-[var(--bg-elevated)]"
                             }`}
                           >
-                            {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                            {isSelected && <Check className="w-2.5 h-2.5 stroke-[3]" />}
                           </button>
                         </td>
 
                         {/* Squad Number */}
-                        <td className="py-2.5 px-2.5 text-[12.5px] font-semibold tabular-nums ink-secondary">
+                        <td className="py-1.5 px-1.5 text-[11.5px] font-semibold tabular-nums ink-secondary">
                           {p.squadNumber > 0 ? p.squadNumber : "—"}
                         </td>
 
                         {/* Player Identity + Position + Status Micro-Pills */}
-                        <td className="py-2.5 px-3">
-                          <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                            <span className="text-[13.5px] font-semibold ink-primary truncate max-w-[200px]">
+                        <td className="py-1.5 px-2.5">
+                          <div className="flex items-center gap-1 min-w-0">
+                            <span
+                              className="text-[12.5px] font-semibold ink-primary truncate leading-tight max-w-[155px]"
+                              title={p.name}
+                            >
                               {p.name}
                             </span>
 
                             {p.position && (
                               <span
-                                className={`px-1.5 py-0.5 rounded-[6px] text-[10px] font-bold tracking-tight shrink-0 ${getPositionBadgeClass(
+                                className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-bold tracking-tight leading-none shrink-0 ${getPositionBadgeClass(
                                   posLine,
                                   dark
                                 )}`}
@@ -3385,35 +3376,35 @@ export const SquadView: React.FC<SquadViewProps> = ({
                             {injured && (
                               <span
                                 title={p.injuryText?.trim() || "Đang chấn thương"}
-                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[6px] text-[10px] font-semibold shrink-0 ${
+                                className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-semibold leading-none shrink-0 ${
                                   dark
                                     ? "bg-rose-400/16 text-rose-300"
                                     : "bg-rose-500/15 text-rose-700"
                                 }`}
                               >
                                 <HeartPulse className="w-2.5 h-2.5 shrink-0" />
-                                Chấn thương
+                                CT
                               </span>
                             )}
 
                             {suspended && (
                               <span
                                 title={`Đang bị treo giò (${p.suspensions} trận)`}
-                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[6px] text-[10px] font-semibold shrink-0 ${
+                                className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-semibold leading-none shrink-0 ${
                                   dark
                                     ? "bg-amber-400/16 text-amber-300"
                                     : "bg-amber-500/15 text-amber-700"
                                 }`}
                               >
                                 <Ban className="w-2.5 h-2.5 shrink-0" />
-                                Treo giò
+                                TG
                               </span>
                             )}
 
                             {p.isLoanIn && (
                               <span
                                 title="Cầu thủ đang mượn về CLB"
-                                className={`px-1.5 py-0.5 rounded-[6px] text-[10px] font-semibold shrink-0 ${
+                                className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-semibold leading-none shrink-0 ${
                                   dark
                                     ? "bg-sky-400/16 text-sky-300"
                                     : "bg-sky-500/15 text-sky-700"
@@ -3430,33 +3421,33 @@ export const SquadView: React.FC<SquadViewProps> = ({
                                     ? `PA động ${paBadge.label}`
                                     : undefined
                                 }
-                                className="px-1.5 py-0.5 rounded-[6px] text-[10px] font-bold bg-accent-soft text-accent tabular-nums shrink-0"
+                                className="px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-bold bg-accent-soft text-accent tabular-nums leading-none shrink-0"
                               >
                                 PA {paBadge.isDynamic ? p.pa : effPa}
                               </span>
                             )}
                           </div>
 
-                          <div className="flex items-center gap-1.5 text-[11px] ink-muted tabular-nums mt-0.5">
-                            <span className="font-mono-code">UID #{p.uid}</span>
+                          <div className="flex items-center gap-1 text-[10px] ink-muted tabular-nums mt-0.5 leading-tight">
+                            <span className="font-mono-code">#{p.uid}</span>
                             {p.nationality && (
                               <span className="truncate">· {p.nationality}</span>
                             )}
                             {!showHeightColumn && p.height > 0 && (
-                              <span className="shrink-0">· {p.height} cm</span>
+                              <span className="shrink-0">· {p.height}cm</span>
                             )}
                           </div>
                         </td>
 
                         {/* Age */}
-                        <td className="py-2.5 px-2.5 text-right text-[12.5px] font-medium tabular-nums ink-secondary">
+                        <td className="py-1.5 px-1.5 text-right text-[12px] font-medium tabular-nums ink-secondary">
                           {typeof p.age === "number" && p.age > 0 ? p.age : "—"}
                         </td>
 
                         {/* CA */}
-                        <td className="py-2.5 px-2.5 text-right">
+                        <td className="py-1.5 px-1.5 text-right">
                           <span
-                            className={`text-[14px] font-bold tabular-nums ${
+                            className={`text-[13px] font-bold tabular-nums ${
                               p.ca >= 165
                                 ? "text-accent"
                                 : p.ca >= 145
@@ -3471,7 +3462,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                         </td>
 
                         {/* PA (Negative Dynamic PA Aware) */}
-                        <td className="py-2.5 px-2.5 text-right">
+                        <td className="py-1.5 px-1.5 text-right">
                           {paBadge.isDynamic ? (
                             <span
                               title={
@@ -3479,7 +3470,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                                   ? `Tiềm năng động: ${paBadge.rangeText} (ước tính ${effPa})`
                                   : `Tiềm năng động ${p.pa}`
                               }
-                              className={`inline-flex items-center px-1.5 py-0.5 rounded-[6px] text-[12px] font-bold tabular-nums ${
+                              className={`inline-flex items-center px-1.5 py-0.5 rounded-[5px] text-[11px] font-bold tabular-nums leading-none ${
                                 dark
                                   ? "bg-violet-400/16 text-violet-300"
                                   : "bg-violet-500/14 text-violet-700"
@@ -3489,7 +3480,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                             </span>
                           ) : (
                             <span
-                              className={`text-[14px] font-semibold tabular-nums ${
+                              className={`text-[13px] font-semibold tabular-nums ${
                                 dark ? "text-sky-400" : "text-sky-600"
                               }`}
                             >
@@ -3499,9 +3490,9 @@ export const SquadView: React.FC<SquadViewProps> = ({
                         </td>
 
                         {/* Development Dual Bar */}
-                        <td className="py-2.5 px-3">
-                          <div className="flex items-center gap-2.5">
-                            <div className="flex-1 h-[5px] rounded-full surface-well overflow-hidden relative min-w-[60px]">
+                        <td className="py-1.5 px-2">
+                          <div className="flex items-center gap-1.5">
+                            <div className="flex-1 h-[4px] rounded-full surface-well overflow-hidden relative min-w-[44px]">
                               <div
                                 className={`absolute inset-y-0 left-0 rounded-full ${
                                   paBadge.isDynamic
@@ -3529,17 +3520,17 @@ export const SquadView: React.FC<SquadViewProps> = ({
                                     ? `PA động ${paBadge.label}`
                                     : `PA động ${p.pa}`
                                 }
-                                className={`px-1.5 py-0.5 rounded-[6px] text-[10px] font-semibold whitespace-nowrap shrink-0 ${
+                                className={`px-1 py-0.5 rounded-[4px] text-[9.5px] font-semibold whitespace-nowrap leading-none shrink-0 ${
                                   dark
                                     ? "bg-violet-400/14 text-violet-300"
                                     : "bg-violet-500/12 text-violet-700"
                                 }`}
                               >
-                                PA động
+                                Động
                               </span>
                             ) : (
                               <span
-                                className={`text-[11.5px] font-semibold tabular-nums w-9 text-right shrink-0 ${
+                                className={`text-[11px] font-semibold tabular-nums w-8 text-right shrink-0 ${
                                   gap > 0 ? "ink-secondary" : "text-accent"
                                 }`}
                               >
@@ -3551,30 +3542,30 @@ export const SquadView: React.FC<SquadViewProps> = ({
 
                         {/* Condition / Sharpness / Morale (Bridge v3.0+) */}
                         {hasFitnessData && (
-                          <td className="py-2.5 px-3">
+                          <td className="py-1.5 px-2">
                             {isZeroFitnessSentinel ||
                             (condPct === null &&
                               sharpPct === null &&
                               !p.moraleText?.trim()) ? (
                               <span
-                                className="text-[12px] ink-muted"
+                                className="text-[11.5px] ink-muted"
                                 title="Thể lực không khả dụng"
                               >
                                 —
                               </span>
                             ) : (
-                              <div className="space-y-1">
-                                <div className="flex items-center gap-2">
+                              <div className="space-y-0.5">
+                                <div className="flex items-center gap-1.5">
                                   {condPct !== null ? (
                                     <div
-                                      className="flex items-center gap-1.5 flex-1 min-w-0"
+                                      className="flex items-center gap-1 flex-1 min-w-0"
                                       title={`Thể lực: ${condPct}%${
                                         sharpPct !== null
                                           ? ` · Độ bén: ${sharpPct}%`
                                           : ""
                                       }`}
                                     >
-                                      <div className="flex-1 h-[4px] rounded-full surface-well overflow-hidden min-w-[38px]">
+                                      <div className="flex-1 h-[3.5px] rounded-full surface-well overflow-hidden min-w-[30px]">
                                         <div
                                           className={`h-full rounded-full ${getFitnessBarColor(
                                             condPct,
@@ -3583,13 +3574,13 @@ export const SquadView: React.FC<SquadViewProps> = ({
                                           style={{ width: `${condPct}%` }}
                                         />
                                       </div>
-                                      <span className="text-[11px] font-semibold tabular-nums ink-primary shrink-0">
+                                      <span className="text-[10.5px] font-semibold tabular-nums ink-primary shrink-0 leading-none">
                                         {condPct}%
                                       </span>
                                     </div>
                                   ) : (
                                     <span
-                                      className="text-[11px] font-medium tabular-nums ink-muted flex-1"
+                                      className="text-[10.5px] font-medium tabular-nums ink-muted flex-1"
                                       title="Thể lực không khả dụng"
                                     >
                                       —
@@ -3598,7 +3589,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                                   {sharpPct !== null && (
                                     <span
                                       title={`Độ bén trận đấu: ${sharpPct}%`}
-                                      className="text-[10.5px] font-medium tabular-nums ink-muted shrink-0"
+                                      className="text-[10px] font-medium tabular-nums ink-muted shrink-0 leading-none"
                                     >
                                       ĐB {sharpPct}%
                                     </span>
@@ -3606,9 +3597,9 @@ export const SquadView: React.FC<SquadViewProps> = ({
                                 </div>
 
                                 {p.moraleText?.trim() && (
-                                  <div>
+                                  <div className="leading-none">
                                     <span
-                                      className={`inline-flex items-center px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold leading-none truncate max-w-[136px] ${getMoraleToneClass(
+                                      className={`inline-flex items-center px-1.5 py-0.5 rounded-[4px] text-[9.5px] font-semibold leading-none truncate max-w-[120px] ${getMoraleToneClass(
                                         p.moraleText,
                                         p.morale,
                                         dark
@@ -3626,41 +3617,41 @@ export const SquadView: React.FC<SquadViewProps> = ({
 
                         {/* Wage / Contract Expiry (Bridge v3.0) */}
                         {hasContractData && (
-                          <td className="py-2.5 px-3 text-right">
+                          <td className="py-1.5 px-2 text-right">
                             {formattedWage || contractExp ? (
                               <div
-                                className="tabular-nums"
+                                className="tabular-nums leading-tight"
                                 title={
                                   safeValueStr
                                     ? `Giá trị ước tính: ${safeValueStr}`
                                     : undefined
                                 }
                               >
-                                <div className="text-[11.5px] font-medium ink-secondary whitespace-nowrap">
+                                <div className="text-[11px] font-medium ink-secondary whitespace-nowrap">
                                   {formattedWage || "—"}
                                 </div>
                                 {contractExp && (
-                                  <div className="text-[10.5px] ink-muted whitespace-nowrap mt-0.5">
-                                    HĐ {contractExp}
+                                  <div className="text-[10px] ink-muted whitespace-nowrap mt-0.5">
+                                    {contractExp}
                                   </div>
                                 )}
                               </div>
                             ) : (
-                              <span className="text-[12px] ink-muted">—</span>
+                              <span className="text-[11.5px] ink-muted">—</span>
                             )}
                           </td>
                         )}
 
                         {/* Height (Bridge v1/v2 fallback column) */}
                         {showHeightColumn && (
-                          <td className="py-2.5 px-3.5 text-right text-[12px] tabular-nums ink-muted whitespace-nowrap">
+                          <td className="py-1.5 px-2.5 text-right text-[11.5px] tabular-nums ink-muted whitespace-nowrap">
                             {p.height > 0 ? `${p.height} cm` : "—"}
                           </td>
                         )}
 
                         {/* Action Arrow */}
-                        <td className="py-2.5 pr-4 pl-1 text-right">
-                          <ChevronRight className="w-4 h-4 text-[var(--ink-muted)] group-hover:text-[var(--accent)] group-hover:translate-x-0.5 transition inline" />
+                        <td className="py-1.5 pr-3 pl-1 text-right">
+                          <ChevronRight className="w-3.5 h-3.5 text-[var(--ink-muted)] group-hover:text-[var(--accent)] group-hover:translate-x-0.5 transition inline" />
                         </td>
                       </tr>
                     );

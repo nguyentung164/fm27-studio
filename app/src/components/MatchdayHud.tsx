@@ -273,18 +273,18 @@ export function MatchdayHud({
       {/* 1. Draggable Top Bar */}
       <header
         data-tauri-drag-region
-        className="px-3 py-2.5 surface-card flex items-center justify-between gap-2 shrink-0 min-w-0"
+        className="px-3 py-2 surface-card flex items-center justify-between gap-2 shrink-0 min-w-0"
       >
         <div
           data-tauri-drag-region
           className="min-w-0 flex-1 flex items-center gap-2"
         >
-          <span className="relative flex h-2.5 w-2.5 shrink-0">
+          <span className="relative flex h-2 w-2 shrink-0">
             {connected && (
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-70" />
             )}
             <span
-              className={`relative inline-flex rounded-full h-2.5 w-2.5 ${
+              className={`relative inline-flex rounded-full h-2 w-2 ${
                 connected ? "bg-emerald-500" : "bg-rose-500"
               }`}
             />
@@ -295,16 +295,16 @@ export function MatchdayHud({
               data-tauri-drag-region
               className="flex items-center gap-1.5 min-w-0"
             >
-              <span className="text-[9.5px] font-extrabold tracking-wider uppercase px-1.5 py-0.5 rounded-md bg-accent-soft text-accent shrink-0">
-                MATCHDAY HUD
+              <span className="text-[9px] font-extrabold tracking-wider uppercase px-1.5 py-0.5 rounded-md bg-accent-soft text-accent shrink-0 leading-none">
+                HUD
               </span>
-              <span className="text-xs font-bold ink-primary truncate">
+              <span className="text-[12px] font-bold ink-primary truncate leading-tight">
                 {status?.club?.name || "FM27"}
               </span>
             </div>
             <div
               data-tauri-drag-region
-              className="text-[10.5px] ink-muted tabular-nums truncate mt-0.5"
+              className="text-[10px] ink-muted tabular-nums truncate leading-tight mt-0.5"
             >
               {formattedDate}
             </div>
@@ -319,7 +319,7 @@ export function MatchdayHud({
             disabled={!connected}
             title="Làm mới đội hình"
             aria-label="Làm mới đội hình"
-            className="btn-tonal rounded-lg p-1.5 disabled:opacity-45 disabled:cursor-not-allowed"
+            className="btn-tonal rounded-lg p-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
           >
             <RefreshCw
               className={`w-3.5 h-3.5 ${refreshPulse ? "animate-spin" : ""}`}
@@ -331,16 +331,16 @@ export function MatchdayHud({
             data-tauri-drag-region="false"
             onClick={onExitHud}
             title="Quay lại giao diện đầy đủ (Ctrl+Shift+H)"
-            className="btn-tonal rounded-lg px-2 py-1.5 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0"
+            className="btn-tonal rounded-lg px-2 py-1 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
           >
-            <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+            <Maximize2 className="w-3 h-3 shrink-0" />
             <span>Mở rộng</span>
           </button>
         </div>
       </header>
 
       {/* 2. 4 Instant Matchday Controls */}
-      <section className="px-3 pt-2.5 pb-2 grid grid-cols-2 gap-2 shrink-0 min-w-0">
+      <section className="px-3 pt-2 pb-1.5 grid grid-cols-2 gap-1.5 shrink-0 min-w-0">
         {/* Button 1: Heal All Injuries */}
         <button
           type="button"
@@ -354,18 +354,18 @@ export function MatchdayHud({
               )
             )
           }
-          className={`rounded-xl px-2.5 py-2 flex items-center gap-2 text-left transition-all active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed min-w-0 ${
+          className={`rounded-xl px-2.5 py-2 flex items-center gap-1.5 text-left transition-all active:scale-[0.98] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed min-w-0 ${
             dark
               ? "bg-emerald-500/14 hover:bg-emerald-500/22 text-emerald-300"
               : "bg-emerald-500/12 hover:bg-emerald-500/20 text-emerald-700"
           }`}
         >
           {busyKey === "heal-team" ? (
-            <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
           ) : (
-            <HeartPulse className="w-4 h-4 shrink-0" />
+            <HeartPulse className="w-3.5 h-3.5 shrink-0" />
           )}
-          <span className="text-[11.5px] font-bold truncate">
+          <span className="text-[12px] font-bold truncate leading-none">
             Chữa chấn thương
           </span>
         </button>
@@ -383,18 +383,18 @@ export function MatchdayHud({
               )
             )
           }
-          className={`rounded-xl px-2.5 py-2 flex items-center gap-2 text-left transition-all active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed min-w-0 ${
+          className={`rounded-xl px-2.5 py-2 flex items-center gap-1.5 text-left transition-all active:scale-[0.98] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed min-w-0 ${
             dark
               ? "bg-sky-500/14 hover:bg-sky-500/22 text-sky-300"
               : "bg-sky-500/12 hover:bg-sky-500/20 text-sky-700"
           }`}
         >
           {busyKey === "morale-team" ? (
-            <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
           ) : (
-            <Sparkles className="w-4 h-4 shrink-0" />
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
           )}
-          <span className="text-[11.5px] font-bold truncate">
+          <span className="text-[12px] font-bold truncate leading-none">
             Max tinh thần
           </span>
         </button>
@@ -409,7 +409,7 @@ export function MatchdayHud({
               ? "Nhấn lần nữa để thực thi Đấu nhanh ngay lập tức"
               : "Đấu nhanh trận đấu hiện tại (xác nhận 2 bước)"
           }
-          className={`rounded-xl px-2.5 py-2 flex items-center gap-2 text-left transition-all active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed min-w-0 ${
+          className={`rounded-xl px-2.5 py-2 flex items-center gap-1.5 text-left transition-all active:scale-[0.98] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed min-w-0 ${
             armedInstant
               ? dark
                 ? "bg-amber-500/30 text-amber-200 animate-pulse shadow-sm"
@@ -420,13 +420,13 @@ export function MatchdayHud({
           }`}
         >
           {busyKey === "instant-result" ? (
-            <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
           ) : armedInstant ? (
-            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
           ) : (
-            <FastForward className="w-4 h-4 shrink-0" />
+            <FastForward className="w-3.5 h-3.5 shrink-0" />
           )}
-          <span className="text-[11.5px] font-bold truncate">
+          <span className="text-[12px] font-bold truncate leading-none">
             {armedInstant ? "Xác nhận đấu?" : "Đấu nhanh"}
           </span>
         </button>
@@ -440,30 +440,30 @@ export function MatchdayHud({
               onRunEvent("EventFmxSaveGame", "Lưu game nhanh", "game")
             )
           }
-          className={`rounded-xl px-2.5 py-2 flex items-center gap-2 text-left transition-all active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed min-w-0 ${
+          className={`rounded-xl px-2.5 py-2 flex items-center gap-1.5 text-left transition-all active:scale-[0.98] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed min-w-0 ${
             dark
               ? "bg-violet-500/16 hover:bg-violet-500/24 text-violet-300"
               : "bg-violet-500/12 hover:bg-violet-500/20 text-violet-700"
           }`}
         >
           {busyKey === "quick-save" ? (
-            <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
           ) : (
-            <Save className="w-4 h-4 shrink-0" />
+            <Save className="w-3.5 h-3.5 shrink-0" />
           )}
-          <span className="text-[11.5px] font-bold truncate">Lưu nhanh</span>
+          <span className="text-[12px] font-bold truncate leading-none">Lưu nhanh</span>
         </button>
       </section>
 
       {/* 3. Live Matchday Watchlist */}
-      <section className="flex-1 min-h-0 flex flex-col px-3 pb-3 min-w-0">
+      <section className="flex-1 min-h-0 flex flex-col px-3 pb-2.5 min-w-0">
         {/* Segmented Sub-Header */}
-        <div className="pb-2 shrink-0">
-          <div className="surface-well rounded-xl p-1 grid grid-cols-2 gap-1">
+        <div className="pb-1.5 shrink-0">
+          <div className="surface-well rounded-xl p-0.5 grid grid-cols-2 gap-0.5">
             <button
               type="button"
               onClick={() => setMode("watch")}
-              className={`rounded-lg px-2 py-1.5 text-[11px] transition-all flex items-center justify-center gap-1 min-w-0 ${
+              className={`rounded-lg px-2 py-1 text-[11px] transition-all flex items-center justify-center gap-1 min-w-0 cursor-pointer ${
                 mode === "watch"
                   ? "surface-card ink-primary font-bold shadow-sm"
                   : "ink-secondary hover:ink-primary font-medium"
@@ -471,7 +471,7 @@ export function MatchdayHud({
             >
               <span className="truncate">Cần chú ý</span>
               <span
-                className={`tabular-nums text-[10px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
+                className={`tabular-nums text-[10px] font-bold px-1.5 py-0.5 rounded-md leading-none shrink-0 ${
                   watchlist.length > 0
                     ? dark
                       ? "bg-amber-500/18 text-amber-300"
@@ -486,7 +486,7 @@ export function MatchdayHud({
             <button
               type="button"
               onClick={() => setMode("all")}
-              className={`rounded-lg px-2 py-1.5 text-[11px] transition-all flex items-center justify-center gap-1 min-w-0 ${
+              className={`rounded-lg px-2 py-1 text-[11px] transition-all flex items-center justify-center gap-1 min-w-0 cursor-pointer ${
                 mode === "all"
                   ? "surface-card ink-primary font-bold shadow-sm"
                   : "ink-secondary hover:ink-primary font-medium"
@@ -501,17 +501,17 @@ export function MatchdayHud({
         </div>
 
         {/* Scrollable Player List */}
-        <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-0.5 min-w-0">
+        <div className="flex-1 min-h-0 overflow-y-auto space-y-1 pr-0.5 min-w-0">
           {!connected ? (
-            <div className="surface-elevated rounded-xl p-4 text-center space-y-1.5">
+            <div className="surface-elevated rounded-xl p-3.5 text-center space-y-1.5">
               <div
-                className={`mx-auto h-8 w-8 rounded-xl flex items-center justify-center ${
+                className={`mx-auto h-7 w-7 rounded-lg flex items-center justify-center ${
                   dark
                     ? "bg-rose-500/16 text-rose-300"
                     : "bg-rose-500/12 text-rose-600"
                 }`}
               >
-                <WifiOff className="w-4 h-4" />
+                <WifiOff className="w-3.5 h-3.5" />
               </div>
               <p className="text-xs font-bold ink-primary">
                 Chưa kết nối FM27 Bridge
@@ -522,7 +522,7 @@ export function MatchdayHud({
             </div>
           ) : mode === "watch" && watchlist.length === 0 ? (
             <div
-              className={`rounded-xl px-3 py-3.5 flex items-center gap-2.5 text-xs font-semibold leading-snug ${
+              className={`rounded-xl px-3 py-3 flex items-center gap-2 text-xs font-semibold leading-snug ${
                 dark
                   ? "bg-emerald-500/14 text-emerald-300"
                   : "bg-emerald-500/12 text-emerald-700"
@@ -534,7 +534,7 @@ export function MatchdayHud({
               </span>
             </div>
           ) : visiblePlayers.length === 0 ? (
-            <div className="surface-elevated rounded-xl p-4 text-center text-xs ink-muted">
+            <div className="surface-elevated rounded-xl p-3.5 text-center text-xs ink-muted">
               Chưa có cầu thủ nào trong danh sách đội hình.
             </div>
           ) : (
@@ -549,7 +549,7 @@ export function MatchdayHud({
               return (
                 <div
                   key={p.refKey}
-                  className="surface-elevated rounded-xl px-2.5 py-2 flex items-center justify-between gap-2 min-w-0"
+                  className="surface-elevated rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2 min-w-0"
                 >
                   {/* Left: Player Name + Micro Status Badges */}
                   <div className="min-w-0 flex-1">
@@ -557,14 +557,14 @@ export function MatchdayHud({
                       type="button"
                       onClick={() => onOpenPlayerFull(p)}
                       title={`Mở ${p.name} trong giao diện đầy đủ`}
-                      className="block max-w-full truncate text-xs font-semibold ink-primary hover:underline text-left"
+                      className="block max-w-full truncate text-[11.5px] font-semibold ink-primary hover:text-accent transition-colors text-left leading-tight cursor-pointer"
                     >
                       {p.name}
                     </button>
 
-                    <div className="flex flex-wrap items-center gap-1 mt-1">
+                    <div className="flex flex-wrap items-center gap-1 mt-0.5">
                       <span
-                        className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md max-w-[74px] truncate ${
+                        className={`text-[9.5px] font-semibold px-1.5 py-0.5 rounded-md leading-none max-w-[70px] truncate ${
                           dark
                             ? "bg-white/[0.06] ink-secondary"
                             : "bg-black/[0.05] ink-secondary"
@@ -576,7 +576,7 @@ export function MatchdayHud({
 
                       {condPct !== null && (
                         <span
-                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md tabular-nums ${getConditionBadgeClass(
+                          className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded-md leading-none tabular-nums ${getConditionBadgeClass(
                             condPct,
                             dark
                           )}`}
@@ -588,7 +588,7 @@ export function MatchdayHud({
 
                       {injured && (
                         <span
-                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
+                          className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded-md leading-none ${
                             dark
                               ? "bg-rose-500/20 text-rose-300"
                               : "bg-rose-500/14 text-rose-700"
@@ -601,7 +601,7 @@ export function MatchdayHud({
 
                       {banned && (
                         <span
-                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md tabular-nums ${
+                          className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded-md leading-none tabular-nums ${
                             dark
                               ? "bg-amber-500/20 text-amber-300"
                               : "bg-amber-500/16 text-amber-700"
@@ -614,7 +614,7 @@ export function MatchdayHud({
 
                       {fatigued && (
                         <span
-                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md tabular-nums ${
+                          className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded-md leading-none tabular-nums ${
                             (p.fatigue ?? 0) >= 400
                               ? dark
                                 ? "bg-rose-500/18 text-rose-300"
@@ -639,7 +639,7 @@ export function MatchdayHud({
                         disabled={!connected || Boolean(rowBusy)}
                         onClick={() => void handlePlayerAction(p, "heal")}
                         title="Chữa chấn thương ngay"
-                        className={`rounded-lg px-2 py-1 text-[10.5px] font-bold inline-flex items-center gap-1 transition-all active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed ${
+                        className={`rounded-lg px-2 py-1 text-[10px] font-bold inline-flex items-center gap-1 transition-all active:scale-95 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                           dark
                             ? "bg-rose-500/18 hover:bg-rose-500/28 text-rose-300"
                             : "bg-rose-500/14 hover:bg-rose-500/24 text-rose-700"
@@ -667,7 +667,7 @@ export function MatchdayHud({
                           ? "Đang hồi phục thể lực cầu thủ khác..."
                           : "Hồi phục 100% thể lực & sắc bén"
                       }
-                      className={`rounded-lg px-2 py-1 text-[10.5px] font-bold inline-flex items-center gap-1 transition-all active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed ${
+                      className={`rounded-lg px-2 py-1 text-[10px] font-bold inline-flex items-center gap-1 transition-all active:scale-95 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                         dark
                           ? "bg-emerald-500/16 hover:bg-emerald-500/26 text-emerald-300"
                           : "bg-emerald-500/14 hover:bg-emerald-500/24 text-emerald-700"

@@ -155,6 +155,33 @@ function similarityTone(pct: number, dark: boolean): string {
     : "bg-amber-500/16 text-amber-800";
 }
 
+function sanitizeContractDate(raw?: string): string | null {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed || trimmed === "—") return null;
+
+  const isoMatch = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/.exec(trimmed);
+  if (isoMatch) {
+    const year = parseInt(isoMatch[1], 10);
+    if (!Number.isFinite(year) || year < 2020 || year > 2100) return null;
+    const formatted = formatIsoDateDisplay(trimmed);
+    return formatted && formatted !== "—" ? formatted : null;
+  }
+
+  const dmyMatch = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(trimmed);
+  if (dmyMatch) {
+    const year = parseInt(dmyMatch[3], 10);
+    if (!Number.isFinite(year) || year < 2020 || year > 2100) return null;
+    return trimmed;
+  }
+
+  const yearMatch = /\b(\d{4})\b/.exec(trimmed);
+  if (!yearMatch) return null;
+  const year = parseInt(yearMatch[1], 10);
+  if (!Number.isFinite(year) || year < 2020 || year > 2100) return null;
+  const formatted = formatIsoDateDisplay(trimmed);
+  return formatted && formatted !== "—" ? formatted : null;
+}
+
 export function SimilarPlayersModal({
   open,
   entity,
@@ -285,7 +312,7 @@ export function SimilarPlayersModal({
   };
 
   const pillClass = (selected: boolean) =>
-    `h-7 px-2.5 rounded-[8px] text-[11.5px] font-semibold transition whitespace-nowrap cursor-pointer ${
+    `h-6.5 px-2 rounded-lg text-[11px] font-semibold transition whitespace-nowrap cursor-pointer ${
       selected
         ? "bg-accent text-[var(--accent-fg)]"
         : dark
@@ -293,9 +320,20 @@ export function SimilarPlayersModal({
         : "bg-black/[0.05] ink-secondary hover:bg-black/[0.09] hover:text-[var(--ink-primary)]"
     }`;
 
+  const coverageParts: string[] = [];
+  if (
+    typeof result?.eliteClubsScanned === "number" &&
+    result.eliteClubsScanned > 0
+  ) {
+    coverageParts.push(`${result.eliteClubsScanned} CLB hàng đầu`);
+  }
+  if (typeof result?.bandsScanned === "number" && result.bandsScanned > 0) {
+    coverageParts.push(`${result.bandsScanned} vùng DB`);
+  }
+
   return createPortal(
     <div
-      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
+      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) {
           onClose();
@@ -305,26 +343,26 @@ export function SimilarPlayersModal({
       aria-modal="true"
       aria-label="Tìm truyền nhân / Bản sao"
     >
-      <div className="surface-modal rounded-[20px] w-full max-w-[820px] max-h-[86vh] flex flex-col overflow-hidden animate-enter min-w-0">
+      <div className="surface-modal rounded-2xl w-full max-w-[780px] max-h-[88vh] flex flex-col overflow-hidden animate-enter min-w-0">
         {/* ===============================================================
-            MODAL HEADER
+            COMPACT MODAL HEADER
            =============================================================== */}
-        <div className="px-5 pt-5 pb-3.5 flex items-start justify-between gap-3 shrink-0">
-          <div className="min-w-0 space-y-1.5">
-            <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-accent">
-              <Sparkles className="w-3.5 h-3.5 shrink-0" />
-              Radar Tuyển trạch AI · FM27
-            </div>
+        <div className="px-4 py-3 flex items-start justify-between gap-3 shrink-0">
+          <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2 min-w-0">
-              <ScanSearch className="w-5 h-5 text-accent shrink-0" />
-              <h2 className="text-[18px] font-bold ink-primary tracking-tight">
+              <ScanSearch className="w-4 h-4 text-accent shrink-0" />
+              <h2 className="text-[15.5px] font-bold ink-primary tracking-tight">
                 Tìm truyền nhân / Bản sao
               </h2>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10px] font-bold uppercase tracking-wider">
+                <Sparkles className="w-2.5 h-2.5 shrink-0" />
+                Radar AI
+              </span>
             </div>
 
             {/* Source Player Badge Strip */}
-            <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11.5px]">
-              <span className="surface-elevated px-2.5 py-0.5 rounded-full font-bold ink-primary max-w-[260px] truncate">
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="surface-elevated px-2 py-0.5 rounded-full font-bold ink-primary max-w-[240px] truncate">
                 {entity.name}
               </span>
               {result?.source?.position && (
@@ -357,24 +395,24 @@ export function SimilarPlayersModal({
             type="button"
             onClick={onClose}
             aria-label="Đóng cửa sổ"
-            className="btn-ghost w-8 h-8 rounded-full flex items-center justify-center cursor-pointer shrink-0"
+            className="btn-ghost w-7 h-7 rounded-full flex items-center justify-center cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* ===============================================================
-            FILTER CONTROLS BAR (ZERO BORDERS, PURE PILL ELEVATION)
+            UNIFIED COMPACT FILTER CONTROLS BAR
            =============================================================== */}
         <div
-          className={`px-5 py-3 space-y-2.5 shrink-0 ${
+          className={`px-4 py-2.5 space-y-2 shrink-0 ${
             dark ? "bg-white/[0.03]" : "bg-black/[0.03]"
           }`}
         >
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
             {/* Age Filter */}
             <div className="flex flex-wrap items-center gap-1">
-              <span className="text-[10.5px] font-bold uppercase tracking-wider ink-muted mr-1">
+              <span className="text-[10px] font-bold uppercase tracking-wider ink-muted mr-0.5">
                 Tuổi
               </span>
               {AGE_FILTER_OPTIONS.map((opt) => (
@@ -391,8 +429,8 @@ export function SimilarPlayersModal({
 
             {/* Min PA Filter */}
             <div className="flex flex-wrap items-center gap-1">
-              <span className="text-[10.5px] font-bold uppercase tracking-wider ink-muted mr-1">
-                Tiềm năng
+              <span className="text-[10px] font-bold uppercase tracking-wider ink-muted mr-0.5">
+                PA
               </span>
               {MIN_PA_OPTIONS.map((opt) => (
                 <button
@@ -408,7 +446,7 @@ export function SimilarPlayersModal({
 
             {/* Contract Filter */}
             <div className="flex flex-wrap items-center gap-1">
-              <span className="text-[10.5px] font-bold uppercase tracking-wider ink-muted mr-1">
+              <span className="text-[10px] font-bold uppercase tracking-wider ink-muted mr-0.5">
                 Hợp đồng
               </span>
               {CONTRACT_OPTIONS.map((opt) => (
@@ -424,9 +462,9 @@ export function SimilarPlayersModal({
             </div>
           </div>
 
-          {/* Scan Status + Rescan Action */}
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-            <div className="text-[11.5px] ink-secondary flex items-center gap-2 min-w-0">
+          {/* Scan Status Telemetry + Rescan Action */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-[11px] ink-secondary flex items-center gap-1.5 min-w-0">
               {loading ? (
                 <>
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-accent shrink-0" />
@@ -440,7 +478,14 @@ export function SimilarPlayersModal({
                   <strong className="ink-primary">
                     {result.scanned.toLocaleString()}
                   </strong>{" "}
-                  cầu thủ ·{" "}
+                  cầu thủ
+                  {coverageParts.length > 0 && (
+                    <span className="ink-muted">
+                      {" "}
+                      ({coverageParts.join(" · ")})
+                    </span>
+                  )}{" "}
+                  ·{" "}
                   <strong className="text-accent">
                     {result.matches.length}
                   </strong>{" "}
@@ -459,7 +504,7 @@ export function SimilarPlayersModal({
                   type="button"
                   disabled={loading}
                   onClick={handleResetFilters}
-                  className="btn-ghost inline-flex items-center gap-1 h-7 px-2.5 rounded-[8px] text-[11.5px] font-semibold cursor-pointer disabled:opacity-45"
+                  className="btn-ghost inline-flex items-center gap-1 h-6.5 px-2 rounded-lg text-[11px] font-semibold cursor-pointer disabled:opacity-45"
                 >
                   <RotateCcw className="w-3 h-3" />
                   Đặt lại
@@ -469,10 +514,10 @@ export function SimilarPlayersModal({
                 type="button"
                 disabled={loading}
                 onClick={() => setReloadNonce((n) => n + 1)}
-                className="btn-tonal inline-flex items-center gap-1.5 h-7 px-3 rounded-[8px] text-[11.5px] font-semibold cursor-pointer disabled:opacity-45"
+                className="btn-tonal inline-flex items-center gap-1 h-6.5 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer disabled:opacity-45"
               >
                 <RefreshCw
-                  className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`}
+                  className={`w-3 h-3 ${loading ? "animate-spin" : ""}`}
                 />
                 Quét lại
               </button>
@@ -481,15 +526,15 @@ export function SimilarPlayersModal({
         </div>
 
         {/* ===============================================================
-            SCROLLABLE BODY: LOADING / ERROR / EMPTY / MATCH CARDS
+            SCROLLABLE BODY: LOADING / ERROR / EMPTY / COMPACT MATCH CARDS
            =============================================================== */}
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-2.5 min-h-[260px]">
+        <div className="flex-1 overflow-y-auto px-4 py-3 space-y-2 min-h-[240px]">
           {loading && (
-            <div className="space-y-2.5" aria-busy="true">
+            <div className="space-y-2" aria-busy="true">
               {Array.from({ length: 4 }).map((_, i) => (
                 <div
                   key={i}
-                  className="skeleton rounded-[15px] h-[112px] w-full"
+                  className="skeleton rounded-xl h-[88px] w-full"
                 />
               ))}
             </div>
@@ -497,19 +542,19 @@ export function SimilarPlayersModal({
 
           {!loading && error && (
             <div
-              className={`rounded-[15px] p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 ${
+              className={`rounded-xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 ${
                 dark
                   ? "bg-rose-500/14 text-rose-200"
                   : "bg-rose-500/12 text-rose-800"
               }`}
             >
-              <div className="flex items-start gap-3 min-w-0">
-                <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
+              <div className="flex items-start gap-2.5 min-w-0">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                 <div className="min-w-0 space-y-0.5">
-                  <div className="text-[13.5px] font-bold">
+                  <div className="text-[13px] font-bold">
                     Không thể tìm bản sao lúc này
                   </div>
-                  <div className="text-[12px] opacity-90 break-words">
+                  <div className="text-[11.5px] opacity-90 break-words">
                     {error}
                   </div>
                 </div>
@@ -517,24 +562,24 @@ export function SimilarPlayersModal({
               <button
                 type="button"
                 onClick={() => setReloadNonce((n) => n + 1)}
-                className="btn-primary inline-flex items-center gap-1.5 h-8 px-3.5 rounded-[10px] text-[12px] whitespace-nowrap cursor-pointer shrink-0"
+                className="btn-primary inline-flex items-center gap-1.5 h-7 px-3 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer shrink-0"
               >
-                <RefreshCw className="w-3.5 h-3.5" />
+                <RefreshCw className="w-3 h-3" />
                 Thử lại
               </button>
             </div>
           )}
 
           {!loading && !error && result && result.matches.length === 0 && (
-            <div className="py-10 px-4 flex flex-col items-center text-center gap-3">
-              <div className="w-12 h-12 rounded-[15px] bg-accent-soft text-accent flex items-center justify-center">
-                <ScanSearch className="w-6 h-6" />
+            <div className="py-8 px-4 flex flex-col items-center text-center gap-2.5">
+              <div className="w-10 h-10 rounded-xl bg-accent-soft text-accent flex items-center justify-center">
+                <ScanSearch className="w-5 h-5" />
               </div>
               <div className="max-w-md space-y-1">
-                <div className="text-[14.5px] font-bold ink-primary">
+                <div className="text-[13.5px] font-bold ink-primary">
                   Không tìm thấy bản sao phù hợp với bộ lọc hiện tại
                 </div>
-                <p className="text-[12px] ink-secondary leading-relaxed">
+                <p className="text-[11.5px] ink-secondary leading-relaxed">
                   Đã quét {result.scanned.toLocaleString()} cầu thủ nhưng chưa
                   có ứng viên nào đạt đủ điều kiện độ tuổi, PA và hợp đồng. Hãy
                   nới lỏng bộ lọc để mở rộng phạm vi tìm kiếm.
@@ -544,9 +589,9 @@ export function SimilarPlayersModal({
                 <button
                   type="button"
                   onClick={handleResetFilters}
-                  className="btn-primary inline-flex items-center gap-1.5 h-8 px-3.5 rounded-[10px] text-[12px] cursor-pointer"
+                  className="btn-primary inline-flex items-center gap-1.5 h-7 px-3 rounded-lg text-[11.5px] cursor-pointer"
                 >
-                  <RotateCcw className="w-3.5 h-3.5" />
+                  <RotateCcw className="w-3 h-3" />
                   Xóa toàn bộ bộ lọc
                 </button>
               )}
@@ -561,60 +606,59 @@ export function SimilarPlayersModal({
               const wageText = formatWeeklyWage(match.wage, currencySymbol);
               const paBadge = formatPotentialBadge(match.pa);
               const isFreeAgent = !match.clubName || !match.clubName.trim();
-              const contractDisplay = match.contractExpiry
-                ? formatIsoDateDisplay(match.contractExpiry)
-                : "";
+              const contractDisplay = sanitizeContractDate(match.contractExpiry);
 
               return (
                 <div
                   key={`${match.refKey}-${match.uid}`}
-                  className={`rounded-[15px] p-4 space-y-3 transition ${
+                  className={`rounded-xl p-3 space-y-2 transition ${
                     dark
                       ? "bg-white/[0.04] hover:bg-white/[0.065]"
                       : "bg-black/[0.03] hover:bg-black/[0.055]"
                   }`}
                 >
-                  <div className="flex flex-wrap sm:flex-nowrap items-start gap-3.5">
-                    {/* Similarity % Badge */}
+                  <div className="flex flex-wrap sm:flex-nowrap items-center gap-3">
+                    {/* Compact Similarity % Badge */}
                     <div
-                      className={`w-[78px] shrink-0 rounded-[13px] py-2.5 px-2 text-center flex flex-col items-center justify-center ${similarityTone(
+                      className={`w-12 h-12 shrink-0 rounded-xl text-center flex flex-col items-center justify-center ${similarityTone(
                         simPct,
                         dark
                       )}`}
+                      title={`Độ tương đồng ${simPct}%`}
                     >
-                      <span className="text-[21px] font-extrabold leading-none tabular-nums">
+                      <span className="text-[15px] font-extrabold leading-none tabular-nums">
                         {simPct}%
                       </span>
-                      <span className="text-[9.5px] font-semibold mt-1 opacity-90 leading-tight">
-                        Độ tương đồng
+                      <span className="text-[8.5px] font-semibold mt-0.5 opacity-80 leading-none">
+                        Khớp
                       </span>
                     </div>
 
-                    {/* Player Identity & Key Numbers */}
-                    <div className="flex-1 min-w-0 space-y-1.5">
+                    {/* Tight 2-Line Player Identity & Key Numbers */}
+                    <div className="flex-1 min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                        <span className="text-[14.5px] font-bold ink-primary truncate max-w-full">
+                        <span className="text-[13.5px] font-bold ink-primary truncate max-w-full leading-tight">
                           {match.name}
                         </span>
-                        <span className="surface-elevated px-2 py-0.5 rounded-full text-[11px] font-semibold ink-secondary tabular-nums">
+                        <span className="surface-elevated px-1.5 py-0.5 rounded-full text-[10.5px] font-semibold ink-secondary tabular-nums leading-none">
                           {match.age}t
                         </span>
                         {match.position && (
-                          <span className="bg-accent-soft text-accent px-2 py-0.5 rounded-full text-[11px] font-bold">
+                          <span className="bg-accent-soft text-accent px-1.5 py-0.5 rounded-full text-[10.5px] font-bold leading-none">
                             {match.position}
                           </span>
                         )}
                         {match.nationality && (
-                          <span className="inline-flex items-center gap-1 text-[11.5px] ink-muted truncate">
-                            <Globe className="w-3 h-3 shrink-0" />
+                          <span className="inline-flex items-center gap-1 text-[11px] ink-muted truncate">
+                            <Globe className="w-2.5 h-2.5 shrink-0" />
                             <span className="truncate">{match.nationality}</span>
                           </span>
                         )}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] ink-secondary">
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] ink-secondary">
                         <span
-                          className={`inline-flex items-center gap-1 font-semibold truncate max-w-[220px] ${
+                          className={`inline-flex items-center gap-1 font-semibold truncate max-w-[190px] ${
                             isFreeAgent
                               ? dark
                                 ? "text-emerald-300"
@@ -646,40 +690,40 @@ export function SimilarPlayersModal({
                           </span>
                         </span>
 
-                        <span className="tabular-nums">
-                          Giá trị:{" "}
-                          <strong className="ink-primary">
-                            {match.value?.trim() || "—"}
-                          </strong>
-                        </span>
-
-                        {wageText && (
+                        {match.value?.trim() && (
                           <span className="tabular-nums">
-                            Lương:{" "}
-                            <strong className="ink-primary">{wageText}</strong>
+                            <strong className="ink-primary">
+                              {match.value.trim()}
+                            </strong>
                           </span>
                         )}
 
-                        {contractDisplay && contractDisplay !== "—" && (
+                        {wageText && (
+                          <span className="tabular-nums ink-muted">
+                            {wageText}
+                          </span>
+                        )}
+
+                        {contractDisplay && (
                           <span className="inline-flex items-center gap-1 tabular-nums ink-muted">
-                            <Calendar className="w-3 h-3 shrink-0" />
+                            <Calendar className="w-2.5 h-2.5 shrink-0" />
                             HĐ {contractDisplay}
                           </span>
                         )}
                       </div>
                     </div>
 
-                    {/* Actions */}
-                    <div className="flex sm:flex-col items-center sm:items-stretch gap-1.5 shrink-0 w-full sm:w-auto pt-1 sm:pt-0">
+                    {/* Right-Aligned Compact Actions */}
+                    <div className="flex items-center gap-1.5 shrink-0 w-full sm:w-auto">
                       <button
                         type="button"
                         onClick={() => {
                           onOpenMatch(match);
                           onClose();
                         }}
-                        className="btn-primary flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-[9px] text-[11.5px] whitespace-nowrap cursor-pointer"
+                        className="btn-primary flex-1 sm:flex-initial inline-flex items-center justify-center gap-1 h-7 px-2.5 rounded-lg text-[11px] whitespace-nowrap cursor-pointer"
                       >
-                        <ExternalLink className="w-3.5 h-3.5" />
+                        <ExternalLink className="w-3 h-3" />
                         Mở Trình sửa
                       </button>
 
@@ -689,28 +733,26 @@ export function SimilarPlayersModal({
                           onCompareMatch(match);
                           onClose();
                         }}
-                        className="btn-tonal flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-[9px] text-[11.5px] whitespace-nowrap cursor-pointer"
+                        title="So sánh A vs B"
+                        className="btn-tonal flex-1 sm:flex-initial inline-flex items-center justify-center gap-1 h-7 px-2.5 rounded-lg text-[11px] whitespace-nowrap cursor-pointer"
                       >
-                        <GitCompareArrows className="w-3.5 h-3.5 text-accent" />
-                        So sánh A vs B
+                        <GitCompareArrows className="w-3 h-3 text-accent" />
+                        So sánh
                       </button>
                     </div>
                   </div>
 
-                  {/* Top Matching Attributes Strip */}
+                  {/* Top Matching Attributes Micro Pills */}
                   {match.topMatchingAttrs &&
                     match.topMatchingAttrs.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                        <span className="text-[10.5px] font-semibold uppercase tracking-wider ink-muted mr-0.5">
-                          Tương đồng nổi bật:
-                        </span>
+                      <div className="flex flex-wrap items-center gap-1">
                         {match.topMatchingAttrs.map((attr) => {
                           const label = translateAttrKey(attr.key);
                           return (
                             <span
                               key={attr.key}
                               title={`${label}: Nguồn ${attr.sourceVal} vs Bản sao ${attr.targetVal}`}
-                              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-[8px] text-[11px] tabular-nums ${
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] tabular-nums ${
                                 dark
                                   ? "bg-white/[0.06] ink-secondary"
                                   : "bg-black/[0.055] ink-secondary"
@@ -722,7 +764,7 @@ export function SimilarPlayersModal({
                               <span className="font-bold text-accent">
                                 {attr.sourceVal}
                               </span>
-                              <span className="ink-muted text-[10px]">vs</span>
+                              <span className="ink-muted text-[9.5px]">vs</span>
                               <span className="font-bold ink-primary">
                                 {attr.targetVal}
                               </span>

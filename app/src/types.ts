@@ -787,6 +787,8 @@ export interface SimilarPlayersResponse {
     pa: number;
   };
   scanned: number;
+  eliteClubsScanned?: number;
+  bandsScanned?: number;
   count: number;
   matches: SimilarPlayerMatch[];
   error?: string;
