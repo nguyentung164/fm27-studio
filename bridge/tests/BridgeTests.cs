@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Specialized;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -84,6 +85,11 @@ namespace BridgeTests
             TestBuildAdaptiveScanIndices();
             TestBuildEliteClubProbeIndices();
             TestCoreCompanionHelpers();
+            TestSafeScanUpperBound();
+            TestSmartScoutHelperBasics();
+            TestSmartScoutBuildScanIndices();
+            TestSmartScoutCompareResults();
+            TestParseScoutFilterCriteria();
 
             Console.WriteLine($"BridgeTests summary: {_passed} passed, {_failed} failed (total {_passed + _failed})");
             if (_failed > 0)
@@ -98,11 +104,12 @@ namespace BridgeTests
 
         private static void TestPluginVersionAndCapabilities()
         {
-            Equal("5.2.0", Plugin.BridgeVersion, "Plugin.BridgeVersion is 5.2.0");
+            Equal("5.3.0", Plugin.BridgeVersion, "Plugin.BridgeVersion is 5.3.0");
             Check(Plugin.BridgeCapabilities.Contains("similar_players"), "Capabilities include similar_players");
             Check(Plugin.BridgeCapabilities.Contains("opposition_scout"), "Capabilities include opposition_scout");
             Check(Plugin.BridgeCapabilities.Contains("club_audit"), "Capabilities include club_audit");
             Check(Plugin.BridgeCapabilities.Contains("coaching_stars"), "Capabilities include coaching_stars");
+            Check(Plugin.BridgeCapabilities.Contains("smart_scout"), "Capabilities include smart_scout");
         }
 
         private static void TestSimilarityHelperBackwardsCompat()
@@ -483,6 +490,292 @@ namespace BridgeTests
             Equal(175L, ScoutFilterHelper.EffectivePotential(-95), "EffectivePotential(-95) == 175");
             Equal(165L, ScoutFilterHelper.EffectivePotential(-9), "EffectivePotential(-9) == 165");
             Equal(165L, ScoutFilterHelper.EffectivePotential(165), "EffectivePotential(165) == 165");
+        }
+
+        private static void TestSafeScanUpperBound()
+        {
+            Equal(240_000, RefKeyHelper.SafeScanUpperBound(EntityCategory.Person), "SafeScanUpperBound(Person) == 240000");
+            Equal(60_000, RefKeyHelper.SafeScanUpperBound(EntityCategory.Club), "SafeScanUpperBound(Club) == 60000");
+            Equal(15_000, RefKeyHelper.SafeScanUpperBound(EntityCategory.Competition), "SafeScanUpperBound(Competition) == 15000");
+            Equal(2_500, RefKeyHelper.SafeScanUpperBound(EntityCategory.Nation), "SafeScanUpperBound(Nation) == 2500");
+            Equal(2_500, RefKeyHelper.SafeScanUpperBound(EntityCategory.NationalTeam), "SafeScanUpperBound(NationalTeam) == 2500");
+            Equal(60_000, RefKeyHelper.SafeScanUpperBound(EntityCategory.Other), "SafeScanUpperBound(Other) default == 60000");
+
+            // RefKeyHelper.MaxDbIndex preserved at 0x00FFFFFF for real live refKey parsing
+            Equal(0x00FFFFFF, RefKeyHelper.MaxDbIndex, "MaxDbIndex remains 0x00FFFFFF");
+            Check(
+                RefKeyHelper.TryParseDbRefKey("p_999999_db_350000", out var highCat, out int highIdx, out long highUid)
+                && highCat == EntityCategory.Person && highIdx == 350000 && highUid == 999999,
+                "TryParseDbRefKey still parses live refKeys above SafeScanUpperBound");
+        }
+
+        private static void TestSmartScoutHelperBasics()
+        {
+            // Constants
+            Equal(80, SmartScoutHelper.DefaultLimit, "SmartScout DefaultLimit");
+            Equal(150, SmartScoutHelper.MaxLimit, "SmartScout MaxLimit");
+            Equal(1, SmartScoutHelper.MinLimit, "SmartScout MinLimit");
+            Equal(60, SmartScoutHelper.WaveSize, "SmartScout WaveSize");
+            Equal(4500, SmartScoutHelper.Stage0SoftBudgetMs, "SmartScout Stage0SoftBudgetMs");
+            Equal(11500, SmartScoutHelper.TotalSoftBudgetMs, "SmartScout TotalSoftBudgetMs");
+            Equal(42, SmartScoutHelper.MaxEliteClubsToHarvest, "SmartScout MaxEliteClubsToHarvest");
+            Equal(900, SmartScoutHelper.MaxElitePlayersToInspect, "SmartScout MaxElitePlayersToInspect");
+            Equal(6500, SmartScoutHelper.EliteClubMinReputation, "SmartScout EliteClubMinReputation");
+
+            // ClampLimit
+            Equal(80, SmartScoutHelper.ClampLimit(null), "SmartScout ClampLimit(null) == 80");
+            Equal(1, SmartScoutHelper.ClampLimit(0), "SmartScout ClampLimit(0) == 1");
+            Equal(1, SmartScoutHelper.ClampLimit(-10), "SmartScout ClampLimit(-10) == 1");
+            Equal(40, SmartScoutHelper.ClampLimit(40), "SmartScout ClampLimit(40) == 40");
+            Equal(150, SmartScoutHelper.ClampLimit(150), "SmartScout ClampLimit(150) == 150");
+            Equal(150, SmartScoutHelper.ClampLimit(500), "SmartScout ClampLimit(500) == 150");
+
+            // ShouldRunEliteClubStage
+            Check(SmartScoutHelper.ShouldRunEliteClubStage(null), "ShouldRunEliteClubStage(null) == true");
+            Check(SmartScoutHelper.ShouldRunEliteClubStage(new ScoutFilterCriteria()), "ShouldRunEliteClubStage(general) == true");
+            Check(SmartScoutHelper.ShouldRunEliteClubStage(new ScoutFilterCriteria { MinCa = 165, Role = "player" }), "ShouldRunEliteClubStage(superstar) == true");
+            Check(SmartScoutHelper.ShouldRunEliteClubStage(new ScoutFilterCriteria { MaxAge = 21, MinPa = 160, Role = "player" }), "ShouldRunEliteClubStage(wonderkid) == true");
+            Check(SmartScoutHelper.ShouldRunEliteClubStage(new ScoutFilterCriteria { Role = "gk" }), "ShouldRunEliteClubStage(gk) == true");
+            Check(!SmartScoutHelper.ShouldRunEliteClubStage(new ScoutFilterCriteria { FreeAgentOnly = true }), "ShouldRunEliteClubStage(freeAgent) == false");
+            Check(!SmartScoutHelper.ShouldRunEliteClubStage(new ScoutFilterCriteria { Role = "staff" }), "ShouldRunEliteClubStage(staff) == false");
+            Check(!SmartScoutHelper.ShouldRunEliteClubStage(new ScoutFilterCriteria { Role = " STAFF " }), "ShouldRunEliteClubStage(STAFF trimmed) == false");
+
+            // SelectProbeAnchors
+            var playerAnchors = SmartScoutHelper.SelectProbeAnchors(new ScoutFilterCriteria { Role = "player" });
+            var generalAnchors = SmartScoutHelper.SelectProbeAnchors(null);
+            var staffAnchors = SmartScoutHelper.SelectProbeAnchors(new ScoutFilterCriteria { Role = "staff" });
+            var staffUpperAnchors = SmartScoutHelper.SelectProbeAnchors(new ScoutFilterCriteria { Role = "STAFF" });
+
+            Equal(15, playerAnchors.Length, "PlayerProbeAnchors count == 15");
+            Equal(5000, playerAnchors[0], "PlayerProbeAnchors starts at 5000 (skips 0..4999 retired staff)");
+            Equal(140000, playerAnchors[playerAnchors.Length - 1], "PlayerProbeAnchors ends at 140000");
+            Check(playerAnchors.All(a => a >= 5000), "All PlayerProbeAnchors >= 5000");
+            Check(generalAnchors.SequenceEqual(playerAnchors), "Null filter selects PlayerProbeAnchors");
+
+            Equal(10, staffAnchors.Length, "StaffProbeAnchors count == 10");
+            Equal(0, staffAnchors[0], "StaffProbeAnchors starts at 0");
+            Equal(34000, staffAnchors[staffAnchors.Length - 1], "StaffProbeAnchors ends at 34000");
+            Check(staffUpperAnchors.SequenceEqual(staffAnchors), "Case-insensitive staff selects StaffProbeAnchors");
+
+            // ComputeTargetScanRows
+            Equal(1400, SmartScoutHelper.ComputeTargetScanRows(null), "ComputeTargetScanRows(null) == 1400");
+            Equal(1400, SmartScoutHelper.ComputeTargetScanRows(new ScoutFilterCriteria { MinCa = 165, Role = "player" }), "ComputeTargetScanRows(superstar) == 1400");
+            Equal(2000, SmartScoutHelper.ComputeTargetScanRows(new ScoutFilterCriteria { FreeAgentOnly = true }), "ComputeTargetScanRows(freeAgent) == 2000");
+            Equal(2000, SmartScoutHelper.ComputeTargetScanRows(new ScoutFilterCriteria { ContractExpiringMonths = 6 }), "ComputeTargetScanRows(contractExpiring) == 2000");
+            Equal(2000, SmartScoutHelper.ComputeTargetScanRows(new ScoutFilterCriteria { Role = "gk" }), "ComputeTargetScanRows(gk) == 2000");
+            Equal(2000, SmartScoutHelper.ComputeTargetScanRows(new ScoutFilterCriteria
+            {
+                AttrFilters = new List<(string attr, int minVal, bool isPlayerAttr)> { ("AttributePace", 17, true) }
+            }), "ComputeTargetScanRows(attrFilters) == 2000");
+
+            // ResolveBandBucket
+            Equal(0, SmartScoutHelper.ResolveBandBucket(1200, false), "Player bucket 1200 -> 0");
+            Equal(5000, SmartScoutHelper.ResolveBandBucket(5000, false), "Player bucket 5000 -> 5000");
+            Equal(58000, SmartScoutHelper.ResolveBandBucket(62000, false), "Player bucket 62000 -> 58000");
+            Equal(140000, SmartScoutHelper.ResolveBandBucket(180000, false), "Player bucket 180000 -> 140000");
+            Equal(0, SmartScoutHelper.ResolveBandBucket(200, true), "Staff bucket 200 -> 0");
+            Equal(500, SmartScoutHelper.ResolveBandBucket(900, true), "Staff bucket 900 -> 500");
+            Equal(34000, SmartScoutHelper.ResolveBandBucket(40000, true), "Staff bucket 40000 -> 34000");
+        }
+
+        private static void TestSmartScoutBuildScanIndices()
+        {
+            int safeUpper = RefKeyHelper.SafeScanUpperBound(EntityCategory.Person);
+
+            // 1. Filters out dead anchors (ValidRows=0), negative, > safeUpperBound, and retired staff bands for players
+            var probesMixed = new[]
+            {
+                new BandProbeStats { Anchor = -50, Samples = 2, ValidRows = 2, ActivePlayers = 2, AgeMatches = 2, MaxCa = 160 },
+                new BandProbeStats { Anchor = 5000, Samples = 2, ValidRows = 2, ActivePlayers = 0, AgeMatches = 0, MaxCa = 0 },
+                new BandProbeStats { Anchor = 16000, Samples = 2, ValidRows = 2, ActivePlayers = 2, AgeMatches = 1, MaxCa = 162 },
+                new BandProbeStats { Anchor = 42000, Samples = 2, ValidRows = 2, ActivePlayers = 2, AgeMatches = 2, MaxCa = 155 },
+                new BandProbeStats { Anchor = 58000, Samples = 2, ValidRows = 2, ActivePlayers = 2, AgeMatches = 2, MaxCa = 158 },
+                new BandProbeStats { Anchor = 82000, Samples = 2, ValidRows = 0, ActivePlayers = 0, AgeMatches = 0, MaxCa = 0 },
+                new BandProbeStats { Anchor = 95000, Samples = 2, ValidRows = 0, ActivePlayers = 0, AgeMatches = 0, MaxCa = 0 },
+                new BandProbeStats { Anchor = 250000, Samples = 2, ValidRows = 2, ActivePlayers = 2, AgeMatches = 2, MaxCa = 180 }
+            };
+            var resMixed = SmartScoutHelper.BuildSmartScanIndices(
+                probesMixed, new ScoutFilterCriteria { Role = "player" }, 300, safeUpper);
+            Equal(300, resMixed.Count, "SmartScan mixed returns 300 indices");
+            Equal(300, resMixed.Distinct().Count(), "SmartScan mixed deduplicated");
+            Check(resMixed.All(x => x >= 0 && x <= safeUpper), "SmartScan mixed strictly within 0..safeUpperBound");
+            Check(resMixed.All(x => x >= 16000 && x < 82000), "SmartScan mixed skips dead (82k+), negative, >safeUpper, and retired 5k band");
+
+            // Round-robin interleaving: first 60 indices (1 wave) touch all 3 live bands (20 each)
+            var wave0Buckets = new HashSet<int>(resMixed.Take(60).Select(x => SmartScoutHelper.ResolveBandBucket(x, false)));
+            Equal(3, wave0Buckets.Count, "First wave (60 rows) round-robins across all 3 live bands");
+
+            // 2. All dead anchors or degenerate args -> empty list
+            var probesAllDead = new[]
+            {
+                new BandProbeStats { Anchor = 5000, Samples = 2, ValidRows = 0 },
+                new BandProbeStats { Anchor = 16000, Samples = 2, ValidRows = 0 },
+                new BandProbeStats { Anchor = 58000, Samples = 2, ValidRows = 0 }
+            };
+            Equal(0, SmartScoutHelper.BuildSmartScanIndices(probesAllDead, null, 400, safeUpper).Count, "All dead anchors -> empty");
+            Equal(0, SmartScoutHelper.BuildSmartScanIndices(null, null, 400, safeUpper).Count, "Null probes -> empty");
+            Equal(0, SmartScoutHelper.BuildSmartScanIndices(probesMixed, null, 0, safeUpper).Count, "targetCount=0 -> empty");
+            Equal(0, SmartScoutHelper.BuildSmartScanIndices(probesMixed, null, 100, -1).Count, "safeUpperBound=-1 -> empty");
+
+            // 3. Wonderkid filter (maxAge <= 23, minPa >= 155) heavily prioritizes young bands with AgeMatches
+            var probesWonderkid = new[]
+            {
+                new BandProbeStats { Anchor = 16000, Samples = 2, ValidRows = 2, ActivePlayers = 2, AgeMatches = 0, MaxCa = 168 },
+                new BandProbeStats { Anchor = 28000, Samples = 2, ValidRows = 2, ActivePlayers = 2, AgeMatches = 0, MaxCa = 162 },
+                new BandProbeStats { Anchor = 50000, Samples = 2, ValidRows = 2, ActivePlayers = 2, AgeMatches = 2, MaxCa = 152 },
+                new BandProbeStats { Anchor = 58000, Samples = 2, ValidRows = 2, ActivePlayers = 2, AgeMatches = 2, MaxCa = 160 },
+                new BandProbeStats { Anchor = 66000, Samples = 2, ValidRows = 2, ActivePlayers = 2, AgeMatches = 2, MaxCa = 148 }
+            };
+            var resWk = SmartScoutHelper.BuildSmartScanIndices(
+                probesWonderkid,
+                new ScoutFilterCriteria { MaxAge = 21, MinPa = 160, Role = "player" },
+                400,
+                safeUpper);
+            Equal(400, resWk.Count, "Wonderkid scan count == 400");
+            Equal(400, resWk.Distinct().Count(), "Wonderkid scan deduplicated");
+            int wkYoungCount = resWk.Count(x => x >= 42000 && x <= 82000);
+            Check(wkYoungCount >= 300, "Wonderkid prioritizes young bands (>75% in 42k..82k)", $"young={wkYoungCount}/400");
+            Equal(58000, SmartScoutHelper.ResolveBandBucket(resWk[0], false), "Highest-CA young band (58000) leads wonderkid scan");
+
+            // 4. High-gap filter (minGap >= 15) also prioritizes young bands
+            var resGap = SmartScoutHelper.BuildSmartScanIndices(
+                probesWonderkid,
+                new ScoutFilterCriteria { MinGap = 20, Role = "player" },
+                300,
+                safeUpper);
+            int gapYoungCount = resGap.Count(x => x >= 42000 && x <= 82000);
+            Check(gapYoungCount >= 220, "MinGap>=15 prioritizes young bands with AgeMatches", $"young={gapYoungCount}/300");
+
+            // 5. Superstar filter (minCa >= 145) prioritizes high-CA bands
+            var probesSuperstar = new[]
+            {
+                new BandProbeStats { Anchor = 16000, Samples = 2, ValidRows = 2, ActivePlayers = 2, AgeMatches = 2, MaxCa = 176 },
+                new BandProbeStats { Anchor = 28000, Samples = 2, ValidRows = 2, ActivePlayers = 2, AgeMatches = 2, MaxCa = 158 },
+                new BandProbeStats { Anchor = 74000, Samples = 2, ValidRows = 2, ActivePlayers = 2, AgeMatches = 2, MaxCa = 102 }
+            };
+            var resStar = SmartScoutHelper.BuildSmartScanIndices(
+                probesSuperstar,
+                new ScoutFilterCriteria { MinCa = 165, Role = "player" },
+                300,
+                safeUpper);
+            Equal(300, resStar.Count, "Superstar scan count == 300");
+            Equal(16000, SmartScoutHelper.ResolveBandBucket(resStar[0], false), "Highest-CA band (16000) starts superstar scan");
+            int starHighBand = resStar.Count(x => x >= 16000 && x < 28000);
+            int starLowBand = resStar.Count(x => x >= 74000);
+            Check(starHighBand > starLowBand + 20, "Superstar allocates more indices to MaxCa=176 band than MaxCa=102 band", $"high={starHighBand}, low={starLowBand}");
+
+            // 6. Staff filter (role="staff") prioritizes high (ValidRows - ActivePlayers) and lower anchors
+            var probesStaff = new[]
+            {
+                new BandProbeStats { Anchor = 0, Samples = 2, ValidRows = 2, ActivePlayers = 0, MaxCa = 165 },
+                new BandProbeStats { Anchor = 1200, Samples = 2, ValidRows = 2, ActivePlayers = 0, MaxCa = 150 },
+                new BandProbeStats { Anchor = 7500, Samples = 2, ValidRows = 2, ActivePlayers = 1, MaxCa = 130 },
+                new BandProbeStats { Anchor = 16000, Samples = 2, ValidRows = 2, ActivePlayers = 2, MaxCa = 140 },
+                new BandProbeStats { Anchor = 34000, Samples = 2, ValidRows = 0, ActivePlayers = 0, MaxCa = 0 }
+            };
+            var resStaff = SmartScoutHelper.BuildSmartScanIndices(
+                probesStaff,
+                new ScoutFilterCriteria { Role = "staff" },
+                240,
+                safeUpper);
+            Equal(240, resStaff.Count, "Staff scan count == 240");
+            Equal(240, resStaff.Distinct().Count(), "Staff scan deduplicated");
+            Check(resStaff.All(x => x >= 0 && x < 16000), "Staff scan skips pure-player (16k) and dead (34k) bands");
+            Equal(0, resStaff[0], "Staff scan starts at top lower staff anchor 0");
+            int lowStaffCount = resStaff.Count(x => x < 4500);
+            int midStaffCount = resStaff.Count(x => x >= 4500);
+            Check(lowStaffCount > midStaffCount, "Staff scan prioritizes lower top-staff bands (0..4499)", $"low={lowStaffCount}, mid={midStaffCount}");
+
+            // 7. Respects tight safeUpperBound, merges duplicate anchors, and is 100% deterministic
+            var probesNearCap = new[]
+            {
+                new BandProbeStats { Anchor = 239990, Samples = 1, ValidRows = 1, ActivePlayers = 1, AgeMatches = 1, MaxCa = 150 },
+                new BandProbeStats { Anchor = 239990, Samples = 1, ValidRows = 1, ActivePlayers = 1, AgeMatches = 1, MaxCa = 168 }
+            };
+            var resCap1 = SmartScoutHelper.BuildSmartScanIndices(probesNearCap, new ScoutFilterCriteria { Role = "player" }, 120, safeUpper);
+            var resCap2 = SmartScoutHelper.BuildSmartScanIndices(probesNearCap, new ScoutFilterCriteria { Role = "player" }, 120, safeUpper);
+            Equal(120, resCap1.Count, "Near safeUpperBound still yields 120 indices");
+            Equal(120, resCap1.Distinct().Count(), "Near safeUpperBound deduplicated");
+            Check(resCap1.All(x => x >= 0 && x <= safeUpper), "Near safeUpperBound never exceeds 240000");
+            Check(resCap1.SequenceEqual(resCap2), "BuildSmartScanIndices is 100% deterministic");
+        }
+
+        private static void TestSmartScoutCompareResults()
+        {
+            var starHighCa = new SmartScoutHit { Uid = 10, Ca = 182, EffectivePa = 185, Age = 27, Reputation = 9200 };
+            var starMidCa = new SmartScoutHit { Uid = 20, Ca = 168, EffectivePa = 194, Age = 20, Reputation = 8600 };
+            var tieCaHigherPa = new SmartScoutHit { Uid = 30, Ca = 175, EffectivePa = 188, Age = 24, Reputation = 8000 };
+            var tieCaLowerPa = new SmartScoutHit { Uid = 40, Ca = 175, EffectivePa = 178, Age = 24, Reputation = 9500 };
+            var tieRepHigher = new SmartScoutHit { Uid = 50, Ca = 170, EffectivePa = 180, Age = 25, Reputation = 9000 };
+            var tieRepLower = new SmartScoutHit { Uid = 45, Ca = 170, EffectivePa = 180, Age = 25, Reputation = 8500 };
+            var tieUidLower = new SmartScoutHit { Uid = 100, Ca = 170, EffectivePa = 180, Age = 25, Reputation = 8500 };
+            var tieUidHigher = new SmartScoutHit { Uid = 200, Ca = 170, EffectivePa = 180, Age = 25, Reputation = 8500 };
+
+            // Superstar / default: Ca DESC, EffectivePa DESC, Reputation DESC, Uid ASC
+            var superstarFilter = new ScoutFilterCriteria { MinCa = 165, Role = "player" };
+            Check(SmartScoutHelper.CompareScoutResults(starHighCa, starMidCa, superstarFilter) < 0, "Superstar sorts higher CA ahead of higher PA");
+            Check(SmartScoutHelper.CompareScoutResults(tieCaHigherPa, tieCaLowerPa, superstarFilter) < 0, "Superstar breaks CA tie by EffectivePa DESC");
+            Check(SmartScoutHelper.CompareScoutResults(tieRepHigher, tieRepLower, superstarFilter) < 0, "Superstar breaks CA+PA tie by Reputation DESC");
+            Check(SmartScoutHelper.CompareScoutResults(tieUidLower, tieUidHigher, superstarFilter) < 0, "Superstar breaks full tie by Uid ASC");
+
+            // Wonderkid (maxAge <= 22): EffectivePa DESC, Ca DESC, Age ASC, Reputation DESC, Uid ASC
+            var wonderkidFilter = new ScoutFilterCriteria { MaxAge = 21, MinPa = 160, Role = "player" };
+            var wkHighPa = new SmartScoutHit { Uid = 101, Ca = 142, EffectivePa = 192, Age = 18, Reputation = 7000 };
+            var wkHighCa = new SmartScoutHit { Uid = 102, Ca = 168, EffectivePa = 180, Age = 21, Reputation = 8900 };
+            var wkTiePaHighCa = new SmartScoutHit { Uid = 103, Ca = 155, EffectivePa = 185, Age = 20, Reputation = 7500 };
+            var wkTiePaLowCa = new SmartScoutHit { Uid = 104, Ca = 145, EffectivePa = 185, Age = 17, Reputation = 7500 };
+            var wkYounger = new SmartScoutHit { Uid = 105, Ca = 150, EffectivePa = 185, Age = 17, Reputation = 7000 };
+            var wkOlder = new SmartScoutHit { Uid = 106, Ca = 150, EffectivePa = 185, Age = 20, Reputation = 8500 };
+            var wkRepHi = new SmartScoutHit { Uid = 108, Ca = 150, EffectivePa = 185, Age = 18, Reputation = 8200 };
+            var wkRepLo = new SmartScoutHit { Uid = 107, Ca = 150, EffectivePa = 185, Age = 18, Reputation = 7200 };
+
+            Check(SmartScoutHelper.CompareScoutResults(wkHighPa, wkHighCa, wonderkidFilter) < 0, "Wonderkid sorts higher EffectivePa ahead of higher CA");
+            Check(SmartScoutHelper.CompareScoutResults(wkTiePaHighCa, wkTiePaLowCa, wonderkidFilter) < 0, "Wonderkid breaks EffectivePa tie by Ca DESC");
+            Check(SmartScoutHelper.CompareScoutResults(wkYounger, wkOlder, wonderkidFilter) < 0, "Wonderkid breaks PA+CA tie by Age ASC");
+            Check(SmartScoutHelper.CompareScoutResults(wkRepHi, wkRepLo, wonderkidFilter) < 0, "Wonderkid breaks PA+CA+Age tie by Reputation DESC");
+
+            // MinGap > 0 also sorts by EffectivePa DESC first
+            var gapFilter = new ScoutFilterCriteria { MinGap = 15 };
+            Check(SmartScoutHelper.CompareScoutResults(wkHighPa, wkHighCa, gapFilter) < 0, "MinGap>0 sorts higher EffectivePa ahead of higher CA");
+            Check(SmartScoutHelper.CompareScoutResults(wkYounger, wkOlder, gapFilter) < 0, "MinGap>0 breaks PA+CA tie by Age ASC");
+
+            // Null safety
+            Equal(0, SmartScoutHelper.CompareScoutResults(null, null, null), "CompareScoutResults(null, null) == 0");
+            Check(SmartScoutHelper.CompareScoutResults(starHighCa, null, null) < 0, "Non-null sorts before null");
+            Check(SmartScoutHelper.CompareScoutResults(null, starHighCa, null) > 0, "Null sorts after non-null");
+        }
+
+        private static void TestParseScoutFilterCriteria()
+        {
+            var qs = new NameValueCollection
+            {
+                ["query"] = "Bellingham",
+                ["minCa"] = "165",
+                ["maxAge"] = "22",
+                ["minPa"] = "170",
+                ["role"] = "player",
+                ["freeAgent"] = "true",
+                ["minGap"] = "15",
+                ["contractExpiringMonths"] = "12",
+                ["nationality"] = "England",
+                ["gender"] = "Male",
+                ["attrs"] = "AttributePace:16,AttributeFinishing:15"
+            };
+            Check(BridgeController.ParseScoutFilterCriteria(qs, out var f, out string err) && err == null && f != null, "ParseScoutFilterCriteria valid query succeeds");
+            Equal("Bellingham", f.Query, "Parsed Query");
+            Equal(165L, f.MinCa.Value, "Parsed MinCa");
+            Equal(22L, f.MaxAge.Value, "Parsed MaxAge");
+            Equal(170L, f.MinPa.Value, "Parsed MinPa");
+            Equal("player", f.Role, "Parsed Role");
+            Equal(true, f.FreeAgentOnly, "Parsed FreeAgentOnly");
+            Equal(15L, f.MinGap.Value, "Parsed MinGap");
+            Equal(12, f.ContractExpiringMonths.Value, "Parsed ContractExpiringMonths");
+            Equal("England", f.Nationality, "Parsed Nationality");
+            Equal("male", f.Gender, "Parsed Gender lowercase");
+            Equal(2, f.AttrFilters.Count, "Parsed AttrFilters count == 2");
+
+            var badQs = new NameValueCollection { ["attrs"] = "NotARealAttr:15" };
+            Check(!BridgeController.ParseScoutFilterCriteria(badQs, out _, out string badErr) && !string.IsNullOrEmpty(badErr), "ParseScoutFilterCriteria rejects invalid attrs");
         }
     }
 }

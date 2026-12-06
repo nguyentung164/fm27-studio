@@ -340,6 +340,19 @@ export interface ScanItem {
 
 export type DatabaseScanItem = ScanItem;
 
+export interface SmartScoutResponse {
+  ok?: boolean;
+  error?: string;
+  type?: string;
+  smart?: boolean;
+  scanned: number;
+  eliteClubsScanned: number;
+  bandsScanned: number;
+  start: number;
+  count: number;
+  items: ScanItem[];
+}
+
 export interface FieldItem {
   id: string;
   group: string;

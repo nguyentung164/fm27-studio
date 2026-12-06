@@ -30,6 +30,7 @@ import type {
   ShortlistResponse,
   SimilarPlayerMatch,
   SimilarPlayersResponse,
+  SmartScoutResponse,
   SquadPlayer,
   StaffResponse,
   StatusResponse,
@@ -388,6 +389,131 @@ export const bridgeApi = {
       start: res.start ?? params.start,
       count: res.count ?? params.count,
       items: res.items ?? [],
+    };
+  },
+
+  scoutSmart: async (params: {
+    query?: string;
+    minCa?: number;
+    maxCa?: number;
+    minPa?: number;
+    maxPa?: number;
+    minAge?: number;
+    maxAge?: number;
+    minGap?: number;
+    maxWage?: number;
+    contractExpiringMonths?: number;
+    nationality?: string;
+    gender?: string;
+    freeAgent?: boolean;
+    role?: "player" | "staff" | "gk";
+    position?: string;
+    minConsistency?: number;
+    minImportantMatches?: number;
+    minProfessionalism?: number;
+    maxInjuryProneness?: number;
+    attrs?: string;
+    limit?: number;
+  }): Promise<SmartScoutResponse> => {
+    const qs = new URLSearchParams();
+    if (params.query && params.query.trim()) {
+      qs.set("query", params.query.trim());
+    }
+    if (params.minCa !== undefined && Number.isFinite(params.minCa)) {
+      qs.set("minCa", String(params.minCa));
+    }
+    if (params.maxCa !== undefined && Number.isFinite(params.maxCa)) {
+      qs.set("maxCa", String(params.maxCa));
+    }
+    if (params.minPa !== undefined && Number.isFinite(params.minPa)) {
+      qs.set("minPa", String(params.minPa));
+    }
+    if (params.maxPa !== undefined && Number.isFinite(params.maxPa)) {
+      qs.set("maxPa", String(params.maxPa));
+    }
+    if (params.minAge !== undefined && Number.isFinite(params.minAge)) {
+      qs.set("minAge", String(params.minAge));
+    }
+    if (params.maxAge !== undefined && Number.isFinite(params.maxAge)) {
+      qs.set("maxAge", String(params.maxAge));
+    }
+    if (params.minGap !== undefined && Number.isFinite(params.minGap)) {
+      qs.set("minGap", String(params.minGap));
+    }
+    if (params.maxWage !== undefined && Number.isFinite(params.maxWage)) {
+      qs.set("maxWage", String(params.maxWage));
+    }
+    if (
+      params.contractExpiringMonths !== undefined &&
+      Number.isFinite(params.contractExpiringMonths)
+    ) {
+      qs.set("contractExpiringMonths", String(params.contractExpiringMonths));
+    }
+    if (params.nationality && params.nationality.trim()) {
+      qs.set("nationality", params.nationality.trim());
+    }
+    if (
+      params.gender &&
+      params.gender.trim() &&
+      params.gender.trim().toLowerCase() !== "all"
+    ) {
+      qs.set("gender", params.gender.trim().toLowerCase());
+    }
+    if (params.freeAgent) {
+      qs.set("freeAgent", "true");
+    }
+    if (params.role) {
+      qs.set("role", params.role);
+    }
+    if (params.position && params.position.trim()) {
+      qs.set("position", params.position.trim());
+    }
+    if (
+      params.minConsistency !== undefined &&
+      Number.isFinite(params.minConsistency)
+    ) {
+      qs.set("minConsistency", String(params.minConsistency));
+    }
+    if (
+      params.minImportantMatches !== undefined &&
+      Number.isFinite(params.minImportantMatches)
+    ) {
+      qs.set("minImportantMatches", String(params.minImportantMatches));
+    }
+    if (
+      params.minProfessionalism !== undefined &&
+      Number.isFinite(params.minProfessionalism)
+    ) {
+      qs.set("minProfessionalism", String(params.minProfessionalism));
+    }
+    if (
+      params.maxInjuryProneness !== undefined &&
+      Number.isFinite(params.maxInjuryProneness)
+    ) {
+      qs.set("maxInjuryProneness", String(params.maxInjuryProneness));
+    }
+    if (params.attrs && params.attrs.trim()) {
+      qs.set("attrs", params.attrs.trim());
+    }
+    if (params.limit !== undefined && Number.isFinite(params.limit)) {
+      qs.set("limit", String(Math.max(1, Math.trunc(params.limit))));
+    }
+    const path = qs.toString() ? `/api/scout?${qs.toString()}` : "/api/scout";
+    const res = await fetchJson<Partial<SmartScoutResponse>>(path);
+    const items = Array.isArray(res.items) ? res.items : [];
+    return {
+      ok: res.ok ?? !res.error,
+      error: res.error,
+      type: res.type,
+      smart: res.smart,
+      scanned: typeof res.scanned === "number" ? res.scanned : 0,
+      eliteClubsScanned:
+        typeof res.eliteClubsScanned === "number" ? res.eliteClubsScanned : 0,
+      bandsScanned:
+        typeof res.bandsScanned === "number" ? res.bandsScanned : 0,
+      start: typeof res.start === "number" ? res.start : 0,
+      count: typeof res.count === "number" ? res.count : items.length,
+      items,
     };
   },
 
