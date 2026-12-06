@@ -182,7 +182,8 @@ const PLAYER_COLUMNS: readonly TableColumnDef<PlayerColId>[] = [
   { id: "ca", label: "CA", group: "core", defaultVisible: true, minimal: true },
   { id: "pa", label: "PA", group: "core", defaultVisible: true, minimal: true },
   { id: "gap", label: "Phát triển", group: "core", defaultVisible: true, minimal: true },
-  { id: "fitness", label: "Thể lực & Tinh thần", shortLabel: "Thể lực", group: "core", defaultVisible: true, minimal: false },
+  { id: "fitness", label: "Thể lực", group: "core", defaultVisible: true, minimal: false },
+  { id: "morale", label: "Tinh thần", group: "core", defaultVisible: true, minimal: false },
   { id: "wageContract", label: "Lương / HĐ", group: "core", defaultVisible: true, minimal: false },
   // Extra data columns
   { id: "position", label: "Vị trí", group: "extra", defaultVisible: false },
@@ -192,7 +193,6 @@ const PLAYER_COLUMNS: readonly TableColumnDef<PlayerColId>[] = [
   { id: "reputation", label: "Danh tiếng", group: "extra", defaultVisible: false },
   { id: "sharpness", label: "Độ bén", group: "extra", defaultVisible: false },
   { id: "fatigue", label: "Mệt mỏi", group: "extra", defaultVisible: false },
-  { id: "morale", label: "Tinh thần", group: "extra", defaultVisible: false },
   { id: "status", label: "Tình trạng", group: "extra", defaultVisible: false },
   { id: "wage", label: "Lương tuần", group: "extra", defaultVisible: false },
   { id: "contractExpiry", label: "Hạn HĐ", group: "extra", defaultVisible: false },
@@ -371,11 +371,273 @@ function getFitnessBarColor(pct: number, dark: boolean): string {
   return dark ? "bg-rose-400" : "bg-rose-500";
 }
 
+function getSharpnessStrokeColor(pct: number, dark: boolean): string {
+  if (pct >= 80) return dark ? "#22d36b" : "#16a34a";
+  if (pct >= 55) return dark ? "#38bdf8" : "#0284c7";
+  if (pct >= 35) return dark ? "#f4b731" : "#d97706";
+  return dark ? "#fb7185" : "#e11d48";
+}
+
+function getSharpnessBarClass(pct: number, dark: boolean): string {
+  if (pct >= 80) return dark ? "bg-emerald-400" : "bg-emerald-500";
+  if (pct >= 55) return dark ? "bg-sky-400" : "bg-sky-500";
+  if (pct >= 35) return dark ? "bg-amber-400" : "bg-amber-500";
+  return dark ? "bg-rose-400" : "bg-rose-500";
+}
+
+function getFatigueLabel(fatigue: number): { label: string; cls: (dark: boolean) => string } {
+  if (fatigue <= 150) {
+    return {
+      label: "Tươi mới",
+      cls: (d) => (d ? "text-emerald-400" : "text-emerald-600"),
+    };
+  }
+  if (fatigue >= 500) {
+    return {
+      label: "Quá tải",
+      cls: (d) => (d ? "text-rose-400" : "text-rose-600"),
+    };
+  }
+  if (fatigue >= 300) {
+    return {
+      label: "Hơi mệt",
+      cls: (d) => (d ? "text-amber-400" : "text-amber-600"),
+    };
+  }
+  return {
+    label: "Bình thường",
+    cls: () => "ink-secondary",
+  };
+}
+
+interface FitnessCompactCellProps {
+  playerName: string;
+  condPct: number | null;
+  sharpPct: number | null;
+  fatigue?: number;
+  injured?: boolean;
+  injuryText?: string;
+  dark: boolean;
+}
+
+const FitnessCompactCell: React.FC<FitnessCompactCellProps> = ({
+  playerName,
+  condPct,
+  sharpPct,
+  fatigue,
+  injured,
+  injuryText,
+  dark,
+}) => {
+  const triggerRef = useRef<HTMLDivElement | null>(null);
+  const [tipPos, setTipPos] = useState<{
+    left: number;
+    top?: number;
+    bottom?: number;
+    accent?: string;
+  } | null>(null);
+
+  const showTip = useCallback(() => {
+    const el = triggerRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const tipW = 224;
+    const centeredLeft = rect.left + rect.width / 2 - tipW / 2;
+    const left = Math.max(12, Math.min(vw - tipW - 12, centeredLeft));
+    const accent = el.closest("[data-accent]")?.getAttribute("data-accent") || undefined;
+    if (rect.top > 160) {
+      setTipPos({ left, bottom: vh - rect.top + 8, accent });
+    } else {
+      setTipPos({ left, top: rect.bottom + 8, accent });
+    }
+  }, []);
+
+  const hideTip = useCallback(() => setTipPos(null), []);
+
+  useEffect(() => {
+    if (!tipPos) return;
+    const onScrollOrResize = () => setTipPos(null);
+    window.addEventListener("scroll", onScrollOrResize, true);
+    window.addEventListener("resize", onScrollOrResize);
+    return () => {
+      window.removeEventListener("scroll", onScrollOrResize, true);
+      window.removeEventListener("resize", onScrollOrResize);
+    };
+  }, [tipPos]);
+
+  const radius = 8;
+  const circumference = 2 * Math.PI * radius;
+  const sharpRatio = sharpPct !== null ? Math.max(0, Math.min(100, sharpPct)) / 100 : 0;
+  const dashOffset = circumference * (1 - sharpRatio);
+  const trackStroke = dark ? "rgba(255,255,255,0.11)" : "rgba(15,23,42,0.12)";
+  const sharpStroke =
+    sharpPct !== null ? getSharpnessStrokeColor(sharpPct, dark) : trackStroke;
+  const hasFatigue = typeof fatigue === "number" && Number.isFinite(fatigue);
+  const fatigueMeta = hasFatigue ? getFatigueLabel(fatigue) : null;
+
+  return (
+    <>
+      <div
+        ref={triggerRef}
+        onMouseEnter={showTip}
+        onMouseLeave={hideTip}
+        className="inline-flex items-center gap-2 py-0.5 cursor-default select-none"
+        aria-label={`Thể lực ${condPct !== null ? `${condPct}%` : "không có"}, Độ bén ${
+          sharpPct !== null ? `${sharpPct}%` : "không có"
+        }`}
+      >
+        {/* Condition Progress Bar */}
+        <div
+          className={`w-14 h-[6px] rounded-full surface-well overflow-hidden shrink-0 ${
+            condPct === null ? "opacity-45" : ""
+          }`}
+        >
+          {condPct !== null && condPct > 0 && (
+            <div
+              className={`h-full rounded-full transition-all ${getFitnessBarColor(
+                condPct,
+                dark
+              )}`}
+              style={{ width: `${Math.max(4, Math.min(100, condPct))}%` }}
+            />
+          )}
+        </div>
+
+        {/* Match Sharpness Circular Progress Ring */}
+        <svg
+          width="22"
+          height="22"
+          viewBox="0 0 22 22"
+          className="shrink-0"
+          aria-hidden="true"
+        >
+          <circle
+            cx="11"
+            cy="11"
+            r={radius}
+            fill="none"
+            stroke={trackStroke}
+            strokeWidth="2.6"
+          />
+          {sharpPct !== null && sharpPct > 0 && (
+            <circle
+              cx="11"
+              cy="11"
+              r={radius}
+              fill="none"
+              stroke={sharpStroke}
+              strokeWidth="2.6"
+              strokeLinecap="round"
+              strokeDasharray={circumference}
+              strokeDashoffset={dashOffset}
+              transform="rotate(-90 11 11)"
+            />
+          )}
+        </svg>
+      </div>
+
+      {tipPos &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            data-accent={tipPos.accent}
+            className={`${
+              dark ? "dark" : ""
+            } fixed z-[140] w-[224px] surface-elevated rounded-xl px-3 py-2.5 shadow-[var(--shadow-float)] pointer-events-none space-y-2 animate-enter`}
+            style={{
+              left: tipPos.left,
+              top: tipPos.top,
+              bottom: tipPos.bottom,
+            }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11.5px] font-bold ink-primary truncate">
+                {playerName}
+              </span>
+              {injured && (
+                <span
+                  className={`px-1.5 py-0.5 rounded-md text-[9.5px] font-bold shrink-0 ${
+                    dark
+                      ? "bg-rose-500/18 text-rose-300"
+                      : "bg-rose-500/14 text-rose-700"
+                  }`}
+                >
+                  Chấn thương
+                </span>
+              )}
+            </div>
+
+            {/* Condition Detail */}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px] tabular-nums">
+                <span className="ink-secondary font-medium">Thể lực (Condition)</span>
+                <span className="font-mono-code font-bold ink-primary">
+                  {condPct !== null ? `${condPct}%` : "Không khả dụng"}
+                </span>
+              </div>
+              <div className="w-full h-1.5 rounded-full surface-well overflow-hidden">
+                {condPct !== null && condPct > 0 && (
+                  <div
+                    className={`h-full rounded-full ${getFitnessBarColor(condPct, dark)}`}
+                    style={{ width: `${Math.max(4, Math.min(100, condPct))}%` }}
+                  />
+                )}
+              </div>
+            </div>
+
+            {/* Sharpness Detail */}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px] tabular-nums">
+                <span className="ink-secondary font-medium">Độ bén (Sharpness)</span>
+                <span className="font-mono-code font-bold ink-primary">
+                  {sharpPct !== null ? `${sharpPct}%` : "Không khả dụng"}
+                </span>
+              </div>
+              <div className="w-full h-1.5 rounded-full surface-well overflow-hidden">
+                {sharpPct !== null && sharpPct > 0 && (
+                  <div
+                    className={`h-full rounded-full ${getSharpnessBarClass(sharpPct, dark)}`}
+                    style={{ width: `${Math.max(4, Math.min(100, sharpPct))}%` }}
+                  />
+                )}
+              </div>
+            </div>
+
+            {/* Fatigue Detail (when present) */}
+            {hasFatigue && fatigueMeta && (
+              <div className="flex items-center justify-between text-[11px] pt-0.5 tabular-nums">
+                <span className="ink-secondary font-medium">Mệt mỏi (Fatigue)</span>
+                <span className={`font-mono-code font-bold ${fatigueMeta.cls(dark)}`}>
+                  {fatigue} · {fatigueMeta.label}
+                </span>
+              </div>
+            )}
+
+            {injured && injuryText?.trim() && (
+              <div
+                className={`rounded-lg px-2 py-1 text-[10.5px] font-medium leading-snug ${
+                  dark
+                    ? "bg-rose-500/14 text-rose-300"
+                    : "bg-rose-500/12 text-rose-700"
+                }`}
+              >
+                {injuryText.trim()}
+              </div>
+            )}
+          </div>,
+          document.body
+        )}
+    </>
+  );
+};
+
 function getMoraleToneClass(moraleText?: string, morale?: number, dark?: boolean): string {
   const norm = normalizeSearch(moraleText || "");
   if (
     (typeof morale === "number" && morale >= 16) ||
-    /\b(superb|very good|tuyet voi|rat tot|phan chan|thang hoa)\b/.test(norm)
+    /\b(superb|very good|tuyet voi|rat tot|thuc su tot|phan chan|thang hoa)\b/.test(norm)
   ) {
     return dark
       ? "bg-emerald-400/14 text-emerald-300"
@@ -383,7 +645,7 @@ function getMoraleToneClass(moraleText?: string, morale?: number, dark?: boolean
   }
   if (
     (typeof morale === "number" && morale >= 11) ||
-    /\b(good|fairly good|tot|kha tot|on dinh)\b/.test(norm)
+    /\b(good|fairly good|tot|kha tot|tuong doi tot|on dinh)\b/.test(norm)
   ) {
     return dark
       ? "bg-sky-400/14 text-sky-300"
@@ -391,7 +653,7 @@ function getMoraleToneClass(moraleText?: string, morale?: number, dark?: boolean
   }
   if (
     (typeof morale === "number" && morale > 0 && morale <= 6) ||
-    /\b(abysmal|very poor|poor|kem|te|rat te|suy sup|that vong)\b/.test(norm)
+    /\b(abysmal|very poor|poor|kem|hoi kem|kha kem|te|rat te|suy sup|that vong)\b/.test(norm)
   ) {
     return dark
       ? "bg-rose-400/14 text-rose-300"
@@ -413,11 +675,15 @@ function getMoraleSortScore(p: SquadPlayer): number | null {
   const norm = normalizeSearch(p.moraleText || "");
   if (!norm) return null;
   if (/\b(superb|tuyet voi|thang hoa)\b/.test(norm)) return 20;
-  if (/\b(very good|rat tot|phan chan)\b/.test(norm)) return 17;
+  if (/\b(very good|rat tot|thuc su tot|phan chan)\b/.test(norm)) return 17;
+  if (/\b(tuong doi tot)\b/.test(norm)) return 14;
   if (/\b(fairly good|kha tot)\b/.test(norm)) return 13;
   if (/\b(good|tot)\b/.test(norm)) return 15;
-  if (/\b(okay|ok|binh thuong|on dinh)\b/.test(norm)) return 10;
-  if (/\b(fairly poor|hoi kem)\b/.test(norm)) return 8;
+  if (/\b(kha on)\b/.test(norm)) return 11;
+  if (/\b(okay|ok|binh thuong|on dinh|on)\b/.test(norm)) return 10;
+  if (/\b(tam duoc)\b/.test(norm)) return 9;
+  if (/\b(fairly poor|hoi kem)\b/.test(norm)) return 7;
+  if (/\b(kha kem)\b/.test(norm)) return 5;
   if (/\b(very poor|rat te)\b/.test(norm)) return 4;
   if (/\b(poor|kem|te)\b/.test(norm)) return 6;
   if (/\b(abysmal|suy sup|that vong)\b/.test(norm)) return 2;
@@ -770,7 +1036,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
 
   // Persisted column customization for Players & Staff tables
   const playerCols = usePersistedColumns<PlayerColId>(
-    "fm27.cols.squad.players",
+    "fm27.cols.squad.players.v2",
     PLAYER_COLUMNS
   );
   const staffCols = usePersistedColumns<StaffColId>(
@@ -4422,7 +4688,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                     )}
 
                     {showPlayerCol("fitness") && (
-                      <th className="py-2 px-2 w-32 whitespace-nowrap">
+                      <th className="py-2 px-2 w-28 whitespace-nowrap">
                         <button
                           type="button"
                           onClick={() => toggleSort("fitness")}
@@ -4434,6 +4700,23 @@ export const SquadView: React.FC<SquadViewProps> = ({
                         >
                           <span>Thể lực</span>
                           {renderSortIcon("fitness")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showPlayerCol("morale") && (
+                      <th className="py-2 px-2 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => toggleSort("morale")}
+                          className={`group/sort inline-flex items-center gap-0.5 cursor-pointer transition ${
+                            sortBy === "morale"
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Tinh thần</span>
+                          {renderSortIcon("morale")}
                         </button>
                       </th>
                     )}
@@ -4468,23 +4751,6 @@ export const SquadView: React.FC<SquadViewProps> = ({
                         >
                           <span>Mệt mỏi</span>
                           {renderSortIcon("fatigue")}
-                        </button>
-                      </th>
-                    )}
-
-                    {showPlayerCol("morale") && (
-                      <th className="py-2 px-2 whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => toggleSort("morale")}
-                          className={`group/sort inline-flex items-center gap-0.5 cursor-pointer transition ${
-                            sortBy === "morale"
-                              ? "text-accent"
-                              : "hover:text-[var(--ink-primary)]"
-                          }`}
-                        >
-                          <span>Tinh thần</span>
-                          {renderSortIcon("morale")}
                         </button>
                       </th>
                     )}
@@ -4905,13 +5171,11 @@ export const SquadView: React.FC<SquadViewProps> = ({
                           </td>
                         )}
 
-                        {/* Condition / Sharpness / Morale Combined Cell */}
+                        {/* Single-Row Fitness Cell: [Condition Progress Bar] + [Sharpness Circle Ring] + Rich Hover Tooltip */}
                         {showPlayerCol("fitness") && (
-                          <td className="py-1.5 px-2">
+                          <td className="py-1.5 px-2 whitespace-nowrap">
                             {isZeroFitnessSentinel ||
-                            (condPct === null &&
-                              sharpPct === null &&
-                              !p.moraleText?.trim()) ? (
+                            (condPct === null && sharpPct === null) ? (
                               <span
                                 className="text-[11.5px] ink-muted"
                                 title="Thể lực không khả dụng"
@@ -4919,63 +5183,49 @@ export const SquadView: React.FC<SquadViewProps> = ({
                                 —
                               </span>
                             ) : (
-                              <div className="space-y-0.5">
-                                <div className="flex items-center gap-1.5">
-                                  {condPct !== null ? (
-                                    <div
-                                      className="flex items-center gap-1 flex-1 min-w-0"
-                                      title={`Thể lực: ${condPct}%${
-                                        sharpPct !== null
-                                          ? ` · Độ bén: ${sharpPct}%`
-                                          : ""
-                                      }`}
-                                    >
-                                      <div className="flex-1 h-[3.5px] rounded-full surface-well overflow-hidden min-w-[30px]">
-                                        <div
-                                          className={`h-full rounded-full ${getFitnessBarColor(
-                                            condPct,
-                                            dark
-                                          )}`}
-                                          style={{ width: `${condPct}%` }}
-                                        />
-                                      </div>
-                                      <span className="text-[10.5px] font-semibold tabular-nums ink-primary shrink-0 leading-none">
-                                        {condPct}%
-                                      </span>
-                                    </div>
-                                  ) : (
-                                    <span
-                                      className="text-[10.5px] font-medium tabular-nums ink-muted flex-1"
-                                      title="Thể lực không khả dụng"
-                                    >
-                                      —
-                                    </span>
-                                  )}
-                                  {sharpPct !== null && (
-                                    <span
-                                      title={`Độ bén trận đấu: ${sharpPct}%`}
-                                      className="text-[10px] font-medium tabular-nums ink-muted shrink-0 leading-none"
-                                    >
-                                      ĐB {sharpPct}%
-                                    </span>
-                                  )}
-                                </div>
+                              <FitnessCompactCell
+                                playerName={p.name}
+                                condPct={condPct}
+                                sharpPct={sharpPct}
+                                fatigue={p.fatigue}
+                                injured={injured}
+                                injuryText={p.injuryText}
+                                dark={dark}
+                              />
+                            )}
+                          </td>
+                        )}
 
-                                {p.moraleText?.trim() && (
-                                  <div className="leading-none">
-                                    <span
-                                      className={`inline-flex items-center px-1.5 py-0.5 rounded-[4px] text-[9.5px] font-semibold leading-none truncate max-w-[120px] ${getMoraleToneClass(
-                                        p.moraleText,
-                                        p.morale,
-                                        dark
-                                      )}`}
-                                      title={`Tinh thần: ${p.moraleText}`}
-                                    >
-                                      {p.moraleText}
-                                    </span>
-                                  </div>
-                                )}
-                              </div>
+                        {/* Dedicated Morale Column */}
+                        {showPlayerCol("morale") && (
+                          <td className="py-1.5 px-2 whitespace-nowrap">
+                            {p.moraleText?.trim() ? (
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded-[6px] text-[10.5px] font-semibold leading-none ${getMoraleToneClass(
+                                  p.moraleText,
+                                  p.morale,
+                                  dark
+                                )}`}
+                                title={
+                                  typeof p.morale === "number" && p.morale > 0
+                                    ? `Tinh thần: ${p.moraleText} (${p.morale}/20)`
+                                    : `Tinh thần: ${p.moraleText}`
+                                }
+                              >
+                                {p.moraleText}
+                              </span>
+                            ) : typeof p.morale === "number" && p.morale > 0 ? (
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded-[6px] text-[10.5px] font-semibold tabular-nums leading-none ${getMoraleToneClass(
+                                  undefined,
+                                  p.morale,
+                                  dark
+                                )}`}
+                              >
+                                {p.morale}/20
+                              </span>
+                            ) : (
+                              <span className="text-[11.5px] ink-muted">—</span>
                             )}
                           </td>
                         )}
@@ -4990,7 +5240,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                               >
                                 <div className="w-9 h-[3.5px] rounded-full surface-well overflow-hidden shrink-0">
                                   <div
-                                    className={`h-full rounded-full ${getFitnessBarColor(
+                                    className={`h-full rounded-full ${getSharpnessBarClass(
                                       sharpPct,
                                       dark
                                     )}`}
@@ -5031,40 +5281,6 @@ export const SquadView: React.FC<SquadViewProps> = ({
                                 }`}
                               >
                                 {p.fatigue}
-                              </span>
-                            ) : (
-                              <span className="text-[11.5px] ink-muted">—</span>
-                            )}
-                          </td>
-                        )}
-
-                        {/* Standalone Morale */}
-                        {showPlayerCol("morale") && (
-                          <td className="py-1.5 px-2 whitespace-nowrap">
-                            {p.moraleText?.trim() ? (
-                              <span
-                                className={`inline-flex items-center px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold leading-none ${getMoraleToneClass(
-                                  p.moraleText,
-                                  p.morale,
-                                  dark
-                                )}`}
-                                title={
-                                  typeof p.morale === "number" && p.morale > 0
-                                    ? `Tinh thần: ${p.moraleText} (${p.morale}/20)`
-                                    : `Tinh thần: ${p.moraleText}`
-                                }
-                              >
-                                {p.moraleText}
-                              </span>
-                            ) : typeof p.morale === "number" && p.morale > 0 ? (
-                              <span
-                                className={`inline-flex items-center px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold tabular-nums leading-none ${getMoraleToneClass(
-                                  undefined,
-                                  p.morale,
-                                  dark
-                                )}`}
-                              >
-                                {p.morale}/20
                               </span>
                             ) : (
                               <span className="text-[11.5px] ink-muted">—</span>
