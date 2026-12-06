@@ -2,6 +2,22 @@
 
 Real-time In-Game Editor, Advanced Genie Scout & Universal Mass Editor desktop suite for **Football Manager 27**, built with **Tauri v2 (Rust)**, **React 19 + TypeScript + Tailwind CSS v4**, and a **BepInEx 6 IL2CPP C# Bridge** (`127.0.0.1:27027`).
 
+![FM27 Studio — Player Editor & Season Report Card (Obsidian Dark)](docs/screenshots/player-season-stats-dark.png)
+
+## UI Showcase
+
+| Multi-Squad, U21/U18 & Club Staff Directory | Club Editor & Editable Dynamic Tables (Affiliates, Sponsors, Relations) |
+| :---: | :---: |
+| ![Multi-Squad & Staff Directory](docs/screenshots/squad-multi-team.png) | ![Club Editable Dynamic Tables](docs/screenshots/club-dynamic-tables.png) |
+
+| Direct Swap Players (`A ⇄ B`) & Future Transfers | Advanced Genie Scout & Wonderkids (Porcelain Light Mode) |
+| :---: | :---: |
+| ![Swap Players Modal](docs/screenshots/swap-players-modal.png) | ![Genie Scout Porcelain Light Mode](docs/screenshots/genie-scout-light.png) |
+
+| Season Analytics & Report Card (Porcelain Light Mode) |
+| :---: |
+| ![Season Analytics Porcelain Light Mode](docs/screenshots/season-stats-light.png) |
+
 ## Architecture
 
 ```text
@@ -12,6 +28,7 @@ fm27-studio/
 ├── app/                     # Tauri v2 + React 19 + Tailwind CSS v4 desktop app
 │   ├── src/                 # Frontend views, Dynamic Tables, Season Stats, Genie Scout, Vault, Freeze
 │   └── src-tauri/           # Rust HTTP/1.1 client, async atomic storage & window shell
+├── docs/screenshots/        # UI showcase screenshots (Obsidian Dark & Porcelain Light)
 └── Launch-FM27Studio.ps1    # Quick desktop launcher
 ```
 
