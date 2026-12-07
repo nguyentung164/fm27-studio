@@ -126,7 +126,7 @@ fm27-studio/
   - `gameDate` / `saveGuid`-scoped analytics cache makes repeat tab switches near-instant (**~50ms**).
   - Windows **Single Instance** guard prevents duplicate app windows and port conflicts.
 - **Bundled In-Game UI & Font Customizer (`font-switcher/`, v3.2.0)**:
-  - Live in-game BepInEx plugin (hotkey **`F8`** + topbar `Aa` icon) with **7 semi-condensed Vietnamese font families** (`Barlow Semi Condensed`, `Archivo Narrow`, `Encode Sans Condensed`, `Cabin Condensed`, `Cuprum`, `Roboto Condensed`, `Asap Condensed`), native TextCore font scaling/line-height/weight boost, full accent theming (including Jonukas skin overrides), solid/glass/translucent cards, custom wallpapers, border radius, tile/table density, and Fast UI — see [font-switcher/README.md](font-switcher/README.md).
+  - Live in-game BepInEx plugin (hotkey **`F8`** + topbar `Aa` icon) with **3 semi-condensed Vietnamese font families** (`Barlow Semi Condensed`, `Roboto Condensed`, `Asap Condensed`), native TextCore font scaling/line-height/weight boost, full accent theming (including Jonukas skin overrides), solid/glass/translucent cards, custom wallpapers, border radius, tile/table density, and Fast UI — see [font-switcher/README.md](font-switcher/README.md).
 
 ### Pro Intelligence & Core FMRTE Parity (v5.0 – v5.2)
 - **Coaching 5★ Optimizer**, **Save Health & Squad Audit ("Bác sĩ CLB")**, **Player Development Tracker (`Tăng trưởng`)**, **Find Similar Players ("Tìm truyền nhân / Bản sao")**, **Opposition Scout ("Soi đối thủ")**, and **Mini Floating Matchday HUD (`Ctrl+Shift+H`)**.

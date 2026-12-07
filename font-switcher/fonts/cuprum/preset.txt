@@ -1,3 +1,0 @@
-order=5
-name=Cuprum
-desc=Grotesk thanh gọn phong cách tạp chí bóng đá châu Âu, tỷ lệ khớp 99.8%

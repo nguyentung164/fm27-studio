@@ -1,3 +1,0 @@
-order=4
-name=Cabin Condensed
-desc=Humanist sans mềm mắt, khoảng cách chữ tương đương Barlow Semi Condensed

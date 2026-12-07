@@ -1,3 +1,0 @@
-order=2
-name=Archivo Narrow
-desc=Grotesque thể thao hiện đại, tỷ lệ chữ gần như trùng khớp Barlow Semi Condensed
