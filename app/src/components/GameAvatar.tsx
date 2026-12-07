@@ -21,7 +21,7 @@ import {
   type ImageStatusResponse,
 } from "../utils/gameImages";
 
-export type GameAvatarSize = "xs" | "sm" | "md" | "lg" | "xl";
+export type GameAvatarSize = "xs" | "sm" | "md" | "lg" | "xl" | "2xl";
 
 export interface GameAvatarProps {
   uid?: number | null;
@@ -52,6 +52,7 @@ const SIZE_PX: Record<GameAvatarSize, number> = {
   md: 36,
   lg: 48,
   xl: 64,
+  "2xl": 84,
 };
 
 const FONT_PX: Record<GameAvatarSize, number> = {
@@ -60,6 +61,7 @@ const FONT_PX: Record<GameAvatarSize, number> = {
   md: 12.5,
   lg: 15.5,
   xl: 20,
+  "2xl": 26,
 };
 
 const PERSON_RADIUS_CLASS: Record<GameAvatarSize, string> = {
@@ -68,6 +70,7 @@ const PERSON_RADIUS_CLASS: Record<GameAvatarSize, string> = {
   md: "rounded-full",
   lg: "rounded-xl",
   xl: "rounded-2xl",
+  "2xl": "rounded-2xl",
 };
 
 const NATION_RADIUS_CLASS: Record<GameAvatarSize, string> = {
@@ -76,6 +79,7 @@ const NATION_RADIUS_CLASS: Record<GameAvatarSize, string> = {
   md: "rounded-md",
   lg: "rounded-lg",
   xl: "rounded-xl",
+  "2xl": "rounded-2xl",
 };
 
 export const GameAvatar: React.FC<GameAvatarProps> = ({

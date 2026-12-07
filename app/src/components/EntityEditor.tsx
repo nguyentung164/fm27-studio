@@ -659,8 +659,8 @@ function EditorSkeleton() {
       {/* Compact Hero Skeleton */}
       <section className="surface-hero rounded-xl px-4 py-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
-          <div className="flex items-center gap-3 flex-1 min-w-0">
-            <div className="w-14 h-14 rounded-xl skeleton shrink-0" />
+          <div className="flex items-center gap-3.5 flex-1 min-w-0">
+            <div className="w-24 h-24 rounded-2xl skeleton shrink-0" />
             <div className="flex-1 min-w-0 space-y-2">
               <div className="flex items-center gap-1.5">
                 <div className="h-4 w-16 rounded-full skeleton" />
@@ -5171,39 +5171,69 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
          ================================================================= */}
       <section className="surface-hero rounded-xl px-4 py-3 relative">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 min-w-0">
-          <div className="flex items-center gap-3 min-w-0 flex-1">
-            {/* Compact CA/PA or Reputation Square Badge */}
+          <div className="flex items-center gap-4 min-w-0 flex-1">
+            {/* Large Hero Portrait / Club Logo / Competition Emblem Pedestal */}
             <div
-              className="surface-elevated w-14 h-14 rounded-xl shrink-0 flex flex-col items-center justify-center px-1"
+              className="surface-elevated w-24 h-24 rounded-2xl shrink-0 flex items-center justify-center p-1.5"
               title={
                 isPerson
-                  ? `Current Ability ${liveCa} · Potential Ability ${paBadge.label}`
-                  : `Danh tiếng: ${liveRep.toLocaleString("en-US")}`
+                  ? `${entity.name} · CA ${liveCa} · PA ${paBadge.label}`
+                  : `${entity.name} · Danh tiếng ${liveRep.toLocaleString("en-US")}`
               }
             >
-              <span className="text-xl leading-none font-bold tracking-tight tabular-nums text-accent">
-                {isPerson
-                  ? liveCa
-                  : liveRep >= 1000
-                  ? `${(liveRep / 1000).toFixed(1)}k`
-                  : liveRep}
-              </span>
-              <span
-                className={`font-semibold ink-secondary mt-1 tracking-tight tabular-nums leading-none ${
-                  isPerson ? "text-[10.5px] uppercase" : "text-[9.5px]"
-                }`}
-              >
-                {isPerson ? `PA ${livePa}` : "Danh tiếng"}
-              </span>
+              <GameAvatar
+                uid={entity.uid}
+                refKey={entity.refKey}
+                name={entity.name}
+                kind={
+                  entity.kind === "club"
+                    ? "club"
+                    : entity.kind === "competition"
+                    ? "competition"
+                    : entity.kind === "nation" || entity.kind === "national_team"
+                    ? "nation"
+                    : "person"
+                }
+                size="2xl"
+                dark={dark}
+                enabled={connected}
+              />
             </div>
 
-            {/* Entity Identity + Inline Best-Role Pills + Single-Row Grouped Action Bar */}
+            {/* Entity Identity + Inline CA/PA or Reputation Pills + Action Bar */}
             <div className="min-w-0 flex-1 space-y-1.5">
               {/* Top Meta Row: Identity Left + System Utilities (Preset & Reload) Right */}
               <div className="flex items-center justify-between gap-2 min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] font-medium ink-secondary min-w-0">
                   <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent font-semibold">
                     {entityKindLabel}
+                  </span>
+
+                  {/* Compact CA/PA or Reputation Stat Pill */}
+                  <span
+                    className="surface-elevated inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold tabular-nums"
+                    title={
+                      isPerson
+                        ? `Current Ability ${liveCa} · Potential Ability ${paBadge.label}`
+                        : `Danh tiếng: ${liveRep.toLocaleString("en-US")}`
+                    }
+                  >
+                    {isPerson ? (
+                      <>
+                        <span className="ink-muted">CA</span>
+                        <span className="text-accent font-bold">{liveCa}</span>
+                        <span className="ink-muted">·</span>
+                        <span className="ink-muted">PA</span>
+                        <span className="ink-primary font-bold">{livePa}</span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="ink-muted">Danh tiếng</span>
+                        <span className="text-accent font-bold">
+                          {liveRep.toLocaleString("en-US")}
+                        </span>
+                      </>
+                    )}
                   </span>
 
                   {/* Copyable UID Pill */}
@@ -5290,50 +5320,31 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 </div>
               </div>
 
-              {/* Entity Name + Official FM27 Face / Logo / Kits + Inline Best-Role Pills */}
+              {/* Entity Name + Official FM27 Club Kits + Inline Best-Role Pills */}
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 min-w-0">
-                <div className="flex items-center gap-2 shrink-0">
-                  <GameAvatar
-                    uid={entity.uid}
-                    refKey={entity.refKey}
-                    name={entity.name}
-                    kind={
-                      entity.kind === "club"
-                        ? "club"
-                        : entity.kind === "competition"
-                        ? "competition"
-                        : entity.kind === "nation"
-                        ? "nation"
-                        : "person"
-                    }
-                    size="lg"
-                    dark={dark}
-                    enabled={connected}
-                  />
-                  {entity.kind === "club" && (
-                    <div className="flex items-center gap-1 shrink-0">
-                      <GameAvatar
-                        uid={entity.uid}
-                        name={entity.name}
-                        kind="kit"
-                        size="md"
-                        dark={dark}
-                        enabled={connected}
-                      />
-                      <GameAvatar
-                        uid={entity.uid}
-                        name={entity.name}
-                        kind="kit_away"
-                        size="md"
-                        dark={dark}
-                        enabled={connected}
-                      />
-                    </div>
-                  )}
-                </div>
-                <h1 className="text-lg md:text-xl font-bold leading-tight tracking-[-0.02em] ink-primary truncate max-w-full">
+                <h1 className="text-xl md:text-2xl font-bold leading-tight tracking-[-0.02em] ink-primary truncate max-w-full">
                   {entity.name}
                 </h1>
+                {entity.kind === "club" && (
+                  <div className="flex items-center gap-1 shrink-0">
+                    <GameAvatar
+                      uid={entity.uid}
+                      name={entity.name}
+                      kind="kit"
+                      size="md"
+                      dark={dark}
+                      enabled={connected}
+                    />
+                    <GameAvatar
+                      uid={entity.uid}
+                      name={entity.name}
+                      kind="kit_away"
+                      size="md"
+                      dark={dark}
+                      enabled={connected}
+                    />
+                  </div>
+                )}
 
                 {isPlayer &&
                   attrLoad &&
