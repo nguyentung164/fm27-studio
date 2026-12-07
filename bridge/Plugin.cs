@@ -25,10 +25,10 @@ using UnityEngine;
 
 namespace FM27StudioBridge
 {
-    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "6.0.5")]
+    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "6.0.6")]
     public class Plugin : BasePlugin
     {
-        internal const string BridgeVersion = "6.0.5";
+        internal const string BridgeVersion = "6.0.6";
         internal static readonly string[] BridgeCapabilities = new[]
         {
             "date", "color", "dynamic_ref", "batch_set", "reactive_readback",
@@ -39,7 +39,7 @@ namespace FM27StudioBridge
             "coaching_stars", "club_audit", "similar_players", "opposition_scout",
             "smart_scout", "bargains", "extended_db_tables", "tactics",
             "datahub", "live_match", "finances", "dynamics", "fixtures", "game_images",
-            "multi_write_refresh"
+            "multi_write_refresh", "turbo_write_refresh"
         };
         private const long MaxLogFileBytes = 2L * 1024L * 1024L;
         internal static ManualLogSource Logger;
@@ -3627,6 +3627,12 @@ namespace FM27StudioBridge
         }
     }
 
+    internal struct SectionTreeHop
+    {
+        public string ListProp; // "Sections" | "SegmentedSections" (or groupName at hop 0)
+        public int Index;
+    }
+
     internal static class WriteRefreshPathHelper
     {
         public static bool IsPathAncestorOrMatch(string curPath, string targetPath)
@@ -3649,6 +3655,54 @@ namespace FM27StudioBridge
         public static bool IsUsableOption(string valueStr, string labelStr)
         {
             return !string.IsNullOrWhiteSpace(valueStr) || !string.IsNullOrWhiteSpace(labelStr);
+        }
+
+        private static bool TryParseNormBool(string s, out bool val)
+        {
+            val = false;
+            if (string.IsNullOrWhiteSpace(s)) return false;
+            string t = s.Trim();
+            if (t.Equals("true", StringComparison.OrdinalIgnoreCase) || t == "1") { val = true; return true; }
+            if (t.Equals("false", StringComparison.OrdinalIgnoreCase) || t == "0") { val = false; return true; }
+            return false;
+        }
+
+        /// <summary>
+        /// Detects when FM27 C++ silently ignored a write (requested value differs from pre-write value,
+        /// yet readback remained identically equal to the pre-write value — NOT clamped to a different value).
+        /// </summary>
+        public static bool LooksSilentlyDropped(string kind, string preVal, string requestedVal, string readbackVal)
+        {
+            if (string.IsNullOrWhiteSpace(kind)
+                || string.IsNullOrWhiteSpace(preVal)
+                || string.IsNullOrWhiteSpace(requestedVal)
+                || string.IsNullOrWhiteSpace(readbackVal))
+                return false;
+
+            string k = kind.Trim().ToLowerInvariant();
+            if (k == "number" || k == "cash")
+            {
+                if (double.TryParse(preVal.Trim(), NumberStyles.Float | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out double preD)
+                    && double.TryParse(requestedVal.Trim(), NumberStyles.Float | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out double reqD)
+                    && double.TryParse(readbackVal.Trim(), NumberStyles.Float | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out double rbD))
+                {
+                    return Math.Abs(reqD - preD) > 1e-6 && Math.Abs(rbD - preD) <= 1e-6;
+                }
+                return false;
+            }
+
+            if (k == "boolean")
+            {
+                if (TryParseNormBool(preVal, out bool preB)
+                    && TryParseNormBool(requestedVal, out bool reqB)
+                    && TryParseNormBool(readbackVal, out bool rbB))
+                {
+                    return reqB != preB && rbB == preB;
+                }
+                return false;
+            }
+
+            return false;
         }
     }
 
@@ -3911,6 +3965,8 @@ namespace FM27StudioBridge
         public string DateTypeName; // GameDate | SI.Core.DateTime | ""
         public string FieldPersistentId;
         public int PathNameOccurrence;
+        public SectionTreeHop[] TreeHops;
+        public int LeafIndex = -1;
         public bool IsTableCell;
         public string Value;
         public string DisplayValue;
@@ -5020,6 +5076,9 @@ namespace FM27StudioBridge
 
         private readonly Queue<Action> _shortlistQueue = new Queue<Action>();
         private bool _shortlistBusy = false;
+
+        private readonly Queue<Action> _writeQueue = new Queue<Action>();
+        private bool _writeBusy = false;
 
         private int _tempCounter = 0;
         private long _entitySessionCounter = 0;
@@ -11176,7 +11235,9 @@ namespace FM27StudioBridge
             ConcurrentBag<FieldRecord> bag,
             ConcurrentBag<TableRecord> tablesBag,
             Func<bool> isAborted,
-            Action onDone)
+            Action onDone,
+            SectionTreeHop[] parentHops = null,
+            string hopListProp = null)
         {
             if (sections == null || sections.Count == 0 || session.IsDisposed || isAborted())
             {
@@ -11184,7 +11245,8 @@ namespace FM27StudioBridge
                 return;
             }
 
-            var sectionsToWalk = new List<(EditorFieldReference secRef, string spid)>(sections.Count);
+            string curHopProp = !string.IsNullOrEmpty(hopListProp) ? hopListProp : groupName;
+            var sectionsToWalk = new List<(EditorFieldReference secRef, string spid, int rawIdx)>(sections.Count);
             for (int i = 0; i < sections.Count; i++)
             {
                 var secRef = sections[i];
@@ -11192,7 +11254,7 @@ namespace FM27StudioBridge
                 string spid = SafePersistentId(secRef);
                 if (!string.IsNullOrEmpty(spid) && ancestorSectionIds.Contains(spid))
                     continue;
-                sectionsToWalk.Add((secRef, spid));
+                sectionsToWalk.Add((secRef, spid, i));
             }
 
             if (sectionsToWalk.Count == 0)
@@ -11211,6 +11273,12 @@ namespace FM27StudioBridge
             {
                 var secRef = sectionsToWalk[i].secRef;
                 string spid = sectionsToWalk[i].spid;
+                int rawSecIdx = sectionsToWalk[i].rawIdx;
+                int parentLen = parentHops != null ? parentHops.Length : 0;
+                var curHops = new SectionTreeHop[parentLen + 1];
+                if (parentLen > 0) Array.Copy(parentHops, curHops, parentLen);
+                curHops[parentLen] = new SectionTreeHop { ListProp = curHopProp, Index = rawSecIdx };
+
                 try
                 {
                     // [v5.1.0] Pin section structural properties in session.Scope so FM27's C++ reactive tree
@@ -11248,22 +11316,19 @@ namespace FM27StudioBridge
                             var subSecs = vals.TryGetValue("Sections", out var stv) ? ExtractRefList(stv) : new List<EditorFieldReference>();
                             var segSecs = vals.TryGetValue("SegmentedSections", out var sgtv) ? ExtractRefList(sgtv) : new List<EditorFieldReference>();
 
-                            var children = new List<EditorFieldReference>(subSecs.Count + segSecs.Count);
-                            children.AddRange(subSecs);
-                            children.AddRange(segSecs);
-
                             int maxLeaves = Math.Min(fields.Count, MaxLeavesPerSection);
-                            var leavesToBind = new List<(EditorFieldReference fRef, string pid)>(maxLeaves);
+                            var leavesToBind = new List<(EditorFieldReference fRef, string pid, int rawLeafIdx)>(maxLeaves);
                             for (int j = 0; j < maxLeaves; j++)
                             {
                                 var fRef = fields[j];
                                 if (fRef == null) continue;
-                                leavesToBind.Add((fRef, SafePersistentId(fRef)));
+                                leavesToBind.Add((fRef, SafePersistentId(fRef), j));
                             }
 
                             bool doLeaves = leavesToBind.Count > 0;
-                            bool doChildren = children.Count > 0 && depth < maxDepth;
-                            int branches = (doLeaves ? 1 : 0) + (doChildren ? 1 : 0);
+                            bool doSubSecs = subSecs.Count > 0 && depth < maxDepth;
+                            bool doSegSecs = segSecs.Count > 0 && depth < maxDepth;
+                            int branches = (doLeaves ? 1 : 0) + (doSubSecs ? 1 : 0) + (doSegSecs ? 1 : 0);
 
                             if (branches == 0) return;
 
@@ -11286,9 +11351,10 @@ namespace FM27StudioBridge
                                 {
                                     var fRef = leavesToBind[j].fRef;
                                     string fPid = leavesToBind[j].pid;
+                                    int rawLeafIdx = leavesToBind[j].rawLeafIdx;
                                     try
                                     {
-                                        BindLeafField(fRef, editorRef, ownerRef, session, groupName, curPath, fPid, secEditorMode, bag, tablesBag, isAborted, leafDone);
+                                        BindLeafField(fRef, editorRef, ownerRef, session, groupName, curPath, fPid, secEditorMode, bag, tablesBag, isAborted, leafDone, null, curHops, rawLeafIdx);
                                     }
                                     catch (Exception ex)
                                     {
@@ -11298,17 +11364,32 @@ namespace FM27StudioBridge
                                 }
                             }
 
-                            if (doChildren)
+                            if (doSubSecs)
                             {
                                 var childAncestors = new HashSet<string>(ancestorSectionIds, StringComparer.Ordinal);
                                 if (!string.IsNullOrEmpty(spid)) childAncestors.Add(spid);
                                 try
                                 {
-                                    WalkSectionsCollect(children, editorRef, ownerRef, session, groupName, curPath, depth + 1, maxDepth, childAncestors, bag, tablesBag, isAborted, branchDone);
+                                    WalkSectionsCollect(subSecs, editorRef, ownerRef, session, groupName, curPath, depth + 1, maxDepth, childAncestors, bag, tablesBag, isAborted, branchDone, curHops, "Sections");
                                 }
                                 catch (Exception ex)
                                 {
-                                    Plugin.WriteLog("WalkSectionsCollect child dispatch error: " + ex.Message);
+                                    Plugin.WriteLog("WalkSectionsCollect subSecs dispatch error: " + ex.Message);
+                                    branchDone();
+                                }
+                            }
+
+                            if (doSegSecs)
+                            {
+                                var childAncestors = new HashSet<string>(ancestorSectionIds, StringComparer.Ordinal);
+                                if (!string.IsNullOrEmpty(spid)) childAncestors.Add(spid);
+                                try
+                                {
+                                    WalkSectionsCollect(segSecs, editorRef, ownerRef, session, groupName, curPath, depth + 1, maxDepth, childAncestors, bag, tablesBag, isAborted, branchDone, curHops, "SegmentedSections");
+                                }
+                                catch (Exception ex)
+                                {
+                                    Plugin.WriteLog("WalkSectionsCollect segSecs dispatch error: " + ex.Message);
                                     branchDone();
                                 }
                             }
@@ -11430,7 +11511,9 @@ namespace FM27StudioBridge
             ConcurrentBag<TableRecord> tablesBag,
             Func<bool> isAborted,
             Action onDone,
-            BindingScope targetScope = null)
+            BindingScope targetScope = null,
+            SectionTreeHop[] treeHops = null,
+            int leafIndex = -1)
         {
             BindingScope effectiveScope = targetScope ?? session?.Scope;
             if (fRef == null || session == null || session.IsDisposed || effectiveScope == null || effectiveScope.IsDisposed || isAborted() || !EnsureSubsystems(out _))
@@ -11579,6 +11662,8 @@ namespace FM27StudioBridge
                     PathLabel = curPath,
                     Name = fName,
                     FieldPersistentId = fPid,
+                    TreeHops = treeHops,
+                    LeafIndex = leafIndex,
                     IsTableCell = targetScope != null,
                     FieldType = fieldType ?? -1,
                     DbTableType = dbTableType,
@@ -13561,11 +13646,62 @@ namespace FM27StudioBridge
                 return;
             }
 
-            maxTimer = RunDelayed(280, finishPhase);
+            maxTimer = RunDelayed(650, finishPhase);
             if (Volatile.Read(ref phaseDone) != 0) maxTimer.Cancelled = true;
         }
 
-        private void RefreshFieldHandleForWrite(FieldRecord targetRec, Action<bool, string> onDone)
+        private void EnqueueSerializedWrite(Action<Action> work)
+        {
+            Action run = () =>
+            {
+                int released = 0;
+                DelayedTask watchdog = null;
+                Action release = () =>
+                {
+                    if (Interlocked.Exchange(ref released, 1) != 0) return;
+                    var wd = Interlocked.Exchange(ref watchdog, null);
+                    if (wd != null) wd.Cancelled = true;
+                    if (_writeQueue.Count > 0)
+                    {
+                        var next = _writeQueue.Dequeue();
+                        _mainQueue.Enqueue(next);
+                    }
+                    else
+                    {
+                        _writeBusy = false;
+                    }
+                };
+
+                watchdog = RunDelayed(26000, () =>
+                {
+                    if (Volatile.Read(ref released) != 0) return;
+                    Plugin.WriteLog("EnqueueSerializedWrite watchdog released stalled write slot after 26s");
+                    release();
+                });
+
+                try
+                {
+                    work(release);
+                }
+                catch (Exception ex)
+                {
+                    Plugin.WriteLog("EnqueueSerializedWrite exception: " + ex);
+                    release();
+                }
+            };
+
+            if (_writeBusy)
+            {
+                _writeQueue.Enqueue(run);
+            }
+            else
+            {
+                _writeBusy = true;
+                run();
+            }
+        }
+
+        private void RefreshFieldHandleForWrite(FieldRecord targetRec, Action<bool, string> onDone, bool forceFullRefresh = false)
         {
             if (IsFieldSessionEvicted(targetRec))
             {
@@ -13604,21 +13740,27 @@ namespace FM27StudioBridge
                 else
                 {
                     try { freshScope.Dispose(_bindings); } catch { }
+                    // [v6.0.6] Automatic escalation: if fast path fails (unfocused frame hitch or stale EditorRef),
+                    // retry ONCE with full fresh ownerRef.Editor + 300ms settle + full walk before ever failing!
+                    if (!forceFullRefresh && !session.IsDisposed)
+                    {
+                        Plugin.WriteLog($"RefreshFieldHandleForWrite fast-path miss for '{targetRec.Name}' ({err}); escalating to full refresh");
+                        RefreshFieldHandleForWrite(targetRec, onDone, true);
+                        return;
+                    }
                     onDone(false, err);
                 }
             };
 
             int refreshSaveGen = Volatile.Read(ref _saveGeneration);
-            BindObjProps(ownerRef, new List<string> { "Editor" }, 500, true, (metaVals, _) =>
+
+            Action<EditorReference> proceedWithEditor = freshEditor =>
             {
                 if (session.IsDisposed || freshScope.IsDisposed || Volatile.Read(ref _saveGeneration) != refreshSaveGen)
                 {
                     finishRefresh(false, "Entity session expired during refresh");
                     return;
                 }
-
-                EditorReference freshEditor = null;
-                try { freshEditor = metaVals.TryGetValue("Editor", out var edTv) ? edTv?.Get()?.TryCast<EditorReference>() : null; } catch { }
                 if (freshEditor == null)
                 {
                     finishRefresh(false, "EditorReference unavailable during refresh");
@@ -13632,7 +13774,8 @@ namespace FM27StudioBridge
                 }
                 catch (Exception ex) { Plugin.WriteLog("RefreshFieldHandleForWrite RefreshIgeProperties warning: " + ex.Message); }
 
-                RunDelayed(280, () =>
+                int postEventDelayMs = forceFullRefresh ? 300 : 140;
+                RunDelayed(postEventDelayMs, () =>
                 {
                     if (session.IsDisposed || freshScope.IsDisposed || Volatile.Read(ref _saveGeneration) != refreshSaveGen)
                     {
@@ -13641,7 +13784,7 @@ namespace FM27StudioBridge
                     }
 
                     string grp = !string.IsNullOrEmpty(targetRec.SectionGroup) ? targetRec.SectionGroup : "Sections";
-                    BindObjProps(freshEditor, new List<string> { grp }, 600, true, (edVals, __) =>
+                    BindObjProps(freshEditor, new List<string> { grp }, forceFullRefresh ? 750 : 550, true, (edVals, __) =>
                     {
                         if (session.IsDisposed || freshScope.IsDisposed || Volatile.Read(ref _saveGeneration) != refreshSaveGen)
                         {
@@ -13656,162 +13799,381 @@ namespace FM27StudioBridge
                             return;
                         }
 
-                        EditorFieldReference pidMatch = null;
-                        var nameCandidates = new List<(int order, EditorFieldReference fRef)>();
-                        int candSeq = 0;
-                        var candLock = new object();
-
-                        Action<List<EditorFieldReference>, string, int, HashSet<string>, bool, Action> walkTargeted = null;
-                        walkTargeted = (sections, pathPrefix, depth, ancestors, strictPath, walkDone) =>
+                        // Fallback full/targeted section walk WITH instant pidMatch short-circuit
+                        Action runFallbackWalk = () =>
                         {
-                            if (sections == null || sections.Count == 0 || session.IsDisposed || freshScope.IsDisposed || Volatile.Read(ref pidMatch) != null)
-                            {
-                                walkDone();
-                                return;
-                            }
+                            EditorFieldReference pidMatch = null;
+                            var nameCandidates = new List<(int order, EditorFieldReference fRef)>();
+                            int candSeq = 0;
+                            var candLock = new object();
+                            int shortCircuited = 0;
 
-                            var toWalk = new List<(EditorFieldReference secRef, string spid)>(sections.Count);
-                            for (int i = 0; i < sections.Count; i++)
+                            Action pickAndBind = () =>
                             {
-                                var sRef = sections[i];
-                                if (sRef == null) continue;
-                                string spid = SafePersistentId(sRef);
-                                if (!string.IsNullOrEmpty(spid) && ancestors.Contains(spid)) continue;
-                                toWalk.Add((sRef, spid));
-                            }
-                            if (toWalk.Count == 0) { walkDone(); return; }
-
-                            int rem = toWalk.Count;
-                            Action oneDone = () => { if (Interlocked.Decrement(ref rem) == 0) walkDone(); };
-
-                            for (int i = 0; i < toWalk.Count; i++)
-                            {
-                                var secRef = toWalk[i].secRef;
-                                string spid = toWalk[i].spid;
-                                BindObjProps(secRef, new List<string> { "Name", "Fields", "Sections", "SegmentedSections" }, 450, true, (sVals, ___) =>
+                                if (Interlocked.Exchange(ref shortCircuited, 1) != 0) return;
+                                EditorFieldReference chosen = Volatile.Read(ref pidMatch);
+                                if (chosen == null)
                                 {
-                                    bool delegated = false;
-                                    try
+                                    lock (candLock)
                                     {
-                                        if (session.IsDisposed || freshScope.IsDisposed || Volatile.Read(ref pidMatch) != null) return;
-
-                                        string secName = TvToStr(sVals.GetValueOrDefault("Name"));
-                                        string curPath = string.IsNullOrEmpty(pathPrefix) ? secName : (string.IsNullOrEmpty(secName) ? pathPrefix : $"{pathPrefix} > {secName}");
-
-                                        if (strictPath && !WriteRefreshPathHelper.IsPathAncestorOrMatch(curPath, targetRec.PathLabel))
-                                            return;
-
-                                        var fields = sVals.TryGetValue("Fields", out var ftv) ? ExtractRefList(ftv) : new List<EditorFieldReference>();
-                                        var subSecs = sVals.TryGetValue("Sections", out var subtv) ? ExtractRefList(subtv) : new List<EditorFieldReference>();
-                                        var segSecs = sVals.TryGetValue("SegmentedSections", out var segtv) ? ExtractRefList(segtv) : new List<EditorFieldReference>();
-
-                                        bool exactPath = string.IsNullOrEmpty(targetRec.PathLabel)
-                                            || string.Equals(curPath, targetRec.PathLabel, StringComparison.OrdinalIgnoreCase);
-
-                                        // Check instant PersistentId match on leaves first!
-                                        if (fields.Count > 0 && !string.IsNullOrEmpty(targetRec.FieldPersistentId))
+                                        if (nameCandidates.Count > 0)
                                         {
+                                            nameCandidates.Sort((a, b) => a.order.CompareTo(b.order));
+                                            int occ = Math.Max(0, Math.Min(targetRec.PathNameOccurrence, nameCandidates.Count - 1));
+                                            chosen = nameCandidates[occ].fRef;
+                                        }
+                                    }
+                                }
+                                if (chosen == null)
+                                {
+                                    finishRefresh(false, $"Could not locate refreshed field '{targetRec.Name}'");
+                                    return;
+                                }
+                                RebindSingleFieldIntoRecord(chosen, freshEditor, freshScope, targetRec, finishRefresh);
+                            };
+
+                            Action<List<EditorFieldReference>, string, int, HashSet<string>, bool, Action> walkTargeted = null;
+                            walkTargeted = (sections, pathPrefix, depth, ancestors, strictPath, walkDone) =>
+                            {
+                                if (sections == null || sections.Count == 0 || session.IsDisposed || freshScope.IsDisposed || Volatile.Read(ref shortCircuited) != 0)
+                                {
+                                    walkDone();
+                                    return;
+                                }
+
+                                var toWalk = new List<(EditorFieldReference secRef, string spid)>(sections.Count);
+                                for (int i = 0; i < sections.Count; i++)
+                                {
+                                    var sRef = sections[i];
+                                    if (sRef == null) continue;
+                                    string spid = SafePersistentId(sRef);
+                                    if (!string.IsNullOrEmpty(spid) && ancestors.Contains(spid)) continue;
+                                    toWalk.Add((sRef, spid));
+                                }
+                                if (toWalk.Count == 0) { walkDone(); return; }
+
+                                int rem = toWalk.Count;
+                                Action oneDone = () => { if (Interlocked.Decrement(ref rem) == 0) walkDone(); };
+
+                                for (int i = 0; i < toWalk.Count; i++)
+                                {
+                                    var secRef = toWalk[i].secRef;
+                                    string spid = toWalk[i].spid;
+                                    BindObjProps(secRef, new List<string> { "Name", "Fields", "Sections", "SegmentedSections" }, 450, true, (sVals, ___) =>
+                                    {
+                                        bool delegated = false;
+                                        try
+                                        {
+                                            if (session.IsDisposed || freshScope.IsDisposed || Volatile.Read(ref shortCircuited) != 0) return;
+
+                                            string secName = TvToStr(sVals.GetValueOrDefault("Name"));
+                                            string curPath = string.IsNullOrEmpty(pathPrefix) ? secName : (string.IsNullOrEmpty(secName) ? pathPrefix : $"{pathPrefix} > {secName}");
+
+                                            if (strictPath && !WriteRefreshPathHelper.IsPathAncestorOrMatch(curPath, targetRec.PathLabel))
+                                                return;
+
+                                            var fields = sVals.TryGetValue("Fields", out var ftv) ? ExtractRefList(ftv) : new List<EditorFieldReference>();
+                                            var subSecs = sVals.TryGetValue("Sections", out var subtv) ? ExtractRefList(subtv) : new List<EditorFieldReference>();
+                                            var segSecs = sVals.TryGetValue("SegmentedSections", out var segtv) ? ExtractRefList(segtv) : new List<EditorFieldReference>();
+
+                                            bool exactPath = string.IsNullOrEmpty(targetRec.PathLabel)
+                                                || string.Equals(curPath, targetRec.PathLabel, StringComparison.OrdinalIgnoreCase);
+
+                                            // Instant PersistentId match -> short-circuit immediately without waiting for sibling sections!
+                                            if (fields.Count > 0 && !string.IsNullOrEmpty(targetRec.FieldPersistentId))
+                                            {
+                                                for (int j = 0; j < fields.Count; j++)
+                                                {
+                                                    var lf = fields[j];
+                                                    if (lf != null && string.Equals(SafePersistentId(lf), targetRec.FieldPersistentId, StringComparison.Ordinal))
+                                                    {
+                                                        if (Interlocked.CompareExchange(ref pidMatch, lf, null) == null)
+                                                            pickAndBind();
+                                                        return;
+                                                    }
+                                                }
+                                            }
+
+                                            bool inspectNames = fields.Count > 0 && (exactPath || !strictPath) && !string.IsNullOrEmpty(targetRec.Name);
+                                            var children = new List<EditorFieldReference>(subSecs.Count + segSecs.Count);
+                                            children.AddRange(subSecs);
+                                            children.AddRange(segSecs);
+                                            bool walkChildren = children.Count > 0 && depth < 4;
+
+                                            int branches = (inspectNames ? 1 : 0) + (walkChildren ? 1 : 0);
+                                            if (branches == 0) return;
+                                            delegated = true;
+                                            Action bDone = () => { if (Interlocked.Decrement(ref branches) == 0) oneDone(); };
+
+                                            if (inspectNames)
+                                            {
+                                                int lCount = Math.Min(fields.Count, MaxLeavesPerSection);
+                                                int lRem = lCount;
+                                                Action lDone = () => { if (Interlocked.Decrement(ref lRem) == 0) bDone(); };
+                                                for (int j = 0; j < lCount; j++)
+                                                {
+                                                    var lf = fields[j];
+                                                    int seqSlot = Interlocked.Increment(ref candSeq);
+                                                    if (lf == null) { lDone(); continue; }
+                                                    BindObjProps(lf, new List<string> { "Name" }, 300, false, (nv, ____) =>
+                                                    {
+                                                        try
+                                                        {
+                                                            string nm = TvToStr(nv.GetValueOrDefault("Name"));
+                                                            if (string.Equals(nm, targetRec.Name, StringComparison.OrdinalIgnoreCase))
+                                                            {
+                                                                lock (candLock) nameCandidates.Add((seqSlot, lf));
+                                                            }
+                                                        }
+                                                        catch { }
+                                                        finally { lDone(); }
+                                                    });
+                                                }
+                                            }
+
+                                            if (walkChildren)
+                                            {
+                                                var nextAnc = new HashSet<string>(ancestors, StringComparer.Ordinal);
+                                                if (!string.IsNullOrEmpty(spid)) nextAnc.Add(spid);
+                                                walkTargeted(children, curPath, depth + 1, nextAnc, strictPath, bDone);
+                                            }
+                                        }
+                                        catch (Exception ex) { Plugin.WriteLog("RefreshFieldHandleForWrite walk error: " + ex.Message); }
+                                        finally { if (!delegated) oneDone(); }
+                                    }, freshScope);
+                                }
+                            };
+
+                            walkTargeted(topList, "", 0, new HashSet<string>(StringComparer.Ordinal), true, () =>
+                            {
+                                if (Volatile.Read(ref shortCircuited) != 0) return;
+                                bool found;
+                                lock (candLock) found = Volatile.Read(ref pidMatch) != null || nameCandidates.Count > 0;
+                                if (found)
+                                {
+                                    pickAndBind();
+                                }
+                                else
+                                {
+                                    walkTargeted(topList, "", 0, new HashSet<string>(StringComparer.Ordinal), false, pickAndBind);
+                                }
+                            });
+                        };
+
+                        // [v6.0.6] O(depth) Direct Tree-Coordinate Fast-Path:
+                        // Jump straight to targetRec.TreeHops -> targetRec.LeafIndex, binding ONLY 1 property per hop!
+                        var hops = targetRec.TreeHops;
+                        if (!forceFullRefresh && hops != null && hops.Length > 0 && targetRec.LeafIndex >= 0
+                            && hops[0].Index >= 0 && hops[0].Index < topList.Count && topList[hops[0].Index] != null)
+                        {
+                            Action<EditorFieldReference, int> jumpHop = null;
+                            jumpHop = (curSec, hopIdx) =>
+                            {
+                                if (session.IsDisposed || freshScope.IsDisposed || Volatile.Read(ref _saveGeneration) != refreshSaveGen)
+                                {
+                                    finishRefresh(false, "Entity session expired during refresh");
+                                    return;
+                                }
+
+                                if (hopIdx >= hops.Length)
+                                {
+                                    // Final section node: bind ONLY "Fields" (1 property, settles in ~30ms!)
+                                    BindObjProps(curSec, new List<string> { "Fields" }, 350, true, (fv, ___) =>
+                                    {
+                                        if (session.IsDisposed || freshScope.IsDisposed || Volatile.Read(ref _saveGeneration) != refreshSaveGen)
+                                        {
+                                            finishRefresh(false, "Entity session expired during refresh");
+                                            return;
+                                        }
+                                        var fields = fv.TryGetValue("Fields", out var ftv) ? ExtractRefList(ftv) : new List<EditorFieldReference>();
+                                        if (fields.Count == 0)
+                                        {
+                                            runFallbackWalk();
+                                            return;
+                                        }
+
+                                        // Check exact leaf index first, then scan this leaf list for exact PID (0ms!)
+                                        EditorFieldReference candidate = (targetRec.LeafIndex >= 0 && targetRec.LeafIndex < fields.Count)
+                                            ? fields[targetRec.LeafIndex]
+                                            : null;
+
+                                        if (!string.IsNullOrEmpty(targetRec.FieldPersistentId))
+                                        {
+                                            if (candidate != null && string.Equals(SafePersistentId(candidate), targetRec.FieldPersistentId, StringComparison.Ordinal))
+                                            {
+                                                RebindSingleFieldIntoRecord(candidate, freshEditor, freshScope, targetRec, finishRefresh);
+                                                return;
+                                            }
                                             for (int j = 0; j < fields.Count; j++)
                                             {
                                                 var lf = fields[j];
                                                 if (lf != null && string.Equals(SafePersistentId(lf), targetRec.FieldPersistentId, StringComparison.Ordinal))
                                                 {
-                                                    Interlocked.CompareExchange(ref pidMatch, lf, null);
+                                                    targetRec.LeafIndex = j;
+                                                    RebindSingleFieldIntoRecord(lf, freshEditor, freshScope, targetRec, finishRefresh);
                                                     return;
                                                 }
                                             }
                                         }
 
-                                        bool inspectNames = fields.Count > 0 && (exactPath || !strictPath) && !string.IsNullOrEmpty(targetRec.Name);
-                                        var children = new List<EditorFieldReference>(subSecs.Count + segSecs.Count);
-                                        children.AddRange(subSecs);
-                                        children.AddRange(segSecs);
-                                        bool walkChildren = children.Count > 0 && depth < 4;
-
-                                        int branches = (inspectNames ? 1 : 0) + (walkChildren ? 1 : 0);
-                                        if (branches == 0) return;
-                                        delegated = true;
-                                        Action bDone = () => { if (Interlocked.Decrement(ref branches) == 0) oneDone(); };
-
-                                        if (inspectNames)
+                                        // PID absent or rotated: verify single candidate's Name in 1 tiny bind (~30ms)
+                                        if (candidate != null && !string.IsNullOrEmpty(targetRec.Name))
                                         {
-                                            int lCount = Math.Min(fields.Count, MaxLeavesPerSection);
-                                            int lRem = lCount;
-                                            Action lDone = () => { if (Interlocked.Decrement(ref lRem) == 0) bDone(); };
-                                            for (int j = 0; j < lCount; j++)
+                                            BindObjProps(candidate, new List<string> { "Name" }, 250, false, (nv, ____) =>
                                             {
-                                                var lf = fields[j];
-                                                int seqSlot = Interlocked.Increment(ref candSeq);
-                                                if (lf == null) { lDone(); continue; }
-                                                BindObjProps(lf, new List<string> { "Name" }, 300, false, (nv, ____) =>
+                                                string nm = TvToStr(nv.GetValueOrDefault("Name"));
+                                                if (string.Equals(nm, targetRec.Name, StringComparison.OrdinalIgnoreCase))
                                                 {
-                                                    try
-                                                    {
-                                                        string nm = TvToStr(nv.GetValueOrDefault("Name"));
-                                                        if (string.Equals(nm, targetRec.Name, StringComparison.OrdinalIgnoreCase))
-                                                        {
-                                                            lock (candLock) nameCandidates.Add((seqSlot, lf));
-                                                        }
-                                                    }
-                                                    catch { }
-                                                    finally { lDone(); }
-                                                });
-                                            }
+                                                    RebindSingleFieldIntoRecord(candidate, freshEditor, freshScope, targetRec, finishRefresh);
+                                                }
+                                                else
+                                                {
+                                                    runFallbackWalk();
+                                                }
+                                            });
+                                            return;
                                         }
 
-                                        if (walkChildren)
-                                        {
-                                            var nextAnc = new HashSet<string>(ancestors, StringComparer.Ordinal);
-                                            if (!string.IsNullOrEmpty(spid)) nextAnc.Add(spid);
-                                            walkTargeted(children, curPath, depth + 1, nextAnc, strictPath, bDone);
-                                        }
-                                    }
-                                    catch (Exception ex) { Plugin.WriteLog("RefreshFieldHandleForWrite walk error: " + ex.Message); }
-                                    finally { if (!delegated) oneDone(); }
-                                }, freshScope);
-                            }
-                        };
-
-                        Action pickAndBind = () =>
-                        {
-                            EditorFieldReference chosen = Volatile.Read(ref pidMatch);
-                            if (chosen == null)
-                            {
-                                lock (candLock)
-                                {
-                                    if (nameCandidates.Count > 0)
-                                    {
-                                        nameCandidates.Sort((a, b) => a.order.CompareTo(b.order));
-                                        int occ = Math.Max(0, Math.Min(targetRec.PathNameOccurrence, nameCandidates.Count - 1));
-                                        chosen = nameCandidates[occ].fRef;
-                                    }
+                                        runFallbackWalk();
+                                    }, freshScope);
+                                    return;
                                 }
-                            }
-                            if (chosen == null)
-                            {
-                                finishRefresh(false, $"Could not locate refreshed field '{targetRec.Name}'");
-                                return;
-                            }
-                            RebindSingleFieldIntoRecord(chosen, freshEditor, freshScope, targetRec, finishRefresh);
-                        };
 
-                        walkTargeted(topList, "", 0, new HashSet<string>(StringComparer.Ordinal), true, () =>
+                                // Intermediate section hop: bind ONLY the exact child list prop ("Sections" or "SegmentedSections")
+                                string nextProp = !string.IsNullOrEmpty(hops[hopIdx].ListProp) ? hops[hopIdx].ListProp : "Sections";
+                                int nextIdx = hops[hopIdx].Index;
+                                BindObjProps(curSec, new List<string> { nextProp }, 350, true, (sv, ___) =>
+                                {
+                                    if (session.IsDisposed || freshScope.IsDisposed || Volatile.Read(ref _saveGeneration) != refreshSaveGen)
+                                    {
+                                        finishRefresh(false, "Entity session expired during refresh");
+                                        return;
+                                    }
+                                    var nextList = sv.TryGetValue(nextProp, out var ntv) ? ExtractRefList(ntv) : new List<EditorFieldReference>();
+                                    if (nextIdx >= 0 && nextIdx < nextList.Count && nextList[nextIdx] != null)
+                                    {
+                                        jumpHop(nextList[nextIdx], hopIdx + 1);
+                                    }
+                                    else
+                                    {
+                                        runFallbackWalk();
+                                    }
+                                }, freshScope);
+                            };
+
+                            jumpHop(topList[hops[0].Index], 1);
+                        }
+                        else
                         {
-                            bool found;
-                            lock (candLock) found = Volatile.Read(ref pidMatch) != null || nameCandidates.Count > 0;
-                            if (found)
-                            {
-                                pickAndBind();
-                            }
-                            else
-                            {
-                                // Fallback: full section scan if path names shifted/were blank
-                                walkTargeted(topList, "", 0, new HashSet<string>(StringComparer.Ordinal), false, pickAndBind);
-                            }
-                        });
+                            runFallbackWalk();
+                        }
                     }, freshScope, SectionsSettleDebounceMs);
                 });
-            }, freshScope);
+            };
+
+            // [v6.0.6] Reuse cached session.EditorRef on fast path (saves ~60-100ms); re-bind ownerRef.Editor on full refresh
+            if (!forceFullRefresh && session.EditorRef != null)
+            {
+                proceedWithEditor(session.EditorRef);
+            }
+            else
+            {
+                BindObjProps(ownerRef, new List<string> { "Editor" }, 550, true, (metaVals, _) =>
+                {
+                    EditorReference freshEditor = null;
+                    try { freshEditor = metaVals.TryGetValue("Editor", out var edTv) ? edTv?.Get()?.TryCast<EditorReference>() : null; } catch { }
+                    proceedWithEditor(freshEditor);
+                }, freshScope);
+            }
+        }
+
+        // [v6.0.6] Shared single-field commit with automatic handle refresh & silent-drop self-healing retry
+        private void ExecuteFieldWriteWithAutoHeal(
+            FieldRecord rec,
+            string val,
+            Action<bool, string, string, string, string> onDone)
+        {
+            string preVal = rec.Value ?? "";
+
+            Action<int> runAttempt = null;
+            runAttempt = attempt =>
+            {
+                if (IsFieldSessionEvicted(rec))
+                {
+                    onDone(false, "", "", "Entity session expired; reload the entity", "session_evicted");
+                    return;
+                }
+
+                Action doApply = () =>
+                {
+                    if (!ApplySingleFieldWrite(rec, val, out var err, out var errCode))
+                    {
+                        if (attempt == 0 && !rec.IsTableCell && !string.Equals(errCode, "session_evicted", StringComparison.Ordinal) && rec.OwnerSession != null && !rec.OwnerSession.IsDisposed)
+                        {
+                            rec.OwnerSession.NeedsWriteRefresh = true;
+                            runAttempt(1);
+                            return;
+                        }
+                        onDone(false, "", "", err, errCode);
+                        return;
+                    }
+
+                    if (!rec.IsTableCell && rec.OwnerSession != null)
+                        rec.OwnerSession.NeedsWriteRefresh = true;
+
+                    WaitForWriteSettle(new List<FieldRecord> { rec }, () =>
+                    {
+                        string currentVal = val;
+                        string currentDisplay = val;
+                        try
+                        {
+                            ReadBackFieldSync(rec, val, out currentVal, out currentDisplay);
+                        }
+                        catch (Exception ex)
+                        {
+                            Plugin.WriteLog($"ExecuteFieldWriteWithAutoHeal readback warning ({rec.Name}): {ex.Message}");
+                            currentVal = val;
+                            currentDisplay = val;
+                        }
+
+                        // [v6.0.6] Silent-drop self-healing: if C++ ignored a numeric/cash/bool write and returned unchanged preVal,
+                        // force a full fresh handle refresh and retry ONCE transparently!
+                        if (attempt == 0
+                            && !rec.IsTableCell
+                            && rec.OwnerSession != null
+                            && !rec.OwnerSession.IsDisposed
+                            && WriteRefreshPathHelper.LooksSilentlyDropped(rec.Kind, preVal, val, currentVal))
+                        {
+                            Plugin.WriteLog($"ExecuteFieldWriteWithAutoHeal: silent drop on '{rec.Name}' ({preVal} -> {val}, readback={currentVal}); auto-healing once...");
+                            rec.OwnerSession.NeedsWriteRefresh = true;
+                            runAttempt(1);
+                            return;
+                        }
+
+                        onDone(true, currentVal, currentDisplay, null, null);
+                    });
+                };
+
+                bool forceFull = attempt > 0;
+                if (forceFull || NeedsFieldHandleRefresh(rec))
+                {
+                    RefreshFieldHandleForWrite(rec, (refOk, refErr) =>
+                    {
+                        if (!refOk)
+                        {
+                            onDone(false, "", "", refErr ?? "Failed to refresh field handle", null);
+                            return;
+                        }
+                        doApply();
+                    }, forceFull);
+                }
+                else
+                {
+                    doApply();
+                }
+            };
+
+            runAttempt(0);
         }
 
         // ==================== /api/field/set ====================
@@ -13839,67 +14201,44 @@ namespace FM27StudioBridge
                 return;
             }
 
-            if (!_fieldMap.TryGetValue(id, out var rec))
+            EnqueueSerializedWrite(releaseWrite =>
             {
-                if (IsEvictedFieldId(id))
+                Action<string> finish = json =>
                 {
-                    onDone($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"code\":\"session_evicted\",\"error\":\"Entity session expired; reload the entity\"}}");
-                    return;
-                }
-                onDone($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"error\":{MiniJson.Esc("Unknown field id '" + id + "'")}}}");
-                return;
-            }
+                    releaseWrite();
+                    onDone(json);
+                };
 
-            if (IsFieldSessionEvicted(rec))
-            {
-                onDone($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"code\":\"session_evicted\",\"error\":\"Entity session expired; reload the entity\"}}");
-                return;
-            }
-
-            Action executeWrite = () =>
-            {
-                if (!ApplySingleFieldWrite(rec, val, out var err, out var errCode))
+                if (!_fieldMap.TryGetValue(id, out var rec))
                 {
-                    if (!string.IsNullOrEmpty(errCode))
-                        onDone($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"code\":{MiniJson.Esc(errCode)},\"error\":{MiniJson.Esc(err)}}}");
-                    else
-                        onDone($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"error\":{MiniJson.Esc(err)}}}");
-                    return;
-                }
-
-                if (!rec.IsTableCell && rec.OwnerSession != null)
-                    rec.OwnerSession.NeedsWriteRefresh = true;
-
-                WaitForWriteSettle(new List<FieldRecord> { rec }, () =>
-                {
-                    try
+                    if (IsEvictedFieldId(id))
                     {
-                        ReadBackFieldSync(rec, val, out string currentVal, out string currentDisplay);
-                        onDone($"{{\"ok\":true,\"id\":{MiniJson.Esc(id)},\"value\":{MiniJson.Esc(currentVal)},\"displayValue\":{MiniJson.Esc(currentDisplay)}}}");
-                    }
-                    catch (Exception ex)
-                    {
-                        onDone($"{{\"ok\":true,\"id\":{MiniJson.Esc(id)},\"value\":{MiniJson.Esc(val)},\"displayValue\":{MiniJson.Esc(val)},\"warning\":{MiniJson.Esc(ex.Message)}}}");
-                    }
-                });
-            };
-
-            if (NeedsFieldHandleRefresh(rec))
-            {
-                RefreshFieldHandleForWrite(rec, (refOk, refErr) =>
-                {
-                    if (!refOk)
-                    {
-                        onDone($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"error\":{MiniJson.Esc(refErr ?? "Failed to refresh field handle")}}}");
+                        finish($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"code\":\"session_evicted\",\"error\":\"Entity session expired; reload the entity\"}}");
                         return;
                     }
-                    executeWrite();
+                    finish($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"error\":{MiniJson.Esc("Unknown field id '" + id + "'")}}}");
+                    return;
+                }
+
+                if (IsFieldSessionEvicted(rec))
+                {
+                    finish($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"code\":\"session_evicted\",\"error\":\"Entity session expired; reload the entity\"}}");
+                    return;
+                }
+
+                ExecuteFieldWriteWithAutoHeal(rec, val, (ok, curVal, curDisp, err, errCode) =>
+                {
+                    if (!ok)
+                    {
+                        if (!string.IsNullOrEmpty(errCode))
+                            finish($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"code\":{MiniJson.Esc(errCode)},\"error\":{MiniJson.Esc(err)}}}");
+                        else
+                            finish($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"error\":{MiniJson.Esc(err)}}}");
+                        return;
+                    }
+                    finish($"{{\"ok\":true,\"id\":{MiniJson.Esc(id)},\"value\":{MiniJson.Esc(curVal)},\"displayValue\":{MiniJson.Esc(curDisp)}}}");
                 });
-            }
-            else
-            {
-                executeWrite();
-            }
+            });
         }
 
         // ==================== /api/fields/batch ====================
@@ -13915,132 +14254,95 @@ namespace FM27StudioBridge
 
             if (edits.Count == 0) { onDone("{\"ok\":true,\"applied\":0,\"total\":0,\"results\":[]}"); return; }
 
-            int total = edits.Count;
-            var resIds = new string[total];
-            var resOk = new bool[total];
-            var resVals = new string[total];
-            var resDisps = new string[total];
-            var resErrs = new string[total];
-            var resCodes = new string[total];
-
-            Action emitBatch = () =>
+            EnqueueSerializedWrite(releaseWrite =>
             {
-                int okCount = 0;
-                for (int i = 0; i < total; i++) if (resOk[i]) okCount++;
-                var sb = new StringBuilder();
-                sb.Append($"{{\"ok\":{(okCount > 0 ? "true" : "false")},\"applied\":{MiniJson.Num(okCount)},\"total\":{MiniJson.Num(total)},\"results\":[");
-                for (int i = 0; i < total; i++)
-                {
-                    if (i > 0) sb.Append(",");
-                    sb.Append($"{{\"id\":{MiniJson.Esc(resIds[i] ?? "")},\"ok\":{(resOk[i] ? "true" : "false")},\"value\":{MiniJson.Esc(resVals[i] ?? "")},\"displayValue\":{MiniJson.Esc(resDisps[i] ?? "")},\"error\":{MiniJson.Esc(resErrs[i])}");
-                    if (!string.IsNullOrEmpty(resCodes[i]))
-                        sb.Append($",\"code\":{MiniJson.Esc(resCodes[i])}");
-                    sb.Append("}");
-                }
-                sb.Append("]}");
-                onDone(sb.ToString());
-            };
+                int total = edits.Count;
+                var resIds = new string[total];
+                var resOk = new bool[total];
+                var resVals = new string[total];
+                var resDisps = new string[total];
+                var resErrs = new string[total];
+                var resCodes = new string[total];
 
-            // [v6.0.5] Execute edits sequentially, auto-refreshing stale EditorFieldReference handles
-            // after each commit on the same EntitySession so FM27 C++ persists 100% of fields!
-            Action<int> processNext = null;
-            processNext = idx =>
-            {
-                if (idx >= total)
+                Action emitBatch = () =>
                 {
-                    emitBatch();
-                    return;
-                }
+                    int okCount = 0;
+                    for (int i = 0; i < total; i++) if (resOk[i]) okCount++;
+                    var sb = new StringBuilder();
+                    sb.Append($"{{\"ok\":{(okCount > 0 ? "true" : "false")},\"applied\":{MiniJson.Num(okCount)},\"total\":{MiniJson.Num(total)},\"results\":[");
+                    for (int i = 0; i < total; i++)
+                    {
+                        if (i > 0) sb.Append(",");
+                        sb.Append($"{{\"id\":{MiniJson.Esc(resIds[i] ?? "")},\"ok\":{(resOk[i] ? "true" : "false")},\"value\":{MiniJson.Esc(resVals[i] ?? "")},\"displayValue\":{MiniJson.Esc(resDisps[i] ?? "")},\"error\":{MiniJson.Esc(resErrs[i])}");
+                        if (!string.IsNullOrEmpty(resCodes[i]))
+                            sb.Append($",\"code\":{MiniJson.Esc(resCodes[i])}");
+                        sb.Append("}");
+                    }
+                    sb.Append("]}");
+                    releaseWrite();
+                    onDone(sb.ToString());
+                };
 
-                var e = edits[idx];
-                string id = e.GetValueOrDefault("id") ?? e.GetValueOrDefault("fieldId");
-                resIds[idx] = id ?? "";
-                if (string.IsNullOrEmpty(id))
+                // [v6.0.6] Execute edits sequentially with turbo O(depth) handle refresh + silent-drop auto-heal
+                Action<int> processNext = null;
+                processNext = idx =>
                 {
-                    resErrs[idx] = "Missing 'id'";
-                    processNext(idx + 1);
-                    return;
-                }
-                if (!e.TryGetValue("value", out string val) || val == null)
-                {
-                    resErrs[idx] = "Missing 'value'";
-                    processNext(idx + 1);
-                    return;
-                }
-                if (!_fieldMap.TryGetValue(id, out var rec))
-                {
-                    if (IsEvictedFieldId(id))
+                    if (idx >= total)
+                    {
+                        emitBatch();
+                        return;
+                    }
+
+                    var e = edits[idx];
+                    string id = e.GetValueOrDefault("id") ?? e.GetValueOrDefault("fieldId");
+                    resIds[idx] = id ?? "";
+                    if (string.IsNullOrEmpty(id))
+                    {
+                        resErrs[idx] = "Missing 'id'";
+                        processNext(idx + 1);
+                        return;
+                    }
+                    if (!e.TryGetValue("value", out string val) || val == null)
+                    {
+                        resErrs[idx] = "Missing 'value'";
+                        processNext(idx + 1);
+                        return;
+                    }
+                    if (!_fieldMap.TryGetValue(id, out var rec))
+                    {
+                        if (IsEvictedFieldId(id))
+                        {
+                            resErrs[idx] = "Entity session expired; reload the entity";
+                            resCodes[idx] = "session_evicted";
+                        }
+                        else
+                        {
+                            resErrs[idx] = "Unknown field";
+                        }
+                        processNext(idx + 1);
+                        return;
+                    }
+                    if (IsFieldSessionEvicted(rec))
                     {
                         resErrs[idx] = "Entity session expired; reload the entity";
                         resCodes[idx] = "session_evicted";
-                    }
-                    else
-                    {
-                        resErrs[idx] = "Unknown field";
-                    }
-                    processNext(idx + 1);
-                    return;
-                }
-                if (IsFieldSessionEvicted(rec))
-                {
-                    resErrs[idx] = "Entity session expired; reload the entity";
-                    resCodes[idx] = "session_evicted";
-                    processNext(idx + 1);
-                    return;
-                }
-
-                Action doOneWrite = () =>
-                {
-                    bool ok = ApplySingleFieldWrite(rec, val, out var err, out var code);
-                    resOk[idx] = ok;
-                    resErrs[idx] = err;
-                    resCodes[idx] = code;
-                    if (!ok)
-                    {
                         processNext(idx + 1);
                         return;
                     }
 
-                    if (!rec.IsTableCell && rec.OwnerSession != null)
-                        rec.OwnerSession.NeedsWriteRefresh = true;
-
-                    WaitForWriteSettle(new List<FieldRecord> { rec }, () =>
+                    ExecuteFieldWriteWithAutoHeal(rec, val, (ok, curVal, curDisp, err, code) =>
                     {
-                        try
-                        {
-                            ReadBackFieldSync(rec, val, out resVals[idx], out resDisps[idx]);
-                        }
-                        catch (Exception ex)
-                        {
-                            Plugin.WriteLog($"HandleBatchFields readback[{idx}] error: {ex.Message}");
-                            resVals[idx] = val;
-                            resDisps[idx] = val;
-                        }
+                        resOk[idx] = ok;
+                        resVals[idx] = curVal;
+                        resDisps[idx] = curDisp;
+                        resErrs[idx] = err;
+                        resCodes[idx] = code;
                         processNext(idx + 1);
                     });
                 };
 
-                if (NeedsFieldHandleRefresh(rec))
-                {
-                    RefreshFieldHandleForWrite(rec, (refOk, refErr) =>
-                    {
-                        if (!refOk)
-                        {
-                            resOk[idx] = false;
-                            resErrs[idx] = refErr ?? "Failed to refresh field handle";
-                            processNext(idx + 1);
-                            return;
-                        }
-                        doOneWrite();
-                    });
-                }
-                else
-                {
-                    doOneWrite();
-                }
-            };
-
-            processNext(0);
+                processNext(0);
+            });
         }
 
         private string ResolvePropertyName(uint propId)
@@ -14455,92 +14757,101 @@ namespace FM27StudioBridge
                 return;
             }
 
-            if (!_fieldMap.TryGetValue(id, out var rec))
+            EnqueueSerializedWrite(releaseWrite =>
             {
-                if (IsEvictedFieldId(id))
+                Action<string> finishOpt = json =>
                 {
-                    onDone($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"code\":\"session_evicted\",\"error\":\"Entity session expired; reload the entity\"}}");
-                    return;
-                }
-                onDone($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"error\":{MiniJson.Esc("Unknown field id '" + id + "'")}}}");
-                return;
-            }
+                    releaseWrite();
+                    onDone(json);
+                };
 
-            if (IsFieldSessionEvicted(rec))
-            {
-                onDone($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"code\":\"session_evicted\",\"error\":\"Entity session expired; reload the entity\"}}");
-                return;
-            }
-
-            Action toggleOptional = () =>
-            {
-                if (rec.FieldRef == null)
+                if (!_fieldMap.TryGetValue(id, out var rec))
                 {
-                    onDone($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"error\":\"Field reference unavailable\"}}");
-                    return;
-                }
-
-                TouchSession(rec.OwnerSession);
-
-                var tmpScope = new BindingScope();
-                BindObjProps(rec.FieldRef, new List<string> { "IsOptionalFieldTicked" }, 350, true, (_, keys) =>
-                {
-                    try
+                    if (IsEvictedFieldId(id))
                     {
-                        if (!keys.TryGetValue("IsOptionalFieldTicked", out var k))
-                        {
-                            tmpScope.Dispose(_bindings);
-                            onDone($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"error\":\"Failed to bind IsOptionalFieldTicked\"}}");
-                            return;
-                        }
-
-                        var setKey = k;
-                        _bindings.Set(ref setKey, TypedValue.Create(ticked), Bindings.SetFlags.UpdateHandler | Bindings.SetFlags.ForceUpdateValue);
-                        if (!rec.IsTableCell && rec.OwnerSession != null)
-                            rec.OwnerSession.NeedsWriteRefresh = true;
-
-                        RunDelayed(200, () =>
-                        {
-                            bool readBack = ticked;
-                            try
-                            {
-                                var rk = k;
-                                var rtv = _bindings.Get(ref rk);
-                                if (rtv != null && !rtv.IsNull)
-                                    readBack = TvToBool(rtv);
-                            }
-                            catch { }
-                            finally
-                            {
-                                tmpScope.Dispose(_bindings);
-                            }
-                            onDone($"{{\"ok\":true,\"id\":{MiniJson.Esc(id)},\"ticked\":{(readBack ? "true" : "false")}}}");
-                        });
-                    }
-                    catch (Exception ex)
-                    {
-                        tmpScope.Dispose(_bindings);
-                        onDone($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"error\":{MiniJson.Esc(ex.Message)}}}");
-                    }
-                }, tmpScope);
-            };
-
-            if (NeedsFieldHandleRefresh(rec))
-            {
-                RefreshFieldHandleForWrite(rec, (refOk, refErr) =>
-                {
-                    if (!refOk)
-                    {
-                        onDone($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"error\":{MiniJson.Esc(refErr ?? "Failed to refresh field handle")}}}");
+                        finishOpt($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"code\":\"session_evicted\",\"error\":\"Entity session expired; reload the entity\"}}");
                         return;
                     }
+                    finishOpt($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"error\":{MiniJson.Esc("Unknown field id '" + id + "'")}}}");
+                    return;
+                }
+
+                if (IsFieldSessionEvicted(rec))
+                {
+                    finishOpt($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"code\":\"session_evicted\",\"error\":\"Entity session expired; reload the entity\"}}");
+                    return;
+                }
+
+                Action toggleOptional = () =>
+                {
+                    if (rec.FieldRef == null)
+                    {
+                        finishOpt($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"error\":\"Field reference unavailable\"}}");
+                        return;
+                    }
+
+                    TouchSession(rec.OwnerSession);
+
+                    var tmpScope = new BindingScope();
+                    BindObjProps(rec.FieldRef, new List<string> { "IsOptionalFieldTicked" }, 450, true, (_, keys) =>
+                    {
+                        try
+                        {
+                            if (!keys.TryGetValue("IsOptionalFieldTicked", out var k))
+                            {
+                                tmpScope.Dispose(_bindings);
+                                finishOpt($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"error\":\"Failed to bind IsOptionalFieldTicked\"}}");
+                                return;
+                            }
+
+                            var setKey = k;
+                            _bindings.Set(ref setKey, TypedValue.Create(ticked), Bindings.SetFlags.UpdateHandler | Bindings.SetFlags.ForceUpdateValue);
+                            if (!rec.IsTableCell && rec.OwnerSession != null)
+                                rec.OwnerSession.NeedsWriteRefresh = true;
+
+                            RunDelayed(200, () =>
+                            {
+                                bool readBack = ticked;
+                                try
+                                {
+                                    var rk = k;
+                                    var rtv = _bindings.Get(ref rk);
+                                    if (rtv != null && !rtv.IsNull)
+                                        readBack = TvToBool(rtv);
+                                }
+                                catch { }
+                                finally
+                                {
+                                    tmpScope.Dispose(_bindings);
+                                }
+                                finishOpt($"{{\"ok\":true,\"id\":{MiniJson.Esc(id)},\"ticked\":{(readBack ? "true" : "false")}}}");
+                            });
+                        }
+                        catch (Exception ex)
+                        {
+                            tmpScope.Dispose(_bindings);
+                            finishOpt($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"error\":{MiniJson.Esc(ex.Message)}}}");
+                        }
+                    }, tmpScope);
+                };
+
+                if (NeedsFieldHandleRefresh(rec))
+                {
+                    RefreshFieldHandleForWrite(rec, (refOk, refErr) =>
+                    {
+                        if (!refOk)
+                        {
+                            finishOpt($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"error\":{MiniJson.Esc(refErr ?? "Failed to refresh field handle")}}}");
+                            return;
+                        }
+                        toggleOptional();
+                    });
+                }
+                else
+                {
                     toggleOptional();
-                });
-            }
-            else
-            {
-                toggleOptional();
-            }
+                }
+            });
         }
 
         // ==================== Payload Conversion ====================

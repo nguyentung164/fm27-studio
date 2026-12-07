@@ -112,8 +112,9 @@ namespace BridgeTests
 
         private static void TestPluginVersionAndCapabilities()
         {
-            Equal("6.0.5", Plugin.BridgeVersion, "Plugin.BridgeVersion is 6.0.5");
+            Equal("6.0.6", Plugin.BridgeVersion, "Plugin.BridgeVersion is 6.0.6");
             Check(Plugin.BridgeCapabilities.Contains("multi_write_refresh"), "Capabilities include multi_write_refresh");
+            Check(Plugin.BridgeCapabilities.Contains("turbo_write_refresh"), "Capabilities include turbo_write_refresh");
             Check(Plugin.BridgeCapabilities.Contains("similar_players"), "Capabilities include similar_players");
             Check(Plugin.BridgeCapabilities.Contains("opposition_scout"), "Capabilities include opposition_scout");
             Check(Plugin.BridgeCapabilities.Contains("club_audit"), "Capabilities include club_audit");
@@ -1400,6 +1401,16 @@ namespace BridgeTests
             Equal(false, WriteRefreshPathHelper.IsUsableOption("", ""), "Blank option rejected");
             Equal(false, WriteRefreshPathHelper.IsUsableOption("  ", "  "), "Whitespace-only option rejected");
             Equal(true, WriteRefreshPathHelper.IsUsableOption("0", "Tóc đen"), "Valid option accepted");
+
+            // [v6.0.6] Silent-drop readback detection for automatic self-healing retry
+            Equal(true, WriteRefreshPathHelper.LooksSilentlyDropped("number", "13", "20", "13"), "Unchanged numeric readback detected as silent drop");
+            Equal(false, WriteRefreshPathHelper.LooksSilentlyDropped("number", "13", "20", "20"), "Accepted numeric write is NOT a silent drop");
+            Equal(false, WriteRefreshPathHelper.LooksSilentlyDropped("number", "13", "25", "20"), "Clamped numeric write (13->25->20) is NOT a silent drop");
+            Equal(false, WriteRefreshPathHelper.LooksSilentlyDropped("number", "20", "20", "20"), "No-op identical write is NOT a silent drop");
+            Equal(true, WriteRefreshPathHelper.LooksSilentlyDropped("cash", "1000000", "50000000", "1000000"), "Unchanged cash readback detected as silent drop");
+            Equal(true, WriteRefreshPathHelper.LooksSilentlyDropped("boolean", "false", "true", "false"), "Unchanged bool readback detected as silent drop");
+            Equal(false, WriteRefreshPathHelper.LooksSilentlyDropped("boolean", "false", "true", "true"), "Accepted bool write is NOT a silent drop");
+            Equal(false, WriteRefreshPathHelper.LooksSilentlyDropped("string", "Old", "New", "Old"), "String kind skipped from numeric/bool silent-drop check");
         }
     }
 }
