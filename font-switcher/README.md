@@ -1,0 +1,109 @@
+# FM27 UI & Font Customizer (`FM27FontSwitcher v3.1.0`)
+
+Plugin BepInEx 6 (Unity.IL2CPP) giúp **đổi font chữ tiếng Việt sắc nét**, tùy biến **màu nhấn (Accent)**, **nền giao diện / hình nền tùy chỉnh**, **kiểu thẻ kính mờ (Glass/Translucent)**, **độ bo góc**, **mật độ bảng** và **tốc độ hiệu ứng UI (Fast UI)** trực tiếp ngay bên trong **Football Manager 27** — không cần khởi động lại game.
+
+---
+
+## Tính năng chính
+
+- **Đổi Font In-Game (hỗ trợ đầy đủ dấu tiếng Việt)**:
+  - Hỗ trợ tách riêng Font nội dung (`body_font`) và Font tiêu đề (`heading_font`), tùy chỉnh cỡ chữ (`font_scale` `0.85..1.20`), độ đậm (`weight_boost`), độ dày nét SDF (`sdf_dilate`), khoảng cách chữ (`letter_spacing`) và chiều cao dòng (`line_height`).
+  - **4 bộ font thể thao đi kèm sẵn** (đủ 4 nét `400 / 500 / 600 / 700`):
+    1. **Barlow Semi Condensed** — gọn sắc nét, cân đối nhất cho cả tiêu đề & bảng chỉ số.
+    2. **Barlow Condensed** — hẹp cao hơn, dễ đọc trên màn hình nhiều cột.
+    3. **Yanone Kaffeesatz** — thanh mảnh, tối đa không gian hiển thị đội hình.
+    4. **Saira Condensed** — góc cạnh thể thao kiểu bảng tỷ số.
+- **Tùy biến giao diện FM27 trực tiếp**:
+  - **Màu nhấn (`accent_id`)**: `default`, `blue`, `red`, `emerald`, `gold`, `violet`, `silver`.
+  - **Chế độ nền (`bg_mode`)**: `default`, `oled`, `charcoal`, `midnight`, hoặc ảnh nền tùy chỉnh (`img:<tên_file>` kèm độ tối `bg_dim` `35%..90%` — đi kèm sẵn 2 ảnh nền trong `backgrounds/`).
+  - **Kiểu thẻ & Bo góc (`card_style` / `card_radius`)**: `default`, `solid`, `glass`, `translucent` & `sharp`, `medium`, `rounded`.
+  - **Độ tương phản chữ (`text_contrast`)**, **Mật độ bảng (`table_density`)**, **Fast UI (`fast_ui`)** và **Bảng màu chiến thuật (`tactics_palette`)**.
+- **Menu cài đặt ngay trong game**:
+  - Mở nhanh bằng phím tắt **`F8`** (tùy đổi sang `F6`, `F7`, `F8`, `F12` hoặc tắt `None`) hoặc bấm nút trên **topbar** (tự đồng bộ menu nếu có cài `JonukasSkinEnhanced`).
+
+---
+
+## Yêu cầu hệ thống
+
+- **Football Manager 27 (64-bit)** đã cài **BepInEx 6 (`Unity.IL2CPP` x64)** (đã chạy game ít nhất 1 lần để có `BepInEx\interop\`).
+- Nếu tự biên dịch từ mã nguồn: cần **Visual Studio 2022 Build Tools** (có Roslyn `csc.exe`).
+
+---
+
+## Cài đặt & Deploy nhanh
+
+### Cách 1: Build & Deploy tự động bằng PowerShell (Khuyến nghị)
+Đóng **Football Manager 27** (`fm.exe`) trước khi deploy, sau đó chạy từ thư mục gốc repo `fm27-studio`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\font-switcher\build.ps1 -Deploy
+```
+
+Nếu FM27 cài ở đường dẫn khác mặc định (`B:\_AntiDenuvo\Football Manager 27`), truyền thêm `-FmRoot`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\font-switcher\build.ps1 -Deploy -FmRoot "D:\Games\Football Manager 27"
+```
+
+Script sẽ tự động:
+1. Biên dịch `FM27FontSwitcher.cs` → `font-switcher\bin\FM27FontSwitcher.dll`.
+2. Sao lưu bản cũ (`.prev.bak`) và chép `FM27FontSwitcher.dll` vào `<FM27>\BepInEx\plugins\FM27FontSwitcher\`.
+3. Đồng bộ thư mục `fonts\` và `backgrounds\` (không xóa các font/ảnh bạn tự thêm và không ghi đè `settings.cfg` hiện có).
+
+### Cách 2: Chỉ biên dịch (không cần tắt game)
+```powershell
+powershell -ExecutionPolicy Bypass -File .\font-switcher\build.ps1
+```
+File biên dịch nằm tại `font-switcher\bin\FM27FontSwitcher.dll`.
+
+---
+
+## Thêm Font hoặc Hình nền tùy chỉnh
+
+### Thêm Font tiếng Việt mới
+1. Tạo thư mục con mới trong `<FM27>\BepInEx\plugins\FM27FontSwitcher\fonts\<id-font>\` (ví dụ `be-vietnam-pro`).
+2. Đặt các file `.ttf` theo độ đậm nét vào trong: `400.ttf` (Regular), `500.ttf` (Medium), `600.ttf` (SemiBold), `700.ttf` (Bold) *(tối thiểu cần `400.ttf` và `700.ttf`)*.
+3. Tạo file `preset.txt` mô tả hiển thị trong menu:
+   ```ini
+   order=5
+   name=Be Vietnam Pro
+   desc=Font hiện đại siêu rõ nét cho tiếng Việt
+   ```
+4. Mở lại game và bấm **`F8`** để chọn font mới.
+
+### Thêm Hình nền mới
+- Chép file `.jpg` hoặc `.png` vào `<FM27>\BepInEx\plugins\FM27FontSwitcher\backgrounds\`.
+- Vào game bấm **`F8`** → mục **Hình nền** sẽ tự nhận diện file mới kèm thanh chỉnh độ tối (`bg_dim`).
+
+---
+
+## Tham khảo tệp cấu hình `settings.cfg`
+
+Tệp mẫu nằm tại [settings.example.cfg](settings.example.cfg). Khi chạy game, cấu hình người dùng được lưu tại `<FM27>\BepInEx\plugins\FM27FontSwitcher\settings.cfg`:
+
+```ini
+# FM27 UI & Font Customizer v3.1.0 settings
+body_font=barlow-semi-condensed
+heading_font=barlow-semi-condensed
+split_fonts=false
+font_scale=1.10
+weight_boost=1
+sdf_dilate=0.00
+letter_spacing=-0.5
+line_height=1.00
+accent_id=red
+bg_mode=default
+bg_dim=55
+card_style=glass
+card_radius=default
+text_contrast=2
+table_density=1
+fast_ui=1
+tactics_palette=default
+show_topbar_button=true
+topbar_icon_size=18
+sync_jonukas_menu=true
+hotkey=F8
+panel_x=-1.0
+panel_y=-1.0
+```

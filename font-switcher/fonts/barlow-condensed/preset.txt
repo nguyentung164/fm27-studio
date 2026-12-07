@@ -1,0 +1,3 @@
+order=2
+name=Barlow Condensed
+desc=Tầm trung giữa Barlow Semi Condensed và Yanone — gọn cao, sắc nét dễ đọc

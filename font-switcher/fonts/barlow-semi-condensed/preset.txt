@@ -1,0 +1,3 @@
+order=1
+name=Barlow Semi Condensed
+desc=Phong thể thao gọn sắc nét — đồng bộ chuẩn #19 BRYAN MBEUMO

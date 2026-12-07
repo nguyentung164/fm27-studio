@@ -11,9 +11,11 @@ app/dist-ssr/
 app/src-tauri/target/
 app/src-tauri/gen/schemas/
 
-# Bridge build artifacts & local binaries
+# Bridge & Font Switcher build artifacts & local binaries
 bridge/bin/
 bridge/obj/
+font-switcher/bin/
+font-switcher/obj/
 *.exe
 *.dll
 *.pdb

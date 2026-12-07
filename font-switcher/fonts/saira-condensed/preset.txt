@@ -1,0 +1,3 @@
+order=4
+name=Saira Condensed
+desc=Góc cạnh thể thao kiểu bảng tỷ số, cực hợp giao diện FM27
