@@ -68,6 +68,7 @@ import {
   usePersistedColumns,
   type TableColumnDef,
 } from "./TableColumnPicker";
+import { SquadAgeCurveChart } from "./charts/SquadAgeCurveChart";
 
 export interface DashboardViewProps {
   status: StatusResponse | null;
@@ -2500,6 +2501,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         )}
       </section>
+
+      {/* Compact Squad Age & Peak Curve Overview */}
+      {isReady && effectiveSquad.length > 0 && (
+        <SquadAgeCurveChart
+          players={effectiveSquad}
+          dark={dark}
+          currencySymbol={currency}
+          onSelectPlayer={onOpenPlayer}
+          compact
+          collapsible
+          defaultCollapsed={false}
+        />
+      )}
 
       {/* Compact Safety & Protection Strip */}
       {hasProtection && (

@@ -28,6 +28,7 @@ import {
   WifiOff,
 } from "lucide-react";
 import { ClubCrest } from "./GameAvatar";
+import { PersonalityScatterChart } from "./charts/PersonalityScatterChart";
 import type { ClubAuditPlayer, SquadPlayer } from "../types";
 import {
   buildFallbackDynamicsFromSquad,
@@ -741,6 +742,13 @@ export function DynamicsView({
           </div>
         </div>
       </section>
+
+      {/* ==================== PERSONALITY & DRESSING ROOM SCATTER MAP ==================== */}
+      <PersonalityScatterChart
+        players={data.players}
+        dark={dark}
+        onOpenPlayer={onOpenEntity}
+      />
 
       {/* ==================== 3 SUB-TABS SWITCHER ==================== */}
       <div className="surface-well rounded-2xl p-1.5 flex flex-wrap gap-1.5">

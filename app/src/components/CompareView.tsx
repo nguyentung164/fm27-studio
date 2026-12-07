@@ -37,6 +37,10 @@ import {
 } from "../utils/fieldMeta";
 import { cleanPathLabel, matchesQuery, normalizeSearch } from "../utils/text";
 import { AttributeRadar } from "./AttributeRadar";
+import {
+  AttributePizzaChart,
+  computePizzaData,
+} from "./charts/AttributePizzaChart";
 import { GameAvatar } from "./GameAvatar";
 
 export interface CompareViewProps {
@@ -1141,6 +1145,8 @@ export const CompareView: React.FC<CompareViewProps> = ({
   const [confirmClone, setConfirmClone] = useState(false);
   const [cloning, setCloning] = useState(false);
   const [hoveredAxisIdx, setHoveredAxisIdx] = useState<number>(-1);
+  const [chartMode, setChartMode] = useState<"radar" | "pizza">("radar");
+  const [hoveredPizzaIdx, setHoveredPizzaIdx] = useState<number>(-1);
 
   const loadEntityByRef = useCallback(
     (refKey: string): Promise<EntityResponse> =>
@@ -1213,6 +1219,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
   useEffect(() => {
     setConfirmClone(false);
     setHoveredAxisIdx(-1);
+    setHoveredPizzaIdx(-1);
   }, [refA, refB]);
 
   // Load both entities SEQUENTIALLY with in-memory ref cache via parent Bridge job queue
@@ -1433,6 +1440,34 @@ export const CompareView: React.FC<CompareViewProps> = ({
   const radarB = useMemo(
     () => (entityB ? computeRadarAxes(entityB, (f) => f.value, radarRole) : []),
     [entityB, radarRole]
+  );
+
+  const pizzaCohort = useMemo(
+    () => (scoutedPlayers ?? []).filter((item) => Boolean(item.attrValues)),
+    [scoutedPlayers]
+  );
+
+  const pizzaSummaryA = useMemo(
+    () =>
+      entityA
+        ? computePizzaData({
+            entity: entityA,
+            forceRole: radarRole,
+            cohort: pizzaCohort,
+          })
+        : null,
+    [entityA, radarRole, pizzaCohort]
+  );
+  const pizzaSummaryB = useMemo(
+    () =>
+      entityB
+        ? computePizzaData({
+            entity: entityB,
+            forceRole: radarRole,
+            cohort: pizzaCohort,
+          })
+        : null,
+    [entityB, radarRole, pizzaCohort]
   );
 
   const avgA = useMemo(() => computeCoreAverage(entityA), [entityA]);
@@ -2019,7 +2054,212 @@ export const CompareView: React.FC<CompareViewProps> = ({
               </div>
             </div>
 
-            {/* Hero Body: Exact Equal-Height Radar Well + 6 Interactive Axis Duel Rows */}
+            {/* Visual Mode Segmented Switcher: Radar 6 cạnh | Pizza 12 chỉ số */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5">
+              <div
+                role="tablist"
+                aria-label="Chế độ biểu đồ so sánh cầu thủ"
+                className="surface-well p-0.5 rounded-lg inline-flex items-center gap-0.5"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={chartMode === "radar"}
+                  onClick={() => setChartMode("radar")}
+                  className={`h-6.5 px-2.5 rounded-md text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                    chartMode === "radar"
+                      ? dark
+                        ? "surface-elevated text-accent"
+                        : "surface-card text-accent"
+                      : "ink-secondary hover:ink-primary"
+                  }`}
+                >
+                  Radar 6 cạnh
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={chartMode === "pizza"}
+                  onClick={() => setChartMode("pizza")}
+                  className={`h-6.5 px-2.5 rounded-md text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                    chartMode === "pizza"
+                      ? dark
+                        ? "surface-elevated text-accent"
+                        : "surface-card text-accent"
+                      : "ink-secondary hover:ink-primary"
+                  }`}
+                >
+                  Pizza 12 chỉ số
+                </button>
+              </div>
+
+              {chartMode === "pizza" && pizzaSummaryA && (
+                <span className="text-[11px] ink-muted tabular-nums">
+                  {pizzaSummaryA.usingCohort
+                    ? `Phân vị thực trong mẫu ${pizzaSummaryA.cohortSize} cầu thủ · Di chuột vào từng lát để đối chiếu`
+                    : "Phân vị chuẩn FM27 1–20 · Di chuột vào từng lát để đối chiếu trực diện"}
+                </span>
+              )}
+            </div>
+
+            {chartMode === "pizza" ? (
+              <div className="space-y-2.5 min-w-0 animate-enter">
+                {/* Side-by-Side 12-Slice FBref Percentile Pizza Charts */}
+                <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 items-stretch min-w-0">
+                  {/* Player A Pizza */}
+                  <div className="surface-well rounded-xl p-3 flex flex-col items-center gap-2 min-w-0">
+                    <div className="w-full flex items-center justify-between gap-2 px-1">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-accent-soft text-accent text-[10px] font-bold uppercase tracking-wider shrink-0">
+                          <span className="w-1.5 h-1.5 rounded-full bg-accent" />
+                          A
+                        </span>
+                        <span className="text-[12.5px] font-bold ink-primary truncate">
+                          {nameA}
+                        </span>
+                      </div>
+                      {pizzaSummaryA && pizzaSummaryA.avgPercentile > 0 && (
+                        <span className="px-2 py-0.5 rounded-md bg-accent-soft text-accent font-mono-code text-[10.5px] font-extrabold tabular-nums shrink-0">
+                          TB P{pizzaSummaryA.avgPercentile}
+                        </span>
+                      )}
+                    </div>
+                    <AttributePizzaChart
+                      entity={entityA}
+                      compareEntity={entityB}
+                      compareName={shortB}
+                      playerName={nameA}
+                      forceRole={radarRole}
+                      cohort={pizzaCohort}
+                      cohortLabel="So với mẫu Scout"
+                      size={270}
+                      dark={dark}
+                      showLegend={false}
+                      highlightedSliceIndex={hoveredPizzaIdx}
+                      onHoverSlice={setHoveredPizzaIdx}
+                    />
+                  </div>
+
+                  {/* Player B Pizza */}
+                  <div className="surface-well rounded-xl p-3 flex flex-col items-center gap-2 min-w-0">
+                    <div className="w-full flex items-center justify-between gap-2 px-1">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider shrink-0 ${skyBadge}`}
+                        >
+                          <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
+                          B
+                        </span>
+                        <span className="text-[12.5px] font-bold ink-primary truncate">
+                          {nameB}
+                        </span>
+                      </div>
+                      {pizzaSummaryB && pizzaSummaryB.avgPercentile > 0 && (
+                        <span
+                          className={`px-2 py-0.5 rounded-md font-mono-code text-[10.5px] font-extrabold tabular-nums shrink-0 ${skyBadge}`}
+                        >
+                          TB P{pizzaSummaryB.avgPercentile}
+                        </span>
+                      )}
+                    </div>
+                    <AttributePizzaChart
+                      entity={entityB}
+                      compareEntity={entityA}
+                      compareName={shortA}
+                      playerName={nameB}
+                      forceRole={radarRole}
+                      cohort={pizzaCohort}
+                      cohortLabel="So với mẫu Scout"
+                      size={270}
+                      dark={dark}
+                      showLegend={false}
+                      highlightedSliceIndex={hoveredPizzaIdx}
+                      onHoverSlice={setHoveredPizzaIdx}
+                    />
+                  </div>
+                </div>
+
+                {/* Shared Synchronized Pizza Legend & Live Hovered Slice Duel Strip */}
+                {pizzaSummaryA && pizzaSummaryB && (
+                  <div className="surface-well rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 min-w-0">
+                    {hoveredPizzaIdx >= 0 &&
+                    pizzaSummaryA.slices[hoveredPizzaIdx] &&
+                    pizzaSummaryB.slices[hoveredPizzaIdx] ? (
+                      (() => {
+                        const sA = pizzaSummaryA.slices[hoveredPizzaIdx];
+                        const sB = pizzaSummaryB.slices[hoveredPizzaIdx];
+                        const rawDiff = sA.rawValue - sB.rawValue;
+                        return (
+                          <div className="w-full flex flex-wrap items-center justify-between gap-2 text-[11.5px] tabular-nums">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className="w-2.5 h-2.5 rounded-full shrink-0"
+                                style={{ backgroundColor: sA.color }}
+                              />
+                              <span className="font-bold ink-primary">{sA.label}</span>
+                              <span className="ink-muted text-[10.5px]">
+                                ({sA.sectorLabel})
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2 font-mono-code">
+                              <span className="text-accent font-bold">
+                                {shortA}: {sA.rawValue}/20 (P{sA.percentile})
+                              </span>
+                              <span className="ink-muted">vs</span>
+                              <span
+                                className={`font-bold ${
+                                  dark ? "text-sky-400" : "text-sky-600"
+                                }`}
+                              >
+                                {shortB}: {sB.rawValue}/20 (P{sB.percentile})
+                              </span>
+                              {rawDiff !== 0 ? (
+                                <span
+                                  className={`px-1.5 py-0.5 rounded-md text-[10.5px] font-bold ${
+                                    rawDiff > 0 ? "bg-accent-soft text-accent" : skyBadge
+                                  }`}
+                                >
+                                  {rawDiff > 0
+                                    ? `A +${rawDiff}`
+                                    : `B +${Math.abs(rawDiff)}`}
+                                </span>
+                              ) : (
+                                <span className="surface-elevated px-1.5 py-0.5 rounded-md text-[10.5px] font-semibold ink-muted">
+                                  Hòa
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })()
+                    ) : (
+                      <>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+                          {pizzaSummaryA.sectors.map((sec) => (
+                            <span
+                              key={sec.id}
+                              className="surface-card px-2 py-0.5 rounded-md inline-flex items-center gap-1.5 font-semibold ink-secondary"
+                            >
+                              <span
+                                className="w-2 h-2 rounded-full shrink-0"
+                                style={{ backgroundColor: sec.color }}
+                              />
+                              <span>{sec.label}</span>
+                            </span>
+                          ))}
+                        </div>
+                        <span className="bg-accent-soft text-accent px-2 py-0.5 rounded-md text-[10.5px] font-semibold tabular-nums shrink-0">
+                          {pizzaSummaryA.usingCohort
+                            ? `So với mẫu Scout (${pizzaSummaryA.cohortSize})`
+                            : "Chuẩn FM27 1–20"}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
+            /* Hero Body: Exact Equal-Height Radar Well + 6 Interactive Axis Duel Rows */
             <div className="grid grid-cols-1 lg:grid-cols-[310px_minmax(0,1fr)] gap-3 items-stretch min-w-0">
               {/* Left Column: Centered Pro Dual-Polygon Radar */}
               <div className="surface-well rounded-xl p-3 flex flex-col items-center justify-center min-w-0">
@@ -2151,6 +2391,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
                 })}
               </div>
             </div>
+            )}
 
             {/* Full-Width Slim Footer Bar */}
             <div className="mt-3 surface-well rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 min-w-0">

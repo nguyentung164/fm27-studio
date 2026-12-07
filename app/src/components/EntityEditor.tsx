@@ -90,6 +90,7 @@ import {
   normalizeSearch,
 } from "../utils/text";
 import { AttributeRadar } from "./AttributeRadar";
+import { AttributePizzaChart } from "./charts/AttributePizzaChart";
 import { DevelopmentTrackerPanel } from "./DevelopmentTrackerPanel";
 import { DynamicTablesPanel } from "./DynamicTablesPanel";
 import { canAllowIncreaseOnlyRule } from "./FreezeView";
@@ -996,6 +997,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
 
   // Similar Players ("Tìm truyền nhân / Bản sao") Modal state
   const [similarModalOpen, setSimilarModalOpen] = useState(false);
+
+  // Player Profile Visual Switcher: 6-axis Radar vs 12-slice FBref Pizza Chart
+  const [profileChartMode, setProfileChartMode] = useState<"radar" | "pizza">("radar");
 
   const refYear = useMemo(() => {
     const trimmed = (gameDate ?? "").trim();
@@ -5915,13 +5919,70 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
             </div>
           </div>
 
-          {/* Crisp Compact Floating Live SVG Radar */}
+          {/* Crisp Compact Floating Live SVG Radar + Player Pizza Switcher */}
           {radarAxes.length >= 3 && (
-            <div className="shrink-0 self-center pr-1">
-              <AttributeRadar axes={radarAxes} size={116} dark={dark} />
+            <div className="shrink-0 self-center flex flex-col items-center gap-1.5 pr-1">
+              {isPlayer && (
+                <div
+                  role="tablist"
+                  aria-label="Chế độ biểu đồ chỉ số cầu thủ"
+                  className="surface-well p-0.5 rounded-lg inline-flex items-center gap-0.5"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={profileChartMode === "radar"}
+                    onClick={() => setProfileChartMode("radar")}
+                    className={`h-5.5 px-2 rounded-md text-[10px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                      profileChartMode === "radar"
+                        ? dark
+                          ? "surface-elevated text-accent"
+                          : "surface-card text-accent"
+                        : "ink-secondary hover:ink-primary"
+                    }`}
+                  >
+                    Radar 6 cạnh
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={profileChartMode === "pizza"}
+                    onClick={() => setProfileChartMode("pizza")}
+                    className={`h-5.5 px-2 rounded-md text-[10px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                      profileChartMode === "pizza"
+                        ? dark
+                          ? "surface-elevated text-accent"
+                          : "surface-card text-accent"
+                        : "ink-secondary hover:ink-primary"
+                    }`}
+                  >
+                    Pizza 12 chỉ số
+                  </button>
+                </div>
+              )}
+
+              {(!isPlayer || profileChartMode === "radar") && (
+                <AttributeRadar axes={radarAxes} size={116} dark={dark} />
+              )}
             </div>
           )}
         </div>
+
+        {/* Expanded Live 12-Slice FBref Percentile Pizza Chart (Player Mode) */}
+        {isPlayer && profileChartMode === "pizza" && (
+          <div className="mt-3 surface-well rounded-xl p-3 animate-enter">
+            <AttributePizzaChart
+              entity={entity}
+              getValue={getValue}
+              isGoalkeeper={isGk}
+              playerName={entity.name}
+              size={274}
+              dark={dark}
+              showLegend
+              showBreakdown
+            />
+          </div>
+        )}
 
         {/* ===============================================================
             PRESET TRAY (Built-in Pro Templates + Custom User Presets)

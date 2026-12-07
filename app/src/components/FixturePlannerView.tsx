@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import type { ClubAuditPlayer, SquadPlayer } from "../types";
 import { ClubCrest, GameAvatar } from "./GameAvatar";
+import { FixtureCongestionChart } from "./charts/FixtureCongestionChart";
 import {
   buildFallbackFixturesFromSquad,
   buildRotationPlan,
@@ -975,6 +976,15 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
           </div>
         </button>
       </div>
+
+      {/* ==================== FIXTURE CONGESTION & DIFFICULTY WAVE CHART ==================== */}
+      <FixtureCongestionChart
+        matches={rotationPlan.matches}
+        dark={dark}
+        selectedMatchId={selectedMatch?.fixture.id ?? null}
+        onSelectMatch={(fixtureId) => setSelectedMatchId(fixtureId)}
+        onLoadSimulatedPack={handleAddSimulatedPack}
+      />
 
       {/* ==================== VISUAL FIXTURE TIMELINE STRIP ==================== */}
       <div className="surface-card rounded-2xl p-5 space-y-4">

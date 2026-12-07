@@ -35,6 +35,7 @@ import {
   type MomentumPoint,
 } from "../utils/liveMatch";
 import { ClubCrest, GameAvatar } from "./GameAvatar";
+import { XgRaceChart } from "./charts/XgRaceChart";
 
 type LiveMatchWithMeta = LiveMatchResponse & {
   competition?: string;
@@ -1099,17 +1100,43 @@ export function LiveMatchPanel({
             </div>
           </section>
 
-          {/* 3. SVG Momentum Wave Chart */}
-          <MomentumWaveChart
-            momentum={effectiveMatch.momentum ?? []}
-            events={effectiveMatch.events ?? []}
-            currentMinute={effectiveMatch.minute ?? 0}
-            isHomeManaged={isHomeManaged}
-            managedName={managedName}
-            opponentName={opponentName}
-            dark={dark}
-            compact={compact}
-          />
+          {/* 3. SVG Telemetry Charts: Momentum Wave & Cumulative xG Race */}
+          <div
+            className={
+              compact
+                ? "space-y-2.5"
+                : "grid grid-cols-1 xl:grid-cols-2 gap-3.5 items-stretch"
+            }
+          >
+            <MomentumWaveChart
+              momentum={effectiveMatch.momentum ?? []}
+              events={effectiveMatch.events ?? []}
+              currentMinute={effectiveMatch.minute ?? 0}
+              isHomeManaged={isHomeManaged}
+              managedName={managedName}
+              opponentName={opponentName}
+              dark={dark}
+              compact={compact}
+            />
+
+            <XgRaceChart
+              homeTeamName={homeName}
+              awayTeamName={awayName}
+              homeXg={homeXg}
+              awayXg={awayXg}
+              currentMinute={effectiveMatch.minute ?? 0}
+              isHomeManaged={isHomeManaged}
+              homeScore={effectiveMatch.homeScore}
+              awayScore={effectiveMatch.awayScore}
+              homeShots={effectiveMatch.homeShots}
+              awayShots={effectiveMatch.awayShots}
+              period={effectiveMatch.period}
+              events={effectiveMatch.events ?? []}
+              momentum={effectiveMatch.momentum ?? []}
+              dark={dark}
+              compact={compact}
+            />
+          </div>
 
           {/* 4. Trợ lý Đường biên (Live Alerts Strip) */}
           <section className="surface-card rounded-2xl p-3 space-y-2">

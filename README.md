@@ -96,7 +96,7 @@ fm27-studio/
 │   └── README.md                # Full Font Switcher installation & customization guide
 ├── app/                         # Tauri v2 + React 19 + Tailwind CSS v4 desktop app
 │   ├── src/
-│   │   ├── components/          # Code-split (React.lazy) views, modals & 84px hero GameAvatar
+│   │   ├── components/          # Code-split (React.lazy) views, modals, 84px hero GameAvatar & charts/ (8 interactive SVG analytics charts)
 │   │   ├── hooks/               # Analytics gameDate cache (<50ms tab switch) & toast queue
 │   │   └── utils/               # TS analytics engines + Vitest suite (65 tests across 9 files)
 │   └── src-tauri/               # Rust HTTP/1.1 client, Single Instance guard, native UnityFS
@@ -120,7 +120,7 @@ fm27-studio/
   5. **Radar Tài chính, Quỹ lương, Tài trợ, Điều khoản & Nợ vay** (`/api/finances`): Wage pyramid & anomaly radar, expiring wage relief horizons, FFP/PSR health grade, plus live **ClubEditSession IGE table reader** (English & Vietnamese FM27) parsing annualized Sponsorships (`Thu nhập khác`), Contingent & Sell-On Transfer Clauses (`Phí có điều kiện` / `Bán lại`, split accurately into Incoming vs Outgoing via active squad cross-check), and Bank Loans/Debts (`Nợ và các khoản vay` with effective APR & FFP flags).
   6. **Phòng thay đồ, Lời hứa & Mentoring 5★** (`/api/dynamics`): Live hidden personality attributes (`Professionalism`, `Ambition`, `Determination`, `Pressure`, `Controversy`…), toxic influence radar, and 5★ mentoring group optimizer.
   7. **Lịch thi đấu & Xoay tua A/B** (`/api/fixtures`): Upcoming fixture congestion windows with competition logos & club crests, fatigue/injury-proneness alerts, and automatic Team A / Hybrid / Team B rotation splits.
-  8. **Full-UI Real Avatars & Visual Polish**: `84×84px` hero Club Crests & Player Portraits in Editor, real avatars across `Ctrl+K` Spotlight, Freeze, Vault, Squad, Compare (hairline dotless radar), and Dashboard.
+  8. **Full-UI Real Avatars, 8 Interactive SVG Analytics Charts & Visual Polish**: `84×84px` hero Club Crests & Player Portraits in Editor, real avatars across `Ctrl+K` Spotlight, Freeze, Vault, Squad, Compare, and Dashboard; plus **8 interactive borderless SVG charts** (`SquadAgeCurveChart`, 12-slice FBref `AttributePizzaChart`, `WageValueScatterChart`, `ContractCliffChart`, `XgRaceChart`, `BargainScatterChart`, `PersonalityScatterChart`, `FixtureCongestionChart`) with click-to-open player links across Obsidian Dark & Porcelain Light themes.
 - **Desktop Performance & Reliability**:
   - `React.lazy` + `Suspense` code-splitting reduces startup JS entry bundle by **80%** (`1,775 KB` → `356 KB`).
   - `gameDate` / `saveGuid`-scoped analytics cache makes repeat tab switches near-instant (**~50ms**).

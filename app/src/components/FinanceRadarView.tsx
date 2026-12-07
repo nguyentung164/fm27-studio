@@ -48,6 +48,8 @@ import {
   type WageRosterItem,
   type WageTierKey,
 } from "../utils/financeRadar";
+import { WageValueScatterChart } from "./charts/WageValueScatterChart";
+import { ContractCliffChart } from "./charts/ContractCliffChart";
 
 export interface FinanceRadarViewProps {
   dark: boolean;
@@ -534,6 +536,13 @@ export function FinanceRadarView({
       onOpenEntity(`c_${club.uid}`, club.name, "club");
     }
   };
+
+  const handleOpenPlayer = useCallback(
+    (refKey: string, name: string) => {
+      onOpenEntity(refKey, name, "person");
+    },
+    [onOpenEntity]
+  );
 
   if (!connected && squad.length === 0 && !club) {
     return (
@@ -1181,6 +1190,27 @@ export function FinanceRadarView({
                 );
               })}
             </div>
+          </div>
+
+          {/* Visual Analytics Grid: Wage vs Ability Matrix & Contract Expiry Cliff */}
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+            <WageValueScatterChart
+              roster={financeData.wageRoster}
+              currency={currency}
+              dark={dark}
+              loading={loading && financeData.wageRoster.length === 0}
+              anomalyByRefKey={wageAnalysis.anomalyByRefKey}
+              onOpenPlayer={handleOpenPlayer}
+            />
+            <ContractCliffChart
+              roster={financeData.wageRoster}
+              gameDate={financeData.gameDate}
+              currency={currency}
+              totalWeeklyWageBill={wageAnalysis.totalWeekly}
+              dark={dark}
+              loading={loading && financeData.wageRoster.length === 0}
+              onOpenPlayer={handleOpenPlayer}
+            />
           </div>
 
           {/* Sortable Wage Efficiency Table Card */}

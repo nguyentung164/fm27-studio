@@ -66,6 +66,7 @@ import {
   parseWageSortValue,
   type TableColumnDef,
 } from "./TableColumnPicker";
+import { SquadAgeCurveChart } from "./charts/SquadAgeCurveChart";
 
 export type TeamScopeState = {
   scope: "first" | "loaned" | "youth" | "staff";
@@ -4168,6 +4169,18 @@ export const SquadView: React.FC<SquadViewProps> = ({
               </div>
             ))}
           </section>
+
+          {/* Collapsible Squad Age & Peak Curve Analytics Card */}
+          {squad.length > 0 && (
+            <SquadAgeCurveChart
+              players={squad}
+              dark={dark}
+              currencySymbol={currencySymbol}
+              onSelectPlayer={onOpenPlayer}
+              collapsible
+              defaultCollapsed={false}
+            />
+          )}
 
           {/* Unified Search + Filter Chips + Team 1-Click Actions Toolbar */}
           <section className="surface-card rounded-xl p-2.5 space-y-2">

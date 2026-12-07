@@ -52,6 +52,7 @@ import {
   type BargainsResponse,
   type ExtendedDbTableMeta,
 } from "../utils/bargains";
+import { BargainScatterChart } from "./charts/BargainScatterChart";
 
 export interface BargainHunterViewProps {
   dark: boolean;
@@ -868,6 +869,13 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
               </div>
             )}
           </div>
+
+          {/* Interactive Bargain Matrix Scatter Chart (Collapsible) */}
+          <BargainScatterChart
+            items={displayItems}
+            dark={dark}
+            onOpenPlayer={(refKey, name) => onOpenEntity(refKey, name, "person")}
+          />
 
           {/* Rich Sortable Data Table */}
           <div className="surface-card rounded-2xl overflow-hidden">
