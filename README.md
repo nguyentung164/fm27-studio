@@ -16,7 +16,7 @@ Real-time In-Game Editor, Pro Tactical Intelligence Suite, Advanced Genie Scout 
 | **Game** | **Football Manager 27** (`fm.exe` 64-bit) | Cần nạp sẵn một save trong game để app chuyển sang trạng thái `Ready`. |
 | **Mod Loader** | **BepInEx 6 (`Unity.IL2CPP` x64)** | Đã kiểm thử ổn định trên `BepInEx 6.0.0-be.791` (Unity `6000.3.18f1`). Chạy game ít nhất 1 lần sau khi cài BepInEx để sinh thư mục `BepInEx\interop`. |
 | **Bridge Plugin** | `FM27StudioBridge.dll` (**v6.0.4**) | Đặt vào `<Thư mục FM27>\BepInEx\plugins\FM27StudioBridge\FM27StudioBridge.dll`. |
-| **Plugin đổi Font & UI In-Game** *(Đi kèm tùy chọn)* | `FM27FontSwitcher.dll` (**v3.1.0**) | Đặt tại `<Thư mục FM27>\BepInEx\plugins\FM27FontSwitcher\` cùng `fonts\` & `backgrounds\`. Bấm **`F8`** trong game để đổi font tiếng Việt, màu nhấn, nền & thẻ kính mờ ([hướng dẫn chi tiết](font-switcher/README.md)). |
+| **Plugin đổi Font & UI In-Game** *(Đi kèm tùy chọn)* | `FM27FontSwitcher.dll` (**v3.2.0**) | Đặt tại `<Thư mục FM27>\BepInEx\plugins\FM27FontSwitcher\` cùng `fonts\` & `backgrounds\`. Bấm **`F8`** trong game để đổi 7 bộ font tiếng Việt Semi-Condensed, màu nhấn, nền & thẻ kính mờ ([hướng dẫn chi tiết](font-switcher/README.md)). |
 | **Cổng nội bộ** | `127.0.0.1:27027` & `127.0.0.1:27028` | Chỉ lắng nghe cục bộ (`localhost`), không cần mở firewall ra internet. `27027` là Bridge C#; `27028` là máy chủ ảnh phụ (Desktop App ưu tiên giao thức nội bộ `fmimg://`). |
 | **Kho ảnh FM27 & Facepack** *(Tùy chọn)* | Bộ cài FM27 (`fm_Data\StreamingAssets\AddrData`) hoặc thư mục `graphics` | App **tự động đọc 19,569+ ảnh bản quyền** trực tiếp từ bộ cài FM27 ngoài tiến trình game (không cần cài thêm Facepack). Nếu có Facepack/Logopack/Kitpack (`config.xml`) tại `Documents\Sports Interactive\Football Manager 27\graphics`, app tự ưu tiên hiển thị theo `UID` và cho phép chọn đường dẫn tùy chỉnh + **Quét lại ảnh ngay** trên giao diện. |
 
@@ -87,9 +87,9 @@ fm27-studio/
 │   │   └── ImageModule.cs       # Safe pure-.NET graphics pack reader
 │   ├── tests/                   # Standalone C# regression test suite (515 tests)
 │   └── build.ps1                # Compile (/warn:4 /warnaserror+) & atomic -Deploy
-├── font-switcher/               # BepInEx 6 In-Game UI & Font Customizer (v3.1.0)
+├── font-switcher/               # BepInEx 6 In-Game UI & Font Customizer (v3.2.0)
 │   ├── FM27FontSwitcher.cs      # Runtime font/theme/card/background switcher (hotkey F8)
-│   ├── fonts/                   # 4 bundled Vietnamese-ready sports font families (.ttf)
+│   ├── fonts/                   # 7 bundled semi-condensed Vietnamese font families (.ttf)
 │   ├── backgrounds/             # Bundled dark stadium & carbon wallpapers
 │   ├── settings.example.cfg     # Example settings.cfg template
 │   ├── build.ps1                # Compile & atomic -Deploy (syncs fonts & backgrounds)
@@ -125,8 +125,8 @@ fm27-studio/
   - `React.lazy` + `Suspense` code-splitting reduces startup JS entry bundle by **80%** (`1,775 KB` → `356 KB`).
   - `gameDate` / `saveGuid`-scoped analytics cache makes repeat tab switches near-instant (**~50ms**).
   - Windows **Single Instance** guard prevents duplicate app windows and port conflicts.
-- **Bundled In-Game UI & Font Customizer (`font-switcher/`, v3.1.0)**:
-  - Live in-game BepInEx plugin (hotkey **`F8`** + topbar icon) with 4 Vietnamese-ready sports font families (`Barlow Semi Condensed`, `Barlow Condensed`, `Yanone Kaffeesatz`, `Saira Condensed`), custom font scaling/SDF weight/spacing, 7 accent themes, glass/translucent cards, custom image backgrounds, table density, and Fast UI — see [font-switcher/README.md](font-switcher/README.md).
+- **Bundled In-Game UI & Font Customizer (`font-switcher/`, v3.2.0)**:
+  - Live in-game BepInEx plugin (hotkey **`F8`** + topbar `Aa` icon) with **7 semi-condensed Vietnamese font families** (`Barlow Semi Condensed`, `Archivo Narrow`, `Encode Sans Condensed`, `Cabin Condensed`, `Cuprum`, `Roboto Condensed`, `Asap Condensed`), native TextCore font scaling/line-height/weight boost, full accent theming (including Jonukas skin overrides), solid/glass/translucent cards, custom wallpapers, border radius, tile/table density, and Fast UI — see [font-switcher/README.md](font-switcher/README.md).
 
 ### Pro Intelligence & Core FMRTE Parity (v5.0 – v5.2)
 - **Coaching 5★ Optimizer**, **Save Health & Squad Audit ("Bác sĩ CLB")**, **Player Development Tracker (`Tăng trưởng`)**, **Find Similar Players ("Tìm truyền nhân / Bản sao")**, **Opposition Scout ("Soi đối thủ")**, and **Mini Floating Matchday HUD (`Ctrl+Shift+H`)**.
@@ -136,7 +136,7 @@ fm27-studio/
 
 ## Development, Testing & Build
 
-### 1. Build & Deploy BepInEx Plugins (`FM27StudioBridge v6.0.4` & `FM27FontSwitcher v3.1.0`)
+### 1. Build & Deploy BepInEx Plugins (`FM27StudioBridge v6.0.4` & `FM27FontSwitcher v3.2.0`)
 ```powershell
 # Compile FM27StudioBridge.dll only (outputs bridge/bin/FM27StudioBridge.dll with /warn:4 /warnaserror+)
 powershell -ExecutionPolicy Bypass -File .\bridge\build.ps1

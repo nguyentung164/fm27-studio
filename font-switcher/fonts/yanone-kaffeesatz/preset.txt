@@ -1,3 +1,0 @@
-order=3
-name=Yanone Kaffeesatz
-desc=Nét chữ hẹp cao thanh mảnh, hiển thị tối đa trên bảng đội hình & chỉ số

@@ -1,0 +1,3 @@
+order=3
+name=Encode Sans Condensed
+desc=Neo-grotesque sạch thoáng, số liệu bảng biểu rõ nét, hỗ trợ tiếng Việt đầy đủ

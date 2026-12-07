@@ -1,0 +1,3 @@
+order=7
+name=Asap Condensed
+desc=Bo nhẹ hiện đại, đồng bộ đều khoảng cách giữa chữ hoa, chữ thường và số

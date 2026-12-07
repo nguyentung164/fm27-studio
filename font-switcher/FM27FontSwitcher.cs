@@ -121,7 +121,8 @@ namespace FM27FontSwitcher
 
         public bool HasAnyUssOverride()
         {
-            return Math.Abs(LetterSpacing) >= 0.01f
+            return SplitFonts
+                   || Math.Abs(LetterSpacing) >= 0.01f
                    || AccentId != "default"
                    || BgMode != "default"
                    || CardStyle != "default"
@@ -202,7 +203,7 @@ namespace FM27FontSwitcher
                 var ic = CultureInfo.InvariantCulture;
                 var lines = new[]
                 {
-                    "# FM27 UI & Font Customizer v3.1.0 settings",
+                    "# FM27 UI & Font Customizer v3.2.0 settings",
                     $"body_font={BodyFontId}",
                     $"heading_font={(SplitFonts ? HeadingFontId : BodyFontId)}",
                     $"split_fonts={SplitFonts.ToString().ToLowerInvariant()}",
@@ -249,7 +250,7 @@ namespace FM27FontSwitcher
     {
         public const string PluginGuid = "vn.fm27.fontswitcher";
         public const string PluginName = "FM27 UI & Font Customizer";
-        public const string PluginVersion = "3.1.0";
+        public const string PluginVersion = "3.2.0";
 
         internal static ManualLogSource Logger;
         internal static Harmony HarmonyInstance;
@@ -349,15 +350,37 @@ namespace FM27FontSwitcher
         private static StyleSheet _nudgeSheet;
         private static StyleSheet _themeSheet;
         private static string _themeSheetKey = "";
+        private static bool _loggedFaceInfoSync;
+
+        // 1x1 fully transparent PNG used to reliably clear skin background-image textures via USSDecoder
+        private static readonly byte[] BlankPngBytes = Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=");
 
         internal static void Init()
         {
+            EnsureBlankPng();
             CleanupDisabledPresets();
             ScanPresets();
             ScanBackgrounds();
             Config = SwitcherConfig.Load(Plugin.ConfigFile, Plugin.LegacySelectionFile);
             ResolveActivePresets();
             Config.Save(Plugin.ConfigFile, Plugin.LegacySelectionFile);
+        }
+
+        private static void EnsureBlankPng()
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(Plugin.PluginDir)) return;
+                Directory.CreateDirectory(Plugin.PluginDir);
+                var blankPath = Path.Combine(Plugin.PluginDir, "_blank.png");
+                if (!File.Exists(blankPath))
+                    File.WriteAllBytes(blankPath, BlankPngBytes);
+            }
+            catch (Exception ex)
+            {
+                Plugin.Logger?.LogWarning($"EnsureBlankPng error: {ex.Message}");
+            }
         }
 
         internal static AccentPalette GetActiveAccent()
@@ -518,12 +541,20 @@ namespace FM27FontSwitcher
         internal static int MapBoostedWeight(int logicalSlot, int boost)
         {
             if (boost <= 0) return logicalSlot;
-            if (boost == 1) return logicalSlot == 400 ? 500 : logicalSlot;
+            if (boost == 1)
+            {
+                switch (logicalSlot)
+                {
+                    case 400: return 500;
+                    case 500: return 600;
+                    case 600: return 700;
+                    default: return 700;
+                }
+            }
             switch (logicalSlot)
             {
-                case 400: return 500;
-                case 500: return 600;
-                case 600: return 700;
+                case 400: return 600;
+                case 500: return 700;
                 default: return 700;
             }
         }
@@ -792,36 +823,36 @@ namespace FM27FontSwitcher
 
                 var fi = fa.faceInfo;
                 fi.scale = bm.BaseScale * Config.FontScale;
-                fi.lineHeight = bm.BaseLineHeight * Config.LineHeight;
+                if (bm.BaseLineHeight > 0.01f)
+                    fi.lineHeight = bm.BaseLineHeight * Config.LineHeight;
                 fa.faceInfo = fi;
+
+                // v3.2.0 fix: File-loaded FontAssets have sourceFontFile == null.
+                // Ensure nativeFontAsset exists and push FaceInfo directly to native TextCore
+                // so FontScale and LineHeight take effect immediately.
                 try
                 {
-                    if (fa.sourceFontFile != null && fa.nativeFontAsset != IntPtr.Zero)
+                    if (fa.nativeFontAsset == IntPtr.Zero)
+                        fa.EnsureNativeFontAssetIsCreated();
+                    var nativePtr = fa.nativeFontAsset;
+                    if (nativePtr != IntPtr.Zero)
+                    {
+                        FontAsset.UpdateFaceInfo(nativePtr, fi);
+                        if (!_loggedFaceInfoSync)
+                        {
+                            _loggedFaceInfoSync = true;
+                            Plugin.Logger?.LogInfo($"Synced native TextCore FaceInfo (scale={fi.scale.ToString("0.00", CultureInfo.InvariantCulture)}, lineHeight={fi.lineHeight.ToString("0.0", CultureInfo.InvariantCulture)}).");
+                        }
+                    }
+                    else
+                    {
                         fa.UpdateFaceInfo();
+                    }
                 }
-                catch { }
-
-                float dilate = Config.SdfDilate;
-                float weightNorm = dilate * 4.0f;
-                try { fa.regularStyleWeight = weightNorm; } catch { }
-
-                var mat = fa.material;
-                if (mat != null)
+                catch (Exception ex)
                 {
-                    try
-                    {
-                        int idDilate = TextShaderUtilities.ID_FaceDilate;
-                        if (idDilate == 0) idDilate = Shader.PropertyToID("_FaceDilate");
-                        if (mat.HasProperty(idDilate)) mat.SetFloat(idDilate, dilate);
-                    }
-                    catch { }
-                    try
-                    {
-                        int idWeight = TextShaderUtilities.ID_WeightNormal;
-                        if (idWeight == 0) idWeight = Shader.PropertyToID("_WeightNormal");
-                        if (mat.HasProperty(idWeight)) mat.SetFloat(idWeight, weightNorm);
-                    }
-                    catch { }
+                    Plugin.Logger?.LogWarning($"UpdateFaceInfo(ptr, fi) failed, trying fallback: {ex.Message}");
+                    try { fa.UpdateFaceInfo(); } catch { }
                 }
             }
             catch { }
@@ -846,8 +877,8 @@ namespace FM27FontSwitcher
             return _nudgeSheet;
         }
 
-        // Compiles all active UI Appearance + Letter-Spacing overrides into a single dynamic stylesheet (vnfs:theme.uss)
-        private static StyleSheet GetOrBuildThemeSheet()
+        // Compiles all active UI Appearance + Typography USS overrides into a single dynamic stylesheet (vnfs:theme.uss)
+        private static StyleSheet GetOrBuildThemeSheet(Dictionary<int, FontAsset> targetBySlot = null)
         {
             if (!Config.HasAnyUssOverride())
             {
@@ -856,16 +887,39 @@ namespace FM27FontSwitcher
                 return null;
             }
 
+            EnsureBlankPng();
+
             var ic = CultureInfo.InvariantCulture;
-            string key = $"{Config.LetterSpacing.ToString("0.0", ic)}|{Config.AccentId}|{Config.BgMode}|{Config.BgDimPercent}|{Config.CardStyle}|{Config.CardRadius}|{Config.TextContrast}|{Config.TableDensity}|{Config.FastUi}|{Config.TacticsPalette}";
+            string splitKey = Config.SplitFonts
+                ? $"{HeadingPreset?.Id ?? ""}:{MapBoostedWeight(700, Config.WeightBoost)}:{MapBoostedWeight(600, Config.WeightBoost)}"
+                : "off";
+            string key = $"{splitKey}|{Config.LetterSpacing.ToString("0.0", ic)}|{Config.AccentId}|{Config.BgMode}|{Config.BgDimPercent}|{Config.CardStyle}|{Config.CardRadius}|{Config.TextContrast}|{Config.TableDensity}|{Config.FastUi}|{Config.TacticsPalette}";
             if (_themeSheet != null && _themeSheetKey == key)
+            {
+                SyncThemeSheetFonts(_themeSheet, targetBySlot);
                 return _themeSheet;
+            }
 
-            var sb = new StringBuilder(2048);
+            var sb = new StringBuilder(4096);
 
-            // 1. :root variable overrides (Accent Color + Text Contrast + Border Radius + Tactics Position Colors)
-            var rootVars = new StringBuilder();
+            // 1. :root variable overrides
+            var rootVars = new StringBuilder(2048);
 
+            // 1a. Split heading/body fonts: also redirect Jonukas/FM27 thematic/condensed vars
+            string headingRel700 = null;
+            string headingRel600 = null;
+            if (Config.SplitFonts && HeadingPreset != null && BodyPreset != null
+                && !string.Equals(HeadingPreset.Id, BodyPreset.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                headingRel700 = GetRelativeFontUrl(HeadingPreset, MapBoostedWeight(700, Config.WeightBoost));
+                headingRel600 = GetRelativeFontUrl(HeadingPreset, MapBoostedWeight(600, Config.WeightBoost)) ?? headingRel700;
+                if (!string.IsNullOrEmpty(headingRel700))
+                    rootVars.AppendLine($"    --typography-family-thematic: url(\"{headingRel700}\");");
+                if (!string.IsNullOrEmpty(headingRel600))
+                    rootVars.AppendLine($"    --typography-family-condensed: url(\"{headingRel600}\");");
+            }
+
+            // 1b. Accent palette (full FM27 + Jonukas variable coverage)
             if (Config.AccentId != "default")
             {
                 var a = GetActiveAccent();
@@ -878,6 +932,7 @@ namespace FM27FontSwitcher
                 rootVars.AppendLine($"    --brand-theme-primary-08: {a.Primary}14;");
                 rootVars.AppendLine($"    --brand-theme-primary-16: {a.Primary}29;");
                 rootVars.AppendLine($"    --brand-theme-primary-70: {a.Primary}B2;");
+                rootVars.AppendLine($"    --brand-theme-primary-0: {a.Primary}00;");
                 rootVars.AppendLine($"    --brand-theme-accent-40: {a.Accent}66;");
                 rootVars.AppendLine($"    --brand-theme-ui-base: {a.Primary};");
                 rootVars.AppendLine($"    --brand-theme-ui-soft: {a.Light};");
@@ -890,21 +945,34 @@ namespace FM27FontSwitcher
                 rootVars.AppendLine($"    --continue-button-default-background-secondary: {a.PrimarySoft};");
                 rootVars.AppendLine($"    --continue-button-default-border: {a.Accent};");
                 rootVars.AppendLine($"    --continue-button-default-grad-l: {a.Primary};");
+                rootVars.AppendLine($"    --continue-button-default-grad-r: {a.Primary}00;");
                 rootVars.AppendLine($"    --continue-button-standard-surface-gradient-l: {a.Primary};");
+                rootVars.AppendLine($"    --continue-button-standard-surface-gradient-r: {a.Primary}00;");
                 rootVars.AppendLine($"    --continue-button-standard-surface-hover-gradient-l: {a.Light};");
+                rootVars.AppendLine($"    --continue-button-standard-surface-hover-gradient-r: {a.Light}00;");
                 rootVars.AppendLine($"    --theme-core-primary-surface-default: {a.Primary};");
                 rootVars.AppendLine($"    --theme-core-primary-surface-hover: {a.Light};");
                 rootVars.AppendLine($"    --data-progress-indicator-foreground: {a.Accent};");
                 rootVars.AppendLine($"    --data-tables-background-selected: {a.Accent}4D;");
                 rootVars.AppendLine($"    --layout-modules-tiles-heading: {a.Accent};");
+                rootVars.AppendLine($"    --layout-modules-tiles-interaction-border-color: {a.Accent}1F;");
                 rootVars.AppendLine($"    --layout-modules-tiles-title-color: {a.Tint120};");
                 rootVars.AppendLine($"    --accessibility-focus: {a.Tint120};");
+                rootVars.AppendLine($"    --controller-focus-border-colour: {a.Accent};");
                 rootVars.AppendLine($"    --communication-accessibility-focus: {a.Accent};");
+                rootVars.AppendLine($"    --communication-feedback-information: {a.Accent};");
+                rootVars.AppendLine($"    --communication-player-on-loan: {a.Accent};");
+                rootVars.AppendLine($"    --interaction-base-surface-icon-surface-hover: {a.Accent}33;");
+                rootVars.AppendLine($"    --internal-_text-theme: {a.Tint120};");
+                rootVars.AppendLine($"    --internal-design-system-surface-variant-frame: {a.Accent};");
+                rootVars.AppendLine($"    --colours-brand-primary-08: {a.Primary}14;");
+                rootVars.AppendLine($"    --colours-brand-tints-twilight-120: {a.Light};");
                 rootVars.AppendLine($"    --colours-brand-highlight-pink: {a.Accent};");
                 rootVars.AppendLine($"    --colours-brand-highlight-pink-base: {a.Tint120};");
                 rootVars.AppendLine($"    --colours-brand-highlight-pink-40: {a.Accent}66;");
                 rootVars.AppendLine($"    --colours-brand-foundation-horizon: {a.Accent};");
                 rootVars.AppendLine($"    --colours-brand-foundation-horizon-base: {a.Accent};");
+                rootVars.AppendLine($"    --colours-brand-foundation-horizon-base-20: {a.Accent}33;");
                 rootVars.AppendLine($"    --colours-brand-foundation-horizon-soft: {a.Tint120};");
                 rootVars.AppendLine($"    --colours-brand-foundation-twilight: {a.Primary};");
                 rootVars.AppendLine($"    --colours-brand-foundation-twilight-soft: {a.Light};");
@@ -912,22 +980,35 @@ namespace FM27FontSwitcher
                 rootVars.AppendLine($"    --colours-brand-foundation-cloud: {a.Cloud};");
                 rootVars.AppendLine($"    --colours-brand-tints-horizon-120: {a.Tint120};");
                 rootVars.AppendLine($"    --colours-brand-tints-horizon-alpha-8: {a.Accent}18;");
+                rootVars.AppendLine($"    --colours-brand-tints-horizon-alpha-20: {a.Accent}33;");
+                rootVars.AppendLine($"    --colours-brand-fm25-lilac: {a.Accent};");
+                rootVars.AppendLine($"    --colours-brand-fm25twlight-light: {a.Primary};");
+                rootVars.AppendLine($"    --horizon-alpha-8: {a.Accent}18;");
+                rootVars.AppendLine($"    --horizon-alpha-16: {a.Accent}29;");
+                rootVars.AppendLine($"    --horizon-alpha-35: {a.Accent}59;");
+                rootVars.AppendLine($"    --contract-negotiation-neutral-background: {a.Accent}33;");
+                rootVars.AppendLine($"    --notificationmessagesstatus-actions-default-gradient-end: {a.Primary}B2;");
+                rootVars.AppendLine($"    --notificationmessagesstatus-actions-default-gradient-start: {a.Primary}00;");
                 rootVars.AppendLine($"    --global-text-primary-mens: {a.HorizonSoft};");
                 rootVars.AppendLine($"    --global-text-men-primary: {a.HorizonSoft};");
+                rootVars.AppendLine($"    --layout-ui-cell-focus-mens-normal-text: {a.HorizonSoft};");
+                rootVars.AppendLine($"    --status-mens-normal-text: {a.HorizonSoft};");
                 rootVars.AppendLine($"    --layout-surfaces-breadcrumb-divider-active: {a.Accent};");
             }
 
+            // 1c. Text contrast
             if (Config.TextContrast == 1)
             {
-                rootVars.AppendLine("    --global-text-secondary: #C4BEB2;");
-                rootVars.AppendLine("    --colours-text-secondary: #C4BEB2;");
+                rootVars.AppendLine("    --global-text-secondary: #CAC4B8;");
+                rootVars.AppendLine("    --colours-text-secondary: #CAC4B8;");
             }
             else if (Config.TextContrast == 2)
             {
-                rootVars.AppendLine("    --global-text-secondary: #E0DACD;");
-                rootVars.AppendLine("    --colours-text-secondary: #E0DACD;");
+                rootVars.AppendLine("    --global-text-secondary: #EAE4D7;");
+                rootVars.AppendLine("    --colours-text-secondary: #EAE4D7;");
             }
 
+            // 1d. Card & Button border radius
             if (Config.CardRadius != "default")
             {
                 string rpx = Config.CardRadius == "sharp" ? "2px" : (Config.CardRadius == "medium" ? "6px" : "10px");
@@ -937,10 +1018,46 @@ namespace FM27FontSwitcher
                 rootVars.AppendLine($"    --layout-modules-tiles-border-radius: {rpx};");
                 rootVars.AppendLine($"    --global-radius-regular: {rpx};");
                 rootVars.AppendLine($"    --global-radius-large: {rpx};");
+                rootVars.AppendLine($"    --global-radius-small: {bpx};");
+                rootVars.AppendLine($"    --interaction-global-radius-lg: {bpx};");
+                rootVars.AppendLine($"    --interaction-global-radius-md: {bpx};");
                 rootVars.AppendLine($"    --buttons-global-radius-regular: {bpx};");
                 rootVars.AppendLine($"    --buttons-global-radius-small: {bpx};");
+                rootVars.AppendLine($"    --interaction-input-field-border-radius-regular: {bpx};");
+                rootVars.AppendLine($"    --interaction-input-field-border-radius-small: {bpx};");
             }
 
+            // 1e. Tile & Table density spacing variable
+            if (Config.TableDensity == 0)
+            {
+                rootVars.AppendLine("    --spacing-padding-tiles: 6px;");
+            }
+            else if (Config.TableDensity == 2)
+            {
+                rootVars.AppendLine("    --spacing-padding-tiles: 18px;");
+            }
+
+            // 1f. Fast UI transition variables (actually used across all FM27 & Jonukas transitions!)
+            if (Config.FastUi == 1)
+            {
+                rootVars.AppendLine("    --transition-01: 0.02s;");
+                rootVars.AppendLine("    --transition-015: 0.02s;");
+                rootVars.AppendLine("    --transition-018: 0.03s;");
+                rootVars.AppendLine("    --transition-02: 0.03s;");
+                rootVars.AppendLine("    --transition-025: 0.04s;");
+                rootVars.AppendLine("    --transition-03: 0.04s;");
+            }
+            else if (Config.FastUi == 2)
+            {
+                rootVars.AppendLine("    --transition-01: 0s;");
+                rootVars.AppendLine("    --transition-015: 0s;");
+                rootVars.AppendLine("    --transition-018: 0s;");
+                rootVars.AppendLine("    --transition-02: 0s;");
+                rootVars.AppendLine("    --transition-025: 0s;");
+                rootVars.AppendLine("    --transition-03: 0s;");
+            }
+
+            // 1g. Tactics 5-line palette
             if (Config.TacticsPalette != "default")
             {
                 if (Config.TacticsPalette == "vibrant")
@@ -979,21 +1096,48 @@ namespace FM27FontSwitcher
                 sb.AppendLine("}");
             }
 
-            // 2. Background / Surface Mode
+            // 2. Explicit Split-Font Heading rules (overrides Jonukas slot-500 heading rules!)
+            if (!string.IsNullOrEmpty(headingRel700))
+            {
+                sb.AppendLine($".heading-lg, .heading-xl, .heading-xxl, .heading-large-22px, .heading-regular-18px, .heading-small-16px, .heading-md, .heading-sm, #newsHeadlineText, #newsHeadlineText.news-tile-header, .title-link-primary-text, .tile-title-color, #MainNav SIButton .portal-text, #MainNav SIButton #text.portal-text, #continue-button SIText#text {{ -unity-font-definition: url(\"{headingRel700}\"); }}");
+            }
+
+            // 3. Explicit Accent rules overriding Jonukas hardcoded blue hex rules
+            if (Config.AccentId != "default")
+            {
+                var a = GetActiveAccent();
+                sb.AppendLine($".buttons-button-primary-default .sigradient {{ --start-colour: {a.Primary}; --end-colour: {a.Primary}; }}");
+                sb.AppendLine($".buttons-button-primary-default:hover .sigradient {{ --start-colour: {a.PrimarySoft}; --end-colour: {a.Light}; }}");
+                sb.AppendLine($".streamed-table-cell-selector .cell--selected {{ background-color: {a.Accent}40; color: {a.Accent}; }}");
+                sb.AppendLine($".si-radial-menu {{ --highlight-colour-transparent: {a.Accent}A6; }}");
+                sb.AppendLine($".ribbon__button {{ border-color: {a.Cloud}80; }}");
+                sb.AppendLine($".border-bottom-color-violet {{ border-bottom-color: {a.Accent}; }}");
+                sb.AppendLine($".data_display-selection-button-property-default-active, .filter-tags-property:active, .tab-button-segmented-selected, .filter-tags-property-selected, .group-heading-highlighted-true, .inputs-hybrid-task_switch_button_alt-regular--status-none:checked, .ios-interactions-property-1-compact-speakto, .position--filled--selected .data_display-names-overview-pitch-indicator-regular-spacing-wide .text-container {{ background-color: {a.Primary}; }}");
+                sb.AppendLine($".inputs-squad-planner-data-point-small-type-position-mode-mixed-active-true {{ background-color: {a.Primary}F2; }}");
+                sb.AppendLine($".navigation-tab-portal-default-active-false .portal-image {{ -unity-background-image-tint-color: {a.Cloud}A6; }}");
+                sb.AppendLine($".shuffle-draft-continue-button-waiting .continue-button---gradient, .shuffle-draft-continue-button-paused .continue-button---gradient {{ --start-colour: {a.Primary}; --end-colour: {a.Primary}; }}");
+                sb.AppendLine($".shuffle-draft-player-tile--you-drafted .data_display-draft-player-selection-label {{ background-color: {a.Primary}52; }}");
+                sb.AppendLine($".progress-timeline-value, .progress-timeline-handle, .data_display-graph-progress_timeline-progress_indicator {{ -unity-background-image-tint-color: {a.Accent}; }}");
+            }
+
+            // 4. Background / Surface Mode (uses url("_blank.png") + transparent tint to reliably replace skin textures!)
             if (Config.BgMode != "default")
             {
                 const string bgSel = ".base-layer-content, .main-navigation-overview-container, #Card-frame > #Header, #Card-frame > #GridSafeArea, .entity-background-header > .sigradient > *";
                 if (Config.BgMode == "oled")
                 {
-                    sb.AppendLine($"{bgSel} {{ background-image: none; background-color: #0D0E10; }}");
+                    sb.AppendLine($"{bgSel} {{ background-image: url(\"_blank.png\"); -unity-background-image-tint-color: #00000000; background-color: #0A0B0D; }}");
+                    sb.AppendLine("#MainNav > SISafeAreaElement { background-image: url(\"_blank.png\"); -unity-background-image-tint-color: #00000000; background-color: #07080A; }");
                 }
                 else if (Config.BgMode == "charcoal")
                 {
-                    sb.AppendLine($"{bgSel} {{ background-image: none; background-color: #1B1D21; }}");
+                    sb.AppendLine($"{bgSel} {{ background-image: url(\"_blank.png\"); -unity-background-image-tint-color: #00000000; background-color: #1A1C20; }}");
+                    sb.AppendLine("#MainNav > SISafeAreaElement { background-image: url(\"_blank.png\"); -unity-background-image-tint-color: #00000000; background-color: #14161A; }");
                 }
                 else if (Config.BgMode == "midnight")
                 {
-                    sb.AppendLine($"{bgSel} {{ background-image: none; background-color: #101926; }}");
+                    sb.AppendLine($"{bgSel} {{ background-image: url(\"_blank.png\"); -unity-background-image-tint-color: #00000000; background-color: #0F1826; }}");
+                    sb.AppendLine("#MainNav > SISafeAreaElement { background-image: url(\"_blank.png\"); -unity-background-image-tint-color: #00000000; background-color: #0B121D; }");
                 }
                 else if (Config.BgMode.StartsWith("img:", StringComparison.OrdinalIgnoreCase))
                 {
@@ -1006,71 +1150,82 @@ namespace FM27FontSwitcher
                     sb.AppendLine("    -unity-background-scale-mode: scale-and-crop;");
                     sb.AppendLine($"    -unity-background-image-tint-color: {tintHex};");
                     sb.AppendLine("}");
+                    sb.AppendLine("#MainNav > SISafeAreaElement { background-image: url(\"_blank.png\"); -unity-background-image-tint-color: #00000000; background-color: #0E1014D8; }");
                 }
             }
 
-            // 3. Card Surface / Opacity
+            // 5. Card Surface / Opacity (replaces Jonukas paper texture cleanly via _blank.png!)
             if (Config.CardStyle != "default")
             {
-                const string cardSel = ".layout-tile-interaction-button-background.layout-tile-interaction-button, .border-color-layout-modules-block-border-colour, .siblock-border, .block-border-only, .layout-block-base-container, .frame-panel-squad, .message-container-frame, .figma-base-card-template-inner-frame";
+                const string cardSel = ".layout-tile-interaction-button-background.layout-tile-interaction-button, .border-color-layout-modules-block-border-colour, .siblock-border, .block-border-only, .layout-block-base-container, .frame-panel-squad, .message-container-frame, .figma-base-card-template-inner-frame, .recruitment-player-search-foldout-bar, .messages-tile-background #Messages, .notifications-modal-dialog-default-default, .notifications--notifications-modal-dialog-default-default, .notifications-modal-large-default-default, .notifications--notifications-modal-large-default-default, .sitooltip";
+                const string cardHoverSel = ".layout-tile-interaction-button-background.layout-tile-interaction-button:hover, .layout-tile-interaction-button-background.layout-tile-interaction-button:active:enabled, .recruitment-player-search-foldout-bar:hover";
                 if (Config.CardStyle == "solid")
                 {
-                    sb.AppendLine($"{cardSel} {{ background-image: none; background-color: rgba(24, 24, 27, 0.96); border-width: 1px; border-color: rgba(255, 255, 255, 0.08); }}");
+                    sb.AppendLine($"{cardSel} {{ background-image: url(\"_blank.png\"); -unity-slice-left: 0; -unity-slice-right: 0; -unity-slice-top: 0; -unity-slice-bottom: 0; -unity-background-image-tint-color: #00000000; background-color: #18181BF5; border-width: 1px; border-color: #FFFFFF14; }}");
+                    sb.AppendLine($"{cardHoverSel} {{ background-color: #202126F5; border-color: #FFFFFF26; -unity-background-image-tint-color: #00000000; }}");
                 }
                 else if (Config.CardStyle == "glass")
                 {
-                    sb.AppendLine($"{cardSel} {{ background-image: none; background-color: rgba(20, 22, 26, 0.82); border-width: 1px; border-color: rgba(255, 255, 255, 0.12); }}");
+                    sb.AppendLine($"{cardSel} {{ background-image: url(\"_blank.png\"); -unity-slice-left: 0; -unity-slice-right: 0; -unity-slice-top: 0; -unity-slice-bottom: 0; -unity-background-image-tint-color: #00000000; background-color: #14161AD1; border-width: 1px; border-color: #FFFFFF1F; }}");
+                    sb.AppendLine($"{cardHoverSel} {{ background-color: #1C1F25DB; border-color: #FFFFFF30; -unity-background-image-tint-color: #00000000; }}");
                 }
                 else if (Config.CardStyle == "translucent")
                 {
-                    sb.AppendLine($"{cardSel} {{ background-image: none; background-color: rgba(16, 18, 22, 0.68); border-width: 1px; border-color: rgba(255, 255, 255, 0.16); }}");
+                    sb.AppendLine($"{cardSel} {{ background-image: url(\"_blank.png\"); -unity-slice-left: 0; -unity-slice-right: 0; -unity-slice-top: 0; -unity-slice-bottom: 0; -unity-background-image-tint-color: #00000000; background-color: #101216AD; border-width: 1px; border-color: #FFFFFF29; }}");
+                    sb.AppendLine($"{cardHoverSel} {{ background-color: #181B22BF; border-color: #FFFFFF3B; -unity-background-image-tint-color: #00000000; }}");
                 }
+                // Keep nested blocks inside cards clean (avoid double dark overlay/borders)
+                sb.AppendLine(".layout-tile-interaction-button-background .border-color-layout-modules-block-border-colour, .layout-tile-interaction-button-background .siblock-border, .layout-tile-interaction-button-background .block-border-only, .layout-tile-interaction-button-background .layout-block-base-container { background-color: #00000000; border-width: 0; }");
             }
 
-            // 4. Card & Button Border Radius
+            // 6. Card & Button Border Radius (covers ALL Jonukas border-radius: 0 overrides!)
             if (Config.CardRadius != "default")
             {
                 string rpx = Config.CardRadius == "sharp" ? "2px" : (Config.CardRadius == "medium" ? "6px" : "10px");
                 string bpx = Config.CardRadius == "sharp" ? "2px" : (Config.CardRadius == "medium" ? "5px" : "8px");
-                sb.AppendLine($".border-color-layout-modules-block-border-colour, .siblock-border, .block-border-only, .layout-block-base-container, .frame-panel-squad, .message-container-frame, .layout-tile-interaction-button-background.layout-tile-interaction-button {{ border-radius: {rpx}; }}");
+                sb.AppendLine($".layout-tile-base-container, .surfaces-card-tile-border, .border-radius-global-border, .border-radius-global-border-large, .border-radius-8, .border-radius-16, .border-radius-border-radius-radius-8, .border-radius-border-radius-radius-12, .border-color-layout-modules-block-border-colour, .siblock-border, .block-border-only, .layout-block-base-container, .frame-panel-squad, .message-container-frame, .figma-base-card-template-inner-frame, .layout-tile-interaction-button-background.layout-tile-interaction-button, .recruitment-player-search-foldout-bar, .sitooltip {{ border-radius: {rpx}; }}");
                 sb.AppendLine($"SIButton.buttons-button-base-default, SIButton.buttons-button-primary-default, SIButton.buttons-button-secondary-default, .si-dropdown__selection-field {{ border-radius: {bpx}; }}");
             }
 
-            // 5. Secondary Text Contrast
+            // 7. Secondary Text Contrast
             if (Config.TextContrast == 1)
             {
-                sb.AppendLine(".global-text-secondary, .news-item-footer, .news-item-footer SIText { color: #C4BEB2; }");
+                sb.AppendLine(".global-text-secondary, .secondary-text-colour, .cell-secondary-text, .news-item-footer, .news-item-footer SIText { color: #CAC4B8; }");
+                sb.AppendLine("#SIText_headlinesubtitle { opacity: 0.86; }");
             }
             else if (Config.TextContrast == 2)
             {
-                sb.AppendLine(".global-text-secondary, .news-item-footer, .news-item-footer SIText { color: #E0DACD; }");
+                sb.AppendLine(".global-text-secondary, .secondary-text-colour, .cell-secondary-text, .news-item-footer, .news-item-footer SIText { color: #EAE4D7; }");
+                sb.AppendLine("#SIText_headlinesubtitle { opacity: 0.98; }");
             }
 
-            // 6. Table / List Density
+            // 8. Tile & Table Density
             if (Config.TableDensity == 0)
             {
+                sb.AppendLine(".streamed-table__cell .body-sm { font-size: 12.5px; }");
                 sb.AppendLine(".streamed-table__cell { padding-top: 1px; padding-bottom: 1px; }");
                 sb.AppendLine(".virtualised-list__item { padding-top: 1px; padding-bottom: 1px; }");
             }
             else if (Config.TableDensity == 2)
             {
-                sb.AppendLine(".streamed-table__cell { padding-top: 5px; padding-bottom: 5px; }");
+                sb.AppendLine(".streamed-table__cell .body-sm { font-size: 14.5px; }");
+                sb.AppendLine(".streamed-table__cell { padding-top: 4px; padding-bottom: 4px; }");
                 sb.AppendLine(".virtualised-list__item { padding-top: 4px; padding-bottom: 4px; }");
             }
 
-            // 7. Fast UI / No Fade Transitions
+            // 9. Fast UI / No Fade Transitions
             if (Config.FastUi > 0)
             {
-                string dur = Config.FastUi == 1 ? "0.04s" : "0s";
-                sb.AppendLine($".panel-fade, .sipopup-container, .notification, .fadein, .fadeout, .scalein, .scaleout, .layout-tile-interaction-button, .navigation-tab-dropdown, .shortcuts-panel, .element-collapsed, .element-expanded {{ transition-duration: {dur}; }}");
+                string dur = Config.FastUi == 1 ? "0.03s" : "0s";
+                sb.AppendLine($".panel-fade, .sipopup-container, .notification, .layout-tile-interaction-button, .navigation-tab-dropdown, .shortcuts-panel, .element-collapsed, .element-expanded, SIButton {{ transition-duration: {dur}; }}");
             }
 
-            // 8. Letter Spacing (protect both FM27 UI & Font window and Jonukas Enhanced menu from global spacing!)
+            // 10. Letter Spacing (protect both FM27 UI & Font window and Jonukas Enhanced menu from global spacing!)
             if (Math.Abs(Config.LetterSpacing) >= 0.01f)
             {
                 var px = Config.LetterSpacing.ToString("0.0", ic);
                 sb.AppendLine($"SIText, Label {{ letter-spacing: {px}px; }}");
-                sb.AppendLine(".vnfs-window Label, #heft-farbprofile Label { letter-spacing: 0px; }");
+                sb.AppendLine(".vnfs-window Label, .vnfs-window SIText, #heft-farbprofile Label, #heft-farbprofile SIText { letter-spacing: 0px; }");
             }
 
             try
@@ -1084,13 +1239,134 @@ namespace FM27FontSwitcher
                     _themeSheet.name = "vnfs:theme.uss";
                     _themeSheet.hideFlags = HideFlags.DontUnloadUnusedAsset;
                     _themeSheetKey = key;
+                    SyncThemeSheetFonts(_themeSheet, targetBySlot);
                 }
+                try
+                {
+                    var built = report.Build();
+                    var skippedList = built?.Skipped?.TryCast<Il2CppSystem.Collections.Generic.IReadOnlyCollection<string>>();
+                    int skipped = skippedList != null ? skippedList.Count : 0;
+                    Plugin.Logger?.LogInfo($"Compiled vnfs:theme.uss (applied={built?.AppliedRuleCount ?? 0}, skipped={skipped}).");
+                    if (skipped > 0 && built?.Skipped != null)
+                    {
+                        for (int i = 0; i < Math.Min(skipped, 6); i++)
+                            Plugin.Logger?.LogWarning($"  USS skipped[{i}]: {built.Skipped[i]}");
+                    }
+                }
+                catch { }
             }
             catch (Exception ex)
             {
                 Plugin.Logger?.LogWarning($"GetOrBuildThemeSheet error: {ex.Message}");
             }
             return _themeSheet;
+        }
+
+        private static string GetRelativeFontUrl(FontPreset preset, int weight)
+        {
+            if (preset == null) return null;
+            var full = preset.GetPathForWeight(weight);
+            if (string.IsNullOrEmpty(full) || !File.Exists(full)) return null;
+            try
+            {
+                var rel = Path.GetRelativePath(Plugin.PluginDir, full).Replace('\\', '/');
+                if (!rel.StartsWith("..")) return rel;
+            }
+            catch { }
+            return $"fonts/{preset.Id}/{Path.GetFileName(full)}";
+        }
+
+        // Reuse cached slot FontAssets inside vnfs:theme.uss so split-heading rules inherit live scale/lineHeight & game fallbacks!
+        private static void SyncThemeSheetFonts(StyleSheet sheet, Dictionary<int, FontAsset> targetBySlot)
+        {
+            if (sheet == null || targetBySlot == null || targetBySlot.Count == 0) return;
+            try
+            {
+                var assets = sheet.assets;
+                if (assets == null || assets.Length == 0) return;
+                bool changed = false;
+                for (int i = 0; i < assets.Length; i++)
+                {
+                    var fa = assets[i]?.TryCast<FontAsset>();
+                    if (fa == null) continue;
+                    int slot = DetectWeightFromString((fa.name ?? "") + " " + (fa.m_SourceFontFilePath ?? ""));
+                    if (slot < 600) slot = 700;
+                    if (targetBySlot.TryGetValue(slot, out var targetFa) && targetFa != null && fa.Pointer != targetFa.Pointer)
+                    {
+                        assets[i] = targetFa;
+                        changed = true;
+                    }
+                }
+                if (changed)
+                {
+                    sheet.assets = assets;
+                    try { sheet.contentHash = unchecked(sheet.contentHash + 1); } catch { }
+                    try { sheet.MarkAsChanged(); } catch { }
+                    try { sheet.RequestRebuild(StyleSheet.RebuildOptions.Synchronous); } catch { }
+                }
+            }
+            catch { }
+        }
+
+        // Lightweight O(1)-per-doc check called every tick so vnfs:theme.uss NEVER falls behind skin sheets!
+        internal static void EnsureThemeSheetPinned()
+        {
+            try
+            {
+                var wantTheme = Config.HasAnyUssOverride();
+                var theme = wantTheme ? GetOrBuildThemeSheet() : null;
+                var docs = Resources.FindObjectsOfTypeAll(Il2CppType.Of<UIDocument>());
+                foreach (var obj in docs)
+                {
+                    var doc = obj?.TryCast<UIDocument>();
+                    if (doc == null) continue;
+                    var root = doc.rootVisualElement;
+                    if (root == null || root.panel == null) continue;
+
+                    int count = root.styleSheets.count;
+                    if (!wantTheme || theme == null)
+                    {
+                        bool removed = false;
+                        for (int i = count - 1; i >= 0; i--)
+                        {
+                            var s = root.styleSheets[i];
+                            if (s != null && (s.name == "vnfs:theme.uss" || s.name == "vnfs:tweaks.uss"))
+                            {
+                                root.styleSheets.Remove(s);
+                                removed = true;
+                            }
+                        }
+                        if (removed)
+                        {
+                            try { root.IncrementVersion(VersionChangeType.StyleSheet | VersionChangeType.Styles | VersionChangeType.Repaint); } catch { }
+                        }
+                        continue;
+                    }
+
+                    var last = count > 0 ? root.styleSheets[count - 1] : null;
+                    if (last != null && last.Pointer == theme.Pointer)
+                        continue;
+
+                    for (int i = count - 1; i >= 0; i--)
+                    {
+                        var s = root.styleSheets[i];
+                        if (s != null && (s.name == "vnfs:theme.uss" || s.name == "vnfs:tweaks.uss"))
+                            root.styleSheets.Remove(s);
+                    }
+                    root.styleSheets.Add(theme);
+                    try
+                    {
+                        root.IncrementVersion(
+                            VersionChangeType.StyleSheet |
+                            VersionChangeType.Styles |
+                            VersionChangeType.Layout |
+                            VersionChangeType.Repaint);
+                        root.MarkDirtyRepaint();
+                    }
+                    catch { }
+                }
+            }
+            catch { }
         }
 
         internal static int ApplyCurrentConfigLive(bool forceAllSheets = true, bool saveConfig = true)
@@ -1202,7 +1478,7 @@ namespace FM27FontSwitcher
             try
             {
                 var nudge = GetNudgeSheet();
-                var theme = GetOrBuildThemeSheet();
+                var theme = GetOrBuildThemeSheet(targetBySlot);
                 var docs = Resources.FindObjectsOfTypeAll(Il2CppType.Of<UIDocument>());
 
                 foreach (var obj in docs)
@@ -1227,6 +1503,7 @@ namespace FM27FontSwitcher
                     catch { }
 
                     UpdateInlineFontsRecursive(root, targetBySlot);
+                    MarkTextElementsDirtyRecursive(root);
 
                     if (nudge != null)
                     {
@@ -1255,6 +1532,27 @@ namespace FM27FontSwitcher
             {
                 Plugin.Logger?.LogWarning($"RefreshAllUIDocuments error: {ex.Message}");
             }
+        }
+
+        private static void MarkTextElementsDirtyRecursive(VisualElement el)
+        {
+            if (el == null) return;
+            try
+            {
+                if (el.ClassListContains("vnfs-window") || el.ClassListContains("vnfs-keep-font"))
+                    return;
+
+                var te = el.TryCast<UnityEngine.UIElements.TextElement>();
+                if (te != null)
+                {
+                    te.IncrementVersion(VersionChangeType.Layout | VersionChangeType.Repaint);
+                }
+
+                int count = el.childCount;
+                for (int i = 0; i < count; i++)
+                    MarkTextElementsDirtyRecursive(el[i]);
+            }
+            catch { }
         }
 
         private static void UpdateInlineFontsRecursive(VisualElement el, Dictionary<int, FontAsset> targetBySlot)
@@ -1357,8 +1655,8 @@ namespace FM27FontSwitcher
 
 .vnfs-window {
     position: absolute;
-    width: 560px;
-    max-height: 800px;
+    width: 610px;
+    max-height: 820px;
     background-color: #211f1d;
     border-width: 1px;
     border-color: rgba(236, 230, 217, 0.28);
@@ -1366,10 +1664,16 @@ namespace FM27FontSwitcher
     padding: 14px 18px 14px 18px;
     color: #ece6d9;
 }
+.vnfs-window Label {
+    margin: 0;
+    padding: 0;
+    min-height: 0;
+}
 .vnfs-header {
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
+    flex-shrink: 0;
     padding-bottom: 10px;
     border-bottom-width: 1px;
     border-color: rgba(236, 230, 217, 0.14);
@@ -1379,17 +1683,30 @@ namespace FM27FontSwitcher
     align-items: center;
     flex-shrink: 1;
 }
-.vnfs-grip {
-    font-size: 16px;
-    color: #847d72;
-    margin-right: 8px;
-    padding: 0;
+.vnfs-grip-grid {
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    margin-right: 9px;
+    flex-shrink: 0;
+}
+.vnfs-grip-col {
+    flex-direction: column;
+    margin-right: 2px;
+}
+.vnfs-grip-dot {
+    width: 3px;
+    height: 3px;
+    border-radius: 2px;
+    background-color: #8f887c;
+    margin-bottom: 2px;
 }
 .vnfs-title {
     font-size: 19px;
     color: #f3ede0;
     padding: 0;
     margin: 0;
+    white-space: nowrap;
 }
 .vnfs-ver {
     font-size: 11px;
@@ -1397,14 +1714,17 @@ namespace FM27FontSwitcher
     background-color: rgba(255, 255, 255, 0.06);
     border-width: 1px;
     border-color: __ACCENT_40__;
-    padding: 1px 7px;
+    padding: 2px 7px;
     border-radius: 4px;
     margin-left: 8px;
+    white-space: nowrap;
+    flex-shrink: 0;
 }
 .vnfs-close {
     width: 28px;
     height: 28px;
     border-radius: 6px;
+    flex-shrink: 0;
     justify-content: center;
     align-items: center;
     background-color: rgba(255, 255, 255, 0.08);
@@ -1425,6 +1745,7 @@ namespace FM27FontSwitcher
 
 .vnfs-tabs {
     flex-direction: row;
+    flex-shrink: 0;
     margin-top: 10px;
     margin-bottom: 10px;
     background-color: rgba(0, 0, 0, 0.30);
@@ -1433,6 +1754,7 @@ namespace FM27FontSwitcher
 }
 .vnfs-tab {
     flex-grow: 1;
+    flex-basis: 0;
     height: 30px;
     border-radius: 5px;
     justify-content: center;
@@ -1451,6 +1773,8 @@ namespace FM27FontSwitcher
     color: #c7bfb2;
     padding: 0;
     margin: 0;
+    white-space: nowrap;
+    -unity-text-align: middle-center;
 }
 .vnfs-tab-on .vnfs-tab-txt {
     color: #f3ede0;
@@ -1460,19 +1784,29 @@ namespace FM27FontSwitcher
     flex-direction: row;
     align-items: center;
     flex-wrap: wrap;
-    margin-bottom: 8px;
+    flex-shrink: 0;
+    width: 100%;
+    margin-bottom: 6px;
 }
 .vnfs-pill {
-    padding: 5px 10px;
-    min-height: 26px;
-    margin-right: 5px;
-    margin-bottom: 3px;
+    height: 28px;
+    padding: 0 11px;
+    margin-left: 5px;
+    margin-right: 0;
+    margin-top: 0;
+    margin-bottom: 0;
     border-radius: 5px;
     background-color: rgba(255, 255, 255, 0.06);
     border-width: 1px;
     border-color: rgba(236, 230, 217, 0.16);
     justify-content: center;
     align-items: center;
+    flex-shrink: 0;
+}
+.vnfs-wrap-pill {
+    margin-left: 0;
+    margin-right: 6px;
+    margin-bottom: 6px;
 }
 .vnfs-pill:hover {
     background-color: __ACCENT_16__;
@@ -1487,6 +1821,8 @@ namespace FM27FontSwitcher
     color: #d6cec0;
     padding: 0;
     margin: 0;
+    white-space: nowrap;
+    -unity-text-align: middle-center;
 }
 .vnfs-pill-on .vnfs-pill-txt {
     color: #ffffff;
@@ -1496,19 +1832,23 @@ namespace FM27FontSwitcher
     flex-direction: row;
     flex-wrap: wrap;
     align-items: center;
-    margin-top: 4px;
-    margin-bottom: 2px;
+    width: 100%;
+    flex-shrink: 0;
+    margin-top: 6px;
+    margin-bottom: 0;
 }
 .vnfs-swatch-pill {
     flex-direction: row;
     align-items: center;
-    padding: 4px 9px;
-    margin-right: 5px;
-    margin-bottom: 5px;
+    height: 28px;
+    padding: 0 10px;
+    margin-right: 6px;
+    margin-bottom: 6px;
     border-radius: 5px;
     background-color: rgba(255, 255, 255, 0.05);
     border-width: 1px;
     border-color: rgba(236, 230, 217, 0.16);
+    flex-shrink: 0;
 }
 .vnfs-swatch-pill:hover {
     background-color: rgba(255, 255, 255, 0.10);
@@ -1524,6 +1864,7 @@ namespace FM27FontSwitcher
     margin-right: 6px;
     border-width: 1px;
     border-color: rgba(255, 255, 255, 0.45);
+    flex-shrink: 0;
 }
 
 .vnfs-livebox {
@@ -1551,7 +1892,8 @@ namespace FM27FontSwitcher
 }
 
 .vnfs-scroll {
-    max-height: 520px;
+    max-height: 540px;
+    flex-shrink: 1;
 }
 .vnfs-card {
     flex-direction: column;
@@ -1686,7 +2028,8 @@ namespace FM27FontSwitcher
     font-size: 11px;
     color: #9e9689;
     letter-spacing: 1px;
-    margin: 4px 0 4px 2px;
+    margin: 6px 0 5px 2px;
+    flex-shrink: 0;
 }
 .vnfs-group {
     background-color: rgba(255, 255, 255, 0.03);
@@ -1694,21 +2037,24 @@ namespace FM27FontSwitcher
     border-color: rgba(236, 230, 217, 0.14);
     border-radius: 8px;
     padding: 4px 12px;
-    margin-bottom: 9px;
+    margin-bottom: 10px;
+    flex-shrink: 0;
 }
 .vnfs-set-row {
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
-    min-height: 38px;
-    padding: 5px 0;
+    flex-shrink: 0;
+    min-height: 40px;
+    padding: 6px 0;
     border-top-width: 1px;
     border-color: rgba(236, 230, 217, 0.09);
 }
 .vnfs-set-row-col {
     flex-direction: column;
     align-items: stretch;
-    padding: 7px 0 5px 0;
+    flex-shrink: 0;
+    padding: 8px 0 4px 0;
     border-top-width: 1px;
     border-color: rgba(236, 230, 217, 0.09);
 }
@@ -1719,29 +2065,42 @@ namespace FM27FontSwitcher
     font-size: 13px;
     color: #e6dfd1;
     flex-shrink: 1;
-    margin-right: 10px;
+    margin-right: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.vnfs-set-label-wrap {
+    font-size: 13px;
+    color: #e6dfd1;
+    white-space: normal;
+    flex-shrink: 0;
 }
 .vnfs-set-sub {
     font-size: 11px;
     color: #958d81;
     margin-top: 2px;
+    margin-bottom: 4px;
     white-space: normal;
+    flex-shrink: 0;
 }
 .vnfs-set-ctrl {
     flex-direction: row;
     align-items: center;
-    flex-wrap: wrap;
+    justify-content: flex-end;
+    flex-wrap: nowrap;
     flex-shrink: 0;
 }
 .vnfs-step-btn {
     width: 28px;
-    height: 26px;
+    height: 28px;
     border-radius: 5px;
     background-color: rgba(255, 255, 255, 0.08);
     border-width: 1px;
     border-color: rgba(236, 230, 217, 0.20);
     justify-content: center;
     align-items: center;
+    flex-shrink: 0;
 }
 .vnfs-step-btn:hover {
     background-color: __ACCENT_22__;
@@ -1753,12 +2112,15 @@ namespace FM27FontSwitcher
     color: __ACCENT__;
     -unity-text-align: middle-center;
     margin: 0 4px;
+    white-space: nowrap;
+    flex-shrink: 0;
 }
 
 .vnfs-footer {
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
+    flex-shrink: 0;
     margin-top: 8px;
     padding-top: 9px;
     border-top-width: 1px;
@@ -1777,8 +2139,8 @@ namespace FM27FontSwitcher
     flex-shrink: 0;
 }
 .vnfs-btn {
-    padding: 6px 11px;
-    min-height: 28px;
+    height: 30px;
+    padding: 0 12px;
     margin-left: 6px;
     border-radius: 6px;
     background-color: rgba(255, 255, 255, 0.09);
@@ -1801,6 +2163,8 @@ namespace FM27FontSwitcher
     color: #f3ede0;
     padding: 0;
     margin: 0;
+    white-space: nowrap;
+    -unity-text-align: middle-center;
 }
 
 .vnfs-menu-item {
@@ -2364,6 +2728,10 @@ namespace FM27FontSwitcher
                             _initialSyncDone = true;
                             FontEngineCore.ApplyCurrentConfigLive(forceAllSheets: true, saveConfig: false);
                         }
+                        else
+                        {
+                            FontEngineCore.EnsureThemeSheetPinned();
+                        }
                     }
                 }
 
@@ -2441,6 +2809,14 @@ namespace FM27FontSwitcher
                     _uiSheet.hideFlags = HideFlags.DontUnloadUnusedAsset;
                     _uiSheetAccent = acc;
                 }
+                try
+                {
+                    var built = report.Build();
+                    var sk = built?.Skipped?.TryCast<Il2CppSystem.Collections.Generic.IReadOnlyCollection<string>>();
+                    if (sk != null && sk.Count > 0)
+                        Plugin.Logger?.LogWarning($"vnfs:ui.uss skipped {sk.Count} rules (first: {built.Skipped[0]})");
+                }
+                catch { }
             }
             catch (Exception ex)
             {
@@ -2702,8 +3078,7 @@ namespace FM27FontSwitcher
                 head.AddToClassList("vnfs-hf-head");
                 head.pickingMode = PickingMode.Ignore;
 
-                var grip = MakeLabel("⋮⋮", 700, "vnfs-hf-grip");
-                grip.pickingMode = PickingMode.Ignore;
+                var grip = MakeGripElement();
 
                 var title = MakeLabel(rawTitle.ToUpperInvariant(), 700, "vnfs-hf-title");
                 title.pickingMode = PickingMode.Ignore;
@@ -2935,7 +3310,7 @@ namespace FM27FontSwitcher
             float vh = host != null ? host.worldBound.height : 1080f;
             if (float.IsNaN(vw) || vw < 400f) vw = 1920f;
             if (float.IsNaN(vh) || vh < 300f) vh = 1080f;
-            float maxX = Math.Max(16f, vw - 560f - 16f);
+            float maxX = Math.Max(16f, vw - 610f - 16f);
             float maxY = Math.Max(16f, vh - 120f);
             return new Vector2(Mathf.Clamp(p.x, 12f, maxX), Mathf.Clamp(p.y, 12f, maxY));
         }
@@ -2943,10 +3318,19 @@ namespace FM27FontSwitcher
         private static void PlaceWindow(VisualElement win, VisualElement host)
         {
             float vw = host != null ? host.worldBound.width : 1920f;
+            float vh = host != null ? host.worldBound.height : 1080f;
             if (float.IsNaN(vw) || vw < 600f) vw = 1920f;
+            if (float.IsNaN(vh) || vh < 400f) vh = 1080f;
+            win.style.maxHeight = new StyleLength(Mathf.Clamp(vh - 90f, 440f, 840f));
+            if (_activeScroll != null)
+            {
+                float chromeExtra = (_activeTab == 0 && FontEngineCore.Config.SplitFonts) ? 380f : 260f;
+                _activeScroll.style.maxHeight = new StyleLength(Mathf.Clamp(vh - chromeExtra, 240f, 560f));
+            }
+
             Vector2 desired = FontEngineCore.Config.PanelX >= 0f && FontEngineCore.Config.PanelY >= 0f
                 ? new Vector2(FontEngineCore.Config.PanelX, FontEngineCore.Config.PanelY)
-                : new Vector2(Math.Max(24f, vw - 560f - 28f), 64f);
+                : new Vector2(Math.Max(24f, vw - 610f - 28f), 64f);
 
             var pos = ClampPos(desired, win, host);
             win.style.left = new StyleLength(pos.x);
@@ -3341,11 +3725,10 @@ namespace FM27FontSwitcher
                 hLeft.AddToClassList("vnfs-header-left");
                 hLeft.pickingMode = PickingMode.Ignore;
 
-                var grip = MakeLabel("⋮⋮", 700, "vnfs-grip");
-                grip.pickingMode = PickingMode.Ignore;
+                var grip = MakeGripElement();
                 var title = MakeLabel("FM27 UI & FONT", 700, "vnfs-title");
                 title.pickingMode = PickingMode.Ignore;
-                var ver = MakeLabel("v3.1.0", 600, "vnfs-ver");
+                var ver = MakeLabel($"v{Plugin.PluginVersion}", 600, "vnfs-ver");
                 ver.pickingMode = PickingMode.Ignore;
 
                 hLeft.Add(grip);
@@ -3466,10 +3849,48 @@ namespace FM27FontSwitcher
             return t;
         }
 
-        private static VisualElement MakePill(string label, bool active, Action onClick)
+        private static VisualElement MakeGripElement()
+        {
+            var grid = new VisualElement();
+            grid.AddToClassList("vnfs-grip-grid");
+            grid.pickingMode = PickingMode.Ignore;
+            grid.style.flexDirection = new StyleEnum<FlexDirection>(FlexDirection.Row);
+            grid.style.alignItems = new StyleEnum<Align>(Align.Center);
+            grid.style.justifyContent = new StyleEnum<Justify>(Justify.Center);
+            grid.style.marginRight = new StyleLength(9f);
+            grid.style.flexShrink = new StyleFloat(0f);
+            for (int c = 0; c < 2; c++)
+            {
+                var col = new VisualElement();
+                col.AddToClassList("vnfs-grip-col");
+                col.pickingMode = PickingMode.Ignore;
+                col.style.flexDirection = new StyleEnum<FlexDirection>(FlexDirection.Column);
+                col.style.marginRight = new StyleLength(c == 0 ? 2f : 0f);
+                for (int r = 0; r < 3; r++)
+                {
+                    var dot = new VisualElement();
+                    dot.AddToClassList("vnfs-grip-dot");
+                    dot.pickingMode = PickingMode.Ignore;
+                    dot.style.width = new StyleLength(3f);
+                    dot.style.height = new StyleLength(3f);
+                    dot.style.borderTopLeftRadius = new StyleLength(2f);
+                    dot.style.borderTopRightRadius = new StyleLength(2f);
+                    dot.style.borderBottomLeftRadius = new StyleLength(2f);
+                    dot.style.borderBottomRightRadius = new StyleLength(2f);
+                    dot.style.backgroundColor = new StyleColor(new Color(0.56f, 0.53f, 0.48f, 1f));
+                    dot.style.marginBottom = new StyleLength(r < 2 ? 2f : 0f);
+                    col.Add(dot);
+                }
+                grid.Add(col);
+            }
+            return grid;
+        }
+
+        private static VisualElement MakePill(string label, bool active, Action onClick, bool wrapItem = false)
         {
             var p = new VisualElement();
             p.AddToClassList("vnfs-pill");
+            if (wrapItem) p.AddToClassList("vnfs-wrap-pill");
             if (active) p.AddToClassList("vnfs-pill-on");
             var l = MakeLabel(label, active ? 700 : 500, "vnfs-pill-txt");
             l.pickingMode = PickingMode.Ignore;
@@ -3502,20 +3923,20 @@ namespace FM27FontSwitcher
                 cfg.SplitFonts = false;
                 cfg.HeadingFontId = cfg.BodyFontId;
                 ApplyAndRefresh($"Chế độ đồng bộ: {FontEngineCore.BodyPreset?.Name}");
-            }));
+            }, wrapItem: true));
             modeRow.Add(MakePill("Tách Tiêu đề / Nội dung", cfg.SplitFonts, () =>
             {
                 cfg.SplitFonts = true;
-                ApplyAndRefresh("Đã bật tách riêng Font Tiêu đề (600/700) và Nội dung (400/500)");
-            }));
+                ApplyAndRefresh("Đã bật tách riêng Font Tiêu đề và Nội dung");
+            }, wrapItem: true));
             parent.Add(modeRow);
 
             if (cfg.SplitFonts)
             {
                 var targetRow = new VisualElement();
                 targetRow.AddToClassList("vnfs-seg-row");
-                targetRow.Add(MakePill($"Tiêu đề: {FontEngineCore.HeadingPreset?.Name}", _editingHeading, () => { _editingHeading = true; OpenPanel(); }));
-                targetRow.Add(MakePill($"Nội dung: {FontEngineCore.BodyPreset?.Name}", !_editingHeading, () => { _editingHeading = false; OpenPanel(); }));
+                targetRow.Add(MakePill($"Tiêu đề: {FontEngineCore.HeadingPreset?.Name}", _editingHeading, () => { _editingHeading = true; OpenPanel(); }, wrapItem: true));
+                targetRow.Add(MakePill($"Nội dung: {FontEngineCore.BodyPreset?.Name}", !_editingHeading, () => { _editingHeading = false; OpenPanel(); }, wrapItem: true));
                 parent.Add(targetRow);
 
                 var liveBox = new VisualElement();
@@ -3539,6 +3960,7 @@ namespace FM27FontSwitcher
 
             var scroll = new ScrollView(ScrollViewMode.Vertical);
             scroll.AddToClassList("vnfs-scroll");
+            scroll.contentContainer.style.paddingRight = new StyleLength(6f);
             _activeScroll = scroll;
 
             foreach (var preset in FontEngineCore.Presets)
@@ -3646,6 +4068,7 @@ namespace FM27FontSwitcher
             var cfg = FontEngineCore.Config;
             var scroll = new ScrollView(ScrollViewMode.Vertical);
             scroll.AddToClassList("vnfs-scroll");
+            scroll.contentContainer.style.paddingRight = new StyleLength(6f);
             _activeScroll = scroll;
 
             // Group 1: Accent Color + Background + Card Surface
@@ -3657,7 +4080,7 @@ namespace FM27FontSwitcher
             var accRow = new VisualElement();
             accRow.AddToClassList("vnfs-set-row-col");
             accRow.AddToClassList("vnfs-set-row-first");
-            accRow.Add(MakeLabel("Màu nhấn chủ đạo (Nút, Viền, Tab đang chọn)", 500, "vnfs-set-label"));
+            accRow.Add(MakeLabel("Màu nhấn chủ đạo (Nút, Viền, Tab đang chọn)", 500, "vnfs-set-label-wrap"));
             var swRow = new VisualElement();
             swRow.AddToClassList("vnfs-swatch-row");
             foreach (var pal in FontEngineCore.AccentPalettes)
@@ -3691,7 +4114,7 @@ namespace FM27FontSwitcher
             // 2. Background / Wallpaper Mode
             var bgRow = new VisualElement();
             bgRow.AddToClassList("vnfs-set-row-col");
-            bgRow.Add(MakeLabel("Nền giao diện & Ảnh nền (thả ảnh .jpg/.png vào backgrounds)", 500, "vnfs-set-label"));
+            bgRow.Add(MakeLabel("Nền giao diện & Ảnh nền (thả ảnh .jpg/.png vào backgrounds)", 500, "vnfs-set-label-wrap"));
             var bgPills = new VisualElement();
             bgPills.AddToClassList("vnfs-swatch-row");
             var builtInBgs = new (string Id, string Name)[]
@@ -3708,7 +4131,7 @@ namespace FM27FontSwitcher
                 {
                     cfg.BgMode = cap.Id;
                     ApplyAndRefresh($"Nền giao diện: {cap.Name}");
-                }));
+                }, wrapItem: true));
             }
             foreach (var fn in FontEngineCore.BackgroundFiles)
             {
@@ -3722,7 +4145,7 @@ namespace FM27FontSwitcher
                     // Auto switch to Glass cards if user picks an image while cards are still opaque default, or keep their choice
                     if (cfg.CardStyle == "default") cfg.CardStyle = "glass";
                     ApplyAndRefresh($"Ảnh nền: {capFn}");
-                }));
+                }, wrapItem: true));
             }
             bgRow.Add(bgPills);
             g1.Add(bgRow);
@@ -3802,8 +4225,8 @@ namespace FM27FontSwitcher
                 }
             }));
 
-            // 6. Table Density
-            g2.Add(MakeSettingRow("Độ gọn bảng biểu", false, ctrl =>
+            // 6. Tile & Table Density
+            g2.Add(MakeSettingRow("Độ gọn thẻ & bảng", false, ctrl =>
             {
                 var opts = new (int Val, string Label)[] { (0, "Gọn"), (1, "Chuẩn"), (2, "Thoáng") };
                 foreach (var o in opts)
@@ -3812,7 +4235,7 @@ namespace FM27FontSwitcher
                     ctrl.Add(MakePill(cap.Label, cfg.TableDensity == cap.Val, () =>
                     {
                         cfg.TableDensity = cap.Val;
-                        ApplyAndRefresh($"Độ gọn bảng biểu: {cap.Label}");
+                        ApplyAndRefresh($"Độ gọn thẻ & bảng: {cap.Label}");
                     }));
                 }
             }));
@@ -3861,6 +4284,7 @@ namespace FM27FontSwitcher
             var cfg = FontEngineCore.Config;
             var scroll = new ScrollView(ScrollViewMode.Vertical);
             scroll.AddToClassList("vnfs-scroll");
+            scroll.contentContainer.style.paddingRight = new StyleLength(6f);
             _activeScroll = scroll;
 
             scroll.Add(MakeLabel("TINH CHỈNH HIỂN THỊ CHỮ", 700, "vnfs-section-lbl"));
@@ -3885,10 +4309,10 @@ namespace FM27FontSwitcher
                 }));
             }));
 
-            // Weight Boost
+            // Weight Boost (shifts real static TTF weight slots: 400->500->600->700)
             g1.Add(MakeSettingRow("Độ đậm chữ", false, ctrl =>
             {
-                var opts = new (int Val, string Label)[] { (0, "Mặc định"), (1, "Đậm rõ"), (2, "Siêu đậm") };
+                var opts = new (int Val, string Label)[] { (0, "Chuẩn"), (1, "Đậm rõ"), (2, "Siêu đậm") };
                 foreach (var o in opts)
                 {
                     var cap = o;
@@ -3896,24 +4320,6 @@ namespace FM27FontSwitcher
                     {
                         cfg.WeightBoost = cap.Val;
                         ApplyAndRefresh($"Độ đậm chữ: {cap.Label}");
-                    }));
-                }
-            }));
-
-            // SDF Dilate
-            g1.Add(MakeSettingRow("Độ dày nét SDF", false, ctrl =>
-            {
-                var opts = new (float Val, string Label)[]
-                {
-                    (-0.08f, "Mảnh"), (0.00f, "Chuẩn"), (0.06f, "Đằm"), (0.12f, "Đậm")
-                };
-                foreach (var o in opts)
-                {
-                    var cap = o;
-                    ctrl.Add(MakePill(cap.Label, Math.Abs(cfg.SdfDilate - cap.Val) < 0.02f, () =>
-                    {
-                        cfg.SdfDilate = cap.Val;
-                        ApplyAndRefresh($"Độ dày nét SDF: {cap.Label}");
                     }));
                 }
             }));

@@ -116,6 +116,16 @@ if ($Deploy) {
     }
     Copy-Item -Path $outDll -Destination $targetDll -Force
 
+    # Clean up deprecated bundled fonts removed in v3.2.0
+    $deprecatedFonts = @("barlow-condensed", "yanone-kaffeesatz", "saira-condensed")
+    foreach ($oldFont in $deprecatedFonts) {
+        $oldPath = Join-Path $pluginDir "fonts\$oldFont"
+        if (Test-Path $oldPath) {
+            Remove-Item -Path $oldPath -Recurse -Force -ErrorAction SilentlyContinue
+            Write-Host "REMOVED deprecated font: $oldFont"
+        }
+    }
+
     # Sync bundled fonts & backgrounds without removing user-added custom fonts or overwriting settings.cfg
     $fontsSrc = Join-Path $PSScriptRoot "fonts"
     if (Test-Path $fontsSrc) {
