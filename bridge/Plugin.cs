@@ -13775,7 +13775,9 @@ namespace FM27StudioBridge
                 catch (Exception ex) { Plugin.WriteLog("RefreshFieldHandleForWrite RefreshIgeProperties warning: " + ex.Message); }
 
                 int postEventDelayMs = forceFullRefresh ? 300 : 140;
-                RunDelayed(postEventDelayMs, () =>
+                int topListReadTry = 0;
+                Action readTopSections = null;
+                readTopSections = () =>
                 {
                     if (session.IsDisposed || freshScope.IsDisposed || Volatile.Read(ref _saveGeneration) != refreshSaveGen)
                     {
@@ -13795,6 +13797,13 @@ namespace FM27StudioBridge
                         var topList = edVals.TryGetValue(grp, out var stv) ? ExtractRefList(stv) : new List<EditorFieldReference>();
                         if (topList.Count == 0)
                         {
+                            // Wait once more without firing a duplicate EventFmxRefreshIgeProperties (avoids FM27's 4.5s blank-name guard!)
+                            if (topListReadTry == 0)
+                            {
+                                topListReadTry = 1;
+                                RunDelayed(220, readTopSections);
+                                return;
+                            }
                             finishRefresh(false, "No sections returned during field refresh");
                             return;
                         }
@@ -13960,10 +13969,10 @@ namespace FM27StudioBridge
                             });
                         };
 
-                        // [v6.0.6] O(depth) Direct Tree-Coordinate Fast-Path:
+                        // [v6.0.6] O(depth) Direct Tree-Coordinate Fast-Path (also works on full refresh even if FM27 blanks Names):
                         // Jump straight to targetRec.TreeHops -> targetRec.LeafIndex, binding ONLY 1 property per hop!
                         var hops = targetRec.TreeHops;
-                        if (!forceFullRefresh && hops != null && hops.Length > 0 && targetRec.LeafIndex >= 0
+                        if (hops != null && hops.Length > 0 && targetRec.LeafIndex >= 0
                             && hops[0].Index >= 0 && hops[0].Index < topList.Count && topList[hops[0].Index] != null)
                         {
                             Action<EditorFieldReference, int> jumpHop = null;
@@ -14068,7 +14077,9 @@ namespace FM27StudioBridge
                             runFallbackWalk();
                         }
                     }, freshScope, SectionsSettleDebounceMs);
-                });
+                };
+
+                RunDelayed(postEventDelayMs, readTopSections);
             };
 
             // [v6.0.6] Reuse cached session.EditorRef on fast path (saves ~60-100ms); re-bind ownerRef.Editor on full refresh
@@ -14108,7 +14119,12 @@ namespace FM27StudioBridge
                 {
                     if (!ApplySingleFieldWrite(rec, val, out var err, out var errCode))
                     {
-                        if (attempt == 0 && !rec.IsTableCell && !string.Equals(errCode, "session_evicted", StringComparison.Ordinal) && rec.OwnerSession != null && !rec.OwnerSession.IsDisposed)
+                        bool isValidationError = rec.IsReadOnly
+                            || (!string.IsNullOrEmpty(err)
+                                && (err.IndexOf("read-only", StringComparison.OrdinalIgnoreCase) >= 0
+                                    || err.IndexOf("Invalid ", StringComparison.OrdinalIgnoreCase) >= 0
+                                    || err.IndexOf("out of range", StringComparison.OrdinalIgnoreCase) >= 0));
+                        if (attempt == 0 && !rec.IsTableCell && !isValidationError && !string.Equals(errCode, "session_evicted", StringComparison.Ordinal) && rec.OwnerSession != null && !rec.OwnerSession.IsDisposed)
                         {
                             rec.OwnerSession.NeedsWriteRefresh = true;
                             runAttempt(1);
