@@ -51,7 +51,7 @@ namespace FM27StudioBridge
         {
             new ExtendedDbTableInfo { TableType = 21, Key = "Stadium", Label = "Sân vận động", Category = "extended", Icon = "building", Description = "Sức chứa, mặt cỏ, năm xây dựng và thông số sân bãi" },
             new ExtendedDbTableInfo { TableType = 0,  Key = "Award", Label = "Giải thưởng", Category = "extended", Icon = "trophy", Description = "Quả bóng vàng, Chiếc giày vàng và các danh hiệu giải đấu" },
-            new ExtendedDbTableInfo { TableType = 17, Key = "Derby", Label = "Cặp trận Derby", Category = "extended", Icon = "flame", Description = "Các trận cầu kình địch lịch sử giữa những CLB" },
+            new ExtendedDbTableInfo { TableType = 18, Key = "Derby", Label = "Cặp trận Derby", Category = "extended", Icon = "flame", Description = "Các trận cầu kình địch lịch sử giữa những CLB" },
             new ExtendedDbTableInfo { TableType = 6,  Key = "Injury", Label = "Loại chấn thương", Category = "extended", Icon = "heart-pulse", Description = "Danh mục chấn thương, mức độ nghiêm trọng và thời gian hồi phục" },
             new ExtendedDbTableInfo { TableType = 2,  Key = "City", Label = "Thành phố", Category = "extended", Icon = "map-pin", Description = "Tọa độ địa lý, dân số, sức hút và khí hậu thành phố" },
             new ExtendedDbTableInfo { TableType = 7,  Key = "MediaSource", Label = "Kênh truyền thông", Category = "extended", Icon = "newspaper", Description = "Báo chí, nhà đài và nguồn tin bóng đá trong save" },

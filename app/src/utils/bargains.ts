@@ -127,7 +127,7 @@ export const EXTENDED_DB_TABLES: ExtendedDbTableMeta[] = [
     description: "Quả bóng vàng, Chiếc giày vàng và các danh hiệu giải đấu",
   },
   {
-    tableType: 17,
+    tableType: 18,
     key: "Derby",
     name: "Derby",
     label: "Cặp trận Derby",
