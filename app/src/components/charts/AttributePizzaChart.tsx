@@ -395,7 +395,7 @@ const FM27_BENCHMARK_CURVE: readonly number[] = [
   99, // 20
 ];
 
-function benchmarkPercentile(attrVal: number): number {
+export function benchmarkPercentile(attrVal: number): number {
   if (!Number.isFinite(attrVal) || attrVal <= 0) return 1;
   const clamped = Math.max(0, Math.min(20, attrVal));
   const lo = Math.floor(clamped);
@@ -407,7 +407,7 @@ function benchmarkPercentile(attrVal: number): number {
   return Math.max(1, Math.min(99, Math.round(interp)));
 }
 
-function cohortPercentile(val: number, distribution: number[]): number {
+export function cohortPercentile(val: number, distribution: number[]): number {
   const n = distribution.length;
   if (n === 0) return benchmarkPercentile(val);
   let below = 0;
@@ -709,7 +709,7 @@ interface SliceTooltipPos {
   accent?: string;
 }
 
-export const AttributePizzaChart: React.FC<AttributePizzaChartProps> = ({
+export const AttributePizzaChart: React.FC<AttributePizzaChartProps> = React.memo(({
   entity,
   getValue,
   attrValues,
@@ -1379,4 +1379,6 @@ export const AttributePizzaChart: React.FC<AttributePizzaChartProps> = ({
         )}
     </div>
   );
-};
+});
+
+AttributePizzaChart.displayName = "AttributePizzaChart";

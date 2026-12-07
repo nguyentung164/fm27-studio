@@ -192,7 +192,7 @@ function getTierColors(tier: RotationSquadTier, dark: boolean) {
 }
 
 /** Monotone cubic Hermite spline path so curve stays silky smooth without overshooting [0..100] */
-function buildMonotonePath(pts: Array<{ x: number; y: number }>): string {
+export function buildMonotonePath(pts: Array<{ x: number; y: number }>): string {
   if (pts.length === 0) return "";
   if (pts.length === 1) return `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
   if (pts.length === 2) {
@@ -253,8 +253,8 @@ function buildMonotonePath(pts: Array<{ x: number; y: number }>): string {
   return d;
 }
 
-const VB_H = 344;
-const PAD = { left: 44, right: 20, top: 44, bottom: 102 };
+const VB_H = 330;
+const PAD = { left: 44, right: 20, top: 44, bottom: 88 };
 const PLOT_H = VB_H - PAD.top - PAD.bottom; // 198
 const Y_TICKS = [0, 25, 50, 75, 100] as const;
 
@@ -262,7 +262,7 @@ function pctToY(pct: number): number {
   return PAD.top + ((100 - clamp(pct, 0, 100)) / 100) * PLOT_H;
 }
 
-export const FixtureCongestionChart: React.FC<FixtureCongestionChartProps> = ({
+export const FixtureCongestionChart: React.FC<FixtureCongestionChartProps> = React.memo(({
   matches,
   dark,
   selectedMatchId,
@@ -643,23 +643,24 @@ export const FixtureCongestionChart: React.FC<FixtureCongestionChartProps> = ({
                   strokeWidth={1.1}
                   strokeDasharray="4 4"
                 />
-                <text
-                  x={PAD.left + plotW - 8}
-                  y={dangerLineY - 4}
-                  textAnchor="end"
-                  fontSize={8.5}
-                  fontWeight={700}
-                  fill={dark ? "#fda4af" : "#be123c"}
-                  fillOpacity={0.85}
-                >
-                  Ngưỡng quá tải 70%
-                </text>
 
                 {/* Difficulty Bars */}
                 {points.map((pt) => {
                   const isHovered = hoveredIdx === pt.index;
                   const isDimmed = hoveredIdx !== null && !isHovered;
                   const bw = isHovered ? barWidth + 2 : barWidth;
+                  const defaultScoreY = Math.min(PAD.top + PLOT_H - 8, pt.barY + 14);
+                  let scoreY = defaultScoreY;
+                  let scoreOutsideBar = false;
+                  if (Math.abs(pt.curveY - defaultScoreY) < 15) {
+                    const belowNodeY = pt.curveY + 18;
+                    if (belowNodeY <= PAD.top + PLOT_H - 8) {
+                      scoreY = belowNodeY;
+                    } else if (pt.barY - 6 >= PAD.top + 10 && Math.abs(pt.curveY - (pt.barY - 6)) >= 12) {
+                      scoreY = pt.barY - 6;
+                      scoreOutsideBar = true;
+                    }
+                  }
                   return (
                     <g key={`bar-${pt.match.fixture.id}`}>
                       <rect
@@ -672,16 +673,22 @@ export const FixtureCongestionChart: React.FC<FixtureCongestionChartProps> = ({
                         fillOpacity={isDimmed ? 0.45 : 1}
                         style={{ transition: "all 0.16s cubic-bezier(0.22, 1, 0.36, 1)" }}
                       />
-                      {/* Subtle Bar Score Number */}
+                      {/* Subtle Bar Score Number (auto-dodging fatigue curve nodes) */}
                       {pt.barH >= 24 && (
                         <text
                           x={pt.cx}
-                          y={Math.min(PAD.top + PLOT_H - 7, pt.barY + 14)}
+                          y={scoreY}
                           textAnchor="middle"
                           fontSize={9}
                           fontWeight={800}
-                          fill={dark ? "#ffffff" : "#141720"}
-                          fillOpacity={isDimmed ? 0.35 : 0.9}
+                          fill={
+                            scoreOutsideBar
+                              ? "var(--ink-primary)"
+                              : dark
+                              ? "#ffffff"
+                              : "#141720"
+                          }
+                          fillOpacity={isDimmed ? 0.35 : 0.92}
                           style={{ fontVariantNumeric: "tabular-nums" }}
                           pointerEvents="none"
                         >
@@ -746,6 +753,29 @@ export const FixtureCongestionChart: React.FC<FixtureCongestionChartProps> = ({
                     </g>
                   );
                 })}
+
+                {/* Crisp Tonal Pill Badge for 70% Overload Threshold (always legible over tall bars) */}
+                <g pointerEvents="none">
+                  <rect
+                    x={PAD.left + plotW - 108}
+                    y={dangerLineY - 17}
+                    width={102}
+                    height={14}
+                    rx={5}
+                    fill="var(--bg-card)"
+                    fillOpacity={dark ? 0.9 : 0.94}
+                  />
+                  <text
+                    x={PAD.left + plotW - 57}
+                    y={dangerLineY - 7}
+                    textAnchor="middle"
+                    fontSize={8.2}
+                    fontWeight={700}
+                    fill={dark ? "#fda4af" : "#be123c"}
+                  >
+                    Ngưỡng quá tải 70%
+                  </text>
+                </g>
               </g>
 
               {/* Left Y-Axis Scale Ticks */}
@@ -956,7 +986,7 @@ export const FixtureCongestionChart: React.FC<FixtureCongestionChartProps> = ({
           {/* Floating Match Details Tooltip */}
           {hoveredPoint && tooltipAnchor && (
             <div
-              className="pointer-events-none absolute z-30 w-[280px] surface-modal rounded-2xl p-3.5 flex flex-col gap-2.5 animate-enter"
+              className="pointer-events-none absolute z-30 w-[280px] surface-modal rounded-2xl p-3.5 flex flex-col gap-2.5"
               style={{
                 left: `${tooltipAnchor.xPct}%`,
                 top: `${tooltipAnchor.yPct}%`,
@@ -1129,6 +1159,8 @@ export const FixtureCongestionChart: React.FC<FixtureCongestionChartProps> = ({
       )}
     </section>
   );
-};
+});
+
+FixtureCongestionChart.displayName = "FixtureCongestionChart";
 
 export default FixtureCongestionChart;

@@ -204,11 +204,61 @@ function computeXTicks(xMaxM: number, useSqrt: boolean): number[] {
   return ticks;
 }
 
+export function computeBargainSweetSpot(params: {
+  sortedFeesM: number[];
+  sortedYVals: number[];
+  xMaxM: number;
+  yMin: number;
+  yMax: number;
+  yMetric: YAxisMetric;
+}): { sweetFeeM: number; sweetAbilityMin: number } {
+  const { sortedFeesM, sortedYVals, xMaxM, yMin, yMax, yMetric } = params;
+  const n = sortedFeesM.length;
+  const p35FeeM = n > 0 ? sortedFeesM[Math.floor((n - 1) * 0.35)] : xMaxM * 0.3;
+  const p45FeeM = n > 0 ? sortedFeesM[Math.floor((n - 1) * 0.45)] : xMaxM * 0.35;
+
+  const positiveFees = sortedFeesM.filter((f) => f > 0);
+  const posAnchor =
+    positiveFees.length > 0
+      ? positiveFees[Math.floor((positiveFees.length - 1) * 0.35)]
+      : xMaxM * 0.32;
+
+  const distributionAnchor = p45FeeM > 0 ? p45FeeM : posAnchor;
+  // Cap bargain ceiling at £30M unless even the cheapest 35% of targets exceed £30M
+  const bargainCap = p35FeeM > 30 ? Math.min(p35FeeM, xMaxM * 0.42) : 30;
+  const rawSweetFeeM = clamp(
+    Math.min(distributionAnchor, xMaxM * 0.42, bargainCap),
+    Math.min(1, xMaxM * 0.2),
+    Math.max(1, xMaxM * 0.48)
+  );
+
+  let roundedFeeM: number;
+  if (rawSweetFeeM <= 5) {
+    roundedFeeM = Math.max(0.5, Math.round(rawSweetFeeM * 2) / 2);
+  } else if (rawSweetFeeM <= 15) {
+    roundedFeeM = Math.max(2, Math.round(rawSweetFeeM));
+  } else {
+    roundedFeeM = Math.max(5, Math.round(rawSweetFeeM / 5) * 5);
+  }
+  const sweetFeeM = Math.min(roundedFeeM, Math.max(1, xMaxM * 0.5));
+
+  const ySpan = Math.max(10, yMax - yMin);
+  const p60Y =
+    sortedYVals.length > 0
+      ? sortedYVals[Math.floor((sortedYVals.length - 1) * 0.6)]
+      : yMin + ySpan * 0.55;
+  const baseFloor = yMetric === "pa" ? 155 : 140;
+  const rawSweetY = Math.round(Math.max(baseFloor, p60Y) / 5) * 5;
+  const sweetAbilityMin = clamp(rawSweetY, yMin + 10, yMax - 10);
+
+  return { sweetFeeM, sweetAbilityMin };
+}
+
 // ---------------------------------------------------------------------------
 // Main Component: BargainScatterChart
 // ---------------------------------------------------------------------------
 
-export const BargainScatterChart: React.FC<BargainScatterChartProps> = ({
+export const BargainScatterChart: React.FC<BargainScatterChartProps> = React.memo(({
   items,
   dark,
   onOpenPlayer,
@@ -300,14 +350,18 @@ export const BargainScatterChart: React.FC<BargainScatterChartProps> = ({
     });
 
     const sortedFees = enriched.map((e) => e.feeM).sort((a, b) => a - b);
+    const sortedYVals = enriched.map((e) => e.yVal).sort((a, b) => a - b);
     const maxFeeM = sortedFees[sortedFees.length - 1] ?? 0;
+    const p50FeeM =
+      sortedFees[Math.min(sortedFees.length - 1, Math.floor(sortedFees.length * 0.5))] ??
+      maxFeeM;
     const p85FeeM =
       sortedFees[Math.min(sortedFees.length - 1, Math.floor(sortedFees.length * 0.85))] ??
       maxFeeM;
 
     const xMaxM = computeNiceMaxFeeM(maxFeeM);
     // Use gentle sqrt scale when distribution is right-skewed so low-cost bargains breathe
-    const useSqrtX = xMaxM >= 35 && p85FeeM < xMaxM * 0.48;
+    const useSqrtX = xMaxM >= 35 && (p85FeeM < xMaxM * 0.48 || p50FeeM < xMaxM * 0.28);
     const xTicks = computeXTicks(xMaxM, useSqrtX);
 
     const toX = (feeM: number): number => {
@@ -348,29 +402,17 @@ export const BargainScatterChart: React.FC<BargainScatterChartProps> = ({
       return padTop + plotH - ((clamped - yMin) / ySpan) * plotH;
     };
 
-    // Sweet Spot (Top-Left: Low Fee + High PA/CA)
-    const rawSweetFeeM = useSqrtX
-      ? Math.pow(0.42, 2) * xMaxM
-      : xMaxM * 0.36;
-    const sweetFeeM =
-      xMaxM <= 5
-        ? Math.max(1, Math.round(rawSweetFeeM * 2) / 2)
-        : xMaxM <= 20
-        ? Math.max(2, Math.round(rawSweetFeeM))
-        : Math.max(5, Math.round(rawSweetFeeM / 5) * 5);
+    // Sweet Spot (Top-Left: Low Fee + High PA/CA — anchored to distribution percentiles, outlier-immune)
+    const { sweetFeeM, sweetAbilityMin } = computeBargainSweetSpot({
+      sortedFeesM: sortedFees,
+      sortedYVals,
+      xMaxM,
+      yMin,
+      yMax,
+      yMetric,
+    });
 
-    const targetAbilityFloor = yMetric === "pa" ? 150 : 135;
-    const visualAbilityFloor = Math.round((yMin + ySpan * 0.54) / 5) * 5;
-    const sweetAbilityMin = clamp(
-      Math.max(
-        yMin + Math.round(ySpan * 0.42),
-        Math.min(targetAbilityFloor, visualAbilityFloor)
-      ),
-      yMin + 10,
-      yMax - 10
-    );
-
-    const sweetSpotX = toX(Math.min(sweetFeeM, xMaxM * 0.52));
+    const sweetSpotX = toX(sweetFeeM);
     const sweetSpotY = toY(sweetAbilityMin);
 
     const categoryCounts: Record<ScatterCategory, number> = {
@@ -1138,4 +1180,6 @@ export const BargainScatterChart: React.FC<BargainScatterChartProps> = ({
       )}
     </section>
   );
-};
+});
+
+BargainScatterChart.displayName = "BargainScatterChart";

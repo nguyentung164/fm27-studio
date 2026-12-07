@@ -91,7 +91,7 @@ const MONTH_NAME_MAP: Record<string, number> = {
   december: 12,
 };
 
-function parseDateParts(
+export function parseDateParts(
   raw?: string
 ): { y: number; m: number; d: number } | null {
   if (!raw) return null;
@@ -159,7 +159,7 @@ function formatDateDisplay(
   return raw?.trim() || "—";
 }
 
-function resolveExpiryYear(
+export function resolveExpiryYear(
   player: ContractCliffPlayer,
   gameDateParts: { y: number; m: number; d: number }
 ): { year: number; display: string } | null {
@@ -214,7 +214,7 @@ function formatAxisWage(value: number, currency: string): string {
   return `${currency}${Math.round(value)}`;
 }
 
-export const ContractCliffChart: React.FC<ContractCliffChartProps> = ({
+export const ContractCliffChart: React.FC<ContractCliffChartProps> = React.memo(({
   roster,
   gameDate,
   currency = "£",
@@ -947,6 +947,8 @@ export const ContractCliffChart: React.FC<ContractCliffChartProps> = ({
       </div>
     </div>
   );
-};
+});
+
+ContractCliffChart.displayName = "ContractCliffChart";
 
 export default ContractCliffChart;

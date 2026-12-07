@@ -57,24 +57,39 @@ const POSITION_PILLS: ReadonlyArray<{
 const PEAK_AGE_MIN = 24;
 const PEAK_AGE_MAX = 29;
 
-function classifyPositionGroup(p: SquadPlayer): PositionGroup {
+export function classifyPositionGroup(
+  p: Pick<SquadPlayer, "isGoalkeeper" | "position">
+): PositionGroup {
   if (p.isGoalkeeper) return "gk";
   const norm = normalizeSearch(p.position || "");
   if (!norm) return "mid";
   const primary = norm.split(/[,/]/)[0]?.trim() || norm;
 
-  if (/^(gk|tm|goalkeeper|thu mon)\b/.test(primary)) return "gk";
-  if (/^(d|dc|dl|dr|wb|wbl|wbr|sw|def|defender|hau ve|trung ve)\b/.test(primary)) {
+  if (
+    /^(gk|tm|goalkeeper|thu mon)\b/.test(primary) ||
+    /\b(gk|tm|goalkeeper|thu mon)\b/.test(norm)
+  ) {
+    return "gk";
+  }
+  const startsAsDefender =
+    /^(d|dc|dl|dr|sw|def|defender|hau ve|trung ve)\b/.test(primary);
+  if (startsAsDefender) {
     return "def";
   }
-  if (/^(st|sc|cf|fc|fw|s|f|striker|forward|tien dao)\b/.test(primary)) {
+  // FM orders multi-positions back-to-front (e.g. "AM (RL), ST (C)" -> forward)
+  if (
+    /^(st|sc|cf|fc|fw|s|f|striker|forward|tien dao)\b/.test(primary) ||
+    /\b(st|sc|cf|fc|fw|striker|forward|tien dao)\b/.test(norm)
+  ) {
     return "fwd";
+  }
+  // Attacking wing-backs who also play AM (e.g. "WB/M (R), AM (RC)") belong with midfielders
+  if (/^(wb|wbl|wbr)\b/.test(primary)) {
+    return /\b(am|amc|aml|amr)\b/.test(norm) ? "mid" : "def";
   }
   if (/^(dm|m|mc|ml|mr|am|amc|aml|amr|mid|midfielder|tien ve)\b/.test(primary)) {
     return "mid";
   }
-  if (/\b(gk|tm|goalkeeper|thu mon)\b/.test(norm)) return "gk";
-  if (/\b(st|striker|forward|tien dao)\b/.test(norm)) return "fwd";
   if (/\b(wb|def|hau ve|trung ve)\b/.test(norm)) return "def";
   return "mid";
 }
@@ -129,7 +144,7 @@ interface TooltipState {
   accent?: string;
 }
 
-export const SquadAgeCurveChart: React.FC<SquadAgeCurveChartProps> = ({
+export const SquadAgeCurveChart: React.FC<SquadAgeCurveChartProps> = React.memo(({
   players,
   dark,
   onSelectPlayer,
@@ -365,11 +380,11 @@ export const SquadAgeCurveChart: React.FC<SquadAgeCurveChartProps> = ({
 
   // SVG layout dimensions
   const svgW = 760;
-  const svgH = compact ? 196 : 254;
+  const svgH = compact ? 208 : 262;
   const padL = 40;
   const padR = 26;
   const padT = compact ? 22 : 26;
-  const padB = compact ? 28 : 32;
+  const padB = compact ? 38 : 40;
   const plotW = svgW - padL - padR;
   const plotH = svgH - padT - padB;
 
@@ -750,9 +765,9 @@ export const SquadAgeCurveChart: React.FC<SquadAgeCurveChartProps> = ({
                   CA / PA
                 </text>
                 <text
-                  x={padL + plotW}
-                  y={svgH - 4}
-                  textAnchor="end"
+                  x={padL + plotW / 2}
+                  y={svgH - 5}
+                  textAnchor="middle"
                   fontSize={9}
                   fontWeight={600}
                   fill="var(--ink-muted)"
@@ -1062,4 +1077,6 @@ export const SquadAgeCurveChart: React.FC<SquadAgeCurveChartProps> = ({
         )}
     </section>
   );
-};
+});
+
+SquadAgeCurveChart.displayName = "SquadAgeCurveChart";

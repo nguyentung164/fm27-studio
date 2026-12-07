@@ -91,7 +91,7 @@ function isShotLikeEvent(ev: XgRaceEvent): boolean {
  * Reconstructs minute-by-minute xG increments for one side from match events +
  * momentum waves, mathematically reconciled so sum(deltas) === targetTotalXg.
  */
-function buildSideXgDeltas(params: {
+export function buildSideXgDeltas(params: {
   side: "home" | "away";
   totalXg: number;
   endMinute: number;
@@ -337,7 +337,7 @@ function buildStepPath(
 // Main Component: XgRaceChart
 // ---------------------------------------------------------------------------
 
-export const XgRaceChart: React.FC<XgRaceChartProps> = ({
+export const XgRaceChart: React.FC<XgRaceChartProps> = React.memo(({
   homeTeamName,
   awayTeamName,
   homeXg,
@@ -1092,4 +1092,6 @@ export const XgRaceChart: React.FC<XgRaceChartProps> = ({
       </div>
     </div>
   );
-};
+});
+
+XgRaceChart.displayName = "XgRaceChart";

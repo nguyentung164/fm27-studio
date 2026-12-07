@@ -238,11 +238,134 @@ function valToSvgX(val: number): number {
   return PAD.left + ((val - DOMAIN_MIN) / DOMAIN_SPAN) * PLOT_W;
 }
 
+interface LabelRect {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+export interface PlacedLeaderLabel {
+  refKey: string;
+  text: string;
+  x: number;
+  y: number;
+  textAnchor: "start" | "end" | "middle";
+  health: HealthCategory;
+}
+
+function rectsOverlap(a: LabelRect, b: LabelRect, pad = 2.5): boolean {
+  return !(
+    a.right + pad <= b.left ||
+    a.left - pad >= b.right ||
+    a.bottom + pad <= b.top ||
+    a.top - pad >= b.bottom
+  );
+}
+
+function makeTextRect(
+  x: number,
+  y: number,
+  anchor: "start" | "end" | "middle",
+  text: string,
+  fontSize = 9.2
+): LabelRect {
+  const w = Math.max(24, text.length * fontSize * 0.62 + 6);
+  const h = fontSize + 3.5;
+  const left = anchor === "start" ? x : anchor === "end" ? x - w : x - w / 2;
+  return {
+    left,
+    right: left + w,
+    top: y - fontSize * 0.85,
+    bottom: y - fontSize * 0.85 + h,
+  };
+}
+
+export function solveLeaderLabelPlacements(
+  leaders: Array<{
+    refKey: string;
+    name: string;
+    svgX: number;
+    svgY: number;
+    radius: number;
+    health: HealthCategory;
+  }>,
+  bounds: { left: number; right: number; top: number; bottom: number },
+  allDots: Array<{ refKey: string; svgX: number; svgY: number; radius: number }> = []
+): PlacedLeaderLabel[] {
+  const placed: PlacedLeaderLabel[] = [];
+  const occupied: LabelRect[] = [];
+  const obstacles = allDots.length > 0 ? allDots : leaders;
+
+  for (const item of leaders) {
+    const text = shortSurname(item.name);
+    if (!text) continue;
+
+    const r = item.radius;
+    const candidates: Array<{ x: number; y: number; anchor: "start" | "end" | "middle" }> = [
+      { x: item.svgX + r + 7, y: item.svgY + 3.2, anchor: "start" },
+      { x: item.svgX - r - 7, y: item.svgY + 3.2, anchor: "end" },
+      { x: item.svgX, y: item.svgY - r - 7.5, anchor: "middle" },
+      { x: item.svgX, y: item.svgY + r + 14.5, anchor: "middle" },
+      { x: item.svgX + r + 5, y: item.svgY - r - 5, anchor: "start" },
+      { x: item.svgX - r - 5, y: item.svgY - r - 5, anchor: "end" },
+      { x: item.svgX + r + 5, y: item.svgY + r + 13.5, anchor: "start" },
+      { x: item.svgX - r - 5, y: item.svgY + r + 13.5, anchor: "end" },
+    ];
+
+    let best: { x: number; y: number; anchor: "start" | "end" | "middle"; rect: LabelRect; penalty: number } | null = null;
+
+    for (let idx = 0; idx < candidates.length; idx++) {
+      const c = candidates[idx];
+      const rect = makeTextRect(c.x, c.y, c.anchor, text, 9.2);
+      const outOfBounds =
+        rect.left < bounds.left ||
+        rect.right > bounds.right ||
+        rect.top < bounds.top ||
+        rect.bottom > bounds.bottom;
+
+      let penalty = outOfBounds ? 1000 : idx * 0.5;
+      for (const occ of occupied) {
+        if (rectsOverlap(rect, occ, 3)) penalty += 500;
+      }
+      for (const other of obstacles) {
+        if (other.refKey === item.refKey) continue;
+        const dotRect: LabelRect = {
+          left: other.svgX - other.radius - 3,
+          right: other.svgX + other.radius + 3,
+          top: other.svgY - other.radius - 3,
+          bottom: other.svgY + other.radius + 3,
+        };
+        if (rectsOverlap(rect, dotRect, 2)) penalty += 140;
+      }
+
+      if (!best || penalty < best.penalty) {
+        best = { ...c, rect, penalty };
+      }
+      if (penalty < 10) break;
+    }
+
+    if (best && best.penalty < 500) {
+      occupied.push(best.rect);
+      placed.push({
+        refKey: item.refKey,
+        text,
+        x: best.x,
+        y: best.y,
+        textAnchor: best.anchor,
+        health: item.health,
+      });
+    }
+  }
+
+  return placed;
+}
+
 function valToSvgY(val: number): number {
   return PAD.top + ((DOMAIN_MAX - val) / DOMAIN_SPAN) * PLOT_H;
 }
 
-export const PersonalityScatterChart: React.FC<PersonalityScatterChartProps> = ({
+export const PersonalityScatterChart: React.FC<PersonalityScatterChartProps> = React.memo(({
   players,
   dark,
   onOpenPlayer,
@@ -355,16 +478,91 @@ export const PersonalityScatterChart: React.FC<PersonalityScatterChartProps> = (
     return plotted.find((item) => item.player.refKey === hoveredKey) ?? null;
   }, [hoveredKey, plotted]);
 
-  const leaderLabels = useMemo(
-    () =>
-      plotted
-        .filter((item) => item.influence === "leader")
-        .slice(0, 5),
-    [plotted]
-  );
+  const placedLeaderLabels = useMemo(() => {
+    const leaders = plotted
+      .filter((item) => item.influence === "leader")
+      .slice(0, 5)
+      .map((item) => ({
+        refKey: item.player.refKey,
+        name: item.player.name,
+        svgX: item.svgX,
+        svgY: item.svgY,
+        radius: item.radius,
+        health: item.health,
+      }));
+    const allDots = plotted.map((item) => ({
+      refKey: item.player.refKey,
+      svgX: item.svgX,
+      svgY: item.svgY,
+      radius: item.radius,
+    }));
+    return solveLeaderLabelPlacements(
+      leaders,
+      {
+        left: PAD.left + 4,
+        right: PAD.left + PLOT_W - 4,
+        top: PAD.top + 6,
+        bottom: PAD.top + PLOT_H - 4,
+      },
+      allDots
+    );
+  }, [plotted]);
 
   const midX = valToSvgX(SPLIT_VAL);
   const midY = valToSvgY(SPLIT_VAL);
+
+  // Place each quadrant watermark in its classic corner unless a player dot sits right on top of it
+  const quadWatermarkPos = useMemo(() => {
+    const pickClearSlot = (
+      text: string,
+      slots: Array<{ x: number; y: number; anchor: "start" | "end" }>
+    ) => {
+      let best = slots[0];
+      let bestHits = Infinity;
+      for (const slot of slots) {
+        const box = makeTextRect(slot.x, slot.y, slot.anchor, text, 10);
+        let hits = 0;
+        for (const item of plotted) {
+          const dotRect: LabelRect = {
+            left: item.svgX - item.radius - 3,
+            right: item.svgX + item.radius + 3,
+            top: item.svgY - item.radius - 3,
+            bottom: item.svgY + item.radius + 3,
+          };
+          if (rectsOverlap(box, dotRect, 2)) hits++;
+        }
+        if (hits < bestHits) {
+          bestHits = hits;
+          best = slot;
+        }
+        if (hits === 0) break;
+      }
+      return { ...best, overlapped: bestHits > 0 };
+    };
+
+    return {
+      topLeft: pickClearSlot(preset.quadLabels.topLeft, [
+        { x: PAD.left + 12, y: PAD.top + 19, anchor: "start" },
+        { x: midX - 10, y: PAD.top + 19, anchor: "end" },
+        { x: PAD.left + 12, y: midY - 10, anchor: "start" },
+      ]),
+      topRight: pickClearSlot(preset.quadLabels.topRight, [
+        { x: PAD.left + PLOT_W - 12, y: PAD.top + 19, anchor: "end" },
+        { x: midX + 10, y: PAD.top + 19, anchor: "start" },
+        { x: PAD.left + PLOT_W - 12, y: midY - 10, anchor: "end" },
+      ]),
+      bottomLeft: pickClearSlot(preset.quadLabels.bottomLeft, [
+        { x: PAD.left + 12, y: PAD.top + PLOT_H - 11, anchor: "start" },
+        { x: midX - 10, y: PAD.top + PLOT_H - 11, anchor: "end" },
+        { x: PAD.left + 12, y: midY + 17, anchor: "start" },
+      ]),
+      bottomRight: pickClearSlot(preset.quadLabels.bottomRight, [
+        { x: PAD.left + PLOT_W - 12, y: PAD.top + PLOT_H - 11, anchor: "end" },
+        { x: midX + 10, y: PAD.top + PLOT_H - 11, anchor: "start" },
+        { x: PAD.left + PLOT_W - 12, y: midY + 17, anchor: "end" },
+      ]),
+    };
+  }, [plotted, preset.quadLabels, midX, midY]);
   const clipPlotId = `psc-plot-${uid}`;
   const mentorGradId = `psc-mentor-${uid}`;
   const toxicGradId = `psc-toxic-${uid}`;
@@ -651,55 +849,79 @@ export const PersonalityScatterChart: React.FC<PersonalityScatterChartProps> = (
                 strokeDasharray="4 4"
               />
 
-              {/* Corner Quadrant Watermark Labels */}
+              {/* Corner Quadrant Watermark Labels (Auto-dodging occupied corners) */}
               {/* Top-Left */}
               <text
-                x={PAD.left + 12}
-                y={PAD.top + 19}
-                textAnchor="start"
+                x={quadWatermarkPos.topLeft.x}
+                y={quadWatermarkPos.topLeft.y}
+                textAnchor={quadWatermarkPos.topLeft.anchor}
                 fontSize={10}
                 fontWeight={preset.invertY ? 800 : 600}
                 fill={preset.invertY ? (dark ? "#fda4af" : "#be123c") : "var(--ink-muted)"}
-                fillOpacity={preset.invertY ? 0.92 : 0.72}
+                fillOpacity={
+                  quadWatermarkPos.topLeft.overlapped
+                    ? 0.42
+                    : preset.invertY
+                    ? 0.92
+                    : 0.72
+                }
               >
                 {preset.quadLabels.topLeft}
               </text>
 
               {/* Top-Right */}
               <text
-                x={PAD.left + PLOT_W - 12}
-                y={PAD.top + 19}
-                textAnchor="end"
+                x={quadWatermarkPos.topRight.x}
+                y={quadWatermarkPos.topRight.y}
+                textAnchor={quadWatermarkPos.topRight.anchor}
                 fontSize={10}
                 fontWeight={!preset.invertY ? 800 : 600}
                 fill={!preset.invertY ? (dark ? "#6ee7b7" : "#047857") : "var(--ink-muted)"}
-                fillOpacity={!preset.invertY ? 0.94 : 0.72}
+                fillOpacity={
+                  quadWatermarkPos.topRight.overlapped
+                    ? 0.42
+                    : !preset.invertY
+                    ? 0.94
+                    : 0.72
+                }
               >
                 {preset.quadLabels.topRight}
               </text>
 
               {/* Bottom-Left */}
               <text
-                x={PAD.left + 12}
-                y={PAD.top + PLOT_H - 11}
-                textAnchor="start"
+                x={quadWatermarkPos.bottomLeft.x}
+                y={quadWatermarkPos.bottomLeft.y}
+                textAnchor={quadWatermarkPos.bottomLeft.anchor}
                 fontSize={10}
                 fontWeight={!preset.invertY ? 800 : 600}
                 fill={!preset.invertY ? (dark ? "#fda4af" : "#be123c") : "var(--ink-muted)"}
-                fillOpacity={!preset.invertY ? 0.92 : 0.72}
+                fillOpacity={
+                  quadWatermarkPos.bottomLeft.overlapped
+                    ? 0.42
+                    : !preset.invertY
+                    ? 0.92
+                    : 0.72
+                }
               >
                 {preset.quadLabels.bottomLeft}
               </text>
 
               {/* Bottom-Right */}
               <text
-                x={PAD.left + PLOT_W - 12}
-                y={PAD.top + PLOT_H - 11}
-                textAnchor="end"
+                x={quadWatermarkPos.bottomRight.x}
+                y={quadWatermarkPos.bottomRight.y}
+                textAnchor={quadWatermarkPos.bottomRight.anchor}
                 fontSize={10}
                 fontWeight={preset.invertY ? 800 : 600}
                 fill={preset.invertY ? (dark ? "#6ee7b7" : "#047857") : "var(--ink-muted)"}
-                fillOpacity={preset.invertY ? 0.94 : 0.72}
+                fillOpacity={
+                  quadWatermarkPos.bottomRight.overlapped
+                    ? 0.42
+                    : preset.invertY
+                    ? 0.94
+                    : 0.72
+                }
               >
                 {preset.quadLabels.bottomRight}
               </text>
@@ -784,25 +1006,27 @@ export const PersonalityScatterChart: React.FC<PersonalityScatterChartProps> = (
               {preset.yLabel} →
             </text>
 
-            {/* Subtle Team Leader Surname Tags (Non-blocking) */}
-            {leaderLabels.map((item) => {
+            {/* Subtle Team Leader Surname Tags (2D Collision-Solved, Non-blocking) */}
+            {placedLeaderLabels.map((lbl) => {
               const dimmed =
-                (healthFilter !== "all" && item.health !== healthFilter) ||
-                (hoveredKey !== null && hoveredKey !== item.player.refKey);
-              const alignRight = item.svgX > PAD.left + PLOT_W - 86;
+                (healthFilter !== "all" && lbl.health !== healthFilter) ||
+                (hoveredKey !== null && hoveredKey !== lbl.refKey);
               return (
                 <text
-                  key={`lbl-${item.player.refKey}`}
-                  x={alignRight ? item.svgX - item.radius - 6 : item.svgX + item.radius + 6}
-                  y={item.svgY + 3.2}
-                  textAnchor={alignRight ? "end" : "start"}
+                  key={`lbl-${lbl.refKey}`}
+                  x={lbl.x}
+                  y={lbl.y}
+                  textAnchor={lbl.textAnchor}
                   fontSize={9.2}
                   fontWeight={700}
                   fill="var(--ink-secondary)"
-                  fillOpacity={dimmed ? 0.2 : 0.85}
+                  fillOpacity={dimmed ? 0.2 : 0.88}
+                  stroke="var(--bg-well)"
+                  strokeWidth={3}
+                  paintOrder="stroke"
                   pointerEvents="none"
                 >
-                  {shortSurname(item.player.name)}
+                  {lbl.text}
                 </text>
               );
             })}
@@ -904,7 +1128,7 @@ export const PersonalityScatterChart: React.FC<PersonalityScatterChartProps> = (
           {/* Floating Interactive Tooltip */}
           {hoveredItem && tooltipPos && (
             <div
-              className="pointer-events-none absolute z-30 w-[264px] surface-modal rounded-2xl p-3.5 flex flex-col gap-2.5 animate-enter"
+              className="pointer-events-none absolute z-30 w-[264px] surface-modal rounded-2xl p-3.5 flex flex-col gap-2.5"
               style={{
                 left: `${tooltipPos.xPct}%`,
                 top: `${tooltipPos.yPct}%`,
@@ -1053,6 +1277,8 @@ export const PersonalityScatterChart: React.FC<PersonalityScatterChartProps> = (
       )}
     </section>
   );
-};
+});
+
+PersonalityScatterChart.displayName = "PersonalityScatterChart";
 
 export default PersonalityScatterChart;

@@ -134,7 +134,38 @@ function formatSignedCurrency(
   return `${currency}0${suffix}`;
 }
 
-export const WageValueScatterChart: React.FC<WageValueScatterChartProps> = ({
+export function computeWageRegression(
+  cas: number[],
+  wages: number[]
+): { slope: number; intercept: number; meanCa: number; meanWage: number } {
+  const n = Math.min(cas.length, wages.length);
+  if (n === 0) {
+    return { slope: 0, intercept: 0, meanCa: 0, meanWage: 0 };
+  }
+  const meanCa = cas.slice(0, n).reduce((s, v) => s + v, 0) / n;
+  const meanWage = wages.slice(0, n).reduce((s, v) => s + v, 0) / n;
+
+  let sxx = 0;
+  let sxy = 0;
+  for (let i = 0; i < n; i++) {
+    const dx = cas[i] - meanCa;
+    const dy = wages[i] - meanWage;
+    sxx += dx * dx;
+    sxy += dx * dy;
+  }
+
+  let slope = sxx > 1e-6 ? sxy / sxx : 0;
+  let intercept = meanWage - slope * meanCa;
+
+  if (n < 3 || !Number.isFinite(slope) || slope <= 0) {
+    slope = meanCa > 0 ? meanWage / meanCa : 0;
+    intercept = 0;
+  }
+
+  return { slope, intercept, meanCa, meanWage };
+}
+
+export const WageValueScatterChart: React.FC<WageValueScatterChartProps> = React.memo(({
   roster,
   currency = "£",
   dark,
@@ -197,30 +228,10 @@ export const WageValueScatterChart: React.FC<WageValueScatterChartProps> = ({
     const yToPx = (wage: number) =>
       PAD_T + PLOT_H - (wage / Math.max(1, yMax)) * PLOT_H;
 
-    // Medians for the 4 quadrant zones
+    // Medians & ordinary least-squares regression: wage = intercept + slope * ca
     const midCa = medianOf(cas);
     const midWage = medianOf(wages);
-    const meanCa = cas.reduce((s, v) => s + v, 0) / cas.length;
-    const meanWage = wages.reduce((s, v) => s + v, 0) / wages.length;
-
-    // Ordinary least-squares regression: wage = intercept + slope * ca
-    let sxx = 0;
-    let sxy = 0;
-    for (let i = 0; i < valid.length; i++) {
-      const dx = cas[i] - meanCa;
-      const dy = wages[i] - meanWage;
-      sxx += dx * dx;
-      sxy += dx * dy;
-    }
-
-    let slope = sxx > 1e-6 ? sxy / sxx : 0;
-    let intercept = meanWage - slope * meanCa;
-
-    // Safeguard when squad is tiny or slope is non-positive
-    if (valid.length < 3 || !Number.isFinite(slope) || slope <= 0) {
-      slope = meanCa > 0 ? meanWage / meanCa : 0;
-      intercept = 0;
-    }
+    const { slope, intercept, meanWage } = computeWageRegression(cas, wages);
 
     const minExpectedFloor = Math.max(500, Math.round(midWage * 0.14));
 
@@ -1056,6 +1067,8 @@ export const WageValueScatterChart: React.FC<WageValueScatterChartProps> = ({
       </div>
     </div>
   );
-};
+});
+
+WageValueScatterChart.displayName = "WageValueScatterChart";
 
 export default WageValueScatterChart;
