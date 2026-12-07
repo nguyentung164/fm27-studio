@@ -350,7 +350,6 @@ namespace FM27FontSwitcher
         private static StyleSheet _nudgeSheet;
         private static StyleSheet _themeSheet;
         private static string _themeSheetKey = "";
-        private static bool _loggedFaceInfoSync;
 
         // 1x1 fully transparent PNG used to reliably clear skin background-image textures via USSDecoder
         private static readonly byte[] BlankPngBytes = Convert.FromBase64String(
@@ -827,31 +826,11 @@ namespace FM27FontSwitcher
                     fi.lineHeight = bm.BaseLineHeight * Config.LineHeight;
                 fa.faceInfo = fi;
 
-                // v3.2.0 fix: File-loaded FontAssets have sourceFontFile == null.
-                // Ensure nativeFontAsset exists and push FaceInfo directly to native TextCore
-                // so FontScale and LineHeight take effect immediately.
-                try
+                // IMPORTANT: Never access fa.nativeFontAsset or call UpdateFaceInfo() when sourceFontFile == null!
+                // In Unity 6000.3, calling UpdateFaceInfo() on a path-created FontAsset (sourceFontFile == null)
+                // dereferences a null native pointer and crashes fm.exe.
+                if (fa.sourceFontFile != null && fa.m_NativeFontAsset != IntPtr.Zero)
                 {
-                    if (fa.nativeFontAsset == IntPtr.Zero)
-                        fa.EnsureNativeFontAssetIsCreated();
-                    var nativePtr = fa.nativeFontAsset;
-                    if (nativePtr != IntPtr.Zero)
-                    {
-                        FontAsset.UpdateFaceInfo(nativePtr, fi);
-                        if (!_loggedFaceInfoSync)
-                        {
-                            _loggedFaceInfoSync = true;
-                            Plugin.Logger?.LogInfo($"Synced native TextCore FaceInfo (scale={fi.scale.ToString("0.00", CultureInfo.InvariantCulture)}, lineHeight={fi.lineHeight.ToString("0.0", CultureInfo.InvariantCulture)}).");
-                        }
-                    }
-                    else
-                    {
-                        fa.UpdateFaceInfo();
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Plugin.Logger?.LogWarning($"UpdateFaceInfo(ptr, fi) failed, trying fallback: {ex.Message}");
                     try { fa.UpdateFaceInfo(); } catch { }
                 }
             }
