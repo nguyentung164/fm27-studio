@@ -8,6 +8,7 @@ import {
   isInverseFreezeField,
   isSessionEvictedError,
   parseAndClampNumericField,
+  summarizeConfirmProgress,
 } from "../appHelpers";
 import type { FieldItem } from "../../types";
 import { chunkBatchEdits, sanitizeFieldMetaOptions } from "../../api";
@@ -114,5 +115,50 @@ describe("appHelpers — extracted pure utilities", () => {
     const waves = chunkBatchEdits(items, 8);
     expect(waves.map((w) => w.length)).toEqual([8, 8, 3]);
     expect(chunkBatchEdits([], 8)).toEqual([]);
+  });
+
+  it("summarizes live confirm modal write progress, errors, and retry IDs accurately", () => {
+    const ids = ["gk", "ball", "sp", "tac", "tec", "yng"];
+
+    // Mid-run: 2 saved, 1 error, 1 currently writing, 2 pending
+    const mid = summarizeConfirmProgress(ids, {
+      gk: { status: "saved", detail: "20/20" },
+      ball: { status: "saved", detail: "20/20" },
+      sp: { status: "error", detail: "Timeout" },
+      tac: { status: "writing" },
+      tec: { status: "pending" },
+      yng: { status: "pending" },
+    });
+    expect(mid).toEqual({
+      total: 6,
+      completed: 3,
+      saved: 2,
+      failed: 1,
+      skipped: 0,
+      pending: 2,
+      writingId: "tac",
+      failedIds: ["sp"],
+      percent: 50,
+    });
+
+    // Completed with 1 skipped and 1 failed
+    const donePartial = summarizeConfirmProgress(ids, {
+      gk: { status: "saved" },
+      ball: { status: "saved" },
+      sp: { status: "error", detail: "Read-only" },
+      tac: { status: "saved" },
+      tec: { status: "skipped", detail: "Không đổi" },
+      yng: { status: "saved" },
+    });
+    expect(donePartial.completed).toBe(6);
+    expect(donePartial.percent).toBe(100);
+    expect(donePartial.saved).toBe(4);
+    expect(donePartial.failed).toBe(1);
+    expect(donePartial.skipped).toBe(1);
+    expect(donePartial.failedIds).toEqual(["sp"]);
+    expect(donePartial.writingId).toBeNull();
+
+    // Empty run
+    expect(summarizeConfirmProgress([], {}).percent).toBe(0);
   });
 });

@@ -49,6 +49,7 @@ import {
 import { bridgeApi, DEFAULT_SETTINGS, desktopApi } from "./api";
 import type {
   ChangeConfirmItem,
+  ChangeConfirmProgressReporter,
   ChangeConfirmRequest,
 } from "./components/ChangeConfirmModal";
 import { DashboardView } from "./components/DashboardView";
@@ -3071,7 +3072,7 @@ export default function App() {
             onCancel: () => {
               revertInstantEntries(snapshot);
             },
-            onConfirm: async (selectedKeys) => {
+            onConfirm: async (selectedKeys, reporter) => {
               const selectedSet = new Set(selectedKeys);
               const unchecked = snapshot.filter((e) => !selectedSet.has(e.sk));
               const chosen = snapshot.filter((e) => selectedSet.has(e.sk));
@@ -3082,6 +3083,13 @@ export default function App() {
 
               if (!statusRef.current?.ready) {
                 revertInstantEntries(chosen);
+                for (const item of chosen) {
+                  reporter.setItemStatus(
+                    item.sk,
+                    "error",
+                    "Chưa kết nối FM27 / Chưa nạp Save"
+                  );
+                }
                 pushToast(
                   "Chưa kết nối FM27 / Chưa nạp Save",
                   "Hãy mở game FM27 và nạp file save trước khi ghi thay đổi.",
@@ -3095,7 +3103,8 @@ export default function App() {
               }
 
               await runExclusiveBridgeJob(async () => {
-                for (const item of chosen) {
+                for (let idx = 0; idx < chosen.length; idx += 1) {
+                  const item = chosen[idx];
                   const {
                     sk: itemSk,
                     baseField,
@@ -3104,15 +3113,25 @@ export default function App() {
                     writeSeq: itemWriteSeq,
                   } = item;
                   const prevVal = baseField.value;
+                  reporter.setItemStatus(itemSk, "writing");
+                  reporter.setStatusMessage(
+                    `Đang ghi ${idx + 1}/${chosen.length} · ${baseField.name}...`
+                  );
 
                   try {
-                    if (entityRequestSeq.current !== itemReqSeq) continue;
+                    if (entityRequestSeq.current !== itemReqSeq) {
+                      reporter.setItemStatus(itemSk, "skipped", "Đã chuyển đối tượng");
+                      continue;
+                    }
 
                     if (editorScopeDirtyRef.current && entityRef.current) {
                       await refreshOpenEntityIfDirty({
                         allowPendingInstant: true,
                       });
-                      if (entityRequestSeq.current !== itemReqSeq) continue;
+                      if (entityRequestSeq.current !== itemReqSeq) {
+                        reporter.setItemStatus(itemSk, "skipped", "Đã chuyển đối tượng");
+                        continue;
+                      }
                     }
 
                     const capturedEntity = entityRef.current ?? activeEnt;
@@ -3194,6 +3213,15 @@ export default function App() {
                       },
                     ]);
                     bumpCompareCache();
+                    reporter.setItemStatus(
+                      itemSk,
+                      "saved",
+                      formatFieldDisplay(
+                        updatedField,
+                        updatedField.value,
+                        currencySym
+                      )
+                    );
 
                     if (entityRequestSeq.current !== itemReqSeq) continue;
 
@@ -3239,6 +3267,8 @@ export default function App() {
                       instantBaseFieldRef.current[itemSk] = updatedField;
                     }
                   } catch (e) {
+                    const errMsg = e instanceof Error ? e.message : String(e);
+                    reporter.setItemStatus(itemSk, "error", errMsg);
                     if (entityRequestSeq.current !== itemReqSeq) continue;
                     if (instantWriteSeqRef.current[itemSk] !== itemWriteSeq)
                       continue;
@@ -3260,7 +3290,7 @@ export default function App() {
                     });
                     pushToast(
                       `Lỗi ghi ${baseField.name}`,
-                      e instanceof Error ? e.message : String(e),
+                      errMsg,
                       "error"
                     );
                   } finally {
@@ -3379,7 +3409,7 @@ export default function App() {
         subtitle:
           "Xem trước giá trị ban đầu và giá trị mới trước khi ghi vào FM27. Mọi giá trị gốc đều tự lưu vào Kho gốc.",
         items: confirmItems,
-        onConfirm: async (selectedKeys) => {
+        onConfirm: async (selectedKeys, reporter) => {
           const selectedSet = new Set(selectedKeys);
           const chosenDiffs = sanitizedDiffs.filter((d) =>
             selectedSet.has(d.field.stableKey)
@@ -3394,6 +3424,7 @@ export default function App() {
 
             try {
               if (editorScopeDirtyRef.current && entityRef.current) {
+                reporter.setStatusMessage("Đang đồng bộ lại phiên dữ liệu FM27...");
                 await refreshOpenEntityIfDirty({ allowPendingInstant: true });
               }
               if (entityRequestSeq.current !== reqSeq) return;
@@ -3407,29 +3438,81 @@ export default function App() {
               let actualDiffs: Array<{ field: FieldItem; value: string }> = [];
               for (const d of chosenDiffs) {
                 const liveF = liveFieldByStable.get(d.field.stableKey) ?? d.field;
-                if (liveF.isReadOnly) continue;
+                if (liveF.isReadOnly) {
+                  reporter.setItemStatus(d.field.stableKey, "skipped", "Trường chỉ đọc");
+                  continue;
+                }
                 if (
                   normalizeComparableValue(liveF, d.value) !==
                   normalizeComparableValue(liveF, liveF.value)
                 ) {
                   actualDiffs.push({ field: liveF, value: d.value });
+                } else {
+                  reporter.setItemStatus(d.field.stableKey, "skipped", "Không thay đổi");
                 }
-          }
-          if (actualDiffs.length === 0) return;
+              }
+              if (actualDiffs.length === 0) return;
 
-          let res: BatchSetFieldsResponse | null = null;
-          let threwSessionEvicted = false;
-          try {
-            res = await bridgeApi.batchSetFields(
-              actualDiffs.map(({ field, value }) => ({ id: field.id, value }))
-            );
-          } catch (err) {
-            if (isSessionEvictedError(undefined, err)) {
-              threwSessionEvicted = true;
-            } else {
-              throw err;
-            }
-          }
+              const makeBatchProgress = (
+                diffsList: Array<{ field: FieldItem; value: string }>
+              ) => {
+                const byId = new Map(diffsList.map((d) => [d.field.id, d]));
+                return {
+                  onItemStart: (id: string, idx: number, total: number) => {
+                    const item = byId.get(id);
+                    if (!item) return;
+                    reporter.setItemStatus(item.field.stableKey, "writing");
+                    reporter.setStatusMessage(
+                      `Đang ghi ${idx + 1}/${total} · ${item.field.name}...`
+                    );
+                  },
+                  onItemResult: (r: BatchSetFieldResultItem) => {
+                    const item = byId.get(r.id);
+                    if (!item) return;
+                    if (r.ok) {
+                      const finalVal =
+                        r.value !== undefined && r.value !== ""
+                          ? r.value
+                          : item.value;
+                      const updated = applyWrittenFieldState(
+                        item.field,
+                        finalVal,
+                        r.displayValue
+                      );
+                      reporter.setItemStatus(
+                        item.field.stableKey,
+                        "saved",
+                        formatFieldDisplay(updated, updated.value, currencySym)
+                      );
+                    } else if (isSessionEvictedError(r.code, r.error)) {
+                      reporter.setStatusMessage(
+                        "Phiên FM27 vừa làm mới · Đang tự kết nối lại..."
+                      );
+                    } else {
+                      reporter.setItemStatus(
+                        item.field.stableKey,
+                        "error",
+                        r.error || "FM27 từ chối ghi chỉ số"
+                      );
+                    }
+                  },
+                };
+              };
+
+              let res: BatchSetFieldsResponse | null = null;
+              let threwSessionEvicted = false;
+              try {
+                res = await bridgeApi.batchSetFields(
+                  actualDiffs.map(({ field, value }) => ({ id: field.id, value })),
+                  makeBatchProgress(actualDiffs)
+                );
+              } catch (err) {
+                if (isSessionEvictedError(undefined, err)) {
+                  threwSessionEvicted = true;
+                } else {
+                  throw err;
+                }
+              }
 
           const resultByStable = new Map<string, BatchSetFieldResultItem>();
           const needsRetry =
@@ -3488,7 +3571,13 @@ export default function App() {
                 actualDiffs = remappedDiffs;
 
                 if (retryPayload.length > 0) {
-                  const retryRes = await bridgeApi.batchSetFields(retryPayload);
+                  const retryDiffs = actualDiffs.filter(
+                    (d) => !alreadyDone.has(d.field.stableKey)
+                  );
+                  const retryRes = await bridgeApi.batchSetFields(
+                    retryPayload,
+                    makeBatchProgress(retryDiffs)
+                  );
                   const retryById = new Map(
                     retryRes.results.map((r) => [r.id, r])
                   );
@@ -3527,6 +3616,17 @@ export default function App() {
                 prevValue: field.value,
                 newValue: updatedField.value,
               });
+              reporter.setItemStatus(
+                field.stableKey,
+                "saved",
+                formatFieldDisplay(updatedField, updatedField.value, currencySym)
+              );
+            } else {
+              reporter.setItemStatus(
+                field.stableKey,
+                "error",
+                r?.error || "FM27 không chấp nhận hoặc phiên đã thay đổi"
+              );
             }
           }
 
@@ -3667,8 +3767,20 @@ export default function App() {
   }, [pushToast]);
 
   const executeBatchApply = useCallback(
-    async (selectedIds?: Set<string>) => {
+    async (
+      selectedIds?: Set<string>,
+      progressReporter?: ChangeConfirmProgressReporter
+    ) => {
       if (!statusRef.current?.ready) {
+        if (progressReporter && selectedIds) {
+          for (const key of selectedIds) {
+            progressReporter.setItemStatus(
+              key,
+              "error",
+              "Chưa kết nối FM27 / Chưa nạp Save"
+            );
+          }
+        }
         pushToast(
           "Chưa kết nối FM27 / Chưa nạp Save",
           "Hãy mở game FM27 và nạp file save trước khi áp dụng thay đổi.",
@@ -3681,11 +3793,15 @@ export default function App() {
       await runExclusiveBridgeJob(async () => {
         if (applyingRef.current) return;
         const startSeq = entityRequestSeq.current;
+        const savedModalKeys = new Set<string>();
         applyingRef.current = true;
         setApplying(true);
 
         try {
           if (editorScopeDirtyRef.current && entityRef.current) {
+            progressReporter?.setStatusMessage(
+              "Đang đồng bộ lại phiên dữ liệu FM27..."
+            );
             await refreshOpenEntityIfDirty();
           }
           if (entityRequestSeq.current !== startSeq) return;
@@ -3693,12 +3809,19 @@ export default function App() {
           let activeEntity = entityRef.current;
           const currentDrafts = draftsRef.current;
           const allEntries = Object.entries(currentDrafts);
-          const entries = selectedIds
-            ? allEntries.filter(([id]) => selectedIds.has(id))
-            : allEntries;
-          if (!activeEntity || entries.length === 0) return;
+          if (!activeEntity || allEntries.length === 0) return;
 
           const fieldById = new Map(activeEntity.fields.map((f) => [f.id, f]));
+          const entries = selectedIds
+            ? allEntries.filter(([id]) => {
+                if (selectedIds.has(id)) return true;
+                const f = fieldById.get(id);
+                return Boolean(f && selectedIds.has(f.stableKey));
+              })
+            : allEntries;
+          if (entries.length === 0) return;
+
+          const currencySym = getActiveCurrencySymbol();
           let validEdits: Array<{
             id: string;
             stableKey: string;
@@ -3716,6 +3839,13 @@ export default function App() {
           for (const [id, draftedVal] of entries) {
             const f = fieldById.get(id);
             if (!f || f.isReadOnly) {
+              if (f) {
+                progressReporter?.setItemStatus(
+                  f.stableKey,
+                  "skipped",
+                  "Trường chỉ đọc"
+                );
+              }
               noopEntries.push({
                 id,
                 stableKey: f?.stableKey,
@@ -3726,6 +3856,11 @@ export default function App() {
             const sanitized = sanitizeOutgoingFieldValue(f, draftedVal);
             if (!sanitized.ok) {
               invalidNames.push(f.name);
+              progressReporter?.setItemStatus(
+                f.stableKey,
+                "error",
+                "Giá trị nhập không hợp lệ"
+              );
               continue;
             }
           const sanitizedValue = sanitized.value;
@@ -3734,6 +3869,11 @@ export default function App() {
             normalizeComparableValue(f, sanitizedValue) ===
             normalizeComparableValue(f, f.value)
           ) {
+            progressReporter?.setItemStatus(
+              f.stableKey,
+              "skipped",
+              "Không thay đổi"
+            );
             noopEntries.push({
               id,
               stableKey: f.stableKey,
@@ -3775,11 +3915,58 @@ export default function App() {
           return;
         }
 
+        const makeDraftBatchProgress = (editsList: typeof validEdits) => {
+          if (!progressReporter) return undefined;
+          const byId = new Map(editsList.map((e) => [e.id, e]));
+          return {
+            onItemStart: (id: string, idx: number, total: number) => {
+              const item = byId.get(id);
+              if (!item) return;
+              progressReporter.setItemStatus(item.stableKey, "writing");
+              progressReporter.setStatusMessage(
+                `Đang ghi ${idx + 1}/${total} · ${item.field.name}...`
+              );
+            },
+            onItemResult: (r: BatchSetFieldResultItem) => {
+              const item = byId.get(r.id);
+              if (!item) return;
+              if (r.ok) {
+                const finalVal =
+                  r.value !== undefined && r.value !== ""
+                    ? r.value
+                    : item.sanitizedValue;
+                const updated = applyWrittenFieldState(
+                  item.field,
+                  finalVal,
+                  r.displayValue
+                );
+                savedModalKeys.add(item.stableKey);
+                progressReporter.setItemStatus(
+                  item.stableKey,
+                  "saved",
+                  formatFieldDisplay(updated, updated.value, currencySym)
+                );
+              } else if (isSessionEvictedError(r.code, r.error)) {
+                progressReporter.setStatusMessage(
+                  "Phiên FM27 vừa làm mới · Đang tự kết nối lại và ghi tiếp..."
+                );
+              } else {
+                progressReporter.setItemStatus(
+                  item.stableKey,
+                  "error",
+                  r.error || "FM27 từ chối ghi chỉ số"
+                );
+              }
+            },
+          };
+        };
+
         let res: BatchSetFieldsResponse | null = null;
         let threwSessionEvicted = false;
         try {
           res = await bridgeApi.batchSetFields(
-            validEdits.map((e) => ({ id: e.id, value: e.sanitizedValue }))
+            validEdits.map((e) => ({ id: e.id, value: e.sanitizedValue })),
+            makeDraftBatchProgress(validEdits)
           );
         } catch (err) {
           if (isSessionEvictedError(undefined, err)) {
@@ -3851,7 +4038,13 @@ export default function App() {
               validEdits = remappedEdits;
 
               if (retryPayload.length > 0) {
-                const retryRes = await bridgeApi.batchSetFields(retryPayload);
+                const retryEdits = validEdits.filter(
+                  (e) => !alreadyDone.has(e.stableKey)
+                );
+                const retryRes = await bridgeApi.batchSetFields(
+                  retryPayload,
+                  makeDraftBatchProgress(retryEdits)
+                );
                 const retryById = new Map(
                   retryRes.results.map((r) => [r.id, r])
                 );
@@ -3903,6 +4096,11 @@ export default function App() {
             });
           } else {
             failedNames.push(item.field.name);
+            progressReporter?.setItemStatus(
+              item.stableKey,
+              "error",
+              r?.error || "FM27 không chấp nhận hoặc phiên đã thay đổi"
+            );
           }
         }
 
@@ -4001,6 +4199,15 @@ export default function App() {
         refreshStatus();
         refreshActiveSquadOrStaff();
       } catch (e) {
+        if (progressReporter && selectedIds) {
+          const errMsg = e instanceof Error ? e.message : String(e);
+          progressReporter.setStatusMessage(errMsg);
+          for (const key of selectedIds) {
+            if (!savedModalKeys.has(key)) {
+              progressReporter.setItemStatus(key, "error", errMsg);
+            }
+          }
+        }
         if (entityRequestSeq.current !== startSeq) return;
         pushToast(
           "Lỗi ghi hàng loạt",
@@ -4015,6 +4222,7 @@ export default function App() {
     },
     [
       bumpCompareCache,
+      getActiveCurrencySymbol,
       pruneFieldIdsFromUndoStack,
       pushToast,
       recordVaultEdits,
@@ -4063,7 +4271,7 @@ export default function App() {
         continue;
       }
       previewItems.push(
-        buildFieldChangeConfirmItem(f, sanitized.value, currencySym, id)
+        buildFieldChangeConfirmItem(f, sanitized.value, currencySym, f.stableKey)
       );
     }
 
@@ -4086,8 +4294,8 @@ export default function App() {
               .join(", ")}.`
           : undefined,
       items: previewItems,
-      onConfirm: async (selectedIds) => {
-        await executeBatchApply(new Set(selectedIds));
+      onConfirm: async (selectedIds, reporter) => {
+        await executeBatchApply(new Set(selectedIds), reporter);
       },
     });
   }, [executeBatchApply, getActiveCurrencySymbol, pushToast]);
@@ -6821,9 +7029,26 @@ export default function App() {
     async (
       targets: MassEditTarget[],
       mode: MassEditMode,
-      options?: { skipClubAuditRefresh?: boolean }
+      options?: {
+        skipClubAuditRefresh?: boolean;
+        reporter?: ChangeConfirmProgressReporter;
+        confirmIdByTarget?: Map<MassEditTarget, string>;
+      }
     ) => {
+      const reporter = options?.reporter;
+      const getConfirmId = (t: MassEditTarget) =>
+        options?.confirmIdByTarget?.get(t) ?? t.refKey;
+
       if (!statusRef.current?.ready) {
+        if (reporter) {
+          for (const t of targets) {
+            reporter.setItemStatus(
+              getConfirmId(t),
+              "error",
+              "Chưa kết nối FM27 / Chưa nạp Save"
+            );
+          }
+        }
         pushToast(
           "Chưa kết nối FM27 / Chưa nạp Save",
           "Hãy mở game FM27 và nạp file save trước khi sửa hàng loạt.",
@@ -6902,6 +7127,11 @@ export default function App() {
             }
 
             const target = targets[i];
+            const confirmId = getConfirmId(target);
+            reporter?.setItemStatus(confirmId, "writing");
+            reporter?.setStatusMessage(
+              `Đang xử lý ${i + 1}/${targets.length} · ${target.name}...`
+            );
             setMassProgress({
               active: true,
               current: i + 1,
@@ -6912,6 +7142,7 @@ export default function App() {
             try {
               if (isActionMode) {
                 if (target.kind !== "person" || !target.refKey) {
+                  reporter?.setItemStatus(confirmId, "skipped", "Không áp dụng");
                   continue;
                 }
                 const actionName =
@@ -6926,6 +7157,11 @@ export default function App() {
                 if (actionRes.ok) {
                   succeededTargets += 1;
                   totalFieldsWritten += 1;
+                  reporter?.setItemStatus(
+                    confirmId,
+                    "saved",
+                    mode.type === "heal_injuries" ? "Đã hồi phục" : "Đã gỡ án"
+                  );
                   if (
                     entityRef.current &&
                     entityRef.current.kind === "person" &&
@@ -6938,6 +7174,11 @@ export default function App() {
                   failedTargets += 1;
                   failedFieldWrites += 1;
                   if (actionRes.error) lastErrorMsg = actionRes.error;
+                  reporter?.setItemStatus(
+                    confirmId,
+                    "error",
+                    actionRes.error || "FM27 từ chối thao tác"
+                  );
                 }
                 continue;
               }
@@ -6947,6 +7188,7 @@ export default function App() {
                 mode.type === "club_boost_budget" &&
                 target.kind !== "club"
               ) {
+                reporter?.setItemStatus(confirmId, "skipped", "Không áp dụng cho nhân sự");
                 continue;
               }
               if (
@@ -6956,6 +7198,7 @@ export default function App() {
                   mode.type === "extend_contract") &&
                 target.kind !== "person"
               ) {
+                reporter?.setItemStatus(confirmId, "skipped", "Không áp dụng cho CLB");
                 continue;
               }
 
@@ -6968,6 +7211,7 @@ export default function App() {
               if (!params) {
                 failedTargets += 1;
                 lastErrorMsg = `Thiếu refKey cho ${target.name}`;
+                reporter?.setItemStatus(confirmId, "error", lastErrorMsg);
                 continue;
               }
 
@@ -6994,6 +7238,7 @@ export default function App() {
               ) {
                 failedTargets += 1;
                 lastErrorMsg = `UID không khớp cho ${target.name}`;
+                reporter?.setItemStatus(confirmId, "error", lastErrorMsg);
                 continue;
               }
 
@@ -7130,6 +7375,7 @@ export default function App() {
               }
 
               if (edits.length === 0) {
+                reporter?.setItemStatus(confirmId, "skipped", "Đã đạt mục tiêu");
                 if (isOpenEntity) {
                   adoptFreshOpenEntity(liveEntity);
                 }
@@ -7161,6 +7407,8 @@ export default function App() {
               const appliedMap = new Map<string, FieldItem>();
               const overwrittenStableKeys = new Set<string>();
 
+              let targetFailedFields = 0;
+              let targetLastErr = "";
               for (const e of edits) {
                 const r = resById.get(e.field.id);
                 if (r?.ok) {
@@ -7181,18 +7429,42 @@ export default function App() {
                   });
                 } else {
                   failedFieldWrites += 1;
-                  if (r?.error) lastErrorMsg = r.error;
+                  targetFailedFields += 1;
+                  if (r?.error) {
+                    lastErrorMsg = r.error;
+                    targetLastErr = r.error;
+                  }
                 }
               }
 
               if (edits.length > 0 && vaultEdits.length === 0) {
                 failedTargets += 1;
                 if (!lastErrorMsg && res.error) lastErrorMsg = res.error;
+                reporter?.setItemStatus(
+                  confirmId,
+                  "error",
+                  targetLastErr || res.error || "Ghi chỉ số thất bại"
+                );
               } else if (vaultEdits.length > 0) {
                 succeededTargets += 1;
                 totalFieldsWritten += vaultEdits.length;
                 await recordVaultEdits(liveEntity, vaultEdits);
                 await syncFreezeRulesForCommittedEdits(liveEntity, vaultEdits);
+                if (targetFailedFields > 0) {
+                  reporter?.setItemStatus(
+                    confirmId,
+                    "error",
+                    `Lưu ${vaultEdits.length}/${edits.length} chỉ số${
+                      targetLastErr ? ` · ${targetLastErr}` : ""
+                    }`
+                  );
+                } else {
+                  reporter?.setItemStatus(
+                    confirmId,
+                    "saved",
+                    `${vaultEdits.length} chỉ số`
+                  );
+                }
               }
 
               if (
@@ -7214,6 +7486,7 @@ export default function App() {
             } catch (err) {
               failedTargets += 1;
               lastErrorMsg = err instanceof Error ? err.message : String(err);
+              reporter?.setItemStatus(confirmId, "error", lastErrorMsg);
               if (isConnectionOrTimeoutError(err)) {
                 abortedConnection = true;
                 break;
@@ -7548,8 +7821,11 @@ export default function App() {
       });
 
       const targetById = new Map<string, MassEditTarget>();
+      const confirmIdByTarget = new Map<MassEditTarget, string>();
       targets.forEach((t, idx) => {
-        targetById.set(t.refKey || `${t.kind}_${t.uid}_${idx}`, t);
+        const cid = t.refKey || `${t.kind}_${t.uid}_${idx}`;
+        targetById.set(cid, t);
+        confirmIdByTarget.set(t, cid);
       });
 
       return new Promise<void>((resolve) => {
@@ -7561,12 +7837,15 @@ export default function App() {
             "Kiểm tra danh sách đối tượng cùng giá trị ban đầu → giá trị mục tiêu trước khi ghi vào FM27. Mọi giá trị gốc tự lưu vào Kho gốc.",
           items,
           onCancel: () => resolve(),
-          onConfirm: async (selectedIds) => {
+          onConfirm: async (selectedIds, reporter) => {
             const chosenTargets = selectedIds
               .map((id) => targetById.get(id))
               .filter((x): x is MassEditTarget => Boolean(x));
             if (chosenTargets.length > 0) {
-              await runMassEditTargets(chosenTargets, mode);
+              await runMassEditTargets(chosenTargets, mode, {
+                reporter,
+                confirmIdByTarget,
+              });
             }
             resolve();
           },
@@ -8266,9 +8545,20 @@ export default function App() {
   const runOptimizeCoachAssignments = useCallback(
     async (
       assignments: Array<{ coach: StaffMember; categoryId: CoachingCategoryId }>,
-      singleCategoryLabel?: string
+      singleCategoryLabel?: string,
+      reporter?: ChangeConfirmProgressReporter
     ): Promise<void> => {
       if (!statusRef.current?.ready) {
+        if (reporter) {
+          for (const item of assignments) {
+            const key = item.coach.refKey || `uid:${item.coach.uid}`;
+            reporter.setItemStatus(
+              key,
+              "error",
+              "Chưa kết nối FM27 / Chưa nạp Save"
+            );
+          }
+        }
         pushToast(
           "Chưa kết nối FM27 / Chưa nạp Save",
           "Hãy mở game FM27 và nạp file save trước khi tối ưu HLV.",
@@ -8352,6 +8642,11 @@ export default function App() {
             }
 
             const { coach, categoryIds } = coachGroups[i];
+            const coachKey = coach.refKey || `uid:${coach.uid}`;
+            reporter?.setItemStatus(coachKey, "writing");
+            reporter?.setStatusMessage(
+              `Đang tối ưu ${i + 1}/${coachGroups.length} · ${coach.name}...`
+            );
             setMassProgress({
               active: true,
               current: i + 1,
@@ -8366,6 +8661,7 @@ export default function App() {
               if (!params) {
                 failedCoaches += 1;
                 lastErrorMsg = `Thiếu refKey cho ${coach.name}`;
+                reporter?.setItemStatus(coachKey, "error", lastErrorMsg);
                 continue;
               }
 
@@ -8391,6 +8687,7 @@ export default function App() {
               ) {
                 failedCoaches += 1;
                 lastErrorMsg = `UID không khớp cho ${coach.name}`;
+                reporter?.setItemStatus(coachKey, "error", lastErrorMsg);
                 continue;
               }
 
@@ -8403,6 +8700,7 @@ export default function App() {
               const edits = buildCoachBoostEdits(liveEntity, categoryIds);
               if (edits.length === 0) {
                 alreadyMaxedCoaches += 1;
+                reporter?.setItemStatus(coachKey, "skipped", "Đã đạt 20/20");
                 if (isOpenEntity) {
                   adoptFreshOpenEntity(liveEntity);
                 }
@@ -8432,6 +8730,8 @@ export default function App() {
               const appliedMap = new Map<string, FieldItem>();
               const overwrittenStableKeys = new Set<string>();
 
+              let coachFailedFields = 0;
+              let coachLastErr = "";
               for (const e of edits) {
                 const r = resById.get(e.field.id);
                 if (r?.ok) {
@@ -8452,7 +8752,11 @@ export default function App() {
                   });
                 } else {
                   failedFieldWrites += 1;
-                  if (r?.error) lastErrorMsg = r.error;
+                  coachFailedFields += 1;
+                  if (r?.error) {
+                    lastErrorMsg = r.error;
+                    coachLastErr = r.error;
+                  }
                 }
               }
 
@@ -8461,6 +8765,21 @@ export default function App() {
                 totalFieldsWritten += vaultEdits.length;
                 await recordVaultEdits(liveEntity, vaultEdits);
                 await syncFreezeRulesForCommittedEdits(liveEntity, vaultEdits);
+                if (coachFailedFields > 0) {
+                  reporter?.setItemStatus(
+                    coachKey,
+                    "error",
+                    `Lưu ${vaultEdits.length}/${edits.length} chỉ số${
+                      coachLastErr ? ` · ${coachLastErr}` : ""
+                    }`
+                  );
+                } else {
+                  reporter?.setItemStatus(
+                    coachKey,
+                    "saved",
+                    `+${vaultEdits.length} chỉ số (5★)`
+                  );
+                }
                 if (
                   isOpenEntity &&
                   entityRef.current &&
@@ -8478,10 +8797,16 @@ export default function App() {
               } else {
                 failedCoaches += 1;
                 if (!lastErrorMsg && res.error) lastErrorMsg = res.error;
+                reporter?.setItemStatus(
+                  coachKey,
+                  "error",
+                  coachLastErr || res.error || "Không ghi được chỉ số HLV"
+                );
               }
             } catch (err) {
               failedCoaches += 1;
               lastErrorMsg = err instanceof Error ? err.message : String(err);
+              reporter?.setItemStatus(coachKey, "error", lastErrorMsg);
               if (isConnectionOrTimeoutError(err)) {
                 abortedConnection = true;
                 break;
@@ -8634,7 +8959,7 @@ export default function App() {
             "Nâng tối thiểu các chỉ số huấn luyện & tinh thần cần thiết để đạt chuẩn 5★ FM27 (tự động lưu Kho gốc).",
           items,
           onCancel: () => resolve(),
-          onConfirm: async (selectedIds) => {
+          onConfirm: async (selectedIds, reporter) => {
             const chosenSet = new Set(selectedIds);
             const chosenAssignments = assignments.filter((a) =>
               chosenSet.has(a.coach.refKey || `uid:${a.coach.uid}`)
@@ -8642,7 +8967,8 @@ export default function App() {
             if (chosenAssignments.length > 0) {
               await runOptimizeCoachAssignments(
                 chosenAssignments,
-                singleCategoryLabel
+                singleCategoryLabel,
+                reporter
               );
             }
             resolve();

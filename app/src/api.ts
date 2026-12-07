@@ -1004,25 +1004,43 @@ export const bridgeApi = {
   },
 
   batchSetFields: async (
-    edits: Array<{ id: string; value: string | number | boolean }>
+    edits: Array<{ id: string; value: string | number | boolean }>,
+    progress?: {
+      onItemStart?: (id: string, index: number, total: number) => void;
+      onItemResult?: (
+        result: BatchSetFieldResultItem,
+        index: number,
+        total: number
+      ) => void;
+    }
   ): Promise<BatchSetFieldsResponse> => {
     if (!Array.isArray(edits) || edits.length === 0) {
       return { ok: true, applied: 0, total: 0, results: [] };
     }
 
-    // [v6.0.5] Legacy Bridge (< v6.0.5) compatibility path:
-    // On Bridge v6.0.4, /api/fields/batch only commits the 1st edit because FM27 C++
-    // invalidates handles after Write #1. Serialize via setField() with automatic
-    // post-write session refresh so 100% of multi-field writes persist even before restarting FM27!
-    if (!bridgeHasMultiWriteRefresh()) {
+    const wantsPerItemProgress = Boolean(
+      progress?.onItemStart || progress?.onItemResult
+    );
+
+    // [v6.0.5] Sequential per-field path:
+    // - Always used when caller wants real-time per-item progress callbacks (streams 1-by-1 with ~1ms localhost overhead)
+    // - Also used on legacy Bridge (< v6.0.5) so setField() auto-refreshes handles between writes
+    if (!bridgeHasMultiWriteRefresh() || wantsPerItemProgress) {
       const results: BatchSetFieldResultItem[] = [];
       let applied = 0;
-      for (const edit of edits) {
+      let firstCode: string | undefined;
+      let firstError: string | undefined;
+
+      for (let idx = 0; idx < edits.length; idx += 1) {
+        const edit = edits[idx];
+        progress?.onItemStart?.(edit.id, idx, edits.length);
+
+        let itemResult: BatchSetFieldResultItem;
         try {
           const single = await bridgeApi.setField(edit.id, edit.value);
           const itemOk = Boolean(single.ok);
           if (itemOk) applied += 1;
-          results.push({
+          itemResult = {
             id: edit.id,
             ok: itemOk,
             code: single.code,
@@ -1032,27 +1050,42 @@ export const bridgeApi = {
                 ? String(single.displayValue)
                 : undefined,
             error: single.error ?? undefined,
-          });
+          };
         } catch (err) {
-          results.push({
+          itemResult = {
             id: edit.id,
             ok: false,
             value: "",
             displayValue: "",
             error: err instanceof Error ? err.message : String(err),
-          });
+          };
+        }
+
+        if (!firstCode && itemResult.code) firstCode = itemResult.code;
+        if (!firstError && !itemResult.ok && itemResult.error) {
+          firstError = itemResult.error;
+        }
+        results.push(itemResult);
+        progress?.onItemResult?.(itemResult, idx, edits.length);
+
+        // Stop early on session_evicted so caller can reload & auto-retry remaining fields immediately
+        if (!itemResult.ok && itemResult.code === "session_evicted") {
+          break;
         }
       }
+
       return {
         ok: applied > 0,
+        code: firstCode,
         applied,
         total: edits.length,
         results,
+        error: firstError,
       };
     }
 
-    // Bridge v6.0.5+: Native in-C# targeted section refresh; chunk into waves of 8
-    // so even 30+ field 1-click presets stay well below HTTP timeout limits.
+    // Bridge v6.0.5+ background bulk path (no per-item progress listener):
+    // Chunk into waves of 5 so 30+ field 1-click presets stay well below HTTP timeout limits.
     const waves = chunkBatchEdits(edits, BATCH_WAVE_SIZE);
     const allResults: BatchSetFieldResultItem[] = [];
     let totalApplied = 0;

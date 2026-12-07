@@ -939,3 +939,73 @@ export function buildCoachBoostEdits(
 
   return Array.from(editsById.values());
 }
+
+export type ConfirmItemProgressStatus =
+  | "idle"
+  | "pending"
+  | "writing"
+  | "saved"
+  | "error"
+  | "skipped";
+
+export interface ConfirmItemProgressState {
+  status: ConfirmItemProgressStatus;
+  detail?: string;
+}
+
+export interface ConfirmProgressSummary {
+  total: number;
+  completed: number;
+  saved: number;
+  failed: number;
+  skipped: number;
+  pending: number;
+  writingId: string | null;
+  failedIds: string[];
+  percent: number;
+}
+
+export function summarizeConfirmProgress(
+  activeIds: string[],
+  states: Record<string, ConfirmItemProgressState>
+): ConfirmProgressSummary {
+  const total = activeIds.length;
+  let saved = 0;
+  let failed = 0;
+  let skipped = 0;
+  let pending = 0;
+  let writingId: string | null = null;
+  const failedIds: string[] = [];
+
+  for (const id of activeIds) {
+    const st = states[id]?.status ?? "pending";
+    if (st === "saved") {
+      saved += 1;
+    } else if (st === "error") {
+      failed += 1;
+      failedIds.push(id);
+    } else if (st === "skipped") {
+      skipped += 1;
+    } else if (st === "writing") {
+      if (writingId === null) writingId = id;
+    } else {
+      pending += 1;
+    }
+  }
+
+  const completed = saved + failed + skipped;
+  const percent =
+    total <= 0 ? 0 : Math.min(100, Math.round((completed / total) * 100));
+
+  return {
+    total,
+    completed,
+    saved,
+    failed,
+    skipped,
+    pending,
+    writingId,
+    failedIds,
+    percent,
+  };
+}
