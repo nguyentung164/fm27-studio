@@ -90,6 +90,12 @@ namespace BridgeTests
             TestSmartScoutBuildScanIndices();
             TestSmartScoutCompareResults();
             TestParseScoutFilterCriteria();
+            TestFinanceEditorTableClassification();
+            TestFinanceEditorValueParsers();
+            TestFinanceEditorSponsorParsing();
+            TestFinanceEditorClauseParsing();
+            TestFinanceEditorDebtParsingAndJson();
+            TestFinanceEditorDeduplicationAndMerging();
 
             Console.WriteLine($"BridgeTests summary: {_passed} passed, {_failed} failed (total {_passed + _failed})");
             if (_failed > 0)
@@ -104,7 +110,7 @@ namespace BridgeTests
 
         private static void TestPluginVersionAndCapabilities()
         {
-            Equal("6.0.2", Plugin.BridgeVersion, "Plugin.BridgeVersion is 6.0.2");
+            Equal("6.0.3", Plugin.BridgeVersion, "Plugin.BridgeVersion is 6.0.3");
             Check(Plugin.BridgeCapabilities.Contains("similar_players"), "Capabilities include similar_players");
             Check(Plugin.BridgeCapabilities.Contains("opposition_scout"), "Capabilities include opposition_scout");
             Check(Plugin.BridgeCapabilities.Contains("club_audit"), "Capabilities include club_audit");
@@ -785,6 +791,457 @@ namespace BridgeTests
 
             var badQs = new NameValueCollection { ["attrs"] = "NotARealAttr:15" };
             Check(!BridgeController.ParseScoutFilterCriteria(badQs, out _, out string badErr) && !string.IsNullOrEmpty(badErr), "ParseScoutFilterCriteria rejects invalid attrs");
+        }
+
+        private static void TestFinanceEditorTableClassification()
+        {
+            // English Sponsors
+            Equal(FinanceTableKind.Sponsor, FinanceEditorTableHelper.ClassifyTable("Finances > Income", "Sponsorships", null), "Classify English Sponsorships");
+            Equal(FinanceTableKind.Sponsor, FinanceEditorTableHelper.ClassifyTable("Finances", "Sponsors", new[] { "Sponsor", "Type", "Annual Amount", "End Date" }), "Classify English Sponsors with cols");
+            Equal(FinanceTableKind.Sponsor, FinanceEditorTableHelper.ClassifyTable("Finances", "Commercial Deals", null), "Classify Commercial Deals");
+            Equal(FinanceTableKind.Sponsor, FinanceEditorTableHelper.ClassifyTable("Finances", "List", new[] { "Sponsor", "Category", "Per Season", "End Date" }), "Classify Sponsor via columns");
+
+            // Vietnamese Sponsors
+            Equal(FinanceTableKind.Sponsor, FinanceEditorTableHelper.ClassifyTable("Tài chính > Thu nhập", "Nhà tài trợ", null), "Classify VN Nhà tài trợ");
+            Equal(FinanceTableKind.Sponsor, FinanceEditorTableHelper.ClassifyTable("Tài chính", "Hợp đồng tài trợ", null), "Classify VN Hợp đồng tài trợ");
+            Equal(FinanceTableKind.Sponsor, FinanceEditorTableHelper.ClassifyTable("Tai chinh", "Tai tro", null), "Classify unaccented VN Tai tro");
+
+            // English Transfer Clauses
+            Equal(FinanceTableKind.Clause, FinanceEditorTableHelper.ClassifyTable("Finances", "Transfer Clauses", null), "Classify English Transfer Clauses");
+            Equal(FinanceTableKind.Clause, FinanceEditorTableHelper.ClassifyTable("Transfers", "Sell-On Clauses", null), "Classify Sell-On Clauses");
+            Equal(FinanceTableKind.Clause, FinanceEditorTableHelper.ClassifyTable("Finances", "Contingent Fees", null), "Classify Contingent Fees");
+            Equal(FinanceTableKind.Clause, FinanceEditorTableHelper.ClassifyTable("Finances", "Buy-Back Clauses", null), "Classify Buy-Back Clauses");
+            Equal(FinanceTableKind.Clause, FinanceEditorTableHelper.ClassifyTable("Finances", "Deals", new[] { "Player", "Other Club", "Clause Type", "Percentage", "Buyout Value" }), "Classify Clause via columns");
+
+            // Vietnamese Transfer Clauses
+            Equal(FinanceTableKind.Clause, FinanceEditorTableHelper.ClassifyTable("Tài chính", "Điều khoản chuyển nhượng", null), "Classify VN Điều khoản chuyển nhượng");
+            Equal(FinanceTableKind.Clause, FinanceEditorTableHelper.ClassifyTable("Chuyển nhượng", "Phí phụ & Bán lại", null), "Classify VN Phí phụ & Bán lại");
+
+            // English Debts & Loans
+            Equal(FinanceTableKind.Debt, FinanceEditorTableHelper.ClassifyTable("Finances", "Debts and Loans", null), "Classify Debts and Loans");
+            Equal(FinanceTableKind.Debt, FinanceEditorTableHelper.ClassifyTable("Finances > Debts", "Bank Loans", null), "Classify Bank Loans");
+            Equal(FinanceTableKind.Debt, FinanceEditorTableHelper.ClassifyTable("Finances", "Transfer Debt", null), "Classify Transfer Debt as Debt (not Clause)");
+            Equal(FinanceTableKind.Debt, FinanceEditorTableHelper.ClassifyTable("Finances", "Loans", new[] { "Type", "Source", "Remaining", "Monthly Payment", "Interest Rate", "End Date" }), "Classify Finance Loans as Debt");
+            Equal(FinanceTableKind.Debt, FinanceEditorTableHelper.ClassifyTable("Finances", "List", new[] { "Type", "Lender", "Remaining Debt", "Monthly Repayment", "Interest Rate" }), "Classify Debt via columns");
+
+            // Vietnamese Debts & Loans
+            Equal(FinanceTableKind.Debt, FinanceEditorTableHelper.ClassifyTable("Tài chính", "Nợ & Khoản vay", null), "Classify VN Nợ & Khoản vay");
+            Equal(FinanceTableKind.Debt, FinanceEditorTableHelper.ClassifyTable("Tài chính", "Khoản nợ", null), "Classify VN Khoản nợ");
+            Equal(FinanceTableKind.Debt, FinanceEditorTableHelper.ClassifyTable("Tài chính", "Khoản vay", null), "Classify VN Khoản vay");
+            Equal(FinanceTableKind.Debt, FinanceEditorTableHelper.ClassifyTable("Tài chính", "Nợ", null), "Classify VN bare Nợ");
+
+            // Non-finance & ambiguous tables MUST be rejected
+            Equal(FinanceTableKind.Unknown, FinanceEditorTableHelper.ClassifyTable("Club > Kits", "Home Kit", new[] { "Part", "Style", "Colour" }), "Reject Kit table");
+            Equal(FinanceTableKind.Unknown, FinanceEditorTableHelper.ClassifyTable("Relations", "Affiliated Clubs", new[] { "Club", "Type", "Annual Fee" }), "Reject Affiliated Clubs even with Annual Fee");
+            Equal(FinanceTableKind.Unknown, FinanceEditorTableHelper.ClassifyTable("Relations", "Club Rivals", new[] { "Club", "Reason" }), "Reject Club Rivals");
+            Equal(FinanceTableKind.Unknown, FinanceEditorTableHelper.ClassifyTable("History", "Honours", new[] { "Competition", "Year" }), "Reject Honours (must not match VN 'no')");
+            Equal(FinanceTableKind.Unknown, FinanceEditorTableHelper.ClassifyTable("Club Details", "Notes", new[] { "Title", "Notes" }), "Reject Notes (must not match VN 'no')");
+            Equal(FinanceTableKind.Unknown, FinanceEditorTableHelper.ClassifyTable("Squad", "Players Out on Loan", new[] { "Player", "Club", "End Date" }), "Reject Players Out on Loan");
+            Equal(FinanceTableKind.Unknown, FinanceEditorTableHelper.ClassifyTable("Squad", "Loans", new[] { "Player", "Club", "Position", "Wage Contribution" }), "Reject player Loans table");
+            Equal(FinanceTableKind.Unknown, FinanceEditorTableHelper.ClassifyTable("Finances", "Loans", new[] { "Player", "Club", "Position", "Wage Contribution" }), "Reject player Loans table even under Finances path");
+            Equal(FinanceTableKind.Unknown, FinanceEditorTableHelper.ClassifyTable("Club > Personnel", "Club Legends", new[] { "Person", "Role" }), "Reject Club Legends");
+            Equal(FinanceTableKind.Unknown, FinanceEditorTableHelper.ClassifyTable("Club > Details", "Club Records", new[] { "Record", "Holder", "Date" }), "Reject Club Records");
+            Equal(FinanceTableKind.Unknown, FinanceEditorTableHelper.ClassifyTable("", "", null), "Reject empty table");
+
+            // Candidate pre-filter & section filter
+            Check(FinanceEditorTableHelper.CouldBeFinanceTableCandidate("Finances", "Items"), "Generic table under Finances is candidate");
+            Check(!FinanceEditorTableHelper.CouldBeFinanceTableCandidate("Relations", "Affiliated Clubs"), "Affiliated Clubs skipped as candidate");
+            Check(!FinanceEditorTableHelper.CouldBeFinanceTableCandidate("Squad", "Players Out on Loan"), "Players Out on Loan skipped as candidate");
+            Check(FinanceEditorTableHelper.IsDefinitelyNonFinanceSection("Club > Relations", "Rivals"), "Rivals section marked non-finance");
+            Check(!FinanceEditorTableHelper.IsDefinitelyNonFinanceSection("Club", "Finances"), "Finances section not skipped");
+        }
+
+        private static void TestFinanceEditorValueParsers()
+        {
+            // Currency parsing
+            Equal(900_000_000L, FinanceEditorTableHelper.ParseMoneyAmount("£900M"), "Parse £900M");
+            Equal(15_500L, FinanceEditorTableHelper.ParseMoneyAmount("€15.5K"), "Parse €15.5K");
+            Equal(15_500L, FinanceEditorTableHelper.ParseMoneyAmount("€15,5K"), "Parse €15,5K EU comma");
+            Equal(2_500_000L, FinanceEditorTableHelper.ParseMoneyAmount("$2,500,000"), "Parse $2,500,000");
+            Equal(1_250_000_000L, FinanceEditorTableHelper.ParseMoneyAmount("£1.25B"), "Parse £1.25B");
+            Equal(90_000_000L, FinanceEditorTableHelper.ParseMoneyAmount("£90,000,000 / year"), "Parse £90,000,000 / year");
+            Equal(2_100_000L, FinanceEditorTableHelper.ParseMoneyAmount("£2.1M p/m"), "Parse £2.1M p/m");
+            Equal(900_000_000L, FinanceEditorTableHelper.ParseMoneyAmount("900000000"), "Parse raw 900000000");
+            Equal(500_000L, FinanceEditorTableHelper.ParseMoneyAmount("After 20 apps: £500K"), "Parse currency-anchored £500K inside text");
+
+            // Malformed, zero, negative, percentage, date, prose -> 0
+            Equal(0L, FinanceEditorTableHelper.ParseMoneyAmount("£0"), "Zero £0 -> 0");
+            Equal(0L, FinanceEditorTableHelper.ParseMoneyAmount("0"), "Zero 0 -> 0");
+            Equal(0L, FinanceEditorTableHelper.ParseMoneyAmount("-£500"), "Negative -£500 -> 0");
+            Equal(0L, FinanceEditorTableHelper.ParseMoneyAmount("($500)"), "Accounting negative ($500) -> 0");
+            Equal(0L, FinanceEditorTableHelper.ParseMoneyAmount("20%"), "Percentage 20% rejected as money");
+            Equal(0L, FinanceEditorTableHelper.ParseMoneyAmount("30/06/2035"), "DMY date rejected as money");
+            Equal(0L, FinanceEditorTableHelper.ParseMoneyAmount("2035-06-30"), "ISO date rejected as money");
+            Equal(0L, FinanceEditorTableHelper.ParseMoneyAmount("After 20 League Appearances"), "Prose without currency rejected as money");
+            Equal(0L, FinanceEditorTableHelper.ParseMoneyAmount("15 months"), "15 months rejected (must not match M suffix)");
+            Equal(0L, FinanceEditorTableHelper.ParseMoneyAmount("N/A"), "N/A -> 0");
+            Equal(0L, FinanceEditorTableHelper.ParseMoneyAmount("abc"), "Malformed abc -> 0");
+            Equal(0L, FinanceEditorTableHelper.ParseMoneyAmount(""), "Empty -> 0");
+            Equal(0L, FinanceEditorTableHelper.ParseMoneyAmount(null), "Null -> 0");
+
+            // Percentage parsing
+            Equal(20.0, FinanceEditorTableHelper.ParsePercentage("20%"), "Parse 20%");
+            Equal(20.5, FinanceEditorTableHelper.ParsePercentage("20.5%"), "Parse 20.5%");
+            Equal(4.5, FinanceEditorTableHelper.ParsePercentage("4,5%"), "Parse 4,5%");
+            Equal(4.5, FinanceEditorTableHelper.ParsePercentage("4.5"), "Parse bare 4.5");
+            Equal(15.0, FinanceEditorTableHelper.ParsePercentage("After 20 apps, 15% of next sale"), "Parse %-anchored 15% not 20");
+            Equal(0.0, FinanceEditorTableHelper.ParsePercentage("0%"), "Zero 0% -> 0");
+            Equal(0.0, FinanceEditorTableHelper.ParsePercentage("-5%"), "Negative -5% -> 0");
+            Equal(0.0, FinanceEditorTableHelper.ParsePercentage("150%"), "Out-of-range 150% -> 0");
+            Equal(0.0, FinanceEditorTableHelper.ParsePercentage("£900M"), "Currency £900M rejected as percentage");
+            Equal(0.0, FinanceEditorTableHelper.ParsePercentage("30/06/2035"), "Date rejected as percentage");
+
+            // Date parsing
+            Equal("2035-06-30", FinanceEditorTableHelper.ParseDate("30/06/2035"), "Parse DMY 30/06/2035");
+            Equal("2035-06-30", FinanceEditorTableHelper.ParseDate("2035-06-30"), "Parse ISO 2035-06-30");
+            Equal("2035-06-30", FinanceEditorTableHelper.ParseDate("30 Jun 2035"), "Parse textual 30 Jun 2035");
+            Equal("", FinanceEditorTableHelper.ParseDate("1900-01-02"), "Reject FM sentinel 1900-01-02");
+            Equal("", FinanceEditorTableHelper.ParseDate("1946-05-14"), "Reject FM sentinel 1946-05-14");
+            Equal("", FinanceEditorTableHelper.ParseDate("None"), "Reject None date");
+            Equal("", FinanceEditorTableHelper.ParseDate("-"), "Reject dash date");
+
+            // BuildRowDictionary
+            var dict = FinanceEditorTableHelper.BuildRowDictionary(
+                new[] { "Sponsor", "Field", "Annual Amount", "End Date" },
+                new[] { ("Col0", "Adidas"), ("Type", "Main Kit Sponsor"), ("Value", "£900M"), ("End", "30/06/2035") });
+            Equal("Adidas", dict["Sponsor"], "BuildRowDictionary uses column header");
+            Equal("Main Kit Sponsor", dict["Type"], "BuildRowDictionary replaces generic 'Field' with cellName");
+            Equal("£900M", dict["Annual Amount"], "BuildRowDictionary maps index 2");
+            Equal("30/06/2035", dict["End Date"], "BuildRowDictionary maps index 3");
+        }
+
+        private static void TestFinanceEditorSponsorParsing()
+        {
+            // Adidas £900M kit sponsor deal
+            var adidasRow = new Dictionary<string, string>
+            {
+                ["Sponsor"] = "Adidas",
+                ["Type"] = "Main Kit Sponsor",
+                ["Annual Amount"] = "£900M",
+                ["End Date"] = "30/06/2035"
+            };
+            var adidas = FinanceEditorTableHelper.ParseSponsorRow(adidasRow);
+            Check(adidas != null, "Adidas sponsor row parsed");
+            Equal("Adidas", adidas.Name, "Adidas name");
+            Equal("Main Kit Sponsor", adidas.Category, "Adidas category");
+            Equal(900_000_000L, adidas.AnnualAmount, "Adidas £900M annual amount");
+            Equal("2035-06-30", adidas.EndDate, "Adidas normalized end date");
+
+            // Annual Amount preferred over Total Value
+            var splitValueRow = new Dictionary<string, string>
+            {
+                ["Sponsor Name"] = "Adidas",
+                ["Category"] = "Kit Sponsor",
+                ["Total Value"] = "£900M",
+                ["Annual Amount"] = "£90M",
+                ["Start Date"] = "01/07/2025",
+                ["End Date"] = "2035-06-30"
+            };
+            var split = FinanceEditorTableHelper.ParseSponsorRow(splitValueRow);
+            Check(split != null, "Split-value sponsor parsed");
+            Equal(90_000_000L, split.AnnualAmount, "Prefers Annual Amount (£90M) over Total Value (£900M)");
+            Equal("2035-06-30", split.EndDate, "Ignores Start Date and picks End Date");
+
+            // Vietnamese sponsor columns
+            var vnRow = new Dictionary<string, string>
+            {
+                ["Nhà tài trợ"] = "Snapdragon",
+                ["Loại"] = "Áo đấu chính",
+                ["Giá trị hàng năm"] = "€60M",
+                ["Hết hạn"] = "30/06/2029"
+            };
+            var vn = FinanceEditorTableHelper.ParseSponsorRow(vnRow);
+            Check(vn != null, "Vietnamese sponsor row parsed");
+            Equal("Snapdragon", vn.Name, "VN sponsor name");
+            Equal("Áo đấu chính", vn.Category, "VN sponsor category");
+            Equal(60_000_000L, vn.AnnualAmount, "VN sponsor amount");
+            Equal("2029-06-30", vn.EndDate, "VN sponsor end date");
+
+            // Row-name fallback with embedded currency & inferred category
+            var fallback = FinanceEditorTableHelper.ParseSponsorRow(
+                new Dictionary<string, string>(),
+                rowName: "Old Trafford Stadium Naming",
+                rowString: "Old Trafford Stadium Naming (£25M)");
+            Check(fallback != null, "Fallback sponsor parsed from rowName/rowString");
+            Equal(25_000_000L, fallback.AnnualAmount, "Embedded currency £25M extracted");
+            Equal("Stadium Sponsor", fallback.Category, "Inferred Stadium Sponsor category");
+
+            // Empty / zero / malformed sponsor rows rejected
+            Check(FinanceEditorTableHelper.ParseSponsorRow(new Dictionary<string, string>()) == null, "Empty sponsor row -> null");
+            Check(FinanceEditorTableHelper.ParseSponsorRow(new Dictionary<string, string>
+            {
+                ["Sponsor"] = "-",
+                ["Amount"] = "£0",
+                ["End Date"] = "None"
+            }) == null, "Placeholder/zero sponsor row -> null");
+        }
+
+        private static void TestFinanceEditorClauseParsing()
+        {
+            // 1. Luke Shaw sell-on % (outgoing owed to Selling Club Southampton + buyout)
+            var shawRow = new Dictionary<string, string>
+            {
+                ["Player"] = "Luke Shaw",
+                ["Selling Club"] = "Southampton",
+                ["Clause Type"] = "Percentage of Next Sale",
+                ["Percentage"] = "20%",
+                ["Buyout Value"] = "£5M"
+            };
+            var shaw = FinanceEditorTableHelper.ParseClauseRow(shawRow, 0, playerRefKey: "p_db_1234");
+            Check(shaw != null, "Luke Shaw clause parsed");
+            Equal("Luke Shaw", shaw.PlayerName, "Luke Shaw playerName");
+            Equal("p_db_1234", shaw.PlayerRefKey, "Luke Shaw playerRefKey preserved");
+            Equal("Southampton", shaw.OtherClub, "Luke Shaw otherClub");
+            Equal("Percentage of Next Sale", shaw.ClauseType, "Luke Shaw clauseType");
+            Equal(20.0, shaw.Percentage, "Luke Shaw 20% sell-on");
+            Equal(5_000_000L, shaw.BuyoutValue, "Luke Shaw £5M buyout value");
+            Equal("outgoing", shaw.Direction, "Selling Club column implies outgoing direction");
+            Equal("sell_on", FinanceEditorTableHelper.ClassifyClauseKind(shaw.ClauseType, shaw.Notes, shaw.Percentage), "Shaw classified as sell_on");
+
+            // 2. Incoming sell-on with buyout (Buying Club)
+            var greenwoodRow = new Dictionary<string, string>
+            {
+                ["Player"] = "Mason Greenwood",
+                ["Buying Club"] = "Marseille",
+                ["Clause"] = "Sell-On Percentage",
+                ["Percentage"] = "50%",
+                ["Sell Clause Value"] = "£12.5M"
+            };
+            var greenwood = FinanceEditorTableHelper.ParseClauseRow(greenwoodRow, 1, tableHint: "Transfer Clauses (In)");
+            Check(greenwood != null, "Incoming sell-on clause parsed");
+            Equal("incoming", greenwood.Direction, "Buying Club / tableHint In -> incoming");
+            Equal(50.0, greenwood.Percentage, "50% sell-on");
+            Equal(12_500_000L, greenwood.BuyoutValue, "£12.5M sell clause buyout");
+
+            // 3. Elyh Harrison contingent / appearance fee
+            var harrisonRow = new Dictionary<string, string>
+            {
+                ["Player"] = "Elyh Harrison",
+                ["Club"] = "Chester",
+                ["Description"] = "After 20 League Appearances (Contingent Fee)",
+                ["Fee"] = "£500K",
+                ["Direction"] = "Incoming",
+                ["Expiry Date"] = "30/06/2029",
+                ["Notes"] = "Appearance milestone bonus"
+            };
+            var harrison = FinanceEditorTableHelper.ParseClauseRow(harrisonRow, 2);
+            Check(harrison != null, "Elyh Harrison contingent clause parsed");
+            Equal("Elyh Harrison", harrison.PlayerName, "Harrison playerName");
+            Equal("Chester", harrison.OtherClub, "Harrison otherClub");
+            Equal(500_000L, harrison.Amount, "Harrison £500K contingent fee");
+            Equal("incoming", harrison.Direction, "Harrison incoming direction");
+            Equal("2029-06-30", harrison.ExpiryDate, "Harrison expiry ISO");
+            Equal("contingent", FinanceEditorTableHelper.ClassifyClauseKind(harrison.ClauseType, harrison.Notes, harrison.Percentage), "Harrison classified as contingent");
+
+            // 4. Buy-back clause
+            var carrerasRow = new Dictionary<string, string>
+            {
+                ["Player"] = "Álvaro Carreras",
+                ["Other Club"] = "Benfica",
+                ["Clause Type"] = "Buy-Back Clause",
+                ["Buy-Back Price"] = "€18M",
+                ["End Date"] = "2027-06-30"
+            };
+            var carreras = FinanceEditorTableHelper.ParseClauseRow(carrerasRow, 3);
+            Check(carreras != null, "Buy-back clause parsed");
+            Equal("Álvaro Carreras", carreras.PlayerName, "Carreras playerName");
+            Equal("Benfica", carreras.OtherClub, "Carreras otherClub");
+            Equal(18_000_000L, carreras.Amount, "Carreras €18M buy-back price");
+            Equal(0L, carreras.BuyoutValue, "Buy-Back Price maps to Amount not BuyoutValue");
+            Equal("incoming", carreras.Direction, "Buy-back defaults to incoming");
+            Equal("2027-06-30", carreras.ExpiryDate, "Carreras end date");
+            Equal("buy_back", FinanceEditorTableHelper.ClassifyClauseKind(carreras.ClauseType, carreras.Notes, carreras.Percentage), "Carreras classified as buy_back");
+
+            // 5. Table hint direction detection & no false positive on "Buyout" or "Southampton"
+            Equal("outgoing", FinanceEditorTableHelper.NormalizeClauseDirection("", "Transfer Clauses (Out)", "", "", ""), "Table hint (Out) -> outgoing");
+            Equal("incoming", FinanceEditorTableHelper.NormalizeClauseDirection("", "Transfer Clauses (In)", "", "", ""), "Table hint (In) -> incoming");
+            Equal("incoming", FinanceEditorTableHelper.NormalizeClauseDirection("", "Buyout Clauses", "", "Buyout Option", "Southampton"), "Word 'Buyout'/'Southampton' does NOT falsely trigger outgoing");
+
+            // 6. Prose without currency does not invent bogus £20 amount
+            var proseOnly = FinanceEditorTableHelper.ParseClauseRow(new Dictionary<string, string>
+            {
+                ["Player"] = "Elyh Harrison",
+                ["Clause Type"] = "After 20 League Appearances"
+            }, 4);
+            Check(proseOnly != null, "Prose-only clause parsed");
+            Equal(0L, proseOnly.Amount, "Prose 'After 20 League Appearances' yields Amount == 0 (not 20)");
+
+            // 7. Empty / malformed clause row -> null
+            Check(FinanceEditorTableHelper.ParseClauseRow(new Dictionary<string, string>()) == null, "Empty clause row -> null");
+            Check(FinanceEditorTableHelper.ParseClauseRow(new Dictionary<string, string>
+            {
+                ["Player"] = "None",
+                ["Club"] = "-",
+                ["Amount"] = "£0",
+                ["Percentage"] = "0%"
+            }) == null, "Placeholder/zero clause row -> null");
+        }
+
+        private static void TestFinanceEditorDebtParsingAndJson()
+        {
+            // 1. Standard English Bank Loan
+            var bankRow = new Dictionary<string, string>
+            {
+                ["Type"] = "Bank Loan",
+                ["Source"] = "Commercial Bank",
+                ["Remaining"] = "£250M",
+                ["Monthly Payment"] = "£2.1M",
+                ["Interest Rate"] = "4.5%",
+                ["End Date"] = "30/06/2032",
+                ["Notes"] = "Refinanced \"revolving\" facility"
+            };
+            var bank = FinanceEditorTableHelper.ParseDebtRow(bankRow);
+            Check(bank != null, "Bank loan row parsed");
+            Equal("Bank Loan", bank.Type, "Bank loan type");
+            Equal("Commercial Bank", bank.Source, "Bank loan source");
+            Equal(250_000_000L, bank.RemainingAmount, "Bank loan remaining £250M");
+            Equal(2_100_000L, bank.MonthlyPayment, "Bank loan monthly £2.1M");
+            Equal(4.5, bank.InterestRate, "Bank loan 4.5% interest");
+            Equal("2032-06-30", bank.EndDate, "Bank loan end date ISO");
+            Equal("Refinanced \"revolving\" facility", bank.Notes, "Bank loan notes preserved");
+
+            // 2. Vietnamese debt row
+            var vnDebtRow = new Dictionary<string, string>
+            {
+                ["Loại nợ"] = "Vay ngân hàng",
+                ["Nguồn"] = "Barclays",
+                ["Dư nợ còn lại"] = "€120M",
+                ["Trả hàng tháng"] = "€1.5M",
+                ["Lãi suất"] = "3,75%",
+                ["Ngày kết thúc"] = "2031-06-30"
+            };
+            var vnDebt = FinanceEditorTableHelper.ParseDebtRow(vnDebtRow);
+            Check(vnDebt != null, "Vietnamese debt row parsed");
+            Equal("Vay ngân hàng", vnDebt.Type, "VN debt type");
+            Equal("Barclays", vnDebt.Source, "VN debt source");
+            Equal(120_000_000L, vnDebt.RemainingAmount, "VN debt remaining €120M");
+            Equal(1_500_000L, vnDebt.MonthlyPayment, "VN debt monthly €1.5M");
+            Equal(3.75, vnDebt.InterestRate, "VN debt interest 3.75%");
+            Equal("2031-06-30", vnDebt.EndDate, "VN debt end date");
+
+            // 3. Director loan with 0% interest & no end date
+            var dirRow = new Dictionary<string, string>
+            {
+                ["Type"] = "Director Loan",
+                ["Source"] = "Chairman",
+                ["Amount"] = "£40M",
+                ["Monthly Payment"] = "£0",
+                ["Interest Rate"] = "0%",
+                ["End Date"] = "-"
+            };
+            var dir = FinanceEditorTableHelper.ParseDebtRow(dirRow);
+            Check(dir != null, "Director loan parsed");
+            Equal(40_000_000L, dir.RemainingAmount, "Director loan £40M");
+            Equal(0L, dir.MonthlyPayment, "Director loan 0 monthly");
+            Equal(0.0, dir.InterestRate, "Director loan 0% interest");
+            Equal("", dir.EndDate, "Director loan empty end date");
+
+            // 4. Empty / zero / placeholder debt rows -> null
+            Check(FinanceEditorTableHelper.ParseDebtRow(new Dictionary<string, string>()) == null, "Empty debt row -> null");
+            Check(FinanceEditorTableHelper.ParseDebtRow(new Dictionary<string, string>
+            {
+                ["Type"] = "-",
+                ["Source"] = "None",
+                ["Remaining"] = "£0",
+                ["Monthly Payment"] = "N/A"
+            }) == null, "Placeholder/zero debt row -> null");
+
+            // 5. Fallback NetDebt calculation
+            Equal(290_000_000L, FinanceEditorTableHelper.ComputeFallbackNetDebt(0L, new[] { bank, dir }), "NetDebt==0 sums positive debt remainingAmounts");
+            Equal(180_000_000L, FinanceEditorTableHelper.ComputeFallbackNetDebt(180_000_000L, new[] { bank, dir }), "Existing non-zero NetDebt preserved");
+            Equal(0L, FinanceEditorTableHelper.ComputeFallbackNetDebt(0L, new List<FinanceDebtItemData>()), "Empty debts leaves NetDebt == 0");
+
+            // 6. Debts JSON serialization via MiniJson
+            Equal("[]", FinanceEditorTableHelper.SerializeDebtsJson(null), "Null debts serializes to []");
+            Equal("[]", FinanceEditorTableHelper.SerializeDebtsJson(new List<FinanceDebtItemData>()), "Empty debts serializes to []");
+            string json = FinanceEditorTableHelper.SerializeDebtsJson(new[] { bank });
+            Check(json.StartsWith("[{", StringComparison.Ordinal) && json.EndsWith("}]", StringComparison.Ordinal), "Debts JSON array brackets");
+            Check(json.Contains("\"type\":\"Bank Loan\""), "Debts JSON contains type");
+            Check(json.Contains("\"source\":\"Commercial Bank\""), "Debts JSON contains source");
+            Check(json.Contains("\"remainingAmount\":250000000"), "Debts JSON contains remainingAmount");
+            Check(json.Contains("\"monthlyPayment\":2100000"), "Debts JSON contains monthlyPayment");
+            Check(json.Contains("\"interestRate\":4.5"), "Debts JSON contains interestRate");
+            Check(json.Contains("\"endDate\":\"2032-06-30\""), "Debts JSON contains endDate");
+            Check(json.Contains("\"notes\":\"Refinanced \\\"revolving\\\" facility\""), "Debts JSON escapes quotes in notes");
+        }
+
+        private static void TestFinanceEditorDeduplicationAndMerging()
+        {
+            // Sponsor dedupe & enrichment & descending sort
+            var directSponsors = new List<FinanceSponsorItemData>
+            {
+                new FinanceSponsorItemData { Name = "Adidas", Category = "Tài trợ", AnnualAmount = 90_000_000, EndDate = "" }
+            };
+            var editorSponsors = new List<FinanceSponsorItemData>
+            {
+                new FinanceSponsorItemData { Name = "adidas", Category = "Main Kit Sponsor", AnnualAmount = 90_000_000, EndDate = "2035-06-30" },
+                new FinanceSponsorItemData { Name = "Snapdragon", Category = "Shirt Sponsor", AnnualAmount = 60_000_000, EndDate = "2029-06-30" },
+                new FinanceSponsorItemData { Name = "DXC Technology", Category = "Sleeve Sponsor", AnnualAmount = 20_000_000, EndDate = "2028-06-30" }
+            };
+            var mergedSponsors = FinanceEditorTableHelper.MergeSponsors(directSponsors, editorSponsors);
+            Equal(3, mergedSponsors.Count, "Merged sponsors deduplicates Adidas");
+            Equal("Adidas", mergedSponsors[0].Name, "Highest sponsor Adidas sorted first");
+            Equal("Main Kit Sponsor", mergedSponsors[0].Category, "Adidas enriched with richer category");
+            Equal("2035-06-30", mergedSponsors[0].EndDate, "Adidas enriched with endDate");
+            Equal("Snapdragon", mergedSponsors[1].Name, "Second sponsor Snapdragon");
+            Equal("DXC Technology", mergedSponsors[2].Name, "Third sponsor DXC");
+
+            // Clause dedupe & enrichment
+            var directClauses = new List<FinanceClauseItemData>
+            {
+                new FinanceClauseItemData
+                {
+                    Id = "c0",
+                    PlayerName = "Luke Shaw",
+                    OtherClub = "Southampton",
+                    ClauseType = "Percentage of Next Sale",
+                    Percentage = 20.0,
+                    Direction = "outgoing"
+                }
+            };
+            var editorClauses = new List<FinanceClauseItemData>
+            {
+                new FinanceClauseItemData
+                {
+                    Id = "ige_clause_0",
+                    PlayerName = "Luke Shaw",
+                    PlayerRefKey = "p_db_1234",
+                    OtherClub = "Southampton",
+                    ClauseType = "Percentage of Next Sale",
+                    Percentage = 20.0,
+                    BuyoutValue = 5_000_000,
+                    Direction = "outgoing",
+                    Notes = "20% profit"
+                },
+                new FinanceClauseItemData
+                {
+                    Id = "ige_clause_1",
+                    PlayerName = "Elyh Harrison",
+                    OtherClub = "Chester",
+                    ClauseType = "Contingent Fee",
+                    Amount = 500_000,
+                    Direction = "incoming"
+                }
+            };
+            var mergedClauses = FinanceEditorTableHelper.MergeClauses(directClauses, editorClauses);
+            Equal(2, mergedClauses.Count, "Merged clauses deduplicates Luke Shaw");
+            Equal(5_000_000L, mergedClauses[0].BuyoutValue, "Luke Shaw clause enriched with BuyoutValue");
+            Equal("p_db_1234", mergedClauses[0].PlayerRefKey, "Luke Shaw clause enriched with PlayerRefKey");
+            Equal("Elyh Harrison", mergedClauses[1].PlayerName, "Elyh Harrison clause preserved");
+
+            // Debt dedupe & sort
+            var editorDebts = new List<FinanceDebtItemData>
+            {
+                new FinanceDebtItemData { Type = "Director Loan", Source = "Chairman", RemainingAmount = 40_000_000, MonthlyPayment = 0, InterestRate = 0.0 },
+                new FinanceDebtItemData { Type = "Bank Loan", Source = "Barclays", RemainingAmount = 250_000_000, MonthlyPayment = 2_100_000, InterestRate = 0.0, EndDate = "2032-06-30" },
+                new FinanceDebtItemData { Type = "bank loan", Source = "Barclays", RemainingAmount = 250_000_000, MonthlyPayment = 2_100_000, InterestRate = 4.5, EndDate = "2032-06-30", Notes = "Senior facility" }
+            };
+            var mergedDebts = FinanceEditorTableHelper.MergeDebts(null, editorDebts);
+            Equal(2, mergedDebts.Count, "Merged debts deduplicates Bank Loan");
+            Equal("Bank Loan", mergedDebts[0].Type, "Largest debt sorted first");
+            Equal(4.5, mergedDebts[0].InterestRate, "Bank Loan enriched with InterestRate");
+            Equal("Senior facility", mergedDebts[0].Notes, "Bank Loan enriched with Notes");
+            Equal("Director Loan", mergedDebts[1].Type, "Smaller debt sorted second");
         }
     }
 }

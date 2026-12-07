@@ -59,6 +59,16 @@ export interface WageRosterItem {
   isLoanIn?: boolean;
 }
 
+export interface FinanceDebtItem {
+  type: string;
+  source: string;
+  remainingAmount: number;
+  monthlyPayment: number;
+  interestRate: number;
+  endDate: string;
+  notes: string;
+}
+
 export interface FinanceRadarResponse {
   ok: boolean;
   clubName: string;
@@ -66,6 +76,7 @@ export interface FinanceRadarResponse {
   summary: FinanceSummary;
   sponsors: SponsorDeal[];
   clauses: TransferClauseItem[];
+  debts?: FinanceDebtItem[];
   wageRoster: WageRosterItem[];
   isFallback?: boolean;
   error?: string;
@@ -536,6 +547,7 @@ export function buildFallbackFinancesFromSquad(
     },
     sponsors: [],
     clauses: [],
+    debts: [],
     wageRoster,
   };
 }

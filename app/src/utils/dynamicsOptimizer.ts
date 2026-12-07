@@ -370,8 +370,8 @@ function classifyFromPersonalityText(raw: string): PersonalityArchetype | null {
   }
   if (s.includes("mercenary")) return ARCHETYPES.mercenary;
   if (s.includes("fickle")) return ARCHETYPES.fickle;
-  if (s.includes("ambitious")) return ARCHETYPES.ambitious;
   if (s.includes("casual") || s.includes("slack") || s.includes("unambitious")) return ARCHETYPES.casual;
+  if (s.includes("ambitious")) return ARCHETYPES.ambitious;
   if (s.includes("low determination") || s.includes("spineless") || s.includes("low self-belief")) {
     return ARCHETYPES.low_determination;
   }

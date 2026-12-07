@@ -8,7 +8,6 @@ import {
   CornerDownLeft,
   Database,
   Eye,
-  Flag,
   GitCompareArrows,
   Globe,
   HeartPulse,
@@ -20,7 +19,6 @@ import {
   Smile,
   Snowflake,
   Sparkles,
-  Trophy,
   User,
   Users,
   Zap,
@@ -33,7 +31,9 @@ import type {
   VaultRecord,
 } from "../types";
 import { formatPotentialBadge } from "../utils/fieldMeta";
+import type { GameImageKind } from "../utils/gameImages";
 import { matchesQuery } from "../utils/text";
+import { GameAvatar } from "./GameAvatar";
 
 export interface SpotlightModalProps {
   open: boolean;
@@ -69,6 +69,12 @@ interface SpotlightRow {
   disabled?: boolean;
   spinning?: boolean;
   icon?: React.ElementType;
+  avatar?: {
+    uid?: number;
+    refKey?: string;
+    name: string;
+    kind: GameImageKind;
+  };
   run: () => void;
 }
 
@@ -85,21 +91,60 @@ const GROUP_META: Record<
 
 const GROUP_ORDER: RowGroup[] = ["player", "global", "vault", "nav", "action"];
 
-function getGlobalKindVisual(kind: EntityKind): {
-  label: string;
-  icon: React.ElementType;
-} {
+function extractUidFromRefKey(
+  refKey?: string,
+  explicitUid?: number
+): number | undefined {
+  if (
+    typeof explicitUid === "number" &&
+    Number.isFinite(explicitUid) &&
+    explicitUid > 0
+  ) {
+    return Math.trunc(explicitUid);
+  }
+  const m = refKey?.match(/_(\d+)$/);
+  if (!m) return undefined;
+  const parsed = Number(m[1]);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+function mapEntityKindToImageKind(
+  kind?: EntityKind | string,
+  category?: string
+): GameImageKind {
   switch (kind) {
     case "club":
-      return { label: "CLB", icon: Building2 };
+    case "team":
+      return "club";
     case "competition":
-      return { label: "Giải đấu", icon: Trophy };
+      return "competition";
     case "nation":
-      return { label: "Quốc gia", icon: Globe };
     case "national_team":
-      return { label: "Đội tuyển QG", icon: Flag };
+      return "nation";
+    case "person":
+      return "person";
+    default: {
+      const cat = (category || "").toLowerCase();
+      if (cat === "club" || cat === "team") return "club";
+      if (cat === "competition") return "competition";
+      if (cat === "nation" || cat === "national_team") return "nation";
+      return "person";
+    }
+  }
+}
+
+function getGlobalKindLabel(kind: EntityKind): string {
+  switch (kind) {
+    case "club":
+      return "CLB";
+    case "competition":
+      return "Giải đấu";
+    case "nation":
+      return "Quốc gia";
+    case "national_team":
+      return "Đội tuyển QG";
     default:
-      return { label: "Cầu thủ/HLV", icon: User };
+      return "Cầu thủ/HLV";
   }
 }
 
@@ -251,6 +296,12 @@ export const SpotlightModal: React.FC<SpotlightModalProps> = ({
           badge: connected ? `CA ${p.ca}` : "Ngoại tuyến",
           badge2: connected ? `PA ${paBadge.label}` : undefined,
           disabled: !connected,
+          avatar: {
+            uid: extractUidFromRefKey(p.refKey, p.uid),
+            refKey: p.refKey,
+            name: p.name,
+            kind: "person",
+          },
           run: () => {
             if (!connected) return;
             if (onOpenPlayer(p) !== false) onClose();
@@ -301,15 +352,20 @@ export const SpotlightModal: React.FC<SpotlightModalProps> = ({
           });
         } else {
           for (const item of globalResults.slice(0, 10)) {
-            const vis = getGlobalKindVisual(item.kind);
+            const kindLabel = getGlobalKindLabel(item.kind);
             globalRows.push({
               id: `g_${item.kind}_${item.uid}_${item.refKey}`,
               group: "global",
-              icon: vis.icon,
+              avatar: {
+                uid: extractUidFromRefKey(item.refKey, item.uid),
+                refKey: item.refKey,
+                name: item.name,
+                kind: mapEntityKindToImageKind(item.kind, item.category),
+              },
               title: item.name,
               subtitle: `${item.category ? `${item.category} · ` : ""}UID #${item.uid}`,
               searchText: `${item.name} ${item.uid}`,
-              badge: vis.label,
+              badge: kindLabel,
               run: () => {
                 if (!connected) return;
                 if (
@@ -390,7 +446,12 @@ export const SpotlightModal: React.FC<SpotlightModalProps> = ({
       .map((v) => ({
         id: `vault_${v.kind}_${v.uid}`,
         group: "vault",
-        icon: ArchiveRestore,
+        avatar: {
+          uid: extractUidFromRefKey(v.refKey, v.uid),
+          refKey: v.refKey,
+          name: v.name,
+          kind: mapEntityKindToImageKind(v.kind, v.category),
+        },
         title: v.name,
         subtitle: connected
           ? `UID #${v.uid} · ${v.count} chỉ số đã sửa`
@@ -836,9 +897,18 @@ export const SpotlightModal: React.FC<SpotlightModalProps> = ({
                         }`}
                       >
                         <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                          {RowIcon && (
+                          {r.avatar ? (
+                            <GameAvatar
+                              uid={r.avatar.uid}
+                              refKey={r.avatar.refKey}
+                              name={r.avatar.name}
+                              kind={r.avatar.kind}
+                              size="sm"
+                              dark={dark}
+                            />
+                          ) : RowIcon ? (
                             <div
-                              className={`w-6.5 h-6.5 rounded-lg flex items-center justify-center shrink-0 ${
+                              className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
                                 active && !isDisabled
                                   ? "bg-accent-soft text-accent"
                                   : "surface-well ink-secondary"
@@ -850,7 +920,7 @@ export const SpotlightModal: React.FC<SpotlightModalProps> = ({
                                 }`}
                               />
                             </div>
-                          )}
+                          ) : null}
                           <div className="min-w-0">
                             <div className="text-[12.5px] font-semibold truncate leading-tight">
                               {r.title}

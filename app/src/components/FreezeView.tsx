@@ -18,12 +18,14 @@ import {
   X,
 } from "lucide-react";
 import type { EntityKind, FreezeRule, VaultEntityCategory } from "../types";
+import type { GameImageKind } from "../utils/gameImages";
 import {
   cleanPathLabel,
   formatRelativeTime,
   matchesQuery,
   normalizeSearch,
 } from "../utils/text";
+import { GameAvatar } from "./GameAvatar";
 
 export interface FreezeViewProps {
   rules: FreezeRule[];
@@ -154,6 +156,46 @@ export function getAllowIncreaseDisallowReason(rule: FreezeRule): string | null 
 
 export function canAllowIncreaseOnlyRule(rule: FreezeRule): boolean {
   return getAllowIncreaseDisallowReason(rule) === null;
+}
+
+function extractUidFromRefKey(
+  refKey?: string,
+  explicitUid?: number
+): number | undefined {
+  if (
+    typeof explicitUid === "number" &&
+    Number.isFinite(explicitUid) &&
+    explicitUid > 0
+  ) {
+    return Math.trunc(explicitUid);
+  }
+  const m = refKey?.match(/_(\d+)$/);
+  if (!m) return undefined;
+  const parsed = Number(m[1]);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+function mapEntityKindToImageKind(
+  kind?: EntityKind | string,
+  category?: VaultEntityCategory | string
+): GameImageKind {
+  switch (kind) {
+    case "club":
+    case "team":
+      return "club";
+    case "competition":
+      return "competition";
+    case "nation":
+    case "national_team":
+      return "nation";
+    case "person":
+      return "person";
+    default:
+      if (category === "club") return "club";
+      if (category === "competition") return "competition";
+      if (category === "nation") return "nation";
+      return "person";
+  }
 }
 
 function extractColorHexSwatch(
@@ -638,18 +680,29 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
                 {/* Entity Group Header */}
                 <div className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <span
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-semibold shrink-0 ${
-                        dark ? meta.pillDark : meta.pillLight
-                      }`}
-                    >
-                      <CatIcon className="w-3 h-3" />
-                      <span>{meta.shortLabel}</span>
-                    </span>
+                    <GameAvatar
+                      uid={extractUidFromRefKey(grp.entityRefKey, grp.entityUid)}
+                      refKey={grp.entityRefKey}
+                      name={grp.entityName}
+                      kind={mapEntityKindToImageKind(
+                        grp.entityKind,
+                        grp.entityCategory
+                      )}
+                      size="sm"
+                      dark={dark}
+                    />
 
                     <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                       <span className="text-[13.5px] font-bold ink-primary truncate">
                         {grp.entityName}
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10.5px] font-semibold shrink-0 ${
+                          dark ? meta.pillDark : meta.pillLight
+                        }`}
+                      >
+                        <CatIcon className="w-3 h-3" />
+                        <span>{meta.shortLabel}</span>
                       </span>
                       <span className="font-mono-code text-[11px] ink-muted tabular-nums">
                         UID #{grp.entityUid}

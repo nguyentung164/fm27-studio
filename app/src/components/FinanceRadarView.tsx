@@ -387,6 +387,19 @@ export function FinanceRadarView({
     [financeData.sponsors]
   );
 
+  const debtsList = useMemo(
+    () => (Array.isArray(financeData.debts) ? financeData.debts : []),
+    [financeData.debts]
+  );
+  const totalDebtRemaining = useMemo(
+    () => debtsList.reduce((s, item) => s + Math.max(0, item.remainingAmount || 0), 0),
+    [debtsList]
+  );
+  const totalDebtMonthly = useMemo(
+    () => debtsList.reduce((s, item) => s + Math.max(0, item.monthlyPayment || 0), 0),
+    [debtsList]
+  );
+
   // Filtered & sorted wage roster
   const filteredRoster = useMemo(() => {
     const q = normalizeSearchText(wageSearch);
@@ -2101,6 +2114,88 @@ export function FinanceRadarView({
               </div>
             )}
           </div>
+
+          {/* Club Debts & Loans Table (Bridge v6.0.3 ClubEditSession) */}
+          {debtsList.length > 0 && (
+            <div className="surface-card rounded-3xl overflow-hidden">
+              <div className="p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-bold ink-primary flex items-center gap-2">
+                    <Wallet className="w-4 h-4 text-rose-500" />
+                    <span>Nợ &amp; Khoản vay CLB ({debtsList.length})</span>
+                  </h2>
+                  <p className="text-xs ink-secondary mt-0.5">
+                    Danh sách khoản vay ngân hàng, nợ chuyển nhượng và lịch trả góp định kỳ đọc trực tiếp từ FM27
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                  <div className="surface-well px-3.5 py-2 rounded-xl text-xs font-bold tabular-nums text-rose-500 inline-flex items-center gap-1.5">
+                    <span>Dư nợ: {formatCurrencyCompact(totalDebtRemaining, currency)}</span>
+                  </div>
+                  {totalDebtMonthly > 0 && (
+                    <div className="surface-well px-3.5 py-2 rounded-xl text-xs font-bold tabular-nums ink-primary inline-flex items-center gap-1.5">
+                      <span>Trả góp: {formatCurrencyCompact(totalDebtMonthly, currency)}/tháng</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left min-w-[640px]">
+                  <thead>
+                    <tr className="surface-well text-[11px] font-semibold uppercase tracking-wider ink-muted">
+                      <th className="py-3 pl-5 pr-3">Loại khoản nợ</th>
+                      <th className="py-3 px-3">Nguồn vay</th>
+                      <th className="py-3 px-3 text-right">Dư nợ còn lại</th>
+                      <th className="py-3 px-3 text-right">Trả hàng tháng</th>
+                      <th className="py-3 px-3 text-right">Lãi suất</th>
+                      <th className="py-3 pl-3 pr-5 text-right">Đáo hạn</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {debtsList.map((debt, idx) => (
+                      <tr
+                        key={`${debt.type}-${debt.source}-${idx}`}
+                        className="row-zebra row-interactive"
+                      >
+                        <td className="py-3 pl-5 pr-3">
+                          <div className="text-xs font-bold ink-primary">
+                            {debt.type || "Khoản vay CLB"}
+                          </div>
+                          {debt.notes && (
+                            <div className="text-[10.5px] ink-muted truncate max-w-[240px]">
+                              {debt.notes}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-3">
+                          <span className="px-2.5 py-0.5 rounded-lg text-[11px] font-semibold surface-elevated ink-secondary">
+                            {debt.source || "—"}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 text-right text-xs font-extrabold tabular-nums text-rose-500">
+                          {debt.remainingAmount > 0
+                            ? formatCurrencyCompact(debt.remainingAmount, currency)
+                            : "—"}
+                        </td>
+                        <td className="py-3 px-3 text-right text-xs font-semibold tabular-nums ink-primary">
+                          {debt.monthlyPayment > 0
+                            ? `${formatCurrencyCompact(debt.monthlyPayment, currency)}/th`
+                            : "—"}
+                        </td>
+                        <td className="py-3 px-3 text-right text-xs font-semibold tabular-nums ink-secondary">
+                          {debt.interestRate > 0 ? `${debt.interestRate.toFixed(1)}%` : "—"}
+                        </td>
+                        <td className="py-3 pl-3 pr-5 text-right text-xs font-medium tabular-nums ink-secondary">
+                          {formatExpiryLabel(debt.endDate)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

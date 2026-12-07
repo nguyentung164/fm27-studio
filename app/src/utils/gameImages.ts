@@ -13,6 +13,9 @@ export interface ImageStatusResponse {
   graphicsPackDetected: boolean;
   addrDataRoot?: string;
   graphicsRoot: string;
+  customAddrDataRoot?: string;
+  customGraphicsRoot?: string;
+  generation?: number;
   indexedClubs?: number;
   indexedCompetitions?: number;
   indexedPlayers?: number;
@@ -23,6 +26,27 @@ export interface ImageStatusResponse {
   customLogos?: number;
   customKits?: number;
   cachedImages: number;
+}
+
+interface RawAssetStatus {
+  ok?: boolean;
+  detected?: boolean;
+  graphicsPackDetected?: boolean;
+  addrDataRoot?: string;
+  graphicsRoot?: string;
+  customAddrDataRoot?: string;
+  customGraphicsRoot?: string;
+  generation?: number;
+  indexedClubs?: number;
+  indexedCompetitions?: number;
+  indexedPlayers?: number;
+  indexedFaces?: number;
+  indexedLogos?: number;
+  indexedKits?: number;
+  customFaces?: number;
+  customLogos?: number;
+  customKits?: number;
+  cachedImages?: number;
 }
 
 export interface AvatarPalette {
@@ -38,12 +62,18 @@ const LOCAL_ASSET_BASE_URL = "http://127.0.0.1:27028";
 const MAX_MISS_CACHE_SIZE = 10_000;
 
 const failedImageKeys = new Set<string>();
+let assetGeneration = 0;
+const assetGenerationListeners = new Set<() => void>();
 
 function isTauriDesktop(): boolean {
   return (
     typeof window !== "undefined" &&
     ("__TAURI_INTERNALS__" in window || "__TAURI__" in window)
   );
+}
+
+export function isDesktopAssetPickerAvailable(): boolean {
+  return isTauriDesktop();
 }
 
 function getAssetBaseUrl(): string {
@@ -58,6 +88,113 @@ function getAssetBaseUrl(): string {
 
 export function getBridgeBaseUrl(): string {
   return BRIDGE_BASE_URL;
+}
+
+export function getAssetGeneration(): number {
+  return assetGeneration;
+}
+
+export function subscribeAssetGeneration(listener: () => void): () => void {
+  assetGenerationListeners.add(listener);
+  return () => {
+    assetGenerationListeners.delete(listener);
+  };
+}
+
+export function bumpAssetGeneration(nextGen?: number): number {
+  failedImageKeys.clear();
+  const safeNext =
+    typeof nextGen === "number" && Number.isFinite(nextGen)
+      ? Math.trunc(nextGen)
+      : undefined;
+  assetGeneration =
+    safeNext !== undefined && safeNext > assetGeneration
+      ? safeNext
+      : assetGeneration + 1;
+  for (const listener of Array.from(assetGenerationListeners)) {
+    try {
+      listener();
+    } catch {
+      // Isolate listener exceptions so every mounted avatar still updates
+    }
+  }
+  return assetGeneration;
+}
+
+function extractErrorMessage(err: unknown, fallback: string): string {
+  if (typeof err === "string" && err.trim().length > 0) {
+    return err.trim();
+  }
+  if (err instanceof Error && err.message.trim().length > 0) {
+    return err.message.trim();
+  }
+  if (err && typeof err === "object" && "message" in err) {
+    const msg = (err as { message?: unknown }).message;
+    if (typeof msg === "string" && msg.trim().length > 0) {
+      return msg.trim();
+    }
+  }
+  return fallback;
+}
+
+async function invokeTauriCommand<T>(
+  command: string,
+  args?: Record<string, unknown>
+): Promise<T> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<T>(command, args);
+}
+
+function normalizeAssetStatus(
+  data: RawAssetStatus | null | undefined
+): ImageStatusResponse | null {
+  if (!data || data.ok !== true) return null;
+  const players =
+    typeof data.indexedPlayers === "number" ? data.indexedPlayers : 0;
+  const clubs = typeof data.indexedClubs === "number" ? data.indexedClubs : 0;
+  const comps =
+    typeof data.indexedCompetitions === "number" ? data.indexedCompetitions : 0;
+  const kits = typeof data.indexedKits === "number" ? data.indexedKits : 0;
+  const customFaces =
+    typeof data.customFaces === "number" ? data.customFaces : 0;
+  const customLogos =
+    typeof data.customLogos === "number" ? data.customLogos : 0;
+  const customKits = typeof data.customKits === "number" ? data.customKits : 0;
+  const generation =
+    typeof data.generation === "number" &&
+    Number.isFinite(data.generation) &&
+    data.generation >= 0
+      ? Math.trunc(data.generation)
+      : 0;
+
+  return {
+    ok: true,
+    detected: Boolean(data.detected),
+    graphicsPackDetected: Boolean(data.graphicsPackDetected),
+    addrDataRoot:
+      typeof data.addrDataRoot === "string" ? data.addrDataRoot : "",
+    graphicsRoot:
+      typeof data.graphicsRoot === "string" ? data.graphicsRoot : "",
+    customAddrDataRoot:
+      typeof data.customAddrDataRoot === "string"
+        ? data.customAddrDataRoot
+        : "",
+    customGraphicsRoot:
+      typeof data.customGraphicsRoot === "string"
+        ? data.customGraphicsRoot
+        : "",
+    generation,
+    indexedClubs: clubs,
+    indexedCompetitions: comps,
+    indexedPlayers: players,
+    indexedFaces: players + customFaces,
+    indexedLogos: clubs + comps + customLogos,
+    indexedKits: kits + customKits,
+    customFaces,
+    customLogos,
+    customKits,
+    cachedImages: typeof data.cachedImages === "number" ? data.cachedImages : 0,
+  };
 }
 
 function makeImageMissKey(
@@ -87,6 +224,9 @@ export function getGameImageUrl(
   const trimmedRef = refKey?.trim();
   if (trimmedRef) {
     params.set("refKey", trimmedRef);
+  }
+  if (assetGeneration > 0) {
+    params.set("v", String(assetGeneration));
   }
   return `${getAssetBaseUrl()}/image?${params.toString()}`;
 }
@@ -123,6 +263,21 @@ export function clearImageMissCache(): void {
 export async function fetchImageStatus(
   signal?: AbortSignal
 ): Promise<ImageStatusResponse | null> {
+  if (signal?.aborted) return null;
+
+  if (isTauriDesktop()) {
+    try {
+      const raw = await invokeTauriCommand<RawAssetStatus>("get_asset_status");
+      if (signal?.aborted) return null;
+      const normalized = normalizeAssetStatus(raw);
+      if (normalized) return normalized;
+    } catch {
+      // Fall back to HTTP status endpoint below
+    }
+  }
+
+  if (signal?.aborted) return null;
+
   const controller = new AbortController();
   const timer = globalThis.setTimeout(() => controller.abort(), 3500);
   const onAbort = () => controller.abort();
@@ -134,40 +289,172 @@ export async function fetchImageStatus(
       signal: controller.signal,
     });
     if (!res.ok) return null;
-    const data = (await res.json()) as Partial<ImageStatusResponse> | null;
-    if (!data || data.ok !== true) return null;
-    const players =
-      typeof data.indexedPlayers === "number" ? data.indexedPlayers : 0;
-    const clubs = typeof data.indexedClubs === "number" ? data.indexedClubs : 0;
-    const comps =
-      typeof data.indexedCompetitions === "number"
-        ? data.indexedCompetitions
-        : 0;
-    const kits = typeof data.indexedKits === "number" ? data.indexedKits : 0;
-    return {
-      ok: true,
-      detected: Boolean(data.detected),
-      graphicsPackDetected: Boolean(data.graphicsPackDetected),
-      addrDataRoot:
-        typeof data.addrDataRoot === "string" ? data.addrDataRoot : "",
-      graphicsRoot:
-        typeof data.graphicsRoot === "string" ? data.graphicsRoot : "",
-      indexedClubs: clubs,
-      indexedCompetitions: comps,
-      indexedPlayers: players,
-      indexedFaces: players + (data.customFaces ?? 0),
-      indexedLogos: clubs + comps + (data.customLogos ?? 0),
-      indexedKits: kits + (data.customKits ?? 0),
-      customFaces: data.customFaces ?? 0,
-      customLogos: data.customLogos ?? 0,
-      customKits: data.customKits ?? 0,
-      cachedImages: typeof data.cachedImages === "number" ? data.cachedImages : 0,
-    };
+    const data = (await res.json()) as RawAssetStatus | null;
+    return normalizeAssetStatus(data);
   } catch {
     return null;
   } finally {
     globalThis.clearTimeout(timer);
     signal?.removeEventListener("abort", onAbort);
+  }
+}
+
+export async function saveAssetPaths(
+  addrDataRoot: string,
+  graphicsRoot: string
+): Promise<ImageStatusResponse> {
+  const payload = {
+    addrDataRoot: addrDataRoot.trim(),
+    graphicsRoot: graphicsRoot.trim(),
+  };
+
+  if (isTauriDesktop()) {
+    try {
+      const raw = await invokeTauriCommand<RawAssetStatus>(
+        "set_asset_paths",
+        payload
+      );
+      const normalized = normalizeAssetStatus(raw);
+      if (!normalized) {
+        throw new Error("Không nhận được trạng thái kho ảnh hợp lệ sau khi lưu.");
+      }
+      clearImageMissCache();
+      bumpAssetGeneration(normalized.generation);
+      return normalized;
+    } catch (err) {
+      throw new Error(
+        extractErrorMessage(err, "Không thể lưu cấu hình thư mục ảnh FM27.")
+      );
+    }
+  }
+
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), 15_000);
+  try {
+    const res = await fetch(`${LOCAL_ASSET_BASE_URL}/config`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      let detail = "";
+      try {
+        const errBody = (await res.json()) as
+          | { error?: string; message?: string }
+          | null;
+        detail = errBody?.error || errBody?.message || "";
+      } catch {
+        // Ignore non-JSON body
+      }
+      throw new Error(
+        detail ||
+          "Cấu hình thư mục ảnh tùy chỉnh chỉ khả dụng khi ứng dụng Desktop hoặc máy chủ ảnh đang chạy."
+      );
+    }
+    const raw = (await res.json()) as RawAssetStatus | null;
+    const normalized = normalizeAssetStatus(raw);
+    if (!normalized) {
+      throw new Error("Không nhận được trạng thái kho ảnh hợp lệ sau khi lưu.");
+    }
+    clearImageMissCache();
+    bumpAssetGeneration(normalized.generation);
+    return normalized;
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      throw new Error("Hết thời gian chờ khi lưu cấu hình kho ảnh FM27.");
+    }
+    throw new Error(
+      extractErrorMessage(
+        err,
+        "Cấu hình thư mục ảnh tùy chỉnh chỉ khả dụng trên ứng dụng Desktop FM27 Studio."
+      )
+    );
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
+export async function rescanGameAssets(): Promise<ImageStatusResponse> {
+  if (isTauriDesktop()) {
+    try {
+      const raw = await invokeTauriCommand<RawAssetStatus>("rescan_game_assets");
+      const normalized = normalizeAssetStatus(raw);
+      if (!normalized) {
+        throw new Error(
+          "Không nhận được trạng thái kho ảnh hợp lệ sau khi quét lại."
+        );
+      }
+      clearImageMissCache();
+      bumpAssetGeneration(normalized.generation);
+      return normalized;
+    } catch (err) {
+      throw new Error(
+        extractErrorMessage(err, "Không thể quét lại kho ảnh FM27.")
+      );
+    }
+  }
+
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), 15_000);
+  try {
+    const res = await fetch(`${LOCAL_ASSET_BASE_URL}/rescan`, {
+      method: "POST",
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      let detail = "";
+      try {
+        const errBody = (await res.json()) as
+          | { error?: string; message?: string }
+          | null;
+        detail = errBody?.error || errBody?.message || "";
+      } catch {
+        // Ignore non-JSON error body
+      }
+      throw new Error(detail || `Máy chủ ảnh trả về lỗi HTTP ${res.status}.`);
+    }
+    const raw = (await res.json()) as RawAssetStatus | null;
+    const normalized = normalizeAssetStatus(raw);
+    if (!normalized) {
+      throw new Error("Phản hồi quét lại kho ảnh không hợp lệ.");
+    }
+    clearImageMissCache();
+    bumpAssetGeneration(normalized.generation);
+    return normalized;
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      throw new Error("Hết thời gian chờ khi quét lại kho ảnh FM27.");
+    }
+    throw new Error(
+      extractErrorMessage(
+        err,
+        "Không thể kết nối máy chủ ảnh cục bộ (127.0.0.1:27028) để quét lại."
+      )
+    );
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
+export async function pickAssetFolder(
+  title: string,
+  initialDir?: string
+): Promise<string | null> {
+  if (!isTauriDesktop()) return null;
+  try {
+    const picked = await invokeTauriCommand<string | null>(
+      "pick_folder_dialog",
+      {
+        title,
+        initialDir: initialDir?.trim() ? initialDir.trim() : null,
+      }
+    );
+    return typeof picked === "string" && picked.trim().length > 0
+      ? picked.trim()
+      : null;
+  } catch {
+    return null;
   }
 }
 

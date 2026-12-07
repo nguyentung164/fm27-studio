@@ -1,20 +1,1587 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 using System.Threading;
+using FM.GamePlugin;
+using FM.UI;
 using SI.Bindable;
 using SI.Core;
 using SI.Interop;
 
 namespace FM27StudioBridge
 {
+    internal enum FinanceTableKind
+    {
+        Unknown = 0,
+        Sponsor = 1,
+        Clause = 2,
+        Debt = 3
+    }
+
+    internal sealed class FinanceSponsorItemData
+    {
+        public string Name = "";
+        public string Category = "";
+        public long AnnualAmount;
+        public string EndDate = "";
+    }
+
+    internal sealed class FinanceClauseItemData
+    {
+        public string Id = "";
+        public string PlayerName = "";
+        public string PlayerRefKey = "";
+        public string OtherClub = "";
+        public string ClauseType = "";
+        public double Percentage;
+        public long Amount;
+        public long BuyoutValue;
+        public string Direction = "incoming";
+        public string ExpiryDate = "";
+        public string Notes = "";
+    }
+
+    internal sealed class FinanceDebtItemData
+    {
+        public string Type = "";
+        public string Source = "";
+        public long RemainingAmount;
+        public long MonthlyPayment;
+        public double InterestRate;
+        public string EndDate = "";
+        public string Notes = "";
+    }
+
+    internal static class FinanceEditorTableHelper
+    {
+        public const int MaxFinanceSponsors = 32;
+        public const int MaxFinanceClauses = 64;
+        public const int MaxFinanceDebts = 32;
+
+        private static readonly string[] ExcludedNonFinanceTableTokens = new[]
+        {
+            "affiliated", "affiliates", "affiliate",
+            "rival", "rivals", "rivalries",
+            "favoured personnel", "favored personnel",
+            "club legends", "legends", "icons",
+            "honours", "honors", "trophies",
+            "club records", "records",
+            "tactical", "tactics",
+            "injuries", "injury", "bans", "suspensions",
+            "spoken languages", "languages",
+            "second nationalities", "nationalities",
+            "playing history", "career history", "history",
+            "relations", "relationships",
+            "stadium details", "facilities",
+            "staff", "coaches", "scouts",
+            "notes"
+        };
+
+        private static readonly string[] PlayerLoanTableTokens = new[]
+        {
+            "players out on loan", "loaned players", "loan players",
+            "player loans", "player loan", "on loan", "loan list",
+            "cau thu cho muon", "cho muon"
+        };
+
+        private static readonly string[] SponsorNameTokens = new[]
+        {
+            "sponsor", "sponsorship", "sponsorships",
+            "commercial deal", "commercial deals", "kit deal",
+            "stadium naming", "naming rights",
+            "nha tai tro", "tai tro", "hop dong tai tro"
+        };
+
+        private static readonly string[] ClauseNameTokens = new[]
+        {
+            "transfer clause", "transfer clauses", "clauses", "clause",
+            "sell on", "sell-on", "sellon",
+            "contingent", "buy-back", "buyback", "buy back",
+            "future fee", "future fees", "add-on", "add on",
+            "installment", "instalment", "installments", "instalments",
+            "dieu khoan", "ban lai", "mua lai", "phi phu", "tra sau"
+        };
+
+        private static readonly string[] DebtNameTokens = new[]
+        {
+            "debt", "debts",
+            "bank loan", "bank loans", "club loan", "club loans",
+            "director loan", "director loans", "owner loan", "owner loans",
+            "stadium loan", "state loan", "gift loan", "transfer debt",
+            "cva", "mortgage", "borrowing", "liabilities", "liability",
+            "repayment", "repayments", "lender",
+            "khoan no", "khoan vay", "tien no", "du no",
+            "no ngan hang", "no chuyen nhuong", "tra no"
+        };
+
+        private static readonly string[] FinanceCandidateContextTokens = new[]
+        {
+            "finance", "finances", "financial",
+            "income", "revenue", "commercial", "budget",
+            "transfer", "transfers", "deal", "deals",
+            "loan", "loans", "fee", "fees",
+            "tai chinh", "thu nhap", "thuong mai", "ngan sach",
+            "chuyen nhuong", "vay", "phi", "hop dong"
+        };
+
+        private static readonly string[] DefinitelyNonFinanceSectionTokens = new[]
+        {
+            "kit", "kits", "shirt", "shirts",
+            "affiliated", "affiliates", "rivals", "rivalries",
+            "favoured personnel", "favored personnel",
+            "legends", "icons", "honours", "honors", "trophies",
+            "records", "tactical", "tactics", "history",
+            "relations", "relationships", "injuries", "bans",
+            "languages", "nationalities"
+        };
+
+        internal static string FoldVietnamese(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return "";
+            string clean = DynamicValueHelper.SanitizeText(raw);
+            if (string.IsNullOrEmpty(clean)) return "";
+            string norm = clean.Normalize(NormalizationForm.FormD);
+            var sb = new StringBuilder(norm.Length);
+            for (int i = 0; i < norm.Length; i++)
+            {
+                char c = norm[i];
+                var cat = CharUnicodeInfo.GetUnicodeCategory(c);
+                if (cat == UnicodeCategory.NonSpacingMark) continue;
+                if (c == '\u0111' || c == '\u0110') sb.Append('d');
+                else sb.Append(char.ToLowerInvariant(c));
+            }
+            return sb.ToString();
+        }
+
+        private static bool ContainsAnyPhrase(string haystack, string[] phrases)
+        {
+            if (string.IsNullOrEmpty(haystack) || phrases == null) return false;
+            for (int i = 0; i < phrases.Length; i++)
+            {
+                if (haystack.IndexOf(phrases[i], StringComparison.Ordinal) >= 0)
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool ContainsWholeWord(string text, string word)
+        {
+            if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(word)) return false;
+            int idx = 0;
+            while (idx <= text.Length - word.Length)
+            {
+                int found = text.IndexOf(word, idx, StringComparison.OrdinalIgnoreCase);
+                if (found < 0) return false;
+                bool leftOk = found == 0 || !char.IsLetterOrDigit(text[found - 1]);
+                int end = found + word.Length;
+                bool rightOk = end >= text.Length || !char.IsLetterOrDigit(text[end]);
+                if (leftOk && rightOk) return true;
+                idx = found + 1;
+            }
+            return false;
+        }
+
+        private static bool ContainsVietnameseAccentedNoWord(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return false;
+            string clean = DynamicValueHelper.SanitizeText(raw).ToLowerInvariant();
+            if (string.IsNullOrEmpty(clean)) return false;
+            return ContainsWholeWord(clean, "n\u1EE3");
+        }
+
+        private static bool IsGenericLoanLabel(string folded)
+        {
+            if (string.IsNullOrEmpty(folded)) return false;
+            return ContainsWholeWord(folded, "loan")
+                || ContainsWholeWord(folded, "loans")
+                || ContainsWholeWord(folded, "vay");
+        }
+
+        private static bool IsPlayerLoanTable(string foldedPath, string foldedName, IReadOnlyList<string> foldedCols)
+        {
+            if (ContainsAnyPhrase(foldedName, PlayerLoanTableTokens) || ContainsAnyPhrase(foldedPath, PlayerLoanTableTokens))
+                return true;
+
+            if (IsGenericLoanLabel(foldedName) && foldedCols != null && foldedCols.Count > 0)
+            {
+                bool hasPlayerCol = false;
+                bool hasDebtSignalCol = false;
+                for (int i = 0; i < foldedCols.Count; i++)
+                {
+                    string c = foldedCols[i];
+                    if (c.Contains("player") || c.Contains("cau thu") || c.Contains("position") || c.Contains("wage"))
+                        hasPlayerCol = true;
+                    if (c.Contains("interest") || c.Contains("repayment") || c.Contains("monthly")
+                        || c.Contains("lender") || c.Contains("remaining") || c.Contains("debt")
+                        || c.Contains("lai suat") || c.Contains("tra hang thang") || c.Contains("con lai"))
+                        hasDebtSignalCol = true;
+                }
+                if (hasPlayerCol && !hasDebtSignalCol) return true;
+            }
+            return false;
+        }
+
+        private static bool HasExplicitFinanceKeyword(string raw, string folded)
+        {
+            return ContainsAnyPhrase(folded, SponsorNameTokens)
+                || ContainsAnyPhrase(folded, ClauseNameTokens)
+                || ContainsAnyPhrase(folded, DebtNameTokens)
+                || ContainsVietnameseAccentedNoWord(raw);
+        }
+
+        private static bool IsExcludedNonFinanceName(string rawName, string foldedName)
+        {
+            if (string.IsNullOrWhiteSpace(foldedName)) return false;
+            if (HasExplicitFinanceKeyword(rawName, foldedName)) return false;
+            for (int i = 0; i < ExcludedNonFinanceTableTokens.Length; i++)
+            {
+                string tok = ExcludedNonFinanceTableTokens[i];
+                if (tok.IndexOf(' ') >= 0)
+                {
+                    if (foldedName.Contains(tok)) return true;
+                }
+                else
+                {
+                    if (ContainsWholeWord(foldedName, tok)) return true;
+                }
+            }
+            return false;
+        }
+
+        private static FinanceTableKind ClassifyByLabelText(string raw, string folded, bool allowBareLoan)
+        {
+            if (string.IsNullOrWhiteSpace(folded)) return FinanceTableKind.Unknown;
+
+            // Check Debt vs Clause carefully: "Transfer Debt" -> Debt, "Loan Clause" -> Clause
+            bool isClause = ContainsAnyPhrase(folded, ClauseNameTokens);
+            bool isDebt = ContainsAnyPhrase(folded, DebtNameTokens) || ContainsVietnameseAccentedNoWord(raw);
+            bool isSponsor = ContainsAnyPhrase(folded, SponsorNameTokens);
+
+            if (isClause && !folded.Contains("debt") && !ContainsVietnameseAccentedNoWord(raw))
+                return FinanceTableKind.Clause;
+            if (isSponsor)
+                return FinanceTableKind.Sponsor;
+            if (isDebt)
+                return FinanceTableKind.Debt;
+            if (isClause)
+                return FinanceTableKind.Clause;
+            if (allowBareLoan && IsGenericLoanLabel(folded))
+                return FinanceTableKind.Debt;
+
+            return FinanceTableKind.Unknown;
+        }
+
+        private static FinanceTableKind ClassifyByColumns(IReadOnlyList<string> rawCols, IReadOnlyList<string> foldedCols)
+        {
+            if (foldedCols == null || foldedCols.Count == 0) return FinanceTableKind.Unknown;
+
+            bool hasSponsorCol = false;
+            bool hasClauseCol = false;
+            bool hasDebtCol = false;
+            bool hasPlayerCol = false;
+            bool hasClubCol = false;
+            bool hasPercentCol = false;
+            bool hasMoneyCol = false;
+            bool hasAnnualCol = false;
+            bool hasTypeCol = false;
+            bool hasEndDateCol = false;
+
+            for (int i = 0; i < foldedCols.Count; i++)
+            {
+                string c = foldedCols[i];
+                string r = i < rawCols.Count ? rawCols[i] : "";
+                if (string.IsNullOrEmpty(c)) continue;
+
+                if (c.Contains("sponsor") || c.Contains("tai tro"))
+                    hasSponsorCol = true;
+                if (c.Contains("clause") || c.Contains("sell on") || c.Contains("sell-on")
+                    || c.Contains("buyout") || c.Contains("buy-back") || c.Contains("buy back")
+                    || c.Contains("dieu khoan") || c.Contains("mua lai") || c.Contains("ban lai"))
+                    hasClauseCol = true;
+                if (c.Contains("interest") || c.Contains("repayment") || c.Contains("monthly payment")
+                    || c.Contains("monthly repayment") || c.Contains("lender") || c.Contains("debt")
+                    || c.Contains("lai suat") || c.Contains("tra hang thang") || c.Contains("khoan vay")
+                    || c.Contains("du no") || ContainsVietnameseAccentedNoWord(r))
+                    hasDebtCol = true;
+
+                if (c.Contains("player") || c.Contains("person") || c.Contains("cau thu"))
+                    hasPlayerCol = true;
+                if (c.Contains("club") || c.Contains("clb") || c.Contains("doi bong"))
+                    hasClubCol = true;
+                if (c.Contains("percent") || c.Contains("%") || c.Contains("ty le") || c.Contains("phan tram"))
+                    hasPercentCol = true;
+                if (c.Contains("amount") || c.Contains("value") || c.Contains("fee") || c.Contains("income")
+                    || c.Contains("so tien") || c.Contains("gia tri") || c.Contains("phi"))
+                    hasMoneyCol = true;
+                if (c.Contains("annual") || c.Contains("per season") || c.Contains("yearly")
+                    || c.Contains("hang nam") || c.Contains("moi mua"))
+                    hasAnnualCol = true;
+                if (c.Contains("type") || c.Contains("category") || c.Contains("loai"))
+                    hasTypeCol = true;
+                if (c.Contains("end date") || c.Contains("expiry") || c.Contains("expires")
+                    || c.Contains("het han") || c.Contains("ket thuc"))
+                    hasEndDateCol = true;
+            }
+
+            if (hasClauseCol) return FinanceTableKind.Clause;
+            if (hasDebtCol) return FinanceTableKind.Debt;
+            if (hasSponsorCol) return FinanceTableKind.Sponsor;
+            if (hasPlayerCol && hasClubCol && (hasPercentCol || hasMoneyCol)) return FinanceTableKind.Clause;
+            if (hasAnnualCol && hasTypeCol && hasEndDateCol && !hasPlayerCol) return FinanceTableKind.Sponsor;
+
+            return FinanceTableKind.Unknown;
+        }
+
+        public static bool IsDefinitelyNonFinanceSection(string pathLabel, string sectionName)
+        {
+            string foldedName = FoldVietnamese(sectionName);
+            string foldedPath = FoldVietnamese(pathLabel);
+            if (string.IsNullOrEmpty(foldedName)) return false;
+            if (HasExplicitFinanceKeyword(sectionName, foldedName) || ContainsAnyPhrase(foldedName, FinanceCandidateContextTokens))
+                return false;
+            if (HasExplicitFinanceKeyword(pathLabel, foldedPath) || ContainsAnyPhrase(foldedPath, FinanceCandidateContextTokens))
+                return false;
+
+            for (int i = 0; i < DefinitelyNonFinanceSectionTokens.Length; i++)
+            {
+                string tok = DefinitelyNonFinanceSectionTokens[i];
+                if (tok.IndexOf(' ') >= 0)
+                {
+                    if (foldedName.Contains(tok)) return true;
+                }
+                else if (ContainsWholeWord(foldedName, tok))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public static bool CouldBeFinanceTableCandidate(string pathLabel, string tableName)
+        {
+            if (KitTableExclusionHelper.IsExcludedKitTable(null, null, pathLabel, tableName))
+                return false;
+
+            string foldedPath = FoldVietnamese(pathLabel);
+            string foldedName = FoldVietnamese(tableName);
+
+            if (IsPlayerLoanTable(foldedPath, foldedName, null))
+                return false;
+            if (IsExcludedNonFinanceName(tableName, foldedName))
+                return false;
+            if (ClassifyTable(pathLabel, tableName, null) != FinanceTableKind.Unknown)
+                return true;
+
+            if (string.IsNullOrWhiteSpace(foldedName))
+                return string.IsNullOrWhiteSpace(foldedPath) || ContainsAnyPhrase(foldedPath, FinanceCandidateContextTokens);
+
+            return ContainsAnyPhrase(foldedName, FinanceCandidateContextTokens)
+                || ContainsAnyPhrase(foldedPath, FinanceCandidateContextTokens);
+        }
+
+        public static FinanceTableKind ClassifyTable(string pathLabel, string tableName, IReadOnlyList<string> columns)
+        {
+            if (KitTableExclusionHelper.IsExcludedKitTable(null, null, pathLabel, tableName))
+                return FinanceTableKind.Unknown;
+
+            string foldedPath = FoldVietnamese(pathLabel);
+            string foldedName = FoldVietnamese(tableName);
+
+            var rawCols = new List<string>();
+            var foldedCols = new List<string>();
+            if (columns != null)
+            {
+                for (int i = 0; i < columns.Count; i++)
+                {
+                    string rc = columns[i] ?? "";
+                    string fc = FoldVietnamese(rc);
+                    if (!string.IsNullOrEmpty(fc))
+                    {
+                        rawCols.Add(rc);
+                        foldedCols.Add(fc);
+                    }
+                }
+            }
+
+            if (IsPlayerLoanTable(foldedPath, foldedName, foldedCols))
+                return FinanceTableKind.Unknown;
+
+            if (IsExcludedNonFinanceName(tableName, foldedName))
+                return FinanceTableKind.Unknown;
+
+            bool hasFinanceContext = foldedPath.Contains("finance")
+                || foldedPath.Contains("tai chinh")
+                || foldedPath.Contains("debt")
+                || ContainsVietnameseAccentedNoWord(pathLabel);
+
+            bool hasFinancialDebtColumns = false;
+            for (int i = 0; i < foldedCols.Count; i++)
+            {
+                string c = foldedCols[i];
+                if (c.Contains("interest") || c.Contains("repayment") || c.Contains("monthly")
+                    || c.Contains("lender") || c.Contains("remaining") || c.Contains("source")
+                    || c.Contains("balance") || c.Contains("debt")
+                    || c.Contains("lai suat") || c.Contains("tra hang thang") || c.Contains("con lai") || c.Contains("nguon"))
+                {
+                    hasFinancialDebtColumns = true;
+                    break;
+                }
+            }
+
+            bool allowBareLoan = hasFinanceContext || hasFinancialDebtColumns;
+
+            // 1. Table name is the strongest signal
+            var byName = ClassifyByLabelText(tableName, foldedName, allowBareLoan);
+            if (byName != FinanceTableKind.Unknown) return byName;
+
+            // 2. Column headers (especially when table name is generic like "List" / "Deals" / "Items")
+            var byCols = ClassifyByColumns(rawCols, foldedCols);
+            if (byCols != FinanceTableKind.Unknown) return byCols;
+
+            // 3. Path label fallback (e.g., "Finances > Sponsorships > List")
+            if (!IsExcludedNonFinanceName(pathLabel, foldedPath))
+            {
+                var byPath = ClassifyByLabelText(pathLabel, foldedPath, hasFinanceContext && IsGenericLoanLabel(foldedPath));
+                if (byPath != FinanceTableKind.Unknown) return byPath;
+            }
+
+            return FinanceTableKind.Unknown;
+        }
+
+        public static Dictionary<string, string> BuildRowDictionary(
+            IReadOnlyList<string> columnHeaders,
+            IReadOnlyList<(string cellName, string cellValue)> cells)
+        {
+            var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (cells == null || cells.Count == 0) return dict;
+
+            for (int i = 0; i < cells.Count; i++)
+            {
+                string header = (columnHeaders != null && i < columnHeaders.Count)
+                    ? DynamicValueHelper.SanitizeText(columnHeaders[i])
+                    : "";
+                string cellName = DynamicValueHelper.SanitizeText(cells[i].cellName);
+                string val = DynamicValueHelper.SanitizeText(cells[i].cellValue);
+
+                string key = !string.IsNullOrWhiteSpace(header)
+                    ? header
+                    : (!string.IsNullOrWhiteSpace(cellName) ? cellName : $"col_{MiniJson.Num(i)}");
+
+                if (IsGenericColumnHeader(header) && !string.IsNullOrWhiteSpace(cellName) && !IsGenericColumnHeader(cellName))
+                    key = cellName;
+
+                if (!dict.ContainsKey(key) || (string.IsNullOrWhiteSpace(dict[key]) && !string.IsNullOrWhiteSpace(val)))
+                {
+                    dict[key] = val;
+                }
+                else if (!string.IsNullOrWhiteSpace(val))
+                {
+                    dict[$"{key}_{MiniJson.Num(i)}"] = val;
+                }
+            }
+            return dict;
+        }
+
+        private static bool IsGenericColumnHeader(string header)
+        {
+            if (string.IsNullOrWhiteSpace(header)) return true;
+            string h = header.Trim().ToLowerInvariant();
+            return h == "field" || h == "column" || h == "col" || h == "item";
+        }
+
+        private static bool IsPlaceholderCellValue(string s)
+        {
+            if (string.IsNullOrWhiteSpace(s)) return true;
+            string t = s.Trim();
+            return t == "-" || t == "--" || t == "\u2014"
+                || t.Equals("none", StringComparison.OrdinalIgnoreCase)
+                || t.Equals("n/a", StringComparison.OrdinalIgnoreCase)
+                || t.Equals("null", StringComparison.OrdinalIgnoreCase)
+                || t.Equals("unknown", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsMostlyTextLabel(string s)
+        {
+            if (string.IsNullOrWhiteSpace(s) || IsPlaceholderCellValue(s)) return false;
+            if (GameDateFormatHelper.TryParseToIsoDate(s, out _)) return false;
+            int letters = 0;
+            for (int i = 0; i < s.Length; i++)
+            {
+                if (char.IsLetter(s[i])) letters++;
+            }
+            if (letters < 2) return false;
+            string stripped = s.Trim();
+            // Pure currency-code + number like "GBP 900M" is money, not a name label
+            if (FindCurrencySymbolIndex(stripped) == 0 && ParseMoneyAmount(stripped) > 0)
+            {
+                // Check if there are words other than currency code & scale suffix
+                int alphaAfterSpace = 0;
+                bool inCode = true;
+                for (int i = 0; i < stripped.Length; i++)
+                {
+                    char c = stripped[i];
+                    if (inCode)
+                    {
+                        if (char.IsDigit(c)) inCode = false;
+                        continue;
+                    }
+                    if (char.IsLetter(c)) alphaAfterSpace++;
+                }
+                if (alphaAfterSpace <= 2) return false;
+            }
+            return true;
+        }
+
+        public static long ExtractCurrencyAnchoredMoney(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return 0;
+            string s = DynamicValueHelper.SanitizeText(raw).Trim();
+            if (string.IsNullOrEmpty(s) || IsPlaceholderCellValue(s)) return 0;
+            if (s.StartsWith("(", StringComparison.Ordinal) && s.EndsWith(")", StringComparison.Ordinal))
+                return 0;
+            if (s.StartsWith("-", StringComparison.Ordinal) || s.StartsWith("\u2212", StringComparison.Ordinal))
+                return 0;
+
+            string work = s.Replace("\u00A0", " ").Trim();
+            int currencyIdx = FindCurrencySymbolIndex(work);
+            if (currencyIdx < 0) return 0;
+            if (currencyIdx > 0 && (work[currencyIdx - 1] == '-' || work[currencyIdx - 1] == '\u2212'))
+                return 0;
+            return ParseMoneyTokenFrom(work, currencyIdx, requireCleanTail: false);
+        }
+
+        public static long ParseMoneyAmount(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return 0;
+            string s = DynamicValueHelper.SanitizeText(raw).Trim();
+            if (string.IsNullOrEmpty(s) || IsPlaceholderCellValue(s)) return 0;
+
+            // Reject accounting-negative whole strings like "(£500)" or "-£500" or "-500"
+            if (s.StartsWith("(", StringComparison.Ordinal) && s.EndsWith(")", StringComparison.Ordinal))
+                return 0;
+            if (s.StartsWith("-", StringComparison.Ordinal) || s.StartsWith("\u2212", StringComparison.Ordinal))
+                return 0;
+
+            // Reject dates so "30/06/2035" or "2035-06-30" are never misread as £30 / £2035
+            if (GameDateFormatHelper.TryParseToIsoDate(s, out _))
+                return 0;
+
+            string work = s.Replace("\u00A0", " ").Trim();
+
+            // Check if a currency anchor exists inside descriptive text (e.g. "After 20 apps: £500K" or "Adidas (£900M)")
+            int currencyIdx = FindCurrencySymbolIndex(work);
+            if (currencyIdx >= 0)
+            {
+                if (currencyIdx > 0 && (work[currencyIdx - 1] == '-' || work[currencyIdx - 1] == '\u2212'))
+                    return 0;
+                return ParseMoneyTokenFrom(work, currencyIdx, requireCleanTail: false);
+            }
+
+            // No currency symbol: reject strings containing '%' (percentages like "20%" or "4.5%")
+            if (work.IndexOf('%') >= 0) return 0;
+
+            // Without a currency symbol, string must start with a digit so prose like "After 20 appearances" is rejected
+            if (work.Length == 0 || work[0] < '0' || work[0] > '9') return 0;
+
+            // Strip trailing frequency slash (e.g. "90M / year", "2.1M/m")
+            int slashIdx = work.IndexOf('/');
+            if (slashIdx > 0) work = work.Substring(0, slashIdx).Trim();
+
+            return ParseMoneyTokenFrom(work, 0, requireCleanTail: true);
+        }
+
+        private static int FindCurrencySymbolIndex(string s)
+        {
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                if (c == '\u00A3' || c == '\u20AC' || c == '$' || c == '\u00A5' || c == '\u20AB')
+                    return i;
+            }
+            string[] codes = new[] { "GBP ", "EUR ", "USD ", "CHF " };
+            for (int i = 0; i < codes.Length; i++)
+            {
+                int idx = s.IndexOf(codes[i], StringComparison.OrdinalIgnoreCase);
+                if (idx >= 0) return idx;
+            }
+            return -1;
+        }
+
+        private static bool IsRecognizedFrequencyTail(string foldedTail)
+        {
+            if (string.IsNullOrWhiteSpace(foldedTail)) return true;
+            string t = foldedTail.Trim();
+            if (t.StartsWith("/", StringComparison.Ordinal)
+                || t.StartsWith("p/", StringComparison.Ordinal)
+                || t.StartsWith("per ", StringComparison.Ordinal)
+                || t.StartsWith("a ", StringComparison.Ordinal)
+                || t.StartsWith("yearly", StringComparison.Ordinal)
+                || t.StartsWith("annual", StringComparison.Ordinal)
+                || t.StartsWith("monthly", StringComparison.Ordinal)
+                || t.StartsWith("weekly", StringComparison.Ordinal)
+                || t.StartsWith("moi ", StringComparison.Ordinal)
+                || t.StartsWith("hang ", StringComparison.Ordinal))
+            {
+                return true;
+            }
+            return false;
+        }
+
+        private static long ParseMoneyTokenFrom(string work, int startOffset, bool requireCleanTail)
+        {
+            int numStart = -1;
+            int numEnd = -1;
+            for (int i = startOffset; i < work.Length; i++)
+            {
+                char c = work[i];
+                if (c >= '0' && c <= '9')
+                {
+                    if (numStart < 0)
+                    {
+                        numStart = i;
+                        if (i > startOffset && (work[i - 1] == '-' || work[i - 1] == '\u2212'))
+                            return 0;
+                    }
+                    numEnd = i;
+                }
+                else if (numStart >= 0 && (c == '.' || c == ','))
+                {
+                    if (i + 1 < work.Length && work[i + 1] >= '0' && work[i + 1] <= '9')
+                        numEnd = i;
+                    else
+                        break;
+                }
+                else if (numStart >= 0)
+                {
+                    break;
+                }
+            }
+
+            if (numStart < 0 || numEnd < numStart) return 0;
+
+            int afterIdx = numEnd + 1;
+            while (afterIdx < work.Length && work[afterIdx] == ' ') afterIdx++;
+            if (afterIdx < work.Length && work[afterIdx] == '%') return 0;
+
+            double multiplier = 1.0;
+            int tailAfterSuffixIdx = afterIdx;
+            if (afterIdx < work.Length)
+            {
+                string tailRaw = work.Substring(afterIdx);
+                string tail = FoldVietnamese(tailRaw);
+                bool singleCharBoundary = afterIdx + 1 >= work.Length || !char.IsLetter(work[afterIdx + 1]);
+                char suf = char.ToUpperInvariant(work[afterIdx]);
+
+                if ((suf == 'B' && singleCharBoundary)
+                    || StartsWithWordPrefix(tail, "billion")
+                    || StartsWithWordPrefix(tail, "bn")
+                    || StartsWithWordPrefix(tail, "ty"))
+                {
+                    multiplier = 1_000_000_000.0;
+                    tailAfterSuffixIdx = afterIdx + (suf == 'B' && singleCharBoundary ? 1 : MatchRawWordLen(tailRaw));
+                }
+                else if ((suf == 'M' && singleCharBoundary)
+                    || StartsWithWordPrefix(tail, "million")
+                    || StartsWithWordPrefix(tail, "mn")
+                    || StartsWithWordPrefix(tail, "trieu"))
+                {
+                    multiplier = 1_000_000.0;
+                    tailAfterSuffixIdx = afterIdx + (suf == 'M' && singleCharBoundary ? 1 : MatchRawWordLen(tailRaw));
+                }
+                else if ((suf == 'K' && singleCharBoundary)
+                    || StartsWithWordPrefix(tail, "thousand")
+                    || StartsWithWordPrefix(tail, "nghin")
+                    || StartsWithWordPrefix(tail, "ngan"))
+                {
+                    multiplier = 1_000.0;
+                    tailAfterSuffixIdx = afterIdx + (suf == 'K' && singleCharBoundary ? 1 : MatchRawWordLen(tailRaw));
+                }
+            }
+
+            if (requireCleanTail && tailAfterSuffixIdx < work.Length)
+            {
+                string remTail = FoldVietnamese(work.Substring(tailAfterSuffixIdx));
+                if (!IsRecognizedFrequencyTail(remTail))
+                    return 0;
+            }
+
+            string numPart = work.Substring(numStart, numEnd - numStart + 1);
+            int lastComma = numPart.LastIndexOf(',');
+            int lastDot = numPart.LastIndexOf('.');
+            if (lastComma >= 0 && lastDot >= 0)
+            {
+                if (lastComma > lastDot)
+                    numPart = numPart.Replace(".", "").Replace(',', '.');
+                else
+                    numPart = numPart.Replace(",", "");
+            }
+            else if (lastComma >= 0)
+            {
+                int digitsAfter = numPart.Length - lastComma - 1;
+                int commaCount = 0;
+                for (int i = 0; i < numPart.Length; i++) if (numPart[i] == ',') commaCount++;
+                if (commaCount == 1 && digitsAfter <= 2 && multiplier > 1.0)
+                    numPart = numPart.Replace(',', '.');
+                else
+                    numPart = numPart.Replace(",", "");
+            }
+            else if (lastDot >= 0)
+            {
+                int digitsAfter = numPart.Length - lastDot - 1;
+                int dotCount = 0;
+                for (int i = 0; i < numPart.Length; i++) if (numPart[i] == '.') dotCount++;
+                if (dotCount > 1 || (dotCount == 1 && digitsAfter == 3 && multiplier == 1.0))
+                    numPart = numPart.Replace(".", "");
+            }
+
+            if (!double.TryParse(numPart, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed)
+                || double.IsNaN(parsed) || double.IsInfinity(parsed) || parsed <= 0.0)
+            {
+                return 0;
+            }
+
+            double scaled = parsed * multiplier;
+            if (scaled >= (double)long.MaxValue) return long.MaxValue;
+            return (long)Math.Round(scaled);
+        }
+
+        private static bool StartsWithWordPrefix(string s, string word)
+        {
+            if (string.IsNullOrEmpty(s) || string.IsNullOrEmpty(word) || s.Length < word.Length)
+                return false;
+            if (!s.StartsWith(word, StringComparison.Ordinal))
+                return false;
+            if (s.Length > word.Length && char.IsLetter(s[word.Length]))
+                return false;
+            return true;
+        }
+
+        private static int MatchRawWordLen(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return 0;
+            int i = 0;
+            while (i < raw.Length && char.IsLetter(raw[i])) i++;
+            return i;
+        }
+
+        public static double ParsePercentage(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return 0.0;
+            string s = DynamicValueHelper.SanitizeText(raw).Trim();
+            if (string.IsNullOrEmpty(s) || IsPlaceholderCellValue(s)) return 0.0;
+            if (GameDateFormatHelper.TryParseToIsoDate(s, out _)) return 0.0;
+
+            int pctIdx = s.IndexOf('%');
+            if (pctIdx > 0)
+            {
+                // Scan backwards from '%' to capture the immediately preceding number (e.g. "After 20 apps, 15% sell-on" -> 15)
+                int end = pctIdx - 1;
+                while (end >= 0 && s[end] == ' ') end--;
+                int start = end;
+                while (start >= 0 && ((s[start] >= '0' && s[start] <= '9') || s[start] == '.' || s[start] == ','))
+                    start--;
+                start++;
+                if (start > end) return 0.0;
+                if (start > 0 && (s[start - 1] == '-' || s[start - 1] == '\u2212')) return 0.0;
+
+                string token = s.Substring(start, end - start + 1).Replace(',', '.');
+                if (double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out double val)
+                    && !double.IsNaN(val) && !double.IsInfinity(val) && val > 0.0 && val <= 100.0)
+                {
+                    return val;
+                }
+                return 0.0;
+            }
+
+            // No '%': only accept pure numeric values (reject currency amounts like "£900M")
+            if (FindCurrencySymbolIndex(s) >= 0) return 0.0;
+            if (s.StartsWith("-", StringComparison.Ordinal) || s.StartsWith("\u2212", StringComparison.Ordinal))
+                return 0.0;
+
+            string cleanNum = s.Replace(',', '.');
+            if (double.TryParse(cleanNum, NumberStyles.Float, CultureInfo.InvariantCulture, out double bare)
+                && !double.IsNaN(bare) && !double.IsInfinity(bare) && bare > 0.0 && bare <= 100.0)
+            {
+                return bare;
+            }
+            return 0.0;
+        }
+
+        public static string ParseDate(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "";
+            string s = DynamicValueHelper.SanitizeText(raw).Trim();
+            if (string.IsNullOrEmpty(s) || IsPlaceholderCellValue(s)) return "";
+
+            if (GameDateFormatHelper.TryParseToIsoDate(s, out string iso))
+            {
+                if (LeafSettleHelper.IsPlaceholderDateIso(iso)) return "";
+                if (iso.Length >= 4 && int.TryParse(iso.Substring(0, 4), NumberStyles.Integer, CultureInfo.InvariantCulture, out int yr))
+                {
+                    if (yr < 1950 || yr > 2150) return "";
+                }
+                return iso;
+            }
+
+            // Preserve clean month-year strings like "Jun 2035" if valid year
+            string sanitized = SimilarityHelper.SanitizeContractExpiry(s);
+            if (!string.IsNullOrEmpty(sanitized))
+            {
+                // Ensure it contains a 4-digit year so arbitrary text isn't treated as a date
+                for (int i = 0; i <= sanitized.Length - 4; i++)
+                {
+                    if (sanitized[i] >= '1' && sanitized[i] <= '2'
+                        && sanitized[i + 1] >= '0' && sanitized[i + 1] <= '9'
+                        && sanitized[i + 2] >= '0' && sanitized[i + 2] <= '9'
+                        && sanitized[i + 3] >= '0' && sanitized[i + 3] <= '9')
+                    {
+                        return sanitized;
+                    }
+                }
+            }
+            return "";
+        }
+
+        public static string NormalizeClauseDirection(
+            string rawDirection,
+            string tableHint,
+            string matchedClubHeader,
+            string clauseType,
+            string notes)
+        {
+            if (!string.IsNullOrWhiteSpace(rawDirection))
+            {
+                string low = FoldVietnamese(rawDirection);
+                if (ContainsWholeWord(low, "out") || low.Contains("outgoing") || low.Contains("payable")
+                    || low.Contains("pay") || low.Contains("owed_by") || low.Contains("owed by")
+                    || low.Contains("debit") || low.Contains("phai tra") || low.Contains("chi tra"))
+                    return "outgoing";
+                if (ContainsWholeWord(low, "in") || low.Contains("incoming") || low.Contains("receivable")
+                    || low.Contains("recv") || low.Contains("owed_to") || low.Contains("owed to")
+                    || low.Contains("credit") || low.Contains("phai thu") || low.Contains("duoc nhan"))
+                    return "incoming";
+            }
+
+            if (!string.IsNullOrWhiteSpace(tableHint))
+            {
+                string th = FoldVietnamese(tableHint);
+                if (ContainsWholeWord(th, "out") || th.Contains("outgoing") || th.Contains("transferclausesout")
+                    || th.Contains("payable") || th.Contains("owed by") || th.Contains("phai tra") || th.Contains("chi tra"))
+                    return "outgoing";
+                if (ContainsWholeWord(th, "in") || th.Contains("incoming") || th.Contains("transferclausesin")
+                    || th.Contains("receivable") || th.Contains("owed to club") || th.Contains("owed to us")
+                    || th.Contains("phai thu") || th.Contains("duoc nhan"))
+                    return "incoming";
+            }
+
+            if (!string.IsNullOrWhiteSpace(matchedClubHeader))
+            {
+                string ch = FoldVietnamese(matchedClubHeader);
+                if (ch.Contains("selling") || ch.Contains("owed to") || ch.Contains("payable to") || ch.Contains("clb ban"))
+                    return "outgoing";
+                if (ch.Contains("buying") || ch.Contains("owed by") || ch.Contains("receivable") || ch.Contains("clb mua"))
+                    return "incoming";
+            }
+
+            string combined = FoldVietnamese((clauseType ?? "") + " " + (notes ?? ""));
+            if (combined.Contains("payable") || combined.Contains("owed to selling")
+                || combined.Contains("we owe") || combined.Contains("installment due")
+                || combined.Contains("instalment due") || combined.Contains("outgoing")
+                || combined.Contains("phai tra") || combined.Contains("chi tra"))
+                return "outgoing";
+
+            return "incoming";
+        }
+
+        public static string ClassifyClauseKind(string clauseType, string notes, double percentage)
+        {
+            string combined = FoldVietnamese((clauseType ?? "") + " " + (notes ?? ""));
+            if (combined.Contains("buy-back") || combined.Contains("buy back") || combined.Contains("buyback") || combined.Contains("mua lai"))
+                return "buy_back";
+            if (combined.Contains("sell on") || combined.Contains("sell-on") || combined.Contains("sellon")
+                || combined.Contains("next sale") || combined.Contains("profit") || combined.Contains("ban lai")
+                || percentage > 0.0)
+                return "sell_on";
+            if (combined.Contains("contingent") || combined.Contains("appearance") || combined.Contains("apps")
+                || combined.Contains("goal") || combined.Contains("international") || combined.Contains("cap")
+                || combined.Contains("promotion") || combined.Contains("trophy") || combined.Contains("milestone")
+                || combined.Contains("ra san") || combined.Contains("ban thang") || combined.Contains("phu phi"))
+                return "contingent";
+            if (combined.Contains("installment") || combined.Contains("instalment") || combined.Contains("future fee")
+                || combined.Contains("tra gop") || combined.Contains("tra sau"))
+                return "installment";
+            return "other";
+        }
+
+        private static bool TryGetCellByHeaders(
+            IReadOnlyDictionary<string, string> row,
+            string[] includeTokens,
+            string[] excludeTokens,
+            out string value,
+            out string matchedHeader)
+        {
+            value = "";
+            matchedHeader = "";
+            if (row == null || row.Count == 0 || includeTokens == null) return false;
+
+            for (int t = 0; t < includeTokens.Length; t++)
+            {
+                string inc = includeTokens[t];
+                foreach (var kv in row)
+                {
+                    string h = FoldVietnamese(kv.Key);
+                    if (string.IsNullOrEmpty(h)) continue;
+                    if (excludeTokens != null && ContainsAnyPhrase(h, excludeTokens)) continue;
+
+                    bool matched = inc.Length <= 3
+                        ? ContainsWholeWord(h, inc)
+                        : h.Contains(inc);
+                    if (!matched) continue;
+
+                    string v = DynamicValueHelper.SanitizeText(kv.Value).Trim();
+                    if (!string.IsNullOrEmpty(v) && !IsPlaceholderCellValue(v))
+                    {
+                        value = v;
+                        matchedHeader = kv.Key;
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        public static FinanceSponsorItemData ParseSponsorRow(
+            IReadOnlyDictionary<string, string> row,
+            string rowName = "",
+            string rowString = "")
+        {
+            if ((row == null || row.Count == 0) && string.IsNullOrWhiteSpace(rowName) && string.IsNullOrWhiteSpace(rowString))
+                return null;
+
+            TryGetCellByHeaders(
+                row,
+                new[] { "sponsor name", "sponsor", "nha tai tro", "company", "partner", "doi tac", "title", "deal", "name", "ten" },
+                new[] { "type", "category", "amount", "value", "date", "expiry", "loai", "gia tri", "so tien", "ngay" },
+                out string name,
+                out _);
+
+            TryGetCellByHeaders(
+                row,
+                new[] { "sponsor type", "sponsorship type", "deal type", "category", "type", "hang muc", "loai" },
+                null,
+                out string category,
+                out _);
+
+            // Prefer annual/per-season value before generic/total amount
+            long annual = 0;
+            if (TryGetCellByHeaders(
+                row,
+                new[] { "annual", "per season", "yearly", "hang nam", "moi mua" },
+                new[] { "date", "expiry", "ngay" },
+                out string annualRaw,
+                out _))
+            {
+                annual = ParseMoneyAmount(annualRaw);
+            }
+            if (annual <= 0 && TryGetCellByHeaders(
+                row,
+                new[] { "income", "amount", "value", "fee", "total", "so tien", "gia tri", "thu nhap" },
+                new[] { "date", "expiry", "ngay" },
+                out string amountRaw,
+                out _))
+            {
+                annual = ParseMoneyAmount(amountRaw);
+            }
+
+            string endDate = "";
+            if (TryGetCellByHeaders(
+                row,
+                new[] { "end date", "expiry", "expires", "until", "finish", "ngay ket thuc", "ket thuc", "het han" },
+                new[] { "start", "begin", "bat dau" },
+                out string endRaw,
+                out _))
+            {
+                endDate = ParseDate(endRaw);
+            }
+
+            string cleanRowName = DynamicValueHelper.SanitizeText(rowName).Trim();
+            string cleanRowStr = DynamicValueHelper.SanitizeText(rowString).Trim();
+
+            if (string.IsNullOrEmpty(name))
+            {
+                if (IsMostlyTextLabel(cleanRowName))
+                {
+                    name = cleanRowName;
+                }
+                else if (IsMostlyTextLabel(cleanRowStr))
+                {
+                    name = cleanRowStr;
+                }
+            }
+
+            if (annual <= 0)
+            {
+                long embedded = ExtractCurrencyAnchoredMoney(name);
+                if (embedded <= 0) embedded = ExtractCurrencyAnchoredMoney(cleanRowStr);
+                if (embedded > 0) annual = embedded;
+            }
+
+            if (string.IsNullOrWhiteSpace(name) && annual <= 0)
+                return null;
+
+            if (string.IsNullOrWhiteSpace(name))
+                name = !string.IsNullOrWhiteSpace(category) ? category : "Nhà tài trợ";
+
+            if (string.IsNullOrWhiteSpace(category))
+                category = InferSponsorCategory(name, cleanRowStr);
+
+            return new FinanceSponsorItemData
+            {
+                Name = name,
+                Category = category,
+                AnnualAmount = annual,
+                EndDate = endDate
+            };
+        }
+
+        private static string InferSponsorCategory(string name, string context)
+        {
+            string f = FoldVietnamese((name ?? "") + " " + (context ?? ""));
+            if (f.Contains("kit") || f.Contains("shirt") || f.Contains("ao dau")) return "Kit Sponsor";
+            if (f.Contains("stadium") || f.Contains("naming") || f.Contains("san van dong")) return "Stadium Sponsor";
+            if (f.Contains("sleeve") || f.Contains("tay ao")) return "Sleeve Sponsor";
+            if (f.Contains("training") || f.Contains("tap luyen")) return "Training Sponsor";
+            if (f.Contains("main") || f.Contains("chinh")) return "Main Sponsor";
+            return "Tài trợ";
+        }
+
+        public static FinanceClauseItemData ParseClauseRow(
+            IReadOnlyDictionary<string, string> row,
+            int index = 0,
+            string rowName = "",
+            string rowString = "",
+            string playerRefKey = "",
+            string tableHint = "")
+        {
+            if ((row == null || row.Count == 0) && string.IsNullOrWhiteSpace(rowName) && string.IsNullOrWhiteSpace(rowString))
+                return null;
+
+            TryGetCellByHeaders(
+                row,
+                new[] { "player name", "player", "person", "cau thu", "ten cau thu" },
+                new[] { "club", "clb", "type", "clause" },
+                out string playerName,
+                out _);
+
+            TryGetCellByHeaders(
+                row,
+                new[] { "other club", "selling club", "buying club", "target club", "from club", "to club", "club name", "club", "team", "counterparty", "clb", "doi bong", "cau lac bo" },
+                null,
+                out string otherClub,
+                out string matchedClubHeader);
+
+            TryGetCellByHeaders(
+                row,
+                new[] { "clause type", "clause description", "clause", "loai dieu khoan", "dieu khoan", "description", "condition", "trigger", "type", "loai", "mo ta" },
+                new[] { "buyout", "buy out", "buy-out", "sell clause", "value", "amount", "price" },
+                out string clauseType,
+                out _);
+
+            double pct = 0.0;
+            if (TryGetCellByHeaders(
+                row,
+                new[] { "sell on percentage", "sell-on percentage", "percentage", "percent", "%", "sell on", "sell-on", "ty le", "phan tram" },
+                new[] { "buyout", "buy out", "buy-out" },
+                out string pctRaw,
+                out _))
+            {
+                pct = ParsePercentage(pctRaw);
+            }
+
+            long buyout = 0;
+            if (TryGetCellByHeaders(
+                row,
+                new[] { "buyout value", "buyout price", "buyout", "buy out", "buy-out", "sell clause value", "sell clause", "sell-clause", "clause value", "gia mua dut", "mua dut" },
+                null,
+                out string buyoutRaw,
+                out _))
+            {
+                buyout = ParseMoneyAmount(buyoutRaw);
+            }
+
+            long amount = 0;
+            if (TryGetCellByHeaders(
+                row,
+                new[] { "buy-back price", "buy back price", "buy-back fee", "buy back fee", "buyback", "amount", "fee", "price", "payment", "installment", "instalment", "value", "so tien", "phi", "gia tri", "gia mua lai" },
+                new[] { "buyout", "buy out", "buy-out", "sell clause", "sell-clause", "clause value", "gia mua dut", "mua dut", "date", "expiry", "ngay" },
+                out string amountRaw,
+                out _))
+            {
+                amount = ParseMoneyAmount(amountRaw);
+            }
+
+            TryGetCellByHeaders(
+                row,
+                new[] { "direction", "in/out", "owed", "payable", "receivable", "chieu", "thu/chi" },
+                null,
+                out string dirRaw,
+                out _);
+
+            string expiryDate = "";
+            if (TryGetCellByHeaders(
+                row,
+                new[] { "expiry date", "expiry", "expires", "end date", "deadline", "valid until", "ngay het han", "het han", "ket thuc", "date" },
+                new[] { "start", "bat dau" },
+                out string expiryRaw,
+                out _))
+            {
+                expiryDate = ParseDate(expiryRaw);
+            }
+
+            TryGetCellByHeaders(
+                row,
+                new[] { "notes", "details", "info", "comment", "ghi chu", "chi tiet" },
+                null,
+                out string notes,
+                out _);
+
+            string cleanRowName = DynamicValueHelper.SanitizeText(rowName).Trim();
+            string cleanRowStr = DynamicValueHelper.SanitizeText(rowString).Trim();
+
+            if (string.IsNullOrEmpty(playerName))
+            {
+                // Fallback to generic "Name" column only if it looks like a text label
+                if (TryGetCellByHeaders(row, new[] { "name", "ten" }, new[] { "club", "clb", "clause", "sponsor" }, out string genericName, out _))
+                {
+                    if (IsMostlyTextLabel(genericName))
+                        playerName = genericName;
+                }
+                else if (IsMostlyTextLabel(cleanRowName))
+                {
+                    playerName = cleanRowName;
+                }
+            }
+
+            // Extract embedded percentage / currency-anchored amount from clauseType, notes, or rowString when dedicated columns weren't present
+            if (pct <= 0.0)
+            {
+                double embeddedPct = ParsePercentage(clauseType);
+                if (embeddedPct <= 0.0) embeddedPct = ParsePercentage(notes);
+                if (embeddedPct <= 0.0) embeddedPct = ParsePercentage(cleanRowStr);
+                if (embeddedPct > 0.0) pct = embeddedPct;
+            }
+            if (amount <= 0 && buyout <= 0)
+            {
+                long embeddedAmt = ExtractCurrencyAnchoredMoney(clauseType);
+                if (embeddedAmt <= 0) embeddedAmt = ExtractCurrencyAnchoredMoney(notes);
+                if (embeddedAmt <= 0) embeddedAmt = ExtractCurrencyAnchoredMoney(cleanRowStr);
+                if (embeddedAmt > 0) amount = embeddedAmt;
+            }
+
+            if (string.IsNullOrWhiteSpace(playerName)
+                && string.IsNullOrWhiteSpace(otherClub)
+                && string.IsNullOrWhiteSpace(clauseType)
+                && amount <= 0 && pct <= 0.0 && buyout <= 0)
+            {
+                return null;
+            }
+
+            if (string.IsNullOrWhiteSpace(clauseType))
+            {
+                if (pct > 0.0) clauseType = "Sell-On Clause";
+                else if (buyout > 0) clauseType = "Buyout Clause";
+                else clauseType = "Điều khoản chuyển nhượng";
+            }
+
+            string direction = NormalizeClauseDirection(dirRaw, tableHint, matchedClubHeader, clauseType, notes);
+            return new FinanceClauseItemData
+            {
+                Id = $"ige_clause_{MiniJson.Num(index)}",
+                PlayerName = playerName,
+                PlayerRefKey = playerRefKey ?? "",
+                OtherClub = otherClub,
+                ClauseType = clauseType,
+                Percentage = pct,
+                Amount = amount,
+                BuyoutValue = buyout,
+                Direction = direction,
+                ExpiryDate = expiryDate,
+                Notes = notes
+            };
+        }
+
+        public static FinanceDebtItemData ParseDebtRow(
+            IReadOnlyDictionary<string, string> row,
+            string rowName = "",
+            string rowString = "")
+        {
+            if ((row == null || row.Count == 0) && string.IsNullOrWhiteSpace(rowName) && string.IsNullOrWhiteSpace(rowString))
+                return null;
+
+            TryGetCellByHeaders(
+                row,
+                new[] { "debt type", "loan type", "loai no", "loai khoan vay", "type", "category", "kind", "loai", "name", "ten" },
+                new[] { "source", "lender", "bank", "date", "interest", "monthly", "amount", "remaining" },
+                out string debtType,
+                out _);
+
+            TryGetCellByHeaders(
+                row,
+                new[] { "source", "lender", "creditor", "bank", "institution", "from", "club", "nguon", "ngan hang", "chu no" },
+                null,
+                out string source,
+                out _);
+
+            long remaining = 0;
+            if (TryGetCellByHeaders(
+                row,
+                new[] { "remaining amount", "remaining debt", "remaining", "outstanding", "balance", "du no", "con lai", "loan amount", "principal", "debt", "total", "amount", "value", "so tien", "tong no" },
+                new[] { "monthly", "per month", "repayment", "installment", "instalment", "hang thang", "tra hang thang", "interest", "rate", "lai suat", "date", "expiry", "ngay" },
+                out string remRaw,
+                out _))
+            {
+                remaining = ParseMoneyAmount(remRaw);
+            }
+
+            long monthly = 0;
+            if (TryGetCellByHeaders(
+                row,
+                new[] { "monthly payment", "monthly repayment", "monthly", "per month", "repayment", "installment", "instalment", "tra hang thang", "hang thang", "thanh toan thang" },
+                new[] { "date", "expiry", "interest", "rate", "lai suat" },
+                out string monthlyRaw,
+                out _))
+            {
+                monthly = ParseMoneyAmount(monthlyRaw);
+            }
+
+            double interest = 0.0;
+            if (TryGetCellByHeaders(
+                row,
+                new[] { "interest rate", "interest", "apr", "rate", "lai suat", "lai" },
+                new[] { "date", "amount", "monthly" },
+                out string interestRaw,
+                out _))
+            {
+                interest = ParsePercentage(interestRaw);
+            }
+
+            string endDate = "";
+            if (TryGetCellByHeaders(
+                row,
+                new[] { "end date", "paid off", "payoff", "maturity", "expiry", "expires", "until", "finish", "ngay ket thuc", "ket thuc", "het han", "dao han" },
+                new[] { "start", "begin", "bat dau" },
+                out string endRaw,
+                out _))
+            {
+                endDate = ParseDate(endRaw);
+            }
+
+            TryGetCellByHeaders(
+                row,
+                new[] { "notes", "details", "description", "comment", "status", "ghi chu", "chi tiet", "mo ta" },
+                null,
+                out string notes,
+                out _);
+
+            string cleanRowName = DynamicValueHelper.SanitizeText(rowName).Trim();
+            string cleanRowStr = DynamicValueHelper.SanitizeText(rowString).Trim();
+
+            if (string.IsNullOrEmpty(debtType))
+            {
+                if (IsMostlyTextLabel(cleanRowName))
+                {
+                    debtType = cleanRowName;
+                }
+            }
+
+            if (remaining <= 0 && monthly <= 0)
+            {
+                long embedded = ExtractCurrencyAnchoredMoney(cleanRowStr);
+                if (embedded > 0) remaining = embedded;
+            }
+
+            if (string.IsNullOrWhiteSpace(debtType)
+                && string.IsNullOrWhiteSpace(source)
+                && string.IsNullOrWhiteSpace(notes)
+                && remaining <= 0
+                && monthly <= 0)
+            {
+                return null;
+            }
+
+            if (remaining <= 0 && monthly <= 0 && interest <= 0.0
+                && string.IsNullOrWhiteSpace(endDate)
+                && string.IsNullOrWhiteSpace(source)
+                && string.IsNullOrWhiteSpace(notes)
+                && IsPlaceholderCellValue(debtType))
+            {
+                return null;
+            }
+
+            if (string.IsNullOrWhiteSpace(debtType))
+                debtType = InferDebtType(source, notes, cleanRowStr);
+
+            return new FinanceDebtItemData
+            {
+                Type = debtType,
+                Source = source,
+                RemainingAmount = remaining,
+                MonthlyPayment = monthly,
+                InterestRate = interest,
+                EndDate = endDate,
+                Notes = notes
+            };
+        }
+
+        private static string InferDebtType(string source, string notes, string context)
+        {
+            string f = FoldVietnamese((source ?? "") + " " + (notes ?? "") + " " + (context ?? ""));
+            if (f.Contains("cva")) return "CVA";
+            if (f.Contains("director") || f.Contains("chairman") || f.Contains("owner") || f.Contains("chu tich")) return "Director Loan";
+            if (f.Contains("transfer") || f.Contains("chuyen nhuong")) return "Transfer Debt";
+            if (f.Contains("stadium") || f.Contains("san van dong")) return "Stadium Loan";
+            if (f.Contains("bank") || f.Contains("ngan hang")) return "Bank Loan";
+            return "Loan";
+        }
+
+        public static List<FinanceSponsorItemData> MergeSponsors(
+            IReadOnlyList<FinanceSponsorItemData> direct,
+            IReadOnlyList<FinanceSponsorItemData> fromEditor,
+            int maxCount = MaxFinanceSponsors)
+        {
+            var merged = new List<FinanceSponsorItemData>();
+            var indexByKey = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+            Action<IReadOnlyList<FinanceSponsorItemData>> addAll = list =>
+            {
+                if (list == null) return;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    var item = list[i];
+                    if (item == null) continue;
+                    string normName = FoldVietnamese(item.Name);
+                    string normCat = FoldVietnamese(item.Category);
+                    if (string.IsNullOrEmpty(normName) && item.AnnualAmount <= 0) continue;
+
+                    string key = $"{normName}|{normCat}|{item.EndDate ?? ""}";
+                    if (indexByKey.TryGetValue(key, out int existingIdx))
+                    {
+                        var cur = merged[existingIdx];
+                        if (item.AnnualAmount > cur.AnnualAmount)
+                            merged[existingIdx] = item;
+                        else if (string.IsNullOrEmpty(cur.EndDate) && !string.IsNullOrEmpty(item.EndDate))
+                            cur.EndDate = item.EndDate;
+                        continue;
+                    }
+
+                    // Also check same name + amount when one has empty endDate/category
+                    string looseKey = $"{normName}|{MiniJson.Num(item.AnnualAmount)}";
+                    if (item.AnnualAmount > 0 && indexByKey.TryGetValue(looseKey, out int looseIdx))
+                    {
+                        var cur = merged[looseIdx];
+                        if (string.IsNullOrEmpty(cur.EndDate) && !string.IsNullOrEmpty(item.EndDate))
+                            cur.EndDate = item.EndDate;
+                        if ((string.IsNullOrEmpty(cur.Category) || cur.Category == "Tài trợ") && !string.IsNullOrEmpty(item.Category) && item.Category != "Tài trợ")
+                            cur.Category = item.Category;
+                        continue;
+                    }
+
+                    int pos = merged.Count;
+                    merged.Add(item);
+                    indexByKey[key] = pos;
+                    if (item.AnnualAmount > 0 && !indexByKey.ContainsKey(looseKey))
+                        indexByKey[looseKey] = pos;
+                }
+            };
+
+            addAll(direct);
+            addAll(fromEditor);
+
+            merged.Sort((a, b) =>
+            {
+                int cmp = b.AnnualAmount.CompareTo(a.AnnualAmount);
+                if (cmp != 0) return cmp;
+                return string.Compare(a.Name ?? "", b.Name ?? "", StringComparison.OrdinalIgnoreCase);
+            });
+
+            if (maxCount > 0 && merged.Count > maxCount)
+                merged.RemoveRange(maxCount, merged.Count - maxCount);
+            return merged;
+        }
+
+        public static List<FinanceClauseItemData> MergeClauses(
+            IReadOnlyList<FinanceClauseItemData> direct,
+            IReadOnlyList<FinanceClauseItemData> fromEditor,
+            int maxCount = MaxFinanceClauses)
+        {
+            var merged = new List<FinanceClauseItemData>();
+            var indexByKey = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+            Action<IReadOnlyList<FinanceClauseItemData>> addAll = list =>
+            {
+                if (list == null) return;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    var item = list[i];
+                    if (item == null) continue;
+                    string normPlayer = FoldVietnamese(item.PlayerName);
+                    string normClub = FoldVietnamese(item.OtherClub);
+                    string normType = FoldVietnamese(item.ClauseType);
+                    string normDir = (item.Direction ?? "incoming").Trim().ToLowerInvariant();
+                    if (string.IsNullOrEmpty(normPlayer) && string.IsNullOrEmpty(normClub) && string.IsNullOrEmpty(normType)
+                        && item.Amount <= 0 && item.Percentage <= 0.0 && item.BuyoutValue <= 0)
+                        continue;
+
+                    string key = $"{normPlayer}|{normClub}|{normType}|{normDir}|{MiniJson.Num(item.Percentage)}|{MiniJson.Num(item.Amount)}";
+                    if (indexByKey.TryGetValue(key, out int existingIdx))
+                    {
+                        var cur = merged[existingIdx];
+                        if (string.IsNullOrEmpty(cur.PlayerRefKey) && !string.IsNullOrEmpty(item.PlayerRefKey))
+                            cur.PlayerRefKey = item.PlayerRefKey;
+                        if (cur.BuyoutValue <= 0 && item.BuyoutValue > 0)
+                            cur.BuyoutValue = item.BuyoutValue;
+                        if (string.IsNullOrEmpty(cur.ExpiryDate) && !string.IsNullOrEmpty(item.ExpiryDate))
+                            cur.ExpiryDate = item.ExpiryDate;
+                        if (string.IsNullOrEmpty(cur.Notes) && !string.IsNullOrEmpty(item.Notes))
+                            cur.Notes = item.Notes;
+                        continue;
+                    }
+
+                    indexByKey[key] = merged.Count;
+                    merged.Add(item);
+                }
+            };
+
+            addAll(direct);
+            addAll(fromEditor);
+
+            if (maxCount > 0 && merged.Count > maxCount)
+                merged.RemoveRange(maxCount, merged.Count - maxCount);
+            return merged;
+        }
+
+        public static List<FinanceDebtItemData> MergeDebts(
+            IReadOnlyList<FinanceDebtItemData> existing,
+            IReadOnlyList<FinanceDebtItemData> fromEditor,
+            int maxCount = MaxFinanceDebts)
+        {
+            var merged = new List<FinanceDebtItemData>();
+            var indexByKey = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+            Action<IReadOnlyList<FinanceDebtItemData>> addAll = list =>
+            {
+                if (list == null) return;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    var item = list[i];
+                    if (item == null) continue;
+                    string normType = FoldVietnamese(item.Type);
+                    string normSource = FoldVietnamese(item.Source);
+                    if (string.IsNullOrEmpty(normType) && string.IsNullOrEmpty(normSource)
+                        && item.RemainingAmount <= 0 && item.MonthlyPayment <= 0)
+                        continue;
+
+                    string key = $"{normType}|{normSource}|{MiniJson.Num(item.RemainingAmount)}|{MiniJson.Num(item.MonthlyPayment)}|{item.EndDate ?? ""}";
+                    if (indexByKey.TryGetValue(key, out int existingIdx))
+                    {
+                        var cur = merged[existingIdx];
+                        if (cur.InterestRate <= 0.0 && item.InterestRate > 0.0)
+                            cur.InterestRate = item.InterestRate;
+                        if (string.IsNullOrEmpty(cur.Notes) && !string.IsNullOrEmpty(item.Notes))
+                            cur.Notes = item.Notes;
+                        continue;
+                    }
+
+                    indexByKey[key] = merged.Count;
+                    merged.Add(item);
+                }
+            };
+
+            addAll(existing);
+            addAll(fromEditor);
+
+            merged.Sort((a, b) =>
+            {
+                int cmp = b.RemainingAmount.CompareTo(a.RemainingAmount);
+                if (cmp != 0) return cmp;
+                return b.MonthlyPayment.CompareTo(a.MonthlyPayment);
+            });
+
+            if (maxCount > 0 && merged.Count > maxCount)
+                merged.RemoveRange(maxCount, merged.Count - maxCount);
+            return merged;
+        }
+
+        public static long ComputeFallbackNetDebt(long currentNetDebt, IReadOnlyList<FinanceDebtItemData> debts)
+        {
+            if (currentNetDebt != 0 || debts == null || debts.Count == 0)
+                return currentNetDebt;
+
+            long total = 0;
+            for (int i = 0; i < debts.Count; i++)
+            {
+                var d = debts[i];
+                if (d == null || d.RemainingAmount <= 0) continue;
+                if (long.MaxValue - total < d.RemainingAmount)
+                {
+                    total = long.MaxValue;
+                    break;
+                }
+                total += d.RemainingAmount;
+            }
+            return total;
+        }
+
+        public static void AppendDebtsJson(StringBuilder sb, IReadOnlyList<FinanceDebtItemData> debts)
+        {
+            if (sb == null) return;
+            sb.Append("[");
+            if (debts != null)
+            {
+                int emitted = 0;
+                for (int i = 0; i < debts.Count; i++)
+                {
+                    var d = debts[i];
+                    if (d == null) continue;
+                    if (emitted > 0) sb.Append(",");
+                    emitted++;
+                    sb.Append("{");
+                    sb.Append($"\"type\":{MiniJson.Esc(d.Type ?? "")},");
+                    sb.Append($"\"source\":{MiniJson.Esc(d.Source ?? "")},");
+                    sb.Append($"\"remainingAmount\":{MiniJson.Num(d.RemainingAmount)},");
+                    sb.Append($"\"monthlyPayment\":{MiniJson.Num(d.MonthlyPayment)},");
+                    sb.Append($"\"interestRate\":{MiniJson.Num(d.InterestRate)},");
+                    sb.Append($"\"endDate\":{MiniJson.Esc(d.EndDate ?? "")},");
+                    sb.Append($"\"notes\":{MiniJson.Esc(d.Notes ?? "")}");
+                    sb.Append("}");
+                }
+            }
+            sb.Append("]");
+        }
+
+        public static string SerializeDebtsJson(IReadOnlyList<FinanceDebtItemData> debts)
+        {
+            var sb = new StringBuilder(256);
+            AppendDebtsJson(sb, debts);
+            return sb.ToString();
+        }
+    }
+
     internal sealed partial class BridgeController
     {
-        // ==================== /api/club/finances (v6.0 Finance Radar, Wage Pyramid & Clauses) ====================
+        // ==================== /api/club/finances (v6.0.3 Finance Radar, Wage Pyramid, Clauses & IGE Tables) ====================
         private const int MaxFinanceRosterPlayers = 60;
-        private const int MaxFinanceSponsors = 32;
-        private const int MaxFinanceClauses = 64;
+        private const int MaxFinanceSponsors = FinanceEditorTableHelper.MaxFinanceSponsors;
+        private const int MaxFinanceClauses = FinanceEditorTableHelper.MaxFinanceClauses;
+        private const int MaxFinanceDebts = FinanceEditorTableHelper.MaxFinanceDebts;
+        private const int FinanceEditorTotalTimeoutMs = 1150;
+        private const int MaxFinanceEditorSectionDepth = 4;
+        private const int MaxFinanceEditorSectionFields = 64;
+        private const int MaxFinanceEditorTables = 12;
+        private const int MaxFinanceEditorRowsPerTable = 40;
+        private const int MaxFinanceEditorColsPerTable = 16;
 
         private static readonly string[] FinanceClubProps = new[]
         {
@@ -91,27 +1658,23 @@ namespace FM27StudioBridge
             public string Tier = "rotation";
         }
 
-        private sealed class FinanceSponsorItemData
+        private sealed class FinanceEditorExtractResult
         {
-            public string Name = "";
-            public string Category = "";
-            public long AnnualAmount;
-            public string EndDate = "";
+            public readonly List<FinanceSponsorItemData> Sponsors = new List<FinanceSponsorItemData>();
+            public readonly List<FinanceClauseItemData> Clauses = new List<FinanceClauseItemData>();
+            public readonly List<FinanceDebtItemData> Debts = new List<FinanceDebtItemData>();
         }
 
-        private sealed class FinanceClauseItemData
+        private sealed class FinanceEditorTableCandidate
         {
-            public string Id = "";
-            public string PlayerName = "";
-            public string PlayerRefKey = "";
-            public string OtherClub = "";
-            public string ClauseType = "";
-            public double Percentage;
-            public long Amount;
-            public long BuyoutValue;
-            public string Direction = "incoming";
-            public string ExpiryDate = "";
-            public string Notes = "";
+            public EditorFieldReference TableRef;
+            public EditorReference EditorRef;
+            public InteropReference OwnerRef;
+            public string PersistentId = "";
+            public string PathLabel = "";
+            public string Name = "";
+            public List<string> KnownColumns;
+            public FinanceTableKind Kind = FinanceTableKind.Unknown;
         }
 
         private void HandleFinances(string clubRefKey, Action<string> onDone)
@@ -204,6 +1767,7 @@ namespace FM27StudioBridge
             Action<string> safeDone)
         {
             string clubName = TvToStrOrDyn(cVals.GetValueOrDefault("Name"));
+            long clubUid = TvToLong(cVals.GetValueOrDefault("UniqueId")) ?? 0;
             long reputation = TvToLongOrDyn(cVals.GetValueOrDefault("Reputation")) ?? 0;
             string sugarDaddy = TvToStrOrDyn(cVals.GetValueOrDefault("SugarDaddy"));
 
@@ -273,17 +1837,31 @@ namespace FM27StudioBridge
             List<FinanceSponsorItemData> sponsorsResult = new List<FinanceSponsorItemData>();
             List<FinanceClauseItemData> clausesResult = new List<FinanceClauseItemData>();
             List<FinanceRosterItemData> rosterResult = new List<FinanceRosterItemData>();
+            FinanceEditorExtractResult editorTablesResult = null;
 
-            int pendingBranches = 3;
+            int pendingBranches = 4;
             Action onBranchDone = () =>
             {
                 if (Interlocked.Decrement(ref pendingBranches) == 0)
                 {
                     try
                     {
-                        if (sponsorsResult.Count == 0 && scalarSponsorshipIncome > 0)
+                        var mergedSponsors = FinanceEditorTableHelper.MergeSponsors(
+                            sponsorsResult,
+                            editorTablesResult != null ? editorTablesResult.Sponsors : null,
+                            MaxFinanceSponsors);
+                        var mergedClauses = FinanceEditorTableHelper.MergeClauses(
+                            clausesResult,
+                            editorTablesResult != null ? editorTablesResult.Clauses : null,
+                            MaxFinanceClauses);
+                        var mergedDebts = FinanceEditorTableHelper.MergeDebts(
+                            null,
+                            editorTablesResult != null ? editorTablesResult.Debts : null,
+                            MaxFinanceDebts);
+
+                        if (mergedSponsors.Count == 0 && scalarSponsorshipIncome > 0)
                         {
-                            sponsorsResult.Add(new FinanceSponsorItemData
+                            mergedSponsors.Add(new FinanceSponsorItemData
                             {
                                 Name = "Tổng thu tài trợ CLB",
                                 Category = "Tài trợ",
@@ -291,6 +1869,8 @@ namespace FM27StudioBridge
                                 EndDate = ""
                             });
                         }
+
+                        long finalNetDebt = FinanceEditorTableHelper.ComputeFallbackNetDebt(netDebt, mergedDebts);
 
                         long rosterWeeklySum = 0;
                         for (int i = 0; i < rosterResult.Count; i++)
@@ -320,14 +1900,15 @@ namespace FM27StudioBridge
                             annualWageBill,
                             finalWageRemaining,
                             transferRevenuePct,
-                            netDebt,
+                            finalNetDebt,
                             ffpStatus,
                             ffpMargin,
                             projectedBalance,
                             reputation,
                             sugarDaddy,
-                            sponsorsResult,
-                            clausesResult,
+                            mergedSponsors,
+                            mergedClauses,
+                            mergedDebts,
                             rosterResult);
 
                         safeDone(json);
@@ -340,14 +1921,14 @@ namespace FM27StudioBridge
                 }
             };
 
-            // Branch 1: Sponsors
+            // Branch 1: Sponsors (direct ClubReference properties)
             ExtractSponsorsAsync(sponsorListTv, clubRef, teamRef, sponsors =>
             {
                 if (sponsors != null) sponsorsResult = sponsors;
                 onBranchDone();
             });
 
-            // Branch 2: Transfer Clauses
+            // Branch 2: Transfer Clauses (direct ClubReference properties)
             ExtractClausesAsync(clauseListTv, clubRef, teamRef, clauses =>
             {
                 if (clauses != null) clausesResult = clauses;
@@ -360,6 +1941,914 @@ namespace FM27StudioBridge
                 if (roster != null) rosterResult = roster;
                 onBranchDone();
             });
+
+            // Branch 4: Real Finance IGE Tables fallback (Sponsors, Transfer Clauses, Debts & Loans)
+            ExtractFinanceEditorTablesAsync(clubRef, clubUid, editorRes =>
+            {
+                if (editorRes != null) editorTablesResult = editorRes;
+                onBranchDone();
+            });
+        }
+
+        private bool TryPeekExistingClubFinanceTables(
+            InteropReference clubRef,
+            long clubUid,
+            out EntitySession matchedSession,
+            out List<FinanceEditorTableCandidate> candidates)
+        {
+            matchedSession = null;
+            candidates = null;
+            if (clubRef == null) return false;
+
+            try
+            {
+                string uidKey = clubUid > 0 ? $"club:{MiniJson.Num(clubUid)}" : "";
+                string pid = SafePersistentId(clubRef);
+                string pidKey = !string.IsNullOrEmpty(pid) ? $"pid:{pid}" : "";
+
+                EntitySession found = null;
+                lock (_sessionLock)
+                {
+                    if (!string.IsNullOrEmpty(uidKey)
+                        && _sessionByKey.TryGetValue(uidKey, out var node1)
+                        && node1?.Value != null
+                        && !node1.Value.IsDisposed)
+                    {
+                        found = node1.Value;
+                    }
+                    else if (!string.IsNullOrEmpty(pidKey)
+                        && _sessionByKey.TryGetValue(pidKey, out var node2)
+                        && node2?.Value != null
+                        && !node2.Value.IsDisposed)
+                    {
+                        found = node2.Value;
+                    }
+                }
+
+                if (found == null || found.IsDisposed) return false;
+
+                var list = new List<FinanceEditorTableCandidate>();
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var kv in _tableMap)
+                {
+                    var tr = kv.Value;
+                    if (tr == null || !ReferenceEquals(tr.OwnerSession, found) || tr.FieldRef == null)
+                        continue;
+
+                    var kind = FinanceEditorTableHelper.ClassifyTable(tr.PathLabel, tr.Name, tr.Columns);
+                    if (kind == FinanceTableKind.Unknown) continue;
+
+                    string dedupeKey = !string.IsNullOrEmpty(tr.FieldPersistentId)
+                        ? $"pid:{tr.FieldPersistentId}"
+                        : $"{tr.PathLabel}::{tr.Name}";
+                    if (!seen.Add(dedupeKey)) continue;
+
+                    list.Add(new FinanceEditorTableCandidate
+                    {
+                        TableRef = tr.FieldRef,
+                        EditorRef = tr.EditorRef,
+                        OwnerRef = tr.OwnerRef ?? clubRef,
+                        PersistentId = tr.FieldPersistentId ?? "",
+                        PathLabel = tr.PathLabel ?? "",
+                        Name = tr.Name ?? "",
+                        KnownColumns = tr.Columns != null ? new List<string>(tr.Columns) : null,
+                        Kind = kind
+                    });
+
+                    if (list.Count >= MaxFinanceEditorTables) break;
+                }
+
+                if (list.Count > 0 && !found.IsDisposed)
+                {
+                    matchedSession = found;
+                    candidates = list;
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                Plugin.WriteLog($"HandleFinances peek existing session error: {ex.Message}");
+            }
+
+            return false;
+        }
+
+        private void ExtractFinanceEditorTablesAsync(
+            InteropReference clubRef,
+            long clubUid,
+            Action<FinanceEditorExtractResult> onDone)
+        {
+            if (clubRef == null || !EnsureSubsystems(out _))
+            {
+                onDone?.Invoke(new FinanceEditorExtractResult());
+                return;
+            }
+
+            int startSaveGen = Volatile.Read(ref _saveGeneration);
+            var transientScope = new BindingScope();
+            var transientSession = new EntitySession(0, "", transientScope);
+            var collectedSponsors = new ConcurrentBag<FinanceSponsorItemData>();
+            var collectedClauses = new ConcurrentBag<FinanceClauseItemData>();
+            var collectedDebts = new ConcurrentBag<FinanceDebtItemData>();
+
+            int completed = 0;
+            DelayedTask watchdog = null;
+            EntitySession peekedSession = null;
+
+            Func<bool> isAborted = () =>
+                Volatile.Read(ref completed) != 0
+                || transientScope.IsDisposed
+                || transientSession.IsDisposed
+                || Volatile.Read(ref _saveGeneration) != startSaveGen
+                || (peekedSession != null && peekedSession.IsDisposed);
+
+            Action finishOnce = () =>
+            {
+                if (Interlocked.Exchange(ref completed, 1) != 0) return;
+                try
+                {
+                    var wd = Interlocked.Exchange(ref watchdog, null);
+                    if (wd != null) wd.Cancelled = true;
+                }
+                catch { }
+
+                var result = new FinanceEditorExtractResult();
+                try
+                {
+                    foreach (var s in collectedSponsors)
+                    {
+                        if (s != null) result.Sponsors.Add(s);
+                    }
+                    foreach (var c in collectedClauses)
+                    {
+                        if (c != null) result.Clauses.Add(c);
+                    }
+                    foreach (var d in collectedDebts)
+                    {
+                        if (d != null) result.Debts.Add(d);
+                    }
+                }
+                catch { }
+                finally
+                {
+                    try { transientSession.Dispose(_bindings, null, null, null); } catch { }
+                    try { transientScope.Dispose(_bindings); } catch { }
+                }
+
+                try { onDone?.Invoke(result); } catch { }
+            };
+
+            try
+            {
+                watchdog = RunDelayed(FinanceEditorTotalTimeoutMs, () =>
+                {
+                    if (Volatile.Read(ref completed) != 0) return;
+                    Plugin.WriteLog($"HandleFinances IGE table fallback reached {FinanceEditorTotalTimeoutMs}ms budget; returning partial/collected results.");
+                    finishOnce();
+                });
+                if (Volatile.Read(ref completed) != 0 && watchdog != null)
+                    watchdog.Cancelled = true;
+
+                // Fast path: read-only peek of an already-live club Editor session (never mutates/evicts/disposes it!)
+                if (TryPeekExistingClubFinanceTables(clubRef, clubUid, out var existingSess, out var peekedTables)
+                    && peekedTables != null && peekedTables.Count > 0)
+                {
+                    peekedSession = existingSess;
+                    ExtractRowsFromFinanceTablesAsync(
+                        peekedTables,
+                        transientSession,
+                        transientScope,
+                        collectedSponsors,
+                        collectedClauses,
+                        collectedDebts,
+                        isAborted,
+                        finishOnce);
+                    return;
+                }
+
+                // Do not contend with an active /api/entity load firing EventFmxRefreshIgeProperties
+                if (_entityLoadBusy)
+                {
+                    finishOnce();
+                    return;
+                }
+
+                // Cold path: transiently bind clubRef.Editor in transientScope, refresh IGE, walk Sections (depth <= 4), and dispose immediately
+                BindObjProps(clubRef, new List<string> { "Editor" }, 220, true, (edVals, _) =>
+                {
+                    if (isAborted())
+                    {
+                        finishOnce();
+                        return;
+                    }
+
+                    try
+                    {
+                        EditorReference editorRef = null;
+                        try
+                        {
+                            editorRef = edVals.TryGetValue("Editor", out var edTv)
+                                ? edTv?.Get()?.TryCast<EditorReference>()
+                                : null;
+                        }
+                        catch { }
+
+                        if (editorRef == null)
+                        {
+                            finishOnce();
+                            return;
+                        }
+
+                        try
+                        {
+                            _interop.SendEvent((uint)InteropEventIDs.EventFmxRefreshIgeProperties, editorRef, TypedValue.Create((uint)EditorMode.AllSections));
+                        }
+                        catch (Exception ex)
+                        {
+                            Plugin.WriteLog($"HandleFinances RefreshIgeProperties warning: {ex.Message}");
+                        }
+
+                        RunDelayed(140, () =>
+                        {
+                            if (isAborted())
+                            {
+                                finishOnce();
+                                return;
+                            }
+
+                            try
+                            {
+                                BindObjProps(editorRef, new List<string> { "Sections" }, 240, true, (secVals, __) =>
+                                {
+                                    if (isAborted())
+                                    {
+                                        finishOnce();
+                                        return;
+                                    }
+
+                                    try
+                                    {
+                                        var topSections = secVals.TryGetValue("Sections", out var stv)
+                                            ? ExtractRefList(stv)
+                                            : new List<EditorFieldReference>();
+
+                                        if (topSections.Count == 0)
+                                        {
+                                            finishOnce();
+                                            return;
+                                        }
+
+                                        var discoveredBag = new ConcurrentBag<FinanceEditorTableCandidate>();
+                                        WalkFinanceSectionsAsync(
+                                            topSections,
+                                            editorRef,
+                                            clubRef,
+                                            transientScope,
+                                            "",
+                                            0,
+                                            MaxFinanceEditorSectionDepth,
+                                            new HashSet<string>(StringComparer.Ordinal),
+                                            discoveredBag,
+                                            isAborted,
+                                            () =>
+                                            {
+                                                if (isAborted())
+                                                {
+                                                    finishOnce();
+                                                    return;
+                                                }
+
+                                                try
+                                                {
+                                                    var deduped = new List<FinanceEditorTableCandidate>();
+                                                    var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                                                    foreach (var cand in discoveredBag)
+                                                    {
+                                                        if (cand == null || cand.TableRef == null) continue;
+                                                        string dk = !string.IsNullOrEmpty(cand.PersistentId)
+                                                            ? $"pid:{cand.PersistentId}"
+                                                            : $"{cand.PathLabel}::{cand.Name}";
+                                                        if (!seen.Add(dk)) continue;
+                                                        deduped.Add(cand);
+                                                        if (deduped.Count >= MaxFinanceEditorTables) break;
+                                                    }
+
+                                                    if (deduped.Count == 0)
+                                                    {
+                                                        finishOnce();
+                                                        return;
+                                                    }
+
+                                                    ExtractRowsFromFinanceTablesAsync(
+                                                        deduped,
+                                                        transientSession,
+                                                        transientScope,
+                                                        collectedSponsors,
+                                                        collectedClauses,
+                                                        collectedDebts,
+                                                        isAborted,
+                                                        finishOnce);
+                                                }
+                                                catch (Exception ex)
+                                                {
+                                                    Plugin.WriteLog($"HandleFinances IGE table dispatch error: {ex.Message}");
+                                                    finishOnce();
+                                                }
+                                            });
+                                    }
+                                    catch (Exception ex)
+                                    {
+                                        Plugin.WriteLog($"HandleFinances IGE sections error: {ex.Message}");
+                                        finishOnce();
+                                    }
+                                }, transientScope, 40);
+                            }
+                            catch (Exception ex)
+                            {
+                                Plugin.WriteLog($"HandleFinances IGE delayed error: {ex.Message}");
+                                finishOnce();
+                            }
+                        });
+                    }
+                    catch (Exception ex)
+                    {
+                        Plugin.WriteLog($"HandleFinances IGE editor bind error: {ex.Message}");
+                        finishOnce();
+                    }
+                }, transientScope, 25);
+            }
+            catch (Exception ex)
+            {
+                Plugin.WriteLog($"HandleFinances IGE fallback setup error: {ex.Message}");
+                finishOnce();
+            }
+        }
+
+        private void WalkFinanceSectionsAsync(
+            List<EditorFieldReference> sections,
+            EditorReference editorRef,
+            InteropReference ownerRef,
+            BindingScope scope,
+            string pathPrefix,
+            int depth,
+            int maxDepth,
+            HashSet<string> ancestorSectionIds,
+            ConcurrentBag<FinanceEditorTableCandidate> tablesBag,
+            Func<bool> isAborted,
+            Action onDone)
+        {
+            if (sections == null || sections.Count == 0 || isAborted() || scope == null || scope.IsDisposed)
+            {
+                onDone();
+                return;
+            }
+
+            var toWalk = new List<(EditorFieldReference secRef, string spid)>(sections.Count);
+            for (int i = 0; i < sections.Count; i++)
+            {
+                var sr = sections[i];
+                if (sr == null) continue;
+                string spid = SafePersistentId(sr);
+                if (!string.IsNullOrEmpty(spid) && ancestorSectionIds.Contains(spid)) continue;
+                toWalk.Add((sr, spid));
+            }
+
+            if (toWalk.Count == 0)
+            {
+                onDone();
+                return;
+            }
+
+            int rem = toWalk.Count;
+            Action sectionDone = () =>
+            {
+                if (Interlocked.Decrement(ref rem) == 0) onDone();
+            };
+
+            var secProps = new List<string> { "Name", "Fields", "Sections", "SegmentedSections", "EditorSection", "Type" };
+            var fieldMetaProps = new List<string> { "Name", "Type", "EditorSection" };
+
+            for (int i = 0; i < toWalk.Count; i++)
+            {
+                var secRef = toWalk[i].secRef;
+                string spid = toWalk[i].spid;
+                try
+                {
+                    BindObjProps(secRef, secProps, 200, true, (vals, _) =>
+                    {
+                        bool delegated = false;
+                        try
+                        {
+                            if (isAborted() || scope.IsDisposed) return;
+
+                            int? secEditorMode = TvToEditorMode(vals.GetValueOrDefault("EditorSection"));
+                            var secTypeTv = vals.GetValueOrDefault("Type");
+                            int? secFieldType = KitTableExclusionHelper.ParseFieldType(TvToLong(secTypeTv), TvToStr(secTypeTv));
+                            if (KitTableExclusionHelper.IsExcludedKitField(secFieldType, secEditorMode))
+                                return;
+
+                            string secName = TvToStr(vals.GetValueOrDefault("Name"));
+                            string curPath = string.IsNullOrEmpty(pathPrefix)
+                                ? secName
+                                : (string.IsNullOrEmpty(secName) ? pathPrefix : $"{pathPrefix} > {secName}");
+
+                            // Section itself is an editable IGE list table (Type == 2)
+                            if (secFieldType == KitTableExclusionHelper.FieldTypeList)
+                            {
+                                if (KitTableExclusionHelper.IsEditableTableField(secFieldType, secEditorMode, pathPrefix, secName)
+                                    && FinanceEditorTableHelper.CouldBeFinanceTableCandidate(curPath, secName))
+                                {
+                                    tablesBag.Add(new FinanceEditorTableCandidate
+                                    {
+                                        TableRef = secRef,
+                                        EditorRef = editorRef,
+                                        OwnerRef = ownerRef,
+                                        PersistentId = spid,
+                                        PathLabel = curPath,
+                                        Name = !string.IsNullOrEmpty(secName) ? secName : curPath,
+                                        Kind = FinanceEditorTableHelper.ClassifyTable(curPath, secName, null)
+                                    });
+                                }
+                                return;
+                            }
+
+                            var fields = vals.TryGetValue("Fields", out var ftv) ? ExtractRefList(ftv) : new List<EditorFieldReference>();
+                            var subSecs = vals.TryGetValue("Sections", out var stv) ? ExtractRefList(stv) : new List<EditorFieldReference>();
+                            var segSecs = vals.TryGetValue("SegmentedSections", out var sgtv) ? ExtractRefList(sgtv) : new List<EditorFieldReference>();
+
+                            var children = new List<EditorFieldReference>(subSecs.Count + segSecs.Count);
+                            children.AddRange(subSecs);
+                            children.AddRange(segSecs);
+
+                            bool skipLeafFieldScan = FinanceEditorTableHelper.IsDefinitelyNonFinanceSection(curPath, secName);
+                            int fieldCount = skipLeafFieldScan ? 0 : Math.Min(fields.Count, MaxFinanceEditorSectionFields);
+
+                            bool doFields = fieldCount > 0;
+                            bool doChildren = children.Count > 0 && depth < maxDepth;
+                            int branches = (doFields ? 1 : 0) + (doChildren ? 1 : 0);
+                            if (branches == 0) return;
+
+                            delegated = true;
+                            Action branchDone = () =>
+                            {
+                                if (Interlocked.Decrement(ref branches) == 0) sectionDone();
+                            };
+
+                            if (doFields)
+                            {
+                                int fRem = fieldCount;
+                                Action fieldDone = () =>
+                                {
+                                    if (Interlocked.Decrement(ref fRem) == 0) branchDone();
+                                };
+
+                                for (int j = 0; j < fieldCount; j++)
+                                {
+                                    var fRef = fields[j];
+                                    if (fRef == null)
+                                    {
+                                        fieldDone();
+                                        continue;
+                                    }
+                                    string fPid = SafePersistentId(fRef);
+                                    try
+                                    {
+                                        BindObjProps(fRef, fieldMetaProps, 160, false, (fVals, __) =>
+                                        {
+                                            try
+                                            {
+                                                if (!isAborted())
+                                                {
+                                                    int? fEdMode = TvToEditorMode(fVals.GetValueOrDefault("EditorSection")) ?? secEditorMode;
+                                                    var fTypeTv = fVals.GetValueOrDefault("Type");
+                                                    int? fType = KitTableExclusionHelper.ParseFieldType(TvToLong(fTypeTv), TvToStr(fTypeTv));
+                                                    if (fType == KitTableExclusionHelper.FieldTypeList)
+                                                    {
+                                                        string fName = TvToStr(fVals.GetValueOrDefault("Name"));
+                                                        if (KitTableExclusionHelper.IsEditableTableField(fType, fEdMode, curPath, fName)
+                                                            && FinanceEditorTableHelper.CouldBeFinanceTableCandidate(curPath, fName))
+                                                        {
+                                                            tablesBag.Add(new FinanceEditorTableCandidate
+                                                            {
+                                                                TableRef = fRef,
+                                                                EditorRef = editorRef,
+                                                                OwnerRef = ownerRef,
+                                                                PersistentId = fPid,
+                                                                PathLabel = curPath,
+                                                                Name = !string.IsNullOrEmpty(fName) ? fName : curPath,
+                                                                Kind = FinanceEditorTableHelper.ClassifyTable(curPath, fName, null)
+                                                            });
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            catch { }
+                                            finally
+                                            {
+                                                fieldDone();
+                                            }
+                                        }, null, 20);
+                                    }
+                                    catch
+                                    {
+                                        fieldDone();
+                                    }
+                                }
+                            }
+
+                            if (doChildren)
+                            {
+                                var childAncestors = new HashSet<string>(ancestorSectionIds, StringComparer.Ordinal);
+                                if (!string.IsNullOrEmpty(spid)) childAncestors.Add(spid);
+                                try
+                                {
+                                    WalkFinanceSectionsAsync(
+                                        children,
+                                        editorRef,
+                                        ownerRef,
+                                        scope,
+                                        curPath,
+                                        depth + 1,
+                                        maxDepth,
+                                        childAncestors,
+                                        tablesBag,
+                                        isAborted,
+                                        branchDone);
+                                }
+                                catch
+                                {
+                                    branchDone();
+                                }
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            Plugin.WriteLog($"WalkFinanceSectionsAsync section error: {ex.Message}");
+                        }
+                        finally
+                        {
+                            if (!delegated) sectionDone();
+                        }
+                    }, scope, 25);
+                }
+                catch
+                {
+                    sectionDone();
+                }
+            }
+        }
+
+        private void ExtractRowsFromFinanceTablesAsync(
+            List<FinanceEditorTableCandidate> candidates,
+            EntitySession transientSession,
+            BindingScope transientScope,
+            ConcurrentBag<FinanceSponsorItemData> sponsorsBag,
+            ConcurrentBag<FinanceClauseItemData> clausesBag,
+            ConcurrentBag<FinanceDebtItemData> debtsBag,
+            Func<bool> isAborted,
+            Action onDone)
+        {
+            if (candidates == null || candidates.Count == 0 || isAborted())
+            {
+                onDone();
+                return;
+            }
+
+            int tRem = candidates.Count;
+            Action tableDone = () =>
+            {
+                if (Interlocked.Decrement(ref tRem) == 0) onDone();
+            };
+
+            var tableProps = new List<string> { "Columns", "Rows" };
+            var colProps = new List<string> { "Name" };
+            var rowProps = new List<string> { "RowName", "RowString", "RowRecord", "Fields" };
+
+            for (int ti = 0; ti < candidates.Count; ti++)
+            {
+                var cand = candidates[ti];
+                if (cand == null || cand.TableRef == null || isAborted())
+                {
+                    tableDone();
+                    continue;
+                }
+
+                try
+                {
+                    BindObjProps(cand.TableRef, tableProps, 220, true, (tVals, _) =>
+                    {
+                        bool delegatedTable = false;
+                        try
+                        {
+                            if (isAborted() || transientScope.IsDisposed) return;
+
+                            var colRefs = tVals.TryGetValue("Columns", out var ctv) ? ExtractRefList(ctv) : new List<EditorFieldReference>();
+                            var rowRefs = tVals.TryGetValue("Rows", out var rtv) ? ExtractRefList(rtv) : new List<EditorFieldReference>();
+                            if (rowRefs.Count == 0) return;
+
+                            int colCount = Math.Min(colRefs.Count, MaxFinanceEditorColsPerTable);
+                            int rowCount = Math.Min(rowRefs.Count, MaxFinanceEditorRowsPerTable);
+
+                            Action<List<string>> processRowsWithColumns = resolvedCols =>
+                            {
+                                var finalKind = FinanceEditorTableHelper.ClassifyTable(cand.PathLabel, cand.Name, resolvedCols);
+
+                                if (finalKind == FinanceTableKind.Unknown || isAborted() || transientScope.IsDisposed)
+                                {
+                                    tableDone();
+                                    return;
+                                }
+
+                                string tableHint = $"{cand.PathLabel} {cand.Name}";
+                                int rRem = rowCount;
+                                Action rowDone = () =>
+                                {
+                                    if (Interlocked.Decrement(ref rRem) == 0) tableDone();
+                                };
+
+                                for (int ri = 0; ri < rowCount; ri++)
+                                {
+                                    int rIdx = ri;
+                                    var rowRef = rowRefs[ri];
+                                    if (rowRef == null || isAborted())
+                                    {
+                                        rowDone();
+                                        continue;
+                                    }
+
+                                    try
+                                    {
+                                        BindObjProps(rowRef, rowProps, 200, true, (rv, __) =>
+                                        {
+                                            bool delegatedCells = false;
+                                            try
+                                            {
+                                                if (isAborted() || transientScope.IsDisposed) return;
+
+                                                string rowName = TvToStr(rv.GetValueOrDefault("RowName"));
+                                                string rowString = TvToStr(rv.GetValueOrDefault("RowString"));
+                                                string playerRefKey = "";
+
+                                                if (finalKind == FinanceTableKind.Clause)
+                                                {
+                                                    try
+                                                    {
+                                                        var rowRecRef = rv.GetValueOrDefault("RowRecord")?.Get()?.TryCast<InteropReference>();
+                                                        if (rowRecRef != null)
+                                                        {
+                                                            CaptureSaveGuid(rowRecRef);
+                                                            int dbIdx = ExtractCategoryDbIndex(rowRecRef, EntityCategory.Person);
+                                                            if (dbIdx >= 0)
+                                                            {
+                                                                playerRefKey = RefKeyHelper.BuildRefKey(EntityCategory.Person, 0, dbIdx, null);
+                                                                if (!string.IsNullOrEmpty(playerRefKey))
+                                                                    CacheEntity(playerRefKey, rowRecRef);
+                                                            }
+                                                        }
+                                                    }
+                                                    catch { }
+                                                }
+
+                                                var cellRefs = rv.TryGetValue("Fields", out var cftv)
+                                                    ? ExtractRefList(cftv)
+                                                    : new List<EditorFieldReference>();
+
+                                                Action<List<(string cellName, string cellValue)>> finalizeRow = cellPairs =>
+                                                {
+                                                    try
+                                                    {
+                                                        var rowDict = FinanceEditorTableHelper.BuildRowDictionary(resolvedCols, cellPairs);
+                                                        if (finalKind == FinanceTableKind.Sponsor)
+                                                        {
+                                                            var sponsor = FinanceEditorTableHelper.ParseSponsorRow(rowDict, rowName, rowString);
+                                                            if (sponsor != null) sponsorsBag.Add(sponsor);
+                                                        }
+                                                        else if (finalKind == FinanceTableKind.Clause)
+                                                        {
+                                                            var clause = FinanceEditorTableHelper.ParseClauseRow(rowDict, rIdx, rowName, rowString, playerRefKey, tableHint);
+                                                            if (clause != null) clausesBag.Add(clause);
+                                                        }
+                                                        else if (finalKind == FinanceTableKind.Debt)
+                                                        {
+                                                            var debt = FinanceEditorTableHelper.ParseDebtRow(rowDict, rowName, rowString);
+                                                            if (debt != null) debtsBag.Add(debt);
+                                                        }
+                                                    }
+                                                    catch { }
+                                                };
+
+                                                int cellCount = Math.Min(cellRefs.Count, MaxFinanceEditorColsPerTable);
+                                                if (cellCount == 0)
+                                                {
+                                                    finalizeRow(new List<(string, string)>());
+                                                    return;
+                                                }
+
+                                                delegatedCells = true;
+                                                var orderedSlots = new (string cellName, string cellValue)[cellCount];
+                                                int cRem = cellCount;
+                                                Action cellSlotDone = () =>
+                                                {
+                                                    if (Interlocked.Decrement(ref cRem) == 0)
+                                                    {
+                                                        if (!isAborted())
+                                                        {
+                                                            var pairs = new List<(string, string)>(cellCount);
+                                                            for (int k = 0; k < orderedSlots.Length; k++)
+                                                                pairs.Add(orderedSlots[k]);
+                                                            finalizeRow(pairs);
+                                                        }
+                                                        rowDone();
+                                                    }
+                                                };
+
+                                                for (int ci = 0; ci < cellCount; ci++)
+                                                {
+                                                    int slot = ci;
+                                                    var cellRef = cellRefs[ci];
+                                                    if (cellRef == null || isAborted())
+                                                    {
+                                                        orderedSlots[slot] = ("", "");
+                                                        cellSlotDone();
+                                                        continue;
+                                                    }
+
+                                                    string cellPid = SafePersistentId(cellRef);
+                                                    var singleBag = new ConcurrentBag<FieldRecord>();
+                                                    try
+                                                    {
+                                                        BindLeafField(
+                                                            cellRef,
+                                                            cand.EditorRef,
+                                                            cand.OwnerRef,
+                                                            transientSession,
+                                                            "Sections",
+                                                            cand.PathLabel,
+                                                            cellPid,
+                                                            null,
+                                                            singleBag,
+                                                            null,
+                                                            isAborted,
+                                                            () =>
+                                                            {
+                                                                try
+                                                                {
+                                                                    if (singleBag.TryTake(out var rec) && rec != null)
+                                                                    {
+                                                                        orderedSlots[slot] = (rec.Name ?? "", ExtractFinanceCellText(rec));
+                                                                    }
+                                                                    else
+                                                                    {
+                                                                        orderedSlots[slot] = ("", "");
+                                                                    }
+                                                                }
+                                                                catch
+                                                                {
+                                                                    orderedSlots[slot] = ("", "");
+                                                                }
+                                                                finally
+                                                                {
+                                                                    cellSlotDone();
+                                                                }
+                                                            },
+                                                            transientScope);
+                                                    }
+                                                    catch
+                                                    {
+                                                        orderedSlots[slot] = ("", "");
+                                                        cellSlotDone();
+                                                    }
+                                                }
+                                            }
+                                            catch (Exception ex)
+                                            {
+                                                Plugin.WriteLog($"HandleFinances IGE row[{rIdx}] error: {ex.Message}");
+                                            }
+                                            finally
+                                            {
+                                                if (!delegatedCells) rowDone();
+                                            }
+                                        }, transientScope, 25);
+                                    }
+                                    catch
+                                    {
+                                        rowDone();
+                                    }
+                                }
+                            };
+
+                            if (cand.KnownColumns != null && cand.KnownColumns.Count > 0)
+                            {
+                                delegatedTable = true;
+                                processRowsWithColumns(cand.KnownColumns);
+                                return;
+                            }
+
+                            if (colCount == 0)
+                            {
+                                delegatedTable = true;
+                                processRowsWithColumns(new List<string>());
+                                return;
+                            }
+
+                            delegatedTable = true;
+                            var colNames = new string[colCount];
+                            int colRem = colCount;
+                            for (int ci = 0; ci < colCount; ci++)
+                            {
+                                int cSlot = ci;
+                                var cRef = colRefs[ci];
+                                if (cRef == null)
+                                {
+                                    if (Interlocked.Decrement(ref colRem) == 0)
+                                        processRowsWithColumns(BuildResolvedColumnList(colNames, cand.KnownColumns));
+                                    continue;
+                                }
+                                try
+                                {
+                                    BindObjProps(cRef, colProps, 140, false, (cv, __) =>
+                                    {
+                                        try { colNames[cSlot] = TvToStr(cv.GetValueOrDefault("Name")); } catch { }
+                                        finally
+                                        {
+                                            if (Interlocked.Decrement(ref colRem) == 0)
+                                                processRowsWithColumns(BuildResolvedColumnList(colNames, cand.KnownColumns));
+                                        }
+                                    }, null, 20);
+                                }
+                                catch
+                                {
+                                    if (Interlocked.Decrement(ref colRem) == 0)
+                                        processRowsWithColumns(BuildResolvedColumnList(colNames, cand.KnownColumns));
+                                }
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            Plugin.WriteLog($"HandleFinances IGE table('{cand.Name}') error: {ex.Message}");
+                        }
+                        finally
+                        {
+                            if (!delegatedTable) tableDone();
+                        }
+                    }, transientScope, 25);
+                }
+                catch
+                {
+                    tableDone();
+                }
+            }
+        }
+
+        private static List<string> BuildResolvedColumnList(string[] boundColNames, List<string> knownColumns)
+        {
+            var list = new List<string>();
+            if (boundColNames != null)
+            {
+                bool anyNonEmpty = false;
+                for (int i = 0; i < boundColNames.Length; i++)
+                {
+                    string s = boundColNames[i] ?? "";
+                    if (!string.IsNullOrWhiteSpace(s)) anyNonEmpty = true;
+                    list.Add(s);
+                }
+                if (anyNonEmpty) return list;
+                list.Clear();
+            }
+            if (knownColumns != null && knownColumns.Count > 0)
+                list.AddRange(knownColumns);
+            return list;
+        }
+
+        private static string ExtractFinanceCellText(FieldRecord rec)
+        {
+            if (rec == null) return "";
+            string val = DynamicValueHelper.SanitizeText(rec.Value);
+            string disp = DynamicValueHelper.SanitizeText(rec.DisplayValue);
+
+            if (string.Equals(rec.Kind, "date", StringComparison.Ordinal))
+                return !string.IsNullOrEmpty(val) ? val : disp;
+
+            if (string.Equals(rec.Kind, "dbrecord", StringComparison.Ordinal))
+                return val;
+
+            if (string.Equals(rec.Kind, "cash", StringComparison.Ordinal))
+            {
+                if (!string.IsNullOrEmpty(val)
+                    && long.TryParse(val, NumberStyles.Integer | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long exactCash)
+                    && exactCash > 0)
+                {
+                    // Prefer full-precision raw cash integer when DisplayValue is just a compact currency string
+                    if (string.IsNullOrEmpty(disp) || FinanceEditorTableHelper.ParseMoneyAmount(disp) > 0)
+                        return val;
+                }
+                return !string.IsNullOrEmpty(disp) ? disp : val;
+            }
+
+            if (!string.IsNullOrEmpty(disp) && !string.Equals(disp, "None", StringComparison.OrdinalIgnoreCase))
+                return disp;
+
+            return val;
         }
 
         private void ExtractSponsorsAsync(
@@ -1271,7 +3760,7 @@ namespace FM27StudioBridge
 
         private static string BuildFinanceErrorJson(string error, string gameDate)
         {
-            return $"{{\"ok\":false,\"error\":{MiniJson.Esc(error ?? "Unknown error")},\"clubName\":\"\",\"gameDate\":{MiniJson.Esc(gameDate ?? "")},\"summary\":{{\"balance\":0,\"transferBudget\":0,\"wageBudget\":0,\"weeklyWageBill\":0,\"annualWageBill\":0,\"wageBudgetRemaining\":0,\"transferRevenuePct\":0,\"netDebt\":0,\"ffpStatus\":\"\",\"ffpMargin\":0,\"projectedBalance\":0}},\"sponsors\":[],\"clauses\":[],\"wageRoster\":[]}}";
+            return $"{{\"ok\":false,\"error\":{MiniJson.Esc(error ?? "Unknown error")},\"clubName\":\"\",\"gameDate\":{MiniJson.Esc(gameDate ?? "")},\"summary\":{{\"balance\":0,\"transferBudget\":0,\"wageBudget\":0,\"weeklyWageBill\":0,\"annualWageBill\":0,\"wageBudgetRemaining\":0,\"transferRevenuePct\":0,\"netDebt\":0,\"ffpStatus\":\"\",\"ffpMargin\":0,\"projectedBalance\":0}},\"sponsors\":[],\"clauses\":[],\"debts\":[],\"wageRoster\":[]}}";
         }
 
         private static string BuildFinanceSuccessJson(
@@ -1292,6 +3781,7 @@ namespace FM27StudioBridge
             string sugarDaddy,
             List<FinanceSponsorItemData> sponsors,
             List<FinanceClauseItemData> clauses,
+            List<FinanceDebtItemData> debts,
             List<FinanceRosterItemData> wageRoster)
         {
             var sb = new StringBuilder(4096);
@@ -1349,9 +3839,9 @@ namespace FM27StudioBridge
                 sb.Append($"\"notes\":{MiniJson.Esc(c.Notes ?? "")}");
                 sb.Append("}");
             }
-            sb.Append("],");
-
-            sb.Append("\"wageRoster\":[");
+            sb.Append("],\"debts\":");
+            FinanceEditorTableHelper.AppendDebtsJson(sb, debts);
+            sb.Append(",\"wageRoster\":[");
             for (int i = 0; i < wageRoster.Count; i++)
             {
                 if (i > 0) sb.Append(",");

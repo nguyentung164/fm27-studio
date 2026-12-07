@@ -77,6 +77,11 @@ export interface LiveMatchResponse {
   readiness?: StandbyReadiness;
 
   // Live scoreboard & match telemetry (when inMatch === true)
+  competition?: string;
+  competitionName?: string;
+  competitionUid?: number;
+  homeTeamUid?: number;
+  awayTeamUid?: number;
   homeTeamName?: string;
   awayTeamName?: string;
   homeScore?: number;

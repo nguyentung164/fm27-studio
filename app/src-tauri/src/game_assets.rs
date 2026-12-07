@@ -1,10 +1,11 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::thread;
 use std::time::Duration;
 use unicode_normalization::UnicodeNormalization;
@@ -14,6 +15,17 @@ const MAX_PNG_CACHE_ENTRIES: usize = 512;
 const MAX_PNG_CACHE_BYTES: usize = 24 * 1024 * 1024;
 const MAX_MISS_CACHE_ENTRIES: usize = 8192;
 const MAX_USER_PACK_FILE_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_HTTP_HEADER_BYTES: usize = 8 * 1024;
+const MAX_HTTP_BODY_BYTES: usize = 64 * 1024;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AssetPathConfig {
+    #[serde(default, alias = "addrDataRoot")]
+    pub custom_addr_data_root: String,
+    #[serde(default, alias = "graphicsRoot")]
+    pub custom_graphics_root: String,
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,6 +35,9 @@ pub struct AssetStatus {
     pub graphics_pack_detected: bool,
     pub addr_data_root: String,
     pub graphics_root: String,
+    pub custom_addr_data_root: String,
+    pub custom_graphics_root: String,
+    pub generation: u64,
     pub indexed_clubs: usize,
     pub indexed_competitions: usize,
     pub indexed_players: usize,
@@ -129,20 +144,85 @@ impl ImageCache {
         }
         self.misses.insert(key);
     }
+
+    fn clear(&mut self) {
+        self.map.clear();
+        self.order.clear();
+        self.total_bytes = 0;
+        self.misses.clear();
+    }
 }
 
-static ASSET_INDEX: OnceLock<Arc<AssetIndex>> = OnceLock::new();
+static ASSET_INDEX: OnceLock<RwLock<Option<Arc<AssetIndex>>>> = OnceLock::new();
+static ASSET_CONFIG: OnceLock<RwLock<AssetPathConfig>> = OnceLock::new();
+static ASSET_GENERATION: AtomicU64 = AtomicU64::new(1);
 static IMAGE_CACHE: OnceLock<Mutex<ImageCache>> = OnceLock::new();
+static RESCAN_LOCK: Mutex<()> = Mutex::new(());
 static SERVER_STARTED: OnceLock<()> = OnceLock::new();
 
 fn cache() -> &'static Mutex<ImageCache> {
     IMAGE_CACHE.get_or_init(|| Mutex::new(ImageCache::new()))
 }
 
-fn index() -> Arc<AssetIndex> {
-    ASSET_INDEX
-        .get_or_init(|| Arc::new(build_asset_index()))
+fn index_lock() -> &'static RwLock<Option<Arc<AssetIndex>>> {
+    ASSET_INDEX.get_or_init(|| RwLock::new(None))
+}
+
+fn config_lock() -> &'static RwLock<AssetPathConfig> {
+    ASSET_CONFIG.get_or_init(|| RwLock::new(AssetPathConfig::default()))
+}
+
+fn current_generation() -> u64 {
+    ASSET_GENERATION.load(Ordering::SeqCst)
+}
+
+pub fn get_path_config() -> AssetPathConfig {
+    config_lock()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
         .clone()
+}
+
+pub fn set_path_config(config: AssetPathConfig) {
+    let mut guard = config_lock().write().unwrap_or_else(|e| e.into_inner());
+    *guard = config;
+}
+
+fn index() -> Arc<AssetIndex> {
+    {
+        let guard = index_lock().read().unwrap_or_else(|e| e.into_inner());
+        if let Some(ref arc) = *guard {
+            return Arc::clone(arc);
+        }
+    }
+    let _rescan_guard = RESCAN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    {
+        let guard = index_lock().read().unwrap_or_else(|e| e.into_inner());
+        if let Some(ref arc) = *guard {
+            return Arc::clone(arc);
+        }
+    }
+    let built = Arc::new(build_asset_index());
+    let mut guard = index_lock().write().unwrap_or_else(|e| e.into_inner());
+    *guard = Some(Arc::clone(&built));
+    built
+}
+
+/// Rebuilds the asset index cleanly using the active `AssetPathConfig`,
+/// clears `ImageCache`, increments `ASSET_GENERATION`, and returns the fresh `AssetStatus`.
+pub fn rescan_assets() -> AssetStatus {
+    let _rescan_guard = RESCAN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let built = Arc::new(build_asset_index());
+    {
+        let mut idx_guard = index_lock().write().unwrap_or_else(|e| e.into_inner());
+        *idx_guard = Some(Arc::clone(&built));
+    }
+    ASSET_GENERATION.fetch_add(1, Ordering::SeqCst);
+    {
+        let mut cache_guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+        cache_guard.clear();
+    }
+    build_status_from_index(&built)
 }
 
 /// Pre-warms the asset index in a background thread so UI startup stays instant.
@@ -152,7 +232,7 @@ pub fn warm_index_background() {
     });
 }
 
-/// Starts a lightweight read-only local HTTP image server on 127.0.0.1:27028
+/// Starts a lightweight local HTTP image server on 127.0.0.1:27028
 /// (for browser preview / dev tools; Tauri desktop uses fmimg:// directly).
 pub fn start_local_image_server() {
     SERVER_STARTED.get_or_init(|| {
@@ -162,7 +242,7 @@ pub fn start_local_image_server() {
     });
 }
 
-/// Runs the read-only local HTTP image server in the current thread (used by `--asset-server`).
+/// Runs the local HTTP image server in the current thread (used by `--asset-server`).
 pub fn serve_local_image_server_blocking() {
     let listener = match TcpListener::bind(LOCAL_IMAGE_SERVER_ADDR) {
         Ok(l) => l,
@@ -176,9 +256,10 @@ pub fn serve_local_image_server_blocking() {
     }
 }
 
-pub fn get_asset_status() -> AssetStatus {
-    let idx = index();
-    let cached_images = cache().lock().map(|c| c.map.len()).unwrap_or(0);
+fn build_status_from_index(idx: &AssetIndex) -> AssetStatus {
+    let cfg = get_path_config();
+    let generation = current_generation();
+    let cached_images = cache().lock().unwrap_or_else(|e| e.into_inner()).map.len();
     let custom_total = idx.custom_faces + idx.custom_logos + idx.custom_kits;
     let bundle_total = idx.clubs.len() + idx.competitions.len() + idx.players.len() + idx.kits.len();
     AssetStatus {
@@ -195,6 +276,9 @@ pub fn get_asset_status() -> AssetStatus {
             .as_ref()
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default(),
+        custom_addr_data_root: cfg.custom_addr_data_root,
+        custom_graphics_root: cfg.custom_graphics_root,
+        generation,
         indexed_clubs: idx.clubs.len(),
         indexed_competitions: idx.competitions.len(),
         indexed_players: idx.players.len(),
@@ -206,8 +290,13 @@ pub fn get_asset_status() -> AssetStatus {
     }
 }
 
+pub fn get_asset_status() -> AssetStatus {
+    let idx = index();
+    build_status_from_index(&idx)
+}
+
 /// Resolves an image by `(kind, uid, name)` into `(image_bytes, mime_type)`.
-/// Priority 1: User custom graphics pack (`Documents\Sports Interactive\...\graphics`).
+/// Priority 1: User custom graphics pack (`Documents\Sports Interactive\...\graphics` or custom dir).
 /// Priority 2: Official FM27 `AddrData\*.bundle` UnityFS Texture2D (BC7 / DXT5Crunched).
 pub fn resolve_image(kind_raw: &str, uid: u64, name_raw: &str) -> Option<(Vec<u8>, &'static str)> {
     let kind = normalize_kind(kind_raw);
@@ -216,8 +305,10 @@ pub fn resolve_image(kind_raw: &str, uid: u64, name_raw: &str) -> Option<(Vec<u8
         return None;
     }
 
+    let gen_start = current_generation();
     let cache_key = format!("{kind}:{uid}:{norm_name}");
-    if let Ok(guard) = cache().lock() {
+    {
+        let guard = cache().lock().unwrap_or_else(|e| e.into_inner());
         if let Some(hit) = guard.get(&cache_key) {
             return Some(hit);
         }
@@ -240,8 +331,11 @@ pub fn resolve_image(kind_raw: &str, uid: u64, name_raw: &str) -> Option<(Vec<u8
                 if meta.len() > 0 && meta.len() <= MAX_USER_PACK_FILE_BYTES {
                     if let Ok(bytes) = fs::read(path) {
                         let ct = detect_mime(&bytes, path);
-                        if let Ok(mut guard) = cache().lock() {
-                            guard.put(cache_key, bytes.clone(), ct);
+                        if current_generation() == gen_start {
+                            let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+                            if current_generation() == gen_start {
+                                guard.put(cache_key, bytes.clone(), ct);
+                            }
                         }
                         return Some((bytes, ct));
                     }
@@ -254,23 +348,30 @@ pub fn resolve_image(kind_raw: &str, uid: u64, name_raw: &str) -> Option<(Vec<u8
     if !norm_name.is_empty() {
         if let Some(entry) = lookup_texture_entry(&idx, kind, &norm_name) {
             let bundle_key = format!("bundle:{}:{}", entry.bundle_idx, entry.stream_offset);
-            if let Ok(guard) = cache().lock() {
+            {
+                let guard = cache().lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(hit) = guard.get(&bundle_key) {
                     return Some(hit);
                 }
             }
             if let Some(png_bytes) = decode_bundle_texture_to_png(&idx.bundles[entry.bundle_idx], entry) {
-                if let Ok(mut guard) = cache().lock() {
-                    guard.put(bundle_key, png_bytes.clone(), "image/png");
-                    guard.put(cache_key, png_bytes.clone(), "image/png");
+                if current_generation() == gen_start {
+                    let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+                    if current_generation() == gen_start {
+                        guard.put(bundle_key, png_bytes.clone(), "image/png");
+                        guard.put(cache_key, png_bytes.clone(), "image/png");
+                    }
                 }
                 return Some((png_bytes, "image/png"));
             }
         }
     }
 
-    if let Ok(mut guard) = cache().lock() {
-        guard.put_miss(cache_key);
+    if current_generation() == gen_start {
+        let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+        if current_generation() == gen_start {
+            guard.put_miss(cache_key);
+        }
     }
     None
 }
@@ -756,15 +857,146 @@ fn find_fm27_addr_data_dir() -> Option<PathBuf> {
     None
 }
 
+fn dir_has_bundle_files(dir: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let path = entry.path();
+        path.is_file()
+            && path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case("bundle"))
+                .unwrap_or(false)
+    })
+}
+
+/// Resolves a user-supplied FM27 directory to the concrete `AddrData` folder containing `*.bundle` files.
+/// Accepts either `AddrData` directly (has `*.bundle` files), `StreamingAssets` (contains `AddrData`),
+/// `fm_Data` (contains `StreamingAssets\AddrData`), or game root `Football Manager 27`
+/// (contains `fm_Data\StreamingAssets\AddrData`).
+pub fn resolve_custom_addr_data_dir(input: &Path) -> Option<PathBuf> {
+    if !input.is_dir() {
+        return None;
+    }
+    let candidates = [
+        input.to_path_buf(),
+        input.join("AddrData"),
+        input.join("StreamingAssets").join("AddrData"),
+        input
+            .join("fm_Data")
+            .join("StreamingAssets")
+            .join("AddrData"),
+    ];
+    for cand in candidates {
+        if cand.is_dir() && dir_has_bundle_files(&cand) {
+            return Some(cand);
+        }
+    }
+    None
+}
+
+/// Resolves a user-supplied custom graphics / facepack directory.
+/// Accepts either `graphics` directly, a parent FM user directory containing `graphics`,
+/// or any existing custom graphics/facepack directory.
+pub fn resolve_custom_graphics_dir(input: &Path) -> Option<PathBuf> {
+    if !input.is_dir() {
+        return None;
+    }
+    let is_named_graphics = input
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|n| n.eq_ignore_ascii_case("graphics"))
+        .unwrap_or(false);
+    if is_named_graphics {
+        return Some(input.to_path_buf());
+    }
+    let nested = input.join("graphics");
+    if nested.is_dir() {
+        return Some(nested);
+    }
+    Some(input.to_path_buf())
+}
+
+pub fn validate_and_normalize_asset_paths(
+    addr_data_root: &str,
+    graphics_root: &str,
+) -> Result<AssetPathConfig, String> {
+    let trimmed_addr = addr_data_root.trim();
+    let resolved_addr = if trimmed_addr.is_empty() {
+        String::new()
+    } else {
+        let p = Path::new(trimmed_addr);
+        if !p.exists() || !p.is_dir() {
+            return Err(format!(
+                "Thư mục game FM27 / AddrData không tồn tại hoặc không phải thư mục hợp lệ: '{trimmed_addr}'."
+            ));
+        }
+        let resolved = resolve_custom_addr_data_dir(p).ok_or_else(|| {
+            format!(
+                "Không tìm thấy dữ liệu FM27 (thư mục AddrData chứa file *.bundle) trong: '{trimmed_addr}'. Hãy chọn thư mục Football Manager 27, fm_Data, StreamingAssets hoặc AddrData."
+            )
+        })?;
+        resolved.to_string_lossy().into_owned()
+    };
+
+    let trimmed_graphics = graphics_root.trim();
+    let resolved_graphics = if trimmed_graphics.is_empty() {
+        String::new()
+    } else {
+        let p = Path::new(trimmed_graphics);
+        if !p.exists() || !p.is_dir() {
+            return Err(format!(
+                "Thư mục Graphics / Facepack không tồn tại hoặc không phải thư mục hợp lệ: '{trimmed_graphics}'."
+            ));
+        }
+        let resolved = resolve_custom_graphics_dir(p).ok_or_else(|| {
+            format!("Thư mục Graphics / Facepack không hợp lệ: '{trimmed_graphics}'.")
+        })?;
+        resolved.to_string_lossy().into_owned()
+    };
+
+    Ok(AssetPathConfig {
+        custom_addr_data_root: resolved_addr,
+        custom_graphics_root: resolved_graphics,
+    })
+}
+
+fn count_custom_assets(idx: &mut AssetIndex) {
+    for key in idx.custom_files.keys() {
+        if key.starts_with("person:") {
+            idx.custom_faces += 1;
+        } else if key.starts_with("club:")
+            || key.starts_with("competition:")
+            || key.starts_with("nation:")
+        {
+            idx.custom_logos += 1;
+        } else if key.starts_with("kit:") {
+            idx.custom_kits += 1;
+        }
+    }
+}
+
 // ============================================================================
 // Index Builder (Custom Graphics Packs + Official UnityFS AddrData Bundles)
 // ============================================================================
 
 fn build_asset_index() -> AssetIndex {
     let mut idx = AssetIndex::default();
+    let cfg = get_path_config();
+    let custom_graphics = cfg.custom_graphics_root.trim();
+    let custom_addr = cfg.custom_addr_data_root.trim();
 
-    // 1) Scan custom graphics packs in Documents\Sports Interactive\Football Manager {27,26,24}\graphics
-    if let Some(docs) = get_windows_documents_dir() {
+    // 1) Scan custom graphics packs (configured path takes precedence; auto-detect only when empty)
+    if !custom_graphics.is_empty() {
+        if let Some(root) = resolve_custom_graphics_dir(Path::new(custom_graphics)) {
+            idx.graphics_root = Some(root.clone());
+            let mut priorities: HashMap<String, i32> = HashMap::new();
+            scan_custom_graphics_tree(&root, 100, 0, &mut idx.custom_files, &mut priorities);
+            count_custom_assets(&mut idx);
+        }
+    } else if let Some(docs) = get_windows_documents_dir() {
         let si_root = docs.join("Sports Interactive");
         let pack_roots = [
             si_root.join("Football Manager 27").join("graphics"),
@@ -785,22 +1017,16 @@ fn build_asset_index() -> AssetIndex {
             let root_bonus = ((pack_roots.len() - i) as i32) * 10;
             scan_custom_graphics_tree(root, root_bonus, 0, &mut idx.custom_files, &mut priorities);
         }
-        for key in idx.custom_files.keys() {
-            if key.starts_with("person:") {
-                idx.custom_faces += 1;
-            } else if key.starts_with("club:")
-                || key.starts_with("competition:")
-                || key.starts_with("nation:")
-            {
-                idx.custom_logos += 1;
-            } else if key.starts_with("kit:") {
-                idx.custom_kits += 1;
-            }
-        }
+        count_custom_assets(&mut idx);
     }
 
-    // 2) Scan official FM27 AddrData UnityFS bundles
-    if let Some(addr_dir) = find_fm27_addr_data_dir() {
+    // 2) Scan official FM27 AddrData UnityFS bundles (configured path takes precedence; auto-detect only when empty)
+    let addr_dir_opt = if !custom_addr.is_empty() {
+        resolve_custom_addr_data_dir(Path::new(custom_addr))
+    } else {
+        find_fm27_addr_data_dir()
+    };
+    if let Some(addr_dir) = addr_dir_opt {
         idx.addr_data_root = Some(addr_dir.clone());
         if let Ok(entries) = fs::read_dir(&addr_dir) {
             let mut bundle_paths: Vec<PathBuf> = entries
@@ -1461,57 +1687,199 @@ fn detect_mime(bytes: &[u8], path: &Path) -> &'static str {
 }
 
 // ============================================================================
-// Lightweight Read-Only Local HTTP Server (127.0.0.1:27028)
+// Lightweight Local HTTP Server (127.0.0.1:27028)
 // ============================================================================
+
+fn read_http_request(stream: &mut TcpStream) -> Option<(String, String, Vec<u8>)> {
+    let mut raw = Vec::with_capacity(4096);
+    let mut chunk = [0u8; 4096];
+    let mut header_end: Option<usize> = None;
+
+    while header_end.is_none() {
+        let n = match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(_) => return None,
+        };
+        raw.extend_from_slice(&chunk[..n]);
+        if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+            header_end = Some(pos);
+            break;
+        }
+        if raw.len() > MAX_HTTP_HEADER_BYTES {
+            return None;
+        }
+    }
+
+    let hdr_end = header_end?;
+    let header_str = String::from_utf8_lossy(&raw[..hdr_end]);
+    let mut lines = header_str.lines();
+    let first_line = lines.next().unwrap_or("");
+    let mut parts = first_line.split_whitespace();
+    let method = parts.next().unwrap_or("").to_string();
+    let raw_target = parts.next().unwrap_or("/").to_string();
+
+    let mut content_length: usize = 0;
+    for line in lines {
+        if let Some((name, val)) = line.split_once(':') {
+            if name.trim().eq_ignore_ascii_case("content-length") {
+                if let Ok(len) = val.trim().parse::<usize>() {
+                    content_length = len.min(MAX_HTTP_BODY_BYTES);
+                }
+            }
+        }
+    }
+
+    let body_start = hdr_end + 4;
+    if method.eq_ignore_ascii_case("POST") && content_length > 0 {
+        let target_len = body_start + content_length;
+        while raw.len() < target_len {
+            let n = match stream.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(_) => break,
+            };
+            raw.extend_from_slice(&chunk[..n]);
+            if raw.len() > body_start + MAX_HTTP_BODY_BYTES {
+                break;
+            }
+        }
+    }
+
+    let body_end = (body_start + content_length).min(raw.len());
+    let body = if body_start < body_end {
+        raw[body_start..body_end].to_vec()
+    } else {
+        Vec::new()
+    };
+
+    Some((method, raw_target, body))
+}
+
+fn write_http_response(stream: &mut TcpStream, header: &str, body: Option<&[u8]>) {
+    let _ = stream.write_all(header.as_bytes());
+    if let Some(bytes) = body {
+        let _ = stream.write_all(bytes);
+    }
+    let _ = stream.flush();
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+}
+
+fn write_json_response(stream: &mut TcpStream, status_line: &str, body: &[u8], include_body: bool) {
+    let header = format!(
+        "HTTP/1.1 {status_line}\r\nContent-Type: application/json; charset=utf-8\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-cache\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    write_http_response(stream, &header, include_body.then_some(body));
+}
 
 fn handle_http_client(mut stream: TcpStream) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
 
-    let mut req_buf = [0u8; 4096];
-    let n = match stream.read(&mut req_buf) {
-        Ok(n) if n > 0 => n,
-        _ => return,
+    let Some((method, raw_target, req_body)) = read_http_request(&mut stream) else {
+        return;
     };
-    let req_str = String::from_utf8_lossy(&req_buf[..n]);
-    let first_line = req_str.lines().next().unwrap_or("");
-    let mut parts = first_line.split_whitespace();
-    let method = parts.next().unwrap_or("");
-    let raw_target = parts.next().unwrap_or("/");
 
-    let is_head = method.eq_ignore_ascii_case("HEAD");
     if method.eq_ignore_ascii_case("OPTIONS") {
-        let resp = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, HEAD, OPTIONS\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-        let _ = stream.write_all(resp.as_bytes());
-        let _ = stream.flush();
-        let _ = stream.shutdown(std::net::Shutdown::Write);
+        let resp = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, HEAD, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        write_http_response(&mut stream, resp, None);
         return;
     }
-    if !method.eq_ignore_ascii_case("GET") && !is_head {
-        let resp = "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-        let _ = stream.write_all(resp.as_bytes());
-        let _ = stream.flush();
-        let _ = stream.shutdown(std::net::Shutdown::Write);
-        return;
-    }
+
+    let is_get = method.eq_ignore_ascii_case("GET");
+    let is_head = method.eq_ignore_ascii_case("HEAD");
+    let is_post = method.eq_ignore_ascii_case("POST");
 
     let (path, query) = match raw_target.split_once('?') {
         Some((p, q)) => (p, q),
-        None => (raw_target, ""),
+        None => (raw_target.as_str(), ""),
     };
+
+    if is_post {
+        if path == "/rescan" || path == "/api/image/rescan" {
+            let body = serde_json::to_vec(&rescan_assets()).unwrap_or_else(|_| b"{}".to_vec());
+            write_json_response(&mut stream, "200 OK", &body, true);
+            return;
+        }
+        if path == "/config" || path == "/api/image/config" {
+            let parsed = match serde_json::from_slice::<serde_json::Value>(&req_body) {
+                Ok(val) if val.is_object() => {
+                    match serde_json::from_value::<AssetPathConfig>(val) {
+                        Ok(cfg) => cfg,
+                        Err(e) => {
+                            let body = serde_json::to_vec(&serde_json::json!({
+                                "ok": false,
+                                "error": format!("JSON cấu hình đường dẫn không hợp lệ: {e}")
+                            }))
+                            .unwrap_or_else(|_| b"{\"ok\":false,\"error\":\"Invalid JSON\"}".to_vec());
+                            write_json_response(&mut stream, "400 Bad Request", &body, true);
+                            return;
+                        }
+                    }
+                }
+                _ => {
+                    let body = serde_json::to_vec(&serde_json::json!({
+                        "ok": false,
+                        "error": "Body JSON cấu hình đường dẫn phải là một JSON object hợp lệ."
+                    }))
+                    .unwrap_or_else(|_| b"{\"ok\":false,\"error\":\"Invalid JSON\"}".to_vec());
+                    write_json_response(&mut stream, "400 Bad Request", &body, true);
+                    return;
+                }
+            };
+            match validate_and_normalize_asset_paths(
+                &parsed.custom_addr_data_root,
+                &parsed.custom_graphics_root,
+            ) {
+                Ok(normalized) => {
+                    set_path_config(normalized);
+                    let body =
+                        serde_json::to_vec(&rescan_assets()).unwrap_or_else(|_| b"{}".to_vec());
+                    write_json_response(&mut stream, "200 OK", &body, true);
+                }
+                Err(err_msg) => {
+                    let body = serde_json::to_vec(&serde_json::json!({
+                        "ok": false,
+                        "error": err_msg
+                    }))
+                    .unwrap_or_else(|_| b"{\"ok\":false,\"error\":\"Invalid paths\"}".to_vec());
+                    write_json_response(&mut stream, "400 Bad Request", &body, true);
+                }
+            }
+            return;
+        }
+        if matches!(
+            path,
+            "/status" | "/api/image/status" | "/image" | "/api/image"
+        ) {
+            let resp = "HTTP/1.1 405 Method Not Allowed\r\nAccess-Control-Allow-Origin: *\r\nAllow: GET, HEAD, OPTIONS\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            write_http_response(&mut stream, resp, None);
+            return;
+        }
+        let resp = "HTTP/1.1 404 Not Found\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        write_http_response(&mut stream, resp, None);
+        return;
+    }
+
+    if !is_get && !is_head {
+        let resp = "HTTP/1.1 405 Method Not Allowed\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        write_http_response(&mut stream, resp, None);
+        return;
+    }
 
     if path == "/status" || path == "/api/image/status" {
         let body = serde_json::to_vec(&get_asset_status()).unwrap_or_else(|_| b"{}".to_vec());
-        let header = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-cache\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            body.len()
-        );
-        let _ = stream.write_all(header.as_bytes());
-        if !is_head {
-            let _ = stream.write_all(&body);
-        }
-        let _ = stream.flush();
-        let _ = stream.shutdown(std::net::Shutdown::Write);
+        write_json_response(&mut stream, "200 OK", &body, !is_head);
+        return;
+    }
+
+    if matches!(
+        path,
+        "/rescan" | "/api/image/rescan" | "/config" | "/api/image/config"
+    ) {
+        let resp = "HTTP/1.1 405 Method Not Allowed\r\nAccess-Control-Allow-Origin: *\r\nAllow: POST, OPTIONS\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        write_http_response(&mut stream, resp, None);
         return;
     }
 
@@ -1529,12 +1897,7 @@ fn handle_http_client(mut stream: TcpStream) {
                 "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: public, max-age=86400\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 bytes.len()
             );
-            let _ = stream.write_all(header.as_bytes());
-            if !is_head {
-                let _ = stream.write_all(&bytes);
-            }
-            let _ = stream.flush();
-            let _ = stream.shutdown(std::net::Shutdown::Write);
+            write_http_response(&mut stream, &header, (!is_head).then_some(bytes.as_slice()));
             return;
         }
 
@@ -1543,24 +1906,57 @@ fn handle_http_client(mut stream: TcpStream) {
             "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: public, max-age=60\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
         );
-        let _ = stream.write_all(header.as_bytes());
-        if !is_head {
-            let _ = stream.write_all(body);
-        }
-        let _ = stream.flush();
-        let _ = stream.shutdown(std::net::Shutdown::Write);
+        write_http_response(&mut stream, &header, (!is_head).then_some(&body[..]));
         return;
     }
 
-    let resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-    let _ = stream.write_all(resp.as_bytes());
-    let _ = stream.flush();
-    let _ = stream.shutdown(std::net::Shutdown::Write);
+    let resp = "HTTP/1.1 404 Not Found\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    write_http_response(&mut stream, resp, None);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicU64;
+
+    static TEST_GLOBAL_ASSET_LOCK: Mutex<()> = Mutex::new(());
+    static TEST_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_assets_test_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "fm27_assets_test_{tag}_{}_{}",
+            std::process::id(),
+            TEST_DIR_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).expect("create temp test dir");
+        dir
+    }
+
+    struct ConfigRestoreGuard {
+        prev: AssetPathConfig,
+    }
+
+    impl ConfigRestoreGuard {
+        fn new() -> Self {
+            Self {
+                prev: get_path_config(),
+            }
+        }
+    }
+
+    impl Drop for ConfigRestoreGuard {
+        fn drop(&mut self) {
+            set_path_config(self.prev.clone());
+            {
+                let mut idx_guard = index_lock().write().unwrap_or_else(|e| e.into_inner());
+                *idx_guard = None;
+            }
+            {
+                let mut cache_guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+                cache_guard.clear();
+            }
+        }
+    }
 
     #[test]
     fn normalize_folds_accents_and_aliases() {
@@ -1573,7 +1969,225 @@ mod tests {
     }
 
     #[test]
+    fn resolve_custom_addr_data_dir_supports_all_hierarchy_levels() {
+        let base = temp_assets_test_dir("addr_data_resolve");
+        let game_root = base.join("Football Manager 27");
+        let fm_data = game_root.join("fm_Data");
+        let streaming = fm_data.join("StreamingAssets");
+        let addr_data = streaming.join("AddrData");
+        fs::create_dir_all(&addr_data).expect("create AddrData hierarchy");
+
+        // Before any *.bundle file exists, resolution should reject empty folders.
+        assert_eq!(resolve_custom_addr_data_dir(&addr_data), None);
+        assert_eq!(resolve_custom_addr_data_dir(&game_root), None);
+
+        // Once a *.bundle file is present in AddrData, all 4 directory levels resolve to AddrData.
+        fs::write(addr_data.join("club-0.bundle"), b"UnityFS").expect("write dummy bundle");
+        assert_eq!(resolve_custom_addr_data_dir(&addr_data), Some(addr_data.clone()));
+        assert_eq!(resolve_custom_addr_data_dir(&streaming), Some(addr_data.clone()));
+        assert_eq!(resolve_custom_addr_data_dir(&fm_data), Some(addr_data.clone()));
+        assert_eq!(resolve_custom_addr_data_dir(&game_root), Some(addr_data.clone()));
+
+        // Non-existent path and regular file must return None.
+        assert_eq!(resolve_custom_addr_data_dir(&base.join("missing")), None);
+        assert_eq!(
+            resolve_custom_addr_data_dir(&addr_data.join("club-0.bundle")),
+            None
+        );
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn resolve_custom_graphics_dir_handles_direct_parent_and_missing() {
+        let base = temp_assets_test_dir("graphics_resolve");
+        let fm_user_dir = base.join("Football Manager 27");
+        let graphics_dir = fm_user_dir.join("graphics");
+        let standalone_pack = base.join("DF11_Facepack");
+        let regular_file = base.join("not_a_dir.txt");
+
+        fs::create_dir_all(&graphics_dir).expect("create graphics dir");
+        fs::create_dir_all(&standalone_pack).expect("create standalone pack dir");
+        fs::write(&regular_file, "hello").expect("create regular file");
+
+        assert_eq!(
+            resolve_custom_graphics_dir(&graphics_dir),
+            Some(graphics_dir.clone())
+        );
+        assert_eq!(
+            resolve_custom_graphics_dir(&fm_user_dir),
+            Some(graphics_dir.clone())
+        );
+        assert_eq!(
+            resolve_custom_graphics_dir(&standalone_pack),
+            Some(standalone_pack.clone())
+        );
+        assert_eq!(resolve_custom_graphics_dir(&base.join("does_not_exist")), None);
+        assert_eq!(resolve_custom_graphics_dir(&regular_file), None);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn rescan_assets_clears_image_cache_and_increments_generation() {
+        let _lock = TEST_GLOBAL_ASSET_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _restore = ConfigRestoreGuard::new();
+
+        let base = temp_assets_test_dir("rescan_live");
+        let addr_dir = base.join("AddrData");
+        let graphics_dir = base.join("graphics");
+        fs::create_dir_all(&addr_dir).expect("create dummy addr_dir");
+        fs::create_dir_all(&graphics_dir).expect("create graphics_dir");
+        // Dummy non-matching bundle so resolve_custom_addr_data_dir accepts addr_dir while keeping rescan instant.
+        fs::write(addr_dir.join("dummy.bundle"), b"not-unity").expect("write dummy bundle");
+
+        let png_v1 = encode_rgba_to_png(&[255, 0, 0, 255], 1, 1).expect("encode png v1");
+        let png_v2 = encode_rgba_to_png(&[0, 255, 0, 255], 1, 1).expect("encode png v2");
+        let png_second = encode_rgba_to_png(&[0, 0, 255, 255], 1, 1).expect("encode png 2");
+
+        fs::write(graphics_dir.join("999001.png"), &png_v1).expect("write face v1");
+        fs::write(
+            graphics_dir.join("config.xml"),
+            "<record from=\"999001\" to=\"graphics/pictures/person/999001/portrait\"/>\n",
+        )
+        .expect("write config.xml v1");
+
+        set_path_config(AssetPathConfig {
+            custom_addr_data_root: addr_dir.to_string_lossy().into_owned(),
+            custom_graphics_root: graphics_dir.to_string_lossy().into_owned(),
+        });
+
+        let status1 = rescan_assets();
+        assert_eq!(status1.custom_faces, 1);
+        assert_eq!(status1.cached_images, 0);
+        assert_eq!(
+            status1.custom_graphics_root,
+            graphics_dir.to_string_lossy()
+        );
+        assert_eq!(status1.graphics_root, graphics_dir.to_string_lossy());
+
+        // Populate both hit cache and miss cache.
+        let (bytes1, mime1) =
+            resolve_image("person", 999001, "Alpha").expect("face 999001 should resolve");
+        assert_eq!(mime1, "image/png");
+        assert_eq!(bytes1, png_v1);
+        assert!(resolve_image("person", 999002, "Beta").is_none());
+
+        {
+            let guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+            assert_eq!(guard.map.len(), 1);
+            assert_eq!(guard.order.len(), 1);
+            assert!(guard.total_bytes > 0);
+            assert_eq!(guard.misses.len(), 1);
+        }
+        assert_eq!(get_asset_status().cached_images, 1);
+
+        // Update face v1 -> v2 and add previously-missed player 999002.
+        fs::write(graphics_dir.join("999001.png"), &png_v2).expect("write face v2");
+        fs::write(graphics_dir.join("999002.png"), &png_second).expect("write face 999002");
+        fs::write(
+            graphics_dir.join("config.xml"),
+            concat!(
+                "<record from=\"999001\" to=\"graphics/pictures/person/999001/portrait\"/>\n",
+                "<record from=\"999002\" to=\"graphics/pictures/person/999002/portrait\"/>\n"
+            ),
+        )
+        .expect("write config.xml v2");
+
+        let status2 = rescan_assets();
+        assert_eq!(status2.generation, status1.generation + 1);
+        assert_eq!(status2.custom_faces, 2);
+        assert_eq!(status2.cached_images, 0);
+
+        {
+            let guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+            assert!(guard.map.is_empty());
+            assert!(guard.order.is_empty());
+            assert_eq!(guard.total_bytes, 0);
+            assert!(guard.misses.is_empty());
+        }
+
+        // Verify fresh images are served (both updated face and previously-missed UID).
+        let (bytes1_updated, _) =
+            resolve_image("person", 999001, "Alpha").expect("updated 999001 should resolve");
+        assert_eq!(bytes1_updated, png_v2);
+        let (bytes2, _) =
+            resolve_image("person", 999002, "Beta").expect("new 999002 should now resolve");
+        assert_eq!(bytes2, png_second);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn local_http_server_supports_cors_rescan_and_config_endpoints() {
+        let _lock = TEST_GLOBAL_ASSET_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _restore = ConfigRestoreGuard::new();
+
+        let base = temp_assets_test_dir("http_rescan");
+        let addr_dir = base.join("AddrData");
+        let graphics_dir = base.join("graphics");
+        fs::create_dir_all(&addr_dir).expect("create addr_dir");
+        fs::create_dir_all(&graphics_dir).expect("create graphics_dir");
+        fs::write(addr_dir.join("dummy.bundle"), b"dummy").expect("write dummy bundle");
+
+        set_path_config(AssetPathConfig {
+            custom_addr_data_root: addr_dir.to_string_lossy().into_owned(),
+            custom_graphics_root: graphics_dir.to_string_lossy().into_owned(),
+        });
+        let baseline = rescan_assets();
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
+        let addr = listener.local_addr().expect("local addr");
+
+        let send_raw = |req: &str| -> String {
+            let server_listener = listener.try_clone().expect("clone listener");
+            let server_thread = thread::spawn(move || {
+                if let Ok((stream, _)) = server_listener.accept() {
+                    handle_http_client(stream);
+                }
+            });
+            let mut client = TcpStream::connect(addr).expect("connect test server");
+            client.write_all(req.as_bytes()).expect("write request");
+            let mut resp = String::new();
+            client.read_to_string(&mut resp).expect("read response");
+            server_thread.join().expect("join server");
+            resp
+        };
+
+        // 1. OPTIONS preflight advertises POST and Content-Type.
+        let opt_resp = send_raw("OPTIONS /rescan HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        assert!(opt_resp.starts_with("HTTP/1.1 204 No Content\r\n"));
+        assert!(opt_resp.contains("Access-Control-Allow-Origin: *"));
+        assert!(opt_resp.contains("POST"));
+
+        // 2. POST /rescan increments generation and returns full AssetStatus JSON.
+        let rescan_resp = send_raw("POST /rescan HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n");
+        assert!(rescan_resp.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(rescan_resp.contains("Access-Control-Allow-Origin: *"));
+        let (_, rescan_body) = rescan_resp.split_once("\r\n\r\n").expect("split rescan resp");
+        let parsed: serde_json::Value = serde_json::from_str(rescan_body).expect("parse rescan json");
+        assert_eq!(parsed["generation"].as_u64(), Some(baseline.generation + 1));
+        assert_eq!(
+            parsed["customGraphicsRoot"].as_str(),
+            Some(graphics_dir.to_string_lossy().as_ref())
+        );
+
+        // 3. POST /config rejects invalid non-existent directory with 400 JSON.
+        let bad_payload = r#"{"customAddrDataRoot":"Z:\\fm27_definitely_nonexistent_dir_xyz","customGraphicsRoot":""}"#;
+        let bad_req = format!(
+            "POST /config HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{bad_payload}",
+            bad_payload.len()
+        );
+        let bad_resp = send_raw(&bad_req);
+        assert!(bad_resp.starts_with("HTTP/1.1 400 Bad Request\r\n"));
+        assert!(bad_resp.contains("Access-Control-Allow-Origin: *"));
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn extract_real_fm27_sample_pngs_if_installed() {
+        let _lock = TEST_GLOBAL_ASSET_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let status = get_asset_status();
         println!(
             "AssetStatus: detected={} clubs={} comps={} players={} kits={} root={}",

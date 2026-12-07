@@ -34,6 +34,15 @@ import {
   type LiveMatchResponse,
   type MomentumPoint,
 } from "../utils/liveMatch";
+import { ClubCrest, GameAvatar } from "./GameAvatar";
+
+type LiveMatchWithMeta = LiveMatchResponse & {
+  competition?: string;
+  competitionName?: string;
+  competitionUid?: number;
+  homeTeamUid?: number;
+  awayTeamUid?: number;
+};
 
 export interface LiveMatchPanelProps {
   dark: boolean;
@@ -56,14 +65,21 @@ export interface LiveMatchPanelProps {
 
 const POLL_INTERVAL_MS = 4000;
 
-function getInitials(name: string): string {
-  const parts = (name || "")
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-  if (parts.length === 0) return "FM";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+function extractUidFromRefKey(
+  refKey?: string,
+  explicitUid?: number
+): number | undefined {
+  if (
+    typeof explicitUid === "number" &&
+    Number.isFinite(explicitUid) &&
+    explicitUid > 0
+  ) {
+    return Math.trunc(explicitUid);
+  }
+  const m = refKey?.match(/_(\d+)$/);
+  if (!m) return undefined;
+  const parsed = Number(m[1]);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
 }
 
 function getRatingPillClass(rating: number, dark: boolean): string {
@@ -730,6 +746,20 @@ export function LiveMatchPanel({
   };
 
   // Telemetry values for Live View
+  const matchMeta = effectiveMatch as LiveMatchWithMeta;
+  const matchCompetition = (
+    matchMeta.competition ||
+    matchMeta.competitionName ||
+    effectiveMatch.nextMatch?.competition ||
+    (!demoMode ? liveData?.nextMatch?.competition : undefined) ||
+    ""
+  ).trim();
+  const matchCompetitionUid = extractUidFromRefKey(
+    undefined,
+    matchMeta.competitionUid
+  );
+  const homeTeamUid = extractUidFromRefKey(undefined, matchMeta.homeTeamUid);
+  const awayTeamUid = extractUidFromRefKey(undefined, matchMeta.awayTeamUid);
   const homeName = effectiveMatch.homeTeamName || clubName || "Đội nhà";
   const awayName = effectiveMatch.awayTeamName || "Đối thủ";
   const managedName = isHomeManaged ? homeName : awayName;
@@ -899,6 +929,24 @@ export function LiveMatchPanel({
         <>
           {/* 2. Broadcast Scoreboard + Live xG */}
           <section className="surface-hero rounded-2xl p-3.5 space-y-3">
+            {/* Competition Logo Header Badge */}
+            {matchCompetition && (
+              <div className="flex items-center justify-center">
+                <span className="surface-well inline-flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-full max-w-full">
+                  <GameAvatar
+                    uid={matchCompetitionUid}
+                    kind="competition"
+                    name={matchCompetition}
+                    size="sm"
+                    dark={dark}
+                  />
+                  <span className="text-[11px] font-bold ink-primary truncate">
+                    {matchCompetition}
+                  </span>
+                </span>
+              </div>
+            )}
+
             {/* Period & Pulsing Minute Header */}
             <div className="flex items-center justify-between gap-2">
               <span className="text-[10.5px] font-bold uppercase tracking-wider ink-secondary">
@@ -927,11 +975,14 @@ export function LiveMatchPanel({
               <div className="flex flex-col items-center text-center gap-1 min-w-0">
                 <div className="w-9 h-9 rounded-xl surface-elevated flex items-center justify-center shrink-0 overflow-hidden">
                   {renderAvatar ? (
-                    renderAvatar(0, homeName, "club")
+                    renderAvatar(homeTeamUid ?? 0, homeName, "club")
                   ) : (
-                    <span className="text-[11px] font-extrabold text-accent">
-                      {getInitials(homeName)}
-                    </span>
+                    <ClubCrest
+                      uid={homeTeamUid}
+                      name={homeName}
+                      size="sm"
+                      dark={dark}
+                    />
                   )}
                 </div>
                 <span className="text-[11.5px] font-bold ink-primary leading-tight line-clamp-2 w-full">
@@ -961,11 +1012,14 @@ export function LiveMatchPanel({
               <div className="flex flex-col items-center text-center gap-1 min-w-0">
                 <div className="w-9 h-9 rounded-xl surface-elevated flex items-center justify-center shrink-0 overflow-hidden">
                   {renderAvatar ? (
-                    renderAvatar(0, awayName, "club")
+                    renderAvatar(awayTeamUid ?? 0, awayName, "club")
                   ) : (
-                    <span className="text-[11px] font-extrabold ink-secondary">
-                      {getInitials(awayName)}
-                    </span>
+                    <ClubCrest
+                      uid={awayTeamUid}
+                      name={awayName}
+                      size="sm"
+                      dark={dark}
+                    />
                   )}
                 </div>
                 <span className="text-[11.5px] font-bold ink-primary leading-tight line-clamp-2 w-full">
@@ -1282,6 +1336,9 @@ export function LiveMatchPanel({
                     !demoMode &&
                     !p.refKey.startsWith("demo_");
                   const cond = Math.max(0, Math.min(100, Math.round(p.condition)));
+                  const resolvedPlayerUid = extractUidFromRefKey(p.refKey, p.uid);
+                  const isRealPlayer =
+                    Boolean(resolvedPlayerUid) && !p.refKey.startsWith("demo_");
 
                   return (
                     <div
@@ -1292,11 +1349,25 @@ export function LiveMatchPanel({
                     >
                       {/* Left: Avatar + Pos + Name + Events */}
                       <div className="flex items-center gap-2 min-w-0 flex-1">
-                        {renderAvatar && p.uid > 0 && !demoMode && (
-                          <div className="w-6 h-6 rounded-lg overflow-hidden shrink-0 surface-elevated flex items-center justify-center">
-                            {renderAvatar(p.uid, p.name, "person")}
-                          </div>
-                        )}
+                        {isRealPlayer &&
+                          (renderAvatar ? (
+                            <div className="w-7 h-7 rounded-full overflow-hidden shrink-0 flex items-center justify-center">
+                              {renderAvatar(
+                                resolvedPlayerUid ?? 0,
+                                p.name,
+                                "person"
+                              )}
+                            </div>
+                          ) : (
+                            <GameAvatar
+                              uid={resolvedPlayerUid}
+                              refKey={p.refKey}
+                              name={p.name}
+                              kind="person"
+                              size="xs"
+                              dark={dark}
+                            />
+                          ))}
 
                         <span className="text-[9.5px] font-extrabold px-1.5 py-0.5 rounded-md surface-elevated ink-secondary shrink-0 min-w-[30px] text-center">
                           {p.position || "—"}
@@ -1532,17 +1603,38 @@ export function LiveMatchPanel({
                   </span>
                 </div>
 
-                <div className="text-[13px] font-extrabold ink-primary">
-                  {clubName || "CLB của bạn"}{" "}
-                  <span className="ink-muted font-semibold mx-1">vs</span>{" "}
-                  {effectiveMatch.nextMatch.opponent}
+                <div className="flex items-center gap-1.5 text-[13px] font-extrabold ink-primary min-w-0 flex-wrap">
+                  <ClubCrest
+                    name={clubName || "CLB của bạn"}
+                    size="xs"
+                    dark={dark}
+                  />
+                  <span className="truncate">{clubName || "CLB của bạn"}</span>
+                  <span className="ink-muted font-semibold mx-0.5 shrink-0">
+                    vs
+                  </span>
+                  <ClubCrest
+                    name={effectiveMatch.nextMatch.opponent}
+                    size="xs"
+                    dark={dark}
+                  />
+                  <span className="truncate">
+                    {effectiveMatch.nextMatch.opponent}
+                  </span>
                 </div>
 
                 <div className="flex items-center flex-wrap gap-3 text-[10.5px] ink-secondary">
                   {effectiveMatch.nextMatch.competition && (
-                    <span className="inline-flex items-center gap-1">
-                      <Shield className="w-3 h-3 text-accent shrink-0" />
-                      {effectiveMatch.nextMatch.competition}
+                    <span className="inline-flex items-center gap-1.5 min-w-0">
+                      <GameAvatar
+                        kind="competition"
+                        name={effectiveMatch.nextMatch.competition}
+                        size="xs"
+                        dark={dark}
+                      />
+                      <span className="truncate">
+                        {effectiveMatch.nextMatch.competition}
+                      </span>
                     </span>
                   )}
                   {effectiveMatch.nextMatch.date && (

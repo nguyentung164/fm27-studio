@@ -18,7 +18,6 @@ import {
   Radar,
   RefreshCw,
   RotateCcw,
-  Shield,
   ShieldAlert,
   Sparkles,
   Trash2,
@@ -29,6 +28,7 @@ import {
   Zap,
 } from "lucide-react";
 import type { ClubAuditPlayer, SquadPlayer } from "../types";
+import { ClubCrest, GameAvatar } from "./GameAvatar";
 import {
   buildFallbackFixturesFromSquad,
   buildRotationPlan,
@@ -210,35 +210,21 @@ function DifficultyDots({
   );
 }
 
-function FallbackAvatar({
-  name,
-  kind,
-  dark,
-}: {
-  name: string;
-  kind: "person" | "club";
-  dark: boolean;
-}) {
-  const initials = (name || "?")
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((w) => w[0]?.toUpperCase() ?? "")
-    .join("");
-
-  return (
-    <div
-      className={`w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 ${
-        kind === "club"
-          ? dark
-            ? "bg-sky-500/18 text-sky-300"
-            : "bg-sky-500/14 text-sky-700"
-          : "surface-elevated ink-secondary"
-      }`}
-    >
-      {initials || "?"}
-    </div>
-  );
+function extractUidFromRefKey(
+  refKey?: string,
+  explicitUid?: number
+): number | undefined {
+  if (
+    typeof explicitUid === "number" &&
+    Number.isFinite(explicitUid) &&
+    explicitUid > 0
+  ) {
+    return Math.trunc(explicitUid);
+  }
+  const m = refKey?.match(/_(\d+)$/);
+  if (!m) return undefined;
+  const parsed = Number(m[1]);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -451,19 +437,62 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
   const overrideCount = Object.keys(tierOverrides).length;
   const peakCongestion = rotationPlan.schedule.peakCongestion;
 
-  const renderPersonAvatar = (uid: number, name: string) =>
-    renderAvatar ? (
-      renderAvatar(uid, name, "person")
-    ) : (
-      <FallbackAvatar name={name} kind="person" dark={dark} />
-    );
+  const readinessUidMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const p of effectiveSquadReadiness) {
+      if (p.refKey && p.uid > 0) {
+        map.set(p.refKey, p.uid);
+      }
+    }
+    return map;
+  }, [effectiveSquadReadiness]);
 
-  const renderClubAvatar = (uid: number, name: string) =>
-    renderAvatar ? (
-      renderAvatar(uid, name, "club")
+  const peakCongestionCompetitions = useMemo(() => {
+    if (!peakCongestion) return [] as string[];
+    const idSet = new Set(peakCongestion.fixtureIds);
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const m of rotationPlan.matches) {
+      if (!idSet.has(m.fixture.id)) continue;
+      const comp = (m.fixture.competition || "").trim();
+      if (comp && !seen.has(comp)) {
+        seen.add(comp);
+        list.push(comp);
+      }
+    }
+    return list;
+  }, [peakCongestion, rotationPlan.matches]);
+
+  const renderPersonAvatar = (uid: number, name: string, refKey?: string) => {
+    const resolvedUid = extractUidFromRefKey(refKey, uid);
+    return renderAvatar ? (
+      renderAvatar(resolvedUid ?? 0, name, "person")
     ) : (
-      <FallbackAvatar name={name} kind="club" dark={dark} />
+      <GameAvatar
+        uid={resolvedUid}
+        refKey={refKey}
+        name={name}
+        kind="person"
+        size="sm"
+        dark={dark}
+      />
     );
+  };
+
+  const renderClubAvatar = (uid: number, name: string, refKey?: string) => {
+    const resolvedUid = extractUidFromRefKey(refKey, uid);
+    return renderAvatar ? (
+      renderAvatar(resolvedUid ?? 0, name, "club")
+    ) : (
+      <ClubCrest
+        uid={resolvedUid}
+        refKey={refKey}
+        name={name}
+        size="sm"
+        dark={dark}
+      />
+    );
+  };
 
   return (
     <div className="h-full overflow-y-auto px-5 py-5 space-y-5">
@@ -477,9 +506,9 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
                 Kế hoạch Xoay tua A/B
               </span>
               {effectiveClubName && (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium surface-elevated ink-primary">
-                  <Shield className="w-3 h-3 text-accent" />
-                  {effectiveClubName}
+                <span className="inline-flex items-center gap-1.5 pl-1.5 pr-2.5 py-0.5 rounded-full text-[11px] font-medium surface-elevated ink-primary max-w-full">
+                  <ClubCrest name={effectiveClubName} size="xs" dark={dark} />
+                  <span className="truncate">{effectiveClubName}</span>
                 </span>
               )}
               {effectiveGameDate && (
@@ -632,9 +661,17 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
                   key={preset.id}
                   type="button"
                   onClick={() => setSimDraft({ ...preset.draft })}
-                  className="btn-tonal px-2.5 py-1 rounded-lg text-[11px] cursor-pointer"
+                  className="btn-tonal inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] cursor-pointer"
                 >
-                  {preset.label}
+                  {preset.draft.competition && (
+                    <GameAvatar
+                      kind="competition"
+                      name={preset.draft.competition}
+                      size="xs"
+                      dark={dark}
+                    />
+                  )}
+                  <span>{preset.label}</span>
                 </button>
               ))}
               <button
@@ -812,36 +849,61 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
               }`}
             />
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {peakCongestion ? (
-              <>
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              {peakCongestion ? (
+                <>
+                  <span
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold tabular-nums ${
+                      peakCongestion.severity === "critical"
+                        ? dark
+                          ? "bg-rose-500/22 text-rose-300"
+                          : "bg-rose-500/15 text-rose-700"
+                        : dark
+                        ? "bg-amber-500/22 text-amber-300"
+                        : "bg-amber-500/15 text-amber-700"
+                    }`}
+                  >
+                    {peakCongestion.label}
+                  </span>
+                  <span className="text-[11px] ink-muted tabular-nums">
+                    {rotationPlan.schedule.shortRestCount} trận nghỉ ≤3 ngày
+                  </span>
+                </>
+              ) : (
                 <span
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold tabular-nums ${
-                    peakCongestion.severity === "critical"
-                      ? dark
-                        ? "bg-rose-500/22 text-rose-300"
-                        : "bg-rose-500/15 text-rose-700"
-                      : dark
-                      ? "bg-amber-500/22 text-amber-300"
-                      : "bg-amber-500/15 text-amber-700"
+                  className={`inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold ${
+                    dark
+                      ? "bg-emerald-500/18 text-emerald-300"
+                      : "bg-emerald-500/14 text-emerald-700"
                   }`}
                 >
-                  {peakCongestion.label}
+                  {rotationPlan.matches.length > 0 ? "Lịch thoáng" : "Chưa có lịch"}
                 </span>
-                <span className="text-[11px] ink-muted tabular-nums">
-                  {rotationPlan.schedule.shortRestCount} trận nghỉ ≤3 ngày
-                </span>
-              </>
-            ) : (
-              <span
-                className={`inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold ${
-                  dark
-                    ? "bg-emerald-500/18 text-emerald-300"
-                    : "bg-emerald-500/14 text-emerald-700"
-                }`}
-              >
-                {rotationPlan.matches.length > 0 ? "Lịch thoáng" : "Chưa có lịch"}
-              </span>
+              )}
+            </div>
+            {peakCongestionCompetitions.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1 min-w-0">
+                {peakCongestionCompetitions.slice(0, 2).map((comp) => (
+                  <span
+                    key={comp}
+                    className="inline-flex items-center gap-1 pl-1 pr-2 py-0.5 rounded-full surface-well text-[10px] font-medium ink-secondary max-w-full"
+                  >
+                    <GameAvatar
+                      kind="competition"
+                      name={comp}
+                      size="xs"
+                      dark={dark}
+                    />
+                    <span className="truncate">{comp}</span>
+                  </span>
+                ))}
+                {peakCongestionCompetitions.length > 2 && (
+                  <span className="px-1.5 py-0.5 rounded-full surface-well text-[10px] font-semibold ink-muted tabular-nums">
+                    +{peakCongestionCompetitions.length - 2}
+                  </span>
+                )}
+              </div>
             )}
           </div>
         </div>
@@ -1094,13 +1156,14 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
                       </div>
 
                       {/* Opponent Row */}
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="flex items-center justify-between gap-2 min-w-0">
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
                           {renderClubAvatar(
                             fx.opponentUid || 0,
-                            fx.opponentName
+                            fx.opponentName || "Đối thủ",
+                            fx.opponentRefKey
                           )}
-                          <div className="min-w-0">
+                          <div className="min-w-0 flex-1">
                             {fx.opponentRefKey ? (
                               <button
                                 type="button"
@@ -1112,7 +1175,7 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
                                     "club"
                                   );
                                 }}
-                                className="text-sm font-bold ink-primary hover:text-accent truncate block text-left cursor-pointer"
+                                className="text-sm font-bold ink-primary hover:text-accent truncate block max-w-full text-left cursor-pointer"
                               >
                                 {fx.opponentName || "Đối thủ"}
                               </button>
@@ -1121,9 +1184,19 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
                                 {fx.opponentName || "Đối thủ"}
                               </div>
                             )}
-                            <div className="text-[11px] ink-secondary truncate">
-                              {fx.competition}
-                              {fx.stage ? ` • ${fx.stage}` : ""}
+                            <div className="flex items-center gap-1.5 min-w-0 mt-0.5">
+                              {fx.competition && (
+                                <GameAvatar
+                                  kind="competition"
+                                  name={fx.competition}
+                                  size="xs"
+                                  dark={dark}
+                                />
+                              )}
+                              <span className="text-[11px] ink-secondary truncate min-w-0">
+                                {fx.competition}
+                                {fx.stage ? ` • ${fx.stage}` : ""}
+                              </span>
                             </div>
                           </div>
                         </div>
@@ -1272,12 +1345,35 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
             {selectedMatch && selectedMatch.starters.length > 0 && (
               <div className="surface-well rounded-xl p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Zap className="w-4 h-4 text-accent" />
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <Zap className="w-4 h-4 text-accent shrink-0" />
+                    <ClubCrest
+                      uid={extractUidFromRefKey(
+                        selectedMatch.fixture.opponentRefKey,
+                        selectedMatch.fixture.opponentUid
+                      )}
+                      refKey={selectedMatch.fixture.opponentRefKey}
+                      name={selectedMatch.fixture.opponentName || "Đối thủ"}
+                      size="xs"
+                      dark={dark}
+                    />
                     <span className="text-xs font-bold ink-primary">
                       Dự kiến đá chính vs {selectedMatch.fixture.opponentName} (
                       {formatFixtureDateShort(selectedMatch.fixture.date)})
                     </span>
+                    {selectedMatch.fixture.competition && (
+                      <span className="inline-flex items-center gap-1 pl-1 pr-2 py-0.5 rounded-full text-[10px] font-medium surface-card ink-secondary max-w-full">
+                        <GameAvatar
+                          kind="competition"
+                          name={selectedMatch.fixture.competition}
+                          size="xs"
+                          dark={dark}
+                        />
+                        <span className="truncate max-w-[160px]">
+                          {selectedMatch.fixture.competition}
+                        </span>
+                      </span>
+                    )}
                     <span
                       className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${getTierBadgeClass(
                         selectedMatch.activeTier,
@@ -1303,45 +1399,61 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-2">
-                  {selectedMatch.starters.map((st) => (
-                    <button
-                      key={st.refKey}
-                      type="button"
-                      onClick={() => onOpenEntity(st.refKey, st.name, "person")}
-                      className="surface-card-interactive rounded-xl p-2.5 text-left space-y-1.5 cursor-pointer"
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <span
-                          className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${getLineBadgeClass(
-                            st.line,
-                            dark
-                          )}`}
-                        >
-                          {st.line}
-                        </span>
-                        <span className="text-[10px] font-mono-code ink-muted tabular-nums">
-                          CA {st.ca}
-                        </span>
-                      </div>
-                      <div className="text-xs font-semibold ink-primary truncate">
-                        {st.name}
-                      </div>
-                      <div className="flex items-center justify-between text-[10px] tabular-nums">
-                        <span
-                          className={getConditionTextClass(
-                            st.projectedPreCondition,
-                            dark
+                  {selectedMatch.starters.map((st) => {
+                    const starterUid = extractUidFromRefKey(
+                      st.refKey,
+                      readinessUidMap.get(st.refKey)
+                    );
+                    return (
+                      <button
+                        key={st.refKey}
+                        type="button"
+                        onClick={() => onOpenEntity(st.refKey, st.name, "person")}
+                        className="surface-card-interactive rounded-xl p-2.5 text-left space-y-1.5 cursor-pointer min-w-0"
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${getLineBadgeClass(
+                              st.line,
+                              dark
+                            )}`}
+                          >
+                            {st.line}
+                          </span>
+                          <span className="text-[10px] font-mono-code ink-muted tabular-nums">
+                            CA {st.ca}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <GameAvatar
+                            uid={starterUid}
+                            refKey={st.refKey}
+                            name={st.name}
+                            kind="person"
+                            size="xs"
+                            dark={dark}
+                          />
+                          <span className="text-xs font-semibold ink-primary truncate min-w-0">
+                            {st.name}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between text-[10px] tabular-nums">
+                          <span
+                            className={getConditionTextClass(
+                              st.projectedPreCondition,
+                              dark
+                            )}
+                          >
+                            {st.projectedPreCondition}% →{" "}
+                            {st.projectedPostCondition}%
+                          </span>
+                          {st.riskFlag && (
+                            <AlertTriangle className="w-3 h-3 text-rose-500 shrink-0" />
                           )}
-                        >
-                          {st.projectedPreCondition}% →{" "}
-                          {st.projectedPostCondition}%
-                        </span>
-                        {st.riskFlag && (
-                          <AlertTriangle className="w-3 h-3 text-rose-500 shrink-0" />
-                        )}
-                      </div>
-                    </button>
-                  ))}
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -1385,7 +1497,11 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
                     : "bg-amber-500/10 hover:bg-amber-500/15"
                 }`}
               >
-                {renderPersonAvatar(alert.player.uid, alert.player.name)}
+                {renderPersonAvatar(
+                  alert.player.uid,
+                  alert.player.name,
+                  alert.player.refKey
+                )}
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold ink-primary truncate">
@@ -1546,7 +1662,7 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
                   }
                   className="surface-well hover:surface-elevated rounded-xl p-3 flex items-center gap-3 text-left cursor-pointer transition-colors"
                 >
-                  {renderPersonAvatar(entry.player.uid, entry.player.name)}
+                  {renderPersonAvatar(entry.player.uid, entry.player.name, entry.player.refKey)}
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold ink-primary truncate">
@@ -1583,7 +1699,7 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
                 }
                 className="surface-well hover:surface-elevated rounded-xl p-3 flex items-center gap-3 text-left cursor-pointer transition-colors"
               >
-                {renderPersonAvatar(entry.player.uid, entry.player.name)}
+                {renderPersonAvatar(entry.player.uid, entry.player.name, entry.player.refKey)}
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold ink-primary truncate">
@@ -1637,7 +1753,11 @@ function TeamSheetCard({
     name: string,
     kind?: "person" | "club"
   ) => void;
-  renderPersonAvatar: (uid: number, name: string) => React.ReactNode;
+  renderPersonAvatar: (
+    uid: number,
+    name: string,
+    refKey?: string
+  ) => React.ReactNode;
 }) {
   const pillCls =
     accentTone === "emerald"
@@ -1756,7 +1876,7 @@ function TeamSheetCard({
                 {entry.assignedLine}
               </span>
 
-              {renderPersonAvatar(entry.player.uid, entry.player.name)}
+              {renderPersonAvatar(entry.player.uid, entry.player.name, entry.player.refKey)}
 
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">

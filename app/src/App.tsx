@@ -1,4 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   AlertCircle,
   AlertTriangle,
@@ -17,6 +25,7 @@ import {
   Gem,
   GitCompareArrows,
   HeartHandshake,
+  Image as ImageIcon,
   Info,
   LayoutDashboard,
   Minus,
@@ -38,34 +47,15 @@ import {
   Zap,
 } from "lucide-react";
 import { bridgeApi, DEFAULT_SETTINGS, desktopApi } from "./api";
-import { BargainHunterView } from "./components/BargainHunterView";
-import {
-  ChangeConfirmModal,
-  type ChangeConfirmItem,
-  type ChangeConfirmRequest,
+import type {
+  ChangeConfirmItem,
+  ChangeConfirmRequest,
 } from "./components/ChangeConfirmModal";
-import { CompareView } from "./components/CompareView";
 import { DashboardView } from "./components/DashboardView";
-import { DatabaseView } from "./components/DatabaseView";
-import { DataHubView } from "./components/DataHubView";
-import { DynamicsView } from "./components/DynamicsView";
-import { EntityEditor } from "./components/EntityEditor";
-import { FinanceRadarView } from "./components/FinanceRadarView";
-import { FixturePlannerView } from "./components/FixturePlannerView";
-import { FreezeView } from "./components/FreezeView";
 import { ClubCrest, GameAvatar } from "./components/GameAvatar";
-import { LiveMatchPanel } from "./components/LiveMatchPanel";
-import { MatchdayHud } from "./components/MatchdayHud";
-import { OppositionScoutView } from "./components/OppositionScoutView";
-import { QuickActionsView } from "./components/QuickActionsView";
-import { SpotlightModal } from "./components/SpotlightModal";
-import { SquadView } from "./components/SquadView";
-import { TacticalFitView } from "./components/TacticalFitView";
-import { VaultView } from "./components/VaultView";
-import {
-  buildFallbackBargainsFromScan,
-  type BargainMode,
-} from "./utils/bargains";
+import { useAnalyticsCache } from "./hooks/useAnalyticsCache";
+import { useToastQueue } from "./hooks/useToastQueue";
+import type { BargainMode } from "./utils/bargains";
 import type {
   ActionLogEntry,
   BatchSetFieldResultItem,
@@ -105,11 +95,41 @@ import type {
   VaultRecord,
   YouthIntakeInfo,
 } from "./types";
-import type { ClubAuditIssue } from "./utils/clubAudit";
 import {
-  COACHING_CATEGORIES,
-  type CoachingCategoryId,
-} from "./utils/coachingCalc";
+  ACCENT_THEMES,
+  COACH_CATEGORY_BY_ID,
+  adaptEntityToSquad,
+  adaptOppositionPlayerToSquad,
+  adaptSimilarMatchToSquad,
+  applyWrittenFieldState,
+  areDraftRecordsEqual,
+  batchResponseHasSessionEvicted,
+  buildCoachBoostEdits,
+  buildFieldChangeConfirmItem,
+  buildLoadActionKey,
+  classifySquadLine,
+  findMatchingLiveField,
+  findRemappedTableCell,
+  getConfirmEntityBadge,
+  inferUidFromRefKey,
+  isBooleanField,
+  isBridgeV1,
+  isClubBalanceField,
+  isClubTransferBudgetField,
+  isConnectionOrTimeoutError,
+  isCurrentAbilityField,
+  isInverseFreezeField,
+  isNumericFieldKind,
+  isPotentialAbilityField,
+  isSessionEvictedError,
+  parseAndClampNumericField,
+  sanitizeOutgoingFieldValue,
+  syncEntitySummary,
+  type MassEditMode,
+  type TeamScopeState,
+} from "./utils/appHelpers";
+import type { ClubAuditIssue } from "./utils/clubAudit";
+import type { CoachingCategoryId } from "./utils/coachingCalc";
 import {
   captureEntitySnapshot,
   getPlayerDevSnapshots,
@@ -126,919 +146,155 @@ import {
   isRecommendedCaField,
   isWritableGameDate,
   normalizeComparableValue,
-  normalizeHexColor,
   setLiveNationMap,
   shiftIsoDateYears,
 } from "./utils/fieldMeta";
 import { matchPresetToFields, normalizePresetCategory } from "./utils/presets";
 import {
-  cleanPathLabel,
   extractCurrencySymbol,
   formatMoney,
   normalizeBoolString,
   normalizeSearch,
 } from "./utils/text";
 
-const ACCENT_THEMES: Array<{ id: ThemeAccent; label: string; swatch: string }> = [
-  { id: "emerald", label: "Pitch Emerald", swatch: "#22d36b" },
-  { id: "sapphire", label: "Sapphire Blue", swatch: "#3b93ff" },
-  { id: "gold", label: "Champions Gold", swatch: "#f4b731" },
-  { id: "crimson", label: "Club Crimson", swatch: "#ff4d57" },
-];
+// Code-split secondary views & modals (keeps DashboardView eager for zero startup waterfall)
+const AssetSettingsModal = lazy(() =>
+  import("./components/AssetSettingsModal").then((m) => ({
+    default: m.AssetSettingsModal,
+  }))
+);
+const BargainHunterView = lazy(() =>
+  import("./components/BargainHunterView").then((m) => ({
+    default: m.BargainHunterView,
+  }))
+);
+const ChangeConfirmModal = lazy(() =>
+  import("./components/ChangeConfirmModal").then((m) => ({
+    default: m.ChangeConfirmModal,
+  }))
+);
+const CompareView = lazy(() =>
+  import("./components/CompareView").then((m) => ({ default: m.CompareView }))
+);
+const DatabaseView = lazy(() =>
+  import("./components/DatabaseView").then((m) => ({ default: m.DatabaseView }))
+);
+const DataHubView = lazy(() =>
+  import("./components/DataHubView").then((m) => ({ default: m.DataHubView }))
+);
+const DynamicsView = lazy(() =>
+  import("./components/DynamicsView").then((m) => ({ default: m.DynamicsView }))
+);
+const EntityEditor = lazy(() =>
+  import("./components/EntityEditor").then((m) => ({ default: m.EntityEditor }))
+);
+const FinanceRadarView = lazy(() =>
+  import("./components/FinanceRadarView").then((m) => ({
+    default: m.FinanceRadarView,
+  }))
+);
+const FixturePlannerView = lazy(() =>
+  import("./components/FixturePlannerView").then((m) => ({
+    default: m.FixturePlannerView,
+  }))
+);
+const FreezeView = lazy(() =>
+  import("./components/FreezeView").then((m) => ({ default: m.FreezeView }))
+);
+const LiveMatchPanel = lazy(() =>
+  import("./components/LiveMatchPanel").then((m) => ({
+    default: m.LiveMatchPanel,
+  }))
+);
+const MatchdayHud = lazy(() =>
+  import("./components/MatchdayHud").then((m) => ({ default: m.MatchdayHud }))
+);
+const OppositionScoutView = lazy(() =>
+  import("./components/OppositionScoutView").then((m) => ({
+    default: m.OppositionScoutView,
+  }))
+);
+const QuickActionsView = lazy(() =>
+  import("./components/QuickActionsView").then((m) => ({
+    default: m.QuickActionsView,
+  }))
+);
+const SpotlightModal = lazy(() =>
+  import("./components/SpotlightModal").then((m) => ({
+    default: m.SpotlightModal,
+  }))
+);
+const SquadView = lazy(() =>
+  import("./components/SquadView").then((m) => ({ default: m.SquadView }))
+);
+const TacticalFitView = lazy(() =>
+  import("./components/TacticalFitView").then((m) => ({
+    default: m.TacticalFitView,
+  }))
+);
+const VaultView = lazy(() =>
+  import("./components/VaultView").then((m) => ({ default: m.VaultView }))
+);
 
-function getConfirmEntityBadge(ent: EntityResponse): string {
-  const kindLabel =
-    ent.kind === "club"
-      ? "Câu lạc bộ"
-      : ent.kind === "competition"
-      ? "Giải đấu"
-      : ent.kind === "nation"
-      ? "Quốc gia"
-      : ent.kind === "national_team"
-      ? "Đội tuyển QG"
-      : ent.isPlayer
-      ? "Cầu thủ"
-      : "HLV / Nhân sự";
-  return ent.uid > 0 ? `${kindLabel} · UID #${ent.uid}` : kindLabel;
-}
-
-function buildFieldChangeConfirmItem(
-  field: FieldItem,
-  nextValue: string,
-  currencySymbol: string,
-  idOverride?: string
-): ChangeConfirmItem {
-  const beforeDisplay = formatFieldDisplay(field, field.value, currencySymbol);
-  const afterDisplay = formatFieldDisplay(field, nextValue, currencySymbol);
-  const cleanedPath = cleanPathLabel(field.path);
-  const subLabel =
-    cleanedPath && cleanedPath.toLowerCase() !== field.name.toLowerCase()
-      ? cleanedPath
-      : undefined;
-
-  let deltaText: string | undefined;
-  let deltaTone: ChangeConfirmItem["deltaTone"] = "neutral";
-
-  const isNumericField =
-    field.kind === "number" ||
-    field.semanticType === "attr20" ||
-    field.semanticType === "ability200" ||
-    field.semanticType === "reputation10k" ||
-    field.semanticType === "currency" ||
-    field.semanticType === "wage" ||
-    field.semanticType === "fitness10k" ||
-    field.semanticType === "fatigue" ||
-    field.semanticType === "percentage";
-
-  if (isNumericField) {
-    const oldNum = Number(String(field.value ?? "").trim());
-    const newNum = Number(String(nextValue ?? "").trim());
-    if (Number.isFinite(oldNum) && Number.isFinite(newNum) && oldNum !== newNum) {
-      const diff = newNum - oldNum;
-      const sign = diff > 0 ? "+" : "−";
-      deltaTone = diff > 0 ? "positive" : "negative";
-
-      if (field.semanticType === "currency") {
-        deltaText = `${sign}${formatMoney(Math.abs(diff), currencySymbol)}`;
-      } else if (field.semanticType === "wage") {
-        deltaText = `${sign}${formatMoney(Math.abs(diff), currencySymbol)}/w`;
-      } else if (field.semanticType === "fitness10k") {
-        const pctDiff =
-          Math.abs(oldNum) > 100 || Math.abs(newNum) > 100
-            ? Math.round(Math.abs(diff) / 100)
-            : Math.round(Math.abs(diff));
-        if (pctDiff > 0) {
-          deltaText = `${sign}${pctDiff}%`;
-        }
-      } else if (field.semanticType === "percentage") {
-        deltaText = `${sign}${Math.round(Math.abs(diff))}%`;
-      } else {
-        const abs = Math.abs(diff);
-        deltaText = `${sign}${
-          Number.isInteger(abs) ? abs.toLocaleString("en-US") : abs.toFixed(1)
-        }`;
-      }
-    }
-  }
-
-  let beforeColorHex: string | undefined;
-  let afterColorHex: string | undefined;
-  if (field.semanticType === "color") {
-    beforeColorHex = normalizeHexColor(field.value) ?? undefined;
-    afterColorHex = normalizeHexColor(nextValue) ?? undefined;
-  }
-
-  return {
-    id: idOverride ?? field.id,
-    label: field.name,
-    subLabel,
-    beforeDisplay: beforeDisplay || "—",
-    afterDisplay: afterDisplay || "—",
-    deltaText,
-    deltaTone,
-    beforeColorHex,
-    afterColorHex,
-  };
-}
-
-type MassEditMode =
-  | { type: "boost_ca_pa"; delta: number }
-  | { type: "pa_190" }
-  | { type: "peak_fitness" }
-  | { type: "extend_contract"; years: number }
-  | { type: "heal_injuries" }
-  | { type: "remove_bans" }
-  | { type: "club_boost_budget"; amount: number }
-  | { type: "preset"; preset: PresetItem };
-
-type TeamScopeState = {
-  scope: "first" | "loaned" | "youth" | "staff";
-  teamIndex?: number;
-};
-
-const PRIMARY_REP_RX =
-  /^(reputation|danh tieng|current reputation|danh tieng hien tai)$/i;
-const BUDGET_EXCLUDE_RX =
-  /\b(remaining|con lai|phan tram|percentage|next season|mua sau)\b/i;
-
-function buildLoadActionKey(
-  params: { target?: string; refKey?: string },
-  nextTab: NavTab
-): string {
-  return `load::${nextTab}::${params.target ?? ""}::${params.refKey ?? ""}`;
-}
-
-function isBridgeV1(version?: string): boolean {
-  if (!version) return true;
-  const major = parseInt(version.trim().split(".")[0] || "", 10);
-  return Number.isNaN(major) || major < 2;
-}
-
-function inferUidFromRefKey(refKey?: string): number {
-  if (!refKey) return 0;
-  const m = refKey.trim().match(/^(?:c|p|comp|nat|ntc)_(\d+)(?:_.*)?$/i);
-  return m ? Number(m[1]) : 0;
-}
-
-function isPotentialAbilityField(f: FieldItem): boolean {
-  if (f.semanticType !== "ability200") return false;
-  const n = normalizeSearch(f.name);
-  if (/\b(danh gia|judg\w*)\b/i.test(n)) return false;
-  return /\b(potential|tiem nang|pa)\b/i.test(n) && !isRecommendedCaField(f);
-}
-
-function isCurrentAbilityField(f: FieldItem): boolean {
-  const n = normalizeSearch(f.name);
+function ViewLoadingFallback({ label }: { label?: string }) {
   return (
-    f.semanticType === "ability200" &&
-    !isPotentialAbilityField(f) &&
-    !isRecommendedCaField(f) &&
-    /\b(current|hien tai|ca)\b/i.test(n)
+    <div
+      role="status"
+      aria-live="polite"
+      className="animate-enter space-y-4 py-1"
+    >
+      <div className="surface-card rounded-2xl p-5 flex items-center justify-between gap-4">
+        <div className="space-y-2.5 flex-1 min-w-0">
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-accent animate-pulse shrink-0" />
+            <span className="text-[11.5px] font-semibold ink-secondary truncate">
+              {label ? `Đang mở ${label}...` : "Đang tải phân hệ..."}
+            </span>
+          </div>
+          <div className="skeleton h-6 w-56 rounded-lg" />
+          <div className="skeleton h-3.5 w-80 max-w-full rounded-md opacity-75" />
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="skeleton h-8 w-24 rounded-xl" />
+          <div className="skeleton h-8 w-24 rounded-xl" />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="surface-card rounded-2xl p-4 space-y-2.5">
+            <div className="skeleton h-3 w-20 rounded-md opacity-75" />
+            <div className="skeleton h-6 w-28 rounded-lg" />
+            <div className="skeleton h-2.5 w-24 rounded-md opacity-60" />
+          </div>
+        ))}
+      </div>
+
+      <div className="surface-card rounded-2xl p-5 space-y-3">
+        <div className="skeleton h-4 w-44 rounded-md" />
+        <div className="space-y-2 pt-1">
+          {[0, 1, 2, 3, 4].map((i) => (
+            <div key={i} className="skeleton h-10 w-full rounded-xl opacity-80" />
+          ))}
+        </div>
+      </div>
+    </div>
   );
 }
 
-function isBooleanField(f: FieldItem): boolean {
+function HudLoadingFallback() {
   return (
-    f.kind === "boolean" || f.kind === "bool" || f.semanticType === "boolean"
+    <div
+      role="status"
+      aria-live="polite"
+      className="h-full w-full surface-canvas flex flex-col items-center justify-center gap-2.5 p-4"
+    >
+      <span className="w-2.5 h-2.5 rounded-full bg-accent animate-pulse" />
+      <span className="text-[12px] font-semibold ink-secondary">
+        Đang mở Matchday HUD...
+      </span>
+    </div>
   );
-}
-
-function isDateField(f: FieldItem): boolean {
-  return f.kind === "date" || f.semanticType === "date";
-}
-
-function isColorField(f: FieldItem): boolean {
-  return f.kind === "color" || f.semanticType === "color";
-}
-
-function isClubBalanceField(f: FieldItem): boolean {
-  if (f.semanticType !== "currency" && f.kind !== "cash") return false;
-  const normName = normalizeSearch(f.name);
-  return (
-    /\b(so du|overall balance|balance)\b/i.test(normName) &&
-    !/transfer|chuyen nhuong|wage|luong/i.test(normName) &&
-    !BUDGET_EXCLUDE_RX.test(normName)
-  );
-}
-
-function isClubTransferBudgetField(f: FieldItem): boolean {
-  if (f.semanticType !== "currency" && f.kind !== "cash") return false;
-  const normName = normalizeSearch(f.name);
-  return (
-    /\b(ngan sach chuyen nhuong|transfer budget)\b/i.test(normName) &&
-    !BUDGET_EXCLUDE_RX.test(normName)
-  );
-}
-
-const INVERSE_FREEZE_FIELD_RX =
-  /(fatigue|met moi|injury proneness|kha nang chan thuong|dirtiness|choi ban|controversy|gay tranh cai)/i;
-
-function isInverseFreezeField(
-  rule: Pick<FreezeRule, "fieldName"> & { fieldSemanticType?: string },
-  liveField?: Pick<FieldItem, "semanticType" | "name">
-): boolean {
-  const sem = liveField?.semanticType ?? rule.fieldSemanticType;
-  if (sem === "fatigue") return true;
-  return (
-    INVERSE_FREEZE_FIELD_RX.test(normalizeSearch(rule.fieldName)) ||
-    (liveField?.name
-      ? INVERSE_FREEZE_FIELD_RX.test(normalizeSearch(liveField.name))
-      : false)
-  );
-}
-
-function findRemappedTableCell(
-  table: EditorTableDetail,
-  cell: FieldItem,
-  meta?: { rowIndex?: number; cellIndex?: number; cellName?: string }
-): { rowIdx: number; cellIdx: number; field: FieldItem } | null {
-  const desiredName = meta?.cellName || cell.name;
-  const normDesired = desiredName ? normalizeSearch(desiredName) : "";
-
-  if (typeof meta?.rowIndex === "number" && meta.rowIndex >= 0) {
-    let rowIdx = -1;
-    if (
-      meta.rowIndex < table.rows.length &&
-      table.rows[meta.rowIndex]?.index === meta.rowIndex
-    ) {
-      rowIdx = meta.rowIndex;
-    } else {
-      const byIndexProp = table.rows.findIndex(
-        (r) => r.index === meta.rowIndex
-      );
-      if (byIndexProp >= 0) {
-        rowIdx = byIndexProp;
-      } else if (meta.rowIndex < table.rows.length) {
-        rowIdx = meta.rowIndex;
-      }
-    }
-
-    if (rowIdx >= 0) {
-      const row = table.rows[rowIdx];
-      if (
-        typeof meta.cellIndex === "number" &&
-        meta.cellIndex >= 0 &&
-        meta.cellIndex < row.cells.length
-      ) {
-        const byIdx = row.cells[meta.cellIndex];
-        if (
-          byIdx &&
-          (!normDesired || normalizeSearch(byIdx.name) === normDesired)
-        ) {
-          return { rowIdx, cellIdx: meta.cellIndex, field: byIdx };
-        }
-      }
-      if (desiredName) {
-        const byExactName = row.cells.findIndex(
-          (c) =>
-            c.name === desiredName ||
-            (cell.stableKey && c.stableKey === cell.stableKey)
-        );
-        if (byExactName >= 0) {
-          return {
-            rowIdx,
-            cellIdx: byExactName,
-            field: row.cells[byExactName],
-          };
-        }
-        const byNormName = row.cells.findIndex(
-          (c) => normalizeSearch(c.name) === normDesired
-        );
-        if (byNormName >= 0) {
-          return {
-            rowIdx,
-            cellIdx: byNormName,
-            field: row.cells[byNormName],
-          };
-        }
-      }
-      if (
-        typeof meta.cellIndex === "number" &&
-        meta.cellIndex >= 0 &&
-        meta.cellIndex < row.cells.length
-      ) {
-        return {
-          rowIdx,
-          cellIdx: meta.cellIndex,
-          field: row.cells[meta.cellIndex],
-        };
-      }
-    }
-  }
-
-  for (let ri = 0; ri < table.rows.length; ri++) {
-    const row = table.rows[ri];
-    const ci = row.cells.findIndex(
-      (c) =>
-        c.id === cell.id ||
-        (cell.stableKey && c.stableKey === cell.stableKey)
-    );
-    if (ci >= 0) {
-      return { rowIdx: ri, cellIdx: ci, field: row.cells[ci] };
-    }
-  }
-  return null;
-}
-
-function isSessionEvictedError(code?: string, err?: unknown): boolean {
-  if (code === "session_evicted") return true;
-  const msg = (
-    typeof err === "string"
-      ? err
-      : err instanceof Error
-      ? err.message
-      : err
-      ? String(err)
-      : ""
-  ).toLowerCase();
-  return (
-    msg.includes("session_evicted") ||
-    msg.includes("session expired") ||
-    msg.includes("unknown field id") ||
-    msg.includes("stale field id") ||
-    msg.includes("unknown table id") ||
-    msg.includes("stale table id")
-  );
-}
-
-function batchResponseHasSessionEvicted(res: BatchSetFieldsResponse): boolean {
-  if (isSessionEvictedError(res.code, res.error)) return true;
-  return res.results.some((r) => !r.ok && isSessionEvictedError(r.code, r.error));
-}
-
-function syncEntitySummary(
-  prev: EntityResponse,
-  fields: FieldItem[]
-): EntityResponse {
-  let {
-    ca,
-    pa,
-    reputation,
-    balance,
-    transferBudget,
-    wageBudget,
-    height,
-    squadNumber,
-  } = prev;
-  let matchedPrimaryRep = false;
-
-  for (const f of fields) {
-    const num = Number(f.value);
-    if (f.value === "" || Number.isNaN(num)) continue;
-    const normName = normalizeSearch(f.name);
-
-    if (isCurrentAbilityField(f)) {
-      ca = Math.round(num);
-    } else if (isPotentialAbilityField(f)) {
-      pa = Math.round(num);
-    } else if (f.semanticType === "reputation10k") {
-      if (PRIMARY_REP_RX.test(normName)) {
-        reputation = Math.round(num);
-        matchedPrimaryRep = true;
-      } else if (!matchedPrimaryRep) {
-        reputation = Math.round(num);
-      }
-    } else if (
-      (f.semanticType === "currency" || f.kind === "cash") &&
-      /\b(so du|overall balance|balance)\b/i.test(normName) &&
-      !/transfer|chuyen nhuong|wage|luong/i.test(normName) &&
-      !BUDGET_EXCLUDE_RX.test(normName)
-    ) {
-      balance = Math.round(num);
-    } else if (
-      (f.semanticType === "currency" || f.kind === "cash") &&
-      /\b(ngan sach chuyen nhuong|transfer budget)\b/i.test(normName) &&
-      !BUDGET_EXCLUDE_RX.test(normName)
-    ) {
-      transferBudget = Math.round(num);
-    } else if (
-      (f.semanticType === "currency" ||
-        f.semanticType === "wage" ||
-        f.kind === "cash") &&
-      /\b(ngan sach luong|quy luong|wage budget)\b/i.test(normName) &&
-      !BUDGET_EXCLUDE_RX.test(normName)
-    ) {
-      wageBudget = Math.round(num);
-    } else if (
-      f.semanticType === "measurement" &&
-      /\b(chieu cao|height)\b/i.test(normName)
-    ) {
-      height = Math.round(num);
-    } else if (
-      /\b(squad number|shirt number|so ao)\b/i.test(normName) &&
-      !/\b(preferred|ua thich)\b/i.test(normName)
-    ) {
-      squadNumber = Math.round(num);
-    }
-  }
-
-  return {
-    ...prev,
-    ca,
-    pa,
-    reputation,
-    balance,
-    transferBudget,
-    wageBudget,
-    height,
-    squadNumber,
-    fields,
-  };
-}
-
-function findMatchingLiveField(
-  fields: FieldItem[],
-  fieldPath: string,
-  fieldName: string
-): FieldItem | undefined {
-  const targetStable = `${fieldPath}::${fieldName}`;
-  const exact = fields.find((f) => f.stableKey === targetStable);
-  if (exact) return exact;
-
-  const lowerStable = targetStable.toLowerCase();
-  const ci = fields.find((f) => f.stableKey.toLowerCase() === lowerStable);
-  if (ci) return ci;
-
-  const normTargetPath = normalizeSearch(fieldPath);
-  const normTargetName = normalizeSearch(fieldName);
-  const byNormPathAndName = fields.find(
-    (f) =>
-      normalizeSearch(f.name) === normTargetName &&
-      normalizeSearch(f.path) === normTargetPath
-  );
-  if (byNormPathAndName) return byNormPathAndName;
-
-  const sameNameEditable = fields.filter(
-    (f) => !f.isReadOnly && normalizeSearch(f.name) === normTargetName
-  );
-  if (sameNameEditable.length === 1) return sameNameEditable[0];
-
-  if (normTargetPath) {
-    const byPathSub = sameNameEditable.find((f) =>
-      normalizeSearch(f.path).includes(normTargetPath)
-    );
-    if (byPathSub) return byPathSub;
-  }
-
-  const sameNameAll = fields.filter(
-    (f) => normalizeSearch(f.name) === normTargetName
-  );
-  if (sameNameAll.length === 1) return sameNameAll[0];
-
-  return sameNameEditable[0] ?? sameNameAll[0];
-}
-
-function isNumericFieldKind(field: FieldItem): boolean {
-  return (
-    field.kind === "number" || field.kind === "cash" || field.kind === "enum"
-  );
-}
-
-function parseAndClampNumericField(
-  field: FieldItem,
-  rawVal: string
-): { ok: true; value: string } | { ok: false } {
-  const trimmed = (rawVal ?? "").trim();
-  if (
-    trimmed === "" ||
-    trimmed === "-" ||
-    trimmed === "+" ||
-    trimmed === "." ||
-    trimmed === "-."
-  ) {
-    return { ok: false };
-  }
-  const parsed = Number(trimmed);
-  if (Number.isNaN(parsed) || !Number.isFinite(parsed)) {
-    return { ok: false };
-  }
-
-  let clamped = parsed;
-  if (typeof field.min === "number" && clamped < field.min) {
-    clamped = field.min;
-  }
-  if (typeof field.max === "number" && clamped > field.max) {
-    clamped = field.max;
-  }
-
-  // Skip 0 on negative-capable PA (-10..-1 and 1..200)
-  if (
-    clamped === 0 &&
-    field.semanticType === "ability200" &&
-    typeof field.min === "number" &&
-    field.min < 0
-  ) {
-    clamped = 1;
-  }
-
-  const isWholeStep = field.step === undefined || Number.isInteger(field.step);
-  const finalNum = isWholeStep ? Math.round(clamped) : clamped;
-  return { ok: true, value: String(finalNum) };
-}
-
-function sanitizeOutgoingFieldValue(
-  field: FieldItem,
-  rawVal: string
-): { ok: true; value: string } | { ok: false } {
-  if (isNumericFieldKind(field)) {
-    return parseAndClampNumericField(field, rawVal);
-  }
-  if (isBooleanField(field)) {
-    return { ok: true, value: normalizeBoolString(rawVal) };
-  }
-  if (isDateField(field)) {
-    const trimmed = (rawVal ?? "").trim();
-    return isWritableGameDate(trimmed)
-      ? { ok: true, value: trimmed }
-      : { ok: false };
-  }
-  if (isColorField(field)) {
-    const hex = normalizeHexColor(rawVal);
-    return hex ? { ok: true, value: hex } : { ok: false };
-  }
-  return { ok: true, value: rawVal };
-}
-
-function applyWrittenFieldState(
-  f: FieldItem,
-  finalVal: string,
-  returnedDisplay?: string
-): FieldItem {
-  const normVal = isBooleanField(f)
-    ? normalizeBoolString(finalVal)
-    : isColorField(f)
-    ? normalizeHexColor(finalVal) ?? finalVal
-    : finalVal;
-  let nextDisplay: string;
-  if (returnedDisplay !== undefined) {
-    nextDisplay = returnedDisplay;
-  } else if (f.kind === "enum" || f.semanticType === "enum") {
-    // Clear stale enum displayValue when Bridge v1 does not return a fresh label
-    nextDisplay = "";
-  } else if (isDateField(f)) {
-    nextDisplay = formatFieldDisplay(f, normVal);
-  } else {
-    nextDisplay = normVal;
-  }
-  return {
-    ...f,
-    value: normVal,
-    displayValue: nextDisplay,
-  };
-}
-
-function areDraftRecordsEqual(
-  a: Record<string, string>,
-  b: Record<string, string>
-): boolean {
-  const keysA = Object.keys(a);
-  const keysB = Object.keys(b);
-  if (keysA.length !== keysB.length) return false;
-  for (const k of keysA) {
-    if (a[k] !== b[k]) return false;
-  }
-  return true;
-}
-
-function isConnectionOrTimeoutError(err: unknown): boolean {
-  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
-  return (
-    msg.includes("failed to fetch") ||
-    msg.includes("network") ||
-    msg.includes("econnrefused") ||
-    msg.includes("connection refused") ||
-    msg.includes("hết thời gian chờ") ||
-    msg.includes("timeout") ||
-    msg.includes("timed out") ||
-    msg.includes("bridge") ||
-    msg.includes("chưa kết nối") ||
-    msg.includes("not ready")
-  );
-}
-
-// =========================================================================
-// v5.0 Pure Helpers (Opposition Compare, Similar Adapter, Coaching 5★ Boost)
-// =========================================================================
-
-type SquadLineBucket = "GK" | "DEF" | "MID" | "ATT";
-
-function classifySquadLine(
-  position?: string,
-  isGoalkeeper?: boolean
-): SquadLineBucket {
-  if (isGoalkeeper) return "GK";
-  const norm = normalizeSearch(position || "");
-  if (!norm) return "MID";
-  const primary = norm.split(/[,/]/)[0]?.trim() || norm;
-  if (/^(gk|tm|goalkeeper|thu mon)\b/.test(primary)) return "GK";
-  if (
-    /^(d|dc|dl|dr|wb|wbl|wbr|sw|cb|lb|rb|hv|hvc|def|defender|hau ve|trung ve)\b/.test(
-      primary
-    )
-  ) {
-    return "DEF";
-  }
-  if (/^(st|sc|cf|fc|fw|s|f|td|striker|forward|tien dao)\b/.test(primary)) {
-    return "ATT";
-  }
-  if (
-    /^(dm|m|mc|ml|mr|am|amc|aml|amr|cm|cdm|cam|tv|mid|midfielder|tien ve)\b/.test(
-      primary
-    )
-  ) {
-    return "MID";
-  }
-  if (/\b(gk|tm|goalkeeper|thu mon)\b/.test(norm)) return "GK";
-  if (/\b(st|striker|forward|tien dao)\b/.test(norm)) return "ATT";
-  if (/\b(wb|def|hau ve|trung ve)\b/.test(norm)) return "DEF";
-  return "MID";
-}
-
-function adaptOppositionPlayerToSquad(p: OppositionPlayer): SquadPlayer {
-  return {
-    refKey: p.refKey,
-    uid: p.uid,
-    name: p.name,
-    sortName: p.name,
-    ca: p.ca ?? 0,
-    pa: p.pa ?? 0,
-    height: 0,
-    squadNumber: 0,
-    position: p.position || (p.isGoalkeeper ? "GK" : ""),
-    age: p.age,
-    condition: p.condition,
-    sharpness: p.sharpness,
-    fatigue: p.fatigue,
-    morale: p.morale,
-    moraleText: p.moraleText,
-    isInjured: p.isInjured,
-    injuryText: p.injuryText,
-    suspensions: p.suspensions,
-    isGoalkeeper: p.isGoalkeeper,
-  };
-}
-
-function adaptSimilarMatchToSquad(m: SimilarPlayerMatch): SquadPlayer {
-  return {
-    refKey: m.refKey,
-    uid: m.uid,
-    name: m.name,
-    sortName: m.name,
-    ca: m.ca ?? 0,
-    pa: m.pa ?? 0,
-    height: 0,
-    squadNumber: 0,
-    position: m.position ?? "",
-    age: m.age,
-    nationality: m.nationality,
-    wage: m.wage,
-    value: m.value,
-    contractExpiry: m.contractExpiry,
-    isGoalkeeper: classifySquadLine(m.position) === "GK",
-  };
-}
-
-function adaptEntityToSquad(
-  ent: EntityResponse,
-  pool: SquadPlayer[]
-): SquadPlayer {
-  const fromPool =
-    pool.find((p) => p.refKey && p.refKey === ent.refKey) ??
-    (ent.uid > 0 ? pool.find((p) => p.uid === ent.uid) : undefined);
-  if (fromPool) {
-    return {
-      ...fromPool,
-      refKey: ent.refKey || fromPool.refKey,
-      name: ent.name || fromPool.name,
-      ca: typeof ent.ca === "number" && ent.ca > 0 ? ent.ca : fromPool.ca,
-      pa: typeof ent.pa === "number" && ent.pa !== 0 ? ent.pa : fromPool.pa,
-      height:
-        typeof ent.height === "number" && ent.height > 0
-          ? ent.height
-          : fromPool.height,
-      squadNumber:
-        typeof ent.squadNumber === "number" && ent.squadNumber > 0
-          ? ent.squadNumber
-          : fromPool.squadNumber,
-    };
-  }
-  return {
-    refKey: ent.refKey,
-    uid: ent.uid,
-    name: ent.name,
-    sortName: ent.name,
-    ca: ent.ca ?? 0,
-    pa: ent.pa ?? 0,
-    height: ent.height ?? 0,
-    squadNumber: ent.squadNumber ?? 0,
-    position: "",
-    reputation: ent.reputation,
-  };
-}
-
-const COACH_CATEGORY_BY_ID: Readonly<
-  Record<CoachingCategoryId, (typeof COACHING_CATEGORIES)[number]>
-> = Object.fromEntries(
-  COACHING_CATEGORIES.map((c) => [c.id, c])
-) as Record<CoachingCategoryId, (typeof COACHING_CATEGORIES)[number]>;
-
-const COACH_BOOST_EXCLUDE_PATH_RX =
-  /(xu huong|tendenc|vi tri|position|kien thuc|knowledge|y te|medical|chi so an|hidden|vai tro|staff role|chan thuan|preferred foot)/i;
-const COACH_SECTION_PATH_RX = /(huan luyen|coaching)/i;
-const COACH_STAFF_PATH_RX = /(huan luyen|coaching|nhan vien|staff)/i;
-const COACH_MENTAL_ONLY_PATH_RX = /(tinh than|mental)/i;
-const EXPLICIT_PLAYER_ATTR_PATH_RX = /(chi so cau thu|player attribute)/i;
-const PLAYER_ONLY_ATTR_PATH_RX =
-  /(the chat|physical|ky thuat|technical|thu mon|goalkeep|chi so cau thu|player attribute)/i;
-const COACH_GK_KEYS = new Set(["gk_shot", "gk_handling"]);
-
-const COACH_ATTR_NAME_SETS: Readonly<Record<string, ReadonlySet<string>>> = {
-  determination: new Set(["determination", "quyet tam"]),
-  discipline: new Set([
-    "level of discipline",
-    "discipline",
-    "authority",
-    "muc do ky luat",
-    "ky luat",
-    "quyen han",
-  ]),
-  motivating: new Set([
-    "motivating",
-    "kha nang tao dong luc",
-    "tao dong luc",
-    "dong vien",
-    "khich le",
-  ]),
-  gk_shot: new Set([
-    "goalkeeping",
-    "goalkeeping coaching",
-    "gk shot stopping",
-    "shot stopping",
-    "thu mon",
-    "huan luyen thu mon",
-    "chan sut",
-  ]),
-  gk_handling: new Set([
-    "goalkeeping",
-    "goalkeeping coaching",
-    "gk handling",
-    "handling",
-    "gk distribution",
-    "distribution",
-    "thu mon",
-    "huan luyen thu mon",
-    "xu ly bong",
-    "phan phoi bong",
-  ]),
-  fitness: new Set([
-    "fitness",
-    "coaching fitness",
-    "fitness coaching",
-    "the luc",
-    "the chat",
-    "huan luyen the luc",
-  ]),
-  defending: new Set(["defending", "phong ngu"]),
-  attacking: new Set(["attacking", "tan cong"]),
-  possession: new Set(["possession", "kiem soat bong", "kiem soat"]),
-  set_pieces: new Set(["set pieces", "tinh huong co dinh"]),
-  tactical: new Set(["tactical", "chien thuat"]),
-  technical: new Set(["technical", "ky thuat"]),
-};
-
-const COACH_DDM_KEYS = new Set(["determination", "discipline", "motivating"]);
-
-function buildCoachBoostEdits(
-  entity: EntityResponse,
-  categoryIds: CoachingCategoryId[]
-): Array<{ field: FieldItem; value: string }> {
-  const neededKeys = new Set<string>([
-    "determination",
-    "discipline",
-    "motivating",
-  ]);
-
-  for (const catId of categoryIds) {
-    const cat = COACH_CATEGORY_BY_ID[catId];
-    if (!cat) continue;
-    if (cat.id === "gk_shot") {
-      neededKeys.add("gk_shot");
-    } else if (cat.id === "gk_handling") {
-      neededKeys.add("gk_handling");
-    } else if (cat.group === "fitness") {
-      neededKeys.add("fitness");
-    } else if (cat.group === "defending") {
-      neededKeys.add("defending");
-    } else if (cat.group === "attacking") {
-      neededKeys.add("attacking");
-    } else if (cat.group === "possession") {
-      neededKeys.add("possession");
-    } else if (cat.group === "set_pieces") {
-      neededKeys.add("set_pieces");
-    }
-    if (cat.secondaryKey === "tactical") {
-      neededKeys.add("tactical");
-    } else if (cat.secondaryKey === "technical") {
-      neededKeys.add("technical");
-    }
-  }
-
-  const eligibleFields = entity.fields.filter((f) => {
-    if (f.isReadOnly) return false;
-    if (f.kind !== "number" && f.semanticType !== "attr20") return false;
-    if (
-      f.semanticType &&
-      f.semanticType !== "attr20" &&
-      f.semanticType !== "number"
-    ) {
-      return false;
-    }
-    if (typeof f.max === "number" && f.max > 20) return false;
-    if (
-      isCurrentAbilityField(f) ||
-      isPotentialAbilityField(f) ||
-      isRecommendedCaField(f)
-    ) {
-      return false;
-    }
-    const normPath = normalizeSearch(f.path);
-    if (COACH_BOOST_EXCLUDE_PATH_RX.test(normPath)) return false;
-    return true;
-  });
-
-  const editsById = new Map<string, { field: FieldItem; value: string }>();
-
-  for (const attrKey of neededKeys) {
-    const nameSet = COACH_ATTR_NAME_SETS[attrKey];
-    if (!nameSet) continue;
-
-    const isDdm = COACH_DDM_KEYS.has(attrKey);
-    const byName = eligibleFields.filter((f) =>
-      nameSet.has(normalizeSearch(f.name))
-    );
-    if (byName.length === 0) continue;
-
-    let selected: FieldItem[] = [];
-    if (isDdm) {
-      // Prefer explicit coaching/staff paths first; only fall back to Mental paths
-      // when no staff-scoped match exists AND entity is NOT a player (prevents Player-Coach cross-contamination).
-      selected = byName.filter((f) =>
-        COACH_STAFF_PATH_RX.test(normalizeSearch(f.path))
-      );
-      if (selected.length === 0 && !entity.isPlayer) {
-        selected = byName.filter((f) =>
-          COACH_MENTAL_ONLY_PATH_RX.test(normalizeSearch(f.path))
-        );
-        if (selected.length === 0) {
-          selected = byName;
-        }
-      }
-    } else if (COACH_GK_KEYS.has(attrKey)) {
-      selected = byName.filter((f) =>
-        COACH_SECTION_PATH_RX.test(normalizeSearch(f.path))
-      );
-      if (selected.length === 0) {
-        selected = byName.filter((f) =>
-          COACH_STAFF_PATH_RX.test(normalizeSearch(f.path))
-        );
-      }
-      if (selected.length === 0) {
-        // Do NOT reject `thu mon|goalkeep` paths when boosting a coach's GK coaching attribute;
-        // only exclude explicit player-attribute paths when entity.isPlayer === true.
-        selected = byName.filter(
-          (f) =>
-            !(
-              entity.isPlayer === true &&
-              EXPLICIT_PLAYER_ATTR_PATH_RX.test(normalizeSearch(f.path))
-            )
-        );
-      }
-    } else {
-      selected = byName.filter((f) =>
-        COACH_SECTION_PATH_RX.test(normalizeSearch(f.path))
-      );
-      if (selected.length === 0) {
-        selected = byName.filter((f) =>
-          COACH_STAFF_PATH_RX.test(normalizeSearch(f.path))
-        );
-      }
-      if (selected.length === 0) {
-        selected = byName.filter(
-          (f) => !PLAYER_ONLY_ATTR_PATH_RX.test(normalizeSearch(f.path))
-        );
-      }
-    }
-
-    for (const field of selected) {
-      if (editsById.has(field.id)) continue;
-      const curNum = Number(field.value);
-      if (!Number.isFinite(curNum) || curNum < 20) {
-        editsById.set(field.id, { field, value: "20" });
-      }
-    }
-  }
-
-  return Array.from(editsById.values());
 }
 
 export default function App() {
@@ -1048,6 +304,7 @@ export default function App() {
   const [alwaysOnTop, setAlwaysOnTop] = useState<boolean>(false);
   const [hudMode, setHudMode] = useState<boolean>(false);
   const [themeMenuOpen, setThemeMenuOpen] = useState<boolean>(false);
+  const [assetSettingsOpen, setAssetSettingsOpen] = useState<boolean>(false);
   const themeMenuRef = useRef<HTMLDivElement>(null);
 
   // Persisted Settings
@@ -1164,11 +421,8 @@ export default function App() {
     label: string;
   } | null>(null);
 
-  // Interactive Dismissible Toasts
-  const [toasts, setToasts] = useState<ToastMsg[]>([]);
-  const toastTimersRef = useRef<
-    Record<string, ReturnType<typeof setTimeout>>
-  >({});
+  // Interactive Dismissible Toasts (managed by useToastQueue hook)
+  const { toasts, pushToast, dismissToast } = useToastQueue();
 
   // Hydration barrier (prevents early writes from clobbering persisted stores)
   const hydrationResolveRef = useRef<(() => void) | null>(null);
@@ -1288,6 +542,11 @@ export default function App() {
 
   const isMac = platform.includes("mac") || platform.includes("darwin");
 
+  const {
+    fetchCached: fetchAnalyticsCached,
+    invalidate: invalidateAnalyticsCache,
+  } = useAnalyticsCache(statusRef);
+
   const bumpCompareCache = useCallback(() => {
     setCompareCacheVersion((v) => v + 1);
   }, []);
@@ -1386,33 +645,6 @@ export default function App() {
     []
   );
 
-  const dismissToast = useCallback((id: string) => {
-    if (toastTimersRef.current[id]) {
-      clearTimeout(toastTimersRef.current[id]);
-      delete toastTimersRef.current[id];
-    }
-    setToasts((prev) => prev.filter((t) => t.id !== id));
-  }, []);
-
-  const pushToast = useCallback(
-    (
-      title: string,
-      detail?: string,
-      tone: ToastMsg["tone"] = "info"
-    ): string => {
-      const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      setToasts((prev) => [{ id, title, detail, tone }, ...prev].slice(0, 4));
-      const duration =
-        tone === "error" ? 6000 : tone === "warning" ? 4800 : 3600;
-      toastTimersRef.current[id] = setTimeout(() => {
-        delete toastTimersRef.current[id];
-        setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, duration);
-      return id;
-    },
-    []
-  );
-
   // Fix [C2]: Centralized two-click 4.5s guard protecting unsaved drafts across ALL entry points
   const confirmDiscardPendingDrafts = useCallback(
     (actionKey: string): boolean => {
@@ -1507,11 +739,10 @@ export default function App() {
     }
   }, []);
 
-  // Cleanup timers on unmount
+  // Cleanup instant timers on unmount (toast timers cleaned up inside useToastQueue)
   useEffect(() => {
     return () => {
       clearAllInstantTimers(false);
-      Object.values(toastTimersRef.current).forEach(clearTimeout);
     };
   }, [clearAllInstantTimers]);
 
@@ -1962,6 +1193,7 @@ export default function App() {
           otherEntitiesLoadedSinceEditorRef.current = 0;
           activeBridgeEntityUidRef.current = null;
           activeBridgeEntityKeyRef.current = null;
+          invalidateAnalyticsCache();
           bumpCompareCache();
 
           pushToast(
@@ -2021,6 +1253,7 @@ export default function App() {
     [
       bumpCompareCache,
       clearAllInstantTimers,
+      invalidateAnalyticsCache,
       loadNationsInBackground,
       pushToast,
       refreshClubAudit,
@@ -9948,6 +9181,9 @@ export default function App() {
           limit: Math.min(120, Math.max(40, params.limit || 60)),
         });
         if (scoutRes.ok && scoutRes.items.length > 0) {
+          const { buildFallbackBargainsFromScan } = await import(
+            "./utils/bargains"
+          );
           return buildFallbackBargainsFromScan(
             scoutRes.items,
             statusRef.current?.gameDate || ""
@@ -9976,56 +9212,6 @@ export default function App() {
           tableType: r.tableType,
         })),
       };
-    },
-    []
-  );
-
-  const analyticsCacheRef = useRef<
-    Map<string, { scopeKey: string; ts: number; data: unknown }>
-  >(new Map());
-  const analyticsInflightRef = useRef<Map<string, Promise<unknown>>>(new Map());
-
-  const fetchAnalyticsCached = useCallback(
-    async <T,>(
-      endpoint: string,
-      fetcher: () => Promise<T | null>,
-      force = false
-    ): Promise<T | null> => {
-      const st = statusRef.current;
-      if (!st?.ready) return null;
-      const scopeKey = `${st.saveGuid ?? 0}:${st.gameDate ?? ""}:${st.club?.uid ?? 0}:${st.club?.name ?? ""}`;
-      const now = Date.now();
-      const TTL_MS = 45_000;
-
-      if (!force) {
-        const hit = analyticsCacheRef.current.get(endpoint);
-        if (hit && hit.scopeKey === scopeKey && now - hit.ts < TTL_MS) {
-          return hit.data as T;
-        }
-        const inflight = analyticsInflightRef.current.get(endpoint);
-        if (inflight) {
-          return (await inflight) as T | null;
-        }
-      }
-
-      const promise = (async () => {
-        try {
-          const res = await fetcher();
-          if (res && typeof res === "object" && (res as { ok?: boolean }).ok !== false) {
-            analyticsCacheRef.current.set(endpoint, {
-              scopeKey,
-              ts: Date.now(),
-              data: res,
-            });
-          }
-          return res;
-        } finally {
-          analyticsInflightRef.current.delete(endpoint);
-        }
-      })();
-
-      analyticsInflightRef.current.set(endpoint, promise);
-      return promise;
     },
     []
   );
@@ -10330,21 +9516,23 @@ export default function App() {
   if (hudMode) {
     return (
       <div data-accent={accent} className="h-screen w-screen overflow-hidden">
-        <MatchdayHud
-          status={status}
-          squad={dashboardSquad}
-          connected={isReady}
-          dark={dark}
-          onExitHud={() => handleToggleHudMode(false)}
-          onRefresh={handleHudRefresh}
-          onRunQuickAction={handleQuickActionSimple}
-          onRunEvent={(ev, label, target) => handleRunEvent(ev, label, target)}
-          onHealPlayer={handleHudHealPlayer}
-          onMaxFitnessPlayer={handleHudMaxFitnessPlayer}
-          onOpenPlayerFull={handleHudOpenPlayerFull}
-          onFetchLiveMatch={handleFetchLiveMatch}
-          renderAvatar={renderGameAvatar}
-        />
+        <Suspense fallback={<HudLoadingFallback />}>
+          <MatchdayHud
+            status={status}
+            squad={dashboardSquad}
+            connected={isReady}
+            dark={dark}
+            onExitHud={() => handleToggleHudMode(false)}
+            onRefresh={handleHudRefresh}
+            onRunQuickAction={handleQuickActionSimple}
+            onRunEvent={(ev, label, target) => handleRunEvent(ev, label, target)}
+            onHealPlayer={handleHudHealPlayer}
+            onMaxFitnessPlayer={handleHudMaxFitnessPlayer}
+            onOpenPlayerFull={handleHudOpenPlayerFull}
+            onFetchLiveMatch={handleFetchLiveMatch}
+            renderAvatar={renderGameAvatar}
+          />
+        </Suspense>
         {toastStackEl}
       </div>
     );
@@ -10563,6 +9751,21 @@ export default function App() {
                 <PictureInPicture2 className="w-3.5 h-3.5" />
               </button>
 
+              {/* Asset / Facepack Settings */}
+              <button
+                type="button"
+                onClick={() => setAssetSettingsOpen(true)}
+                className={`w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer ${
+                  assetSettingsOpen
+                    ? "bg-accent-soft text-accent"
+                    : "btn-ghost"
+                }`}
+                title="Kho ảnh FM27 & Facepack"
+                aria-label="Kho ảnh FM27 & Facepack"
+              >
+                <ImageIcon className="w-3.5 h-3.5" />
+              </button>
+
               {/* Pin Window */}
               <button
                 type="button"
@@ -10749,7 +9952,15 @@ export default function App() {
               />
             )}
 
-            {tab === "squad" && (
+            {tab !== "dashboard" && (
+              <Suspense
+                fallback={
+                  <ViewLoadingFallback
+                    label={allNav.find((n) => n.id === tab)?.label}
+                  />
+                }
+              >
+                {tab === "squad" && (
               <SquadView
                 squad={squad}
                 loading={loadingSquad}
@@ -11172,34 +10383,65 @@ export default function App() {
                 dark={dark}
               />
             )}
+              </Suspense>
+            )}
           </div>
         </main>
       </div>
 
+      {/* FM27 Game Images & Facepack Settings Modal */}
+      {assetSettingsOpen && (
+        <Suspense fallback={null}>
+          <AssetSettingsModal
+            open={assetSettingsOpen}
+            dark={dark}
+            onClose={() => setAssetSettingsOpen(false)}
+            onStatusUpdated={(st) => {
+              const total =
+                (st.indexedFaces || 0) +
+                (st.indexedLogos || 0) +
+                (st.indexedKits || 0);
+              pushToast(
+                `Đã cập nhật kho ảnh FM27 (${total.toLocaleString("vi-VN")} ảnh sẵn sàng).`,
+                "success"
+              );
+            }}
+          />
+        </Suspense>
+      )}
+
       {/* Spotlight Command Palette */}
-      <SpotlightModal
-        open={spotlightOpen}
-        onClose={handleCloseSpotlight}
-        connected={isReady}
-        saveGuid={currentSaveGuid || undefined}
-        squad={compareSquadPool}
-        vaultRecords={vault}
-        onGlobalSearch={handleGlobalSearch}
-        onOpenPlayer={handleOpenPlayer}
-        onOpenVaultEntity={handleOpenRef}
-        onNavigate={handleNavigate}
-        onLoadViewed={handleLoadViewed}
-        onRunQuickAction={handleQuickActionSimple}
-        dark={dark}
-      />
+      {spotlightOpen && (
+        <Suspense fallback={null}>
+          <SpotlightModal
+            open={spotlightOpen}
+            onClose={handleCloseSpotlight}
+            connected={isReady}
+            saveGuid={currentSaveGuid || undefined}
+            squad={compareSquadPool}
+            vaultRecords={vault}
+            onGlobalSearch={handleGlobalSearch}
+            onOpenPlayer={handleOpenPlayer}
+            onOpenVaultEntity={handleOpenRef}
+            onNavigate={handleNavigate}
+            onLoadViewed={handleLoadViewed}
+            onRunQuickAction={handleQuickActionSimple}
+            dark={dark}
+          />
+        </Suspense>
+      )}
 
       {/* Universal Change Confirmation Dialog (Batch, Instant, Mass Edit & Coach 5★) */}
-      <ChangeConfirmModal
-        request={changeConfirm}
-        dark={dark}
-        accent={accent}
-        onClose={() => setChangeConfirm(null)}
-      />
+      {changeConfirm && (
+        <Suspense fallback={null}>
+          <ChangeConfirmModal
+            request={changeConfirm}
+            dark={dark}
+            accent={accent}
+            onClose={() => setChangeConfirm(null)}
+          />
+        </Suspense>
+      )}
 
       {/* Interactive Dismissible Toast Stack (Bottom-Right — Zero Overlap with Radar/Theme Menu!) */}
       {toastStackEl}

@@ -1,13 +1,22 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import React, {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Image as ImageIcon, Sparkles } from "lucide-react";
 import {
   fetchImageStatus,
+  getAssetGeneration,
   getClubCrestPalette,
   getEntityMonogram,
   getGameImageUrl,
   getPersonAvatarPalette,
   isImageKnownMissing,
   markImageFailed,
+  subscribeAssetGeneration,
   type GameImageKind,
   type ImageStatusResponse,
 } from "../utils/gameImages";
@@ -34,6 +43,7 @@ export interface ImagePackStatusBadgeProps {
   dark?: boolean;
   className?: string;
   autoFetch?: boolean;
+  onClick?: () => void;
 }
 
 const SIZE_PX: Record<GameAvatarSize, number> = {
@@ -86,29 +96,38 @@ export const GameAvatar: React.FC<GameAvatarProps> = ({
   const trimmedName = (name || "").trim();
 
   const imgRef = useRef<HTMLImageElement | null>(null);
+  const assetGen = useSyncExternalStore(
+    subscribeAssetGeneration,
+    getAssetGeneration,
+    getAssetGeneration
+  );
+  const identityKey = `${assetGen}:${safeUid ?? 0}:${kind}:${refKey ?? ""}:${trimmedName}`;
   const [loaded, setLoaded] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failedKey, setFailedKey] = useState<string | null>(null);
+  const failed = failedKey === identityKey;
 
-  const shouldTryImage =
-    enabled &&
-    (safeUid !== null || trimmedName.length >= 2) &&
-    !failed &&
-    !isImageKnownMissing(safeUid ?? 0, kind, trimmedName);
+  const shouldTryImage = useMemo(
+    () =>
+      enabled &&
+      (safeUid !== null || trimmedName.length >= 2) &&
+      !failed &&
+      !isImageKnownMissing(safeUid ?? 0, kind, trimmedName),
+    [enabled, safeUid, trimmedName, failed, kind, assetGen]
+  );
 
   const imageUrl = useMemo(() => {
     if (!shouldTryImage) return null;
     return getGameImageUrl(safeUid ?? 0, kind, refKey, trimmedName);
-  }, [shouldTryImage, safeUid, kind, refKey, trimmedName]);
+  }, [shouldTryImage, safeUid, kind, refKey, trimmedName, assetGen]);
 
   useEffect(() => {
-    setFailed(false);
     const el = imgRef.current;
-    if (el && el.complete && el.naturalWidth > 0) {
+    if (imageUrl && el && el.complete && el.naturalWidth > 0) {
       setLoaded(true);
     } else {
       setLoaded(false);
     }
-  }, [safeUid, kind, refKey, trimmedName, imageUrl]);
+  }, [safeUid, kind, refKey, trimmedName, imageUrl, assetGen]);
 
   const monogram = useMemo(() => getEntityMonogram(name, kind), [name, kind]);
 
@@ -135,14 +154,15 @@ export const GameAvatar: React.FC<GameAvatarProps> = ({
       setLoaded(true);
     } else {
       markImageFailed(safeUid ?? 0, kind, trimmedName);
-      setFailed(true);
+      setLoaded(false);
+      setFailedKey(identityKey);
     }
   };
 
   const handleError = () => {
     markImageFailed(safeUid ?? 0, kind, trimmedName);
     setLoaded(false);
-    setFailed(true);
+    setFailedKey(identityKey);
   };
 
   const fallbackOpacityClass = loaded ? "opacity-0" : "opacity-100";
@@ -320,8 +340,14 @@ export const ImagePackStatusBadge: React.FC<ImagePackStatusBadgeProps> = ({
   dark = true,
   className = "",
   autoFetch = true,
+  onClick,
 }) => {
   const [fetchedStatus, setFetchedStatus] = useState<ImageStatusResponse | null>(null);
+  const assetGen = useSyncExternalStore(
+    subscribeAssetGeneration,
+    getAssetGeneration,
+    getAssetGeneration
+  );
 
   useEffect(() => {
     if (externalStatus !== undefined || !autoFetch) return;
@@ -334,7 +360,7 @@ export const ImagePackStatusBadge: React.FC<ImagePackStatusBadgeProps> = ({
       active = false;
       controller.abort();
     };
-  }, [externalStatus, autoFetch]);
+  }, [externalStatus, autoFetch, assetGen]);
 
   const status = externalStatus !== undefined ? externalStatus : fetchedStatus;
 
@@ -368,38 +394,64 @@ export const ImagePackStatusBadge: React.FC<ImagePackStatusBadgeProps> = ({
     return "Đang dùng chữ lồng (Hỗ trợ Facepack FM27)";
   }, [hasAssets, hasInGameCache, status]);
 
-  const tooltip = status?.addrDataRoot
+  const defaultTooltip = status?.addrDataRoot
     ? `Kho ảnh gốc FM27: ${status.addrDataRoot}`
     : status?.graphicsRoot
     ? `Thư mục graphics: ${status.graphicsRoot}`
     : "Đặt facepack / logopack FM27 vào Documents\\Sports Interactive\\Football Manager 27\\graphics";
 
-  const activeVisual = hasAssets || hasInGameCache;
+  const tooltip = onClick
+    ? "Cài đặt thư mục ảnh FM27 & Facepack"
+    : defaultTooltip;
 
-  return (
-    <span
-      title={tooltip}
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium leading-none select-none tabular-nums ${
-        activeVisual
-          ? "bg-accent-soft text-accent"
-          : "surface-elevated ink-secondary"
-      } ${className}`}
-      style={
-        activeVisual
-          ? undefined
-          : {
-              backgroundColor: dark
-                ? "rgba(255, 255, 255, 0.05)"
-                : "rgba(15, 23, 42, 0.055)",
-            }
-      }
-    >
+  const activeVisual = hasAssets || hasInGameCache;
+  const badgeClasses = `inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium leading-none select-none tabular-nums ${
+    activeVisual
+      ? "bg-accent-soft text-accent"
+      : "surface-elevated ink-secondary"
+  } ${
+    onClick
+      ? "cursor-pointer outline-none transition-[filter,transform,opacity] duration-150 hover:brightness-110 active:scale-[0.98]"
+      : ""
+  } ${className}`;
+
+  const badgeStyle = activeVisual
+    ? undefined
+    : {
+        backgroundColor: dark
+          ? "rgba(255, 255, 255, 0.05)"
+          : "rgba(15, 23, 42, 0.055)",
+      };
+
+  const content = (
+    <>
       {activeVisual ? (
         <Sparkles className="w-3 h-3 shrink-0" />
       ) : (
         <ImageIcon className="w-3 h-3 shrink-0 opacity-75" />
       )}
       <span className="truncate">{label}</span>
+    </>
+  );
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        title={tooltip}
+        aria-label="Cài đặt thư mục ảnh FM27 & Facepack"
+        className={badgeClasses}
+        style={badgeStyle}
+      >
+        {content}
+      </button>
+    );
+  }
+
+  return (
+    <span title={tooltip} className={badgeClasses} style={badgeStyle}>
+      {content}
     </span>
   );
 };

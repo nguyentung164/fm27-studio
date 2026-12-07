@@ -32,7 +32,9 @@ import type {
   VaultEntityCategory,
   VaultRecord,
 } from "../types";
+import type { GameImageKind } from "../utils/gameImages";
 import { cleanPathLabel, formatRelativeTime, matchesQuery } from "../utils/text";
+import { GameAvatar } from "./GameAvatar";
 
 export interface VaultViewProps {
   records: VaultRecord[];
@@ -145,6 +147,64 @@ const CATEGORY_FILTERS: Array<{ id: CategoryFilter; label: string }> = [
   { id: "nation", label: "Quốc gia" },
   { id: "other", label: "Khác" },
 ];
+
+function extractUidFromRefKey(
+  refKey?: string,
+  explicitUid?: number
+): number | undefined {
+  if (
+    typeof explicitUid === "number" &&
+    Number.isFinite(explicitUid) &&
+    explicitUid > 0
+  ) {
+    return Math.trunc(explicitUid);
+  }
+  const m = refKey?.match(/_(\d+)$/);
+  if (!m) return undefined;
+  const parsed = Number(m[1]);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+function mapEntityKindToImageKind(
+  kind?: EntityKind | string,
+  category?: VaultEntityCategory | string
+): GameImageKind {
+  switch (kind) {
+    case "club":
+    case "team":
+      return "club";
+    case "competition":
+      return "competition";
+    case "nation":
+    case "national_team":
+      return "nation";
+    case "person":
+      return "person";
+    default:
+      if (category === "club") return "club";
+      if (category === "competition") return "competition";
+      if (category === "nation") return "nation";
+      return "person";
+  }
+}
+
+function resolveActionLogImageKind(entry: ActionLogEntry): GameImageKind | null {
+  const name = (entry.entityName || "").trim();
+  if (!name) return null;
+  const target = (entry.target || "").toLowerCase();
+  if (target === "game" || target === "global") return null;
+  if (target === "club" || target === "team") return "club";
+  if (target === "competition") return "competition";
+  if (target === "nation" || target === "national_team") return "nation";
+  if (
+    target === "manager" ||
+    target === "person" ||
+    (typeof entry.entityUid === "number" && entry.entityUid > 0)
+  ) {
+    return "person";
+  }
+  return null;
+}
 
 function extractColorHexSwatch(
   fieldKind: string,
@@ -1197,19 +1257,33 @@ export const VaultView: React.FC<VaultViewProps> = ({
                         )}
                       </span>
 
-                      <span
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-semibold shrink-0 ${
-                          dark ? vis.pillDark : vis.pillLight
-                        }`}
-                      >
-                        <CatIcon className="w-3 h-3" />
-                        <span>{vis.shortLabel}</span>
-                      </span>
+                      <GameAvatar
+                        uid={extractUidFromRefKey(
+                          grp.entityRefKey,
+                          grp.entityUid
+                        )}
+                        refKey={grp.entityRefKey}
+                        name={grp.entityName}
+                        kind={mapEntityKindToImageKind(
+                          grp.entityKind,
+                          grp.entityCategory
+                        )}
+                        size="md"
+                        dark={dark}
+                      />
 
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                           <span className="text-[13.5px] font-bold ink-primary truncate">
                             {grp.entityName}
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10.5px] font-semibold shrink-0 ${
+                              dark ? vis.pillDark : vis.pillLight
+                            }`}
+                          >
+                            <CatIcon className="w-3 h-3" />
+                            <span>{vis.shortLabel}</span>
                           </span>
                           <span className="font-mono-code text-[11px] ink-muted tabular-nums">
                             UID #{grp.entityUid}
@@ -1470,15 +1544,26 @@ export const VaultView: React.FC<VaultViewProps> = ({
             const isForeignAction = Boolean(
               hasActiveSave && entry.saveGuid !== saveGuid
             );
+            const actionImageKind = resolveActionLogImageKind(entry);
             return (
               <div
                 key={entry.id}
                 className="row-zebra row-interactive px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-7 h-7 rounded-lg bg-accent-soft text-accent flex items-center justify-center shrink-0">
-                    <Zap className="w-3.5 h-3.5" />
-                  </div>
+                  {actionImageKind ? (
+                    <GameAvatar
+                      uid={extractUidFromRefKey(undefined, entry.entityUid)}
+                      name={entry.entityName}
+                      kind={actionImageKind}
+                      size="sm"
+                      dark={dark}
+                    />
+                  ) : (
+                    <div className="w-7 h-7 rounded-lg bg-accent-soft text-accent flex items-center justify-center shrink-0">
+                      <Zap className="w-3.5 h-3.5" />
+                    </div>
+                  )}
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-[12.5px] font-semibold ink-primary">

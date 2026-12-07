@@ -24,6 +24,7 @@ const MAX_EXPORT_STEM_CHARS: usize = 120;
 const MAX_EXPORT_STEM_BYTES: usize = 200;
 const DEV_SNAPSHOTS_FILE: &str = "dev_snapshots.json";
 const DEV_SNAPSHOTS_DEFAULT: &str = "[]";
+const ASSET_PATHS_FILE: &str = "asset_paths.json";
 const HUD_MIN_WIDTH: f64 = 340.0;
 const HUD_MIN_HEIGHT: f64 = 260.0;
 const HUD_WIDTH: f64 = 388.0;
@@ -43,6 +44,155 @@ const DWMWA_BORDER_COLOR: u32 = 34;
 const DWMWA_CAPTION_COLOR: u32 = 35;
 #[cfg(target_os = "windows")]
 const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
+#[cfg(target_os = "windows")]
+const SINGLE_INSTANCE_MUTEX_NAME: &str = r"Local\FM27Studio_SingleInstance_v1";
+#[cfg(target_os = "windows")]
+const SINGLE_INSTANCE_WINDOW_TITLE: &str = "FM27 Studio";
+#[cfg(target_os = "windows")]
+const ERROR_ALREADY_EXISTS: u32 = 183;
+#[cfg(target_os = "windows")]
+const ERROR_ACCESS_DENIED: u32 = 5;
+#[cfg(target_os = "windows")]
+const SW_SHOW: i32 = 5;
+#[cfg(target_os = "windows")]
+const SW_RESTORE: i32 = 9;
+#[cfg(target_os = "windows")]
+const ASFW_ANY: u32 = u32::MAX;
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+#[cfg(target_os = "windows")]
+#[link(name = "kernel32")]
+extern "system" {
+    fn CreateMutexW(
+        lp_mutex_attributes: *mut std::ffi::c_void,
+        b_initial_owner: i32,
+        lp_name: *const u16,
+    ) -> *mut std::ffi::c_void;
+    fn GetLastError() -> u32;
+    fn CloseHandle(h_object: *mut std::ffi::c_void) -> i32;
+}
+
+#[cfg(target_os = "windows")]
+#[link(name = "user32")]
+extern "system" {
+    fn FindWindowW(
+        lp_class_name: *const u16,
+        lp_window_name: *const u16,
+    ) -> *mut std::ffi::c_void;
+    fn IsIconic(h_wnd: *mut std::ffi::c_void) -> i32;
+    fn ShowWindow(h_wnd: *mut std::ffi::c_void, n_cmd_show: i32) -> i32;
+    fn SetForegroundWindow(h_wnd: *mut std::ffi::c_void) -> i32;
+    fn AllowSetForegroundWindow(dw_process_id: u32) -> i32;
+}
+
+#[cfg(target_os = "windows")]
+fn to_wide_null(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+#[cfg(target_os = "windows")]
+fn focus_existing_window(title: &str) {
+    let wide_title = to_wide_null(title);
+    // SAFETY: `wide_title` is a valid null-terminated UTF-16 string. Passing a null class name
+    // tells `FindWindowW` to locate any top-level window matching the exact title.
+    unsafe {
+        let hwnd = FindWindowW(std::ptr::null(), wide_title.as_ptr());
+        if !hwnd.is_null() {
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
+            if IsIconic(hwnd) != 0 {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+            } else {
+                let _ = ShowWindow(hwnd, SW_SHOW);
+            }
+            let _ = SetForegroundWindow(hwnd);
+        }
+    }
+}
+
+struct SingleInstanceGuard {
+    #[cfg(target_os = "windows")]
+    handle: *mut std::ffi::c_void,
+}
+
+impl SingleInstanceGuard {
+    fn try_acquire() -> Option<Self> {
+        #[cfg(target_os = "windows")]
+        {
+            Self::try_acquire_with_focus(
+                SINGLE_INSTANCE_MUTEX_NAME,
+                Some(SINGLE_INSTANCE_WINDOW_TITLE),
+            )
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            Some(Self {})
+        }
+    }
+
+    #[cfg(test)]
+    fn try_acquire_named(name: &str) -> Option<Self> {
+        #[cfg(target_os = "windows")]
+        {
+            Self::try_acquire_with_focus(name, None)
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = name;
+            Some(Self {})
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    fn try_acquire_with_focus(name: &str, window_title: Option<&str>) -> Option<Self> {
+        let wide_name = to_wide_null(name);
+        // SAFETY: `wide_name` is a valid null-terminated UTF-16 string.
+        let (handle, last_err) = unsafe {
+            let h = CreateMutexW(std::ptr::null_mut(), 0, wide_name.as_ptr());
+            let err = GetLastError();
+            (h, err)
+        };
+
+        if handle.is_null() {
+            if last_err == ERROR_ACCESS_DENIED {
+                if let Some(title) = window_title {
+                    focus_existing_window(title);
+                }
+                return None;
+            }
+            // Fail open on unexpected OS error so the app remains launchable.
+            return Some(Self {
+                handle: std::ptr::null_mut(),
+            });
+        }
+
+        if last_err == ERROR_ALREADY_EXISTS {
+            // SAFETY: `handle` is a valid handle returned by `CreateMutexW`.
+            unsafe {
+                let _ = CloseHandle(handle);
+            }
+            if let Some(title) = window_title {
+                focus_existing_window(title);
+            }
+            return None;
+        }
+
+        Some(Self { handle })
+    }
+}
+
+impl Drop for SingleInstanceGuard {
+    fn drop(&mut self) {
+        #[cfg(target_os = "windows")]
+        if !self.handle.is_null() {
+            // SAFETY: `self.handle` is a valid mutex handle owned exclusively by this guard.
+            unsafe {
+                let _ = CloseHandle(self.handle);
+            }
+            self.handle = std::ptr::null_mut();
+        }
+    }
+}
 
 #[cfg(target_os = "windows")]
 #[link(name = "dwmapi")]
@@ -1983,9 +2133,191 @@ async fn save_dev_snapshots(app: AppHandle, json: String) -> Result<(), String> 
     .await
 }
 
+fn load_asset_path_config_from_path(
+    path: &Path,
+) -> Result<game_assets::AssetPathConfig, String> {
+    if !path.exists() {
+        return Ok(game_assets::AssetPathConfig::default());
+    }
+    let content = fs::read_to_string(path)
+        .map_err(|e| format!("Failed to read {ASSET_PATHS_FILE}: {e}"))?;
+    let parsed = serde_json::from_str::<serde_json::Value>(&content)
+        .ok()
+        .filter(|val| val.is_object())
+        .and_then(|val| serde_json::from_value::<game_assets::AssetPathConfig>(val).ok());
+    match parsed {
+        Some(mut cfg) => {
+            cfg.custom_addr_data_root = cfg.custom_addr_data_root.trim().to_string();
+            cfg.custom_graphics_root = cfg.custom_graphics_root.trim().to_string();
+            Ok(cfg)
+        }
+        None => {
+            backup_corrupt_file(path)?;
+            Ok(game_assets::AssetPathConfig::default())
+        }
+    }
+}
+
+fn save_asset_path_config_to_path(
+    path: &Path,
+    config: &game_assets::AssetPathConfig,
+) -> Result<(), String> {
+    let json = serde_json::to_string_pretty(config)
+        .map_err(|e| format!("Serialize error for {ASSET_PATHS_FILE}: {e}"))?;
+    atomic_write_string(path, &json)
+}
+
 #[tauri::command]
 async fn get_asset_status() -> Result<game_assets::AssetStatus, String> {
     run_blocking("get_asset_status", || Ok(game_assets::get_asset_status())).await
+}
+
+#[tauri::command]
+async fn set_asset_paths(
+    app: AppHandle,
+    addr_data_root: String,
+    graphics_root: String,
+) -> Result<game_assets::AssetStatus, String> {
+    run_blocking("Set asset paths", move || {
+        let config =
+            game_assets::validate_and_normalize_asset_paths(&addr_data_root, &graphics_root)?;
+        {
+            let _guard = STORAGE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let path = app_data_file(&app, ASSET_PATHS_FILE)?;
+            save_asset_path_config_to_path(&path, &config)?;
+        }
+        game_assets::set_path_config(config);
+        Ok(game_assets::rescan_assets())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn rescan_game_assets(app: AppHandle) -> Result<game_assets::AssetStatus, String> {
+    run_blocking("Rescan game assets", move || {
+        let loaded_opt = {
+            let _guard = STORAGE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            app_data_file(&app, ASSET_PATHS_FILE)
+                .ok()
+                .filter(|p| p.exists())
+                .and_then(|p| load_asset_path_config_from_path(&p).ok())
+        };
+        if let Some(cfg) = loaded_opt {
+            game_assets::set_path_config(cfg);
+        }
+        Ok(game_assets::rescan_assets())
+    })
+    .await
+}
+
+#[cfg(target_os = "windows")]
+const WINDOWS_FOLDER_PICKER_SCRIPT: &str = r#"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Windows.Forms
+[System.Windows.Forms.Application]::EnableVisualStyles()
+$dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+if ($env:FM27_PICKER_TITLE) {
+    $dlg.Description = $env:FM27_PICKER_TITLE
+}
+if ($dlg.PSObject.Properties['UseDescriptionForTitle']) {
+    $dlg.UseDescriptionForTitle = $true
+}
+$dlg.ShowNewFolderButton = $false
+if ($env:FM27_PICKER_INIT -and (Test-Path -LiteralPath $env:FM27_PICKER_INIT -PathType Container)) {
+    $dlg.SelectedPath = $env:FM27_PICKER_INIT
+    if ($dlg.PSObject.Properties['InitialDirectory']) {
+        $dlg.InitialDirectory = $env:FM27_PICKER_INIT
+    }
+}
+$owner = New-Object System.Windows.Forms.Form
+$owner.TopMost = $true
+$owner.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
+$result = $dlg.ShowDialog($owner)
+$owner.Dispose()
+if ($result -eq [System.Windows.Forms.DialogResult]::OK -and $dlg.SelectedPath) {
+    [Console]::Out.Write($dlg.SelectedPath)
+}
+$dlg.Dispose()
+"#;
+
+#[cfg(target_os = "windows")]
+fn pick_folder_dialog_sync(
+    title: Option<String>,
+    initial_dir: Option<String>,
+) -> Result<Option<String>, String> {
+    use std::os::windows::process::CommandExt;
+
+    let mut cmd = std::process::Command::new("powershell.exe");
+    cmd.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-STA",
+        "-Command",
+        WINDOWS_FOLDER_PICKER_SCRIPT,
+    ])
+    .creation_flags(CREATE_NO_WINDOW);
+
+    match title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(t) => {
+            cmd.env("FM27_PICKER_TITLE", t);
+        }
+        None => {
+            cmd.env_remove("FM27_PICKER_TITLE");
+        }
+    }
+
+    match initial_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(d) => {
+            cmd.env("FM27_PICKER_INIT", d);
+        }
+        None => {
+            cmd.env_remove("FM27_PICKER_INIT");
+        }
+    }
+
+    let output = cmd
+        .output()
+        .map_err(|e| format!("Không thể mở hộp thoại chọn thư mục: {e}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "Hộp thoại chọn thư mục gặp lỗi: {}",
+            stderr.trim()
+        ));
+    }
+
+    let selected = String::from_utf8_lossy(&output.stdout)
+        .trim_end_matches(&['\r', '\n'][..])
+        .to_string();
+    if selected.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(selected))
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn pick_folder_dialog_sync(
+    _title: Option<String>,
+    _initial_dir: Option<String>,
+) -> Result<Option<String>, String> {
+    Ok(None)
+}
+
+#[tauri::command]
+async fn pick_folder_dialog(
+    title: Option<String>,
+    initial_dir: Option<String>,
+) -> Result<Option<String>, String> {
+    run_blocking("Pick folder dialog", move || {
+        pick_folder_dialog_sync(title, initial_dir)
+    })
+    .await
 }
 
 pub fn run_headless_asset_server() {
@@ -1994,6 +2326,10 @@ pub fn run_headless_asset_server() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let Some(single_instance_guard) = SingleInstanceGuard::try_acquire() else {
+        return;
+    };
+
     tauri::Builder::default()
         .register_asynchronous_uri_scheme_protocol("fmimg", |_ctx, request, responder| {
             let uri_path = request.uri().path().to_string();
@@ -2045,6 +2381,19 @@ pub fn run() {
             });
         })
         .setup(|app| {
+            let initial_asset_config = {
+                let _guard = STORAGE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+                match app_data_file(app.handle(), ASSET_PATHS_FILE)
+                    .and_then(|path| load_asset_path_config_from_path(&path))
+                {
+                    Ok(cfg) => cfg,
+                    Err(e) => {
+                        eprintln!("[FM27 Studio] Failed to load {ASSET_PATHS_FILE}: {e}");
+                        game_assets::AssetPathConfig::default()
+                    }
+                }
+            };
+            game_assets::set_path_config(initial_asset_config);
             game_assets::warm_index_background();
             game_assets::start_local_image_server();
             #[cfg(target_os = "macos")]
@@ -2057,13 +2406,14 @@ pub fn run() {
             if let Some(win) = app.get_webview_window("main") {
                 apply_windows_borderless_dwm(&win, Some(true));
             }
-            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-            let _ = app;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             bridge_request,
             get_asset_status,
+            set_asset_paths,
+            rescan_game_assets,
+            pick_folder_dialog,
             get_platform,
             set_window_theme,
             set_hud_window_mode,
@@ -2084,6 +2434,8 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running FM27 Studio");
+
+    drop(single_instance_guard);
 }
 
 #[cfg(test)]
@@ -3248,5 +3600,173 @@ mod tests {
             rgb_to_colorref(LIGHT_BG_RGB.0, LIGHT_BG_RGB.1, LIGHT_BG_RGB.2),
             0x00F9_F5F3
         );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn single_instance_guard_blocks_duplicate_and_releases_on_drop() {
+        assert_eq!(
+            SINGLE_INSTANCE_MUTEX_NAME,
+            r"Local\FM27Studio_SingleInstance_v1"
+        );
+        assert_eq!(SINGLE_INSTANCE_WINDOW_TITLE, "FM27 Studio");
+        assert_eq!(ERROR_ALREADY_EXISTS, 183);
+        assert_eq!(SW_RESTORE, 9);
+
+        let unique_name = format!(
+            r"Local\FM27Studio_UnitTest_SingleInstance_{}_{}",
+            std::process::id(),
+            TMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        );
+
+        let first = SingleInstanceGuard::try_acquire_named(&unique_name);
+        assert!(first.is_some(), "first mutex acquisition must succeed");
+
+        let duplicate = SingleInstanceGuard::try_acquire_named(&unique_name);
+        assert!(
+            duplicate.is_none(),
+            "second mutex acquisition while first is alive must fail"
+        );
+
+        drop(first);
+
+        let reacquired = SingleInstanceGuard::try_acquire_named(&unique_name);
+        assert!(
+            reacquired.is_some(),
+            "mutex acquisition after dropping first guard must succeed"
+        );
+    }
+
+    #[test]
+    fn asset_path_config_save_load_roundtrip_and_corrupt_backup_recovery() {
+        let dir = temp_test_dir("asset_paths_store");
+        let path = dir.join(ASSET_PATHS_FILE);
+
+        // Missing file defaults cleanly to empty paths.
+        let initial = load_asset_path_config_from_path(&path)
+            .expect("missing asset_paths.json should return default");
+        assert_eq!(initial, game_assets::AssetPathConfig::default());
+
+        // Save custom paths, verify camelCase JSON schema, and read back identically.
+        let cfg = game_assets::AssetPathConfig {
+            custom_addr_data_root: r"D:\Games\Football Manager 27\fm_Data\StreamingAssets\AddrData"
+                .to_string(),
+            custom_graphics_root: r"D:\FM27_Packs\graphics".to_string(),
+        };
+        save_asset_path_config_to_path(&path, &cfg).expect("save asset_paths.json");
+
+        let raw = fs::read_to_string(&path).expect("read raw json");
+        let val: serde_json::Value = serde_json::from_str(&raw).expect("parse raw json");
+        assert_eq!(
+            val.get("customAddrDataRoot").and_then(|v| v.as_str()),
+            Some(cfg.custom_addr_data_root.as_str())
+        );
+        assert_eq!(
+            val.get("customGraphicsRoot").and_then(|v| v.as_str()),
+            Some(cfg.custom_graphics_root.as_str())
+        );
+        assert!(val.get("custom_addr_data_root").is_none());
+
+        let loaded = load_asset_path_config_from_path(&path).expect("load saved asset_paths.json");
+        assert_eq!(loaded, cfg);
+
+        // Partial JSON with surrounding whitespace trims cleanly and defaults omitted field.
+        fs::write(&path, r#"{"customAddrDataRoot":"  E:\\FM27\\AddrData  "}"#)
+            .expect("write partial json");
+        let partial = load_asset_path_config_from_path(&path).expect("load partial config");
+        assert_eq!(partial.custom_addr_data_root, r"E:\FM27\AddrData");
+        assert_eq!(partial.custom_graphics_root, "");
+
+        // Corrupt malformed JSON must be backed up to timestamped .bak and recover to defaults.
+        fs::write(&path, "{ invalid json").expect("write corrupt json");
+        let recovered1 = load_asset_path_config_from_path(&path)
+            .expect("corrupt asset_paths.json should recover");
+        assert_eq!(recovered1, game_assets::AssetPathConfig::default());
+        assert!(!path.exists());
+        let backups1 = list_corrupt_backups(&dir, ASSET_PATHS_FILE);
+        assert_eq!(backups1.len(), 1);
+        assert_eq!(
+            fs::read_to_string(&backups1[0]).unwrap(),
+            "{ invalid json"
+        );
+
+        // Corrupt wrong root type ("[]") creates a second distinct backup without clobbering the first.
+        fs::write(&path, "[]").expect("write array json");
+        let recovered2 = load_asset_path_config_from_path(&path)
+            .expect("wrong root type asset_paths.json should recover");
+        assert_eq!(recovered2, game_assets::AssetPathConfig::default());
+        assert!(!path.exists());
+        let backups2 = list_corrupt_backups(&dir, ASSET_PATHS_FILE);
+        assert_eq!(backups2.len(), 2);
+        assert!(backups2
+            .iter()
+            .any(|b| fs::read_to_string(b).unwrap() == "[]"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validate_and_normalize_asset_paths_checks_directories_and_normalizes() {
+        let dir = temp_test_dir("validate_asset_paths");
+        let game_root = dir.join("Football Manager 27");
+        let addr_data = game_root
+            .join("fm_Data")
+            .join("StreamingAssets")
+            .join("AddrData");
+        fs::create_dir_all(&addr_data).expect("create AddrData");
+        fs::write(addr_data.join("club-0.bundle"), b"UnityFS").expect("write bundle");
+
+        let fm_docs = dir.join("FM27_User");
+        let graphics_dir = fm_docs.join("graphics");
+        fs::create_dir_all(&graphics_dir).expect("create graphics");
+
+        let empty_dir = dir.join("empty_folder");
+        fs::create_dir_all(&empty_dir).expect("create empty dir");
+
+        // Empty inputs are valid (auto-detect mode).
+        let auto_cfg = game_assets::validate_and_normalize_asset_paths("  ", "")
+            .expect("empty paths should reset to auto-detect");
+        assert_eq!(auto_cfg, game_assets::AssetPathConfig::default());
+
+        // Valid game root + parent FM user folder normalize cleanly to concrete AddrData & graphics dirs.
+        let normalized = game_assets::validate_and_normalize_asset_paths(
+            &game_root.to_string_lossy(),
+            &fm_docs.to_string_lossy(),
+        )
+        .expect("valid paths should normalize");
+        assert_eq!(
+            normalized.custom_addr_data_root,
+            addr_data.to_string_lossy()
+        );
+        assert_eq!(
+            normalized.custom_graphics_root,
+            graphics_dir.to_string_lossy()
+        );
+
+        // Non-existent AddrData path returns clear Vietnamese error.
+        let err_missing_addr = game_assets::validate_and_normalize_asset_paths(
+            &dir.join("missing_game").to_string_lossy(),
+            "",
+        )
+        .expect_err("missing addr_data_root must fail");
+        assert!(err_missing_addr.contains("không tồn tại"));
+
+        // Existing directory without AddrData / *.bundle returns clear Vietnamese error.
+        let err_invalid_addr = game_assets::validate_and_normalize_asset_paths(
+            &empty_dir.to_string_lossy(),
+            "",
+        )
+        .expect_err("empty folder without bundles must fail");
+        assert!(err_invalid_addr.contains("AddrData"));
+
+        // Non-existent graphics path returns clear Vietnamese error.
+        let err_missing_gfx = game_assets::validate_and_normalize_asset_paths(
+            "",
+            &dir.join("missing_graphics").to_string_lossy(),
+        )
+        .expect_err("missing graphics_root must fail");
+        assert!(err_missing_gfx.contains("không tồn tại"));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
