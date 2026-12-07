@@ -10,6 +10,7 @@ import {
   parseAndClampNumericField,
 } from "../appHelpers";
 import type { FieldItem } from "../../types";
+import { chunkBatchEdits, sanitizeFieldMetaOptions } from "../../api";
 
 function makeField(overrides: Partial<FieldItem>): FieldItem {
   return {
@@ -85,5 +86,33 @@ describe("appHelpers — extracted pure utilities", () => {
       "gold",
       "crimson",
     ]);
+  });
+
+  it("sanitizes empty Bridge enum options and chunks multi-write batches cleanly", () => {
+    expect(
+      sanitizeFieldMetaOptions([
+        { value: "", label: "" },
+        { value: "  ", label: "" },
+      ])
+    ).toEqual([]);
+
+    expect(
+      sanitizeFieldMetaOptions([
+        { value: "0", label: "Tóc đen" },
+        { value: "2", label: "Tóc nâu" },
+        { value: "2", label: "Tóc nâu" },
+        { value: "", label: "" },
+        { value: "3", label: "" },
+      ])
+    ).toEqual([
+      { value: "0", label: "Tóc đen" },
+      { value: "2", label: "Tóc nâu" },
+      { value: "3", label: "3" },
+    ]);
+
+    const items = Array.from({ length: 19 }, (_, i) => ({ id: `f_${i}`, value: "20" }));
+    const waves = chunkBatchEdits(items, 8);
+    expect(waves.map((w) => w.length)).toEqual([8, 8, 3]);
+    expect(chunkBatchEdits([], 8)).toEqual([]);
   });
 });

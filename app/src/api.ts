@@ -13,6 +13,7 @@ import type {
   EntityResponse,
   ExportJsonResult,
   FieldMetaResponse,
+  FieldOption,
   FreezeRule,
   GlobalSearchResponse,
   MovePersonRequest,
@@ -71,6 +72,99 @@ let fieldSchemaLoadedFromStorage = false;
 let lastEntityFetchFinishedAt = 0;
 let lastEntityFetchDurationMs = 0;
 let entityFetchChain: Promise<void> = Promise.resolve();
+
+// [v6.0.5] Bridge multi-write capability tracking & legacy v6.0.4 automatic handle refresh
+let cachedBridgeCapabilities = new Set<string>();
+let cachedBridgeVersion = "";
+const fieldMetaByBridgeId = new Map<
+  string,
+  { refKey: string; stableKey: string; sections: string }
+>();
+const liveFieldIdRemap = new Map<string, string>();
+const writtenRefKeysSinceLoad = new Set<string>();
+const BATCH_WAVE_SIZE = 5;
+
+export function sanitizeFieldMetaOptions(
+  rawOptions: FieldOption[] | undefined | null
+): FieldOption[] {
+  if (!Array.isArray(rawOptions) || rawOptions.length === 0) return [];
+  const out: FieldOption[] = [];
+  const seen = new Set<string>();
+  for (const item of rawOptions) {
+    if (!item || typeof item !== "object") continue;
+    const value = typeof item.value === "string" ? item.value.trim() : String(item.value ?? "").trim();
+    const label = typeof item.label === "string" ? item.label.trim() : String(item.label ?? "").trim();
+    if (!value && !label) continue;
+    const effValue = value || label;
+    const effLabel = label || value;
+    const dedupeKey = `${effValue}::${effLabel}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    out.push({ value: effValue, label: effLabel });
+  }
+  return out;
+}
+
+export function chunkBatchEdits<T>(items: T[], size = BATCH_WAVE_SIZE): T[][] {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const step = Math.max(1, Math.trunc(size));
+  const waves: T[][] = [];
+  for (let i = 0; i < items.length; i += step) {
+    waves.push(items.slice(i, i + step));
+  }
+  return waves;
+}
+
+function resolveLiveBridgeFieldId(id: string): string {
+  let cur = id;
+  for (let hop = 0; hop < 8; hop += 1) {
+    const next = liveFieldIdRemap.get(cur);
+    if (!next || next === cur) break;
+    cur = next;
+  }
+  return cur;
+}
+
+function registerLoadedEntityFieldMap(
+  entity: EntityResponse,
+  sections: string
+): void {
+  const newIdByStable = new Map<string, string>();
+  for (const f of entity.fields) {
+    fieldMetaByBridgeId.set(f.id, {
+      refKey: entity.refKey,
+      stableKey: f.stableKey,
+      sections,
+    });
+    if (!newIdByStable.has(f.stableKey)) {
+      newIdByStable.set(f.stableKey, f.id);
+    }
+  }
+  // Remap any previous IDs for the same entity refKey to the latest fresh IDs
+  for (const [oldId, meta] of fieldMetaByBridgeId.entries()) {
+    if (meta.refKey !== entity.refKey) continue;
+    const freshId = newIdByStable.get(meta.stableKey);
+    if (freshId && freshId !== oldId) {
+      liveFieldIdRemap.set(oldId, freshId);
+    }
+  }
+  // Bound cache size cleanly
+  if (fieldMetaByBridgeId.size > 6000) {
+    const excess = fieldMetaByBridgeId.size - 4000;
+    let removed = 0;
+    for (const k of fieldMetaByBridgeId.keys()) {
+      fieldMetaByBridgeId.delete(k);
+      liveFieldIdRemap.delete(k);
+      removed += 1;
+      if (removed >= excess) break;
+    }
+  }
+  writtenRefKeysSinceLoad.delete(entity.refKey);
+}
+
+function bridgeHasMultiWriteRefresh(): boolean {
+  return cachedBridgeCapabilities.has("multi_write_refresh");
+}
 
 function runSerializedEntityFetch<T>(task: () => Promise<T>): Promise<T> {
   const next = entityFetchChain.then(task, task);
@@ -385,6 +479,10 @@ export const bridgeApi = {
   getStatus: async (): Promise<StatusResponse> => {
     const res = await fetchJson<StatusResponse>("/api/status");
     if (res.error) throw new Error(res.error);
+    cachedBridgeCapabilities = new Set(
+      Array.isArray(res.capabilities) ? res.capabilities : []
+    );
+    cachedBridgeVersion = res.version ?? "";
     return res;
   },
 
@@ -467,16 +565,44 @@ export const bridgeApi = {
   },
 
   getFieldMeta: async (id: string): Promise<FieldMetaResponse> => {
-    const qs = new URLSearchParams({ id });
-    const res = await fetchJson<FieldMetaResponse>(
-      `/api/field/meta?${qs.toString()}`
-    );
+    const liveId = resolveLiveBridgeFieldId(id);
+    const fetchMetaOnce = async (targetId: string) => {
+      const qs = new URLSearchParams({ id: targetId });
+      return fetchJson<FieldMetaResponse>(`/api/field/meta?${qs.toString()}`);
+    };
+
+    let res = await fetchMetaOnce(liveId);
+    const ok = res.ok ?? !res.error;
+    // Retry once on cold-open empty options (FM27 unfocused frame latency)
+    if (ok && (!Array.isArray(res.options) || res.options.length === 0)) {
+      await new Promise((resolve) => setTimeout(resolve, 220));
+      const retry = await fetchMetaOnce(liveId);
+      if ((retry.ok ?? !retry.error) && Array.isArray(retry.options) && retry.options.length > 0) {
+        res = retry;
+      }
+    }
+
+    const rawOptions = Array.isArray(res.options) ? res.options : [];
+    const cleanOptions = sanitizeFieldMetaOptions(rawOptions);
+
+    if ((res.ok ?? !res.error) && rawOptions.length > 0 && cleanOptions.length === 0) {
+      const verLabel = cachedBridgeVersion ? `v${cachedBridgeVersion}` : "cũ";
+      return {
+        ...res,
+        ok: false,
+        id: res.id ?? id,
+        code: res.code,
+        options: [],
+        error: `FM27 đang nạp Bridge ${verLabel} chưa đọc được nhãn danh sách (${rawOptions.length} mục trống). Hãy đóng FM27, chạy deploy Bridge v6.0.5 rồi mở lại game — hoặc tạm dùng nút − / +.`,
+      };
+    }
+
     return {
       ...res,
       ok: res.ok ?? !res.error,
       id: res.id ?? id,
       code: res.code,
-      options: Array.isArray(res.options) ? res.options : [],
+      options: cleanOptions,
     };
   },
 
@@ -484,12 +610,13 @@ export const bridgeApi = {
     id: string,
     ticked: boolean
   ): Promise<{ ok: boolean; code?: string; error?: string }> => {
+    const liveId = resolveLiveBridgeFieldId(id);
     return fetchJson<{ ok: boolean; code?: string; error?: string }>(
       "/api/field/optional",
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, ticked }),
+        body: JSON.stringify({ id: liveId, ticked }),
       }
     );
   },
@@ -504,20 +631,26 @@ export const bridgeApi = {
     target?: string;
     refKey?: string;
     sections?: string;
+    skipCooldown?: boolean;
   }): Promise<EntityResponse> => {
     return runSerializedEntityFetch(async () => {
+      const usedSections = params.sections ?? "details";
       const qs = new URLSearchParams();
       if (params.target) qs.set("target", params.target);
       if (params.refKey) qs.set("refKey", params.refKey);
       // Default to "details" (Sections) — avoids Bridge v1.0.0's duplicate walks & dropped GK attrs and doubles speed
-      qs.set("sections", params.sections ?? "details");
+      qs.set("sections", usedSections);
 
       // FM27 C++ IGE teardown guard: consecutive live /api/entity calls within ~3.8s
       // return empty field names across all sections (including dynamically-ordered
       // Vị trí / Thể lực / Chi tiết). Wait out only the remaining cooldown window
       // before issuing the next live request so FM27 returns 100% genuine labels on
       // the first call without ever resetting its cooldown timer.
-      if (lastEntityFetchFinishedAt > 0 && lastEntityFetchDurationMs >= 100) {
+      if (
+        !params.skipCooldown &&
+        lastEntityFetchFinishedAt > 0 &&
+        lastEntityFetchDurationMs >= 100
+      ) {
         const elapsed = Date.now() - lastEntityFetchFinishedAt;
         if (elapsed < LIVE_ENTITY_COOLDOWN_MS) {
           await new Promise((resolve) =>
@@ -561,7 +694,9 @@ export const bridgeApi = {
           }
         }
       }
-      return enrichEntity(hydrated.raw);
+      const enriched = enrichEntity(hydrated.raw);
+      registerLoadedEntityFieldMap(enriched, usedSections);
+      return enriched;
     });
   },
 
@@ -823,13 +958,41 @@ export const bridgeApi = {
     id: string,
     value: string | number | boolean
   ): Promise<SetFieldResponse> => {
+    let liveId = resolveLiveBridgeFieldId(id);
+    const meta = fieldMetaByBridgeId.get(liveId) ?? fieldMetaByBridgeId.get(id);
+
+    // [v6.0.5] Legacy Bridge (< v6.0.5) guard: FM27 C++ invalidates EditorFieldReference
+    // handles after the 1st write on an EntitySession. Automatically reload the entity
+    // (skipCooldown: true — post-write reload returns fresh labels in ~800ms) and remap ID!
+    if (
+      !bridgeHasMultiWriteRefresh() &&
+      meta &&
+      writtenRefKeysSinceLoad.has(meta.refKey)
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 180));
+      try {
+        await bridgeApi.loadEntity({
+          refKey: meta.refKey,
+          sections: meta.sections,
+          skipCooldown: true,
+        });
+        liveId = resolveLiveBridgeFieldId(id);
+      } catch {
+        // Proceed with existing ID; Bridge will surface any session error cleanly
+      }
+    }
+
     const res = await fetchJson<SetFieldResponse>("/api/field/set", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, value: String(value) }),
+      body: JSON.stringify({ id: liveId, value: String(value) }),
     });
+    if (res.ok && meta) {
+      writtenRefKeysSinceLoad.add(meta.refKey);
+    }
     return {
       ...res,
+      id,
       code: res.code,
       value:
         res.value !== undefined
@@ -843,37 +1006,107 @@ export const bridgeApi = {
   batchSetFields: async (
     edits: Array<{ id: string; value: string | number | boolean }>
   ): Promise<BatchSetFieldsResponse> => {
-    const res = await fetchJson<{
-      ok?: boolean;
-      code?: string;
-      applied?: number;
-      total?: number;
-      results?: BatchSetFieldResultItem[];
-      error?: string;
-    }>("/api/fields/batch", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        edits: edits.map((e) => ({ id: e.id, value: String(e.value) })),
-      }),
-    });
-    if (res.error && !Array.isArray(res.results) && !res.code) {
-      throw new Error(res.error);
+    if (!Array.isArray(edits) || edits.length === 0) {
+      return { ok: true, applied: 0, total: 0, results: [] };
     }
-    const results: BatchSetFieldResultItem[] = (res.results ?? []).map((r) => ({
-      ...r,
-      code: r.code,
-      value: normalizeReadbackValue(r.value),
-      displayValue:
-        r.displayValue !== undefined ? String(r.displayValue) : undefined,
-    }));
+
+    // [v6.0.5] Legacy Bridge (< v6.0.5) compatibility path:
+    // On Bridge v6.0.4, /api/fields/batch only commits the 1st edit because FM27 C++
+    // invalidates handles after Write #1. Serialize via setField() with automatic
+    // post-write session refresh so 100% of multi-field writes persist even before restarting FM27!
+    if (!bridgeHasMultiWriteRefresh()) {
+      const results: BatchSetFieldResultItem[] = [];
+      let applied = 0;
+      for (const edit of edits) {
+        try {
+          const single = await bridgeApi.setField(edit.id, edit.value);
+          const itemOk = Boolean(single.ok);
+          if (itemOk) applied += 1;
+          results.push({
+            id: edit.id,
+            ok: itemOk,
+            code: single.code,
+            value: normalizeReadbackValue(single.value),
+            displayValue:
+              single.displayValue !== undefined
+                ? String(single.displayValue)
+                : undefined,
+            error: single.error ?? undefined,
+          });
+        } catch (err) {
+          results.push({
+            id: edit.id,
+            ok: false,
+            value: "",
+            displayValue: "",
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+      return {
+        ok: applied > 0,
+        applied,
+        total: edits.length,
+        results,
+      };
+    }
+
+    // Bridge v6.0.5+: Native in-C# targeted section refresh; chunk into waves of 8
+    // so even 30+ field 1-click presets stay well below HTTP timeout limits.
+    const waves = chunkBatchEdits(edits, BATCH_WAVE_SIZE);
+    const allResults: BatchSetFieldResultItem[] = [];
+    let totalApplied = 0;
+    let firstCode: string | undefined;
+    let firstError: string | undefined;
+
+    for (const wave of waves) {
+      const origIdByLiveId = new Map<string, string>();
+      const payloadEdits = wave.map((e) => {
+        const liveId = resolveLiveBridgeFieldId(e.id);
+        origIdByLiveId.set(liveId, e.id);
+        return { id: liveId, value: String(e.value) };
+      });
+
+      const res = await fetchJson<{
+        ok?: boolean;
+        code?: string;
+        applied?: number;
+        total?: number;
+        results?: BatchSetFieldResultItem[];
+        error?: string;
+      }>("/api/fields/batch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ edits: payloadEdits }),
+      });
+
+      if (res.error && !Array.isArray(res.results) && !res.code) {
+        throw new Error(res.error);
+      }
+      if (!firstCode && res.code) firstCode = res.code;
+      if (!firstError && res.error) firstError = res.error;
+
+      const waveResults: BatchSetFieldResultItem[] = (res.results ?? []).map(
+        (r) => ({
+          ...r,
+          id: origIdByLiveId.get(r.id) ?? r.id,
+          code: r.code,
+          value: normalizeReadbackValue(r.value),
+          displayValue:
+            r.displayValue !== undefined ? String(r.displayValue) : undefined,
+        })
+      );
+      totalApplied += res.applied ?? waveResults.filter((r) => r.ok).length;
+      allResults.push(...waveResults);
+    }
+
     return {
-      ok: Boolean(res.ok),
-      code: res.code,
-      applied: res.applied ?? results.filter((r) => r.ok).length,
-      total: res.total ?? edits.length,
-      results,
-      error: res.error,
+      ok: totalApplied > 0,
+      code: firstCode,
+      applied: totalApplied,
+      total: edits.length,
+      results: allResults,
+      error: firstError,
     };
   },
 
@@ -1036,11 +1269,12 @@ export const bridgeApi = {
       dbIndex?: number;
     }
   ): Promise<SetFieldResponse> => {
+    const liveId = resolveLiveBridgeFieldId(id);
     const res = await fetchJson<SetFieldResponse>("/api/field/set-record", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        id,
+        id: liveId,
         ...(params.recordRefKey !== undefined
           ? { recordRefKey: params.recordRefKey }
           : {}),

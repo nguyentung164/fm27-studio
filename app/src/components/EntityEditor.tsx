@@ -2164,7 +2164,8 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     }
     setOpenEnumKey(sk);
     setEnumSearch("");
-    if (fieldMetaCache.has(sk)) return;
+    const existingMeta = fieldMetaCache.get(sk);
+    if (existingMeta && existingMeta.options.length > 0) return;
     await loadFieldMetaForField(f);
   };
 

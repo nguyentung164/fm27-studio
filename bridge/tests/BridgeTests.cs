@@ -97,6 +97,7 @@ namespace BridgeTests
             TestFinanceEditorDebtParsingAndJson();
             TestFinanceEditorDeduplicationAndMerging();
             TestVietnameseLiveFm27FinanceAndFixtureFixes();
+            TestWriteRefreshAndFieldMetaOptionHelpers();
 
             Console.WriteLine($"BridgeTests summary: {_passed} passed, {_failed} failed (total {_passed + _failed})");
             if (_failed > 0)
@@ -111,7 +112,8 @@ namespace BridgeTests
 
         private static void TestPluginVersionAndCapabilities()
         {
-            Equal("6.0.4", Plugin.BridgeVersion, "Plugin.BridgeVersion is 6.0.4");
+            Equal("6.0.5", Plugin.BridgeVersion, "Plugin.BridgeVersion is 6.0.5");
+            Check(Plugin.BridgeCapabilities.Contains("multi_write_refresh"), "Capabilities include multi_write_refresh");
             Check(Plugin.BridgeCapabilities.Contains("similar_players"), "Capabilities include similar_players");
             Check(Plugin.BridgeCapabilities.Contains("opposition_scout"), "Capabilities include opposition_scout");
             Check(Plugin.BridgeCapabilities.Contains("club_audit"), "Capabilities include club_audit");
@@ -1379,6 +1381,25 @@ namespace BridgeTests
             Equal(false, fxAway.isHome, "Man Utd as AwayTeam resolves isHome=false");
             Equal("Arsenal", fxAway.oppName, "True home opponent Arsenal selected");
             Equal("Rosenborg", BridgeController.ResolveOpponentFromFixtureName("Man Utd v Rosenborg", "Man Utd", "Man Utd"), "ResolveOpponentFromFixtureName strips own club");
+        }
+
+        private static void TestWriteRefreshAndFieldMetaOptionHelpers()
+        {
+            // Targeted section path matching for post-write handle refresh
+            Equal(true, WriteRefreshPathHelper.IsPathAncestorOrMatch("Chỉ số", "Chỉ số > Chỉ số chính > Huấn luyện"), "Root ancestor matches target path");
+            Equal(true, WriteRefreshPathHelper.IsPathAncestorOrMatch("Chỉ số > Chỉ số chính", "Chỉ số > Chỉ số chính > Huấn luyện"), "Mid ancestor matches target path");
+            Equal(true, WriteRefreshPathHelper.IsPathAncestorOrMatch("Chỉ số > Chỉ số chính > Huấn luyện", "Chỉ số > Chỉ số chính > Huấn luyện"), "Exact path matches");
+            Equal(false, WriteRefreshPathHelper.IsPathAncestorOrMatch("Hợp đồng", "Chỉ số > Chỉ số chính > Huấn luyện"), "Unrelated branch skipped");
+            Equal(false, WriteRefreshPathHelper.IsPathAncestorOrMatch("Chỉ số > Chỉ số chính > Huấn luyện", "Chỉ số > Chỉ số chính > Huấn luyện tinh thần"), "Prefix without ' > ' separator does NOT false-match");
+
+            // Enum option fast-sync vs lazy-async guard (never emit blank {value:"", label:""})
+            Equal(false, WriteRefreshPathHelper.ShouldTakeSyncOptionFastPath("", ""), "Empty value+label skips sync fast path");
+            Equal(false, WriteRefreshPathHelper.ShouldTakeSyncOptionFastPath("2", ""), "Missing label skips sync fast path so BindObjProps resolves DisplayValue");
+            Equal(false, WriteRefreshPathHelper.ShouldTakeSyncOptionFastPath("", "Tóc nâu"), "Missing value skips sync fast path");
+            Equal(true, WriteRefreshPathHelper.ShouldTakeSyncOptionFastPath("2", "Tóc nâu"), "Populated value+label takes sync fast path");
+            Equal(false, WriteRefreshPathHelper.IsUsableOption("", ""), "Blank option rejected");
+            Equal(false, WriteRefreshPathHelper.IsUsableOption("  ", "  "), "Whitespace-only option rejected");
+            Equal(true, WriteRefreshPathHelper.IsUsableOption("0", "Tóc đen"), "Valid option accepted");
         }
     }
 }
