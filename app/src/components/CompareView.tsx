@@ -37,6 +37,7 @@ import {
 } from "../utils/fieldMeta";
 import { cleanPathLabel, matchesQuery, normalizeSearch } from "../utils/text";
 import { AttributeRadar } from "./AttributeRadar";
+import { GameAvatar } from "./GameAvatar";
 
 export interface CompareViewProps {
   squad: SquadPlayer[];
@@ -1827,6 +1828,16 @@ export const CompareView: React.FC<CompareViewProps> = ({
                   </span>
                 </div>
 
+                <GameAvatar
+                  uid={entityA.uid}
+                  refKey={entityA.refKey}
+                  name={nameA}
+                  kind="person"
+                  size="lg"
+                  dark={dark}
+                  enabled={connected}
+                />
+
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[10.5px] leading-none">
                     <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-accent-soft text-accent text-[10px] font-bold uppercase tracking-wider shrink-0">
@@ -1969,6 +1980,16 @@ export const CompareView: React.FC<CompareViewProps> = ({
                     </h2>
                   </div>
                 </div>
+
+                <GameAvatar
+                  uid={entityB.uid}
+                  refKey={entityB.refKey}
+                  name={nameB}
+                  kind="person"
+                  size="lg"
+                  dark={dark}
+                  enabled={connected}
+                />
 
                 <div
                   title={

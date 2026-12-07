@@ -36,6 +36,7 @@ import {
   Wand2,
   X,
 } from "lucide-react";
+import { GameAvatar } from "./GameAvatar";
 import type {
   DbSearchResult,
   DevSnapshot,
@@ -5289,8 +5290,47 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 </div>
               </div>
 
-              {/* Entity Name + Inline Best-Role Pills + Over-CA Alert */}
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
+              {/* Entity Name + Official FM27 Face / Logo / Kits + Inline Best-Role Pills */}
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 min-w-0">
+                <div className="flex items-center gap-2 shrink-0">
+                  <GameAvatar
+                    uid={entity.uid}
+                    refKey={entity.refKey}
+                    name={entity.name}
+                    kind={
+                      entity.kind === "club"
+                        ? "club"
+                        : entity.kind === "competition"
+                        ? "competition"
+                        : entity.kind === "nation"
+                        ? "nation"
+                        : "person"
+                    }
+                    size="lg"
+                    dark={dark}
+                    enabled={connected}
+                  />
+                  {entity.kind === "club" && (
+                    <div className="flex items-center gap-1 shrink-0">
+                      <GameAvatar
+                        uid={entity.uid}
+                        name={entity.name}
+                        kind="kit"
+                        size="md"
+                        dark={dark}
+                        enabled={connected}
+                      />
+                      <GameAvatar
+                        uid={entity.uid}
+                        name={entity.name}
+                        kind="kit_away"
+                        size="md"
+                        dark={dark}
+                        enabled={connected}
+                      />
+                    </div>
+                  )}
+                </div>
                 <h1 className="text-lg md:text-xl font-bold leading-tight tracking-[-0.02em] ink-primary truncate max-w-full">
                   {entity.name}
                 </h1>

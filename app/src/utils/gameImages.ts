@@ -1,12 +1,27 @@
-export type GameImageKind = "person" | "club" | "nation" | "kit";
+export type GameImageKind =
+  | "person"
+  | "club"
+  | "competition"
+  | "nation"
+  | "kit"
+  | "kit_away"
+  | "kit_third";
 
 export interface ImageStatusResponse {
   ok: boolean;
+  detected?: boolean;
   graphicsPackDetected: boolean;
+  addrDataRoot?: string;
   graphicsRoot: string;
+  indexedClubs?: number;
+  indexedCompetitions?: number;
+  indexedPlayers?: number;
   indexedFaces: number;
   indexedLogos: number;
   indexedKits: number;
+  customFaces?: number;
+  customLogos?: number;
+  customKits?: number;
   cachedImages: number;
 }
 
@@ -19,45 +34,86 @@ export interface AvatarPalette {
 }
 
 const BRIDGE_BASE_URL = "http://127.0.0.1:27027";
+const LOCAL_ASSET_BASE_URL = "http://127.0.0.1:27028";
 const MAX_MISS_CACHE_SIZE = 10_000;
 
 const failedImageKeys = new Set<string>();
+
+function isTauriDesktop(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    ("__TAURI_INTERNALS__" in window || "__TAURI__" in window)
+  );
+}
+
+function getAssetBaseUrl(): string {
+  if (isTauriDesktop()) {
+    const isWin =
+      typeof navigator !== "undefined" &&
+      /win/i.test(`${navigator.platform || ""} ${navigator.userAgent || ""}`);
+    return isWin ? "http://fmimg.localhost" : "fmimg://localhost";
+  }
+  return LOCAL_ASSET_BASE_URL;
+}
 
 export function getBridgeBaseUrl(): string {
   return BRIDGE_BASE_URL;
 }
 
-function makeImageMissKey(uid: number, kind: GameImageKind): string {
-  return `${kind}:${Math.trunc(uid)}`;
+function makeImageMissKey(
+  uid: number,
+  kind: GameImageKind,
+  name?: string
+): string {
+  const safeUid = Number.isFinite(uid) && uid > 0 ? Math.trunc(uid) : 0;
+  const normName = (name ?? "").trim().toLowerCase();
+  return `${kind}:${safeUid}:${normName}`;
 }
 
 export function getGameImageUrl(
   uid: number,
   kind: GameImageKind,
-  refKey?: string
+  refKey?: string,
+  name?: string
 ): string {
-  const safeUid = Number.isFinite(uid) ? Math.trunc(uid) : 0;
+  const safeUid = Number.isFinite(uid) && uid > 0 ? Math.trunc(uid) : 0;
   const params = new URLSearchParams();
-  params.set("uid", String(safeUid));
+  if (safeUid > 0) params.set("uid", String(safeUid));
   params.set("kind", kind);
+  const trimmedName = name?.trim();
+  if (trimmedName) {
+    params.set("name", trimmedName);
+  }
   const trimmedRef = refKey?.trim();
   if (trimmedRef) {
     params.set("refKey", trimmedRef);
   }
-  return `${getBridgeBaseUrl()}/api/image?${params.toString()}`;
+  return `${getAssetBaseUrl()}/image?${params.toString()}`;
 }
 
-export function markImageFailed(uid: number, kind: GameImageKind): void {
-  if (!Number.isFinite(uid) || uid <= 0) return;
+export function markImageFailed(
+  uid: number,
+  kind: GameImageKind,
+  name?: string
+): void {
+  const safeUid = Number.isFinite(uid) && uid > 0 ? Math.trunc(uid) : 0;
+  const trimmedName = (name ?? "").trim();
+  if (safeUid <= 0 && trimmedName.length < 2) return;
   if (failedImageKeys.size >= MAX_MISS_CACHE_SIZE) {
     failedImageKeys.clear();
   }
-  failedImageKeys.add(makeImageMissKey(uid, kind));
+  failedImageKeys.add(makeImageMissKey(safeUid, kind, trimmedName));
 }
 
-export function isImageKnownMissing(uid: number, kind: GameImageKind): boolean {
-  if (!Number.isFinite(uid) || uid <= 0) return true;
-  return failedImageKeys.has(makeImageMissKey(uid, kind));
+export function isImageKnownMissing(
+  uid: number,
+  kind: GameImageKind,
+  name?: string
+): boolean {
+  const safeUid = Number.isFinite(uid) && uid > 0 ? Math.trunc(uid) : 0;
+  const trimmedName = (name ?? "").trim();
+  if (safeUid <= 0 && trimmedName.length < 2) return true;
+  return failedImageKeys.has(makeImageMissKey(safeUid, kind, trimmedName));
 }
 
 export function clearImageMissCache(): void {
@@ -73,20 +129,38 @@ export async function fetchImageStatus(
   signal?.addEventListener("abort", onAbort, { once: true });
 
   try {
-    const res = await fetch(`${getBridgeBaseUrl()}/api/image/status`, {
+    const res = await fetch(`${getAssetBaseUrl()}/status`, {
       method: "GET",
       signal: controller.signal,
     });
     if (!res.ok) return null;
     const data = (await res.json()) as Partial<ImageStatusResponse> | null;
     if (!data || data.ok !== true) return null;
+    const players =
+      typeof data.indexedPlayers === "number" ? data.indexedPlayers : 0;
+    const clubs = typeof data.indexedClubs === "number" ? data.indexedClubs : 0;
+    const comps =
+      typeof data.indexedCompetitions === "number"
+        ? data.indexedCompetitions
+        : 0;
+    const kits = typeof data.indexedKits === "number" ? data.indexedKits : 0;
     return {
       ok: true,
+      detected: Boolean(data.detected),
       graphicsPackDetected: Boolean(data.graphicsPackDetected),
-      graphicsRoot: typeof data.graphicsRoot === "string" ? data.graphicsRoot : "",
-      indexedFaces: typeof data.indexedFaces === "number" ? data.indexedFaces : 0,
-      indexedLogos: typeof data.indexedLogos === "number" ? data.indexedLogos : 0,
-      indexedKits: typeof data.indexedKits === "number" ? data.indexedKits : 0,
+      addrDataRoot:
+        typeof data.addrDataRoot === "string" ? data.addrDataRoot : "",
+      graphicsRoot:
+        typeof data.graphicsRoot === "string" ? data.graphicsRoot : "",
+      indexedClubs: clubs,
+      indexedCompetitions: comps,
+      indexedPlayers: players,
+      indexedFaces: players + (data.customFaces ?? 0),
+      indexedLogos: clubs + comps + (data.customLogos ?? 0),
+      indexedKits: kits + (data.customKits ?? 0),
+      customFaces: data.customFaces ?? 0,
+      customLogos: data.customLogos ?? 0,
+      customKits: data.customKits ?? 0,
       cachedImages: typeof data.cachedImages === "number" ? data.cachedImages : 0,
     };
   } catch {

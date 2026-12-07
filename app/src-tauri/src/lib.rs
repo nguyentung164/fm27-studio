@@ -1,3 +1,5 @@
+mod game_assets;
+
 use serde::de::{self, MapAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -1981,10 +1983,70 @@ async fn save_dev_snapshots(app: AppHandle, json: String) -> Result<(), String> 
     .await
 }
 
+#[tauri::command]
+async fn get_asset_status() -> Result<game_assets::AssetStatus, String> {
+    run_blocking("get_asset_status", || Ok(game_assets::get_asset_status())).await
+}
+
+pub fn run_headless_asset_server() {
+    game_assets::serve_local_image_server_blocking();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol("fmimg", |_ctx, request, responder| {
+            let uri_path = request.uri().path().to_string();
+            let uri_query = request.uri().query().unwrap_or("").to_string();
+            thread::spawn(move || {
+                if uri_path == "/status" || uri_path == "/api/image/status" {
+                    let body = serde_json::to_vec(&game_assets::get_asset_status())
+                        .unwrap_or_else(|_| b"{}".to_vec());
+                    if let Ok(resp) = tauri::http::Response::builder()
+                        .status(200)
+                        .header("Content-Type", "application/json; charset=utf-8")
+                        .header("Access-Control-Allow-Origin", "*")
+                        .body(body)
+                    {
+                        responder.respond(resp);
+                        return;
+                    }
+                }
+
+                let qs = game_assets::parse_query_params(&uri_query);
+                let kind = qs.get("kind").map(|s| s.as_str()).unwrap_or("person");
+                let uid = qs
+                    .get("uid")
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .unwrap_or(0);
+                let name = qs.get("name").map(|s| s.as_str()).unwrap_or("");
+
+                if let Some((bytes, mime)) = game_assets::resolve_image(kind, uid, name) {
+                    if let Ok(resp) = tauri::http::Response::builder()
+                        .status(200)
+                        .header("Content-Type", mime)
+                        .header("Cache-Control", "public, max-age=86400")
+                        .header("Access-Control-Allow-Origin", "*")
+                        .body(bytes)
+                    {
+                        responder.respond(resp);
+                        return;
+                    }
+                }
+
+                let not_found = tauri::http::Response::builder()
+                    .status(404)
+                    .header("Content-Type", "application/json")
+                    .header("Cache-Control", "public, max-age=60")
+                    .header("Access-Control-Allow-Origin", "*")
+                    .body(b"{\"ok\":false,\"error\":\"Not found\"}".to_vec())
+                    .expect("build 404 response");
+                responder.respond(not_found);
+            });
+        })
         .setup(|app| {
+            game_assets::warm_index_background();
+            game_assets::start_local_image_server();
             #[cfg(target_os = "macos")]
             if let Some(win) = app.get_webview_window("main") {
                 let _ = win.set_decorations(true);
@@ -2001,6 +2063,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             bridge_request,
+            get_asset_status,
             get_platform,
             set_window_theme,
             set_hud_window_mode,

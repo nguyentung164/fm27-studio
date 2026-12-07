@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Image as ImageIcon, Sparkles } from "lucide-react";
 import {
   fetchImageStatus,
@@ -83,25 +83,32 @@ export const GameAvatar: React.FC<GameAvatarProps> = ({
     typeof uid === "number" && Number.isFinite(uid) && uid > 0
       ? Math.trunc(uid)
       : null;
+  const trimmedName = (name || "").trim();
 
+  const imgRef = useRef<HTMLImageElement | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
 
-  useEffect(() => {
-    setLoaded(false);
-    setFailed(false);
-  }, [safeUid, kind, refKey]);
-
   const shouldTryImage =
     enabled &&
-    safeUid !== null &&
+    (safeUid !== null || trimmedName.length >= 2) &&
     !failed &&
-    !isImageKnownMissing(safeUid, kind);
+    !isImageKnownMissing(safeUid ?? 0, kind, trimmedName);
 
   const imageUrl = useMemo(() => {
-    if (!shouldTryImage || safeUid === null) return null;
-    return getGameImageUrl(safeUid, kind, refKey);
-  }, [shouldTryImage, safeUid, kind, refKey]);
+    if (!shouldTryImage) return null;
+    return getGameImageUrl(safeUid ?? 0, kind, refKey, trimmedName);
+  }, [shouldTryImage, safeUid, kind, refKey, trimmedName]);
+
+  useEffect(() => {
+    setFailed(false);
+    const el = imgRef.current;
+    if (el && el.complete && el.naturalWidth > 0) {
+      setLoaded(true);
+    } else {
+      setLoaded(false);
+    }
+  }, [safeUid, kind, refKey, trimmedName, imageUrl]);
 
   const monogram = useMemo(() => getEntityMonogram(name, kind), [name, kind]);
 
@@ -126,16 +133,14 @@ export const GameAvatar: React.FC<GameAvatarProps> = ({
   const handleLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
     if (e.currentTarget.naturalWidth > 0) {
       setLoaded(true);
-    } else if (safeUid !== null) {
-      markImageFailed(safeUid, kind);
+    } else {
+      markImageFailed(safeUid ?? 0, kind, trimmedName);
       setFailed(true);
     }
   };
 
   const handleError = () => {
-    if (safeUid !== null) {
-      markImageFailed(safeUid, kind);
-    }
+    markImageFailed(safeUid ?? 0, kind, trimmedName);
     setLoaded(false);
     setFailed(true);
   };
@@ -147,14 +152,16 @@ export const GameAvatar: React.FC<GameAvatarProps> = ({
       title={name}
       aria-label={name}
       style={{ width: px, height: px }}
-      className={`relative inline-flex shrink-0 items-center justify-center overflow-hidden select-none align-middle ${containerRadius} ${className}`}
+      className={`relative inline-flex shrink-0 items-center justify-center overflow-hidden select-none align-middle ${containerRadius} ${
+        !dark && kind === "competition" && loaded ? "bg-slate-900/85" : ""
+      } ${className}`}
     >
       {/* Crisp immediate fallback (fades cleanly once real PNG loads) */}
       <span
         aria-hidden={loaded}
         className={`absolute inset-0 flex items-center justify-center transition-opacity duration-200 ease-out ${fallbackOpacityClass}`}
       >
-        {kind === "club" ? (
+        {kind === "club" || kind === "competition" ? (
           <svg
             width={px}
             height={px}
@@ -195,7 +202,7 @@ export const GameAvatar: React.FC<GameAvatarProps> = ({
               {monogram}
             </text>
           </svg>
-        ) : kind === "kit" ? (
+        ) : kind === "kit" || kind === "kit_away" || kind === "kit_third" ? (
           <svg
             width={px}
             height={px}
@@ -279,11 +286,11 @@ export const GameAvatar: React.FC<GameAvatarProps> = ({
       {/* Real in-game / facepack PNG image — revealed smoothly on load */}
       {imageUrl && (
         <img
+          ref={imgRef}
           src={imageUrl}
           alt={name}
           width={px}
           height={px}
-          loading="lazy"
           decoding="async"
           draggable={false}
           onLoad={handleLoad}
@@ -331,35 +338,43 @@ export const ImagePackStatusBadge: React.FC<ImagePackStatusBadgeProps> = ({
 
   const status = externalStatus !== undefined ? externalStatus : fetchedStatus;
 
-  const hasPack = Boolean(status?.ok && status.graphicsPackDetected);
-  const hasInGameCache = Boolean(status?.ok && !hasPack && status.cachedImages > 0);
+  const hasAssets = Boolean(
+    status?.ok &&
+      (status.detected ||
+        status.graphicsPackDetected ||
+        status.indexedFaces > 0 ||
+        status.indexedLogos > 0)
+  );
+  const hasInGameCache = Boolean(status?.ok && !hasAssets && status.cachedImages > 0);
 
   const label = useMemo(() => {
-    if (hasPack && status) {
+    if (hasAssets && status) {
       const parts: string[] = [];
       if (status.indexedFaces > 0) {
-        parts.push(`${status.indexedFaces.toLocaleString("en-US")} face`);
+        parts.push(`${status.indexedFaces.toLocaleString("en-US")} cầu thủ`);
       }
       if (status.indexedLogos > 0) {
-        parts.push(`${status.indexedLogos.toLocaleString("en-US")} logo`);
+        parts.push(`${status.indexedLogos.toLocaleString("en-US")} CLB/Giải`);
       }
       if (status.indexedKits > 0) {
-        parts.push(`${status.indexedKits.toLocaleString("en-US")} kit`);
+        parts.push(`${status.indexedKits.toLocaleString("en-US")} áo đấu`);
       }
-      const summary = parts.length > 0 ? parts.join(" / ") : "Graphics Pack";
-      return `Ảnh thật FM27 • ${summary}`;
+      const summary = parts.length > 0 ? parts.join(" · ") : "Gốc FM27";
+      return `Ảnh thật FM27 · ${summary}`;
     }
     if (hasInGameCache && status) {
-      return `Ảnh thật FM27 • ${status.cachedImages.toLocaleString("en-US")} in-game`;
+      return `Ảnh thật FM27 · ${status.cachedImages.toLocaleString("en-US")} ảnh`;
     }
     return "Đang dùng chữ lồng (Hỗ trợ Facepack FM27)";
-  }, [hasPack, hasInGameCache, status]);
+  }, [hasAssets, hasInGameCache, status]);
 
-  const tooltip = status?.graphicsRoot
+  const tooltip = status?.addrDataRoot
+    ? `Kho ảnh gốc FM27: ${status.addrDataRoot}`
+    : status?.graphicsRoot
     ? `Thư mục graphics: ${status.graphicsRoot}`
     : "Đặt facepack / logopack FM27 vào Documents\\Sports Interactive\\Football Manager 27\\graphics";
 
-  const activeVisual = hasPack || hasInGameCache;
+  const activeVisual = hasAssets || hasInGameCache;
 
   return (
     <span

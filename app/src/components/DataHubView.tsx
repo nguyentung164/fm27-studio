@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import type { SquadPlayer } from "../types";
+import { ClubCrest, GameAvatar } from "./GameAvatar";
 import {
   buildFallbackDataHubFromSquad,
   classifyPositionLine,
@@ -532,11 +533,24 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
               )}
             </div>
 
-            <h1 className="text-xl sm:text-2xl font-bold ink-primary tracking-tight">
-              {data.clubName || clubName || "Trung tâm Phân tích Dữ liệu"}
+            <h1 className="text-xl sm:text-2xl font-bold ink-primary tracking-tight flex flex-wrap items-center gap-2.5">
+              <ClubCrest
+                name={data.clubName || clubName || "FM27"}
+                size="md"
+                dark={dark}
+                enabled={connected}
+              />
+              <span>{data.clubName || clubName || "Trung tâm Phân tích Dữ liệu"}</span>
               {data.competitionName ? (
-                <span className="text-sm sm:text-base font-medium ink-secondary ml-2.5">
-                  · {data.competitionName}
+                <span className="inline-flex items-center gap-1.5 text-sm sm:text-base font-medium ink-secondary">
+                  <GameAvatar
+                    name={data.competitionName}
+                    kind="competition"
+                    size="sm"
+                    dark={dark}
+                    enabled={connected}
+                  />
+                  <span>{data.competitionName}</span>
                 </span>
               ) : null}
             </h1>
@@ -951,7 +965,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
                           </td>
                           <td className="py-2.5 px-3">
                             <div className="flex items-center gap-2.5">
-                              {renderAvatar && row.uid > 0 ? (
+                              {renderAvatar && (row.uid > 0 || row.isManagedClub) ? (
                                 <div className="w-6 h-6 rounded-full overflow-hidden shrink-0">
                                   {renderAvatar(row.uid, row.name, "club")}
                                 </div>

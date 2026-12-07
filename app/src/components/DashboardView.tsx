@@ -37,7 +37,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { ClubCrest } from "./GameAvatar";
+import { ClubCrest, GameAvatar } from "./GameAvatar";
 import {
   effectivePotential,
   formatIsoDateDisplay,
@@ -1248,16 +1248,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       <section className="surface-hero rounded-2xl px-4 py-3.5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-start gap-3 min-w-0 flex-1">
-            {/* Live Club Crest (Real FM27 badge/logopack with tonal monogram fallback) */}
+            {/* Live Club Crest + Official Home Kit (FM27 AddrData / Logopack) */}
             {effectiveClub?.name ? (
-              <ClubCrest
-                uid={effectiveClub.uid}
-                name={effectiveClub.name}
-                size="lg"
-                dark={dark}
-                enabled={isReady}
-                className="mt-0.5"
-              />
+              <div className="flex items-center gap-1.5 shrink-0 mt-0.5">
+                <ClubCrest
+                  uid={effectiveClub.uid}
+                  name={effectiveClub.name}
+                  size="lg"
+                  dark={dark}
+                  enabled={isReady}
+                />
+                <GameAvatar
+                  uid={effectiveClub.uid}
+                  name={effectiveClub.name}
+                  kind="kit"
+                  size="lg"
+                  dark={dark}
+                  enabled={isReady}
+                />
+              </div>
             ) : (
               <div className="surface-elevated w-10 h-10 rounded-xl shrink-0 flex items-center justify-center relative overflow-hidden mt-0.5">
                 <div
@@ -2310,10 +2319,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                                 e.stopPropagation();
                                 handleOpenAuditPlayer(issue);
                               }}
-                              className="text-[12.5px] font-bold ink-primary hover:text-accent transition truncate max-w-[175px] block cursor-pointer text-left"
+                              className="inline-flex items-center gap-1.5 text-[12.5px] font-bold ink-primary hover:text-accent transition truncate max-w-[195px] cursor-pointer text-left"
                               title={`Mở ${issue.playerName} trong Trình chỉnh sửa`}
                             >
-                              {issue.playerName}
+                              <GameAvatar
+                                uid={issue.playerUid}
+                                name={issue.playerName}
+                                kind="person"
+                                size="xs"
+                                dark={dark}
+                                enabled={isReady}
+                              />
+                              <span className="truncate">{issue.playerName}</span>
                             </button>
                           </td>
 
@@ -2605,7 +2622,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   className="row-zebra row-interactive group w-full px-3 py-2 rounded-xl flex items-center justify-between gap-3 cursor-pointer text-left"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="surface-elevated w-7 h-7 rounded-lg shrink-0 flex items-center justify-center text-[11.5px] font-bold tabular-nums ink-secondary">
+                    <GameAvatar
+                      uid={p.uid}
+                      refKey={p.refKey}
+                      name={p.name}
+                      kind="person"
+                      size="sm"
+                      dark={dark}
+                      enabled={isReady}
+                    />
+                    <span className="surface-elevated w-6 h-6 rounded-md shrink-0 flex items-center justify-center text-[11px] font-bold tabular-nums ink-secondary">
                       {p.squadNumber > 0 ? p.squadNumber : "—"}
                     </span>
 

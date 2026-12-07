@@ -39,6 +39,7 @@ import {
   Zap,
 } from "lucide-react";
 import { bridgeApi, formatMoney } from "../api";
+import { GameAvatar } from "./GameAvatar";
 import type {
   AttrFilterRule,
   EntityKind,
@@ -3505,6 +3506,15 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                       }`}
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
+                        <GameAvatar
+                          uid={it.uid}
+                          refKey={it.refKey}
+                          name={it.name}
+                          kind="person"
+                          size="xs"
+                          dark={dark}
+                          enabled={connected}
+                        />
                         <span
                           className="text-[12.5px] font-semibold ink-primary truncate leading-tight group-hover:text-accent transition-colors max-w-[215px]"
                           title={it.name}
@@ -4022,6 +4032,15 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                       }`}
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
+                        <GameAvatar
+                          uid={it.uid}
+                          refKey={it.refKey}
+                          name={it.name}
+                          kind="club"
+                          size="xs"
+                          dark={dark}
+                          enabled={connected}
+                        />
                         <span
                           className="text-[12.5px] font-semibold ink-primary truncate leading-tight group-hover:text-accent transition-colors max-w-[280px]"
                           title={it.name}
@@ -4175,6 +4194,21 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                   >
                     <td className="py-2 pl-3.5 pr-2.5">
                       <div className="flex items-center gap-1.5 min-w-0">
+                        <GameAvatar
+                          uid={it.uid}
+                          refKey={it.refKey}
+                          name={it.name}
+                          kind={
+                            it.kind === "competition"
+                              ? "competition"
+                              : it.kind === "nation" || it.kind === "national_team"
+                              ? "nation"
+                              : "club"
+                          }
+                          size="xs"
+                          dark={dark}
+                          enabled={connected}
+                        />
                         <span
                           className="text-[12.5px] font-semibold ink-primary truncate leading-tight group-hover:text-accent transition-colors max-w-[320px]"
                           title={it.name}
@@ -5715,11 +5749,30 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                     }}
                     className="surface-elevated hover:bg-[var(--bg-elevated-hover)] rounded-xl px-3 py-2 text-left transition-all duration-150 hover:-translate-y-[1px] cursor-pointer group min-w-0 flex flex-col justify-between gap-1 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:translate-y-0"
                   >
-                    {/* Row 1: Entity Name + Kind Pill */}
+                    {/* Row 1: Entity Avatar/Logo + Name + Kind Pill */}
                     <div className="flex items-center justify-between gap-1.5 min-w-0">
-                      <span className="text-[12.5px] font-bold ink-primary truncate group-hover:text-accent transition-colors min-w-0 flex-1">
-                        {item.name}
-                      </span>
+                      <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                        <GameAvatar
+                          uid={item.uid}
+                          refKey={item.refKey}
+                          name={item.name}
+                          kind={
+                            item.kind === "club"
+                              ? "club"
+                              : item.kind === "competition"
+                              ? "competition"
+                              : item.kind === "nation"
+                              ? "nation"
+                              : "person"
+                          }
+                          size="xs"
+                          dark={dark}
+                          enabled={connected}
+                        />
+                        <span className="text-[12.5px] font-bold ink-primary truncate group-hover:text-accent transition-colors min-w-0 flex-1">
+                          {item.name}
+                        </span>
+                      </div>
                       <span
                         className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold shrink-0 ${badge.cls}`}
                       >

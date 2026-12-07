@@ -29,7 +29,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' http://127.0.0.1:27027 http://localhost:27027 ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: http://127.0.0.1:27027 http://localhost:27027; font-src 'self' data: https://fonts.gstatic.com"
+      "csp": "default-src 'self'; connect-src 'self' http://127.0.0.1:27027 http://localhost:27027 http://127.0.0.1:27028 http://localhost:27028 http://fmimg.localhost fmimg: ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: http://fmimg.localhost fmimg: http://127.0.0.1:27028 http://localhost:27028 http://127.0.0.1:27027 http://localhost:27027; font-src 'self' data: https://fonts.gstatic.com"
     }
   },
   "bundle": {

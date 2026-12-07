@@ -36,6 +36,7 @@ import {
   type OppositionDangerLevel,
   type OppositionLine,
 } from "../utils/oppositionAnalyzer";
+import { ClubCrest, GameAvatar } from "./GameAvatar";
 
 export interface OppositionScoutViewProps {
   connected: boolean;
@@ -420,9 +421,18 @@ export function OppositionScoutView({
             type="button"
             onClick={() => onOpenPlayer(p)}
             title={`Mở hồ sơ ${p.name} (CA ${p.ca} / PA ${p.pa})`}
-            className="text-left text-[11.5px] font-bold ink-primary hover:text-accent truncate transition-colors min-w-0 flex-1 cursor-pointer"
+            className="inline-flex items-center gap-1.5 text-left text-[11.5px] font-bold ink-primary hover:text-accent truncate transition-colors min-w-0 flex-1 cursor-pointer"
           >
-            {p.name}
+            <GameAvatar
+              uid={p.uid}
+              refKey={p.refKey}
+              name={p.name}
+              kind="person"
+              size="xs"
+              dark={dark}
+              enabled={connected}
+            />
+            <span className="truncate">{p.name}</span>
           </button>
 
           <div className="flex items-center gap-1 shrink-0">
@@ -758,7 +768,25 @@ export function OppositionScoutView({
         >
           {/* 3A. Compact Opponent Hero */}
           <section className="surface-hero rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0">
-            <div className="min-w-0 flex-1 space-y-2">
+            <div className="flex items-center gap-3 min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 shrink-0">
+                <ClubCrest
+                  uid={analysis.club.uid}
+                  name={analysis.club.name || "CLB"}
+                  size="lg"
+                  dark={dark}
+                  enabled={connected}
+                />
+                <GameAvatar
+                  uid={analysis.club.uid}
+                  name={analysis.club.name || "CLB"}
+                  kind="kit"
+                  size="md"
+                  dark={dark}
+                  enabled={connected}
+                />
+              </div>
+              <div className="min-w-0 flex-1 space-y-2">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
                 <button
                   type="button"
@@ -842,6 +870,7 @@ export function OppositionScoutView({
                   <Activity className="w-3 h-3 shrink-0" />
                   <span>CA TB Best XI: {analysis.bestXIAvgCa}</span>
                 </span>
+              </div>
               </div>
             </div>
 
