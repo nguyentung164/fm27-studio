@@ -644,31 +644,55 @@ namespace FM27StudioBridge
                                 Difficulty = 3
                             };
 
-                            bool needOppBind = oppRef != null;
+                            bool bindBothTeams = directOppRef == null && homeRef != null && awayRef != null;
+                            bool needOppBind = !bindBothTeams && oppRef != null;
                             bool needCompBind = compRef != null && string.IsNullOrEmpty(row.Competition);
-                            int subRem = (needOppBind ? 1 : 0) + (needCompBind ? 1 : 0);
+                            int subRem = (bindBothTeams ? 2 : (needOppBind ? 1 : 0)) + (needCompBind ? 1 : 0);
 
                             if (subRem == 0)
                             {
+                                row.OpponentName = ResolveOpponentFromFixtureName(row.OpponentName, ownClubName, ownClubShortName);
                                 parsedRows[idx] = row;
                                 finishFixture();
                                 return;
                             }
 
+                            string boundHomeName = homeName ?? "", boundHomeRefKey = "";
+                            long boundHomeUid = 0, boundHomeRep = 0;
+                            string boundAwayName = awayName ?? "", boundAwayRefKey = "";
+                            long boundAwayUid = 0, boundAwayRep = 0;
+
                             Action subDone = () =>
                             {
                                 if (Interlocked.Decrement(ref subRem) == 0)
                                 {
-                                    // Avoid returning own club as opponent if IsHome inference was inverted
-                                    if (row.OpponentUid > 0 && ownClubUid > 0 && row.OpponentUid == ownClubUid)
+                                    if (bindBothTeams)
+                                    {
+                                        var resolved = ResolveFixtureTeams(
+                                            ownClubName, ownClubShortName, ownClubUid,
+                                            boundHomeName, boundHomeUid, boundHomeRefKey, boundHomeRep,
+                                            boundAwayName, boundAwayUid, boundAwayRefKey, boundAwayRep,
+                                            row.IsHome);
+                                        row.IsHome = resolved.isHome;
+                                        if (!string.IsNullOrEmpty(resolved.oppName)) row.OpponentName = resolved.oppName;
+                                        row.OpponentRefKey = resolved.oppRefKey ?? "";
+                                        row.OpponentUid = resolved.oppUid;
+                                        row.OpponentRep = resolved.oppRep;
+                                    }
+                                    else if (IsOwnClubMatch(row.OpponentName, row.OpponentUid, ownClubName, ownClubShortName, ownClubUid))
                                     {
                                         row.IsHome = !row.IsHome;
                                         string altName = row.IsHome ? awayName : homeName;
-                                        if (!string.IsNullOrEmpty(altName)) row.OpponentName = altName;
+                                        row.OpponentName = !string.IsNullOrEmpty(altName)
+                                            ? altName
+                                            : ResolveOpponentFromFixtureName(
+                                                TvToStrOrDyn(fv.GetValueOrDefault("FixtureNameNoComp")),
+                                                ownClubName, ownClubShortName);
                                         row.OpponentUid = 0;
                                         row.OpponentRefKey = "";
                                         row.OpponentRep = 0;
                                     }
+                                    row.OpponentName = ResolveOpponentFromFixtureName(row.OpponentName, ownClubName, ownClubShortName);
                                     parsedRows[idx] = row;
                                     finishFixture();
                                 }
@@ -696,7 +720,26 @@ namespace FM27StudioBridge
                                 }
                             }
 
-                            if (needOppBind)
+                            if (bindBothTeams)
+                            {
+                                ResolveOpponentMetadataThen(homeRef, teamRef ?? _cachedTeamRef, clubRef, idx * 2, (hName, hRefKey, hUid, hRep) =>
+                                {
+                                    if (!string.IsNullOrEmpty(hName)) boundHomeName = hName;
+                                    boundHomeRefKey = hRefKey ?? "";
+                                    boundHomeUid = hUid;
+                                    boundHomeRep = hRep;
+                                    subDone();
+                                });
+                                ResolveOpponentMetadataThen(awayRef, teamRef ?? _cachedTeamRef, clubRef, idx * 2 + 1, (aName, aRefKey, aUid, aRep) =>
+                                {
+                                    if (!string.IsNullOrEmpty(aName)) boundAwayName = aName;
+                                    boundAwayRefKey = aRefKey ?? "";
+                                    boundAwayUid = aUid;
+                                    boundAwayRep = aRep;
+                                    subDone();
+                                });
+                            }
+                            else if (needOppBind)
                             {
                                 ResolveOpponentMetadataThen(oppRef, teamRef ?? _cachedTeamRef, clubRef, idx, (oName, oRefKey, oUid, oRep) =>
                                 {
@@ -722,6 +765,75 @@ namespace FM27StudioBridge
                 Plugin.WriteLog("HandleFixtures fixture list error: " + ex.Message);
                 onReady(new List<string>());
             }
+        }
+
+        internal static bool IsOwnClubMatch(
+            string candidateName,
+            long candidateUid,
+            string ownClubName,
+            string ownClubShortName,
+            long ownClubUid)
+        {
+            if (ownClubUid > 0 && candidateUid > 0 && candidateUid == ownClubUid)
+                return true;
+            if (string.IsNullOrWhiteSpace(candidateName)) return false;
+            string c = candidateName.Trim();
+            if (!string.IsNullOrWhiteSpace(ownClubName) && string.Equals(c, ownClubName.Trim(), StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (!string.IsNullOrWhiteSpace(ownClubShortName) && string.Equals(c, ownClubShortName.Trim(), StringComparison.OrdinalIgnoreCase))
+                return true;
+            return false;
+        }
+
+        internal static (bool isHome, string oppName, string oppRefKey, long oppUid, long oppRep) ResolveFixtureTeams(
+            string ownClubName,
+            string ownClubShortName,
+            long ownClubUid,
+            string homeName,
+            long homeUid,
+            string homeRefKey,
+            long homeRep,
+            string awayName,
+            long awayUid,
+            string awayRefKey,
+            long awayRep,
+            bool fallbackIsHome)
+        {
+            bool homeIsOwn = IsOwnClubMatch(homeName, homeUid, ownClubName, ownClubShortName, ownClubUid);
+            bool awayIsOwn = IsOwnClubMatch(awayName, awayUid, ownClubName, ownClubShortName, ownClubUid);
+
+            if (homeIsOwn && !awayIsOwn)
+                return (true, awayName ?? "", awayRefKey ?? "", awayUid, awayRep);
+            if (awayIsOwn && !homeIsOwn)
+                return (false, homeName ?? "", homeRefKey ?? "", homeUid, homeRep);
+
+            if (fallbackIsHome)
+                return (true, awayName ?? "", awayRefKey ?? "", awayUid, awayRep);
+            return (false, homeName ?? "", homeRefKey ?? "", homeUid, homeRep);
+        }
+
+        internal static string ResolveOpponentFromFixtureName(
+            string rawName,
+            string ownClubName,
+            string ownClubShortName)
+        {
+            if (string.IsNullOrWhiteSpace(rawName)) return "";
+            string s = rawName.Trim();
+            string[] seps = new[] { " vs ", " v ", " - ", " – " };
+            for (int i = 0; i < seps.Length; i++)
+            {
+                int idx = s.IndexOf(seps[i], StringComparison.OrdinalIgnoreCase);
+                if (idx > 0)
+                {
+                    string left = s.Substring(0, idx).Trim();
+                    string right = s.Substring(idx + seps[i].Length).Trim();
+                    bool leftOwn = IsOwnClubMatch(left, 0, ownClubName, ownClubShortName, 0);
+                    bool rightOwn = IsOwnClubMatch(right, 0, ownClubName, ownClubShortName, 0);
+                    if (leftOwn && !rightOwn && !string.IsNullOrEmpty(right)) return right;
+                    if (rightOwn && !leftOwn && !string.IsNullOrEmpty(left)) return left;
+                }
+            }
+            return s;
         }
 
         private void ResolveOpponentMetadataThen(

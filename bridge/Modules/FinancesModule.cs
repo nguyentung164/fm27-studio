@@ -39,6 +39,7 @@ namespace FM27StudioBridge
         public long Amount;
         public long BuyoutValue;
         public string Direction = "incoming";
+        public bool HasExplicitDirection;
         public string ExpiryDate = "";
         public string Notes = "";
     }
@@ -57,7 +58,7 @@ namespace FM27StudioBridge
     internal static class FinanceEditorTableHelper
     {
         public const int MaxFinanceSponsors = 32;
-        public const int MaxFinanceClauses = 64;
+        public const int MaxFinanceClauses = 96;
         public const int MaxFinanceDebts = 32;
 
         private static readonly string[] ExcludedNonFinanceTableTokens = new[]
@@ -91,6 +92,7 @@ namespace FM27StudioBridge
             "sponsor", "sponsorship", "sponsorships",
             "commercial deal", "commercial deals", "kit deal",
             "stadium naming", "naming rights",
+            "other income", "thu nhap khac",
             "nha tai tro", "tai tro", "hop dong tai tro"
         };
 
@@ -101,7 +103,7 @@ namespace FM27StudioBridge
             "contingent", "buy-back", "buyback", "buy back",
             "future fee", "future fees", "add-on", "add on",
             "installment", "instalment", "installments", "instalments",
-            "dieu khoan", "ban lai", "mua lai", "phi phu", "tra sau"
+            "dieu khoan", "ban lai", "mua lai", "phi phu", "phi co dieu kien", "tra sau"
         };
 
         private static readonly string[] DebtNameTokens = new[]
@@ -294,7 +296,8 @@ namespace FM27StudioBridge
                 string r = i < rawCols.Count ? rawCols[i] : "";
                 if (string.IsNullOrEmpty(c)) continue;
 
-                if (c.Contains("sponsor") || c.Contains("tai tro"))
+                if (c.Contains("sponsor") || c.Contains("tai tro")
+                    || c.Contains("loai thu nhap") || c.Contains("income type"))
                     hasSponsorCol = true;
                 if (c.Contains("clause") || c.Contains("sell on") || c.Contains("sell-on")
                     || c.Contains("buyout") || c.Contains("buy-back") || c.Contains("buy back")
@@ -952,6 +955,27 @@ namespace FM27StudioBridge
             return false;
         }
 
+        public static long ComputeAnnualizedSponsorAmount(long totalAmount, string startIso, string endIso)
+        {
+            if (totalAmount <= 0) return 0;
+            if (string.IsNullOrWhiteSpace(startIso) || string.IsNullOrWhiteSpace(endIso))
+                return totalAmount;
+            if (!System.DateTime.TryParseExact(startIso, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var startDt)
+                || !System.DateTime.TryParseExact(endIso, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var endDt))
+            {
+                return totalAmount;
+            }
+            double days = (endDt - startDt).TotalDays;
+            if (days <= 450.0) return totalAmount;
+            double exactYears = days / 365.25;
+            double nearestWhole = Math.Round(exactYears);
+            double effectiveYears = (nearestWhole >= 1.0 && Math.Abs(exactYears - nearestWhole) <= 0.30)
+                ? nearestWhole
+                : exactYears;
+            if (effectiveYears < 1.0) effectiveYears = 1.0;
+            return (long)Math.Round(totalAmount / effectiveYears);
+        }
+
         public static FinanceSponsorItemData ParseSponsorRow(
             IReadOnlyDictionary<string, string> row,
             string rowName = "",
@@ -969,10 +993,32 @@ namespace FM27StudioBridge
 
             TryGetCellByHeaders(
                 row,
-                new[] { "sponsor type", "sponsorship type", "deal type", "category", "type", "hang muc", "loai" },
+                new[] { "income type", "loai thu nhap", "sponsor type", "sponsorship type", "deal type", "category", "type", "hang muc", "loai" },
                 null,
                 out string category,
                 out _);
+
+            string startDate = "";
+            if (TryGetCellByHeaders(
+                row,
+                new[] { "start date", "begin date", "ngay bat dau", "bat dau" },
+                new[] { "end", "expiry", "ket thuc", "het han" },
+                out string startRaw,
+                out _))
+            {
+                startDate = ParseDate(startRaw);
+            }
+
+            string endDate = "";
+            if (TryGetCellByHeaders(
+                row,
+                new[] { "end date", "expiry", "expires", "until", "finish", "ngay ket thuc", "ket thuc", "het han" },
+                new[] { "start", "begin", "bat dau" },
+                out string endRaw,
+                out _))
+            {
+                endDate = ParseDate(endRaw);
+            }
 
             // Prefer annual/per-season value before generic/total amount
             long annual = 0;
@@ -987,23 +1033,17 @@ namespace FM27StudioBridge
             }
             if (annual <= 0 && TryGetCellByHeaders(
                 row,
-                new[] { "income", "amount", "value", "fee", "total", "so tien", "gia tri", "thu nhap" },
-                new[] { "date", "expiry", "ngay" },
+                new[] { "tong gia tri", "total value", "total", "income", "amount", "value", "fee", "so tien", "gia tri", "thu nhap" },
+                new[] { "date", "expiry", "ngay", "loai", "type", "fixed", "co dinh" },
                 out string amountRaw,
-                out _))
+                out string matchedAmtHeader))
             {
-                annual = ParseMoneyAmount(amountRaw);
-            }
-
-            string endDate = "";
-            if (TryGetCellByHeaders(
-                row,
-                new[] { "end date", "expiry", "expires", "until", "finish", "ngay ket thuc", "ket thuc", "het han" },
-                new[] { "start", "begin", "bat dau" },
-                out string endRaw,
-                out _))
-            {
-                endDate = ParseDate(endRaw);
+                long rawMoney = ParseMoneyAmount(amountRaw);
+                string foldedAmtHeader = FoldVietnamese(matchedAmtHeader);
+                bool isTotalHeader = foldedAmtHeader.Contains("tong") || foldedAmtHeader.Contains("total");
+                annual = isTotalHeader
+                    ? ComputeAnnualizedSponsorAmount(rawMoney, startDate, endDate)
+                    : rawMoney;
             }
 
             string cleanRowName = DynamicValueHelper.SanitizeText(rowName).Trim();
@@ -1011,7 +1051,11 @@ namespace FM27StudioBridge
 
             if (string.IsNullOrEmpty(name))
             {
-                if (IsMostlyTextLabel(cleanRowName))
+                if (!string.IsNullOrWhiteSpace(category) && IsMostlyTextLabel(category))
+                {
+                    name = category;
+                }
+                else if (IsMostlyTextLabel(cleanRowName))
                 {
                     name = cleanRowName;
                 }
@@ -1034,7 +1078,7 @@ namespace FM27StudioBridge
             if (string.IsNullOrWhiteSpace(name))
                 name = !string.IsNullOrWhiteSpace(category) ? category : "Nhà tài trợ";
 
-            if (string.IsNullOrWhiteSpace(category))
+            if (string.IsNullOrWhiteSpace(category) || string.Equals(category, name, StringComparison.OrdinalIgnoreCase))
                 category = InferSponsorCategory(name, cleanRowStr);
 
             return new FinanceSponsorItemData
@@ -1084,8 +1128,8 @@ namespace FM27StudioBridge
 
             TryGetCellByHeaders(
                 row,
-                new[] { "clause type", "clause description", "clause", "loai dieu khoan", "dieu khoan", "description", "condition", "trigger", "type", "loai", "mo ta" },
-                new[] { "buyout", "buy out", "buy-out", "sell clause", "value", "amount", "price" },
+                new[] { "clause type", "clause description", "dieu kien", "condition", "trigger", "clause", "loai dieu khoan", "dieu khoan", "description", "type", "loai", "mo ta" },
+                new[] { "buyout", "buy out", "buy-out", "sell clause", "value", "amount", "price", "phi" },
                 out string clauseType,
                 out _);
 
@@ -1114,13 +1158,26 @@ namespace FM27StudioBridge
             long amount = 0;
             if (TryGetCellByHeaders(
                 row,
-                new[] { "buy-back price", "buy back price", "buy-back fee", "buy back fee", "buyback", "amount", "fee", "price", "payment", "installment", "instalment", "value", "so tien", "phi", "gia tri", "gia mua lai" },
-                new[] { "buyout", "buy out", "buy-out", "sell clause", "sell-clause", "clause value", "gia mua dut", "mua dut", "date", "expiry", "ngay" },
+                new[] { "buy-back price", "buy back price", "buy-back fee", "buy back fee", "phi mua lai", "gia mua lai", "buyback", "phi", "fee", "payment", "installment", "instalment", "phai tra", "luong", "price", "value", "amount", "so tien", "gia tri" },
+                new[] { "buyout", "buy out", "buy-out", "sell clause", "sell-clause", "clause value", "gia mua dut", "mua dut", "date", "expiry", "ngay", "so tien yeu cau", "so tien den nay", "required amount", "amount so far", "yeu cau", "den nay", "required", "so far", "so thang" },
                 out string amountRaw,
                 out _))
             {
                 amount = ParseMoneyAmount(amountRaw);
             }
+
+            TryGetCellByHeaders(
+                row,
+                new[] { "so tien yeu cau", "required amount", "target", "muc tieu" },
+                null,
+                out string reqMilestoneRaw,
+                out _);
+            TryGetCellByHeaders(
+                row,
+                new[] { "so tien den nay", "amount so far", "so far", "progress", "hien tai" },
+                null,
+                out string curMilestoneRaw,
+                out _);
 
             TryGetCellByHeaders(
                 row,
@@ -1146,6 +1203,14 @@ namespace FM27StudioBridge
                 null,
                 out string notes,
                 out _);
+
+            if (!string.IsNullOrWhiteSpace(reqMilestoneRaw))
+            {
+                string progressTag = !string.IsNullOrWhiteSpace(curMilestoneRaw)
+                    ? $"Tiến độ: {curMilestoneRaw}/{reqMilestoneRaw}"
+                    : $"Mốc kích hoạt: {reqMilestoneRaw}";
+                notes = string.IsNullOrWhiteSpace(notes) ? progressTag : $"{progressTag} · {notes}";
+            }
 
             string cleanRowName = DynamicValueHelper.SanitizeText(rowName).Trim();
             string cleanRowStr = DynamicValueHelper.SanitizeText(rowString).Trim();
@@ -1195,6 +1260,15 @@ namespace FM27StudioBridge
                 else clauseType = "Điều khoản chuyển nhượng";
             }
 
+            bool hasExplicitDir = !string.IsNullOrWhiteSpace(dirRaw)
+                || (!string.IsNullOrWhiteSpace(matchedClubHeader)
+                    && (FoldVietnamese(matchedClubHeader).Contains("selling")
+                        || FoldVietnamese(matchedClubHeader).Contains("buying")
+                        || FoldVietnamese(matchedClubHeader).Contains("owed")
+                        || FoldVietnamese(matchedClubHeader).Contains("payable")
+                        || FoldVietnamese(matchedClubHeader).Contains("receivable")
+                        || FoldVietnamese(matchedClubHeader).Contains("clb ban")
+                        || FoldVietnamese(matchedClubHeader).Contains("clb mua")));
             string direction = NormalizeClauseDirection(dirRaw, tableHint, matchedClubHeader, clauseType, notes);
             return new FinanceClauseItemData
             {
@@ -1207,6 +1281,7 @@ namespace FM27StudioBridge
                 Amount = amount,
                 BuyoutValue = buyout,
                 Direction = direction,
+                HasExplicitDirection = hasExplicitDir,
                 ExpiryDate = expiryDate,
                 Notes = notes
             };
@@ -1237,8 +1312,8 @@ namespace FM27StudioBridge
             long remaining = 0;
             if (TryGetCellByHeaders(
                 row,
-                new[] { "remaining amount", "remaining debt", "remaining", "outstanding", "balance", "du no", "con lai", "loan amount", "principal", "debt", "total", "amount", "value", "so tien", "tong no" },
-                new[] { "monthly", "per month", "repayment", "installment", "instalment", "hang thang", "tra hang thang", "interest", "rate", "lai suat", "date", "expiry", "ngay" },
+                new[] { "remaining amount", "remaining debt", "remaining", "outstanding", "balance", "du no", "con lai", "khoan no ban dau", "no ban dau", "khoan no", "original debt", "initial debt", "loan amount", "principal", "debt", "total", "amount", "value", "so tien", "tong no" },
+                new[] { "monthly", "per month", "repayment", "installment", "instalment", "hang thang", "tra hang thang", "tra gop", "interest", "rate", "lai suat", "tra lai", "date", "expiry", "ngay" },
                 out string remRaw,
                 out _))
             {
@@ -1248,8 +1323,8 @@ namespace FM27StudioBridge
             long monthly = 0;
             if (TryGetCellByHeaders(
                 row,
-                new[] { "monthly payment", "monthly repayment", "monthly", "per month", "repayment", "installment", "instalment", "tra hang thang", "hang thang", "thanh toan thang" },
-                new[] { "date", "expiry", "interest", "rate", "lai suat" },
+                new[] { "monthly payment", "monthly repayment", "tra gop hang thang", "monthly", "per month", "repayment", "installment", "instalment", "tra hang thang", "hang thang", "thanh toan thang" },
+                new[] { "date", "expiry", "interest", "rate", "lai suat", "tra lai", "co dieu kien", "conditional", "contingent" },
                 out string monthlyRaw,
                 out _))
             {
@@ -1259,12 +1334,23 @@ namespace FM27StudioBridge
             double interest = 0.0;
             if (TryGetCellByHeaders(
                 row,
-                new[] { "interest rate", "interest", "apr", "rate", "lai suat", "lai" },
-                new[] { "date", "amount", "monthly" },
+                new[] { "interest rate", "apr", "rate", "lai suat", "interest", "lai" },
+                new[] { "date", "amount", "monthly", "hang thang", "tra lai", "chi tinh lai" },
                 out string interestRaw,
                 out _))
             {
                 interest = ParsePercentage(interestRaw);
+            }
+
+            long monthlyInterest = 0;
+            if (TryGetCellByHeaders(
+                row,
+                new[] { "tra lai hang thang", "monthly interest" },
+                new[] { "date", "ngay" },
+                out string monthlyInterestRaw,
+                out _))
+            {
+                monthlyInterest = ParseMoneyAmount(monthlyInterestRaw);
             }
 
             string endDate = "";
@@ -1296,10 +1382,30 @@ namespace FM27StudioBridge
                 }
             }
 
-            if (remaining <= 0 && monthly <= 0)
+            if (remaining <= 0)
             {
-                long embedded = ExtractCurrencyAnchoredMoney(cleanRowStr);
+                long embedded = ExtractCurrencyAnchoredMoney(debtType);
+                if (embedded <= 0) embedded = ExtractCurrencyAnchoredMoney(cleanRowName);
+                if (embedded <= 0) embedded = ExtractCurrencyAnchoredMoney(cleanRowStr);
                 if (embedded > 0) remaining = embedded;
+            }
+
+            if (interest <= 0.0 && monthlyInterest > 0 && remaining > 0)
+            {
+                double annualizedPct = Math.Round((monthlyInterest * 12.0 / remaining) * 100.0, 2);
+                if (annualizedPct > 0.0 && annualizedPct <= 50.0)
+                    interest = annualizedPct;
+            }
+
+            if (monthlyInterest > 0)
+            {
+                string intTag = $"Lãi: £{monthlyInterest:N0}/th";
+                notes = string.IsNullOrWhiteSpace(notes) ? intTag : $"{notes} · {intTag}";
+            }
+            if (TryGetCellByHeaders(row, new[] { "ffp", "fpp" }, null, out string ffpRaw, out _)
+                && string.Equals(ffpRaw, "true", StringComparison.OrdinalIgnoreCase))
+            {
+                notes = string.IsNullOrWhiteSpace(notes) ? "Tính FFP/PSR" : $"{notes} · Tính FFP/PSR";
             }
 
             if (string.IsNullOrWhiteSpace(debtType)
@@ -1320,8 +1426,8 @@ namespace FM27StudioBridge
                 return null;
             }
 
-            if (string.IsNullOrWhiteSpace(debtType))
-                debtType = InferDebtType(source, notes, cleanRowStr);
+            if (string.IsNullOrWhiteSpace(debtType) || (remaining > 0 && FindCurrencySymbolIndex(debtType) >= 0))
+                debtType = InferDebtType(source, notes, debtType + " " + cleanRowStr);
 
             return new FinanceDebtItemData
             {
@@ -1399,6 +1505,16 @@ namespace FM27StudioBridge
             addAll(direct);
             addAll(fromEditor);
 
+            bool hasPricedSponsor = false;
+            for (int i = 0; i < merged.Count; i++)
+            {
+                if (merged[i].AnnualAmount > 0) { hasPricedSponsor = true; break; }
+            }
+            if (hasPricedSponsor)
+            {
+                merged.RemoveAll(s => s.AnnualAmount <= 0);
+            }
+
             merged.Sort((a, b) =>
             {
                 int cmp = b.AnnualAmount.CompareTo(a.AnnualAmount);
@@ -1409,6 +1525,31 @@ namespace FM27StudioBridge
             if (maxCount > 0 && merged.Count > maxCount)
                 merged.RemoveRange(maxCount, merged.Count - maxCount);
             return merged;
+        }
+
+        public static void InferClauseDirectionsFromRoster(
+            IReadOnlyList<FinanceClauseItemData> clauses,
+            IEnumerable<string> activeSquadPlayerNames)
+        {
+            if (clauses == null || clauses.Count == 0 || activeSquadPlayerNames == null) return;
+            var squadNames = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var rawName in activeSquadPlayerNames)
+            {
+                string folded = FoldVietnamese(rawName);
+                if (!string.IsNullOrWhiteSpace(folded)) squadNames.Add(folded);
+            }
+            if (squadNames.Count == 0) return;
+
+            for (int i = 0; i < clauses.Count; i++)
+            {
+                var c = clauses[i];
+                if (c == null || c.HasExplicitDirection) continue;
+                string foldedPlayer = FoldVietnamese(c.PlayerName);
+                if (!string.IsNullOrEmpty(foldedPlayer) && squadNames.Contains(foldedPlayer))
+                {
+                    c.Direction = "outgoing";
+                }
+            }
         }
 
         public static List<FinanceClauseItemData> MergeClauses(
@@ -1580,7 +1721,7 @@ namespace FM27StudioBridge
         private const int MaxFinanceEditorSectionDepth = 4;
         private const int MaxFinanceEditorSectionFields = 64;
         private const int MaxFinanceEditorTables = 12;
-        private const int MaxFinanceEditorRowsPerTable = 40;
+        private const int MaxFinanceEditorRowsPerTable = 64;
         private const int MaxFinanceEditorColsPerTable = 16;
 
         private static readonly string[] FinanceClubProps = new[]
@@ -1854,6 +1995,16 @@ namespace FM27StudioBridge
                             clausesResult,
                             editorTablesResult != null ? editorTablesResult.Clauses : null,
                             MaxFinanceClauses);
+                        if (rosterResult != null && rosterResult.Count > 0)
+                        {
+                            var activeNames = new List<string>(rosterResult.Count);
+                            for (int i = 0; i < rosterResult.Count; i++)
+                            {
+                                if (!string.IsNullOrWhiteSpace(rosterResult[i]?.Name))
+                                    activeNames.Add(rosterResult[i].Name);
+                            }
+                            FinanceEditorTableHelper.InferClauseDirectionsFromRoster(mergedClauses, activeNames);
+                        }
                         var mergedDebts = FinanceEditorTableHelper.MergeDebts(
                             null,
                             editorTablesResult != null ? editorTablesResult.Debts : null,
@@ -3225,7 +3376,9 @@ namespace FM27StudioBridge
             string name = FinReadDynStr(dyn, "Name", "SponsorName", "Title");
             string category = FinReadDynStr(dyn, "Category", "Type", "SponsorType");
             long annual = FinReadDynPositiveMoney(dyn, "AnnualAmount", "Amount", "Value", "YearlyValue", "PerSeason");
-            string endDate = FinReadDynDate(dyn, "EndDate", "ExpiryDate", "EndDateShortText");
+            string endDate = FinanceEditorTableHelper.ParseDate(FinReadDynDate(dyn, "EndDate", "ExpiryDate", "EndDateShortText"));
+            if (annual <= 0 && !string.IsNullOrWhiteSpace(name))
+                annual = FinanceEditorTableHelper.ExtractCurrencyAnchoredMoney(name);
 
             if (string.IsNullOrWhiteSpace(name) && annual <= 0) return null;
             return new FinanceSponsorItemData
@@ -3243,7 +3396,9 @@ namespace FM27StudioBridge
             string name = FinFirstStr(d, "Name", "SponsorName", "Title");
             string category = FinFirstStr(d, "Category", "Type", "SponsorType");
             long annual = FinFirstPositiveMoney(d, "AnnualAmount", "Amount", "Value", "YearlyValue", "PerSeason");
-            string endDate = FinNormalizeDateString(FinFirstDate(d, "EndDate", "ExpiryDate", "EndDateShortText"));
+            string endDate = FinanceEditorTableHelper.ParseDate(FinNormalizeDateString(FinFirstDate(d, "EndDate", "ExpiryDate", "EndDateShortText")));
+            if (annual <= 0 && !string.IsNullOrWhiteSpace(name))
+                annual = FinanceEditorTableHelper.ExtractCurrencyAnchoredMoney(name);
 
             if (string.IsNullOrWhiteSpace(name) && annual <= 0) return null;
             return new FinanceSponsorItemData

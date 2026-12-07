@@ -96,6 +96,7 @@ namespace BridgeTests
             TestFinanceEditorClauseParsing();
             TestFinanceEditorDebtParsingAndJson();
             TestFinanceEditorDeduplicationAndMerging();
+            TestVietnameseLiveFm27FinanceAndFixtureFixes();
 
             Console.WriteLine($"BridgeTests summary: {_passed} passed, {_failed} failed (total {_passed + _failed})");
             if (_failed > 0)
@@ -110,7 +111,7 @@ namespace BridgeTests
 
         private static void TestPluginVersionAndCapabilities()
         {
-            Equal("6.0.3", Plugin.BridgeVersion, "Plugin.BridgeVersion is 6.0.3");
+            Equal("6.0.4", Plugin.BridgeVersion, "Plugin.BridgeVersion is 6.0.4");
             Check(Plugin.BridgeCapabilities.Contains("similar_players"), "Capabilities include similar_players");
             Check(Plugin.BridgeCapabilities.Contains("opposition_scout"), "Capabilities include opposition_scout");
             Check(Plugin.BridgeCapabilities.Contains("club_audit"), "Capabilities include club_audit");
@@ -1242,6 +1243,142 @@ namespace BridgeTests
             Equal(4.5, mergedDebts[0].InterestRate, "Bank Loan enriched with InterestRate");
             Equal("Senior facility", mergedDebts[0].Notes, "Bank Loan enriched with Notes");
             Equal("Director Loan", mergedDebts[1].Type, "Smaller debt sorted second");
+        }
+
+        private static void TestVietnameseLiveFm27FinanceAndFixtureFixes()
+        {
+            // 1. Tài chính > Thu nhập khác classified as Sponsor + annualized from Tổng Giá Trị
+            Equal(
+                FinanceTableKind.Sponsor,
+                FinanceEditorTableHelper.ClassifyTable(
+                    "Tài chính > Thu nhập khác",
+                    "Thu nhập khác",
+                    new[] { "Tổng Giá Trị", "Loại thu nhập", "Ngày bắt đầu", "Ngày kết thúc", "Gia hạn khoản thu", "Giá trị cố định" }),
+                "VN Thu nhập khác classified as Sponsor");
+
+            var kitRow = new Dictionary<string, string>
+            {
+                ["Tổng Giá Trị"] = "900000000",
+                ["Loại thu nhập"] = "Nhà sản xuất trang phục thi đấu",
+                ["Ngày bắt đầu"] = "2025-07-01",
+                ["Ngày kết thúc"] = "2035-06-30",
+                ["Gia hạn khoản thu"] = "true",
+                ["Giá trị cố định"] = "false"
+            };
+            var kitSp = FinanceEditorTableHelper.ParseSponsorRow(kitRow);
+            Check(kitSp != null, "VN Thu nhập khác kit row parsed");
+            Equal("Nhà sản xuất trang phục thi đấu", kitSp.Name, "VN sponsor name from Loại thu nhập");
+            Equal(90_000_000L, kitSp.AnnualAmount, "£900M over 10y annualized to £90M/yr");
+            Equal("2035-06-30", kitSp.EndDate, "Kit sponsor endDate 2035-06-30");
+
+            var mainRow = new Dictionary<string, string>
+            {
+                ["Tổng Giá Trị"] = "300000000",
+                ["Loại thu nhập"] = "Tài trợ áo đấu",
+                ["Ngày bắt đầu"] = "2024-07-01",
+                ["Ngày kết thúc"] = "2029-06-30"
+            };
+            var mainSp = FinanceEditorTableHelper.ParseSponsorRow(mainRow);
+            Equal(60_000_000L, mainSp.AnnualAmount, "£300M over 5y annualized to £60M/yr");
+
+            // Sentinel 1900-01-01 date scrubbed & £0 stub sponsors dropped when real priced deals exist
+            Equal("", FinanceEditorTableHelper.ParseDate("1900-01-01"), "Sentinel 1900-01-01 date returns empty");
+            Equal(20_240_000L, FinanceEditorTableHelper.ExtractCurrencyAnchoredMoney("17 đối tác bổ sung của câu lạc bộ, với các thỏa thuận có tổng giá trị £20.24M mỗi mùa."), "Embedded £20.24M extracted");
+            var stubDirect = new List<FinanceSponsorItemData>
+            {
+                new FinanceSponsorItemData { Name = "Trang phục chính", Category = "Tài trợ", AnnualAmount = 0, EndDate = "2029-06-30" },
+                new FinanceSponsorItemData { Name = "17 đối tác bổ sung (£20.24M)", Category = "Tài trợ", AnnualAmount = 20_240_000, EndDate = "" }
+            };
+            var mergedSp = FinanceEditorTableHelper.MergeSponsors(stubDirect, new List<FinanceSponsorItemData> { kitSp, mainSp });
+            Equal(3, mergedSp.Count, "MergeSponsors keeps priced deals and drops redundant £0 stub");
+            Equal(90_000_000L, mergedSp[0].AnnualAmount, "Top sponsor £90M/yr first");
+
+            // 2. Phí có điều kiện: reads Phí (859031), NOT Số tiền yêu cầu (60), captures Điều kiện & progress 53/60
+            Equal(
+                FinanceTableKind.Clause,
+                FinanceEditorTableHelper.ClassifyTable(
+                    "Các điều khoản chuyển nhượng > Phí có điều kiện",
+                    "Phí có điều kiện",
+                    new[] { "Cầu thủ", "Câu lạc bộ", "Điều kiện", "Phí", "Số tiền yêu cầu", "Số tiền đến nay" }),
+                "VN Phí có điều kiện classified as Clause");
+
+            var yoroRow = new Dictionary<string, string>
+            {
+                ["Cầu thủ"] = "Leny Yoro",
+                ["Câu lạc bộ"] = "Lille",
+                ["Điều kiện"] = "Sau khi đạt số trận tại giải VĐQG",
+                ["Phí"] = "859031",
+                ["Số tiền yêu cầu"] = "60",
+                ["Số tiền đến nay"] = "53"
+            };
+            var yoroClause = FinanceEditorTableHelper.ParseClauseRow(yoroRow, 1);
+            Check(yoroClause != null, "Leny Yoro contingent clause parsed");
+            Equal("Leny Yoro", yoroClause.PlayerName, "Yoro player name");
+            Equal("Lille", yoroClause.OtherClub, "Yoro other club Lille");
+            Equal("Sau khi đạt số trận tại giải VĐQG", yoroClause.ClauseType, "ClauseType from Điều kiện");
+            Equal(859_031L, yoroClause.Amount, "Clause amount from Phí (859031), not Số tiền yêu cầu (60)");
+            Check(yoroClause.Notes.Contains("53/60"), "Milestone progress 53/60 captured in Notes");
+
+            // Direction inference from active club roster
+            var sellOnIn = FinanceEditorTableHelper.ParseClauseRow(new Dictionary<string, string>
+            {
+                ["Cầu thủ"] = "Tynan Thompson",
+                ["Câu lạc bộ"] = "Tottenham",
+                ["Tỷ lệ phần trăm"] = "20"
+            }, 2);
+            var sellOnOut = FinanceEditorTableHelper.ParseClauseRow(new Dictionary<string, string>
+            {
+                ["Cầu thủ"] = "Luke Shaw",
+                ["Câu lạc bộ"] = "Southampton",
+                ["Tỷ lệ phần trăm"] = "10"
+            }, 3);
+            var clauseList = new List<FinanceClauseItemData> { yoroClause, sellOnIn, sellOnOut };
+            FinanceEditorTableHelper.InferClauseDirectionsFromRoster(clauseList, new[] { "Leny Yoro", "Luke Shaw", "Bruno Fernandes" });
+            Equal("outgoing", yoroClause.Direction, "Active squad player Leny Yoro inferred outgoing");
+            Equal("incoming", sellOnIn.Direction, "Sold player Tynan Thompson stays incoming");
+            Equal("outgoing", sellOnOut.Direction, "Active squad player Luke Shaw sell-on inferred outgoing");
+
+            // 3. Nợ và các khoản vay: Khoản nợ ban đầu + Trả góp hàng tháng + Trả lãi hàng tháng -> effective APR & clean type
+            var debtRow = new Dictionary<string, string>
+            {
+                ["Khoản nợ ban đầu"] = "415000000",
+                ["Nguồn"] = "Ngân hàng",
+                ["Trả góp hàng tháng"] = "8017000",
+                ["Trả lãi hàng tháng"] = "983102",
+                ["Trả góp có điều kiện"] = "0",
+                ["Ngày bắt đầu"] = "2026-06-10",
+                ["Ngày kết thúc"] = "2031-06-10",
+                ["Bao gồm trong tính toán FPP"] = "true",
+                ["Thanh toán chỉ tính lãi."] = "false"
+            };
+            var debt = FinanceEditorTableHelper.ParseDebtRow(debtRow, "Ngân hàng: £415,000,000");
+            Check(debt != null, "VN Bank Loan parsed");
+            Equal("Bank Loan", debt.Type, "Raw currency rowName normalized to clean Bank Loan type");
+            Equal("Ngân hàng", debt.Source, "Debt source Ngân hàng");
+            Equal(415_000_000L, debt.RemainingAmount, "RemainingAmount read from Khoản nợ ban đầu (£415M)");
+            Equal(8_017_000L, debt.MonthlyPayment, "MonthlyPayment read from Trả góp hàng tháng (£8.017M)");
+            Check(debt.InterestRate > 2.5 && debt.InterestRate < 3.2, $"Effective APR computed from monthly interest (~2.84%, got {debt.InterestRate})");
+            Equal("2031-06-10", debt.EndDate, "Debt endDate 2031-06-10");
+            Check(debt.Notes.Contains("FFP"), "Debt notes include FFP flag");
+
+            // 4. Fixtures: ResolveFixtureTeams never returns own club as opponent when HomeTeam/AwayTeam both bound
+            var fxHome = BridgeController.ResolveFixtureTeams(
+                "Man Utd", "Man Utd", 680,
+                "Man Utd", 680, "c_680", 8150,
+                "Rosenborg", 1234, "c_1234", 5800,
+                false);
+            Equal(true, fxHome.isHome, "Man Utd as HomeTeam resolves isHome=true even when fallbackIsHome=false");
+            Equal("Rosenborg", fxHome.oppName, "True away opponent Rosenborg selected (never Man Utd)");
+            Equal(1234L, fxHome.oppUid, "Opponent UID 1234 preserved");
+
+            var fxAway = BridgeController.ResolveFixtureTeams(
+                "Man Utd", "Man Utd", 680,
+                "Arsenal", 602, "c_602", 8800,
+                "Man Utd", 680, "c_680", 8150,
+                true);
+            Equal(false, fxAway.isHome, "Man Utd as AwayTeam resolves isHome=false");
+            Equal("Arsenal", fxAway.oppName, "True home opponent Arsenal selected");
+            Equal("Rosenborg", BridgeController.ResolveOpponentFromFixtureName("Man Utd v Rosenborg", "Man Utd", "Man Utd"), "ResolveOpponentFromFixtureName strips own club");
         }
     }
 }
