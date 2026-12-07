@@ -1413,11 +1413,6 @@ export const PitchVisualizer: React.FC<PitchVisualizerProps> = ({
                       <div
                         key={f.id}
                         onClick={() => setSelectedStableKey(f.stableKey)}
-                        style={
-                          isSelected && !dirty
-                            ? { boxShadow: "inset 2.5px 0 0 var(--accent)" }
-                            : undefined
-                        }
                         className={`group row-zebra row-interactive px-2 py-1 rounded-lg flex items-center gap-2 min-h-[28px] transition-colors cursor-pointer ${
                           dirty
                             ? "field-dirty"

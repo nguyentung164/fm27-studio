@@ -940,11 +940,6 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
                           onClick={() => {
                             if (clickable) onOpenEntity(row.refKey, row.name, "club");
                           }}
-                          style={
-                            row.isManagedClub
-                              ? { boxShadow: "inset 3px 0 0 var(--accent)" }
-                              : undefined
-                          }
                           className={`row-zebra row-interactive tabular-nums ${
                             row.isManagedClub ? "bg-accent-soft" : ""
                           } ${clickable ? "cursor-pointer" : ""}`}
