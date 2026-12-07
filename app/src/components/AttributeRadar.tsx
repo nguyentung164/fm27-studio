@@ -105,7 +105,6 @@ export const AttributeRadar: React.FC<AttributeRadarProps> = ({
   const colAText = "var(--accent-ink)";
   const colBStroke = dark ? "#38bdf8" : "#0284c7";
   const colBText = dark ? "#38bdf8" : "#0369a1";
-  const dotCutout = dark ? "#0f1218" : "#e5e9f1";
   const mutedInk = dark ? "#8c95ab" : "#646d82";
 
   const shortFontSize = isCompare ? (size >= 220 ? 9.2 : size >= 180 ? 8.5 : 8) : 8.5;
@@ -198,7 +197,7 @@ export const AttributeRadar: React.FC<AttributeRadarProps> = ({
                 points={pts}
                 fill={altFill}
                 stroke={gridStroke}
-                strokeWidth={0.9}
+                strokeWidth={0.6}
               />
             );
           }
@@ -235,7 +234,7 @@ export const AttributeRadar: React.FC<AttributeRadarProps> = ({
                   : "rgba(15,23,42,0.05)"
               }
               strokeOpacity={isHighlighted ? (dark ? 0.85 : 0.78) : 1}
-              strokeWidth={isHighlighted ? 1.5 : isCompare ? 0.9 : 0.75}
+              strokeWidth={isHighlighted ? 1 : 0.6}
               style={{ transition: "stroke 0.16s ease, stroke-width 0.16s ease" }}
             />
           );
@@ -264,88 +263,27 @@ export const AttributeRadar: React.FC<AttributeRadarProps> = ({
 
         {isCompare ? (
           <>
-            {/* Player B Overlay Polygon */}
+            {/* Player B Overlay Polygon (Ultra-thin Hairline Border, No Dots) */}
             {comparePolyStr && (
               <polygon
                 points={comparePolyStr}
                 fill={`url(#${compareGradId})`}
                 stroke={colBStroke}
-                strokeWidth={1.8}
+                strokeWidth={0.9}
                 strokeLinejoin="round"
                 style={{ transition: "all 0.28s cubic-bezier(0.22, 1, 0.36, 1)" }}
               />
             )}
 
-            {/* Player A Primary Polygon */}
+            {/* Player A Primary Polygon (Ultra-thin Hairline Border, No Dots) */}
             <polygon
               points={polygonStr}
               fill={`url(#${primaryGradId})`}
               stroke={colAStroke}
-              strokeWidth={2}
+              strokeWidth={1}
               strokeLinejoin="round"
               style={{ transition: "all 0.28s cubic-bezier(0.22, 1, 0.36, 1)" }}
             />
-
-            {/* Player B Vertex Dots */}
-            {comparePoints &&
-              comparePoints.map((p, i) => {
-                const isHighlighted = i === highlightAxisIndex;
-                return (
-                  <g key={`dot-b-${i}`}>
-                    {isHighlighted && (
-                      <circle
-                        cx={p.x}
-                        cy={p.y}
-                        r={7.4}
-                        fill={colBStroke}
-                        fillOpacity={0.22}
-                        style={{ pointerEvents: "none" }}
-                      />
-                    )}
-                    <circle
-                      cx={p.x}
-                      cy={p.y}
-                      r={isHighlighted ? 4.4 : 2.9}
-                      fill={colBStroke}
-                      stroke={dotCutout}
-                      strokeWidth={isHighlighted ? 1.4 : 1}
-                      className={onHoverAxis ? "cursor-pointer" : undefined}
-                      onMouseEnter={onHoverAxis ? () => onHoverAxis(i) : undefined}
-                      style={{ transition: "r 0.16s ease" }}
-                    />
-                  </g>
-                );
-              })}
-
-            {/* Player A Vertex Dots */}
-            {dataPoints.map((p, i) => {
-              const isHighlighted = i === highlightAxisIndex;
-              return (
-                <g key={`dot-a-${i}`}>
-                  {isHighlighted && (
-                    <circle
-                      cx={p.x}
-                      cy={p.y}
-                      r={8.2}
-                      fill={colAStroke}
-                      fillOpacity={0.24}
-                      style={{ pointerEvents: "none" }}
-                    />
-                  )}
-                  <circle
-                    cx={p.x}
-                    cy={p.y}
-                    r={isHighlighted ? 4.8 : 3.2}
-                    fill={colAStroke}
-                    stroke={dotCutout}
-                    strokeWidth={isHighlighted ? 1.5 : 1.1}
-                    className={onHoverAxis ? "cursor-pointer" : undefined}
-                    onMouseEnter={onHoverAxis ? () => onHoverAxis(i) : undefined}
-                    style={{ transition: "r 0.16s ease" }}
-                  />
-                </g>
-              );
-            })}
 
             {/* Wide Invisible Spoke Hit-Targets for Smooth Hovering */}
             {onHoverAxis &&

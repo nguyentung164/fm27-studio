@@ -1247,22 +1247,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {/* Compact Editorial Club Hero */}
       <section className="surface-hero rounded-2xl px-4 py-3.5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="flex items-start gap-3 min-w-0 flex-1">
-            {/* Live Club Crest + Official Home Kit (FM27 AddrData / Logopack) */}
+          <div className="flex items-center gap-3.5 min-w-0 flex-1">
+            {/* Live Club Crest (FM27 AddrData / Logopack) */}
             {effectiveClub?.name ? (
-              <div className="flex items-center gap-1.5 shrink-0 mt-0.5">
+              <div className="shrink-0">
                 <ClubCrest
                   uid={effectiveClub.uid}
                   name={effectiveClub.name}
-                  size="lg"
-                  dark={dark}
-                  enabled={isReady}
-                />
-                <GameAvatar
-                  uid={effectiveClub.uid}
-                  name={effectiveClub.name}
-                  kind="kit"
-                  size="lg"
+                  size="xl"
                   dark={dark}
                   enabled={isReady}
                 />
