@@ -416,3 +416,88 @@ input[type="number"]::-webkit-outer-spin-button {
   -webkit-appearance: none;
   margin: 0;
 }
+
+/* =========================================================
+   ChangeConfirmModal Studio Progress Micro-Animations
+   ========================================================= */
+@keyframes confirmBarSweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(240%);
+  }
+}
+
+.confirm-bar-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+
+.confirm-bar-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.55) 50%,
+    transparent 100%
+  );
+  animation: confirmBarSweep 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes confirmPopIn {
+  0% {
+    opacity: 0.35;
+    transform: scale(0.84);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.confirm-pop {
+  animation: confirmPopIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes confirmRowPulse {
+  0%,
+  100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+
+.confirm-row-writing {
+  background: linear-gradient(
+    95deg,
+    rgba(var(--accent-rgb), 0.17) 0%,
+    rgba(var(--accent-rgb), 0.07) 52%,
+    rgba(var(--accent-rgb), 0.02) 100%
+  );
+  background-size: 160% 100%;
+  animation: confirmRowPulse 1.8s ease-in-out infinite;
+}
+
+@keyframes confirmCountdownShrink {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.confirm-countdown-bar {
+  transform-origin: left center;
+  animation: confirmCountdownShrink var(--countdown-ms, 1800ms) linear forwards;
+}

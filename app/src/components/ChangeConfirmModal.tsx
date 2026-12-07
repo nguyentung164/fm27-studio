@@ -9,10 +9,12 @@ import {
   Info,
   Loader2,
   MinusCircle,
+  Pin,
   RotateCcw,
   Save,
   Search,
   ShieldCheck,
+  Sparkles,
   X,
 } from "lucide-react";
 import { matchesQuery } from "../utils/text";
@@ -70,6 +72,13 @@ export interface ChangeConfirmModalProps {
 }
 
 type ModalPhase = "review" | "running" | "done";
+type ResultFilter = "all" | "saved" | "error";
+
+function formatDurationMs(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return "";
+  if (ms < 1000) return `${Math.max(10, Math.round(ms))}ms`;
+  return `${(ms / 1000).toFixed(1)}s`;
+}
 
 export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
   request,
@@ -80,16 +89,21 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [search, setSearch] = useState("");
   const [phase, setPhase] = useState<ModalPhase>("review");
+  const [resultFilter, setResultFilter] = useState<ResultFilter>("all");
   const [activeRunIds, setActiveRunIds] = useState<string[]>([]);
   const [itemStates, setItemStates] = useState<
     Record<string, ChangeConfirmItemProgress>
   >({});
+  const [itemDurations, setItemDurations] = useState<Record<string, number>>({});
+  const [elapsedMs, setElapsedMs] = useState(0);
   const [statusMessage, setStatusMessage] = useState("");
-  const [autoClosePending, setAutoClosePending] = useState(false);
+  const [autoCloseMs, setAutoCloseMs] = useState<number | null>(null);
 
   const submittingRef = useRef(false);
   const hasReportedProgressRef = useRef(false);
   const itemStatesRef = useRef<Record<string, ChangeConfirmItemProgress>>({});
+  const itemStartAtRef = useRef<Record<string, number>>({});
+  const runStartAtRef = useRef<number>(0);
   const activeRunIdsRef = useRef<string[]>([]);
   const requestRef = useRef<ChangeConfirmRequest | null>(request);
   const autoCloseTimerRef = useRef<number | null>(null);
@@ -104,7 +118,7 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
       window.clearTimeout(autoCloseTimerRef.current);
       autoCloseTimerRef.current = null;
     }
-    setAutoClosePending(false);
+    setAutoCloseMs(null);
   };
 
   // Reset state whenever a new confirmation request opens
@@ -114,10 +128,14 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
       setSelectedIds(new Set());
       setSearch("");
       setPhase("review");
+      setResultFilter("all");
       setActiveRunIds([]);
       activeRunIdsRef.current = [];
       setItemStates({});
       itemStatesRef.current = {};
+      setItemDurations({});
+      itemStartAtRef.current = {};
+      setElapsedMs(0);
       setStatusMessage("");
       submittingRef.current = false;
       hasReportedProgressRef.current = false;
@@ -127,10 +145,14 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
     setSelectedIds(new Set(request.items.map((item) => item.id)));
     setSearch("");
     setPhase("review");
+    setResultFilter("all");
     setActiveRunIds([]);
     activeRunIdsRef.current = [];
     setItemStates({});
     itemStatesRef.current = {};
+    setItemDurations({});
+    itemStartAtRef.current = {};
+    setElapsedMs(0);
     setStatusMessage("");
     submittingRef.current = false;
     hasReportedProgressRef.current = false;
@@ -151,6 +173,17 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
     };
   }, [request]);
 
+  // Smooth live elapsed clock while writing
+  useEffect(() => {
+    if (phase !== "running") return;
+    const tick = window.setInterval(() => {
+      if (runStartAtRef.current > 0) {
+        setElapsedMs(Math.max(0, performance.now() - runStartAtRef.current));
+      }
+    }, 100);
+    return () => window.clearInterval(tick);
+  }, [phase]);
+
   const submitting = phase === "running";
   const allowToggle = phase === "review" && (request?.items.length ?? 0) > 1;
   const showSearch = phase === "review" && (request?.items.length ?? 0) >= 10;
@@ -163,17 +196,38 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
     return map;
   }, [request]);
 
+  const progressSummary = useMemo(
+    () => summarizeConfirmProgress(activeRunIds, itemStates),
+    [activeRunIds, itemStates]
+  );
+
+  const showResultFilters =
+    phase === "done" &&
+    progressSummary.total >= 4 &&
+    progressSummary.failed > 0 &&
+    progressSummary.saved > 0;
+
   const visibleItems = useMemo(() => {
     if (!request) return [];
-    const q = search.trim();
-    if (!q) return request.items;
-    return request.items.filter((item) =>
-      matchesQuery(
-        `${item.label} ${item.subLabel ?? ""} ${item.beforeDisplay} ${item.afterDisplay}`,
-        q
-      )
-    );
-  }, [request, search]);
+    let list = request.items;
+    if (phase === "review") {
+      const q = search.trim();
+      if (q) {
+        list = list.filter((item) =>
+          matchesQuery(
+            `${item.label} ${item.subLabel ?? ""} ${item.beforeDisplay} ${item.afterDisplay}`,
+            q
+          )
+        );
+      }
+    } else if (showResultFilters && resultFilter !== "all") {
+      list = list.filter((item) => {
+        const st = itemStates[item.id]?.status;
+        return resultFilter === "saved" ? st === "saved" : st === "error";
+      });
+    }
+    return list;
+  }, [request, phase, search, showResultFilters, resultFilter, itemStates]);
 
   const selectedList = useMemo(() => {
     if (!request) return [];
@@ -183,11 +237,6 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
   const selectedCount = selectedList.length;
   const totalCount = request?.items.length ?? 0;
   const allSelected = totalCount > 0 && selectedCount === totalCount;
-
-  const progressSummary = useMemo(
-    () => summarizeConfirmProgress(activeRunIds, itemStates),
-    [activeRunIds, itemStates]
-  );
 
   // Auto-scroll the currently writing row into view when list is long
   useEffect(() => {
@@ -215,6 +264,9 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
     clearAutoCloseTimer();
     submittingRef.current = true;
     hasReportedProgressRef.current = isRetry;
+    runStartAtRef.current = performance.now();
+    setElapsedMs(0);
+    setResultFilter("all");
     setPhase("running");
     setSearch("");
 
@@ -227,9 +279,13 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
       : {};
     for (const id of runIds) {
       nextStates[id] = { status: "pending" };
+      delete itemStartAtRef.current[id];
     }
     itemStatesRef.current = nextStates;
     setItemStates(nextStates);
+    if (!isRetry) {
+      setItemDurations({});
+    }
     setStatusMessage(
       isRetry
         ? `Đang thử ghi lại ${runIds.length} mục lỗi...`
@@ -240,6 +296,17 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
       setItemStatus: (id, status, detail) => {
         if (requestRef.current !== curReq) return;
         hasReportedProgressRef.current = true;
+        const now = performance.now();
+        if (status === "writing") {
+          itemStartAtRef.current[id] = now;
+        } else if (
+          (status === "saved" || status === "error") &&
+          itemStartAtRef.current[id] !== undefined
+        ) {
+          const dt = Math.max(10, Math.round(now - itemStartAtRef.current[id]));
+          delete itemStartAtRef.current[id];
+          setItemDurations((prev) => ({ ...prev, [id]: dt }));
+        }
         const updated: Record<string, ChangeConfirmItemProgress> = {
           ...itemStatesRef.current,
           [id]: { status, detail },
@@ -260,11 +327,13 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
       uncaughtError = err instanceof Error ? err.message : String(err);
     } finally {
       submittingRef.current = false;
+      if (runStartAtRef.current > 0) {
+        setElapsedMs(Math.max(0, performance.now() - runStartAtRef.current));
+      }
     }
 
     if (requestRef.current !== curReq) return;
 
-    // If caller threw unexpectedly, fail any still-pending/writing entries cleanly
     if (uncaughtError) {
       hasReportedProgressRef.current = true;
       const failedStates = { ...itemStatesRef.current };
@@ -285,7 +354,6 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
       return;
     }
 
-    // Settle any items still stuck in pending/writing (e.g. aborted mid-run on save switch)
     const settledStates = { ...itemStatesRef.current };
     let changedSettled = false;
     for (const id of runIds) {
@@ -309,21 +377,21 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
     if (finalSummary.failed === 0) {
       setStatusMessage(
         finalSummary.saved > 0
-          ? `Hoàn tất! Đã lưu ${finalSummary.saved}/${finalSummary.total} thay đổi vào FM27.`
-          : "Không có thay đổi nào cần ghi thêm."
+          ? `Hoàn tất! Đã lưu ${finalSummary.saved}/${finalSummary.total} thay đổi vào FM27`
+          : "Không có thay đổi nào cần ghi thêm"
       );
-      setAutoClosePending(true);
-      const delayMs = finalSummary.total <= 1 ? 650 : 1450;
+      const delayMs = finalSummary.total <= 1 ? 850 : 1850;
+      setAutoCloseMs(delayMs);
       autoCloseTimerRef.current = window.setTimeout(() => {
         autoCloseTimerRef.current = null;
-        setAutoClosePending(false);
+        setAutoCloseMs(null);
         if (requestRef.current === curReq) {
           onClose();
         }
       }, delayMs);
     } else {
       setStatusMessage(
-        `Đã lưu ${finalSummary.saved}/${finalSummary.total} · ${finalSummary.failed} mục gặp lỗi.`
+        `Hoàn tất một phần · ${finalSummary.saved}/${finalSummary.total} đã lưu, ${finalSummary.failed} mục lỗi`
       );
       window.setTimeout(() => {
         closeBtnRef.current?.focus();
@@ -406,34 +474,62 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
     : null;
   const activeRunSet = new Set(activeRunIds);
 
-  const progressBarTone =
+  // Proportional multi-segment progress widths
+  const segTotal = Math.max(1, progressSummary.total);
+  const savedPct = (progressSummary.saved / segTotal) * 100;
+  const failedPct = (progressSummary.failed / segTotal) * 100;
+  const skippedPct = (progressSummary.skipped / segTotal) * 100;
+  const writingPct =
+    phase === "running" && progressSummary.completed < progressSummary.total
+      ? Math.min(100 - savedPct - failedPct - skippedPct, (0.65 / segTotal) * 100)
+      : 0;
+
+  // Dynamic ambient radial aura at the top of the modal
+  const ambientGlowStyle: React.CSSProperties =
     phase === "done" && progressSummary.failed > 0 && progressSummary.saved === 0
-      ? "bg-rose-500"
+      ? {
+          backgroundImage:
+            "radial-gradient(520px 180px at 50% -12%, rgba(244, 63, 94, 0.22), transparent 72%)",
+        }
       : phase === "done" && progressSummary.failed > 0
-      ? "bg-amber-500"
+      ? {
+          backgroundImage:
+            "radial-gradient(520px 180px at 50% -12%, rgba(245, 158, 11, 0.20), transparent 72%)",
+        }
       : phase === "done"
-      ? "bg-emerald-500"
-      : "bg-accent";
+      ? {
+          backgroundImage:
+            "radial-gradient(520px 180px at 50% -12%, rgba(34, 211, 107, 0.22), transparent 72%)",
+        }
+      : phase === "running"
+      ? {
+          backgroundImage:
+            "radial-gradient(520px 180px at 50% -12%, rgba(var(--accent-rgb), 0.20), transparent 72%)",
+        }
+      : {
+          backgroundImage:
+            "radial-gradient(520px 170px at 88% -15%, rgba(var(--accent-rgb), 0.11), transparent 72%)",
+        };
 
   const progressPanelTint =
     phase === "done" && progressSummary.failed > 0 && progressSummary.saved === 0
       ? dark
-        ? "bg-rose-500/12"
-        : "bg-rose-500/10"
+        ? "bg-rose-500/14"
+        : "bg-rose-500/11"
       : phase === "done" && progressSummary.failed > 0
       ? dark
-        ? "bg-amber-500/12"
-        : "bg-amber-500/10"
+        ? "bg-amber-500/14"
+        : "bg-amber-500/11"
       : phase === "done"
       ? dark
-        ? "bg-emerald-500/12"
-        : "bg-emerald-500/10"
+        ? "bg-emerald-500/14"
+        : "bg-emerald-500/11"
       : "surface-well";
 
   return createPortal(
     <div
       data-accent={accent}
-      className="fixed inset-0 z-[70] bg-black/55 backdrop-blur-sm flex items-center justify-center p-4 animate-enter"
+      className="fixed inset-0 z-[70] bg-black/58 backdrop-blur-md flex items-center justify-center p-4 animate-enter"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !submitting) {
           handleCloseOrCancel();
@@ -444,9 +540,10 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label={request.title}
-        className={`surface-modal rounded-[20px] w-full ${
-          isCompactSingle ? "max-w-[540px]" : "max-w-[640px]"
-        } max-h-[84vh] flex flex-col overflow-hidden`}
+        style={ambientGlowStyle}
+        className={`surface-modal rounded-[22px] w-full ${
+          isCompactSingle ? "max-w-[548px]" : "max-w-[660px]"
+        } max-h-[85vh] flex flex-col overflow-hidden transition-[background-image] duration-500`}
       >
         {/* Header */}
         <div className="px-5 pt-4 pb-3 flex items-start justify-between gap-3">
@@ -465,7 +562,7 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
                 </span>
               )}
             </div>
-            <h3 className="text-[16px] font-bold tracking-[-0.02em] ink-primary mt-1 leading-snug">
+            <h3 className="text-[16.5px] font-bold tracking-[-0.02em] ink-primary mt-1 leading-snug">
               {request.title}
               {totalCount > 1 && (
                 <span className="ml-1.5 text-[13.5px] font-semibold ink-secondary tabular-nums">
@@ -493,92 +590,205 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
           </button>
         </div>
 
-        {/* Live Progress Banner (visible during running & done phases) */}
+        {/* Studio Live Telemetry Progress Card (running & done phases) */}
         {phase !== "review" && (
           <div className="px-5 pb-3">
-            <div className={`${progressPanelTint} rounded-xl px-3.5 py-2.5`}>
-              <div className="flex items-center justify-between gap-2 text-[12px]">
-                <div className="flex items-center gap-2 min-w-0">
+            <div className={`${progressPanelTint} rounded-2xl px-4 py-3`}>
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
                   {phase === "running" ? (
-                    <Loader2 className="w-4 h-4 text-accent animate-spin shrink-0" />
+                    <span className="w-7 h-7 rounded-xl bg-accent-soft flex items-center justify-center shrink-0">
+                      <Loader2 className="w-4 h-4 text-accent animate-spin" />
+                    </span>
                   ) : progressSummary.failed > 0 ? (
-                    <AlertCircle
-                      className={`w-4 h-4 shrink-0 ${
-                        dark ? "text-amber-300" : "text-amber-600"
+                    <span
+                      className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 confirm-pop ${
+                        progressSummary.saved === 0
+                          ? dark
+                            ? "bg-rose-500/22 text-rose-300"
+                            : "bg-rose-500/18 text-rose-600"
+                          : dark
+                          ? "bg-amber-500/22 text-amber-300"
+                          : "bg-amber-500/18 text-amber-700"
                       }`}
-                    />
+                    >
+                      <AlertCircle className="w-4 h-4" />
+                    </span>
                   ) : (
-                    <CheckCircle2
-                      className={`w-4 h-4 shrink-0 ${
-                        dark ? "text-emerald-300" : "text-emerald-600"
+                    <span
+                      className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 confirm-pop ${
+                        dark
+                          ? "bg-emerald-500/22 text-emerald-300"
+                          : "bg-emerald-500/18 text-emerald-600"
                       }`}
-                    />
+                    >
+                      <Sparkles className="w-4 h-4" />
+                    </span>
                   )}
-                  <span className="font-semibold ink-primary truncate">
-                    {phase === "running"
-                      ? activeWritingItem
-                        ? `Đang ghi ${Math.min(
-                            progressSummary.completed + 1,
-                            progressSummary.total
-                          )}/${progressSummary.total} · ${activeWritingItem.label}`
-                        : statusMessage ||
-                          `Đang ghi ${progressSummary.completed}/${progressSummary.total}...`
-                      : statusMessage}
-                  </span>
+
+                  <div className="min-w-0">
+                    <div className="text-[12.5px] font-bold ink-primary truncate leading-snug">
+                      {phase === "running"
+                        ? activeWritingItem
+                          ? `Đang ghi ${Math.min(
+                              progressSummary.completed + 1,
+                              progressSummary.total
+                            )}/${progressSummary.total} · ${activeWritingItem.label}`
+                          : statusMessage ||
+                            `Đang ghi ${progressSummary.completed}/${progressSummary.total}...`
+                        : statusMessage}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[10.5px] tabular-nums">
+                      {progressSummary.saved > 0 && (
+                        <span
+                          className={`inline-flex items-center gap-1 font-semibold ${
+                            dark ? "text-emerald-300" : "text-emerald-700"
+                          }`}
+                        >
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                          {progressSummary.saved} đã lưu
+                        </span>
+                      )}
+                      {progressSummary.failed > 0 && (
+                        <span
+                          className={`inline-flex items-center gap-1 font-semibold ${
+                            dark ? "text-rose-300" : "text-rose-700"
+                          }`}
+                        >
+                          <span className="w-1.5 h-1.5 rounded-full bg-rose-400" />
+                          {progressSummary.failed} lỗi
+                        </span>
+                      )}
+                      {progressSummary.skipped > 0 && (
+                        <span className="inline-flex items-center gap-1 ink-muted font-medium">
+                          <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
+                          {progressSummary.skipped} bỏ qua
+                        </span>
+                      )}
+                      {phase === "running" && progressSummary.pending > 0 && (
+                        <span className="ink-muted">
+                          · còn {progressSummary.pending} mục chờ
+                        </span>
+                      )}
+                    </div>
+                  </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0 tabular-nums text-[11px] font-bold">
-                  {progressSummary.saved > 0 && (
-                    <span
-                      className={`px-1.5 py-0.5 rounded-md ${
-                        dark
-                          ? "bg-emerald-500/18 text-emerald-300"
-                          : "bg-emerald-500/15 text-emerald-700"
-                      }`}
-                    >
-                      {progressSummary.saved} đã lưu
+                {/* Right: Live Elapsed Clock + Big % Readout */}
+                <div className="flex items-center gap-2 shrink-0 tabular-nums">
+                  {elapsedMs > 0 && (
+                    <span className="font-mono-code text-[11px] font-semibold px-2 py-0.5 rounded-lg surface-elevated ink-secondary">
+                      {(elapsedMs / 1000).toFixed(1)}s
                     </span>
                   )}
-                  {progressSummary.failed > 0 && (
-                    <span
-                      className={`px-1.5 py-0.5 rounded-md ${
-                        dark
-                          ? "bg-rose-500/18 text-rose-300"
-                          : "bg-rose-500/15 text-rose-700"
-                      }`}
-                    >
-                      {progressSummary.failed} lỗi
-                    </span>
-                  )}
-                  {progressSummary.skipped > 0 && (
-                    <span className="px-1.5 py-0.5 rounded-md surface-elevated ink-muted">
-                      {progressSummary.skipped} bỏ qua
-                    </span>
-                  )}
-                  <span className="ink-secondary ml-0.5">
+                  <span
+                    className={`text-[18px] font-extrabold tracking-tight leading-none ${
+                      phase === "done" && progressSummary.failed === 0
+                        ? dark
+                          ? "text-emerald-300"
+                          : "text-emerald-600"
+                        : phase === "done" && progressSummary.saved === 0
+                        ? dark
+                          ? "text-rose-300"
+                          : "text-rose-600"
+                        : "ink-primary"
+                    }`}
+                  >
                     {progressSummary.percent}%
                   </span>
                 </div>
               </div>
 
-              {/* Smooth Progress Bar */}
+              {/* Multi-Segment Luminous Progress Bar */}
               <div
-                className={`mt-2 h-1.5 w-full rounded-full overflow-hidden ${
-                  dark ? "bg-white/10" : "bg-black/12"
+                className={`mt-2.5 h-2 w-full rounded-full overflow-hidden flex ${
+                  dark ? "bg-white/10" : "bg-black/10"
                 }`}
               >
-                <div
-                  className={`h-full rounded-full transition-all duration-300 ease-out ${progressBarTone}`}
-                  style={{
-                    width: `${
-                      phase === "running" && progressSummary.percent === 0
-                        ? Math.max(6, Math.round(50 / Math.max(1, progressSummary.total)))
-                        : progressSummary.percent
-                    }%`,
-                  }}
-                />
+                {savedPct > 0 && (
+                  <div
+                    className={`h-full bg-emerald-400 transition-all duration-300 ease-out ${
+                      phase === "running" ? "confirm-bar-shimmer" : ""
+                    }`}
+                    style={{
+                      width: `${savedPct}%`,
+                      boxShadow: dark
+                        ? "0 0 12px rgba(52, 211, 153, 0.55)"
+                        : undefined,
+                    }}
+                  />
+                )}
+                {failedPct > 0 && (
+                  <div
+                    className="h-full bg-rose-500 transition-all duration-300 ease-out"
+                    style={{ width: `${failedPct}%` }}
+                  />
+                )}
+                {skippedPct > 0 && (
+                  <div
+                    className="h-full bg-slate-400/70 transition-all duration-300 ease-out"
+                    style={{ width: `${skippedPct}%` }}
+                  />
+                )}
+                {writingPct > 0 && (
+                  <div
+                    className="h-full bg-accent confirm-bar-shimmer transition-all duration-300 ease-out"
+                    style={{
+                      width: `${writingPct}%`,
+                      boxShadow: dark
+                        ? "0 0 14px rgba(var(--accent-rgb), 0.7)"
+                        : undefined,
+                    }}
+                  />
+                )}
               </div>
             </div>
+
+            {/* Quick Result Filter Pills (when mixed success + failures on 4+ items) */}
+            {showResultFilters && (
+              <div className="flex items-center gap-1.5 mt-2">
+                {(
+                  [
+                    {
+                      id: "all" as const,
+                      label: `Tất cả (${progressSummary.total})`,
+                    },
+                    {
+                      id: "saved" as const,
+                      label: `Đã lưu (${progressSummary.saved})`,
+                    },
+                    {
+                      id: "error" as const,
+                      label: `Lỗi (${progressSummary.failed})`,
+                    },
+                  ] as const
+                ).map((tab) => {
+                  const active = resultFilter === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setResultFilter(tab.id)}
+                      className={`h-6.5 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer transition tabular-nums ${
+                        active
+                          ? tab.id === "error"
+                            ? dark
+                              ? "bg-rose-500/22 text-rose-200"
+                              : "bg-rose-500/18 text-rose-700"
+                            : tab.id === "saved"
+                            ? dark
+                              ? "bg-emerald-500/22 text-emerald-200"
+                              : "bg-emerald-500/18 text-emerald-700"
+                            : "bg-accent-soft text-accent"
+                          : "surface-well ink-secondary hover:ink-primary"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 
@@ -630,7 +840,9 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
         <div className="px-5 pb-3 overflow-y-auto space-y-1.5 flex-1 min-h-0">
           {visibleItems.length === 0 ? (
             <div className="surface-well rounded-xl px-4 py-5 text-center text-[12px] ink-muted">
-              Không có mục nào khớp với &ldquo;{search.trim()}&rdquo;.
+              {phase === "review"
+                ? `Không có mục nào khớp với “${search.trim()}”.`
+                : "Không có mục nào trong nhóm lọc này."}
             </div>
           ) : (
             visibleItems.map((item) => {
@@ -638,6 +850,7 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
               const inRun = activeRunSet.has(item.id);
               const itemProg = inRun ? itemStates[item.id] : undefined;
               const status: ChangeConfirmItemStatus = itemProg?.status ?? "idle";
+              const durationMs = itemDurations[item.id];
 
               const deltaCls =
                 item.deltaTone === "positive"
@@ -656,16 +869,16 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
                     ? "surface-elevated"
                     : "surface-well opacity-55 hover:opacity-85"
                   : !inRun
-                  ? "surface-well opacity-40"
+                  ? "surface-well opacity-38"
                   : status === "writing"
-                  ? "bg-accent-soft/45"
+                  ? "confirm-row-writing"
                   : status === "saved"
                   ? dark
-                    ? "bg-emerald-500/10"
-                    : "bg-emerald-500/8"
+                    ? "bg-emerald-500/11"
+                    : "bg-emerald-500/9"
                   : status === "error"
                   ? dark
-                    ? "bg-rose-500/12"
+                    ? "bg-rose-500/13"
                     : "bg-rose-500/10"
                   : "surface-elevated";
 
@@ -685,12 +898,12 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
                         onClick: () => toggleItem(item.id),
                       }
                     : {})}
-                  className={`w-full text-left rounded-xl px-3 py-2 flex flex-col gap-1 transition ${
+                  className={`w-full text-left rounded-xl px-3 py-2 flex flex-col gap-1.5 transition-all duration-200 ${
                     allowToggle ? "cursor-pointer disabled:cursor-wait" : ""
                   } ${rowSurfaceCls}`}
                 >
                   <div className="w-full flex items-center justify-between gap-3">
-                    {/* Left: Checkbox (review) OR Status Icon (running/done) + Label */}
+                    {/* Left: Checkbox (review) OR Live Status Icon (running/done) + Label */}
                     <div className="flex items-center gap-2.5 min-w-0 flex-1">
                       {phase === "review" ? (
                         allowToggle && (
@@ -703,27 +916,30 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
                           </span>
                         )
                       ) : (
-                        <span className="w-4 h-4 flex items-center justify-center shrink-0">
+                        <span className="w-5 h-5 rounded-full flex items-center justify-center shrink-0">
                           {!inRun ? (
-                            <MinusCircle className="w-3.5 h-3.5 ink-muted opacity-60" />
+                            <MinusCircle className="w-3.5 h-3.5 ink-muted opacity-55" />
                           ) : status === "writing" ? (
-                            <Loader2 className="w-3.5 h-3.5 text-accent animate-spin" />
+                            <span className="relative flex items-center justify-center w-5 h-5">
+                              <span className="absolute inset-0 rounded-full bg-accent-soft animate-ping opacity-60" />
+                              <Loader2 className="w-3.5 h-3.5 text-accent animate-spin relative" />
+                            </span>
                           ) : status === "saved" ? (
                             <CheckCircle2
-                              className={`w-4 h-4 ${
+                              className={`w-4 h-4 confirm-pop ${
                                 dark ? "text-emerald-300" : "text-emerald-600"
                               }`}
                             />
                           ) : status === "error" ? (
                             <AlertCircle
-                              className={`w-4 h-4 ${
+                              className={`w-4 h-4 confirm-pop ${
                                 dark ? "text-rose-300" : "text-rose-600"
                               }`}
                             />
                           ) : status === "skipped" ? (
                             <MinusCircle className="w-3.5 h-3.5 ink-muted" />
                           ) : (
-                            <Clock className="w-3.5 h-3.5 ink-muted opacity-70" />
+                            <Clock className="w-3.5 h-3.5 ink-muted opacity-65" />
                           )}
                         </span>
                       )}
@@ -746,10 +962,10 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
                       </div>
                     </div>
 
-                    {/* Right: Before -> After + Delta or Live Status Pill */}
+                    {/* Right: Before -> After + Delta OR Live Readback + Status Pill + Latency */}
                     <div className="flex items-center gap-1.5 shrink-0 tabular-nums">
                       <span
-                        className="surface-well inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11.5px] font-medium ink-muted line-through max-w-[115px] truncate"
+                        className="surface-well inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11.5px] font-medium ink-muted line-through max-w-[105px] truncate"
                         title={`Giá trị ban đầu: ${item.beforeDisplay}`}
                       >
                         {item.beforeColorHex && (
@@ -761,10 +977,26 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
                         <span className="truncate">{item.beforeDisplay}</span>
                       </span>
 
-                      <ArrowRight className="w-3 h-3 ink-muted shrink-0 opacity-75" />
+                      <ArrowRight
+                        className={`w-3 h-3 shrink-0 transition-transform ${
+                          status === "writing"
+                            ? "text-accent translate-x-0.5"
+                            : "ink-muted opacity-70"
+                        }`}
+                      />
 
                       <span
-                        className="bg-accent-soft text-accent inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[12px] font-bold max-w-[125px] truncate"
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[12px] font-bold max-w-[125px] truncate ${
+                          status === "saved"
+                            ? dark
+                              ? "bg-emerald-500/22 text-emerald-200"
+                              : "bg-emerald-500/18 text-emerald-700"
+                            : status === "error"
+                            ? dark
+                              ? "bg-rose-500/20 text-rose-200"
+                              : "bg-rose-500/16 text-rose-700"
+                            : "bg-accent-soft text-accent"
+                        }`}
                         title={`Giá trị mới: ${
                           status === "saved" && itemProg?.detail
                             ? itemProg.detail
@@ -793,51 +1025,61 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
                           </span>
                         )
                       ) : inRun ? (
-                        <span
-                          className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold leading-none shrink-0 ${
-                            status === "saved"
-                              ? dark
-                                ? "bg-emerald-500/20 text-emerald-300"
-                                : "bg-emerald-500/16 text-emerald-700"
+                        <div className="flex items-center justify-end gap-1.5 shrink-0 w-[114px]">
+                          <span
+                            className={`min-w-[68px] text-center px-2 py-0.5 rounded-md text-[10.5px] font-bold leading-none shrink-0 ${
+                              status === "saved"
+                                ? dark
+                                  ? "bg-emerald-500/22 text-emerald-300 confirm-pop"
+                                  : "bg-emerald-500/18 text-emerald-700 confirm-pop"
+                                : status === "error"
+                                ? dark
+                                  ? "bg-rose-500/22 text-rose-300 confirm-pop"
+                                  : "bg-rose-500/18 text-rose-700 confirm-pop"
+                                : status === "writing"
+                                ? "bg-accent text-[var(--accent-fg)]"
+                                : "surface-well ink-muted"
+                            }`}
+                          >
+                            {status === "saved"
+                              ? "Đã lưu"
                               : status === "error"
-                              ? dark
-                                ? "bg-rose-500/20 text-rose-300"
-                                : "bg-rose-500/16 text-rose-700"
+                              ? "Lỗi"
                               : status === "writing"
-                              ? "bg-accent-soft text-accent"
-                              : "surface-well ink-muted"
-                          }`}
-                        >
-                          {status === "saved"
-                            ? "Đã lưu"
-                            : status === "error"
-                            ? "Lỗi"
-                            : status === "writing"
-                            ? "Đang ghi..."
-                            : status === "skipped"
-                            ? "Bỏ qua"
-                            : "Chờ ghi"}
-                        </span>
+                              ? "Đang ghi..."
+                              : status === "skipped"
+                              ? "Bỏ qua"
+                              : "Chờ"}
+                          </span>
+                          <span className="font-mono-code text-[10px] ink-muted w-[36px] text-right shrink-0">
+                            {(status === "saved" || status === "error") &&
+                            durationMs !== undefined
+                              ? formatDurationMs(durationMs)
+                              : "—"}
+                          </span>
+                        </div>
                       ) : (
-                        <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold leading-none shrink-0 surface-well ink-muted">
-                          Không chọn
-                        </span>
+                        <div className="flex items-center justify-end shrink-0 w-[114px]">
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold leading-none shrink-0 surface-well ink-muted">
+                            Không chọn
+                          </span>
+                        </div>
                       )}
                     </div>
                   </div>
 
-                  {/* Per-Row Error / Skip Detail Line */}
+                  {/* Per-Row Error / Skip Detail Strip */}
                   {phase !== "review" &&
                     inRun &&
                     (status === "error" || status === "skipped") &&
                     itemProg?.detail && (
                       <div
-                        className={`pl-6 text-[11px] leading-snug ${
+                        className={`ml-7 px-2.5 py-1 rounded-lg text-[11px] leading-snug ${
                           status === "error"
                             ? dark
-                              ? "text-rose-300"
-                              : "text-rose-700"
-                            : "ink-muted"
+                              ? "bg-rose-500/15 text-rose-200"
+                              : "bg-rose-500/12 text-rose-700"
+                            : "surface-well ink-muted"
                         }`}
                       >
                         {itemProg.detail}
@@ -856,90 +1098,117 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
           )}
         </div>
 
-        {/* Footer */}
-        <div className="px-5 py-3 surface-well flex items-center justify-between gap-3">
-          <span className="text-[11px] ink-muted tabular-nums truncate">
-            {phase === "running"
-              ? `Đang đồng bộ trực tiếp vào RAM FM27 (${progressSummary.completed}/${progressSummary.total})...`
-              : phase === "done"
-              ? progressSummary.failed > 0
-                ? "Các mục lỗi vẫn được giữ lại để bạn thử ghi lại."
-                : autoClosePending
-                ? "Tất cả đã lưu thành công · Đang tự đóng..."
-                : "Nhấn Enter hoặc Esc để đóng"
-              : selectedCount > 0
-              ? "Nhấn Enter để xác nhận · Esc để hủy"
-              : "Chọn ít nhất 1 thay đổi để ghi"}
-          </span>
+        {/* Footer with Optional Smooth Auto-Close Countdown Strip */}
+        <div className="surface-well relative overflow-hidden">
+          {autoCloseMs !== null && (
+            <div
+              className="absolute top-0 left-0 right-0 h-[2.5px] bg-emerald-400/90 confirm-countdown-bar"
+              style={
+                {
+                  "--countdown-ms": `${autoCloseMs}ms`,
+                } as React.CSSProperties
+              }
+            />
+          )}
 
-          <div className="flex items-center gap-2 shrink-0">
-            {phase === "review" && (
-              <>
+          <div className="px-5 py-3 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-[11px] ink-muted tabular-nums truncate">
+                {phase === "running"
+                  ? `Đang đồng bộ trực tiếp vào RAM FM27 (${progressSummary.completed}/${progressSummary.total})...`
+                  : phase === "done"
+                  ? progressSummary.failed > 0
+                    ? "Các mục lỗi vẫn giữ nguyên để bạn thử ghi lại ngay."
+                    : autoCloseMs !== null
+                    ? "Tất cả đã lưu thành công · Tự đóng sau giây lát..."
+                    : "Nhấn Enter hoặc Esc để đóng"
+                  : selectedCount > 0
+                  ? "Nhấn Enter để xác nhận · Esc để hủy"
+                  : "Chọn ít nhất 1 thay đổi để ghi"}
+              </span>
+
+              {phase === "done" && autoCloseMs !== null && (
                 <button
                   type="button"
-                  onClick={handleCloseOrCancel}
-                  className="btn-tonal h-8 px-3.5 rounded-lg text-[12px] font-semibold cursor-pointer"
+                  onClick={clearAutoCloseTimer}
+                  className="btn-ghost inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-semibold text-accent cursor-pointer shrink-0"
+                  title="Hủy tự đóng để xem kỹ kết quả"
                 >
-                  Hủy
+                  <Pin className="w-3 h-3" />
+                  <span>Giữ mở</span>
                 </button>
-                <button
-                  ref={confirmBtnRef}
-                  type="button"
-                  disabled={selectedCount === 0}
-                  onClick={() => void handleConfirm()}
-                  className="btn-primary outline-none inline-flex items-center gap-1.5 h-8 px-4 rounded-lg text-[12px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-                >
-                  <Save className="w-3.5 h-3.5 shrink-0" />
-                  <span>
-                    {request.confirmLabel
-                      ? totalCount > 1
-                        ? `${request.confirmLabel} (${selectedCount})`
-                        : request.confirmLabel
-                      : totalCount > 1
-                      ? `Xác nhận ghi (${selectedCount})`
-                      : "Xác nhận ghi"}
-                  </span>
-                </button>
-              </>
-            )}
+              )}
+            </div>
 
-            {phase === "running" && (
-              <button
-                type="button"
-                disabled
-                className="btn-primary inline-flex items-center gap-1.5 h-8 px-4 rounded-lg text-[12px] opacity-75 cursor-wait tabular-nums"
-              >
-                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                <span>
-                  Đang ghi ({progressSummary.completed}/{progressSummary.total})...
-                </span>
-              </button>
-            )}
-
-            {phase === "done" && (
-              <>
-                {progressSummary.failed > 0 && (
+            <div className="flex items-center gap-2 shrink-0">
+              {phase === "review" && (
+                <>
                   <button
                     type="button"
-                    onClick={() => void handleRetryFailed()}
-                    className="btn-primary inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg text-[12px] cursor-pointer"
+                    onClick={handleCloseOrCancel}
+                    className="btn-tonal h-8 px-3.5 rounded-lg text-[12px] font-semibold cursor-pointer"
                   >
-                    <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                    <span>Thử ghi lại ({progressSummary.failed})</span>
+                    Hủy
                   </button>
-                )}
+                  <button
+                    ref={confirmBtnRef}
+                    type="button"
+                    disabled={selectedCount === 0}
+                    onClick={() => void handleConfirm()}
+                    className="btn-primary outline-none inline-flex items-center gap-1.5 h-8 px-4 rounded-lg text-[12px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                  >
+                    <Save className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {request.confirmLabel
+                        ? totalCount > 1
+                          ? `${request.confirmLabel} (${selectedCount})`
+                          : request.confirmLabel
+                        : totalCount > 1
+                        ? `Xác nhận ghi (${selectedCount})`
+                        : "Xác nhận ghi"}
+                    </span>
+                  </button>
+                </>
+              )}
+
+              {phase === "running" && (
                 <button
-                  ref={closeBtnRef}
                   type="button"
-                  onClick={handleCloseOrCancel}
-                  className={`${
-                    progressSummary.failed > 0 ? "btn-tonal" : "btn-primary"
-                  } outline-none h-8 px-4 rounded-lg text-[12px] font-semibold cursor-pointer`}
+                  disabled
+                  className="btn-primary inline-flex items-center gap-1.5 h-8 px-4 rounded-lg text-[12px] opacity-80 cursor-wait tabular-nums"
                 >
-                  Đóng
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  <span>
+                    Đang ghi ({progressSummary.completed}/{progressSummary.total})...
+                  </span>
                 </button>
-              </>
-            )}
+              )}
+
+              {phase === "done" && (
+                <>
+                  {progressSummary.failed > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => void handleRetryFailed()}
+                      className="btn-primary inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg text-[12px] cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                      <span>Thử ghi lại ({progressSummary.failed})</span>
+                    </button>
+                  )}
+                  <button
+                    ref={closeBtnRef}
+                    type="button"
+                    onClick={handleCloseOrCancel}
+                    className={`${
+                      progressSummary.failed > 0 ? "btn-tonal" : "btn-primary"
+                    } outline-none h-8 px-4 rounded-lg text-[12px] font-semibold cursor-pointer`}
+                  >
+                    Đóng
+                  </button>
+                </>
+              )}
+            </div>
           </div>
         </div>
       </div>
