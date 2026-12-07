@@ -1,10 +1,55 @@
 # FM27 Studio
 
-Real-time In-Game Editor, Pro Tactical Intelligence Suite, Advanced Genie Scout & Universal Mass Editor for **Football Manager 27**, built with **Tauri v2 (Rust)**, **React 19 + TypeScript + Tailwind CSS v4**, and a **BepInEx 6 IL2CPP C# Bridge** (`127.0.0.1:27027`).
+Real-time In-Game Editor, Pro Tactical Intelligence Suite, Advanced Genie Scout & Universal Mass Editor for **Football Manager 27**, built with **Tauri v2 (Rust)**, **React 19 + TypeScript + Tailwind CSS v4**, and a **BepInEx 6 IL2CPP C# Bridge** (`v6.0.4`, `127.0.0.1:27027`).
 
-![FM27 Studio v5.2 — Compact Save Health & Club Audit Dashboard (Obsidian Dark)](docs/screenshots/club-audit-dashboard.png)
+![FM27 Studio — Compact Save Health & Club Audit Dashboard (Obsidian Dark)](docs/screenshots/club-audit-dashboard.png)
 
-## UI Showcase (v5.2.0 — Compact Intelligence & Smart Discovery Suite)
+---
+
+## Requirements / Yêu cầu hệ thống
+
+### 1. Người dùng cuối (Chạy ứng dụng `FM27 Studio.exe`)
+
+| Thành phần | Yêu cầu | Ghi chú |
+| :--- | :--- | :--- |
+| **Hệ điều hành** | Windows 10 / Windows 11 (**64-bit**) | Cần **Microsoft Edge WebView2 Runtime** (cài sẵn trên Windows 11; tự cài miễn phí trên Windows 10). |
+| **Game** | **Football Manager 27** (`fm.exe` 64-bit) | Cần nạp sẵn một save trong game để app chuyển sang trạng thái `Ready`. |
+| **Mod Loader** | **BepInEx 6 (`Unity.IL2CPP` x64)** | Đã kiểm thử ổn định trên `BepInEx 6.0.0-be.791` (Unity `6000.3.18f1`). Chạy game ít nhất 1 lần sau khi cài BepInEx để sinh thư mục `BepInEx\interop`. |
+| **Bridge Plugin** | `FM27StudioBridge.dll` (**v6.0.4**) | Đặt vào `<Thư mục FM27>\BepInEx\plugins\FM27StudioBridge\FM27StudioBridge.dll`. |
+| **Cổng nội bộ** | `127.0.0.1:27027` & `127.0.0.1:27028` | Chỉ lắng nghe cục bộ (`localhost`), không cần mở firewall ra internet. `27027` là Bridge C#; `27028` là máy chủ ảnh phụ (Desktop App ưu tiên giao thức nội bộ `fmimg://`). |
+| **Kho ảnh FM27 & Facepack** *(Tùy chọn)* | Bộ cài FM27 (`fm_Data\StreamingAssets\AddrData`) hoặc thư mục `graphics` | App **tự động đọc 19,569+ ảnh bản quyền** trực tiếp từ bộ cài FM27 ngoài tiến trình game (không cần cài thêm Facepack). Nếu có Facepack/Logopack/Kitpack (`config.xml`) tại `Documents\Sports Interactive\Football Manager 27\graphics`, app tự ưu tiên hiển thị theo `UID` và cho phép chọn đường dẫn tùy chỉnh + **Quét lại ảnh ngay** trên giao diện. |
+
+### 2. Cài đặt nhanh & Mẹo sử dụng
+
+1. **Cài Bridge vào FM27**:
+   - Đóng FM27 trước khi chép DLL.
+   - Chép [FM27StudioBridge.dll](bridge/bin/FM27StudioBridge.dll) vào `<Thư mục FM27>\BepInEx\plugins\FM27StudioBridge\FM27StudioBridge.dll` (hoặc chạy `.\bridge\build.ps1 -Deploy`).
+2. **Ẩn cửa sổ dòng lệnh đen của BepInEx khi mở game** *(Khuyến nghị)*:
+   - Mở `<Thư mục FM27>\BepInEx\config\BepInEx.cfg`, tìm mục `[Logging.Console]` và đổi:
+     ```ini
+     [Logging.Console]
+     Enabled = false
+     ```
+   - Giữ `[Logging.Disk] Enabled = true` để mọi nhật ký vẫn ghi bình thường ra `BepInEx\LogOutput.log`.
+3. **Mở ứng dụng**:
+   - Chạy **Football Manager 27** và nạp save của bạn.
+   - Mở `FM27 Studio.exe` (hoặc `Launch-FM27Studio.ps1`). App có sẵn cơ chế **Single Instance** (Win32 Mutex) — nếu lỡ mở lần 2 sẽ tự khôi phục cửa sổ đang chạy thay vì mở trùng.
+4. **Cấu hình thư mục ảnh tùy chỉnh** *(nếu cài game ở ổ/thư mục lạ hoặc muốn dùng Facepack riêng)*:
+   - Bấm biểu tượng **Kho ảnh FM27 & Facepack** trên thanh tiêu đề góc phải → chọn thư mục `Football Manager 27` (`AddrData`) hoặc thư mục `graphics` → bấm **Lưu & Quét lại** (cập nhật tức thì không cần khởi động lại app).
+
+### 3. Yêu cầu dành cho lập trình viên (Tự build từ mã nguồn)
+
+| Công cụ | Phiên bản / Thành phần | Mục đích |
+| :--- | :--- | :--- |
+| **Node.js & npm** | Node.js `>= 20` (đã test trên `v24.19`) | Build frontend React 19 / Vite 6 & chạy `Vitest`. |
+| **Rust Toolchain** | `rustup` + `cargo` (Edition 2021) | Build backend Tauri v2 & engine giải mã ảnh `UnityFS` (`LZ4HC`/`BC7`/`DXT5Crunched`). |
+| **Visual Studio 2022 Build Tools** | Workload **Desktop development with C++** + **Roslyn `csc.exe`** | Linker MSVC cho Tauri Rust và biên dịch `FM27StudioBridge.dll` (`/warn:4 /warnaserror+`). |
+| **.NET Runtime / SDK** | `.NET 6.0+` | Chạy bộ kiểm thử C# `BridgeTests` (`515` tests). |
+| **Bộ cài FM27 đã cài BepInEx 6** | Có sẵn `dotnet\`, `BepInEx\core\`, `BepInEx\interop\` | Reference DLL cho `bridge\build.ps1` (truyền `-FmRoot "<đường dẫn>"` nếu cài ở thư mục khác). |
+
+---
+
+## UI Showcase
 
 | Coaching 5★ Optimizer (11 FM27 Training Categories) | Player Development Tracker (`gameDate` Timeline & Diff) |
 | :---: | :---: |
@@ -22,66 +67,96 @@ Real-time In-Game Editor, Pro Tactical Intelligence Suite, Advanced Genie Scout 
 | :---: | :---: |
 | ![Player Season Report Card](docs/screenshots/player-season-stats-dark.png) | ![Genie Scout Porcelain Light Mode](docs/screenshots/genie-scout-light.png) |
 
+---
+
 ## Architecture
 
 ```text
 fm27-studio/
-├── bridge/                  # BepInEx 6 IL2CPP plugin (FM27StudioBridge v5.2.0)
-│   ├── Plugin.cs            # Live IL2CPP bindings, HTTP API on 127.0.0.1:27027
-│   ├── tests/               # Standalone C# unit test suite (181 tests)
-│   └── build.ps1            # Compile (/warn:4 /warnaserror+) & atomic -Deploy
-├── app/                     # Tauri v2 + React 19 + Tailwind CSS v4 desktop app
-│   ├── src/                 # Frontend views, v5 Analytics Engines, Vault, Freeze, HUD
-│   └── src-tauri/           # Rust HTTP/1.1 client, async atomic storage & HUD window manager
-├── docs/screenshots/        # UI showcase screenshots (Obsidian Dark & Porcelain Light)
-└── Launch-FM27Studio.ps1    # Quick desktop launcher
+├── bridge/                      # BepInEx 6 IL2CPP plugin (FM27StudioBridge v6.0.4)
+│   ├── Plugin.cs                # Core IL2CPP bindings, HTTP API on 127.0.0.1:27027
+│   ├── Modules/                 # 8 v6.0 intelligence & live telemetry modules
+│   │   ├── BargainsModule.cs    # Release Clause & Bargain Hunter + 16 extended DB tables
+│   │   ├── TacticsModule.cs     # 47 real FM27 attributes & squad tactical export
+│   │   ├── DataHubModule.cs     # xG table, shot/heat/pass map telemetry
+│   │   ├── LiveMatchModule.cs   # Live match scoreboard, xG, momentum & events
+│   │   ├── FinancesModule.cs    # Wage pyramid, ClubEditSession sponsors/clauses/debts (EN & VI)
+│   │   ├── DynamicsModule.cs    # Hidden personality attrs, promises, dressing room dynamics
+│   │   ├── FixturesModule.cs    # Upcoming fixtures, opponent resolver & squad readiness
+│   │   └── ImageModule.cs       # Safe pure-.NET graphics pack reader
+│   ├── tests/                   # Standalone C# regression test suite (515 tests)
+│   └── build.ps1                # Compile (/warn:4 /warnaserror+) & atomic -Deploy
+├── app/                         # Tauri v2 + React 19 + Tailwind CSS v4 desktop app
+│   ├── src/
+│   │   ├── components/          # Code-split (React.lazy) views, modals & 84px hero GameAvatar
+│   │   ├── hooks/               # Analytics gameDate cache (<50ms tab switch) & toast queue
+│   │   └── utils/               # TS analytics engines + Vitest suite (65 tests across 9 files)
+│   └── src-tauri/               # Rust HTTP/1.1 client, Single Instance guard, native UnityFS
+│                                # BC7/Crunch image decoder (fmimg://), folder picker & 30 tests
+├── docs/screenshots/            # UI showcase screenshots (Obsidian Dark & Porcelain Light)
+├── FM27 Studio.exe              # Ready-to-run Windows desktop executable
+└── Launch-FM27Studio.ps1        # Quick desktop launcher
 ```
 
-## Key Features (v5.2.0 — Compact Intelligence & Smart Discovery Suite)
+---
 
-### New in v5.2.0
-- **Smart 2-Stage `/api/similar` Discovery Engine**: Replaces linear `Person[0..419]` scanning (which previously hit retired staff/legends) with a 2-stage active-player engine — **Stage 0** harvests top-reputation clubs' live `MainTeam.Players` squads (`Reputation >= 6800`) and **Stage 1** runs an adaptive multi-band probe across populated active/wonderkid DB ranges (`5k..155k`), prioritizing positional & CA/PA equivalents, sanitizing sentinel contract dates (`1900-01-02`), capping inactive veteran noise, and surfacing live coverage telemetry (`eliteClubsScanned` + `bandsScanned`).
-- **Global Compact & Airy Borderless UI Overhaul**: Redesigned all screens (App Shell, Dashboard, Bác sĩ CLB, Squad, Coaching 5★ 3-col grid, EntityEditor single-row sub-tabs + integrated search + dense 3-col attributes, Season Stats, Dev Tracker, Database, Compare, Opposition Scout, Vault, Freeze, Spotlight, and Matchday HUD) for high information density without clutter — **0px horizontal overflow** across `1060×720`, `1360×820`, and `388×470` HUD in both **Obsidian Dark** and **Porcelain Light**.
-- **Calibrated Save Health ("Bác sĩ CLB")**: Tuned preseason morale thresholds (`morale <= 4` warning, `5..6` info, `>= 7` healthy) and diminishing capped penalty curves so preseason squads with injuries grade realistically instead of collapsing to `0/100`.
+## Key Features (v6.0.4 — Full Intelligence, Native Game Assets & Performance Suite)
 
-### Pro Intelligence & Matchday Suite (v5.0 – v5.1)
-- **Coaching 5★ Optimizer**: Calculates exact FM27 0.5★–5.0★ training ratings across all 11 categories (GK Shot Stopping/Handling, Fitness Quickness/Strength, Defending/Possession/Attacking Tactical & Technical, Set Pieces) using official DDM + primary/secondary formulas, excludes Board/Scouts/Physios, balances workload on tied star tiers, and offers 1-click **"Nâng 5★"** / **"Tối ưu tất cả mục yếu (< 4.5★)"** with full Vault backup & Freeze sync.
-- **Save Health & Squad Audit ("Bác sĩ CLB")**: Live club diagnostic panel on the Dashboard (`GET /api/club/audit`) computing a 0–100 Health Score (`A+..D`) across 6 risk domains — expiring contracts & Bosman risk, injuries & bans, fatigue/overload & hidden injury proneness, low release clauses vs market value, unhappiness & morale drops, and overpaid wage mismatches — with 1-click remediation actions.
-- **Player Development Tracker (`Tăng trưởng`)**: Persistent per-`saveGuid` snapshots (`dev_snapshots.json`) auto-captured per in-game `gameDate` (up to 60 snapshots/player, 200 players/save), interactive SVG growth timeline (`CA / PA` & `Tech / Mental / Physical / Overall` averages), snapshot pair comparator (`+N` emerald / `-N` rose attribute diffs), manual capture, delete, and native JSON export.
-- **Find Similar Players ("Tìm truyền nhân / Bản sao")**: Hybrid cosine + weighted L1 similarity search across 16 GK/Outfield archetype attributes (`GET /api/similar`) with age (`Mọi tuổi` / `≤21` / `≤23` / `≤25` / `≤28`), Min PA, Free Agent, and Expiring Contract (`≤12m`) filters, similarity `%` badges, top matching attributes, and 1-click jump to **Entity Editor** or side-by-side **Compare A vs B**.
-- **Opposition Scout ("Soi đối thủ")**: Pre-match tactical dossier for any club (`GET /api/opposition`) generating a calibrated Danger Score (`0–100`), dynamic Vietnamese tactical tips, projected 4-line Best XI (`1-4-3-3`), **Pressing Targets** (low Composure/Concentration/Bravery weak links), **Top 5 Key Threats**, and **Medical / Bans / Fatigue / Card-Prone** alerts.
-- **Mini Floating Matchday HUD (`Ctrl+Shift+H`)**: Ultra-compact `388×470` draggable Always-On-Top floating window backed by native Rust multi-monitor/HiDPI geometry save & restore, 4 instant controls (Heal All, Max Morale, 2-click armed Instant Result, Quick Save), and a live urgency-sorted player watchlist with 1-click per-player Heal & 100% Fitness.
+### New in v6.0 – v6.0.4
+- **Native Rust Out-of-Process FM27 Image Engine (`fmimg://`)**: Extracts **19,569+ official licensed FM27 images** (`16,491` HD player portraits, `867` club crests, `78` competition logos, `2,133` 2D home/away/third kits) directly from `AddrData\*.bundle` (`LZ4HC` + `BC7` / `DXT5Crunched`) completely outside `fm.exe` (**0% game crash risk**), with custom `graphics/config.xml` Facepack/Logopack priority, live **Kho ảnh FM27 & Facepack** settings modal, native folder picker, and instant hot-rescan (`?v=<gen>`).
+- **8 Full Intelligence & Analytics Modules**:
+  1. **Săn Hàng Hời & Release Clause** (`/api/bargains`, `/api/db-tables`): Hunts undervalued wonderkids, hidden release clauses, expiring contracts, plus 16 extended FM27 DB tables.
+  2. **Chiến thuật & Best XI Hungarian** (`/api/tactics`): Auto-scans all 47 real FM27 player attributes, scores 25 FM roles, and assigns optimal non-overlapping Best XI via the Hungarian algorithm.
+  3. **Data Hub 2.0** (`/api/datahub`): xG over/underperformance league table, scatter plots, Shot Map, Action Zone Heat Map, and Pass Map.
+  4. **Trực tiếp Trận đấu Live 2.0** (`/api/match/live`): Broadcast scoreboard with competition logo, live xG bar, Momentum Wave, key match events, and tactical alerts (integrated in both full view and floating HUD).
+  5. **Radar Tài chính, Quỹ lương, Tài trợ, Điều khoản & Nợ vay** (`/api/finances`): Wage pyramid & anomaly radar, expiring wage relief horizons, FFP/PSR health grade, plus live **ClubEditSession IGE table reader** (English & Vietnamese FM27) parsing annualized Sponsorships (`Thu nhập khác`), Contingent & Sell-On Transfer Clauses (`Phí có điều kiện` / `Bán lại`, split accurately into Incoming vs Outgoing via active squad cross-check), and Bank Loans/Debts (`Nợ và các khoản vay` with effective APR & FFP flags).
+  6. **Phòng thay đồ, Lời hứa & Mentoring 5★** (`/api/dynamics`): Live hidden personality attributes (`Professionalism`, `Ambition`, `Determination`, `Pressure`, `Controversy`…), toxic influence radar, and 5★ mentoring group optimizer.
+  7. **Lịch thi đấu & Xoay tua A/B** (`/api/fixtures`): Upcoming fixture congestion windows with competition logos & club crests, fatigue/injury-proneness alerts, and automatic Team A / Hybrid / Team B rotation splits.
+  8. **Full-UI Real Avatars & Visual Polish**: `84×84px` hero Club Crests & Player Portraits in Editor, real avatars across `Ctrl+K` Spotlight, Freeze, Vault, Squad, Compare (hairline dotless radar), and Dashboard.
+- **Desktop Performance & Reliability**:
+  - `React.lazy` + `Suspense` code-splitting reduces startup JS entry bundle by **80%** (`1,775 KB` → `356 KB`).
+  - `gameDate` / `saveGuid`-scoped analytics cache makes repeat tab switches near-instant (**~50ms**).
+  - Windows **Single Instance** guard prevents duplicate app windows and port conflicts.
 
-### Core FMRTE Parity & Genie Scout Suite
-- **Real-Time Entity Editor**: Edit Players, Goalkeepers, Staff, Clubs, Competitions, Nations, and National Teams (`NationalTeamContainer`) with Batch Mode (`Ctrl+S` / `Ctrl+Z` multi-step undo) and debounced Instant Mode.
-- **Editable Dynamic IGE Tables (`Rows/Columns`, non-Kit)**: View, add (plain or DB-keyed), edit cells inline, duplicate, reorder, sort, delete, and clear dynamic FM27 tables (Relations, Affiliates, Rivals, Sponsors, Debts/Loans, Spoken Languages, Second Nationalities, Contract Clauses, Injuries, Bans, Playing History).
-- **Database Record Picker (`dbrecord`)**: Change linked FM27 database records directly with full Vault restore support.
-- **Native Engine Field Types & Analytics**: `GameDate` Date Picker, `Color32` + RGB dual-write Color Picker, lazy searchable Enum Dropdowns, 2D Pitch Position Visualizer, **Player Season Stats & Report Card (`A+..F`)**, and **Club Youth Intake Preview**.
-- **Transfers, Future Transfers, Advanced Loans, Swap Players (`A ⇄ B`) & Human Manager Move**.
-- **Advanced Genie Scout Pro & In-Game Shortlists**: Instant C++ global search (`Ctrl+K`), natural-language Quick Scout query parser, 27+ attribute & hidden-attribute filters, live ~230-nation DB mapping, and In-Game Shortlists browser.
-- **Universal Mass Edit**: Multi-select bulk editing across First Team/U21/U18 Squads, Staff & Board, Database Scout Results, and Shortlists.
-- **Original Values Vault & Smart Auto-Freeze**: Save-isolated original value capture with 1-click restore, plus Attribute Freeze with **`↑ Chỉ chặn giảm` (`allowIncreaseOnly`)** growth-floor mode.
-- **22 Native 1-Click & Canonical Career Actions** & **Pure No-Border Tonal UI** (Obsidian Dark & Porcelain Light, 4 accents, native OS window controls).
+### Pro Intelligence & Core FMRTE Parity (v5.0 – v5.2)
+- **Coaching 5★ Optimizer**, **Save Health & Squad Audit ("Bác sĩ CLB")**, **Player Development Tracker (`Tăng trưởng`)**, **Find Similar Players ("Tìm truyền nhân / Bản sao")**, **Opposition Scout ("Soi đối thủ")**, and **Mini Floating Matchday HUD (`Ctrl+Shift+H`)**.
+- **Real-Time Entity Editor** (Players, Staff, Clubs, Competitions, Nations, National Teams), **Editable Dynamic IGE Tables**, **Database Record Picker (`dbrecord`)**, **Transfers / Loans / Swaps / Manager Move**, **Advanced Genie Scout Pro & Shortlists**, **Universal Mass Edit**, **Original Values Vault**, **Smart Auto-Freeze (`↑ Chỉ chặn giảm`)**, and **22 Native 1-Click Actions** in borderless Obsidian Dark & Porcelain Light themes.
 
-## Development & Build
+---
 
-### 1. Build & Deploy BepInEx Bridge
+## Development, Testing & Build
+
+### 1. Build & Deploy BepInEx Bridge (`v6.0.4`)
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\bridge\build.ps1 -Deploy
-```
-*(Ensure Football Manager 27 is closed before `-Deploy`.)*
+# Compile only (outputs bridge/bin/FM27StudioBridge.dll with /warn:4 /warnaserror+)
+powershell -ExecutionPolicy Bypass -File .\bridge\build.ps1
 
-### 2. Run / Build Desktop App
+# Compile & atomically deploy to FM27 (ensure fm.exe is CLOSED first!)
+powershell -ExecutionPolicy Bypass -File .\bridge\build.ps1 -Deploy
+# Optional custom game folder:
+# powershell -ExecutionPolicy Bypass -File .\bridge\build.ps1 -Deploy -FmRoot "D:\Games\Football Manager 27"
+```
+
+### 2. Run Automated Regression Tests (`610 tests total`)
+```powershell
+# Frontend TypeScript & Vitest suite (65 tests across 9 suites)
+cd app
+npx tsc --noEmit
+npm test
+
+# Rust / Tauri backend & UnityFS image engine tests (30 tests)
+cargo test --manifest-path app\src-tauri\Cargo.toml
+```
+*(Bridge C# `bridge/tests/BridgeTests.cs` contains **515 tests** compiled with Roslyn `/warn:4 /warnaserror+` and executed via `dotnet exec`.)*
+
+### 3. Build Desktop Executable (`FM27 Studio.exe`)
+> **Important:** Always build with **`npx tauri build --no-bundle`** (never bare `cargo build --release`). Bare Cargo builds omit Tauri's `custom-protocol` feature, causing the executable to look for `http://localhost:1420` (`ERR_CONNECTION_REFUSED`) instead of serving the embedded `dist/` bundle.
+
 ```powershell
 cd app
 npm install
-npm run build
 npx tauri build --no-bundle
-```
 
-### 3. Run Rust Backend Tests & Clippy
-```powershell
-cd app\src-tauri
-cargo clippy --all-targets -- -D warnings
-cargo test --lib
+# Sync standalone executable to repo root (ensure FM27 Studio.exe is closed first)
+Copy-Item .\src-tauri\target\release\fm27-studio.exe ..\FM27 Studio.exe -Force
 ```
