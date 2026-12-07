@@ -14,6 +14,9 @@ import {
 } from "lucide-react";
 import type { SquadPlayer, StatusResponse } from "../types";
 import { formatIsoDateDisplay, normalizeFitnessPct } from "../utils/fieldMeta";
+import type { LiveMatchResponse } from "../utils/liveMatch";
+import { LiveMatchPanel } from "./LiveMatchPanel";
+import { ClubCrest } from "./GameAvatar";
 
 export interface MatchdayHudProps {
   status: StatusResponse | null;
@@ -35,9 +38,15 @@ export interface MatchdayHudProps {
   onHealPlayer: (player: SquadPlayer) => Promise<void>;
   onMaxFitnessPlayer: (player: SquadPlayer) => Promise<void>;
   onOpenPlayerFull: (player: SquadPlayer) => void;
+  onFetchLiveMatch?: () => Promise<LiveMatchResponse | null>;
+  renderAvatar?: (
+    uid: number,
+    name: string,
+    kind: "person" | "club"
+  ) => React.ReactNode;
 }
 
-type WatchMode = "watch" | "all";
+type WatchMode = "live" | "watch" | "all";
 
 function isPlayerInjured(p: SquadPlayer): boolean {
   return Boolean(p.isInjured) || Boolean(p.injuryText?.trim());
@@ -76,6 +85,8 @@ export function MatchdayHud({
   onHealPlayer,
   onMaxFitnessPlayer,
   onOpenPlayerFull,
+  onFetchLiveMatch,
+  renderAvatar,
 }: MatchdayHudProps) {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [armedInstant, setArmedInstant] = useState(false);
@@ -290,6 +301,13 @@ export function MatchdayHud({
             />
           </span>
 
+          <ClubCrest
+            uid={status?.club?.uid}
+            name={status?.club?.name || "FM27"}
+            size="xs"
+            dark={dark}
+            enabled={connected}
+          />
           <div data-tauri-drag-region className="min-w-0 flex-1">
             <div
               data-tauri-drag-region
@@ -459,11 +477,23 @@ export function MatchdayHud({
       <section className="flex-1 min-h-0 flex flex-col px-3 pb-2.5 min-w-0">
         {/* Segmented Sub-Header */}
         <div className="pb-1.5 shrink-0">
-          <div className="surface-well rounded-xl p-0.5 grid grid-cols-2 gap-0.5">
+          <div className="surface-well rounded-xl p-0.5 grid grid-cols-3 gap-0.5">
+            <button
+              type="button"
+              onClick={() => setMode("live")}
+              className={`rounded-lg px-1.5 py-1 text-[11px] transition-all flex items-center justify-center gap-1 min-w-0 cursor-pointer ${
+                mode === "live"
+                  ? "surface-card ink-primary font-bold shadow-sm"
+                  : "ink-secondary hover:ink-primary font-medium"
+              }`}
+            >
+              <span className="truncate">Trực tiếp</span>
+            </button>
+
             <button
               type="button"
               onClick={() => setMode("watch")}
-              className={`rounded-lg px-2 py-1 text-[11px] transition-all flex items-center justify-center gap-1 min-w-0 cursor-pointer ${
+              className={`rounded-lg px-1.5 py-1 text-[11px] transition-all flex items-center justify-center gap-1 min-w-0 cursor-pointer ${
                 mode === "watch"
                   ? "surface-card ink-primary font-bold shadow-sm"
                   : "ink-secondary hover:ink-primary font-medium"
@@ -471,7 +501,7 @@ export function MatchdayHud({
             >
               <span className="truncate">Cần chú ý</span>
               <span
-                className={`tabular-nums text-[10px] font-bold px-1.5 py-0.5 rounded-md leading-none shrink-0 ${
+                className={`tabular-nums text-[10px] font-bold px-1 py-0.5 rounded-md leading-none shrink-0 ${
                   watchlist.length > 0
                     ? dark
                       ? "bg-amber-500/18 text-amber-300"
@@ -486,7 +516,7 @@ export function MatchdayHud({
             <button
               type="button"
               onClick={() => setMode("all")}
-              className={`rounded-lg px-2 py-1 text-[11px] transition-all flex items-center justify-center gap-1 min-w-0 cursor-pointer ${
+              className={`rounded-lg px-1.5 py-1 text-[11px] transition-all flex items-center justify-center gap-1 min-w-0 cursor-pointer ${
                 mode === "all"
                   ? "surface-card ink-primary font-bold shadow-sm"
                   : "ink-secondary hover:ink-primary font-medium"
@@ -500,9 +530,41 @@ export function MatchdayHud({
           </div>
         </div>
 
-        {/* Scrollable Player List */}
+        {/* Scrollable Player List or Live Match Telemetry */}
         <div className="flex-1 min-h-0 overflow-y-auto space-y-1 pr-0.5 min-w-0">
-          {!connected ? (
+          {mode === "live" && onFetchLiveMatch ? (
+            <LiveMatchPanel
+              dark={dark}
+              connected={connected}
+              clubName={status?.club?.name}
+              gameDate={status?.gameDate}
+              squad={squad}
+              compact
+              bridgeVersion={status?.version}
+              onFetchLiveMatch={onFetchLiveMatch}
+              onHealPlayer={async (refKey, name) => {
+                const found = squad.find((p) => p.refKey === refKey);
+                if (found) {
+                  await handlePlayerAction(found, "heal");
+                } else {
+                  await onRunQuickAction(
+                    "PersonRemoveAllInjuries",
+                    "person",
+                    `Chữa chấn thương ${name}`
+                  );
+                }
+              }}
+              onMaxFitnessPlayer={async (refKey) => {
+                const found = squad.find((p) => p.refKey === refKey);
+                if (found) await handlePlayerAction(found, "fit");
+              }}
+              onOpenPlayer={(refKey) => {
+                const found = squad.find((p) => p.refKey === refKey);
+                if (found) onOpenPlayerFull(found);
+              }}
+              renderAvatar={renderAvatar}
+            />
+          ) : !connected ? (
             <div className="surface-elevated rounded-xl p-3.5 text-center space-y-1.5">
               <div
                 className={`mx-auto h-7 w-7 rounded-lg flex items-center justify-center ${

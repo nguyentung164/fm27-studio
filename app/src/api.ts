@@ -45,6 +45,14 @@ import type {
   YouthIntakeInfo,
 } from "./types";
 import { enrichEntity, enrichField } from "./utils/fieldMeta";
+import type { BargainMode, BargainsResponse } from "./utils/bargains";
+import type { TacticsResponse } from "./utils/tacticalFit";
+import type { DataHubResponse } from "./utils/dataHub";
+import type { LiveMatchResponse } from "./utils/liveMatch";
+import type { FinanceRadarResponse } from "./utils/financeRadar";
+import type { DynamicsResponse } from "./utils/dynamicsOptimizer";
+import type { FixturesResponse } from "./utils/fixturePlanner";
+import type { ImageStatusResponse } from "./utils/gameImages";
 
 export { extractCurrencySymbol, formatMoney } from "./utils/text";
 
@@ -1325,6 +1333,266 @@ export const bridgeApi = {
       players,
       error: res.error,
     };
+  },
+
+  // ---- v6.0 Intelligence & Analytics Endpoints (graceful null on Bridge < 6.0) ----
+
+  getBargains: async (params: {
+    mode?: BargainMode;
+    maxAge?: number;
+    minPa?: number;
+    maxFee?: number;
+    contractMonths?: number;
+    limit?: number;
+  }): Promise<BargainsResponse | null> => {
+    try {
+      const qs = new URLSearchParams();
+      if (params.mode) qs.set("mode", params.mode);
+      if (params.maxAge !== undefined) qs.set("maxAge", String(params.maxAge));
+      if (params.minPa !== undefined) qs.set("minPa", String(params.minPa));
+      if (params.maxFee !== undefined && params.maxFee > 0)
+        qs.set("maxFee", String(params.maxFee));
+      if (params.contractMonths !== undefined)
+        qs.set("contractMonths", String(params.contractMonths));
+      if (params.limit !== undefined) qs.set("limit", String(params.limit));
+      const res = await fetchJson<Partial<BargainsResponse>>(
+        `/api/bargains?${qs.toString()}`
+      );
+      if (!res || (!res.ok && /unknown endpoint/i.test(res.error ?? ""))) {
+        return null;
+      }
+      return {
+        ok: Boolean(res.ok ?? !res.error),
+        mode: (res.mode as BargainMode) || params.mode || "all",
+        gameDate: res.gameDate ?? "",
+        scanned: typeof res.scanned === "number" ? res.scanned : 0,
+        count: typeof res.count === "number" ? res.count : (res.items?.length ?? 0),
+        items: Array.isArray(res.items) ? res.items : [],
+        error: res.error,
+      };
+    } catch {
+      return null;
+    }
+  },
+
+  getTactics: async (clubRefKey?: string): Promise<TacticsResponse | null> => {
+    try {
+      const qs = new URLSearchParams();
+      if (clubRefKey?.trim()) qs.set("clubRefKey", clubRefKey.trim());
+      const url = qs.toString() ? `/api/tactics?${qs.toString()}` : "/api/tactics";
+      const res = await fetchJson<Partial<TacticsResponse>>(url);
+      if (!res || (!res.ok && /unknown endpoint/i.test(res.error ?? ""))) {
+        return null;
+      }
+      return {
+        ok: Boolean(res.ok ?? !res.error),
+        clubName: res.clubName ?? "",
+        tacticName: res.tacticName ?? "",
+        formation: res.formation ?? "",
+        tacticalStyle: res.tacticalStyle ?? "",
+        mentality: res.mentality ?? "",
+        familiarity: typeof res.familiarity === "number" ? res.familiarity : 0,
+        players: Array.isArray(res.players) ? res.players : [],
+        error: res.error,
+      };
+    } catch {
+      return null;
+    }
+  },
+
+  getDataHub: async (clubRefKey?: string): Promise<DataHubResponse | null> => {
+    try {
+      const qs = new URLSearchParams();
+      if (clubRefKey?.trim()) qs.set("clubRefKey", clubRefKey.trim());
+      const url = qs.toString() ? `/api/datahub?${qs.toString()}` : "/api/datahub";
+      const res = await fetchJson<Partial<DataHubResponse>>(url);
+      if (!res || (!res.ok && /unknown endpoint/i.test(res.error ?? ""))) {
+        return null;
+      }
+      return {
+        ok: Boolean(res.ok ?? !res.error),
+        clubName: res.clubName ?? "",
+        competitionName: res.competitionName ?? "",
+        gameDate: res.gameDate ?? "",
+        preSeason: Boolean(res.preSeason),
+        dataSource: res.dataSource ?? "live_v6",
+        xgTable: Array.isArray(res.xgTable) ? res.xgTable : [],
+        playerAnalytics: Array.isArray(res.playerAnalytics)
+          ? res.playerAnalytics
+          : [],
+        shotMap: Array.isArray(res.shotMap) ? res.shotMap : [],
+        heatZones: Array.isArray(res.heatZones) ? res.heatZones : [],
+        passNodes: Array.isArray(res.passNodes) ? res.passNodes : [],
+        passLinks: Array.isArray(res.passLinks) ? res.passLinks : [],
+        error: res.error,
+      };
+    } catch {
+      return null;
+    }
+  },
+
+  getLiveMatch: async (): Promise<LiveMatchResponse | null> => {
+    try {
+      const res = await fetchJson<Partial<LiveMatchResponse>>("/api/match/live");
+      if (!res || (!res.ok && /unknown endpoint/i.test(res.error ?? ""))) {
+        return null;
+      }
+      return {
+        ok: Boolean(res.ok ?? !res.error),
+        inMatch: Boolean(res.inMatch),
+        status: res.status ?? (res.inMatch ? "live" : "standby"),
+        gameDate: res.gameDate ?? "",
+        homeTeamName: res.homeTeamName,
+        awayTeamName: res.awayTeamName,
+        homeScore: res.homeScore,
+        awayScore: res.awayScore,
+        minute: res.minute,
+        period: res.period,
+        isHomeManaged: res.isHomeManaged,
+        homeXg: res.homeXg,
+        awayXg: res.awayXg,
+        homeShots: res.homeShots,
+        awayShots: res.awayShots,
+        homeShotsOnTarget: res.homeShotsOnTarget,
+        awayShotsOnTarget: res.awayShotsOnTarget,
+        homePossession: res.homePossession,
+        awayPossession: res.awayPossession,
+        homeCorners: res.homeCorners,
+        awayCorners: res.awayCorners,
+        homeFouls: res.homeFouls,
+        awayFouls: res.awayFouls,
+        momentum: Array.isArray(res.momentum) ? res.momentum : [],
+        players: Array.isArray(res.players) ? res.players : [],
+        events: Array.isArray(res.events) ? res.events : [],
+        nextMatch: res.nextMatch ?? null,
+        error: res.error,
+      };
+    } catch {
+      return null;
+    }
+  },
+
+  getFinances: async (clubRefKey?: string): Promise<FinanceRadarResponse | null> => {
+    try {
+      const qs = new URLSearchParams();
+      if (clubRefKey?.trim()) qs.set("clubRefKey", clubRefKey.trim());
+      const url = qs.toString() ? `/api/finances?${qs.toString()}` : "/api/finances";
+      const res = await fetchJson<Partial<FinanceRadarResponse>>(url);
+      if (!res || (!res.ok && /unknown endpoint/i.test(res.error ?? ""))) {
+        return null;
+      }
+      return {
+        ok: Boolean(res.ok ?? !res.error),
+        clubName: res.clubName ?? "",
+        gameDate: res.gameDate ?? "",
+        summary: res.summary ?? {
+          balance: 0,
+          transferBudget: 0,
+          wageBudget: 0,
+          weeklyWageBill: 0,
+          annualWageBill: 0,
+          wageBudgetRemaining: 0,
+          transferRevenuePct: 0,
+          netDebt: 0,
+          ffpStatus: "",
+          ffpMargin: 0,
+          projectedBalance: 0,
+        },
+        sponsors: Array.isArray(res.sponsors) ? res.sponsors : [],
+        clauses: Array.isArray(res.clauses) ? res.clauses : [],
+        wageRoster: Array.isArray(res.wageRoster) ? res.wageRoster : [],
+        error: res.error,
+      };
+    } catch {
+      return null;
+    }
+  },
+
+  getDynamics: async (clubRefKey?: string): Promise<DynamicsResponse | null> => {
+    try {
+      const qs = new URLSearchParams();
+      if (clubRefKey?.trim()) qs.set("clubRefKey", clubRefKey.trim());
+      const url = qs.toString() ? `/api/dynamics?${qs.toString()}` : "/api/dynamics";
+      const res = await fetchJson<Partial<DynamicsResponse>>(url);
+      if (!res || (!res.ok && /unknown endpoint/i.test(res.error ?? ""))) {
+        return null;
+      }
+      return {
+        ok: Boolean(res.ok ?? !res.error),
+        clubName: res.clubName ?? "",
+        gameDate: res.gameDate ?? "",
+        metrics: res.metrics ?? {
+          atmosphere: 0,
+          cohesion: 0,
+          managerSupport: 0,
+          boardConfidence: 0,
+          supporterConfidence: 0,
+        },
+        promises: Array.isArray(res.promises) ? res.promises : [],
+        socialGroups: Array.isArray(res.socialGroups) ? res.socialGroups : [],
+        mentoringGroups: Array.isArray(res.mentoringGroups)
+          ? res.mentoringGroups
+          : [],
+        boardObjectives: Array.isArray(res.boardObjectives)
+          ? res.boardObjectives
+          : [],
+        players: Array.isArray(res.players) ? res.players : [],
+        error: res.error,
+      };
+    } catch {
+      return null;
+    }
+  },
+
+  getFixtures: async (
+    clubRefKey?: string,
+    limit = 15
+  ): Promise<FixturesResponse | null> => {
+    try {
+      const qs = new URLSearchParams({ limit: String(limit) });
+      if (clubRefKey?.trim()) qs.set("clubRefKey", clubRefKey.trim());
+      const res = await fetchJson<Partial<FixturesResponse>>(
+        `/api/fixtures?${qs.toString()}`
+      );
+      if (!res || (!res.ok && /unknown endpoint/i.test(res.error ?? ""))) {
+        return null;
+      }
+      return {
+        ok: Boolean(res.ok ?? !res.error),
+        clubName: res.clubName ?? "",
+        gameDate: res.gameDate ?? "",
+        count: typeof res.count === "number" ? res.count : (res.fixtures?.length ?? 0),
+        fixtures: Array.isArray(res.fixtures) ? res.fixtures : [],
+        squadReadiness: Array.isArray(res.squadReadiness)
+          ? res.squadReadiness
+          : [],
+        error: res.error,
+      };
+    } catch {
+      return null;
+    }
+  },
+
+  getImageStatus: async (): Promise<ImageStatusResponse | null> => {
+    try {
+      const res = await fetchJson<Partial<ImageStatusResponse> & { error?: string }>(
+        "/api/image/status"
+      );
+      if (!res || (!res.ok && /unknown endpoint/i.test(res.error ?? ""))) {
+        return null;
+      }
+      return {
+        ok: Boolean(res.ok),
+        graphicsPackDetected: Boolean(res.graphicsPackDetected),
+        graphicsRoot: res.graphicsRoot ?? "",
+        indexedFaces: typeof res.indexedFaces === "number" ? res.indexedFaces : 0,
+        indexedLogos: typeof res.indexedLogos === "number" ? res.indexedLogos : 0,
+        indexedKits: typeof res.indexedKits === "number" ? res.indexedKits : 0,
+        cachedImages: typeof res.cachedImages === "number" ? res.cachedImages : 0,
+      };
+    } catch {
+      return null;
+    }
   },
 };
 

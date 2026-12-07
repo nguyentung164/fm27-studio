@@ -33,6 +33,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import { GameAvatar } from "./GameAvatar";
 import type {
   PresetItem,
   SquadPlayer,
@@ -4926,7 +4927,16 @@ export const SquadView: React.FC<SquadViewProps> = ({
 
                         {/* Player Identity + Position + Status Micro-Pills */}
                         <td className="py-1.5 px-2.5">
-                          <div className="flex items-center gap-1 min-w-0">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <GameAvatar
+                              uid={p.uid}
+                              refKey={p.refKey}
+                              name={p.name}
+                              kind="person"
+                              size="xs"
+                              dark={dark}
+                              enabled={connected}
+                            />
                             <span
                               className="text-[12.5px] font-semibold ink-primary truncate leading-tight max-w-[155px]"
                               title={p.name}

@@ -25,10 +25,10 @@ using UnityEngine;
 
 namespace FM27StudioBridge
 {
-    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "5.3.0")]
+    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "6.0.0")]
     public class Plugin : BasePlugin
     {
-        internal const string BridgeVersion = "5.3.0";
+        internal const string BridgeVersion = "6.0.0";
         internal static readonly string[] BridgeCapabilities = new[]
         {
             "date", "color", "dynamic_ref", "batch_set", "reactive_readback",
@@ -37,7 +37,8 @@ namespace FM27StudioBridge
             "future_transfer", "loan_clauses", "swap", "canonical_action",
             "person_stats", "youth_intake", "shortlists", "scout_pro",
             "coaching_stars", "club_audit", "similar_players", "opposition_scout",
-            "smart_scout"
+            "smart_scout", "bargains", "extended_db_tables", "tactics",
+            "datahub", "live_match", "finances", "dynamics", "fixtures", "game_images"
         };
         private const long MaxLogFileBytes = 2L * 1024L * 1024L;
         internal static ManualLogSource Logger;
@@ -4902,7 +4903,7 @@ namespace FM27StudioBridge
         }
     }
 
-    internal sealed class BridgeController
+    internal sealed partial class BridgeController
     {
         internal static readonly BridgeController Instance = new BridgeController();
 
@@ -17089,6 +17090,9 @@ namespace FM27StudioBridge
 
                 var qs = ctx.Request.QueryString;
 
+                if (TryHandleImageRequest(ctx, path, qs))
+                    return;
+
                 if (!TryReadRequestBodyCapped(ctx.Request, MaxRequestBodyBytes, out string body, out string bodyErr))
                 {
                     WriteJsonResponse(ctx.Response, $"{{\"ok\":false,\"error\":{MiniJson.Esc(bodyErr)}}}");
@@ -17225,6 +17229,39 @@ namespace FM27StudioBridge
                                 break;
                             case "/api/opposition":
                                 HandleOpposition(qs["clubRefKey"] ?? qs["refKey"], res => tcs.TrySetResult(res));
+                                break;
+                            case "/api/bargains":
+                                int bMaxAge = int.TryParse(qs["maxAge"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int bma) ? bma : 32;
+                                int bMinPa = int.TryParse(qs["minPa"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int bmp) ? bmp : 135;
+                                long bMaxFee = long.TryParse(qs["maxFee"], NumberStyles.Integer, CultureInfo.InvariantCulture, out long bmf) ? bmf : 0L;
+                                int bMonths = int.TryParse(qs["contractMonths"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int bcm) ? bcm : 12;
+                                int bLim = int.TryParse(qs["limit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int blm) ? blm : 60;
+                                HandleBargains(qs["mode"] ?? "all", bMaxAge, bMinPa, bMaxFee, bMonths, bLim, isCancelled, res => tcs.TrySetResult(res));
+                                break;
+                            case "/api/db-tables":
+                                HandleExtendedDbTables(res => tcs.TrySetResult(res));
+                                break;
+                            case "/api/tactics":
+                                HandleTactics(qs["clubRefKey"] ?? qs["refKey"], res => tcs.TrySetResult(res));
+                                break;
+                            case "/api/datahub":
+                                HandleDataHub(qs["clubRefKey"] ?? qs["refKey"], res => tcs.TrySetResult(res));
+                                break;
+                            case "/api/match/live":
+                                HandleLiveMatch(res => tcs.TrySetResult(res));
+                                break;
+                            case "/api/finances":
+                                HandleFinances(qs["clubRefKey"] ?? qs["refKey"], res => tcs.TrySetResult(res));
+                                break;
+                            case "/api/dynamics":
+                                HandleDynamics(qs["clubRefKey"] ?? qs["refKey"], res => tcs.TrySetResult(res));
+                                break;
+                            case "/api/fixtures":
+                                int fixLim = int.TryParse(qs["limit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int fl) ? fl : 15;
+                                HandleFixtures(qs["clubRefKey"] ?? qs["refKey"], fixLim, res => tcs.TrySetResult(res));
+                                break;
+                            case "/api/image/status":
+                                HandleImageStatus(res => tcs.TrySetResult(res));
                                 break;
                             default:
                                 tcs.TrySetResult("{\"ok\":false,\"error\":\"Unknown endpoint\"}");

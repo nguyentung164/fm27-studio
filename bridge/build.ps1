@@ -64,6 +64,7 @@ $refs = @(
     "$dotnet\System.Threading.ThreadPool.dll",
     "$dotnet\System.Console.dll",
     "$dotnet\System.Memory.dll",
+    "$dotnet\System.Text.RegularExpressions.dll",
     "$dotnet\netstandard.dll",
     "$core\BepInEx.Core.dll",
     "$core\BepInEx.Unity.IL2CPP.dll",
@@ -71,12 +72,19 @@ $refs = @(
     "$core\Il2CppInterop.Common.dll",
     "$interop\Il2Cppmscorlib.dll",
     "$interop\UnityEngine.CoreModule.dll",
+    "$interop\UnityEngine.ImageConversionModule.dll",
+    "$interop\Unity.Addressables.dll",
+    "$interop\Unity.ResourceManager.dll",
     "$interop\SI.Core.dll",
     "$interop\SI.Bindable.dll",
     "$interop\SI.Bindable.Reference.Core.dll",
     "$interop\SI.Interop.dll",
     "$interop\SI.Marshalling.dll",
+    "$interop\SI.Addressables.dll",
+    "$interop\SI.Match.dll",
     "$interop\FM.GamePlugin.dll",
+    "$interop\FM.Graphics.dll",
+    "$interop\FM.Match.dll",
     "$interop\FM.UI.dll"
 )
 
@@ -97,6 +105,12 @@ foreach ($r in $refs) {
     $argsList += "/reference:$r"
 }
 $argsList += $src
+$modulesDir = Join-Path $PSScriptRoot "Modules"
+if (Test-Path $modulesDir) {
+    Get-ChildItem -Path $modulesDir -Filter "*.cs" | Sort-Object Name | ForEach-Object {
+        $argsList += $_.FullName
+    }
+}
 
 Write-Host "Compiling FM27StudioBridge.dll using $csc..."
 & $csc @argsList

@@ -3,15 +3,20 @@ import {
   AlertCircle,
   AlertTriangle,
   ArchiveRestore,
+  BarChart3,
   Building2,
+  CalendarRange,
   Check,
   CheckCircle2,
   ChevronRight,
+  ClipboardList,
   Copy,
   Crosshair,
   Database,
   Eye,
+  Gem,
   GitCompareArrows,
+  HeartHandshake,
   Info,
   LayoutDashboard,
   Minus,
@@ -28,10 +33,12 @@ import {
   Sun,
   User,
   Users,
+  Wallet,
   X,
   Zap,
 } from "lucide-react";
 import { bridgeApi, DEFAULT_SETTINGS, desktopApi } from "./api";
+import { BargainHunterView } from "./components/BargainHunterView";
 import {
   ChangeConfirmModal,
   type ChangeConfirmItem,
@@ -40,14 +47,25 @@ import {
 import { CompareView } from "./components/CompareView";
 import { DashboardView } from "./components/DashboardView";
 import { DatabaseView } from "./components/DatabaseView";
+import { DataHubView } from "./components/DataHubView";
+import { DynamicsView } from "./components/DynamicsView";
 import { EntityEditor } from "./components/EntityEditor";
+import { FinanceRadarView } from "./components/FinanceRadarView";
+import { FixturePlannerView } from "./components/FixturePlannerView";
 import { FreezeView } from "./components/FreezeView";
+import { ClubCrest, GameAvatar } from "./components/GameAvatar";
+import { LiveMatchPanel } from "./components/LiveMatchPanel";
 import { MatchdayHud } from "./components/MatchdayHud";
 import { OppositionScoutView } from "./components/OppositionScoutView";
 import { QuickActionsView } from "./components/QuickActionsView";
 import { SpotlightModal } from "./components/SpotlightModal";
 import { SquadView } from "./components/SquadView";
+import { TacticalFitView } from "./components/TacticalFitView";
 import { VaultView } from "./components/VaultView";
+import {
+  buildFallbackBargainsFromScan,
+  type BargainMode,
+} from "./utils/bargains";
 import type {
   ActionLogEntry,
   BatchSetFieldResultItem,
@@ -9902,6 +9920,189 @@ export default function App() {
     [massProgress]
   );
 
+  const handleFetchBargains = useCallback(
+    async (params: {
+      mode: BargainMode;
+      maxAge: number;
+      minPa: number;
+      maxFee: number;
+      contractMonths: number;
+      limit: number;
+    }) => {
+      if (!statusRef.current?.ready) return null;
+      const v6Res = await bridgeApi.getBargains(params);
+      if (v6Res && v6Res.ok) {
+        return v6Res;
+      }
+      // Graceful live Bridge v5.3 fallback: run Smart Scout on live FM27 and score bargains
+      try {
+        const scoutRes = await bridgeApi.scoutSmart({
+          maxAge: params.maxAge > 0 ? params.maxAge : undefined,
+          minPa: params.minPa > 0 ? params.minPa : undefined,
+          freeAgent: params.mode === "free" ? true : undefined,
+          contractExpiringMonths:
+            params.mode === "expiring"
+              ? Math.max(6, params.contractMonths || 12)
+              : undefined,
+          role: "player",
+          limit: Math.min(120, Math.max(40, params.limit || 60)),
+        });
+        if (scoutRes.ok && scoutRes.items.length > 0) {
+          return buildFallbackBargainsFromScan(
+            scoutRes.items,
+            statusRef.current?.gameDate || ""
+          );
+        }
+      } catch {
+        // Ignore if Bridge is busy; view still uses existing scanItems
+      }
+      return null;
+    },
+    []
+  );
+
+  const handleSearchExtendedDb = useCallback(
+    async (tableType: number, query: string) => {
+      if (!statusRef.current?.ready) {
+        return { ok: false, results: [] };
+      }
+      const res = await bridgeApi.searchDbRecords(tableType, query, 40);
+      return {
+        ok: res.ok,
+        results: res.results.map((r) => ({
+          refKey: r.refKey,
+          uid: r.uid,
+          name: r.name,
+          tableType: r.tableType,
+        })),
+      };
+    },
+    []
+  );
+
+  const handleFetchTactics = useCallback(async () => {
+    if (!statusRef.current?.ready) return null;
+    return bridgeApi.getTactics();
+  }, []);
+
+  const handleFetchDataHub = useCallback(async () => {
+    if (!statusRef.current?.ready) return null;
+    return bridgeApi.getDataHub();
+  }, []);
+
+  const handleFetchLiveMatch = useCallback(async () => {
+    if (!statusRef.current?.ready) return null;
+    return bridgeApi.getLiveMatch();
+  }, []);
+
+  const handleFetchFinances = useCallback(async () => {
+    if (!statusRef.current?.ready) return null;
+    return bridgeApi.getFinances();
+  }, []);
+
+  const handleFetchDynamics = useCallback(async () => {
+    if (!statusRef.current?.ready) return null;
+    return bridgeApi.getDynamics();
+  }, []);
+
+  const handleFetchFixtures = useCallback(async () => {
+    if (!statusRef.current?.ready) return null;
+    return bridgeApi.getFixtures(undefined, 15);
+  }, []);
+
+  const handleOpenAnalyticsEntity = useCallback(
+    (refKey: string, name: string, kind: "person" | "club" = "person") => {
+      handleOpenRef(refKey, kind, name);
+    },
+    [handleOpenRef]
+  );
+
+  const handleCompareBargainPlayer = useCallback(
+    (refKey: string) => {
+      const scanMatch = scanItems.find((item) => item.refKey === refKey);
+      const topOwn = [...dashboardSquad].sort((a, b) => (b.ca ?? 0) - (a.ca ?? 0))[0];
+      const targetName = scanMatch?.name || "Cầu thủ mục tiêu";
+      const targetPlayer: SquadPlayer = {
+        refKey,
+        uid: scanMatch?.uid ?? 0,
+        name: targetName,
+        sortName: targetName,
+        height: 0,
+        squadNumber: 0,
+        position: scanMatch?.position || "",
+        age: scanMatch?.age ?? 0,
+        ca: scanMatch?.ca ?? 0,
+        pa: scanMatch?.pa ?? 0,
+        nationality: scanMatch?.nationality,
+      };
+      handleComparePlayers(topOwn ? [topOwn, targetPlayer] : [targetPlayer]);
+    },
+    [dashboardSquad, handleComparePlayers, scanItems]
+  );
+
+  const handleScoutOpponentFromFixtures = useCallback(
+    (clubRefKey: string, clubName: string) => {
+      setTab("opposition");
+      if (clubRefKey) {
+        void handleLoadOppositionScout(clubRefKey, clubName);
+      }
+    },
+    [handleLoadOppositionScout]
+  );
+
+  const handleLiveMatchHeal = useCallback(
+    async (refKey: string, name: string) => {
+      const found = dashboardSquad.find((p) => p.refKey === refKey);
+      if (found) {
+        await handleHudHealPlayer(found);
+      } else {
+        await runPlayerDirectAction(
+          "PlayerRemoveAllInjuries",
+          "Đã chữa chấn thương",
+          { refKey, uid: 0, name }
+        );
+      }
+    },
+    [dashboardSquad, handleHudHealPlayer, runPlayerDirectAction]
+  );
+
+  const handleLiveMatchMaxFitness = useCallback(
+    async (refKey: string, name: string) => {
+      const found = dashboardSquad.find((p) => p.refKey === refKey);
+      if (found) {
+        await handleHudMaxFitnessPlayer(found);
+      } else if (!massEditingRef.current) {
+        await runMassEditTargets(
+          [
+            {
+              refKey,
+              uid: 0,
+              name,
+              kind: "person",
+              isStaff: false,
+            },
+          ],
+          { type: "peak_fitness" }
+        );
+      }
+    },
+    [dashboardSquad, handleHudMaxFitnessPlayer, runMassEditTargets]
+  );
+
+  const renderGameAvatar = useCallback(
+    (uid: number, name: string, kind: "person" | "club") => (
+      <GameAvatar
+        uid={uid}
+        name={name}
+        kind={kind}
+        size="sm"
+        dark={dark}
+        enabled={isReady}
+      />
+    ),
+    [dark, isReady]
+  );
+
   const navPrimary: Array<{
     id: NavTab;
     label: string;
@@ -9924,6 +10125,22 @@ export default function App() {
     },
     { id: "club", label: "Câu lạc bộ", icon: Building2 },
     { id: "manager", label: "HLV của bạn", icon: User },
+  ];
+
+  const navAnalytics: Array<{
+    id: NavTab;
+    label: string;
+    icon: React.ElementType;
+    badge?: string;
+    pulse?: boolean;
+  }> = [
+    { id: "tactics", label: "Chiến thuật & Best XI", icon: ClipboardList },
+    { id: "datahub", label: "Data Hub xG", icon: BarChart3 },
+    { id: "livematch", label: "Trực tiếp Trận đấu", icon: Radio },
+    { id: "bargains", label: "Săn Hàng Hời", icon: Gem },
+    { id: "finances", label: "Radar Tài chính", icon: Wallet },
+    { id: "dynamics", label: "Phòng thay đồ", icon: HeartHandshake },
+    { id: "fixtures", label: "Lịch & Xoay tua", icon: CalendarRange },
   ];
 
   const navTools: Array<{
@@ -9952,7 +10169,7 @@ export default function App() {
     { id: "actions", label: "1-Click Cheats", icon: Zap },
   ];
 
-  const allNav = [...navPrimary, ...navTools];
+  const allNav = [...navPrimary, ...navAnalytics, ...navTools];
 
   const renderNavBtn = (item: {
     id: NavTab;
@@ -10070,6 +10287,8 @@ export default function App() {
           onHealPlayer={handleHudHealPlayer}
           onMaxFitnessPlayer={handleHudMaxFitnessPlayer}
           onOpenPlayerFull={handleHudOpenPlayerFull}
+          onFetchLiveMatch={handleFetchLiveMatch}
+          renderAvatar={renderGameAvatar}
         />
         {toastStackEl}
       </div>
@@ -10131,6 +10350,13 @@ export default function App() {
 
           <div className="space-y-0.5">
             <div className="px-2.5 mt-3 mb-1 text-[10px] font-semibold tracking-wider uppercase ink-muted">
+              Phân tích & Chiến thuật
+            </div>
+            {navAnalytics.map(renderNavBtn)}
+          </div>
+
+          <div className="space-y-0.5">
+            <div className="px-2.5 mt-3 mb-1 text-[10px] font-semibold tracking-wider uppercase ink-muted">
               Công cụ nâng cao
             </div>
             {navTools.map(renderNavBtn)}
@@ -10141,15 +10367,28 @@ export default function App() {
         <div className="p-2.5 pt-1.5">
           <div className="surface-elevated rounded-xl px-2.5 py-2 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
-              <span
-                className={`w-2 h-2 rounded-full shrink-0 ${
-                  isReady
-                    ? "bg-emerald-400"
-                    : isConnected
-                    ? "bg-amber-400"
-                    : "bg-rose-500"
-                }`}
-              />
+              {isReady && status?.club?.name ? (
+                <div className="relative shrink-0">
+                  <ClubCrest
+                    uid={status.club.uid}
+                    name={status.club.name}
+                    size="sm"
+                    dark={dark}
+                    enabled={isReady}
+                  />
+                  <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400" />
+                </div>
+              ) : (
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    isReady
+                      ? "bg-emerald-400"
+                      : isConnected
+                      ? "bg-amber-400"
+                      : "bg-rose-500"
+                  }`}
+                />
+              )}
               <div className="min-w-0">
                 <div className="text-[11.5px] font-semibold ink-primary truncate leading-tight">
                   {isReady
@@ -10664,6 +10903,111 @@ export default function App() {
                 onCloneAttributes={handleCloneAttributes}
                 onToast={pushToast}
                 dark={dark}
+              />
+            )}
+
+            {tab === "tactics" && (
+              <TacticalFitView
+                dark={dark}
+                connected={isReady}
+                clubName={status?.club?.name}
+                squad={dashboardSquad}
+                bridgeVersion={status?.version}
+                onFetchTactics={handleFetchTactics}
+                onOpenEntity={(rk, nm) => handleOpenAnalyticsEntity(rk, nm, "person")}
+                renderAvatar={renderGameAvatar}
+              />
+            )}
+
+            {tab === "datahub" && (
+              <DataHubView
+                dark={dark}
+                connected={isReady}
+                clubName={status?.club?.name}
+                gameDate={status?.gameDate}
+                squad={dashboardSquad}
+                bridgeVersion={status?.version}
+                onFetchDataHub={handleFetchDataHub}
+                onOpenEntity={handleOpenAnalyticsEntity}
+                renderAvatar={renderGameAvatar}
+              />
+            )}
+
+            {tab === "livematch" && (
+              <LiveMatchPanel
+                dark={dark}
+                connected={isReady}
+                clubName={status?.club?.name}
+                gameDate={status?.gameDate}
+                squad={dashboardSquad}
+                bridgeVersion={status?.version}
+                onFetchLiveMatch={handleFetchLiveMatch}
+                onHealPlayer={handleLiveMatchHeal}
+                onMaxFitnessPlayer={handleLiveMatchMaxFitness}
+                onOpenPlayer={(rk, nm) => handleOpenAnalyticsEntity(rk, nm, "person")}
+                renderAvatar={renderGameAvatar}
+              />
+            )}
+
+            {tab === "bargains" && (
+              <BargainHunterView
+                dark={dark}
+                connected={isReady}
+                gameDate={status?.gameDate}
+                scanItems={scanItems}
+                bridgeVersion={status?.version}
+                onFetchBargains={handleFetchBargains}
+                onSearchExtendedDb={handleSearchExtendedDb}
+                onOpenEntity={handleOpenAnalyticsEntity}
+                onComparePlayers={handleCompareBargainPlayer}
+                renderAvatar={renderGameAvatar}
+              />
+            )}
+
+            {tab === "finances" && (
+              <FinanceRadarView
+                dark={dark}
+                connected={isReady}
+                club={status?.club ?? null}
+                gameDate={status?.gameDate}
+                squad={dashboardSquad}
+                bridgeVersion={status?.version}
+                onFetchFinances={handleFetchFinances}
+                onOpenEntity={handleOpenAnalyticsEntity}
+                onOpenClubEditor={() => handleNavigate("club")}
+                renderAvatar={renderGameAvatar}
+              />
+            )}
+
+            {tab === "dynamics" && (
+              <DynamicsView
+                dark={dark}
+                connected={isReady}
+                clubName={status?.club?.name}
+                gameDate={status?.gameDate}
+                squad={dashboardSquad}
+                auditPlayers={clubAudit?.players}
+                bridgeVersion={status?.version}
+                onFetchDynamics={handleFetchDynamics}
+                onOpenEntity={(rk, nm) => handleOpenAnalyticsEntity(rk, nm, "person")}
+                onRunQuickAction={handleQuickActionSimple}
+                renderAvatar={renderGameAvatar}
+              />
+            )}
+
+            {tab === "fixtures" && (
+              <FixturePlannerView
+                dark={dark}
+                connected={isReady}
+                clubName={status?.club?.name}
+                gameDate={status?.gameDate}
+                squad={dashboardSquad}
+                auditPlayers={clubAudit?.players}
+                bridgeVersion={status?.version}
+                onFetchFixtures={handleFetchFixtures}
+                onOpenEntity={handleOpenAnalyticsEntity}
+                onScoutOpponent={handleScoutOpponentFromFixtures}
+                renderAvatar={renderGameAvatar}
               />
             )}
 

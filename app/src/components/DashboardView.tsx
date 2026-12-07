@@ -37,6 +37,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import { ClubCrest } from "./GameAvatar";
 import {
   effectivePotential,
   formatIsoDateDisplay,
@@ -1247,19 +1248,30 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       <section className="surface-hero rounded-2xl px-4 py-3.5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-start gap-3 min-w-0 flex-1">
-            {/* Compact Tonal Club Crest */}
-            <div className="surface-elevated w-10 h-10 rounded-xl shrink-0 flex items-center justify-center relative overflow-hidden mt-0.5">
-              <div
-                className="absolute inset-0 opacity-45 pointer-events-none"
-                style={{
-                  background:
-                    "radial-gradient(circle at 25% 20%, rgba(var(--accent-rgb), 0.28), transparent 70%)",
-                }}
+            {/* Live Club Crest (Real FM27 badge/logopack with tonal monogram fallback) */}
+            {effectiveClub?.name ? (
+              <ClubCrest
+                uid={effectiveClub.uid}
+                name={effectiveClub.name}
+                size="lg"
+                dark={dark}
+                enabled={isReady}
+                className="mt-0.5"
               />
-              <span className="relative text-[14px] font-extrabold tracking-tight text-accent">
-                {clubInitials}
-              </span>
-            </div>
+            ) : (
+              <div className="surface-elevated w-10 h-10 rounded-xl shrink-0 flex items-center justify-center relative overflow-hidden mt-0.5">
+                <div
+                  className="absolute inset-0 opacity-45 pointer-events-none"
+                  style={{
+                    background:
+                      "radial-gradient(circle at 25% 20%, rgba(var(--accent-rgb), 0.28), transparent 70%)",
+                  }}
+                />
+                <span className="relative text-[14px] font-extrabold tracking-tight text-accent">
+                  {clubInitials}
+                </span>
+              </div>
+            )}
 
             <div className="min-w-0 flex-1">
               {/* Row 1: Club Name + Inline Status & Date Telemetry */}
