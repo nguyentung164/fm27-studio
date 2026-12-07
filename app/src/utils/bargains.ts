@@ -105,6 +105,110 @@ export interface BargainTagMeta {
   className: string;
 }
 
+export type BargainBannerKind = "none" | "legacy_v5" | "v6_error";
+
+export interface BargainBridgeStateInput {
+  connected: boolean;
+  bridgeVersion?: string;
+  liveResponse: BargainsResponse | null;
+  scanError?: string | null;
+  loading: boolean;
+  hasTriggeredLive: boolean;
+}
+
+export interface BargainBridgeState {
+  isV6Bridge: boolean;
+  isLegacyBridge: boolean;
+  isLegacyBridgeUnsupported: boolean;
+  showLegacyFallbackWarning: boolean;
+  bannerKind: BargainBannerKind;
+  isInitialScanning: boolean;
+  versionBadgeLabel: string;
+  releaseClauseEmptySubtitle: string;
+}
+
+export function isBridgeV6OrNewer(version?: string): boolean {
+  if (!version) return false;
+  const match = version.trim().match(/^v?(\d+)/i);
+  if (!match) return false;
+  return Number(match[1]) >= 6;
+}
+
+export function isLegacyBridgeUnsupportedError(error?: string | null): boolean {
+  if (!error) return false;
+  return /\b404\b|not\s+found|unsupported|unknown\s+endpoint|legacy\s+bridge/i.test(
+    error
+  );
+}
+
+export function resolveBargainBridgeState(
+  input: BargainBridgeStateInput
+): BargainBridgeState {
+  const trimmedVersion = (input.bridgeVersion ?? "").trim();
+  const normalizedVersion = trimmedVersion.replace(/^v/i, "");
+  const hasKnownVersion = normalizedVersion.length > 0;
+  const isV6Bridge = isBridgeV6OrNewer(trimmedVersion);
+  const isLegacyBridge = input.connected && hasKnownVersion && !isV6Bridge;
+
+  const liveFailedWithLegacyError =
+    Boolean(input.liveResponse && !input.liveResponse.ok) &&
+    isLegacyBridgeUnsupportedError(input.liveResponse?.error);
+  const scanFailedWithLegacyError = isLegacyBridgeUnsupportedError(
+    input.scanError
+  );
+  const isLegacyBridgeUnsupported =
+    !isV6Bridge && (liveFailedWithLegacyError || scanFailedWithLegacyError);
+
+  const showLegacyFallbackWarning =
+    !isV6Bridge && (isLegacyBridge || isLegacyBridgeUnsupported);
+
+  const hasLiveV6Data = Boolean(
+    input.liveResponse && input.liveResponse.ok && !input.liveResponse.isFallback
+  );
+  const isInitialScanning = input.loading && !hasLiveV6Data;
+
+  const hasV6ScanProblem =
+    isV6Bridge &&
+    input.hasTriggeredLive &&
+    !input.loading &&
+    (Boolean(input.scanError) ||
+      Boolean(input.liveResponse && !input.liveResponse.ok));
+
+  const bannerKind: BargainBannerKind = showLegacyFallbackWarning
+    ? "legacy_v5"
+    : hasV6ScanProblem
+      ? "v6_error"
+      : "none";
+
+  const versionBadgeLabel = hasKnownVersion
+    ? `Live C++ v${normalizedVersion}`
+    : "FM27 Studio v6.0";
+
+  let releaseClauseEmptySubtitle: string;
+  if (isV6Bridge) {
+    if (isInitialScanning) {
+      releaseClauseEmptySubtitle = "Đang quét điều khoản phá vỡ từ FM27...";
+    } else if (hasLiveV6Data) {
+      releaseClauseEmptySubtitle = "Không phát hiện phí phá vỡ phù hợp bộ lọc";
+    } else {
+      releaseClauseEmptySubtitle = "Nhấn Quét Hàng Hời để quét điều khoản phá vỡ";
+    }
+  } else {
+    releaseClauseEmptySubtitle = "Quét với Bridge v6.0 để hiện phí phá vỡ";
+  }
+
+  return {
+    isV6Bridge,
+    isLegacyBridge,
+    isLegacyBridgeUnsupported,
+    showLegacyFallbackWarning,
+    bannerKind,
+    isInitialScanning,
+    versionBadgeLabel,
+    releaseClauseEmptySubtitle,
+  };
+}
+
 export const EXTENDED_DB_TABLES: ExtendedDbTableMeta[] = [
   {
     tableType: 21,

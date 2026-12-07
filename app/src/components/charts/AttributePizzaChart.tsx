@@ -17,11 +17,36 @@ export interface PizzaSectorMeta {
   label: string;
   shortLabel: string;
   color: string;
+  colorLight: string;
+  rimDark: string;
+  rimLight: string;
   inkLight: string;
   textDark: string;
   textLight: string;
   pillDark: string;
   pillLight: string;
+}
+
+export interface PizzaSectorSummary {
+  sector: PizzaSectorMeta;
+  items: Array<{ slice: PizzaSliceDatum; idx: number }>;
+  avgPct: number;
+  avgRaw: number;
+  compareAvgPct?: number;
+  compareAvgRaw?: number;
+}
+
+export interface PizzaLabelPlacement {
+  idx: number;
+  midDeg: number;
+  x: number;
+  yName: number;
+  yMetric: number;
+  tickStartX: number;
+  tickStartY: number;
+  tickEndX: number;
+  tickEndY: number;
+  textAnchor: "start" | "end";
 }
 
 export interface PizzaSliceDatum {
@@ -62,6 +87,7 @@ export interface AttributePizzaChartProps {
   dark: boolean;
   showLegend?: boolean;
   showBreakdown?: boolean;
+  showDomainSummary?: boolean;
   showCompareOverlay?: boolean;
   highlightedSliceIndex?: number;
   onHoverSlice?: (idx: number) => void;
@@ -89,7 +115,10 @@ const SECTORS: Readonly<Record<PizzaSectorId, PizzaSectorMeta>> = {
     label: "Tấn công",
     shortLabel: "Tấn công",
     color: "#fb7185",
-    inkLight: "#e11d48",
+    colorLight: "#f43f5e",
+    rimDark: "#fda4af",
+    rimLight: "#e11d48",
+    inkLight: "#be123c",
     textDark: "text-rose-300",
     textLight: "text-rose-700",
     pillDark: "bg-rose-400/16 text-rose-300",
@@ -100,7 +129,10 @@ const SECTORS: Readonly<Record<PizzaSectorId, PizzaSectorMeta>> = {
     label: "Kiến tạo & Kỹ thuật",
     shortLabel: "Kiến tạo & KT",
     color: "#38bdf8",
-    inkLight: "#0284c7",
+    colorLight: "#0ea5e9",
+    rimDark: "#7dd3fc",
+    rimLight: "#0284c7",
+    inkLight: "#0369a1",
     textDark: "text-sky-300",
     textLight: "text-sky-700",
     pillDark: "bg-sky-400/16 text-sky-300",
@@ -111,6 +143,9 @@ const SECTORS: Readonly<Record<PizzaSectorId, PizzaSectorMeta>> = {
     label: "Phòng ngự & Thể chất",
     shortLabel: "Phòng ngự & TC",
     color: "#22d36b",
+    colorLight: "#16a34a",
+    rimDark: "#6ee7b7",
+    rimLight: "#15803d",
     inkLight: "#15803d",
     textDark: "text-emerald-300",
     textLight: "text-emerald-700",
@@ -122,7 +157,10 @@ const SECTORS: Readonly<Record<PizzaSectorId, PizzaSectorMeta>> = {
     label: "Cản phá",
     shortLabel: "Cản phá",
     color: "#fb7185",
-    inkLight: "#e11d48",
+    colorLight: "#f43f5e",
+    rimDark: "#fda4af",
+    rimLight: "#e11d48",
+    inkLight: "#be123c",
     textDark: "text-rose-300",
     textLight: "text-rose-700",
     pillDark: "bg-rose-400/16 text-rose-300",
@@ -133,7 +171,10 @@ const SECTORS: Readonly<Record<PizzaSectorId, PizzaSectorMeta>> = {
     label: "Làm chủ & Phân phối",
     shortLabel: "Làm chủ & PP",
     color: "#38bdf8",
-    inkLight: "#0284c7",
+    colorLight: "#0ea5e9",
+    rimDark: "#7dd3fc",
+    rimLight: "#0284c7",
+    inkLight: "#0369a1",
     textDark: "text-sky-300",
     textLight: "text-sky-700",
     pillDark: "bg-sky-400/16 text-sky-300",
@@ -144,6 +185,9 @@ const SECTORS: Readonly<Record<PizzaSectorId, PizzaSectorMeta>> = {
     label: "Đọc tình huống",
     shortLabel: "Đọc tình huống",
     color: "#22d36b",
+    colorLight: "#16a34a",
+    rimDark: "#6ee7b7",
+    rimLight: "#15803d",
     inkLight: "#15803d",
     textDark: "text-emerald-300",
     textLight: "text-emerald-700",
@@ -658,12 +702,111 @@ export function computePizzaData(params: {
   };
 }
 
+export const PIZZA_SVG_GEOMETRY = {
+  vbW: 540,
+  vbH: 408,
+  cx: 270,
+  cy: 204,
+  innerR: 34,
+  maxR: 140,
+  haloR: 150,
+  labelR: 168,
+  padDeg: 1.15,
+} as const;
+
+export function computeSectorSummaries(
+  sectors: PizzaSectorMeta[],
+  slices: PizzaSliceDatum[]
+): PizzaSectorSummary[] {
+  return sectors.map((sector) => {
+    const items = slices
+      .map((slice, idx) => ({ slice, idx }))
+      .filter((item) => item.slice.sectorId === sector.id);
+    const valid = items.filter((item) => item.slice.rawValue > 0);
+    const avgPct =
+      valid.length > 0
+        ? Math.round(
+            valid.reduce((sum, item) => sum + item.slice.percentile, 0) / valid.length
+          )
+        : 0;
+    const avgRaw =
+      valid.length > 0
+        ? valid.reduce((sum, item) => sum + item.slice.rawValue, 0) / valid.length
+        : 0;
+
+    const cmpValid = items.filter(
+      (item) =>
+        item.slice.compareRawValue !== undefined &&
+        item.slice.comparePercentile !== undefined &&
+        item.slice.compareRawValue > 0
+    );
+    const compareAvgPct =
+      cmpValid.length > 0
+        ? Math.round(
+            cmpValid.reduce((sum, item) => sum + (item.slice.comparePercentile ?? 0), 0) /
+              cmpValid.length
+          )
+        : undefined;
+    const compareAvgRaw =
+      cmpValid.length > 0
+        ? cmpValid.reduce((sum, item) => sum + (item.slice.compareRawValue ?? 0), 0) /
+          cmpValid.length
+        : undefined;
+
+    return { sector, items, avgPct, avgRaw, compareAvgPct, compareAvgRaw };
+  });
+}
+
 function polarToCartesian(cx: number, cy: number, r: number, angleDeg: number) {
   const rad = (angleDeg * Math.PI) / 180;
   return {
     x: cx + Math.cos(rad) * r,
     y: cy + Math.sin(rad) * r,
   };
+}
+
+export function computePizzaLabelPlacements(sliceCount = 12): PizzaLabelPlacement[] {
+  const { cx, cy, haloR, labelR } = PIZZA_SVG_GEOMETRY;
+  const stepDeg = 360 / Math.max(1, sliceCount);
+  const placements: PizzaLabelPlacement[] = [];
+
+  for (let i = 0; i < sliceCount; i++) {
+    const midDeg = -90 + i * stepDeg + stepDeg / 2;
+    const rad = (midDeg * Math.PI) / 180;
+    const cosMid = Math.cos(rad);
+    const sinMid = Math.sin(rad);
+    const textAnchor: "start" | "end" = cosMid >= 0 ? "start" : "end";
+
+    const pt = polarToCartesian(cx, cy, labelR, midDeg);
+    const tickStart = polarToCartesian(cx, cy, haloR + 3.5, midDeg);
+    const tickEnd = polarToCartesian(cx, cy, haloR + 9.5, midDeg);
+
+    let yName = pt.y - 3;
+    if (sinMid < -0.85) {
+      yName = pt.y - 9;
+    } else if (sinMid > 0.85) {
+      yName = pt.y + 5;
+    } else if (sinMid < -0.5) {
+      yName = pt.y - 4;
+    } else if (sinMid > 0.5) {
+      yName = pt.y - 2;
+    }
+
+    placements.push({
+      idx: i,
+      midDeg,
+      x: pt.x,
+      yName,
+      yMetric: yName + 14.5,
+      tickStartX: tickStart.x,
+      tickStartY: tickStart.y,
+      tickEndX: tickEnd.x,
+      tickEndY: tickEnd.y,
+      textAnchor,
+    });
+  }
+
+  return placements;
 }
 
 function buildWedgePath(
@@ -674,17 +817,21 @@ function buildWedgePath(
   startDeg: number,
   endDeg: number
 ): string {
-  const safeOuter = Math.max(innerR + 2, outerR);
+  const safeInner = Number.isFinite(innerR) ? innerR : 30;
+  const safeOuter = Number.isFinite(outerR)
+    ? Math.max(safeInner + 2, outerR)
+    : safeInner + 2;
   const pOuterStart = polarToCartesian(cx, cy, safeOuter, startDeg);
   const pOuterEnd = polarToCartesian(cx, cy, safeOuter, endDeg);
-  const pInnerEnd = polarToCartesian(cx, cy, innerR, endDeg);
-  const pInnerStart = polarToCartesian(cx, cy, innerR, startDeg);
+  const pInnerEnd = polarToCartesian(cx, cy, safeInner, endDeg);
+  const pInnerStart = polarToCartesian(cx, cy, safeInner, startDeg);
+  const largeArc = Math.abs(endDeg - startDeg) > 180 ? 1 : 0;
 
   return [
     `M ${pOuterStart.x.toFixed(2)} ${pOuterStart.y.toFixed(2)}`,
-    `A ${safeOuter.toFixed(2)} ${safeOuter.toFixed(2)} 0 0 1 ${pOuterEnd.x.toFixed(2)} ${pOuterEnd.y.toFixed(2)}`,
+    `A ${safeOuter.toFixed(2)} ${safeOuter.toFixed(2)} 0 ${largeArc} 1 ${pOuterEnd.x.toFixed(2)} ${pOuterEnd.y.toFixed(2)}`,
     `L ${pInnerEnd.x.toFixed(2)} ${pInnerEnd.y.toFixed(2)}`,
-    `A ${innerR.toFixed(2)} ${innerR.toFixed(2)} 0 0 0 ${pInnerStart.x.toFixed(2)} ${pInnerStart.y.toFixed(2)}`,
+    `A ${safeInner.toFixed(2)} ${safeInner.toFixed(2)} 0 ${largeArc} 0 ${pInnerStart.x.toFixed(2)} ${pInnerStart.y.toFixed(2)}`,
     "Z",
   ].join(" ");
 }
@@ -696,9 +843,11 @@ function buildArcPath(
   startDeg: number,
   endDeg: number
 ): string {
-  const p0 = polarToCartesian(cx, cy, r, startDeg);
-  const p1 = polarToCartesian(cx, cy, r, endDeg);
-  return `M ${p0.x.toFixed(2)} ${p0.y.toFixed(2)} A ${r.toFixed(2)} ${r.toFixed(2)} 0 0 1 ${p1.x.toFixed(2)} ${p1.y.toFixed(2)}`;
+  const safeR = Number.isFinite(r) ? Math.max(1, r) : 1;
+  const p0 = polarToCartesian(cx, cy, safeR, startDeg);
+  const p1 = polarToCartesian(cx, cy, safeR, endDeg);
+  const largeArc = Math.abs(endDeg - startDeg) > 180 ? 1 : 0;
+  return `M ${p0.x.toFixed(2)} ${p0.y.toFixed(2)} A ${safeR.toFixed(2)} ${safeR.toFixed(2)} 0 ${largeArc} 1 ${p1.x.toFixed(2)} ${p1.y.toFixed(2)}`;
 }
 
 interface SliceTooltipPos {
@@ -721,10 +870,11 @@ export const AttributePizzaChart: React.FC<AttributePizzaChartProps> = React.mem
   compareGetValue,
   compareName,
   playerName,
-  size = 300,
+  size = 336,
   dark,
   showLegend = true,
   showBreakdown = false,
+  showDomainSummary,
   showCompareOverlay = false,
   highlightedSliceIndex,
   onHoverSlice,
@@ -732,6 +882,7 @@ export const AttributePizzaChart: React.FC<AttributePizzaChartProps> = React.mem
   const uid = useId().replace(/:/g, "");
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const [localHoverIdx, setLocalHoverIdx] = useState<number>(-1);
+  const [hoveredSectorId, setHoveredSectorId] = useState<PizzaSectorId | null>(null);
   const [tooltip, setTooltip] = useState<SliceTooltipPos | null>(null);
 
   const activeIdx =
@@ -763,6 +914,22 @@ export const AttributePizzaChart: React.FC<AttributePizzaChartProps> = React.mem
     ]
   );
 
+  const sectorById = useMemo(() => {
+    const map = new Map<PizzaSectorId, PizzaSectorMeta>();
+    for (const sec of data.sectors) map.set(sec.id, sec);
+    return map;
+  }, [data.sectors]);
+
+  const sectorBreakdown = useMemo(
+    () => computeSectorSummaries(data.sectors, data.slices),
+    [data.sectors, data.slices]
+  );
+
+  const labelPlacements = useMemo(
+    () => computePizzaLabelPlacements(data.slices.length || 12),
+    [data.slices.length]
+  );
+
   // Dismiss tooltip cleanly on scroll/resize
   useEffect(() => {
     if (!tooltip) return;
@@ -787,13 +954,13 @@ export const AttributePizzaChart: React.FC<AttributePizzaChartProps> = React.mem
       const rect = el.getBoundingClientRect();
       const vw = window.innerWidth;
       const vh = window.innerHeight;
-      const tipW = 224;
+      const tipW = 232;
       const preferredLeft = rect.left + rect.width / 2 - tipW / 2;
       const left = Math.max(12, Math.min(vw - tipW - 12, preferredLeft));
       const accent =
         wrapperRef.current?.closest("[data-accent]")?.getAttribute("data-accent") ||
         undefined;
-      if (rect.top > 165) {
+      if (rect.top > 170) {
         setTooltip({ slice, left, bottom: vh - rect.top + 8, accent });
       } else {
         setTooltip({ slice, left, top: rect.bottom + 8, accent });
@@ -808,57 +975,61 @@ export const AttributePizzaChart: React.FC<AttributePizzaChartProps> = React.mem
     onHoverSlice?.(-1);
   }, [onHoverSlice]);
 
-  // SVG Coordinate System (wider viewBox so horizontal Vietnamese labels never clip!)
-  const vbW = 468;
-  const vbH = 350;
-  const cx = vbW / 2;
-  const cy = vbH / 2;
-  const innerR = 23;
-  const maxR = 114;
-  const labelR = maxR + 17;
-  const padDeg = 0.95;
+  const { vbW, vbH, cx, cy, innerR, maxR, haloR, padDeg } = PIZZA_SVG_GEOMETRY;
 
-  const rForPct = (pct: number): number =>
-    innerR + (Math.max(1, Math.min(99, pct)) / 100) * (maxR - innerR);
+  const rForPct = useCallback(
+    (pct: number): number => {
+      const safePct = Number.isFinite(pct) ? Math.max(1, Math.min(99, pct)) : 1;
+      return innerR + (safePct / 100) * (maxR - innerR);
+    },
+    [innerR, maxR]
+  );
 
-  const ringLevels = [25, 50, 75, 99] as const;
+  const ringLevels = [25, 50, 75, 100] as const;
   const groupBoundaryAngles = [-90, 30, 150] as const;
+  const haloArcRanges = [
+    { start: -87.5, end: 27.5 },
+    { start: 32.5, end: 147.5 },
+    { start: 152.5, end: 267.5 },
+  ] as const;
 
-  const svgWidth = Math.round(size * (vbW / vbH));
+  const svgMaxWidth = Math.round(
+    Math.max(size, showBreakdown ? 306 : size) * (vbW / vbH)
+  );
   const refBadgeText = data.usingCohort
     ? `${cohortLabel} (${data.cohortSize})`
     : "Chuẩn FM27 1–20";
 
-  const sectorBreakdown = useMemo(() => {
-    return data.sectors.map((sec) => {
-      const items = data.slices
-        .map((slice, idx) => ({ slice, idx }))
-        .filter((item) => item.slice.sectorId === sec.id);
-      const valid = items.filter((item) => item.slice.rawValue > 0);
-      const avgPct =
-        valid.length > 0
-          ? Math.round(
-              valid.reduce((sum, item) => sum + item.slice.percentile, 0) / valid.length
-            )
-          : 0;
-      return { sector: sec, items, avgPct };
-    });
-  }, [data.sectors, data.slices]);
+  const activeSlice =
+    activeIdx >= 0 && activeIdx < data.slices.length ? data.slices[activeIdx] : null;
+  const activeSectorMeta = activeSlice
+    ? sectorById.get(activeSlice.sectorId) ?? null
+    : hoveredSectorId
+    ? sectorById.get(hoveredSectorId) ?? null
+    : null;
+
+  const renderDomainStrip =
+    showDomainSummary !== undefined ? showDomainSummary : !showBreakdown;
+
+  const activeHubRawDiff =
+    activeSlice && activeSlice.compareRawValue !== undefined
+      ? activeSlice.rawValue - activeSlice.compareRawValue
+      : null;
 
   return (
     <div
       ref={wrapperRef}
       className={
         showBreakdown
-          ? "grid grid-cols-1 lg:grid-cols-[minmax(0,390px)_minmax(0,1fr)] gap-3 items-center min-w-0 w-full"
-          : "flex flex-col items-center min-w-0 w-full"
+          ? "grid grid-cols-1 lg:grid-cols-[minmax(0,425px)_minmax(0,1fr)] gap-3.5 items-center min-w-0 w-full"
+          : "flex flex-col items-center gap-2.5 min-w-0 w-full"
       }
     >
-      {/* Left / Main Radial Pizza SVG + Compact Legend */}
-      <div className="flex flex-col items-center gap-2 min-w-0 w-full">
+      {/* Left / Main Radial Pizza SVG + Optional Domain Strip / Legend */}
+      <div className="flex flex-col items-center gap-2.5 min-w-0 w-full">
         <div
           className="relative flex items-center justify-center w-full select-none"
-          style={{ maxWidth: svgWidth }}
+          style={{ maxWidth: svgMaxWidth }}
         >
           <svg
             viewBox={`0 0 ${vbW} ${vbH}`}
@@ -870,62 +1041,80 @@ export const AttributePizzaChart: React.FC<AttributePizzaChartProps> = React.mem
             onMouseLeave={handleLeaveSlice}
           >
             <defs>
-              {data.sectors.map((sec) => (
-                <radialGradient
-                  key={sec.id}
-                  id={`pizza-grad-${uid}-${sec.id}`}
-                  gradientUnits="userSpaceOnUse"
-                  cx={cx}
-                  cy={cy}
-                  r={maxR}
-                >
-                  <stop
-                    offset="18%"
-                    stopColor={sec.color}
-                    stopOpacity={dark ? 0.36 : 0.32}
-                  />
-                  <stop
-                    offset="72%"
-                    stopColor={sec.color}
-                    stopOpacity={dark ? 0.78 : 0.72}
-                  />
-                  <stop
-                    offset="100%"
-                    stopColor={sec.color}
-                    stopOpacity={dark ? 0.96 : 0.9}
-                  />
-                </radialGradient>
-              ))}
+              {data.sectors.map((sec) => {
+                const baseHex = dark ? sec.color : sec.colorLight;
+                return (
+                  <radialGradient
+                    key={sec.id}
+                    id={`pizza-grad-${uid}-${sec.id}`}
+                    gradientUnits="userSpaceOnUse"
+                    cx={cx}
+                    cy={cy}
+                    r={maxR}
+                  >
+                    <stop
+                      offset="22%"
+                      stopColor={baseHex}
+                      stopOpacity={dark ? 0.3 : 0.28}
+                    />
+                    <stop
+                      offset="68%"
+                      stopColor={baseHex}
+                      stopOpacity={dark ? 0.76 : 0.72}
+                    />
+                    <stop
+                      offset="100%"
+                      stopColor={baseHex}
+                      stopOpacity={dark ? 0.94 : 0.9}
+                    />
+                  </radialGradient>
+                );
+              })}
             </defs>
+
+            {/* Studio Circular Dish Backdrop */}
+            <circle
+              cx={cx}
+              cy={cy}
+              r={maxR + 3}
+              fill={dark ? "#ffffff" : "#ffffff"}
+              fillOpacity={dark ? 0.022 : 0.62}
+              style={{ pointerEvents: "none" }}
+            />
 
             {/* Full-Radius Translucent Sector Backdrop Wedges */}
             {data.slices.map((slice, i) => {
+              const sec = sectorById.get(slice.sectorId);
+              const baseHex = sec ? (dark ? sec.color : sec.colorLight) : slice.color;
               const startDeg = -90 + i * 30 + padDeg;
               const endDeg = -90 + (i + 1) * 30 - padDeg;
-              const isActive = activeIdx === i;
+              const isActive =
+                activeIdx === i ||
+                (activeIdx < 0 && hoveredSectorId === slice.sectorId);
               return (
                 <path
                   key={`bg-${slice.key}`}
                   d={buildWedgePath(cx, cy, innerR, maxR, startDeg, endDeg)}
-                  fill={slice.color}
+                  fill={baseHex}
                   fillOpacity={
                     isActive
                       ? dark
                         ? 0.14
                         : 0.13
                       : dark
-                      ? 0.055
-                      : 0.055
+                      ? 0.068
+                      : 0.06
                   }
                   style={{ transition: "fill-opacity 0.16s ease" }}
                 />
               );
             })}
 
-            {/* Concentric Hairline Percentile Rings (25, 50, 75, 99) */}
+            {/* Concentric Benchmark Rings (25%, dashed 50% median, 75%, 100%) */}
             {ringLevels.map((pct) => {
-              const r = rForPct(pct);
-              const isOuter = pct === 99;
+              const r = pct === 100 ? maxR : rForPct(pct);
+              const isOuter = pct === 100;
+              const isMedian = pct === 50;
               return (
                 <circle
                   key={`ring-${pct}`}
@@ -934,9 +1123,21 @@ export const AttributePizzaChart: React.FC<AttributePizzaChartProps> = React.mem
                   r={r}
                   fill="none"
                   stroke="var(--ink-muted)"
-                  strokeOpacity={isOuter ? (dark ? 0.28 : 0.26) : dark ? 0.18 : 0.2}
-                  strokeWidth={isOuter ? 0.9 : 0.7}
-                  strokeDasharray={isOuter ? undefined : "2.5 3"}
+                  strokeOpacity={
+                    isOuter
+                      ? dark
+                        ? 0.22
+                        : 0.22
+                      : isMedian
+                      ? dark
+                        ? 0.26
+                        : 0.26
+                      : dark
+                      ? 0.12
+                      : 0.14
+                  }
+                  strokeWidth={isOuter ? 0.9 : isMedian ? 0.95 : 0.7}
+                  strokeDasharray={isMedian ? "3.5 3.5" : undefined}
                   style={{ pointerEvents: "none" }}
                 />
               );
@@ -945,7 +1146,7 @@ export const AttributePizzaChart: React.FC<AttributePizzaChartProps> = React.mem
             {/* 3 Major Sector Divider Spokes */}
             {groupBoundaryAngles.map((deg) => {
               const p0 = polarToCartesian(cx, cy, innerR, deg);
-              const p1 = polarToCartesian(cx, cy, maxR + 4, deg);
+              const p1 = polarToCartesian(cx, cy, haloR + 2, deg);
               return (
                 <line
                   key={`grp-${deg}`}
@@ -954,49 +1155,98 @@ export const AttributePizzaChart: React.FC<AttributePizzaChartProps> = React.mem
                   x2={p1.x}
                   y2={p1.y}
                   stroke="var(--ink-muted)"
-                  strokeOpacity={dark ? 0.34 : 0.3}
-                  strokeWidth={1.1}
+                  strokeOpacity={dark ? 0.26 : 0.24}
+                  strokeWidth={1}
                   style={{ pointerEvents: "none" }}
+                />
+              );
+            })}
+
+            {/* Outer 3-Domain Curved Halo Arcs */}
+            {data.sectors.map((sec, sIdx) => {
+              const range = haloArcRanges[sIdx];
+              if (!range) return null;
+              const isSecFocused =
+                (activeSlice && activeSlice.sectorId === sec.id) ||
+                hoveredSectorId === sec.id;
+              const isSecDimmed =
+                Boolean(activeSlice || hoveredSectorId) && !isSecFocused;
+              const haloStroke = dark ? sec.color : sec.colorLight;
+              return (
+                <path
+                  key={`halo-${sec.id}`}
+                  d={buildArcPath(cx, cy, haloR, range.start, range.end)}
+                  fill="none"
+                  stroke={haloStroke}
+                  strokeWidth={isSecFocused ? 4.2 : 3.2}
+                  strokeLinecap="round"
+                  strokeOpacity={
+                    isSecFocused ? 0.96 : isSecDimmed ? 0.24 : dark ? 0.62 : 0.58
+                  }
+                  style={{
+                    pointerEvents: "none",
+                    transition: "stroke-opacity 0.16s ease, stroke-width 0.16s ease",
+                  }}
                 />
               );
             })}
 
             {/* 12 Interactive Data Pizza Slices */}
             {data.slices.map((slice, i) => {
+              const sec = sectorById.get(slice.sectorId);
+              const placement = labelPlacements[i];
+              if (!placement) return null;
+
               const startDeg = -90 + i * 30 + padDeg;
               const endDeg = -90 + (i + 1) * 30 - padDeg;
-              const midDeg = -90 + i * 30 + 15;
-              const isActive = activeIdx === i;
-              const isDimmed = activeIdx >= 0 && !isActive;
+              const midDeg = placement.midDeg;
+
+              const isSliceFocused = activeIdx === i;
+              const isSectorHovered =
+                activeIdx < 0 && hoveredSectorId === slice.sectorId;
+              const isActive = isSliceFocused || isSectorHovered;
+              const isDimmed =
+                (activeIdx >= 0 && !isSliceFocused) ||
+                (activeIdx < 0 &&
+                  hoveredSectorId !== null &&
+                  hoveredSectorId !== slice.sectorId);
 
               const baseOuterR = rForPct(slice.percentile);
-              const activeOuterR = isActive ? Math.min(maxR + 2.5, baseOuterR + 2.5) : baseOuterR;
+              const activeOuterR = isSliceFocused
+                ? Math.min(maxR + 2, baseOuterR + 2)
+                : baseOuterR;
 
-              // Place tip value badge cleanly near tip without colliding with center hub or neighbors
-              const badgeR = Math.min(
-                maxR - 8,
-                Math.max(48, baseOuterR >= 64 ? baseOuterR - 13 : baseOuterR + 13)
-              );
-              const badgePt = polarToCartesian(cx, cy, badgeR, midDeg);
+              const rimColor = sec
+                ? dark
+                  ? sec.rimDark
+                  : sec.rimLight
+                : slice.color;
+              const metricColor = sec
+                ? dark
+                  ? sec.color
+                  : sec.inkLight
+                : dark
+                ? slice.color
+                : slice.inkLight;
 
-              // Outer Vietnamese label position with crisp left/right anchor alignment
-              const labelPt = polarToCartesian(cx, cy, labelR, midDeg);
-              const cosMid = Math.cos((midDeg * Math.PI) / 180);
-              const sinMid = Math.sin((midDeg * Math.PI) / 180);
-              const textAnchor: "start" | "end" | "middle" =
-                cosMid > 0.14 ? "start" : cosMid < -0.14 ? "end" : "middle";
-              const dyOffset = sinMid < -0.82 ? -2 : sinMid > 0.82 ? 8 : 3.5;
+              const showInnerNum = slice.rawValue > 0 && slice.percentile >= 48;
+              const innerNumR = innerR + (activeOuterR - innerR) * 0.69;
+              const innerNumPt = polarToCartesian(cx, cy, innerNumR, midDeg);
 
               const showCmpArc =
                 slice.comparePercentile !== undefined &&
-                (showCompareOverlay || isActive);
+                (showCompareOverlay || isSliceFocused);
+              const cmpR =
+                slice.comparePercentile !== undefined
+                  ? rForPct(slice.comparePercentile)
+                  : innerR;
 
               return (
                 <g
                   key={slice.key}
                   className="cursor-pointer outline-none"
                   style={{
-                    opacity: isDimmed ? 0.45 : 1,
+                    opacity: isDimmed ? 0.36 : 1,
                     transition: "opacity 0.16s ease",
                   }}
                   onMouseEnter={(e) => handleEnterSlice(i, slice, e.currentTarget)}
@@ -1004,166 +1254,372 @@ export const AttributePizzaChart: React.FC<AttributePizzaChartProps> = React.mem
                 >
                   {/* Full-wedge invisible hit target so short slices are equally easy to hover */}
                   <path
-                    d={buildWedgePath(cx, cy, innerR, maxR + 6, startDeg, endDeg)}
+                    d={buildWedgePath(cx, cy, innerR, haloR + 6, startDeg, endDeg)}
                     fill="transparent"
                   />
 
-                  {/* Colored Percentile Wedge */}
+                  {/* Luminous Gradient Percentile Wedge */}
                   {slice.rawValue > 0 && (
-                    <path
-                      d={buildWedgePath(cx, cy, innerR, activeOuterR, startDeg, endDeg)}
-                      fill={`url(#pizza-grad-${uid}-${slice.sectorId})`}
-                      stroke={slice.color}
-                      strokeOpacity={isActive ? 1 : 0.72}
-                      strokeWidth={isActive ? 1.5 : 0.85}
-                      style={{ transition: "all 0.22s cubic-bezier(0.22, 1, 0.36, 1)" }}
-                    />
+                    <>
+                      <path
+                        d={buildWedgePath(
+                          cx,
+                          cy,
+                          innerR,
+                          activeOuterR,
+                          startDeg,
+                          endDeg
+                        )}
+                        fill={`url(#pizza-grad-${uid}-${slice.sectorId})`}
+                        style={{
+                          transition: "d 0.22s cubic-bezier(0.22, 1, 0.36, 1)",
+                        }}
+                      />
+
+                      {/* Crisp Luminous Outer Arc Cap at rValue */}
+                      <path
+                        d={buildArcPath(
+                          cx,
+                          cy,
+                          Math.max(innerR + 2, activeOuterR - 0.8),
+                          startDeg + 0.35,
+                          endDeg - 0.35
+                        )}
+                        fill="none"
+                        stroke={rimColor}
+                        strokeWidth={isSliceFocused ? 3.2 : 2.3}
+                        strokeOpacity={isSliceFocused ? 1 : dark ? 0.95 : 0.9}
+                        strokeLinecap="butt"
+                        style={{ pointerEvents: "none" }}
+                      />
+                    </>
                   )}
 
-                  {/* Optional Comparison Opponent Arc Marker */}
-                  {showCmpArc && slice.comparePercentile !== undefined && (
-                    <path
-                      d={buildArcPath(
-                        cx,
-                        cy,
-                        rForPct(slice.comparePercentile),
-                        startDeg + 1,
-                        endDeg - 1
-                      )}
-                      fill="none"
-                      stroke="var(--ink-primary)"
-                      strokeOpacity={isActive ? 0.92 : 0.55}
-                      strokeWidth={isActive ? 2 : 1.35}
-                      strokeLinecap="round"
-                      strokeDasharray={isActive ? undefined : "3 2"}
-                      style={{ pointerEvents: "none" }}
-                    />
-                  )}
-
-                  {/* Percentile Value Badge near Slice Tip */}
-                  <g style={{ pointerEvents: "none" }}>
-                    <rect
-                      x={badgePt.x - 10}
-                      y={badgePt.y - 6.5}
-                      width={20}
-                      height={13}
-                      rx={4.5}
-                      fill="var(--bg-card)"
-                      fillOpacity={isActive ? 0.98 : dark ? 0.88 : 0.92}
-                    />
+                  {/* Clean Boxless Percentile Numeral Inside Tall Wedges (>= 48) */}
+                  {showInnerNum && (
                     <text
-                      x={badgePt.x}
-                      y={badgePt.y + 3.2}
+                      x={innerNumPt.x}
+                      y={innerNumPt.y + 3.6}
                       textAnchor="middle"
-                      fontSize={8.8}
+                      fontSize={isSliceFocused ? 11.2 : 10.2}
+                      fontWeight={800}
+                      fill={dark ? "#090d14" : "#ffffff"}
+                      fillOpacity={dark ? 0.86 : 0.96}
+                      style={{
+                        fontFamily: "var(--font-mono)",
+                        fontVariantNumeric: "tabular-nums",
+                        pointerEvents: "none",
+                      }}
+                    >
+                      {slice.percentile}
+                    </text>
+                  )}
+
+                  {/* Optional Opponent Comparison Ghost Arc Marker */}
+                  {showCmpArc && slice.comparePercentile !== undefined && (
+                    <g style={{ pointerEvents: "none" }}>
+                      <path
+                        d={buildArcPath(cx, cy, cmpR, startDeg + 1, endDeg - 1)}
+                        fill="none"
+                        stroke="var(--bg-well)"
+                        strokeOpacity={0.78}
+                        strokeWidth={isSliceFocused ? 4.2 : 3.4}
+                        strokeLinecap="round"
+                      />
+                      <path
+                        d={buildArcPath(cx, cy, cmpR, startDeg + 1, endDeg - 1)}
+                        fill="none"
+                        stroke="var(--ink-primary)"
+                        strokeOpacity={isSliceFocused ? 0.96 : 0.72}
+                        strokeWidth={isSliceFocused ? 2.1 : 1.5}
+                        strokeLinecap="round"
+                        strokeDasharray={isSliceFocused ? undefined : "3.5 2.5"}
+                      />
+                    </g>
+                  )}
+
+                  {/* Subtle Radial Tick Connecting Halo to Outer Label */}
+                  <line
+                    x1={placement.tickStartX}
+                    y1={placement.tickStartY}
+                    x2={placement.tickEndX}
+                    y2={placement.tickEndY}
+                    stroke={metricColor}
+                    strokeOpacity={isActive ? 0.95 : 0.42}
+                    strokeWidth={isActive ? 1.8 : 1.1}
+                    strokeLinecap="round"
+                    style={{ pointerEvents: "none", transition: "stroke-opacity 0.15s ease" }}
+                  />
+
+                  {/* Dual-Readout Outer Label: Line 1 = Attribute Name, Line 2 = Raw · Pxx */}
+                  <text
+                    x={placement.x}
+                    y={placement.yName}
+                    textAnchor={placement.textAnchor}
+                    fontSize={isSliceFocused ? 12.2 : 11.6}
+                    fontWeight={isSliceFocused ? 800 : 650}
+                    fill={isSliceFocused ? metricColor : "var(--ink-primary)"}
+                    style={{ transition: "fill 0.15s ease" }}
+                  >
+                    {slice.shortLabel}
+                  </text>
+                  <text
+                    x={placement.x}
+                    y={placement.yMetric}
+                    textAnchor={placement.textAnchor}
+                    fontSize={10.4}
+                    style={{
+                      fontFamily: "var(--font-mono)",
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
+                    <tspan
+                      fontWeight={800}
+                      fill={slice.rawValue > 0 ? "var(--ink-primary)" : "var(--ink-muted)"}
+                    >
+                      {slice.rawValue > 0 ? slice.rawValue : "—"}
+                    </tspan>
+                    <tspan fill="var(--ink-muted)" fontWeight={600}>
+                      {" · "}
+                    </tspan>
+                    <tspan
+                      fontWeight={750}
+                      fill={slice.rawValue > 0 ? metricColor : "var(--ink-muted)"}
+                    >
+                      {slice.rawValue > 0 ? `P${slice.percentile}` : "—"}
+                    </tspan>
+                  </text>
+                </g>
+              );
+            })}
+
+            {/* Layered Center Hub Medallion (Overall Avg -> Live Slice Preview on Hover) */}
+            <g style={{ pointerEvents: "none" }}>
+              {/* Subtle Depth Halo Ring */}
+              <circle
+                cx={cx}
+                cy={cy}
+                r={innerR + 3}
+                fill={dark ? "#000000" : "#0f172a"}
+                fillOpacity={dark ? 0.28 : 0.06}
+              />
+              {/* Medallion Base */}
+              <circle cx={cx} cy={cy} r={innerR} fill="var(--bg-card)" />
+              {/* Crisp Concentric Accent Ring */}
+              <circle
+                cx={cx}
+                cy={cy}
+                r={innerR - 1.5}
+                fill="none"
+                stroke={
+                  activeSectorMeta
+                    ? dark
+                      ? activeSectorMeta.color
+                      : activeSectorMeta.colorLight
+                    : "var(--ink-muted)"
+                }
+                strokeOpacity={activeSectorMeta ? 0.72 : dark ? 0.22 : 0.2}
+                strokeWidth={activeSectorMeta ? 1.8 : 1}
+                style={{ transition: "stroke 0.16s ease, stroke-opacity 0.16s ease" }}
+              />
+
+              {activeSlice ? (
+                <>
+                  <text
+                    x={cx}
+                    y={activeHubRawDiff !== null ? cy - 5.5 : cy - 2}
+                    textAnchor="middle"
+                    fontSize={14.5}
+                    fontWeight={800}
+                    fill={
+                      activeSectorMeta
+                        ? dark
+                          ? activeSectorMeta.color
+                          : activeSectorMeta.inkLight
+                        : "var(--ink-primary)"
+                    }
+                    style={{
+                      fontFamily: "var(--font-mono)",
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
+                    {activeSlice.rawValue > 0 ? `${activeSlice.rawValue}/20` : "—"}
+                  </text>
+                  <text
+                    x={cx}
+                    y={activeHubRawDiff !== null ? cy + 7 : cy + 10.5}
+                    textAnchor="middle"
+                    fontSize={9.4}
+                    fontWeight={800}
+                    fill="var(--ink-secondary)"
+                    style={{
+                      fontFamily: "var(--font-mono)",
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
+                    {activeSlice.rawValue > 0 ? `P${activeSlice.percentile}` : "—"}
+                  </text>
+                  {activeHubRawDiff !== null && (
+                    <text
+                      x={cx}
+                      y={cy + 18}
+                      textAnchor="middle"
+                      fontSize={8.5}
                       fontWeight={800}
                       fill={
-                        isActive
+                        activeHubRawDiff > 0
                           ? dark
-                            ? slice.color
-                            : slice.inkLight
-                          : "var(--ink-primary)"
+                            ? "#34d399"
+                            : "#15803d"
+                          : activeHubRawDiff < 0
+                          ? dark
+                            ? "#fb7185"
+                            : "#be123c"
+                          : "var(--ink-muted)"
                       }
                       style={{
                         fontFamily: "var(--font-mono)",
                         fontVariantNumeric: "tabular-nums",
                       }}
                     >
-                      {slice.rawValue > 0 ? slice.percentile : "—"}
+                      {activeHubRawDiff > 0
+                        ? `+${activeHubRawDiff}`
+                        : activeHubRawDiff === 0
+                        ? "Hòa"
+                        : `${activeHubRawDiff}`}
                     </text>
-                  </g>
-
-                  {/* Crisp Outer Attribute Label */}
+                  )}
+                </>
+              ) : (
+                <>
                   <text
-                    x={labelPt.x}
-                    y={labelPt.y + dyOffset}
-                    textAnchor={textAnchor}
-                    fontSize={isActive ? 10.6 : 10}
-                    fontWeight={isActive ? 800 : 600}
-                    fill={
-                      isActive
-                        ? dark
-                          ? slice.color
-                          : slice.inkLight
-                        : "var(--ink-secondary)"
-                    }
-                    style={{ transition: "fill 0.15s ease" }}
+                    x={cx}
+                    y={cy - 1.5}
+                    textAnchor="middle"
+                    fontSize={16}
+                    fontWeight={800}
+                    fill="var(--ink-primary)"
+                    style={{
+                      fontFamily: "var(--font-mono)",
+                      fontVariantNumeric: "tabular-nums",
+                    }}
                   >
-                    {slice.shortLabel}
+                    {data.avgPercentile > 0 ? `P${data.avgPercentile}` : "—"}
                   </text>
-                </g>
-              );
-            })}
-
-            {/* Concentric Ring Numeric Scale Labels along Top Vertical Spoke */}
-            {ringLevels.map((pct) => {
-              const r = rForPct(pct);
-              return (
-                <text
-                  key={`rlbl-${pct}`}
-                  x={cx}
-                  y={cy - r + 2.5}
-                  textAnchor="middle"
-                  fontSize={7.3}
-                  fontWeight={700}
-                  fill="var(--ink-muted)"
-                  stroke="var(--bg-well)"
-                  strokeWidth={2.6}
-                  paintOrder="stroke"
-                  style={{
-                    fontFamily: "var(--font-mono)",
-                    fontVariantNumeric: "tabular-nums",
-                    pointerEvents: "none",
-                  }}
-                >
-                  {pct}
-                </text>
-              );
-            })}
-
-            {/* Center Hub Medallion (Average Percentile) */}
-            <g style={{ pointerEvents: "none" }}>
-              <circle cx={cx} cy={cy} r={innerR} fill="var(--bg-card)" />
-              <circle
-                cx={cx}
-                cy={cy}
-                r={innerR - 0.5}
-                fill="none"
-                stroke="var(--ink-muted)"
-                strokeOpacity={0.22}
-                strokeWidth={0.9}
-              />
-              <text
-                x={cx}
-                y={cy - 2}
-                textAnchor="middle"
-                fontSize={11.5}
-                fontWeight={800}
-                fill="var(--ink-primary)"
-                style={{
-                  fontFamily: "var(--font-mono)",
-                  fontVariantNumeric: "tabular-nums",
-                }}
-              >
-                {data.avgPercentile > 0 ? `P${data.avgPercentile}` : "—"}
-              </text>
-              <text
-                x={cx}
-                y={cy + 9}
-                textAnchor="middle"
-                fontSize={7.5}
-                fontWeight={700}
-                fill="var(--ink-muted)"
-                style={{
-                  fontFamily: "var(--font-mono)",
-                  fontVariantNumeric: "tabular-nums",
-                }}
-              >
-                {data.avgRaw > 0 ? `${data.avgRaw.toFixed(1)}/20` : "TB"}
-              </text>
+                  <text
+                    x={cx}
+                    y={cy + 12}
+                    textAnchor="middle"
+                    fontSize={8.8}
+                    fontWeight={700}
+                    fill="var(--ink-muted)"
+                    style={{
+                      fontFamily: "var(--font-mono)",
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
+                    {data.avgRaw > 0 ? `TB ${data.avgRaw.toFixed(1)}` : "TB"}
+                  </text>
+                </>
+              )}
             </g>
           </svg>
         </div>
+
+        {/* Sleek 3-Domain Tactical Summary Strip (Compact cards eliminating dead space) */}
+        {renderDomainStrip && (
+          <div className="grid grid-cols-3 gap-2 w-full min-w-0">
+            {sectorBreakdown.map(
+              ({ sector, avgPct, avgRaw, compareAvgPct }) => {
+                const isSecActive =
+                  hoveredSectorId === sector.id ||
+                  activeSlice?.sectorId === sector.id;
+                const pctDiff =
+                  compareAvgPct !== undefined ? avgPct - compareAvgPct : null;
+                const fillHex = dark ? sector.color : sector.colorLight;
+
+                return (
+                  <div
+                    key={sector.id}
+                    onMouseEnter={() => setHoveredSectorId(sector.id)}
+                    onMouseLeave={() => setHoveredSectorId(null)}
+                    className={`rounded-xl px-2.5 py-2 transition-colors cursor-default min-w-0 space-y-1.5 ${
+                      isSecActive ? "surface-elevated" : "surface-card"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1 min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: fillHex }}
+                        />
+                        <span className="text-[10.5px] font-bold ink-secondary truncate">
+                          {sector.shortLabel}
+                        </span>
+                      </div>
+
+                      {pctDiff !== null && (
+                        <span
+                          className={`font-mono-code text-[9.5px] font-extrabold tabular-nums shrink-0 ${
+                            pctDiff > 0
+                              ? dark
+                                ? "text-emerald-400"
+                                : "text-emerald-700"
+                              : pctDiff < 0
+                              ? dark
+                                ? "text-rose-400"
+                                : "text-rose-700"
+                              : "ink-muted"
+                          }`}
+                        >
+                          {pctDiff > 0
+                            ? `+${pctDiff}P`
+                            : pctDiff === 0
+                            ? "="
+                            : `${pctDiff}P`}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-baseline justify-between gap-1 font-mono-code tabular-nums">
+                      <span
+                        className="text-[13.5px] font-extrabold leading-none"
+                        style={{ color: dark ? sector.color : sector.inkLight }}
+                      >
+                        {avgPct > 0 ? `P${avgPct}` : "—"}
+                      </span>
+                      <span className="text-[10px] font-semibold ink-muted leading-none">
+                        {avgRaw > 0 ? `${avgRaw.toFixed(1)}/20` : "—"}
+                      </span>
+                    </div>
+
+                    <div className="relative h-1.5 rounded-full surface-well overflow-hidden">
+                      <div
+                        className="h-full rounded-full transition-all duration-200"
+                        style={{
+                          width: `${avgPct}%`,
+                          backgroundColor: fillHex,
+                          opacity: isSecActive ? 1 : 0.85,
+                        }}
+                      />
+                      {compareAvgPct !== undefined && compareAvgPct > 0 && (
+                        <span
+                          className="absolute top-0 bottom-0 w-[2px] rounded-full"
+                          style={{
+                            left: `calc(${Math.max(2, Math.min(98, compareAvgPct))}% - 1px)`,
+                            backgroundColor: "var(--ink-primary)",
+                            opacity: 0.72,
+                          }}
+                          title={`Đối thủ: P${compareAvgPct}`}
+                        />
+                      )}
+                    </div>
+                  </div>
+                );
+              }
+            )}
+          </div>
+        )}
 
         {/* Sector Legend + Reference Calibration Badge */}
         {showLegend && (
@@ -1171,11 +1627,13 @@ export const AttributePizzaChart: React.FC<AttributePizzaChartProps> = React.mem
             {data.sectors.map((sec) => (
               <span
                 key={sec.id}
-                className="surface-card px-2 py-0.5 rounded-md inline-flex items-center gap-1.5 font-semibold ink-secondary"
+                onMouseEnter={() => setHoveredSectorId(sec.id)}
+                onMouseLeave={() => setHoveredSectorId(null)}
+                className="surface-card px-2 py-0.5 rounded-md inline-flex items-center gap-1.5 font-semibold ink-secondary cursor-default"
               >
                 <span
                   className="w-2 h-2 rounded-full shrink-0"
-                  style={{ backgroundColor: sec.color }}
+                  style={{ backgroundColor: dark ? sec.color : sec.colorLight }}
                 />
                 <span>{sec.shortLabel}</span>
               </span>
@@ -1197,77 +1655,94 @@ export const AttributePizzaChart: React.FC<AttributePizzaChartProps> = React.mem
       {/* Optional 3-Sector Interactive Detail Panel (used inside EntityEditor Pizza view) */}
       {showBreakdown && (
         <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-1 gap-2 min-w-0">
-          {sectorBreakdown.map(({ sector, items, avgPct }) => (
-            <div
-              key={sector.id}
-              className="surface-card rounded-xl p-2.5 space-y-1.5 min-w-0"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={{ backgroundColor: sector.color }}
-                  />
-                  <span className="text-[11px] font-bold uppercase tracking-wider ink-secondary truncate">
-                    {sector.label}
-                  </span>
-                </div>
-                <span
-                  className={`px-1.5 py-0.5 rounded-md font-mono-code text-[10px] font-bold tabular-nums leading-none shrink-0 ${
-                    dark ? sector.pillDark : sector.pillLight
-                  }`}
-                >
-                  TB P{avgPct}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-x-3 gap-y-1">
-                {items.map(({ slice, idx }) => {
-                  const isActive = activeIdx === idx;
-                  return (
-                    <div
-                      key={slice.key}
-                      onMouseEnter={() => {
-                        setLocalHoverIdx(idx);
-                        onHoverSlice?.(idx);
-                      }}
-                      onMouseLeave={() => {
-                        setLocalHoverIdx(-1);
-                        onHoverSlice?.(-1);
-                      }}
-                      className={`rounded-lg px-1.5 py-1 transition cursor-pointer ${
-                        isActive ? "surface-elevated" : "hover:bg-[var(--bg-row-hover)]"
+          {sectorBreakdown.map(({ sector, items, avgPct, avgRaw }) => {
+            const fillHex = dark ? sector.color : sector.colorLight;
+            return (
+              <div
+                key={sector.id}
+                onMouseEnter={() => setHoveredSectorId(sector.id)}
+                onMouseLeave={() => setHoveredSectorId(null)}
+                className="surface-card rounded-xl p-2.5 space-y-1.5 min-w-0"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: fillHex }}
+                    />
+                    <span className="text-[11px] font-bold uppercase tracking-wider ink-secondary truncate">
+                      {sector.label}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0 font-mono-code tabular-nums">
+                    {avgRaw > 0 && (
+                      <span className="text-[10px] font-semibold ink-muted">
+                        {avgRaw.toFixed(1)}/20
+                      </span>
+                    )}
+                    <span
+                      className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold leading-none ${
+                        dark ? sector.pillDark : sector.pillLight
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-1 text-[11px]">
-                        <span className="ink-primary font-medium truncate">
-                          {slice.shortLabel}
-                        </span>
-                        <span className="font-mono-code font-bold tabular-nums shrink-0 text-[10.5px]">
-                          <span className="ink-primary">
-                            {slice.rawValue > 0 ? slice.rawValue : "—"}
+                      P{avgPct}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-x-3 gap-y-1">
+                  {items.map(({ slice, idx }) => {
+                    const isActive = activeIdx === idx;
+                    return (
+                      <div
+                        key={slice.key}
+                        onMouseEnter={() => {
+                          setLocalHoverIdx(idx);
+                          onHoverSlice?.(idx);
+                        }}
+                        onMouseLeave={() => {
+                          setLocalHoverIdx(-1);
+                          onHoverSlice?.(-1);
+                        }}
+                        className={`rounded-lg px-1.5 py-1 transition cursor-pointer ${
+                          isActive
+                            ? "surface-elevated"
+                            : "hover:bg-[var(--bg-row-hover)]"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1 text-[11px]">
+                          <span className="ink-primary font-medium truncate">
+                            {slice.shortLabel}
                           </span>
-                          <span className="ink-muted font-normal ml-1">
-                            P{slice.percentile}
+                          <span className="font-mono-code font-bold tabular-nums shrink-0 text-[10.5px]">
+                            <span className="ink-primary">
+                              {slice.rawValue > 0 ? slice.rawValue : "—"}
+                            </span>
+                            <span
+                              className="font-semibold ml-1"
+                              style={{ color: dark ? sector.color : sector.inkLight }}
+                            >
+                              P{slice.percentile}
+                            </span>
                           </span>
-                        </span>
+                        </div>
+                        <div className="h-1 rounded-full surface-well overflow-hidden mt-1">
+                          <div
+                            className="h-full rounded-full transition-all duration-200"
+                            style={{
+                              width: `${slice.rawValue > 0 ? slice.percentile : 0}%`,
+                              backgroundColor: fillHex,
+                              opacity: isActive ? 1 : 0.82,
+                            }}
+                          />
+                        </div>
                       </div>
-                      <div className="h-1 rounded-full surface-well overflow-hidden mt-1">
-                        <div
-                          className="h-full rounded-full transition-all duration-200"
-                          style={{
-                            width: `${slice.rawValue > 0 ? slice.percentile : 0}%`,
-                            backgroundColor: sector.color,
-                            opacity: isActive ? 1 : 0.8,
-                          }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -1277,6 +1752,8 @@ export const AttributePizzaChart: React.FC<AttributePizzaChartProps> = React.mem
         createPortal(
           (() => {
             const { slice } = tooltip;
+            const sec = sectorById.get(slice.sectorId);
+            const fillHex = sec ? (dark ? sec.color : sec.colorLight) : slice.color;
             const topPct = Math.max(1, 100 - slice.percentile);
             const hasCmp =
               slice.compareRawValue !== undefined &&
@@ -1290,7 +1767,7 @@ export const AttributePizzaChart: React.FC<AttributePizzaChartProps> = React.mem
                 data-accent={tooltip.accent}
                 className={`${
                   dark ? "dark" : ""
-                } fixed z-[150] w-[224px] max-w-[calc(100vw-24px)] surface-modal rounded-xl p-2.5 pointer-events-none space-y-2 animate-enter`}
+                } fixed z-[150] w-[232px] max-w-[calc(100vw-24px)] surface-modal rounded-xl p-2.5 pointer-events-none space-y-2 animate-enter`}
                 style={{
                   left: tooltip.left,
                   top: tooltip.top,
@@ -1301,7 +1778,7 @@ export const AttributePizzaChart: React.FC<AttributePizzaChartProps> = React.mem
                   <div className="flex items-center gap-1.5 min-w-0">
                     <span
                       className="w-2 h-2 rounded-full shrink-0"
-                      style={{ backgroundColor: slice.color }}
+                      style={{ backgroundColor: fillHex }}
                     />
                     <span className="text-[10px] font-bold uppercase tracking-wider ink-muted truncate">
                       {slice.sectorLabel}
@@ -1310,7 +1787,7 @@ export const AttributePizzaChart: React.FC<AttributePizzaChartProps> = React.mem
                   <span
                     className="px-1.5 py-0.5 rounded-[5px] text-[10px] font-extrabold font-mono-code tabular-nums shrink-0"
                     style={{
-                      backgroundColor: `${slice.color}24`,
+                      backgroundColor: `${fillHex}24`,
                       color: dark ? slice.color : slice.inkLight,
                     }}
                   >
@@ -1333,7 +1810,7 @@ export const AttributePizzaChart: React.FC<AttributePizzaChartProps> = React.mem
                       className="h-full rounded-full"
                       style={{
                         width: `${slice.rawValue > 0 ? slice.percentile : 0}%`,
-                        backgroundColor: slice.color,
+                        backgroundColor: fillHex,
                       }}
                     />
                   </div>

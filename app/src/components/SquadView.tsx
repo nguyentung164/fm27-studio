@@ -2099,7 +2099,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                 type="button"
                 disabled={massBusy}
                 onClick={() => onChangeTeamScope({ scope: "first", teamIndex: 0 })}
-                className={`inline-flex items-center gap-1.5 py-1 px-2.5 rounded-lg text-[12px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
+                className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
                   active
                     ? "bg-accent-soft text-accent"
                     : "btn-ghost ink-secondary hover:ink-primary"
@@ -2132,7 +2132,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                 onClick={() =>
                   onChangeTeamScope({ scope: "first", teamIndex: t.index })
                 }
-                className={`inline-flex items-center gap-1.5 py-1 px-2.5 rounded-lg text-[12px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
+                className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
                   active
                     ? "bg-accent-soft text-accent"
                     : "btn-ghost ink-secondary hover:ink-primary"
@@ -2159,7 +2159,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                 type="button"
                 disabled={massBusy}
                 onClick={() => onChangeTeamScope({ scope: "loaned" })}
-                className={`inline-flex items-center gap-1.5 py-1 px-2.5 rounded-lg text-[12px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
+                className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
                   active
                     ? "bg-accent-soft text-accent"
                     : "btn-ghost ink-secondary hover:ink-primary"
@@ -2188,7 +2188,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                 type="button"
                 disabled={massBusy}
                 onClick={() => onChangeTeamScope({ scope: "youth" })}
-                className={`inline-flex items-center gap-1.5 py-1 px-2.5 rounded-lg text-[12px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
+                className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
                   active
                     ? "bg-accent-soft text-accent"
                     : "btn-ghost ink-secondary hover:ink-primary"
@@ -2220,7 +2220,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                 type="button"
                 disabled={massBusy}
                 onClick={() => onChangeTeamScope({ scope: "staff" })}
-                className={`inline-flex items-center gap-1.5 py-1 px-2.5 rounded-lg text-[12px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
+                className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
                   active
                     ? "bg-accent-soft text-accent"
                     : "btn-ghost ink-secondary hover:ink-primary"
@@ -2370,7 +2370,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                     <div
                       key={m.label}
                       title={m.title}
-                      className="surface-well rounded-lg px-2.5 py-1 inline-flex items-center gap-1.5 whitespace-nowrap"
+                      className="surface-well h-8 rounded-lg px-2.5 inline-flex items-center gap-1.5 whitespace-nowrap"
                     >
                       <span className="text-[11px] font-medium ink-muted">
                         {m.label}
@@ -2405,7 +2405,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                         : `Nâng các HLV phụ trách ${weakCoachAssignments.length} mục dưới 4.5★ lên chuẩn 5★`
                     }
                     onClick={handleOptimizeAllWeak}
-                    className="btn-primary inline-flex items-center gap-1.5 h-7.5 px-3 rounded-lg text-[11.5px] cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
+                    className="btn-primary inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[11.5px] cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
                   >
                     {optimizingAll ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
@@ -2427,7 +2427,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                     type="button"
                     onClick={onRefresh}
                     disabled={staffLoading || optimizingAll || massBusy}
-                    className="btn-tonal inline-flex items-center gap-1.5 h-7.5 px-2.5 rounded-lg text-[11.5px] cursor-pointer whitespace-nowrap disabled:opacity-60"
+                    className="btn-tonal inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[11.5px] cursor-pointer whitespace-nowrap disabled:opacity-60"
                     title="Làm mới dữ liệu Ban huấn luyện"
                   >
                     <RefreshCw
@@ -2831,7 +2831,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
             ].map((card) => (
               <div
                 key={card.label}
-                className="surface-card rounded-xl px-3 py-2 flex items-center justify-between gap-2 min-w-0"
+                className="surface-card h-full rounded-xl px-3 py-2 flex items-center justify-between gap-2 min-w-0"
               >
                 <div className="min-w-0">
                   <div className="text-[11.5px] font-semibold ink-secondary truncate leading-tight">
@@ -4151,7 +4151,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
             ].map((card) => (
               <div
                 key={card.label}
-                className="surface-card rounded-xl px-3 py-2 flex items-center justify-between gap-2 min-w-0"
+                className="surface-card h-full rounded-xl px-3 py-2 flex items-center justify-between gap-2 min-w-0"
               >
                 <div className="min-w-0">
                   <div className="text-[11.5px] font-semibold ink-secondary truncate leading-tight">
@@ -4360,7 +4360,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                         setQuickRoleFilter("none");
                         onTierChange(t.id);
                       }}
-                      className={`h-6.5 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                      className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center ${
                         active
                           ? dark
                             ? "surface-elevated ink-primary"
@@ -4380,7 +4380,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                     setQuickRoleFilter(next);
                     if (next !== "none" && tier !== "all") onTierChange("all");
                   }}
-                  className={`h-6.5 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                  className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center ${
                     quickRoleFilter === "gk"
                       ? dark
                         ? "surface-elevated text-amber-300"
@@ -4398,7 +4398,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                     setQuickRoleFilter(next);
                     if (next !== "none" && tier !== "all") onTierChange("all");
                   }}
-                  className={`h-6.5 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                  className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center ${
                     quickRoleFilter === "outfield"
                       ? dark
                         ? "surface-elevated ink-primary"
@@ -4417,7 +4417,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       setQuickRoleFilter(next);
                       if (next !== "none" && tier !== "all") onTierChange("all");
                     }}
-                    className={`h-6.5 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1 ${
+                    className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1 ${
                       quickRoleFilter === "injured"
                         ? dark
                           ? "bg-rose-400/20 text-rose-300"
@@ -4448,7 +4448,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       onTierChange("all");
                       setQuickRoleFilter("none");
                     }}
-                    className="btn-ghost h-6 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    className="btn-ghost h-8 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                   >
                     <X className="w-3 h-3" />
                     Xóa lọc

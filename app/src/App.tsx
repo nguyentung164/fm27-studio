@@ -448,6 +448,7 @@ export default function App() {
   const teamsRequestSeqRef = useRef(0);
   const staffRequestSeqRef = useRef(0);
   const clubAuditReqSeqRef = useRef(0);
+  const clubAuditCountRef = useRef(0);
   const refreshingClubAuditRef = useRef(false);
   const oppositionReqSeqRef = useRef(0);
   const lastPresetImportToastRef = useRef<{
@@ -981,6 +982,13 @@ export default function App() {
     try {
       const list = await bridgeApi.getSquad();
       if (firstTeamRequestSeqRef.current !== reqSeq) return;
+      if (
+        list.length === 0 &&
+        (statusRef.current?.squadCount ?? 0) > 0 &&
+        firstTeamSquadRef.current.length > 0
+      ) {
+        return;
+      }
       firstTeamSquadRef.current = list;
       setFirstTeamSquad(list);
     } catch {
@@ -1022,11 +1030,18 @@ export default function App() {
               }
         );
         if (squadRequestSeqRef.current !== reqSeq) return;
-        squadRef.current = list;
-        setSquad(list);
-        if (isDefaultFirstTeam) {
-          firstTeamSquadRef.current = list;
-          setFirstTeamSquad(list);
+        const isTransientEmptyFirstTeam =
+          isDefaultFirstTeam &&
+          list.length === 0 &&
+          (statusRef.current?.squadCount ?? 0) > 0 &&
+          firstTeamSquadRef.current.length > 0;
+        if (!isTransientEmptyFirstTeam) {
+          squadRef.current = list;
+          setSquad(list);
+          if (isDefaultFirstTeam) {
+            firstTeamSquadRef.current = list;
+            setFirstTeamSquad(list);
+          }
         }
       } catch (e) {
         if (squadRequestSeqRef.current !== reqSeq) return;
@@ -1088,11 +1103,52 @@ export default function App() {
       refreshingClubAuditRef.current = true;
       setClubAuditLoading(true);
       try {
-        const res = await bridgeApi.getClubAudit();
+        let res = await bridgeApi.getClubAudit();
         if (clubAuditReqSeqRef.current !== reqSeq) return;
         if (startSaveGuid > 0 && getActiveSaveGuid() !== startSaveGuid) return;
+
+        const expectedSquadCount = Math.max(
+          statusRef.current?.squadCount ?? 0,
+          firstTeamSquadRef.current.length,
+          squadRef.current.length
+        );
+
+        // Guard against transient FM27 teamRef.Players cold-miss returning ok:true, players:[]
+        if (
+          res.ok &&
+          !res.error &&
+          res.players.length === 0 &&
+          expectedSquadCount > 0
+        ) {
+          await new Promise((resolve) => setTimeout(resolve, 450));
+          if (clubAuditReqSeqRef.current !== reqSeq) return;
+          if (!statusRef.current?.ready) return;
+          if (startSaveGuid > 0 && getActiveSaveGuid() !== startSaveGuid) return;
+          const retry = await bridgeApi.getClubAudit();
+          if (clubAuditReqSeqRef.current !== reqSeq) return;
+          if (startSaveGuid > 0 && getActiveSaveGuid() !== startSaveGuid) return;
+          if (retry.ok && !retry.error && retry.players.length > 0) {
+            res = retry;
+          }
+        }
+
         if (res.ok && !res.error) {
-          setClubAudit(res);
+          const latestExpectedSquad = Math.max(
+            statusRef.current?.squadCount ?? 0,
+            firstTeamSquadRef.current.length,
+            squadRef.current.length
+          );
+          if (res.players.length > 0) {
+            clubAuditCountRef.current = res.players.length;
+            setClubAudit(res);
+          } else if (latestExpectedSquad === 0) {
+            // Never overwrite a previously valid non-empty audit during a transient race
+            setClubAudit((prev) => {
+              if (prev && prev.players.length > 0) return prev;
+              clubAuditCountRef.current = 0;
+              return res;
+            });
+          }
         }
       } catch {
         // Gracefully fallback to squad data on older Bridge versions (< v5.0)
@@ -1119,6 +1175,11 @@ export default function App() {
 
         if (!s?.ready) {
           wasReadyRef.current = false;
+          clubAuditReqSeqRef.current += 1;
+          clubAuditCountRef.current = 0;
+          refreshingClubAuditRef.current = false;
+          setClubAudit(null);
+          setClubAuditLoading(false);
           return s;
         }
 
@@ -1145,6 +1206,7 @@ export default function App() {
           teamsRequestSeqRef.current += 1;
           staffRequestSeqRef.current += 1;
           clubAuditReqSeqRef.current += 1;
+          clubAuditCountRef.current = 0;
           oppositionReqSeqRef.current += 1;
           refreshingSquadRef.current = false;
           refreshingTeamsRef.current = false;
@@ -1234,6 +1296,13 @@ export default function App() {
             (activeTeamScopeRef.current.teamIndex ?? 0) === 0
           ) {
             void refreshSquad();
+          }
+          if (
+            clubAuditCountRef.current === 0 &&
+            (s.squadCount ?? 0) > 0 &&
+            !refreshingClubAuditRef.current
+          ) {
+            void refreshClubAudit();
           }
           if (nationsLoadedSaveRef.current === null) {
             void loadNationsInBackground(nextGuid || 0);
@@ -4408,9 +4477,10 @@ export default function App() {
             }
           }
 
-          refreshStatus();
           if (target === "team" || target === "ref" || target === "club") {
-            refreshActiveSquadOrStaff();
+            await new Promise((resolve) => setTimeout(resolve, 320));
+            refreshStatus();
+            await refreshActiveSquadOrStaff();
             if (
               activeTeamScopeRef.current.scope !== "first" ||
               (activeTeamScopeRef.current.teamIndex ?? 0) !== 0
@@ -4418,6 +4488,8 @@ export default function App() {
               void refreshFirstTeamSquadBackground();
             }
             void refreshClubAudit(true);
+          } else {
+            refreshStatus();
           }
         });
       } catch (e) {
@@ -4530,9 +4602,10 @@ export default function App() {
             }
           }
 
-          refreshStatus();
           if (target === "team" || target === "ref" || target === "club") {
-            refreshActiveSquadOrStaff();
+            await new Promise((resolve) => setTimeout(resolve, 320));
+            refreshStatus();
+            await refreshActiveSquadOrStaff();
             if (
               activeTeamScopeRef.current.scope !== "first" ||
               (activeTeamScopeRef.current.teamIndex ?? 0) !== 0
@@ -4540,6 +4613,8 @@ export default function App() {
               void refreshFirstTeamSquadBackground();
             }
             void refreshClubAudit(true);
+          } else {
+            refreshStatus();
           }
         });
       } catch (e) {
@@ -7152,7 +7227,9 @@ export default function App() {
                 const actionRes = await bridgeApi.runAction(
                   actionName,
                   "ref",
-                  target.refKey
+                  target.refKey,
+                  undefined,
+                  { canonical: true }
                 );
                 if (actionRes.ok) {
                   succeededTargets += 1;
@@ -7215,7 +7292,7 @@ export default function App() {
                 continue;
               }
 
-              const liveEntity = await bridgeApi.loadEntity({
+              let liveEntity = await bridgeApi.loadEntity({
                 ...params,
                 sections: "details",
               });
@@ -7301,9 +7378,28 @@ export default function App() {
               } else if (mode.type === "peak_fitness") {
                 for (const f of liveEntity.fields) {
                   if (f.isReadOnly) continue;
-                  if (f.semanticType === "fitness10k" && f.value !== "10000") {
+                  const normName = normalizeSearch(f.name);
+                  const normPath = normalizeSearch(f.path);
+                  const isFallbackFitnessSection =
+                    f.kind === "number" &&
+                    /(the luc|fitness|condition|the trang)/i.test(normPath) &&
+                    !/(the chat|physical|chi so|huan luyen|coaching|nhan vien|staff)/i.test(
+                      normPath
+                    );
+                  const isFitnessField =
+                    f.semanticType === "fitness10k" ||
+                    (isFallbackFitnessSection &&
+                      /(the luc|the trang|tinh trang|sac ben|do ben|cam giac bong|san sang|condition|sharpness|fitness)/i.test(
+                        normName
+                      ));
+                  const isFatigueField =
+                    f.semanticType === "fatigue" ||
+                    (isFallbackFitnessSection &&
+                      /\b(fatigue|met moi|do met moi)\b/i.test(normName));
+
+                  if (isFitnessField && f.value !== "10000") {
                     edits.push({ field: f, value: "10000" });
-                  } else if (f.semanticType === "fatigue") {
+                  } else if (isFatigueField) {
                     const curFatigue = Number(f.value);
                     if (Number.isNaN(curFatigue) || curFatigue > 0) {
                       edits.push({ field: f, value: "0" });
@@ -7313,17 +7409,42 @@ export default function App() {
               } else if (mode.type === "extend_contract") {
                 const deltaYears = Math.trunc(mode.years);
                 if (deltaYears !== 0) {
-                  for (const f of liveEntity.fields) {
-                    if (!isContractExpiryField(f)) continue;
-                    const curDate = (f.value ?? "").trim();
-                    if (!isWritableGameDate(curDate)) continue;
-                    const nextDate = shiftIsoDateYears(curDate, deltaYears);
+                  const collectContractEdits = (fields: FieldItem[]) => {
+                    for (const f of fields) {
+                      if (!isContractExpiryField(f)) continue;
+                      const curDate = (f.value ?? "").trim();
+                      if (!isWritableGameDate(curDate)) continue;
+                      const nextDate = shiftIsoDateYears(curDate, deltaYears);
+                      if (
+                        nextDate &&
+                        nextDate !== curDate &&
+                        isWritableGameDate(nextDate)
+                      ) {
+                        edits.push({ field: f, value: nextDate });
+                      }
+                    }
+                  };
+
+                  collectContractEdits(liveEntity.fields);
+
+                  // Fallback: Bridge sections="details" walks Sections + NationContractSections,
+                  // so load ClubContractSections ("contract") if no writable contract expiry field was found.
+                  if (edits.length === 0) {
+                    const contractEntity = await bridgeApi.loadEntity({
+                      ...params,
+                      sections: "contract",
+                      skipCooldown: true,
+                    });
+                    markBackgroundBridgeEntityLoad(contractEntity);
                     if (
-                      nextDate &&
-                      nextDate !== curDate &&
-                      isWritableGameDate(nextDate)
+                      !(
+                        target.uid > 0 &&
+                        contractEntity.uid > 0 &&
+                        contractEntity.uid !== target.uid
+                      )
                     ) {
-                      edits.push({ field: f, value: nextDate });
+                      liveEntity = contractEntity;
+                      collectContractEdits(contractEntity.fields);
                     }
                   }
                 }
@@ -7521,6 +7642,8 @@ export default function App() {
 
           if (totalFieldsWritten > 0 || succeededTargets > 0) {
             bumpCompareCache();
+            // Let FM27 C++ propagate mutated player/club state before re-reading squad & audit
+            await new Promise((resolve) => setTimeout(resolve, 300));
           }
 
           const touchedStaff = targets.some(
@@ -8142,7 +8265,13 @@ export default function App() {
 
       try {
         await runExclusiveBridgeJob(async () => {
-          const res = await bridgeApi.runAction(action, "ref", player.refKey);
+          const res = await bridgeApi.runAction(
+            action,
+            "ref",
+            player.refKey,
+            undefined,
+            { canonical: true }
+          );
           if (!res.ok) throw new Error(res.error || "Action failed");
 
           await hydrationPromiseRef.current;
@@ -8164,6 +8293,9 @@ export default function App() {
 
           bumpCompareCache();
           pushToast(label, player.name, "success");
+
+          // Wait briefly for FM27 C++ to propagate injury/ban/morale state before reading back
+          await new Promise((resolve) => setTimeout(resolve, 320));
 
           if (
             entityRef.current &&
@@ -8410,7 +8542,9 @@ export default function App() {
               const res = await bridgeApi.runAction(
                 item.actionName,
                 "ref",
-                item.issue.playerRefKey
+                item.issue.playerRefKey,
+                undefined,
+                { canonical: true }
               );
               if (!res.ok) throw new Error(res.error || "Action failed");
 
@@ -8514,6 +8648,10 @@ export default function App() {
             `${directFailed} mục gặp lỗi khi gửi sang FM27 Bridge.`,
             "error"
           );
+        }
+
+        if (directSucceeded > 0) {
+          await new Promise((resolve) => setTimeout(resolve, 320));
         }
 
         refreshStatus();

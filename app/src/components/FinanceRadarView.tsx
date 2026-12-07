@@ -758,7 +758,7 @@ export function FinanceRadarView({
               type="button"
               onClick={() => void refreshFinances(true)}
               disabled={loading || !connected}
-              className="btn-tonal px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              className="btn-tonal h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
             >
               {loading ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -772,7 +772,7 @@ export function FinanceRadarView({
               <button
                 type="button"
                 onClick={handleOpenClubFinanceEditor}
-                className="btn-primary px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                className="btn-primary h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
               >
                 <Pencil className="w-3.5 h-3.5" />
                 <span>Mở sửa tài chính CLB</span>
@@ -784,7 +784,7 @@ export function FinanceRadarView({
         {/* 4 Executive KPI Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
           {/* KPI 1: Club Balance */}
-          <div className="surface-card rounded-2xl p-4 flex flex-col justify-between gap-2.5">
+          <div className="surface-card h-full rounded-2xl p-4 flex flex-col justify-between gap-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-semibold uppercase tracking-wider ink-muted">
                 Số dư CLB
@@ -835,7 +835,7 @@ export function FinanceRadarView({
           </div>
 
           {/* KPI 2: Transfer Budget */}
-          <div className="surface-card rounded-2xl p-4 flex flex-col justify-between gap-2.5">
+          <div className="surface-card h-full rounded-2xl p-4 flex flex-col justify-between gap-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-semibold uppercase tracking-wider ink-muted">
                 Ngân sách CN
@@ -869,7 +869,7 @@ export function FinanceRadarView({
           </div>
 
           {/* KPI 3: Weekly / Annual Wage Bill + Utilization Bar */}
-          <div className="surface-card rounded-2xl p-4 flex flex-col justify-between gap-2.5">
+          <div className="surface-card h-full rounded-2xl p-4 flex flex-col justify-between gap-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-semibold uppercase tracking-wider ink-muted">
                 Quỹ lương tuần / năm
@@ -950,7 +950,7 @@ export function FinanceRadarView({
           </div>
 
           {/* KPI 4: Financial Health & FFP */}
-          <div className="surface-card rounded-2xl p-4 flex items-center justify-between gap-3">
+          <div className="surface-card h-full rounded-2xl p-4 flex items-center justify-between gap-3">
             <div className="min-w-0 space-y-1.5">
               <span className="text-[11px] font-semibold uppercase tracking-wider ink-muted block">
                 Sức khỏe Tài chính & FFP
@@ -999,7 +999,7 @@ export function FinanceRadarView({
             <button
               type="button"
               onClick={() => setActiveTab("pyramid")}
-              className={`px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-2 transition-all whitespace-nowrap cursor-pointer ${
+              className={`h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-2 transition-all whitespace-nowrap cursor-pointer ${
                 activeTab === "pyramid"
                   ? "surface-card ink-primary"
                   : "ink-secondary hover:ink-primary"
@@ -1023,7 +1023,7 @@ export function FinanceRadarView({
             <button
               type="button"
               onClick={() => setActiveTab("clauses")}
-              className={`px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-2 transition-all whitespace-nowrap cursor-pointer ${
+              className={`h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-2 transition-all whitespace-nowrap cursor-pointer ${
                 activeTab === "clauses"
                   ? "surface-card ink-primary"
                   : "ink-secondary hover:ink-primary"
@@ -1039,7 +1039,7 @@ export function FinanceRadarView({
             <button
               type="button"
               onClick={() => setActiveTab("ffp")}
-              className={`px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-2 transition-all whitespace-nowrap cursor-pointer ${
+              className={`h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-2 transition-all whitespace-nowrap cursor-pointer ${
                 activeTab === "ffp"
                   ? "surface-card ink-primary"
                   : "ink-secondary hover:ink-primary"
@@ -1221,7 +1221,7 @@ export function FinanceRadarView({
                 <button
                   type="button"
                   onClick={() => setAnomalyFilter("all")}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                  className={`h-9 px-3 rounded-xl text-xs font-semibold inline-flex items-center transition-all cursor-pointer whitespace-nowrap ${
                     anomalyFilter === "all"
                       ? "btn-primary"
                       : "surface-well ink-secondary hover:ink-primary"
@@ -1235,7 +1235,7 @@ export function FinanceRadarView({
                   onClick={() =>
                     setAnomalyFilter((cur) => (cur === "burden" ? "all" : "burden"))
                   }
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                  className={`h-9 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
                     anomalyFilter === "burden"
                       ? dark
                         ? "bg-rose-500/25 text-rose-200"
@@ -1252,7 +1252,7 @@ export function FinanceRadarView({
                   onClick={() =>
                     setAnomalyFilter((cur) => (cur === "bargain" ? "all" : "bargain"))
                   }
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                  className={`h-9 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
                     anomalyFilter === "bargain"
                       ? dark
                         ? "bg-emerald-500/25 text-emerald-200"
@@ -1271,7 +1271,7 @@ export function FinanceRadarView({
                       cur === "expiring_high" ? "all" : "expiring_high"
                     )
                   }
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                  className={`h-9 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
                     anomalyFilter === "expiring_high"
                       ? dark
                         ? "bg-amber-500/25 text-amber-200"
@@ -1284,14 +1284,14 @@ export function FinanceRadarView({
                 </button>
               </div>
 
-              <div className="surface-well rounded-xl px-3 py-2 flex items-center gap-2 w-full lg:w-72">
+              <div className="surface-well rounded-xl h-9 px-3 flex items-center gap-2 w-full lg:w-72">
                 <Search className="w-4 h-4 ink-muted shrink-0" />
                 <input
                   type="text"
                   value={wageSearch}
                   onChange={(e) => setWageSearch(e.target.value)}
                   placeholder="Tìm cầu thủ, vị trí..."
-                  className="bg-transparent text-xs ink-primary placeholder:ink-muted w-full"
+                  className="bg-transparent text-xs ink-primary placeholder:ink-muted w-full outline-none"
                 />
                 {wageSearch && (
                   <button
@@ -1694,7 +1694,7 @@ export function FinanceRadarView({
                   key={opt.id}
                   type="button"
                   onClick={() => setClauseFilter(opt.id)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                  className={`h-9 px-3 rounded-xl text-xs font-semibold inline-flex items-center transition-all cursor-pointer whitespace-nowrap ${
                     clauseFilter === opt.id
                       ? "btn-primary"
                       : "surface-well ink-secondary hover:ink-primary"
@@ -1705,14 +1705,14 @@ export function FinanceRadarView({
               ))}
             </div>
 
-            <div className="surface-well rounded-xl px-3 py-2 flex items-center gap-2 w-full sm:w-72">
+            <div className="surface-well rounded-xl h-9 px-3 flex items-center gap-2 w-full sm:w-72">
               <Search className="w-4 h-4 ink-muted shrink-0" />
               <input
                 type="text"
                 value={clauseSearch}
                 onChange={(e) => setClauseSearch(e.target.value)}
                 placeholder="Tìm cầu thủ, CLB, loại điều khoản..."
-                className="bg-transparent text-xs ink-primary placeholder:ink-muted w-full"
+                className="bg-transparent text-xs ink-primary placeholder:ink-muted w-full outline-none"
               />
               {clauseSearch && (
                 <button

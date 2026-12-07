@@ -1139,6 +1139,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }
   };
 
+  const hasAuditPlayers =
+    auditReport.hasData && auditReport.summary.totalPlayers > 0;
+  const hasAuditData =
+    hasAuditPlayers ||
+    (clubAudit !== null && !clubAuditLoading && squadTotal === 0);
+  const isAuditPending =
+    isReady && !hasAuditData && (clubAuditLoading || squadTotal > 0);
+  const isAuditRefreshing = isReady && hasAuditPlayers && clubAuditLoading;
+  const showHealthScore = isReady && hasAuditPlayers;
+
   const healthTone = getHealthScoreTone(auditReport.healthScore, dark);
   const healthRingSize = 44;
   const healthRingStroke = 4;
@@ -1412,7 +1422,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   disabled={!isReady}
                   title={!isReady ? "Cần kết nối và nạp Save FM27" : undefined}
                   onClick={() => onNavigate("squad")}
-                  className="btn-primary inline-flex items-center gap-1.5 py-1.5 px-3 rounded-lg text-[12px] cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
+                  className="btn-primary inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[12px] cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   <Users className="w-3.5 h-3.5" />
                   Đội hình
@@ -1422,7 +1432,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   disabled={!isReady}
                   title={!isReady ? "Cần kết nối và nạp Save FM27" : undefined}
                   onClick={() => onNavigate("club")}
-                  className="btn-tonal inline-flex items-center gap-1.5 py-1.5 px-3 rounded-lg text-[12px] cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
+                  className="btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[12px] cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   <Building2 className="w-3.5 h-3.5 opacity-75" />
                   Sửa CLB
@@ -1432,7 +1442,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   disabled={!isReady}
                   title={!isReady ? "Cần kết nối và nạp Save FM27" : undefined}
                   onClick={() => onNavigate("manager")}
-                  className="btn-tonal inline-flex items-center gap-1.5 py-1.5 px-3 rounded-lg text-[12px] cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
+                  className="btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[12px] cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   <User className="w-3.5 h-3.5 opacity-75" />
                   Hồ sơ HLV
@@ -1636,7 +1646,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div
               className="relative flex items-center justify-center shrink-0"
               style={{ width: healthRingSize, height: healthRingSize }}
-              title={`Điểm sức khỏe CLB: ${auditReport.healthScore}/100 (Hạng ${auditReport.grade})`}
+              title={
+                showHealthScore
+                  ? `Điểm sức khỏe CLB: ${auditReport.healthScore}/100 (Hạng ${auditReport.grade})`
+                  : isAuditPending
+                  ? "Đang chẩn đoán sức khỏe đội hình..."
+                  : "Chưa có dữ liệu sức khỏe đội hình"
+              }
             >
               <svg width={healthRingSize} height={healthRingSize}>
                 <circle
@@ -1653,7 +1669,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   r={healthRingR}
                   fill="none"
                   stroke={
-                    isReady
+                    showHealthScore
                       ? healthTone.stroke
                       : dark
                       ? "rgba(255,255,255,0.18)"
@@ -1661,7 +1677,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   }
                   strokeWidth={healthRingStroke}
                   strokeLinecap="round"
-                  strokeDasharray={`${isReady ? healthRingDash : 0} ${healthRingCirc}`}
+                  strokeDasharray={`${showHealthScore ? healthRingDash : 0} ${healthRingCirc}`}
                   transform={`rotate(-90 ${healthRingCenter} ${healthRingCenter})`}
                   style={{
                     transition: "stroke-dasharray 0.55s cubic-bezier(0.22, 1, 0.36, 1)",
@@ -1669,13 +1685,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 />
               </svg>
               <div className="absolute inset-0 flex items-center justify-center">
-                <span
-                  className={`text-[13px] leading-none font-extrabold tabular-nums ${
-                    isReady ? healthTone.textCls : "ink-muted"
-                  }`}
-                >
-                  {isReady ? auditReport.healthScore : "—"}
-                </span>
+                {isAuditPending ? (
+                  <Loader2 className="w-3.5 h-3.5 text-accent animate-spin" />
+                ) : (
+                  <span
+                    className={`text-[13px] leading-none font-extrabold tabular-nums ${
+                      showHealthScore ? healthTone.textCls : "ink-muted"
+                    }`}
+                  >
+                    {showHealthScore ? auditReport.healthScore : "—"}
+                  </span>
+                )}
               </div>
             </div>
 
@@ -1685,7 +1705,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <h2 className="text-[14px] font-bold tracking-[-0.015em] ink-primary">
                   Bác sĩ CLB — Sức khỏe Đội hình
                 </h2>
-                {isReady && (
+                {showHealthScore && (
                   <span
                     className={`px-2 py-0.5 rounded-full text-[10.5px] font-extrabold tracking-tight leading-none shrink-0 ${healthTone.badgeCls}`}
                   >
@@ -1699,6 +1719,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <span className="ink-muted">
                     Kết nối FM27 và nạp Save để chẩn đoán hợp đồng, y tế, thể lực &amp; phòng thay đồ
                   </span>
+                ) : isAuditPending ? (
+                  <span className="ink-muted">Đang chẩn đoán sức khỏe đội hình...</span>
+                ) : !hasAuditPlayers ? (
+                  <span className="ink-muted">Chưa có dữ liệu đội hình để chẩn đoán</span>
                 ) : (
                   <>
                     <span>{auditReport.summary.totalPlayers} cầu thủ</span>
@@ -1738,6 +1762,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     >
                       {auditReport.summary.info} lưu ý
                     </span>
+                    {isAuditRefreshing && (
+                      <>
+                        <span className="ink-muted">·</span>
+                        <span className="text-accent font-medium">Đang cập nhật...</span>
+                      </>
+                    )}
                   </>
                 )}
               </div>
@@ -1754,7 +1784,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   disabled={fixingAll || fixingIssueId !== null || clubAuditLoading}
                   onClick={openFixAllPreview}
                   title={`Xem trước và xác nhận sửa nhanh ${fixableAuditIssues.length} vấn đề có thể tự xử lý`}
-                  className="bg-accent-soft text-accent hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] inline-flex items-center gap-1.5 h-7.5 px-2.5 rounded-lg text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap tabular-nums disabled:opacity-45 disabled:cursor-not-allowed"
+                  className="bg-accent-soft text-accent hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap tabular-nums disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   {fixingAll ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
@@ -1773,7 +1803,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenCoachingOptimizer}
-                className="btn-tonal inline-flex items-center gap-1.5 h-7.5 px-2.5 rounded-lg text-[11.5px] font-semibold cursor-pointer whitespace-nowrap"
+                className="btn-tonal inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[11.5px] font-semibold cursor-pointer whitespace-nowrap"
                 title="Mở bộ tối ưu 5★ cho Ban huấn luyện"
               >
                 <Star
@@ -1796,7 +1826,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   ? "Cần kết nối và nạp Save FM27"
                   : "Quét lại toàn bộ đội hình"
               }
-              className="btn-tonal inline-flex items-center gap-1.5 h-7.5 px-2.5 rounded-lg text-[11.5px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
+              className="btn-tonal inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[11.5px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 shrink-0 ${clubAuditLoading ? "animate-spin" : ""}`}
@@ -1807,11 +1837,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         {/* Single Clean Filter Row (Severity Tabs + Category Dropdown) */}
-        {isReady && auditReport.issues.length > 0 && (
+        {isReady && hasAuditPlayers && auditReport.issues.length > 0 && (
           <div className="flex items-center justify-between gap-2">
             {/* Left: 4 Compact Severity Tabs */}
             <div className="min-w-0 overflow-x-auto no-scrollbar">
-              <div className="surface-well p-0.5 rounded-lg inline-flex items-center gap-0.5">
+              <div className="surface-well h-8 p-0.5 rounded-lg inline-flex items-center gap-0.5">
                 {(
                   [
                     { id: "all", label: "Tất cả", count: auditReport.issues.length },
@@ -1850,7 +1880,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       key={item.id}
                       type="button"
                       onClick={() => setSeverityFilter(item.id)}
-                      className={`h-6.5 px-2.5 rounded-md text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1 tabular-nums leading-none ${
+                      className={`h-7 px-2.5 rounded-md text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1 tabular-nums leading-none ${
                         active
                           ? activeTone
                           : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
@@ -1877,7 +1907,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     aria-haspopup="menu"
                     aria-expanded={showCategoryMenu}
                     title="Lọc cảnh báo theo nhóm vấn đề"
-                    className={`h-7.5 px-2.5 rounded-lg text-[11.5px] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap tabular-nums transition ${
+                    className={`h-8 px-2.5 rounded-lg text-[11.5px] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap tabular-nums transition ${
                       categoryFilter !== "all"
                         ? "bg-accent-soft text-accent font-semibold hover:brightness-110"
                         : showCategoryMenu
@@ -1906,7 +1936,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       }}
                       title="Xóa lọc nhóm"
                       aria-label="Xóa lọc nhóm"
-                      className="btn-ghost h-7.5 w-7 rounded-lg inline-flex items-center justify-center cursor-pointer transition shrink-0"
+                      className="btn-ghost h-8 w-8 rounded-lg inline-flex items-center justify-center cursor-pointer transition shrink-0"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -1916,7 +1946,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <div
                       role="menu"
                       aria-label="Lọc theo nhóm cảnh báo"
-                      className="surface-modal absolute right-0 top-8.5 z-40 w-[240px] max-w-[calc(100vw-2rem)] rounded-2xl p-1.5 animate-enter"
+                      className="surface-modal absolute right-0 top-9 z-40 w-[240px] max-w-[calc(100vw-2rem)] rounded-2xl p-1.5 animate-enter"
                     >
                       <div className="px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
                         Nhóm chẩn đoán
@@ -2009,7 +2039,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 visibleCount={auditCols.visibleCount}
                 totalCount={auditCols.totalCount}
                 dark={dark}
-                compact
               />
             </div>
           </div>
@@ -2023,17 +2052,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               Khi Save FM27 sẵn sàng, Bác sĩ CLB sẽ tự động phát hiện hợp đồng sắp hết hạn, chấn thương, quá tải thể lực, điều khoản giải phóng thấp, bất mãn và lương vượt năng lực.
             </p>
           </div>
-        ) : clubAuditLoading && auditReport.summary.totalPlayers === 0 ? (
+        ) : isAuditPending ? (
           <div className="surface-well rounded-xl px-4 py-4 flex items-center justify-center gap-2">
             <Loader2 className="w-4 h-4 text-accent animate-spin shrink-0" />
             <span className="text-[12px] font-semibold ink-secondary">
               Đang chẩn đoán sức khỏe đội hình...
             </span>
           </div>
+        ) : !hasAuditPlayers ? (
+          <div className="surface-well rounded-xl px-3.5 py-3.5 flex items-center gap-2.5">
+            <Users className="w-4 h-4 ink-muted shrink-0" />
+            <span className="text-[12px] ink-secondary">
+              Chưa có dữ liệu đội hình để chẩn đoán.
+            </span>
+          </div>
         ) : filteredAuditIssues.length === 0 ? (
           auditReport.issues.length === 0 ? (
             <div
-              className={`rounded-xl px-3.5 py-3 flex items-center gap-2.5 ${
+              className={`rounded-xl px-3.5 py-3 flex items-center gap-2.5 transition-opacity duration-200 ${
+                isAuditRefreshing ? "opacity-65" : ""
+              } ${
                 dark
                   ? "bg-emerald-400/12 text-emerald-300"
                   : "bg-emerald-500/12 text-emerald-800"
@@ -2055,14 +2093,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   setSeverityFilter("all");
                   setCategoryFilter("all");
                 }}
-                className="btn-tonal h-7 px-2.5 rounded-lg text-[11.5px] font-semibold cursor-pointer"
+                className="btn-tonal h-8 px-2.5 rounded-lg text-[11.5px] font-semibold cursor-pointer"
               >
                 Xóa bộ lọc
               </button>
             </div>
           )
         ) : (
-          <div className="space-y-2">
+          <div
+            className={`space-y-2 transition-opacity duration-200 ${
+              isAuditRefreshing ? "opacity-65" : ""
+            }`}
+          >
             <div className="rounded-xl overflow-hidden">
               <div className="overflow-x-auto">
                 <table className="w-full text-left">
@@ -2451,8 +2493,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                                 }}
                                 className={
                                   actionMeta.isDirectFix
-                                    ? "w-full h-7 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center justify-start gap-2 whitespace-nowrap cursor-pointer transition ink-primary group-hover:bg-[var(--bg-elevated)] hover:bg-[var(--accent-soft)]! hover:text-[var(--accent-ink)]! disabled:opacity-45 disabled:cursor-not-allowed"
-                                    : "w-full h-7 px-2.5 rounded-lg text-[11.5px] font-medium inline-flex items-center justify-start gap-2 whitespace-nowrap cursor-pointer transition ink-muted group-hover:ink-secondary hover:ink-primary! hover:bg-[var(--bg-elevated)] disabled:opacity-45 disabled:cursor-not-allowed"
+                                    ? "w-full h-8 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center justify-start gap-2 whitespace-nowrap cursor-pointer transition ink-primary group-hover:bg-[var(--bg-elevated)] hover:bg-[var(--accent-soft)]! hover:text-[var(--accent-ink)]! disabled:opacity-45 disabled:cursor-not-allowed"
+                                    : "w-full h-8 px-2.5 rounded-lg text-[11.5px] font-medium inline-flex items-center justify-start gap-2 whitespace-nowrap cursor-pointer transition ink-muted group-hover:ink-secondary hover:ink-primary! hover:bg-[var(--bg-elevated)] disabled:opacity-45 disabled:cursor-not-allowed"
                                 }
                               >
                                 {isFixing ? (
@@ -2482,7 +2524,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowAllAudit((prev) => !prev)}
-                  className="btn-tonal inline-flex items-center gap-1.5 h-7 px-3 rounded-lg text-[11.5px] font-semibold cursor-pointer"
+                  className="btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[11.5px] font-semibold cursor-pointer"
                 >
                   {showAllAudit ? (
                     <>

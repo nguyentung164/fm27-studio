@@ -1761,7 +1761,7 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                     type="button"
                     disabled={!connected}
                     onClick={() => void loadTableDetail(activeDetail.id)}
-                    className="btn-tonal h-6.5 px-2.5 rounded-md text-[11px] font-semibold cursor-pointer shrink-0"
+                    className="btn-tonal h-7 px-2.5 rounded-md text-[11px] font-semibold cursor-pointer shrink-0"
                   >
                     Thử lại
                   </button>

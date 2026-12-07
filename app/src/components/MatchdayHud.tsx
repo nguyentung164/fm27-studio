@@ -337,7 +337,7 @@ export function MatchdayHud({
             disabled={!connected}
             title="Làm mới đội hình"
             aria-label="Làm mới đội hình"
-            className="btn-tonal rounded-lg p-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+            className="btn-tonal w-7 h-7 rounded-lg inline-flex items-center justify-center cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
           >
             <RefreshCw
               className={`w-3.5 h-3.5 ${refreshPulse ? "animate-spin" : ""}`}
@@ -349,7 +349,7 @@ export function MatchdayHud({
             data-tauri-drag-region="false"
             onClick={onExitHud}
             title="Quay lại giao diện đầy đủ (Ctrl+Shift+H)"
-            className="btn-tonal rounded-lg px-2 py-1 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+            className="btn-tonal h-7 rounded-lg px-2 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer whitespace-nowrap"
           >
             <Maximize2 className="w-3 h-3 shrink-0" />
             <span>Mở rộng</span>

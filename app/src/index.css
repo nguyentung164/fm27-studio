@@ -122,8 +122,29 @@
     overflow: hidden;
   }
 
-  * {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
     border-color: transparent;
+  }
+
+  /* Uniform box metrics for native controls across Obsidian Dark & Porcelain Light */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  button {
+    box-sizing: border-box;
+    font-family: inherit;
+    line-height: 1.25;
+  }
+
+  select {
+    vertical-align: middle;
+  }
+
+  select option {
+    background-color: var(--bg-elevated);
+    color: var(--ink-primary);
   }
 }
 
@@ -225,6 +246,7 @@
 }
 
 .btn-primary {
+  box-sizing: border-box;
   background-color: var(--accent);
   color: var(--accent-fg);
   font-weight: 600;
@@ -240,6 +262,7 @@
 }
 
 .btn-tonal {
+  box-sizing: border-box;
   background-color: var(--bg-elevated);
   color: var(--ink-primary);
   font-weight: 500;
@@ -255,6 +278,7 @@
 }
 
 .btn-ghost {
+  box-sizing: border-box;
   background-color: transparent;
   color: var(--ink-secondary);
   transition: background-color 0.15s ease, color 0.15s ease;

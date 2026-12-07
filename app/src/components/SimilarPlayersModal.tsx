@@ -355,14 +355,14 @@ export function SimilarPlayersModal({
   };
 
   const triggerClass = (filtered: boolean) =>
-    `h-7 px-2.5 rounded-lg text-[11.5px] inline-flex items-center gap-1 transition whitespace-nowrap cursor-pointer ${
+    `h-8 px-2.5 rounded-lg text-[11.5px] inline-flex items-center gap-1 transition whitespace-nowrap cursor-pointer ${
       filtered
         ? "bg-accent-soft text-accent font-semibold hover:bg-[var(--accent-soft-hover)]"
         : "btn-tonal"
     }`;
 
   const optionClass = (selected: boolean) =>
-    `w-full flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-lg text-[11.5px] text-left transition whitespace-nowrap cursor-pointer ${
+    `w-full h-8 flex items-center justify-between gap-3 px-2.5 rounded-lg text-[11.5px] text-left transition whitespace-nowrap cursor-pointer ${
       selected
         ? "bg-accent-soft text-accent font-semibold"
         : "ink-primary hover:bg-[var(--bg-row-hover)] font-medium"
@@ -443,7 +443,7 @@ export function SimilarPlayersModal({
             type="button"
             onClick={onClose}
             aria-label="Đóng cửa sổ"
-            className="btn-ghost w-7 h-7 rounded-full flex items-center justify-center cursor-pointer shrink-0"
+            className="btn-ghost w-8 h-8 rounded-full flex items-center justify-center cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -644,9 +644,9 @@ export function SimilarPlayersModal({
                   type="button"
                   disabled={loading}
                   onClick={handleResetFilters}
-                  className="btn-ghost inline-flex items-center gap-1 h-7 px-2 rounded-lg text-[11px] font-medium cursor-pointer disabled:opacity-45"
+                  className="btn-ghost inline-flex items-center justify-center gap-1 h-8 px-2.5 rounded-lg text-[11.5px] font-medium cursor-pointer disabled:opacity-45"
                 >
-                  <RotateCcw className="w-3 h-3" />
+                  <RotateCcw className="w-3 h-3 shrink-0" />
                   Xóa lọc
                 </button>
               )}
@@ -660,10 +660,10 @@ export function SimilarPlayersModal({
                 setOpenMenu(null);
                 setReloadNonce((n) => n + 1);
               }}
-              className="btn-tonal inline-flex items-center gap-1 h-7 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer disabled:opacity-45 shrink-0"
+              className="btn-tonal inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-lg text-[11.5px] font-semibold cursor-pointer disabled:opacity-45 shrink-0"
             >
               <RefreshCw
-                className={`w-3 h-3 ${loading ? "animate-spin" : ""}`}
+                className={`w-3 h-3 shrink-0 ${loading ? "animate-spin" : ""}`}
               />
               Quét lại
             </button>
@@ -708,7 +708,8 @@ export function SimilarPlayersModal({
         {/* ===============================================================
             SCROLLABLE BODY: LOADING / ERROR / EMPTY / COMPACT MATCH CARDS
            =============================================================== */}
-        <div className="relative z-0 flex-1 overflow-y-auto px-4 py-3 space-y-2 min-h-[240px]">
+        <div className="relative z-0 flex-1 min-h-0 overflow-y-auto px-4 py-3">
+          <div className="space-y-2 min-h-[190px]">
           {loading && (
             <div className="space-y-2" aria-busy="true">
               {Array.from({ length: 4 }).map((_, i) => (
@@ -742,9 +743,9 @@ export function SimilarPlayersModal({
               <button
                 type="button"
                 onClick={() => setReloadNonce((n) => n + 1)}
-                className="btn-primary inline-flex items-center gap-1.5 h-7 px-3 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer shrink-0"
+                className="btn-primary inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-xl text-[12px] whitespace-nowrap cursor-pointer shrink-0"
               >
-                <RefreshCw className="w-3 h-3" />
+                <RefreshCw className="w-3.5 h-3.5 shrink-0" />
                 Thử lại
               </button>
             </div>
@@ -769,9 +770,9 @@ export function SimilarPlayersModal({
                 <button
                   type="button"
                   onClick={handleResetFilters}
-                  className="btn-primary inline-flex items-center gap-1.5 h-7 px-3 rounded-lg text-[11.5px] cursor-pointer"
+                  className="btn-primary inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-xl text-[12px] whitespace-nowrap cursor-pointer"
                 >
-                  <RotateCcw className="w-3 h-3" />
+                  <RotateCcw className="w-3.5 h-3.5 shrink-0" />
                   Xóa toàn bộ bộ lọc
                 </button>
               )}
@@ -901,7 +902,7 @@ export function SimilarPlayersModal({
                           onOpenMatch(match);
                           onClose();
                         }}
-                        className="btn-tonal hover:bg-accent-soft! hover:text-accent! flex-1 sm:flex-initial inline-flex items-center justify-center gap-1 h-7 px-2.5 rounded-lg text-[11px] whitespace-nowrap cursor-pointer"
+                        className="btn-tonal hover:bg-accent-soft! hover:text-accent! flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer"
                       >
                         <ExternalLink className="w-3 h-3 text-accent shrink-0" />
                         Mở Trình sửa
@@ -914,7 +915,7 @@ export function SimilarPlayersModal({
                           onClose();
                         }}
                         title="So sánh A vs B"
-                        className="btn-tonal flex-1 sm:flex-initial inline-flex items-center justify-center gap-1 h-7 px-2.5 rounded-lg text-[11px] whitespace-nowrap cursor-pointer"
+                        className="btn-tonal flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer"
                       >
                         <GitCompareArrows className="w-3 h-3 text-accent shrink-0" />
                         So sánh
@@ -956,6 +957,7 @@ export function SimilarPlayersModal({
                 </div>
               );
             })}
+          </div>
         </div>
       </div>
     </div>,

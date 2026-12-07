@@ -25,10 +25,10 @@ using UnityEngine;
 
 namespace FM27StudioBridge
 {
-    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "6.0.6")]
+    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "6.0.7")]
     public class Plugin : BasePlugin
     {
-        internal const string BridgeVersion = "6.0.6";
+        internal const string BridgeVersion = "6.0.7";
         internal static readonly string[] BridgeCapabilities = new[]
         {
             "date", "color", "dynamic_ref", "batch_set", "reactive_readback",
@@ -1463,32 +1463,20 @@ namespace FM27StudioBridge
 
     internal static class CanonicalActionHelper
     {
-        private static readonly HashSet<ActionID> DefaultCanonicalActions = new HashSet<ActionID>
-        {
-            ActionID.PersonAskNotToRetire,
-            ActionID.PersonAskReconsiderInternationalRetirement,
-            ActionID.PersonRecallPlayerFromLoan,
-            ActionID.PersonApplyForWorkPermit,
-            ActionID.PersonCoachingCourse,
-            ActionID.PersonLeadershipCourse,
-            ActionID.PersonSendOnIntensiveLanguageCourse,
-            ActionID.PersonMutualTerminationContract,
-            ActionID.PlayerCancelFutureTransfer,
-            ActionID.TeamResolveGroupUnhappiness,
-            ActionID.TeamResolvePlayerConcerns,
-            ActionID.HumanClubResign,
-            ActionID.HumanNationResign,
-            ActionID.PersonRetire,
-            ActionID.ClubRequestIncreaseBudgets
-        };
-
+        // [v6.0.7] In FM27, ActionID values (235 non-None menu action IDs) have ZERO overlap with
+        // InteropEventIDs (882 event IDs). Sending (uint)actionId directly via _interop.SendEvent is
+        // silently ignored by FM27 C++; EVERY valid ActionID (including PlayerRemoveAllInjuries,
+        // PlayerRemoveAllBans, PlayerRemoveAllUnhappiness, TeamRemoveAll*, TeamContainer*,
+        // PersonFreezeAttributes, etc.) must execute canonically through GameReference.Action ->
+        // Items -> Event (EventFmxDoAction = 44) + ActionData unless explicitly overridden.
         public static bool IsDefaultCanonicalAction(ActionID actionId)
         {
-            return DefaultCanonicalActions.Contains(actionId);
+            return actionId != ActionID.None;
         }
 
         public static bool ShouldUseCanonicalExecution(ActionID actionId, bool? explicitCanonical)
         {
+            if (actionId == ActionID.None) return false;
             if (explicitCanonical.HasValue) return explicitCanonical.Value;
             return IsDefaultCanonicalAction(actionId);
         }
@@ -3702,6 +3690,68 @@ namespace FM27StudioBridge
                 return false;
             }
 
+            return false;
+        }
+
+        internal enum SilentDropResolution
+        {
+            Accepted,
+            RetryAutoHeal,
+            Rejected
+        }
+
+        /// <summary>
+        /// Evaluates post-write readback for silent-drop handling:
+        /// - attempt == 0 with an active session -> RetryAutoHeal (refresh handle and retry once)
+        /// - attempt > 0 (or non-healable) while still silently dropped -> Rejected (FM27 C++ locked/ignored the write)
+        /// - otherwise -> Accepted
+        /// </summary>
+        public static SilentDropResolution ResolveSilentDropOutcome(
+            int attempt,
+            bool isTableCell,
+            bool canAutoHealSession,
+            string kind,
+            string preVal,
+            string requestedVal,
+            string readbackVal)
+        {
+            if (isTableCell) return SilentDropResolution.Accepted;
+            if (!LooksSilentlyDropped(kind, preVal, requestedVal, readbackVal))
+                return SilentDropResolution.Accepted;
+            if (attempt == 0 && canAutoHealSession)
+                return SilentDropResolution.RetryAutoHeal;
+            return SilentDropResolution.Rejected;
+        }
+
+        public static string FormatWriteRejectedMessage(string fieldName, string currentVal)
+        {
+            return $"FM27 từ chối thay đổi '{fieldName}' (giá trị vẫn là {currentVal} — trường này bị game khóa hoặc chỉ đọc)";
+        }
+
+        public static bool IsZeroNumericString(string s)
+        {
+            if (string.IsNullOrWhiteSpace(s)) return false;
+            return double.TryParse(s.Trim(), NumberStyles.Float | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out double d)
+                && Math.Abs(d) <= 1e-9;
+        }
+
+        /// <summary>
+        /// Detects FM27 C++ sentinel-locked numeric fields whose live value is 0 while FM27's own
+        /// metadata declares MinValue >= 1 (e.g., Human Manager's unused Negotiating/TacticalKnowledge/
+        /// Physiotherapy/SportsScience attributes) or a zero-width locked range MinValue == MaxValue == 0.
+        /// </summary>
+        public static bool IsLockedZeroField(string valueStr, string minValueStr, string maxValueStr)
+        {
+            if (!IsZeroNumericString(valueStr)) return false;
+            double minD = 0;
+            double maxD = 0;
+            bool hasMin = !string.IsNullOrWhiteSpace(minValueStr)
+                && double.TryParse(minValueStr.Trim(), NumberStyles.Float | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out minD);
+            bool hasMax = !string.IsNullOrWhiteSpace(maxValueStr)
+                && double.TryParse(maxValueStr.Trim(), NumberStyles.Float | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out maxD);
+            if (!hasMin) return false;
+            if (minD >= 1.0 - 1e-9) return true;
+            if (hasMax && Math.Abs(minD) <= 1e-9 && Math.Abs(maxD) <= 1e-9) return true;
             return false;
         }
     }
@@ -11058,20 +11108,84 @@ namespace FM27StudioBridge
                                             }
 
                                             int workRem = workItems.Count;
+                                            Action finalizeAndEmit = () =>
+                                            {
+                                                if (isAborted()) { onDone("{\"error\":\"Entity load aborted\"}"); return; }
+                                                try
+                                                {
+                                                    EmitEntityJson(ownerRef, cat, target, refKey, metaVals, session, loadSaveGen, multiGroup, allRecords, allTables, isAborted, onSessionCommitted, onDone);
+                                                }
+                                                catch (Exception ex)
+                                                {
+                                                    Plugin.WriteLog("EmitEntityJson error: " + ex);
+                                                    onDone($"{{\"error\":{MiniJson.Esc(ex.Message)}}}");
+                                                }
+                                            };
+
                                             Action workDone = () =>
                                             {
                                                 if (Interlocked.Decrement(ref workRem) == 0)
                                                 {
                                                     if (isAborted()) { onDone("{\"error\":\"Entity load aborted\"}"); return; }
-                                                    try
+
+                                                    // [v6.0.7] Detect Human Manager FM27-locked zero attributes in StaffDetailsSections
+                                                    // (e.g., Negotiating, TacticalKnowledge, Physiotherapy, SportsScience have value=0 while MinValue=1..20).
+                                                    string ownerPid = SafePersistentId(ownerRef);
+                                                    string mgrPid = _cachedMgrRef != null ? SafePersistentId(_cachedMgrRef) : "";
+                                                    bool isHumanManager = cat == EntityCategory.Person
+                                                        && (string.Equals((target ?? "").Trim(), "manager", StringComparison.OrdinalIgnoreCase)
+                                                            || (uid > 0 && _cachedManagerUid > 0 && uid == _cachedManagerUid)
+                                                            || (!string.IsNullOrEmpty(ownerPid) && !string.IsNullOrEmpty(mgrPid)
+                                                                && string.Equals(ownerPid, mgrPid, StringComparison.Ordinal)));
+
+                                                    if (isHumanManager && !session.IsDisposed && Volatile.Read(ref _saveGeneration) == loadSaveGen)
                                                     {
-                                                        EmitEntityJson(ownerRef, cat, target, refKey, metaVals, session, loadSaveGen, multiGroup, allRecords, allTables, isAborted, onSessionCommitted, onDone);
+                                                        var zeroStaffCandidates = new List<FieldRecord>();
+                                                        foreach (var r in allRecords)
+                                                        {
+                                                            if (r != null
+                                                                && !r.IsReadOnly
+                                                                && r.FieldRef != null
+                                                                && string.Equals(r.SectionGroup, "StaffDetailsSections", StringComparison.Ordinal)
+                                                                && r.Kind == "number"
+                                                                && WriteRefreshPathHelper.IsZeroNumericString(r.Value))
+                                                            {
+                                                                zeroStaffCandidates.Add(r);
+                                                            }
+                                                        }
+
+                                                        if (zeroStaffCandidates.Count > 0)
+                                                        {
+                                                            int probeRem = zeroStaffCandidates.Count;
+                                                            var metaCheckProps = new List<string> { "MinValue", "MaxValue" };
+                                                            for (int zi = 0; zi < zeroStaffCandidates.Count; zi++)
+                                                            {
+                                                                var cand = zeroStaffCandidates[zi];
+                                                                BindObjProps(cand.FieldRef, metaCheckProps, 250, false, (mv, ___) =>
+                                                                {
+                                                                    try
+                                                                    {
+                                                                        string minStr = TvToStrOrDyn(mv.GetValueOrDefault("MinValue"));
+                                                                        string maxStr = TvToStrOrDyn(mv.GetValueOrDefault("MaxValue"));
+                                                                        if (WriteRefreshPathHelper.IsLockedZeroField(cand.Value, minStr, maxStr))
+                                                                        {
+                                                                            cand.IsReadOnly = true;
+                                                                            Plugin.WriteLog($"HandleLoadEntity: marked Human Manager locked-zero field '{cand.Name}' readOnly (val={cand.Value}, min={minStr}, max={maxStr})");
+                                                                        }
+                                                                    }
+                                                                    catch { }
+                                                                    finally
+                                                                    {
+                                                                        if (Interlocked.Decrement(ref probeRem) == 0)
+                                                                            finalizeAndEmit();
+                                                                    }
+                                                                });
+                                                            }
+                                                            return;
+                                                        }
                                                     }
-                                                    catch (Exception ex)
-                                                    {
-                                                        Plugin.WriteLog("EmitEntityJson error: " + ex);
-                                                        onDone($"{{\"error\":{MiniJson.Esc(ex.Message)}}}");
-                                                    }
+
+                                                    finalizeAndEmit();
                                                 }
                                             };
 
@@ -14152,17 +14266,38 @@ namespace FM27StudioBridge
                             currentDisplay = val;
                         }
 
-                        // [v6.0.6] Silent-drop self-healing: if C++ ignored a numeric/cash/bool write and returned unchanged preVal,
-                        // force a full fresh handle refresh and retry ONCE transparently!
-                        if (attempt == 0
-                            && !rec.IsTableCell
-                            && rec.OwnerSession != null
-                            && !rec.OwnerSession.IsDisposed
-                            && WriteRefreshPathHelper.LooksSilentlyDropped(rec.Kind, preVal, val, currentVal))
+                        // [v6.0.6 + v6.0.7] Silent-drop self-healing & honest write_rejected reporting:
+                        // - attempt 0: if C++ ignored a numeric/cash/bool write and returned unchanged preVal,
+                        //   force a full fresh handle refresh and retry ONCE transparently.
+                        // - attempt > 0 (or non-healable): if readback STILL stayed at preVal, FM27 C++ rejected/locked
+                        //   the write — report ok:false + code:"write_rejected" with the real currentVal!
+                        bool canAutoHeal = rec.OwnerSession != null && !rec.OwnerSession.IsDisposed;
+                        var dropRes = WriteRefreshPathHelper.ResolveSilentDropOutcome(
+                            attempt,
+                            rec.IsTableCell,
+                            canAutoHeal,
+                            rec.Kind,
+                            preVal,
+                            val,
+                            currentVal);
+
+                        if (dropRes == WriteRefreshPathHelper.SilentDropResolution.RetryAutoHeal)
                         {
                             Plugin.WriteLog($"ExecuteFieldWriteWithAutoHeal: silent drop on '{rec.Name}' ({preVal} -> {val}, readback={currentVal}); auto-healing once...");
                             rec.OwnerSession.NeedsWriteRefresh = true;
                             runAttempt(1);
+                            return;
+                        }
+
+                        if (dropRes == WriteRefreshPathHelper.SilentDropResolution.Rejected)
+                        {
+                            Plugin.WriteLog($"ExecuteFieldWriteWithAutoHeal: write REJECTED by FM27 on '{rec.Name}' ({preVal} -> {val}, readback={currentVal}) on attempt {attempt}; returning write_rejected");
+                            onDone(
+                                false,
+                                currentVal,
+                                currentDisplay,
+                                WriteRefreshPathHelper.FormatWriteRejectedMessage(rec.Name, currentVal),
+                                "write_rejected");
                             return;
                         }
 
@@ -14246,10 +14381,18 @@ namespace FM27StudioBridge
                 {
                     if (!ok)
                     {
+                        var sb = new StringBuilder();
+                        sb.Append($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)}");
+                        if (!string.IsNullOrEmpty(curVal))
+                        {
+                            sb.Append($",\"value\":{MiniJson.Esc(curVal)},\"currentValue\":{MiniJson.Esc(curVal)},\"displayValue\":{MiniJson.Esc(curDisp ?? curVal)}");
+                        }
                         if (!string.IsNullOrEmpty(errCode))
-                            finish($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"code\":{MiniJson.Esc(errCode)},\"error\":{MiniJson.Esc(err)}}}");
-                        else
-                            finish($"{{\"ok\":false,\"id\":{MiniJson.Esc(id)},\"error\":{MiniJson.Esc(err)}}}");
+                        {
+                            sb.Append($",\"code\":{MiniJson.Esc(errCode)},\"errorCode\":{MiniJson.Esc(errCode)}");
+                        }
+                        sb.Append($",\"error\":{MiniJson.Esc(err)}}}");
+                        finish(sb.ToString());
                         return;
                     }
                     finish($"{{\"ok\":true,\"id\":{MiniJson.Esc(id)},\"value\":{MiniJson.Esc(curVal)},\"displayValue\":{MiniJson.Esc(curDisp)}}}");
@@ -14290,8 +14433,10 @@ namespace FM27StudioBridge
                     {
                         if (i > 0) sb.Append(",");
                         sb.Append($"{{\"id\":{MiniJson.Esc(resIds[i] ?? "")},\"ok\":{(resOk[i] ? "true" : "false")},\"value\":{MiniJson.Esc(resVals[i] ?? "")},\"displayValue\":{MiniJson.Esc(resDisps[i] ?? "")},\"error\":{MiniJson.Esc(resErrs[i])}");
+                        if (!resOk[i] && !string.IsNullOrEmpty(resVals[i]))
+                            sb.Append($",\"currentValue\":{MiniJson.Esc(resVals[i])}");
                         if (!string.IsNullOrEmpty(resCodes[i]))
-                            sb.Append($",\"code\":{MiniJson.Esc(resCodes[i])}");
+                            sb.Append($",\"code\":{MiniJson.Esc(resCodes[i])},\"errorCode\":{MiniJson.Esc(resCodes[i])}");
                         sb.Append("}");
                     }
                     sb.Append("]}");
@@ -14964,7 +15109,7 @@ namespace FM27StudioBridge
                 }
             };
 
-            Action<InteropReference> dispatchCanonicalOrFallback = targetRef =>
+            Action<InteropReference> dispatchCanonical = targetRef =>
             {
                 EnsureContextRefsThen(() =>
                 {
@@ -14972,11 +15117,17 @@ namespace FM27StudioBridge
                     InteropReference gameRef = null;
                     try { gameRef = GameReference.Instance; } catch { }
 
+                    Action<string, string> failCanonical = (code, msg) =>
+                    {
+                        Plugin.WriteLog($"Action failed (canonical): {actionName} ({MiniJson.Num((uint)actionId)}) on {SafePersistentId(targetRef)} -> [{code}] {msg}");
+                        onDone($"{{\"ok\":false,\"action\":{MiniJson.Esc(actionName)},\"actionId\":{MiniJson.Num((uint)actionId)},\"canonical\":true,\"code\":{MiniJson.Esc(code)},\"errorCode\":{MiniJson.Esc(code)},\"error\":{MiniJson.Esc(msg)}}}");
+                    };
+
                     Action<InteropReference> runWithGame = gRef =>
                     {
                         if (gRef == null || mgrRef == null)
                         {
-                            dispatchDirect(targetRef);
+                            failCanonical("action_context_missing", "FM27 game or manager context is not ready");
                             return;
                         }
 
@@ -15010,7 +15161,7 @@ namespace FM27StudioBridge
                                     if (actionRef == null)
                                     {
                                         actionScope.Dispose(_bindings);
-                                        dispatchDirect(targetRef);
+                                        failCanonical("action_unavailable", "FM27 did not return an ActionReference for this target");
                                         return;
                                     }
 
@@ -15037,20 +15188,37 @@ namespace FM27StudioBridge
                                                 if (itemsList == null || itemsList.Count == 0)
                                                 {
                                                     actionScope.Dispose(_bindings);
-                                                    dispatchDirect(targetRef);
+                                                    failCanonical("action_unavailable", "Action is not available for this target in FM27");
                                                     return;
                                                 }
 
-                                                var firstDyn = itemsList[0]?.Get()?.TryCast<DynamicReference>();
-                                                if (firstDyn == null)
+                                                // Pick first executable item (or submenu with ChildList), falling back to itemsList[0]
+                                                // so disabled-item hints are still surfaced accurately.
+                                                DynamicReference selectedRoot = null;
+                                                for (int ii = 0; ii < itemsList.Count; ii++)
+                                                {
+                                                    var dyn = itemsList[ii]?.Get()?.TryCast<DynamicReference>();
+                                                    if (dyn == null) continue;
+                                                    if (selectedRoot == null) selectedRoot = dyn;
+                                                    var candidateEv = TvToLong(ReadDynamicProp(dyn, "Event", 0x6576656Eu));
+                                                    var candidateChildren = ReadDynamicProp(dyn, "ChildList")?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>();
+                                                    bool candidateDisabled = TvToBool(ReadDynamicProp(dyn, "Disabled", 0x3732366Au));
+                                                    if (!candidateDisabled && ((candidateEv.HasValue && candidateEv.Value > 0) || (candidateChildren != null && candidateChildren.Count > 0)))
+                                                    {
+                                                        selectedRoot = dyn;
+                                                        break;
+                                                    }
+                                                }
+
+                                                if (selectedRoot == null)
                                                 {
                                                     actionScope.Dispose(_bindings);
-                                                    dispatchDirect(targetRef);
+                                                    failCanonical("action_unavailable", "FM27 returned no valid action item for this target");
                                                     return;
                                                 }
 
-                                                DynamicReference activeItem = firstDyn;
-                                                var childListTv = ReadDynamicProp(firstDyn, "ChildList");
+                                                DynamicReference activeItem = selectedRoot;
+                                                var childListTv = ReadDynamicProp(selectedRoot, "ChildList");
                                                 var childList = childListTv?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>();
                                                 if (childList != null && childList.Count > 0)
                                                 {
@@ -15065,7 +15233,7 @@ namespace FM27StudioBridge
                                                     string hint = TvToStr(ReadDynamicProp(activeItem, "Hint", 0x68696E74u));
                                                     actionScope.Dispose(_bindings);
                                                     string msg = !string.IsNullOrEmpty(hint) ? hint : "Action currently disabled by FM27";
-                                                    onDone($"{{\"ok\":false,\"action\":{MiniJson.Esc(actionName)},\"error\":{MiniJson.Esc(msg)}}}");
+                                                    failCanonical("action_disabled", msg);
                                                     return;
                                                 }
 
@@ -15075,7 +15243,7 @@ namespace FM27StudioBridge
                                                 if (itemEvent == 0u)
                                                 {
                                                     actionScope.Dispose(_bindings);
-                                                    dispatchDirect(targetRef);
+                                                    failCanonical("action_no_event", "FM27 returned no executable event for this action");
                                                     return;
                                                 }
 
@@ -15092,8 +15260,7 @@ namespace FM27StudioBridge
                                             catch (Exception ex)
                                             {
                                                 actionScope.Dispose(_bindings);
-                                                Plugin.WriteLog($"Canonical action '{actionName}' error (falling back to direct): {ex.Message}");
-                                                dispatchDirect(targetRef);
+                                                failCanonical("action_error", ex.Message);
                                             }
                                         });
                                 });
@@ -15101,8 +15268,7 @@ namespace FM27StudioBridge
                         catch (Exception ex)
                         {
                             actionScope.Dispose(_bindings);
-                            Plugin.WriteLog($"Canonical action '{actionName}' setup error (falling back to direct): {ex.Message}");
-                            dispatchDirect(targetRef);
+                            failCanonical("action_error", ex.Message);
                         }
                     };
 
@@ -15119,7 +15285,7 @@ namespace FM27StudioBridge
 
             Action<InteropReference> dispatch = targetRef =>
             {
-                if (useCanonical) dispatchCanonicalOrFallback(targetRef);
+                if (useCanonical) dispatchCanonical(targetRef);
                 else dispatchDirect(targetRef);
             };
 

@@ -621,7 +621,7 @@ export function OppositionScoutView({
                   onClick={() =>
                     void onSelectClub(club.refKey, club.name, club.uid)
                   }
-                  className={`rounded-lg px-2 py-0.5 text-[11px] font-semibold transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed max-w-[180px] truncate ${
+                  className={`inline-flex items-center rounded-lg h-7 px-2.5 text-[11px] font-semibold transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed max-w-[180px] truncate ${
                     isActive
                       ? "bg-accent shadow-sm"
                       : "btn-tonal ink-secondary hover:ink-primary"
@@ -706,7 +706,7 @@ export function OppositionScoutView({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-            <div className="surface-elevated rounded-xl p-3 space-y-1">
+            <div className="surface-elevated h-full rounded-xl p-3 space-y-1">
               <div className="flex items-center gap-1.5 text-[12px] font-bold ink-primary">
                 <Shield className="w-3.5 h-3.5 text-accent shrink-0" />
                 <span>Đội hình Best XI</span>
@@ -716,7 +716,7 @@ export function OppositionScoutView({
               </p>
             </div>
 
-            <div className="surface-elevated rounded-xl p-3 space-y-1">
+            <div className="surface-elevated h-full rounded-xl p-3 space-y-1">
               <div className="flex items-center gap-1.5 text-[12px] font-bold ink-primary">
                 <Target
                   className={`w-3.5 h-3.5 shrink-0 ${
@@ -730,7 +730,7 @@ export function OppositionScoutView({
               </p>
             </div>
 
-            <div className="surface-elevated rounded-xl p-3 space-y-1">
+            <div className="surface-elevated h-full rounded-xl p-3 space-y-1">
               <div className="flex items-center gap-1.5 text-[12px] font-bold ink-primary">
                 <Flame
                   className={`w-3.5 h-3.5 shrink-0 ${
@@ -744,7 +744,7 @@ export function OppositionScoutView({
               </p>
             </div>
 
-            <div className="surface-elevated rounded-xl p-3 space-y-1">
+            <div className="surface-elevated h-full rounded-xl p-3 space-y-1">
               <div className="flex items-center gap-1.5 text-[12px] font-bold ink-primary">
                 <AlertTriangle
                   className={`w-3.5 h-3.5 shrink-0 ${

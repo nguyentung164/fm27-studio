@@ -856,7 +856,7 @@ export function LiveMatchPanel({
                   : "Đang tạm dừng tự động cập nhật — bấm để bật lại"
                 : "Tự động cập nhật 4s sẽ kích hoạt khi vào trận đấu trực tiếp"
             }
-            className={`rounded-xl px-2.5 py-1.5 text-[10.5px] font-semibold inline-flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer ${
+            className={`rounded-xl h-8 px-2.5 text-[10.5px] font-semibold inline-flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer whitespace-nowrap ${
               autoPoll && isRealInMatch && !demoMode
                 ? "bg-accent-soft text-accent"
                 : "btn-tonal ink-secondary"
@@ -882,7 +882,7 @@ export function LiveMatchPanel({
             onClick={() => void fetchNow()}
             disabled={!connected || fetching}
             title="Kiểm tra & làm mới dữ liệu trận đấu ngay"
-            className="btn-tonal rounded-xl px-2.5 py-1.5 text-[10.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+            className="btn-tonal rounded-xl h-8 px-2.5 text-[10.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
           >
             <RefreshCw
               className={`w-3 h-3 shrink-0 ${fetching ? "animate-spin" : ""}`}
@@ -896,7 +896,7 @@ export function LiveMatchPanel({
               type="button"
               onClick={handleToggleDemo}
               title="Thoát chế độ mô phỏng"
-              className={`rounded-xl px-2.5 py-1.5 text-[10.5px] font-bold inline-flex items-center gap-1 transition-all active:scale-95 cursor-pointer ${
+              className={`rounded-xl h-8 px-2.5 text-[10.5px] font-bold inline-flex items-center gap-1 transition-all active:scale-95 cursor-pointer whitespace-nowrap ${
                 dark
                   ? "bg-amber-500/20 hover:bg-amber-500/30 text-amber-300"
                   : "bg-amber-500/16 hover:bg-amber-500/24 text-amber-700"

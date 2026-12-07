@@ -700,7 +700,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
               setShowRestored(false);
             }}
             title="Trường chờ khôi phục"
-            className="surface-well hover:bg-[var(--bg-elevated)] rounded-lg px-2.5 py-1 inline-flex items-center gap-1.5 text-[11.5px] transition-colors cursor-pointer"
+            className="surface-well hover:bg-[var(--bg-elevated)] h-8 rounded-lg px-2.5 inline-flex items-center gap-1.5 text-[11.5px] transition-colors cursor-pointer"
           >
             <span className="w-1.5 h-1.5 rounded-full bg-accent shrink-0" />
             <span className="ink-secondary font-medium">Đang thay đổi</span>
@@ -717,7 +717,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
               setCategory("player");
             }}
             title={`${kpiCounts.playerEntities} cầu thủ`}
-            className="surface-well hover:bg-[var(--bg-elevated)] rounded-lg px-2.5 py-1 inline-flex items-center gap-1.5 text-[11.5px] transition-colors cursor-pointer"
+            className="surface-well hover:bg-[var(--bg-elevated)] h-8 rounded-lg px-2.5 inline-flex items-center gap-1.5 text-[11.5px] transition-colors cursor-pointer"
           >
             <User
               className={`w-3 h-3 shrink-0 ${
@@ -742,7 +742,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
               setCategory("club");
             }}
             title={`${kpiCounts.clubEntities} CLB`}
-            className="surface-well hover:bg-[var(--bg-elevated)] rounded-lg px-2.5 py-1 inline-flex items-center gap-1.5 text-[11.5px] transition-colors cursor-pointer"
+            className="surface-well hover:bg-[var(--bg-elevated)] h-8 rounded-lg px-2.5 inline-flex items-center gap-1.5 text-[11.5px] transition-colors cursor-pointer"
           >
             <Building2
               className={`w-3 h-3 shrink-0 ${
@@ -771,7 +771,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
               else setCategory("all");
             }}
             title={`Giải đấu & Khác · ${kpiCounts.otherEntities} đối tượng`}
-            className="surface-well hover:bg-[var(--bg-elevated)] rounded-lg px-2.5 py-1 inline-flex items-center gap-1.5 text-[11.5px] transition-colors cursor-pointer"
+            className="surface-well hover:bg-[var(--bg-elevated)] h-8 rounded-lg px-2.5 inline-flex items-center gap-1.5 text-[11.5px] transition-colors cursor-pointer"
           >
             <Trophy
               className={`w-3 h-3 shrink-0 ${
@@ -796,7 +796,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
               setCategory("all");
             }}
             title="Đã trả về nguyên bản"
-            className="surface-well hover:bg-[var(--bg-elevated)] rounded-lg px-2.5 py-1 inline-flex items-center gap-1.5 text-[11.5px] transition-colors cursor-pointer"
+            className="surface-well hover:bg-[var(--bg-elevated)] h-8 rounded-lg px-2.5 inline-flex items-center gap-1.5 text-[11.5px] transition-colors cursor-pointer"
           >
             <CheckCircle2 className="w-3 h-3 ink-muted shrink-0" />
             <span className="ink-secondary font-medium">Đã khôi phục</span>
@@ -839,7 +839,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
               type="button"
               title="Giá trị gốc đã lưu"
               onClick={() => setSubTab("vault")}
-              className={`h-6.5 px-2.5 rounded-[7px] text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+              className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
                 subTab === "vault"
                   ? dark
                     ? "surface-elevated text-accent"
@@ -856,7 +856,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
               type="button"
               title="Nhật ký 1-Click"
               onClick={() => setSubTab("actions")}
-              className={`h-6.5 px-2.5 rounded-[7px] text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+              className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
                 subTab === "actions"
                   ? dark
                     ? "surface-elevated text-accent"
@@ -878,7 +878,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
                 aria-haspopup="listbox"
                 aria-expanded={categoryMenuOpen}
                 onClick={() => setCategoryMenuOpen((v) => !v)}
-                className={`h-7.5 px-2.5 rounded-lg text-[11.5px] inline-flex items-center gap-1 transition cursor-pointer whitespace-nowrap ${
+                className={`h-8 px-2.5 rounded-lg text-[11.5px] inline-flex items-center gap-1 transition cursor-pointer whitespace-nowrap ${
                   category !== "all"
                     ? "bg-accent-soft text-accent font-semibold hover:bg-[var(--accent-soft-hover)]"
                     : "btn-tonal"
@@ -971,7 +971,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
             <button
               type="button"
               onClick={() => setShowAllSaves((v) => !v)}
-              className={`h-7.5 px-2.5 rounded-lg text-[11.5px] font-medium inline-flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
+              className={`h-8 px-2.5 rounded-lg text-[11.5px] font-medium inline-flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
                 showAllSaves ? `${foreignPill} font-semibold` : "btn-tonal"
               }`}
               title="Hiển thị thêm lịch sử từ các Save khác ở chế độ chỉ xem"
@@ -989,7 +989,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
         <div className="flex flex-wrap items-center gap-1.5 flex-1 justify-end min-w-[200px]">
           {subTab === "vault" ? (
             <>
-              <div className="surface-well flex items-center gap-1.5 h-7.5 px-2.5 rounded-lg flex-1 max-w-[260px] min-w-[160px]">
+              <div className="surface-well flex items-center gap-1.5 h-8 px-2.5 rounded-lg flex-1 max-w-[260px] min-w-[160px]">
                 <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
                 <input
                   type="text"
@@ -1014,7 +1014,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
                 type="button"
                 onClick={() => setShowRestored((v) => !v)}
                 title="Hiện hoặc ẩn các mục đã khôi phục nguyên bản"
-                className={`h-7.5 px-2.5 rounded-lg text-[11.5px] inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+                className={`h-8 px-2.5 rounded-lg text-[11.5px] inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
                   showRestored
                     ? "bg-accent-soft text-accent font-semibold"
                     : "btn-tonal ink-secondary! hover:ink-primary!"
@@ -1033,7 +1033,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setConfirmClearRestored(true)}
-                  className="btn-ghost h-7.5 px-2.5 rounded-lg text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  className="btn-ghost h-8 px-2.5 rounded-lg text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                   title={
                     hasActiveSave && showAllSaves
                       ? `Chỉ dọn ${activeSaveRestoredCount} mục đã khôi phục của Save hiện tại`
@@ -1049,7 +1049,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
               )}
 
               {activeSaveRestoredCount > 0 && confirmClearRestored && (
-                <div className="surface-elevated rounded-lg px-2 py-0.5 h-7.5 flex items-center gap-1.5">
+                <div className="surface-elevated rounded-lg px-2 py-0.5 h-8 flex items-center gap-1.5">
                   <span className="text-[11px] font-semibold ink-primary tabular-nums whitespace-nowrap">
                     Dọn {activeSaveRestoredCount} mục
                     {hasActiveSave && showAllSaves ? " (Save này)" : ""}?
@@ -1080,7 +1080,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
             </>
           ) : (
             <>
-              <div className="surface-well flex items-center gap-1.5 h-7.5 px-2.5 rounded-lg flex-1 max-w-[260px] min-w-[160px]">
+              <div className="surface-well flex items-center gap-1.5 h-8 px-2.5 rounded-lg flex-1 max-w-[260px] min-w-[160px]">
                 <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
                 <input
                   type="text"
@@ -1105,7 +1105,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setConfirmClearActionLog(true)}
-                  className="btn-tonal h-7.5 px-2.5 rounded-lg text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  className="btn-tonal h-8 px-2.5 rounded-lg text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                   title={
                     hasActiveSave && showAllSaves
                       ? `Chỉ xóa ${activeSaveActionLogCount} mục nhật ký của Save hiện tại`
@@ -1121,7 +1121,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
               )}
 
               {activeSaveActionLogCount > 0 && confirmClearActionLog && (
-                <div className="surface-elevated rounded-lg px-2 py-0.5 h-7.5 flex items-center gap-1.5">
+                <div className="surface-elevated rounded-lg px-2 py-0.5 h-8 flex items-center gap-1.5">
                   <span className="text-[11px] font-semibold ink-primary tabular-nums whitespace-nowrap">
                     Xóa {activeSaveActionLogCount} mục
                     {hasActiveSave && showAllSaves ? " (Save này)" : ""}?

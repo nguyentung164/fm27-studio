@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowDown,
@@ -8,6 +8,7 @@ import {
   Award,
   Building2,
   CalendarClock,
+  ChevronDown,
   CloudSun,
   Compass,
   Database,
@@ -24,6 +25,7 @@ import {
   Newspaper,
   Percent,
   Radar,
+  RefreshCw,
   Scale,
   Search,
   Shield,
@@ -44,6 +46,8 @@ import {
   filterAndSortBargains,
   formatGbpCompact,
   getBargainTagMeta,
+  isBridgeV6OrNewer,
+  resolveBargainBridgeState,
   resolveEffectivePa,
   type BargainFilterState,
   type BargainItem,
@@ -142,13 +146,6 @@ const CONTRACT_PRESETS: Array<{ label: string; value: number }> = [
   { label: "≤ 18 tháng", value: 18 },
   { label: "≤ 24 tháng", value: 24 },
 ];
-
-function isBridgeV6OrNewer(version?: string): boolean {
-  if (!version) return false;
-  const match = version.trim().match(/^(\d+)/);
-  if (!match) return false;
-  return Number(match[1]) >= 6;
-}
 
 function renderTableIcon(iconName: string, className = "w-4 h-4"): React.ReactNode {
   switch (iconName) {
@@ -250,6 +247,8 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
   const [loading, setLoading] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
   const [hasTriggeredLive, setHasTriggeredLive] = useState(false);
+  const autoScanTriggeredRef = useRef(false);
+  const prevConnectedRef = useRef(connected);
 
   const [filter, setFilter] = useState<BargainFilterState>({
     mode: "all",
@@ -285,9 +284,18 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
     return fallbackResponse;
   }, [liveResponse, fallbackResponse]);
 
-  const isUsingFallback =
-    Boolean(activeResponse.isFallback) ||
-    (!liveResponse && !isBridgeV6OrNewer(bridgeVersion));
+  const bridgeState = useMemo(
+    () =>
+      resolveBargainBridgeState({
+        connected,
+        bridgeVersion,
+        liveResponse,
+        scanError,
+        loading,
+        hasTriggeredLive,
+      }),
+    [connected, bridgeVersion, liveResponse, scanError, loading, hasTriggeredLive]
+  );
 
   const displayItems = useMemo(
     () => filterAndSortBargains(activeResponse.items, filter),
@@ -321,11 +329,19 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
         });
         if (res && res.ok) {
           setLiveResponse({ ...res, isFallback: Boolean(res.isFallback) });
-        } else {
-          setLiveResponse(null);
-          if (res?.error) {
-            setScanError(res.error);
+          if (res.isFallback && isBridgeV6OrNewer(bridgeVersion)) {
+            setScanError(
+              "Endpoint quét Release Clause tạm thời không phản hồi — đang hiển thị kết quả phân tích nhanh."
+            );
           }
+        } else {
+          setLiveResponse(res);
+          setScanError(
+            res?.error ||
+              (connected
+                ? "Bridge tạm bận hoặc chưa phản hồi yêu cầu quét hàng hời."
+                : "Chưa kết nối với FM27.")
+          );
         }
       } catch (err) {
         setLiveResponse(null);
@@ -339,6 +355,8 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
       }
     },
     [
+      bridgeVersion,
+      connected,
       filter.mode,
       filter.maxAge,
       filter.minPa,
@@ -347,6 +365,32 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
       onFetchBargains,
     ]
   );
+
+  // Auto-scan once on mount (or reconnect false -> true) when connected to Bridge v6.0+
+  useEffect(() => {
+    const wasConnected = prevConnectedRef.current;
+    prevConnectedRef.current = connected;
+
+    if (!connected) {
+      autoScanTriggeredRef.current = false;
+      return;
+    }
+
+    const justReconnected = !wasConnected && connected;
+    if (justReconnected) {
+      autoScanTriggeredRef.current = false;
+    }
+
+    if (
+      isBridgeV6OrNewer(bridgeVersion) &&
+      (!hasTriggeredLive || justReconnected) &&
+      !loading &&
+      !autoScanTriggeredRef.current
+    ) {
+      autoScanTriggeredRef.current = true;
+      void handleRunScan();
+    }
+  }, [connected, bridgeVersion, hasTriggeredLive, loading, handleRunScan]);
 
   const handleToggleSort = (field: BargainSortField) => {
     setFilter((prev) => {
@@ -403,7 +447,7 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-accent-soft text-accent">
                 <Sparkles className="w-3.5 h-3.5" />
-                FM27 Studio v6.0
+                {bridgeState.versionBadgeLabel}
               </span>
               {effectiveGameDate && (
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium surface-elevated ink-secondary tabular-nums">
@@ -438,32 +482,32 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
             <button
               type="button"
               onClick={() => setSubView("hunter")}
-              className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
+              className={`h-8 px-3.5 rounded-lg text-xs font-semibold leading-none inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
                 subView === "hunter"
                   ? "bg-accent"
                   : "ink-secondary hover:ink-primary"
               }`}
             >
-              <Tag className="w-3.5 h-3.5" />
+              <Tag className="w-3.5 h-3.5 shrink-0" />
               Thợ săn Hàng Hời
             </button>
             <button
               type="button"
               onClick={() => setSubView("extended_db")}
-              className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
+              className={`h-8 px-3.5 rounded-lg text-xs font-semibold leading-none inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
                 subView === "extended_db"
                   ? "bg-accent"
                   : "ink-secondary hover:ink-primary"
               }`}
             >
-              <Database className="w-3.5 h-3.5" />
+              <Database className="w-3.5 h-3.5 shrink-0" />
               Kho Bảng Mở Rộng (16 bảng DB)
             </button>
           </div>
         </div>
 
-        {/* Non-intrusive v5.3 fallback banner */}
-        {subView === "hunter" && isUsingFallback && (
+        {/* Non-intrusive v5.3 fallback banner (ONLY on confirmed legacy bridge) */}
+        {subView === "hunter" && bridgeState.bannerKind === "legacy_v5" && (
           <div
             className={`rounded-xl px-3.5 py-2.5 flex items-center gap-2.5 text-xs ${
               dark
@@ -501,10 +545,14 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
               </div>
               <div className="flex items-baseline gap-2">
                 <span className="text-2xl font-extrabold tabular-nums ink-primary">
-                  {summary.totalCount}
+                  {bridgeState.isInitialScanning && activeResponse.scanned === 0
+                    ? "…"
+                    : summary.totalCount}
                 </span>
                 <span className="text-xs ink-muted tabular-nums">
-                  / {activeResponse.scanned.toLocaleString("vi-VN")} đã quét
+                  {bridgeState.isInitialScanning && activeResponse.scanned === 0
+                    ? "Đang quét trực tiếp..."
+                    : `/ ${activeResponse.scanned.toLocaleString("vi-VN")} đã quét`}
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -576,7 +624,7 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                       : ""}
                   </button>
                 ) : (
-                  <span>Quét với Bridge v6.0 để hiện phí phá vỡ</span>
+                  <span>{bridgeState.releaseClauseEmptySubtitle}</span>
                 )}
               </div>
             </div>
@@ -679,7 +727,7 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                     onClick={() =>
                       setFilter((prev) => ({ ...prev, mode: opt.id }))
                     }
-                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                    className={`h-8 px-3 rounded-xl text-xs font-semibold leading-none inline-flex items-center justify-center whitespace-nowrap transition-all cursor-pointer ${
                       active
                         ? "bg-accent"
                         : "surface-elevated ink-secondary hover:ink-primary"
@@ -691,14 +739,14 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
               })}
             </div>
 
-            {/* Compact Filter Controls */}
+            {/* Compact Filter Controls — strictly uniform h-9 (36px) across all inputs, selects & button */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-end">
               {/* Search Name / Club / Position */}
-              <div className="lg:col-span-3 space-y-1">
-                <label className="text-[11px] font-medium ink-muted block">
+              <div className="lg:col-span-3 space-y-1.5">
+                <label className="text-[11px] font-medium leading-4 ink-muted block">
                   Tìm tên, CLB, vị trí
                 </label>
-                <div className="surface-well rounded-xl px-3 py-2 flex items-center gap-2">
+                <div className="h-9 surface-well rounded-xl px-3 flex items-center gap-2">
                   <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
                   <input
                     type="text"
@@ -707,7 +755,7 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                       setFilter((prev) => ({ ...prev, query: e.target.value }))
                     }
                     placeholder="VD: Yamal, ST, Real Madrid..."
-                    className="w-full bg-transparent text-xs ink-primary placeholder:ink-muted"
+                    className="w-full h-full bg-transparent text-[12.5px] leading-none ink-primary placeholder:ink-muted outline-none"
                   />
                   {filter.query && (
                     <button
@@ -715,7 +763,7 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                       onClick={() =>
                         setFilter((prev) => ({ ...prev, query: "" }))
                       }
-                      className="ink-muted hover:ink-primary cursor-pointer"
+                      className="ink-muted hover:ink-primary inline-flex items-center justify-center shrink-0 cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -724,11 +772,11 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
               </div>
 
               {/* Max Age */}
-              <div className="lg:col-span-2 space-y-1">
-                <label className="text-[11px] font-medium ink-muted block">
+              <div className="lg:col-span-2 space-y-1.5">
+                <label className="text-[11px] font-medium leading-4 ink-muted block">
                   Tuổi tối đa
                 </label>
-                <div className="surface-well rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                <div className="h-9 surface-well rounded-xl px-3 flex items-center justify-between gap-2">
                   <input
                     type="number"
                     min={15}
@@ -742,18 +790,18 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                       }));
                     }}
                     placeholder="45"
-                    className="w-full bg-transparent text-xs font-semibold tabular-nums ink-primary"
+                    className="w-full h-full bg-transparent text-[12.5px] leading-none font-semibold tabular-nums ink-primary outline-none"
                   />
-                  <span className="text-[10px] ink-muted shrink-0">tuổi</span>
+                  <span className="text-[11px] leading-none ink-muted shrink-0">tuổi</span>
                 </div>
               </div>
 
               {/* Min PA */}
-              <div className="lg:col-span-2 space-y-1">
-                <label className="text-[11px] font-medium ink-muted block">
+              <div className="lg:col-span-2 space-y-1.5">
+                <label className="text-[11px] font-medium leading-4 ink-muted block">
                   PA tối thiểu
                 </label>
-                <div className="surface-well rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                <div className="h-9 surface-well rounded-xl px-3 flex items-center justify-between gap-2">
                   <input
                     type="number"
                     min={0}
@@ -767,18 +815,18 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                       }));
                     }}
                     placeholder="135"
-                    className="w-full bg-transparent text-xs font-semibold tabular-nums ink-primary"
+                    className="w-full h-full bg-transparent text-[12.5px] leading-none font-semibold tabular-nums ink-primary outline-none"
                   />
-                  <span className="text-[10px] ink-muted shrink-0">PA</span>
+                  <span className="text-[11px] leading-none ink-muted shrink-0">PA</span>
                 </div>
               </div>
 
               {/* Max Fee */}
-              <div className="lg:col-span-2 space-y-1">
-                <label className="text-[11px] font-medium ink-muted block">
+              <div className="lg:col-span-2 space-y-1.5">
+                <label className="text-[11px] font-medium leading-4 ink-muted block">
                   Ngân sách tối đa
                 </label>
-                <div className="surface-well rounded-xl px-2.5 py-2">
+                <div className="relative h-9 surface-well rounded-xl flex items-center">
                   <select
                     value={filter.maxFee}
                     onChange={(e) =>
@@ -787,7 +835,7 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                         maxFee: Number(e.target.value) || 0,
                       }))
                     }
-                    className="w-full bg-transparent text-xs font-semibold ink-primary cursor-pointer"
+                    className="w-full h-full appearance-none bg-transparent pl-3 pr-7 py-0 text-[12.5px] leading-none font-semibold ink-primary cursor-pointer outline-none"
                   >
                     {BUDGET_PRESETS.map((b) => (
                       <option
@@ -799,15 +847,16 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                       </option>
                     ))}
                   </select>
+                  <ChevronDown className="w-3.5 h-3.5 ink-muted pointer-events-none absolute right-2.5 shrink-0" />
                 </div>
               </div>
 
               {/* Contract Months */}
-              <div className="lg:col-span-1 space-y-1">
-                <label className="text-[11px] font-medium ink-muted block">
+              <div className="lg:col-span-1 space-y-1.5">
+                <label className="text-[11px] font-medium leading-4 ink-muted block">
                   Hạn HĐ
                 </label>
-                <div className="surface-well rounded-xl px-2 py-2">
+                <div className="relative h-9 surface-well rounded-xl flex items-center">
                   <select
                     value={filter.contractMonths}
                     onChange={(e) =>
@@ -816,7 +865,7 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                         contractMonths: Number(e.target.value) || 12,
                       }))
                     }
-                    className="w-full bg-transparent text-xs font-semibold ink-primary cursor-pointer"
+                    className="w-full h-full appearance-none bg-transparent pl-2.5 pr-6 py-0 text-[12.5px] leading-none font-semibold ink-primary cursor-pointer outline-none"
                   >
                     {CONTRACT_PRESETS.map((c) => (
                       <option
@@ -828,6 +877,7 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                       </option>
                     ))}
                   </select>
+                  <ChevronDown className="w-3.5 h-3.5 ink-muted pointer-events-none absolute right-2 shrink-0" />
                 </div>
               </div>
 
@@ -837,16 +887,16 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                   type="button"
                   disabled={loading}
                   onClick={() => handleRunScan()}
-                  className="w-full btn-primary rounded-xl px-4 py-2 text-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                  className="w-full h-9 btn-primary rounded-xl px-4 text-[12.5px] leading-none inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer disabled:opacity-50"
                 >
                   {loading ? (
                     <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                       Đang quét...
                     </>
                   ) : (
                     <>
-                      <Radar className="w-3.5 h-3.5" />
+                      <Radar className="w-3.5 h-3.5 shrink-0" />
                       Quét Hàng Hời
                     </>
                   )}
@@ -854,18 +904,34 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
               </div>
             </div>
 
-            {scanError && hasTriggeredLive && (
+            {bridgeState.bannerKind === "v6_error" && (
               <div
-                className={`rounded-xl px-3 py-2 text-xs flex items-center gap-2 ${
+                className={`rounded-xl px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2.5 ${
                   dark
-                    ? "bg-rose-500/14 text-rose-300"
-                    : "bg-rose-500/12 text-rose-700"
+                    ? "bg-rose-500/14 text-rose-200"
+                    : "bg-rose-500/12 text-rose-800"
                 }`}
               >
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>
-                  Bridge v6.0 chưa phản hồi ({scanError}). Đã tự động dùng dữ liệu phân tích dự phòng.
-                </span>
+                <div className="flex items-center gap-2 min-w-0">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span className="leading-relaxed">
+                    {scanError ||
+                      "Không thể hoàn tất quét hàng hời từ Bridge v6.0 lúc này."}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => handleRunScan()}
+                  className={`h-8 px-3 rounded-lg text-xs font-semibold leading-none inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 transition-colors ${
+                    dark
+                      ? "bg-rose-500/24 text-rose-100 hover:bg-rose-500/32"
+                      : "bg-rose-500/18 text-rose-900 hover:bg-rose-500/26"
+                  }`}
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+                  Thử quét lại
+                </button>
               </div>
             )}
           </div>
@@ -887,13 +953,34 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                 <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-accent-soft text-accent tabular-nums">
                   {displayItems.length} kết quả
                 </span>
+                {bridgeState.isInitialScanning && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium surface-well ink-secondary">
+                    <Loader2 className="w-3 h-3 animate-spin text-accent" />
+                    Đang quét trực tiếp từ FM27...
+                  </span>
+                )}
               </div>
               <span className="text-[11px] ink-muted">
                 Nhấn tiêu đề cột để sắp xếp • Nhấn vào cầu thủ để mở Trình sửa nhanh
               </span>
             </div>
 
-            {displayItems.length === 0 ? (
+            {bridgeState.isInitialScanning && displayItems.length === 0 ? (
+              <div className="py-14 px-6 text-center space-y-3">
+                <div className="w-12 h-12 rounded-2xl bg-accent-soft text-accent mx-auto flex items-center justify-center">
+                  <Loader2 className="w-6 h-6 animate-spin" />
+                </div>
+                <div className="space-y-1">
+                  <p className="text-sm font-semibold ink-primary">
+                    Đang quét hàng hời & điều khoản Release Clause...
+                  </p>
+                  <p className="text-xs ink-secondary max-w-md mx-auto">
+                    Đang đọc dữ liệu hợp đồng, phí phá vỡ ẩn và định giá thị trường trực tiếp từ{" "}
+                    <strong className="ink-primary">{bridgeState.versionBadgeLabel}</strong>.
+                  </p>
+                </div>
+              </div>
+            ) : displayItems.length === 0 ? (
               <div className="py-14 px-6 text-center space-y-3">
                 <div className="w-12 h-12 rounded-2xl surface-elevated mx-auto flex items-center justify-center ink-muted">
                   <Tag className="w-6 h-6" />
@@ -920,7 +1007,7 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                         maxFee: 0,
                       }))
                     }
-                    className="btn-tonal px-3.5 py-2 rounded-xl text-xs cursor-pointer"
+                    className="btn-tonal h-9 px-3.5 rounded-xl text-[12.5px] leading-none inline-flex items-center justify-center cursor-pointer"
                   >
                     Đặt lại bộ lọc
                   </button>
@@ -928,7 +1015,7 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                     type="button"
                     onClick={() => handleRunScan("all")}
                     disabled={loading}
-                    className="btn-primary px-4 py-2 rounded-xl text-xs cursor-pointer disabled:opacity-50"
+                    className="btn-primary h-9 px-4 rounded-xl text-[12.5px] leading-none inline-flex items-center justify-center cursor-pointer disabled:opacity-50"
                   >
                     Quét ngay
                   </button>
@@ -1397,7 +1484,7 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                     key={cat.id}
                     type="button"
                     onClick={() => setDbCategory(cat.id)}
-                    className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                    className={`h-8 px-3 rounded-lg text-[11px] font-semibold leading-none inline-flex items-center justify-center whitespace-nowrap transition-colors cursor-pointer ${
                       dbCategory === cat.id
                         ? "bg-accent"
                         : "ink-secondary hover:ink-primary"
@@ -1492,9 +1579,9 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
               </div>
             </div>
 
-            <div className="flex flex-col sm:flex-row gap-2.5">
-              <div className="surface-well rounded-xl px-3.5 py-2.5 flex items-center gap-2 flex-1">
-                <Search className="w-4 h-4 ink-muted shrink-0" />
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-end gap-2.5">
+              <div className="h-9 surface-well rounded-xl px-3.5 flex items-center gap-2 flex-1">
+                <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
                 <input
                   type="text"
                   value={dbQuery}
@@ -1503,13 +1590,13 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                     if (e.key === "Enter") handleSearchDb();
                   }}
                   placeholder={`Tìm kiếm trong bảng ${selectedTable.label} (VD: Old Trafford, Ballon d'Or, London...)`}
-                  className="w-full bg-transparent text-xs ink-primary placeholder:ink-muted"
+                  className="w-full h-full bg-transparent text-[12.5px] leading-none ink-primary placeholder:ink-muted outline-none"
                 />
                 {dbQuery && (
                   <button
                     type="button"
                     onClick={() => setDbQuery("")}
-                    className="ink-muted hover:ink-primary cursor-pointer"
+                    className="ink-muted hover:ink-primary inline-flex items-center justify-center shrink-0 cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1519,16 +1606,16 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                 type="button"
                 disabled={dbSearching || !onSearchExtendedDb || !connected}
                 onClick={handleSearchDb}
-                className="btn-primary px-5 py-2.5 rounded-xl text-xs inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 shrink-0"
+                className="h-9 btn-primary px-5 rounded-xl text-[12.5px] leading-none inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer disabled:opacity-50 shrink-0"
               >
                 {dbSearching ? (
                   <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                     Đang tìm...
                   </>
                 ) : (
                   <>
-                    <Search className="w-3.5 h-3.5" />
+                    <Search className="w-3.5 h-3.5 shrink-0" />
                     Tìm trong bảng
                   </>
                 )}

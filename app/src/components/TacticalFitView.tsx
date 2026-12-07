@@ -485,7 +485,7 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
             <button
               type="button"
               onClick={() => setExcludeUnavailable((v) => !v)}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-semibold cursor-pointer transition ${
+              className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-xl text-[12px] font-semibold whitespace-nowrap cursor-pointer transition ${
                 excludeUnavailable ? "bg-accent-soft text-accent" : "btn-tonal"
               }`}
             >
@@ -493,7 +493,7 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
               <span>Bỏ qua chấn thương/treo giò</span>
               {bestXI.unavailablePlayers.length > 0 && (
                 <span
-                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums ${
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums leading-none ${
                     dark
                       ? "bg-rose-500/22 text-rose-300"
                       : "bg-rose-500/15 text-rose-700"
@@ -508,7 +508,7 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
               <button
                 type="button"
                 onClick={() => setRoleOverrides({})}
-                className="btn-tonal inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-semibold cursor-pointer"
+                className="btn-tonal inline-flex items-center gap-1.5 h-9 px-3 rounded-xl text-[12px] font-semibold whitespace-nowrap cursor-pointer"
                 title="Khôi phục vai trò mặc định của sơ đồ"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
@@ -520,7 +520,7 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
               type="button"
               onClick={() => void handleScanTactics()}
               disabled={!connected || loading}
-              className="btn-primary inline-flex items-center gap-2 px-4 py-2 rounded-xl text-[12px] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              className="btn-primary inline-flex items-center gap-2 h-9 px-4 rounded-xl text-[12px] whitespace-nowrap cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {loading ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -543,7 +543,7 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
                 key={f.id}
                 type="button"
                 onClick={() => handleSelectFormation(f.id)}
-                className={`px-3 py-1.5 rounded-xl text-[12px] font-semibold transition cursor-pointer flex items-center gap-1.5 ${
+                className={`h-8 px-3 rounded-xl text-[12px] font-semibold transition cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap ${
                   active ? "bg-accent shadow-sm" : "btn-tonal"
                 }`}
               >
@@ -580,7 +580,7 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
 
         {/* KPI Summary Strip */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-          <div className="surface-well rounded-xl p-3 flex items-center justify-between gap-2">
+          <div className="surface-well h-full rounded-xl p-3 flex items-center justify-between gap-2">
             <div>
               <div className="text-[11px] font-semibold ink-muted uppercase tracking-wider">
                 Độ tương thích Best XI
@@ -604,7 +604,7 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
             </div>
           </div>
 
-          <div className="surface-well rounded-xl p-3 flex items-center justify-between gap-2">
+          <div className="surface-well h-full rounded-xl p-3 flex items-center justify-between gap-2">
             <div>
               <div className="text-[11px] font-semibold ink-muted uppercase tracking-wider">
                 CA trung bình XI
@@ -625,7 +625,7 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
             </div>
           </div>
 
-          <div className="surface-well rounded-xl p-3 flex items-center justify-between gap-2">
+          <div className="surface-well h-full rounded-xl p-3 flex items-center justify-between gap-2">
             <div>
               <div className="text-[11px] font-semibold ink-muted uppercase tracking-wider">
                 Vị trí đủ chiều sâu
@@ -650,7 +650,7 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
             </div>
           </div>
 
-          <div className="surface-well rounded-xl p-3 flex items-center justify-between gap-2">
+          <div className="surface-well h-full rounded-xl p-3 flex items-center justify-between gap-2">
             <div>
               <div className="text-[11px] font-semibold ink-muted uppercase tracking-wider">
                 Lỗ hổng cần bổ sung
@@ -1386,11 +1386,11 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
 
               <div className="flex flex-wrap items-center gap-2">
                 {/* Filter Pills */}
-                <div className="surface-well p-1 rounded-xl inline-flex items-center gap-1">
+                <div className="surface-well p-0.5 rounded-xl inline-flex items-center gap-0.5">
                   <button
                     type="button"
                     onClick={() => setDepthFilter("all")}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition ${
+                    className={`h-7 px-2.5 rounded-[10px] text-[11px] font-semibold inline-flex items-center cursor-pointer transition whitespace-nowrap ${
                       depthFilter === "all" ? "bg-accent" : "btn-ghost"
                     }`}
                   >
@@ -1399,7 +1399,7 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setDepthFilter("gaps")}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition ${
+                    className={`h-7 px-2.5 rounded-[10px] text-[11px] font-semibold inline-flex items-center cursor-pointer transition whitespace-nowrap ${
                       depthFilter === "gaps" ? "bg-accent" : "btn-ghost"
                     }`}
                   >
@@ -1419,7 +1419,7 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
                         : "slot"
                     )
                   }
-                  className="btn-tonal inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer"
+                  className="btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-xl text-[11px] font-semibold whitespace-nowrap cursor-pointer"
                 >
                   <ArrowUpDown className="w-3.5 h-3.5 text-accent" />
                   <span>

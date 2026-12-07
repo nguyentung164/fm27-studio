@@ -3158,7 +3158,6 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
           visibleCount={personCols.visibleCount}
           totalCount={personCols.totalCount}
           dark={dark}
-          compact
         />
       );
     }
@@ -3174,7 +3173,6 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
           visibleCount={clubCols.visibleCount}
           totalCount={clubCols.totalCount}
           dark={dark}
-          compact
         />
       );
     }
@@ -3194,7 +3192,6 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
         visibleCount={visCount}
         totalCount={toggleable.length}
         dark={dark}
-        compact
       />
     );
   };
@@ -4360,7 +4357,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
           /* ================= GLOBAL ENGINE SEARCH MODE ================= */
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
-              <div className="surface-well flex items-center gap-2 flex-1 min-w-[200px] h-8 px-2.5 rounded-lg">
+              <div className="surface-well flex items-center gap-2 flex-1 min-w-[200px] h-9 px-3 rounded-lg">
                 <Search className="w-3.5 h-3.5 text-accent shrink-0" />
                 <input
                   disabled={!connected || globalLoading}
@@ -4399,7 +4396,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                 disabled={!connected || globalLoading || !globalQuery.trim()}
                 title={!connected ? "Chưa kết nối FM27" : undefined}
                 onClick={() => runGlobalSearch()}
-                className="btn-primary inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg text-[12px] cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
+                className="btn-primary inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg text-[12px] cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 {globalLoading ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -4531,7 +4528,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                         type="button"
                         disabled={shortlistLoading || !connected}
                         onClick={() => handleSelectShortlistTab(sl.index)}
-                        className={`inline-flex items-center gap-1 h-6.5 px-2.5 rounded-full text-[11px] font-semibold transition cursor-pointer disabled:opacity-50 ${
+                        className={`inline-flex items-center gap-1 h-8 px-2.5 rounded-full text-[11px] font-semibold transition cursor-pointer disabled:opacity-50 ${
                           active
                             ? "bg-accent"
                             : "surface-elevated ink-secondary hover:ink-primary"
@@ -4744,7 +4741,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                 {/* Line 1: Unified Smart Input + Advanced Drawer Toggle + Reset */}
                 <div className="space-y-1.5">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <div className="flex-1 min-w-[240px] h-8.5 surface-well rounded-lg px-2.5 flex items-center gap-2">
+                    <div className="flex-1 min-w-[240px] h-9 surface-well rounded-lg px-2.5 flex items-center gap-2">
                       <Wand2 className="w-3.5 h-3.5 text-accent shrink-0" />
                       <input
                         disabled={loading}
@@ -4790,7 +4787,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                       type="button"
                       onClick={() => setAdvancedOpen((o) => !o)}
                       title="Hạn HĐ, lương tối đa, quốc tịch, giới tính, chỉ số ẩn & chỉ số lẻ"
-                      className={`inline-flex items-center gap-1.5 h-8.5 px-2.5 rounded-lg text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                      className={`inline-flex items-center gap-1.5 h-9 px-2.5 rounded-lg text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
                         advancedOpen || advancedFilterCount > 0
                           ? "bg-accent-soft text-accent"
                           : "surface-card ink-primary hover:bg-[var(--bg-card-hover)]"
@@ -4817,7 +4814,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                         type="button"
                         disabled={loading}
                         onClick={resetScoutFilters}
-                        className="btn-ghost inline-flex items-center gap-1 h-8.5 px-2.5 rounded-lg text-[11.5px] font-medium cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-40"
+                        className="btn-ghost inline-flex items-center gap-1 h-9 px-2.5 rounded-lg text-[11.5px] font-medium cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-40"
                       >
                         <RotateCcw className="w-3 h-3" />
                         Xóa lọc
@@ -4867,7 +4864,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                           type="button"
                           disabled={loading}
                           onClick={() => applyScoutPreset(preset)}
-                          className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-full text-[11px] font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                          className={`inline-flex items-center gap-1 h-8 px-2.5 rounded-full text-[11px] font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-50 ${
                             active
                               ? "bg-accent"
                               : "surface-card ink-secondary hover:ink-primary"
@@ -4901,7 +4898,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                                 role: opt.id,
                               }))
                             }
-                            className={`h-6.5 px-2 rounded-[6px] text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                            className={`h-7 px-2 rounded-[6px] text-[11px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center ${
                               active
                                 ? "surface-card ink-primary"
                                 : "ink-secondary hover:ink-primary"
@@ -4922,7 +4919,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                           freeAgent: !prev.freeAgent,
                         }))
                       }
-                      className={`h-7.5 px-2.5 rounded-lg text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                      className={`h-8 px-2.5 rounded-lg text-[11px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center ${
                         scoutFilters.freeAgent
                           ? "bg-accent-soft text-accent"
                           : "surface-well ink-secondary hover:ink-primary"
@@ -4935,7 +4932,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
 
                 {/* Line 3: Core Numeric & Position Criteria + Active NL/Attr Summary Chips */}
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <div className="surface-well flex items-center gap-1.5 h-7.5 px-2 rounded-lg">
+                  <div className="surface-well flex items-center gap-1.5 h-8 px-2.5 rounded-lg">
                     <span className="text-[10.5px] font-medium ink-muted whitespace-nowrap">
                       Tuổi ≤
                     </span>
@@ -4978,7 +4975,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                     />
                   </div>
 
-                  <div className="surface-well flex items-center gap-1.5 h-7.5 px-2 rounded-lg">
+                  <div className="surface-well flex items-center gap-1.5 h-8 px-2.5 rounded-lg">
                     <span className="text-[10.5px] font-medium ink-muted whitespace-nowrap">
                       CA ≥
                     </span>
@@ -5017,7 +5014,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                     />
                   </div>
 
-                  <div className="surface-well flex items-center gap-1.5 h-7.5 px-2 rounded-lg">
+                  <div className="surface-well flex items-center gap-1.5 h-8 px-2.5 rounded-lg">
                     <span className="text-[10.5px] font-medium ink-muted whitespace-nowrap">
                       PA ≥
                     </span>
@@ -5057,7 +5054,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                   </div>
 
                   <div
-                    className="surface-well flex items-center gap-1.5 h-7.5 px-2 rounded-lg"
+                    className="surface-well flex items-center gap-1.5 h-8 px-2.5 rounded-lg"
                     title="Dư địa phát triển tối thiểu (PA − CA)"
                   >
                     <span className="text-[10.5px] font-medium ink-muted whitespace-nowrap">
@@ -5102,7 +5099,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                     />
                   </div>
 
-                  <div className="surface-well flex items-center gap-1.5 h-7.5 px-2 rounded-lg">
+                  <div className="surface-well flex items-center gap-1.5 h-8 px-2.5 rounded-lg">
                     <span className="text-[10.5px] font-medium ink-muted whitespace-nowrap">
                       Vị trí
                     </span>
@@ -5228,7 +5225,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                                     contractExpiringMonths: opt.val,
                                   }))
                                 }
-                                className={`h-6.5 px-2 rounded-[6px] text-[10.5px] font-semibold transition cursor-pointer ${
+                                className={`h-7 px-2 rounded-[6px] text-[10.5px] font-semibold transition cursor-pointer inline-flex items-center ${
                                   active
                                     ? "surface-card ink-primary"
                                     : "ink-secondary hover:ink-primary"
@@ -5249,7 +5246,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                                 contractExpiringMonths: "",
                               }))
                             }
-                            className="inline-flex items-center gap-1 h-6.5 px-2 rounded-full bg-accent-soft text-accent text-[10.5px] font-semibold cursor-pointer"
+                            className="inline-flex items-center gap-1 h-8 px-2.5 rounded-full bg-accent-soft text-accent text-[10.5px] font-semibold cursor-pointer"
                           >
                             ≤ {scoutFilters.contractExpiringMonths} tháng
                             <X className="w-3 h-3" />
@@ -5257,7 +5254,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                         )}
                       </div>
 
-                      <div className="surface-well flex items-center gap-1.5 h-7.5 px-2 rounded-lg">
+                      <div className="surface-well flex items-center gap-1.5 h-8 px-2.5 rounded-lg">
                         <span className="text-[10.5px] font-medium ink-muted whitespace-nowrap">
                           Lương ≤
                         </span>
@@ -5307,7 +5304,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                         />
                       </div>
 
-                      <div className="surface-well flex items-center gap-1.5 h-7.5 px-2 rounded-lg">
+                      <div className="surface-well flex items-center gap-1.5 h-8 px-2.5 rounded-lg">
                         <span className="text-[10.5px] font-medium ink-muted whitespace-nowrap">
                           Quốc tịch
                         </span>
@@ -5362,7 +5359,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                                     gender: g.id,
                                   }))
                                 }
-                                className={`h-6.5 px-2 rounded-[6px] text-[10.5px] font-semibold transition cursor-pointer ${
+                                className={`h-7 px-2 rounded-[6px] text-[10.5px] font-semibold transition cursor-pointer inline-flex items-center ${
                                   active
                                     ? "surface-card ink-primary"
                                     : "ink-secondary hover:ink-primary"
@@ -5408,7 +5405,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                       ).map((item) => (
                         <div
                           key={item.field}
-                          className="surface-well flex items-center gap-1.5 h-7.5 px-2 rounded-lg"
+                          className="surface-well flex items-center gap-1.5 h-8 px-2.5 rounded-lg"
                         >
                           <span className="text-[10.5px] font-medium ink-muted whitespace-nowrap">
                             {item.label}
@@ -5466,13 +5463,13 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                         Chỉ số lẻ:
                       </span>
 
-                      <div className="surface-well flex items-center h-7.5 px-2 rounded-lg">
+                      <div className="surface-well flex items-center h-8 px-2.5 rounded-lg">
                         <select
                           disabled={loading}
                           value={attrPickerKey}
                           onChange={(e) => setAttrPickerKey(e.target.value)}
                           style={{ colorScheme: dark ? "dark" : "light" }}
-                          className="bg-transparent outline-none text-[11.5px] font-semibold ink-primary pr-1 cursor-pointer disabled:opacity-50"
+                          className="h-full py-0 bg-transparent outline-none text-[11.5px] font-semibold ink-primary pr-1 cursor-pointer disabled:opacity-50"
                           aria-label="Chọn chỉ số cầu thủ"
                         >
                           {ATTR_CATEGORY_GROUPS.map((grp) => (
@@ -5497,7 +5494,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                         </select>
                       </div>
 
-                      <div className="surface-well flex items-center gap-1 h-7.5 px-2 rounded-lg">
+                      <div className="surface-well flex items-center gap-1 h-8 px-2.5 rounded-lg">
                         <span className="text-[11px] font-bold ink-muted">
                           ≥
                         </span>
@@ -5534,7 +5531,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                         type="button"
                         disabled={loading}
                         onClick={handleAddAttrRule}
-                        className="bg-accent-soft text-accent hover:opacity-90 inline-flex items-center gap-1 h-7.5 px-2.5 rounded-lg text-[11.5px] font-semibold transition cursor-pointer disabled:opacity-45"
+                        className="bg-accent-soft text-accent hover:opacity-90 inline-flex items-center gap-1 h-8 px-2.5 rounded-lg text-[11.5px] font-semibold transition cursor-pointer disabled:opacity-45"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         Thêm
@@ -5646,7 +5643,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                         key={c.id}
                         type="button"
                         onClick={() => setChipFilter(c.id)}
-                        className={`inline-flex items-center gap-1 h-6.5 px-2.5 rounded-full text-[11px] font-semibold transition cursor-pointer ${
+                        className={`inline-flex items-center gap-1 h-8 px-2.5 rounded-full text-[11px] font-semibold transition cursor-pointer ${
                           active
                             ? "bg-accent-soft text-accent"
                             : "btn-tonal ink-secondary"
@@ -5722,7 +5719,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
             type="button"
             disabled={!connected}
             onClick={onLoadViewed}
-            className="btn-primary inline-flex items-center gap-1.5 h-7.5 px-3 rounded-lg text-[11.5px] cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
+            className="btn-primary inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[11.5px] cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
           >
             <Eye className="w-3.5 h-3.5" />
             Đọc màn hình
@@ -5747,7 +5744,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                       if (!connected) return;
                       onOpenRef(item.refKey, item.kind, item.name, item.uid);
                     }}
-                    className="surface-elevated hover:bg-[var(--bg-elevated-hover)] rounded-xl px-3 py-2 text-left transition-all duration-150 hover:-translate-y-[1px] cursor-pointer group min-w-0 flex flex-col justify-between gap-1 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:translate-y-0"
+                    className="surface-elevated hover:bg-[var(--bg-elevated-hover)] h-full rounded-xl px-3 py-2 text-left transition-all duration-150 hover:-translate-y-[1px] cursor-pointer group min-w-0 flex flex-col justify-between gap-1 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:translate-y-0"
                   >
                     {/* Row 1: Entity Avatar/Logo + Name + Kind Pill */}
                     <div className="flex items-center justify-between gap-1.5 min-w-0">

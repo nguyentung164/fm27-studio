@@ -43,6 +43,7 @@ export interface ClubAuditIssue {
 }
 
 export interface ClubAuditReport {
+  hasData: boolean;
   healthScore: number;
   grade: "A+" | "A" | "B" | "C" | "D";
   summary: {
@@ -174,8 +175,9 @@ export function computeClubAuditReport(
 
   if (source.length === 0) {
     return {
-      healthScore: 100,
-      grade: "A+",
+      hasData: false,
+      healthScore: 0,
+      grade: "D",
       summary: {
         critical: 0,
         warning: 0,
@@ -543,6 +545,7 @@ export function computeClubAuditReport(
       : Math.max(10, Math.min(100, Math.round(100 - totalPenalty)));
 
   return {
+    hasData: true,
     healthScore,
     grade: scoreToGrade(healthScore),
     summary: {

@@ -809,15 +809,18 @@ export const SpotlightModal: React.FC<SpotlightModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[9vh] px-4 bg-black/55 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-start justify-center pt-[9vh] pb-4 px-4 bg-black/55 backdrop-blur-sm"
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Tìm kiếm nhanh FM27 Studio Spotlight"
         onClick={(e) => e.stopPropagation()}
-        className="animate-enter surface-modal w-full max-w-[540px] rounded-2xl overflow-hidden"
+        className="animate-enter surface-modal w-full max-w-[540px] max-h-[82vh] flex flex-col rounded-2xl overflow-hidden"
       >
         {/* Search Input Header */}
-        <div className="p-2.5 pb-1.5">
+        <div className="p-2.5 pb-1.5 shrink-0">
           <div className="surface-well flex items-center gap-2.5 px-3 h-10 rounded-xl">
             <Search className="w-4 h-4 text-accent shrink-0" />
             <input
@@ -838,7 +841,7 @@ export const SpotlightModal: React.FC<SpotlightModalProps> = ({
         </div>
 
         {/* Results List */}
-        <div className="max-h-[385px] overflow-y-auto px-2.5 pb-2.5 space-y-2">
+        <div className="flex-1 min-h-0 max-h-[385px] overflow-y-auto px-2.5 pb-2.5 space-y-2">
           {rows.length === 0 ? (
             <div className="py-10 px-4 text-center space-y-1.5">
               <div className="w-9 h-9 rounded-xl surface-elevated mx-auto flex items-center justify-center ink-muted">
@@ -965,7 +968,7 @@ export const SpotlightModal: React.FC<SpotlightModalProps> = ({
         </div>
 
         {/* Sleek Keyboard Hint Footer */}
-        <div className="surface-well px-3.5 py-1.5 flex items-center justify-between text-[10.5px] ink-muted">
+        <div className="surface-well px-3.5 py-2 flex items-center justify-between text-[10.5px] ink-muted shrink-0 rounded-b-2xl">
           <div className="flex items-center gap-3">
             <span className="inline-flex items-center gap-1">
               <kbd className="surface-elevated px-1 py-0.5 rounded text-[9.5px] font-mono-code leading-none">

@@ -2,9 +2,12 @@ import { describe, it, expect } from "vitest";
 import { classifyPositionGroup } from "../../components/charts/SquadAgeCurveChart";
 import { computeBargainSweetSpot } from "../../components/charts/BargainScatterChart";
 import {
+  PIZZA_SVG_GEOMETRY,
   benchmarkPercentile,
   cohortPercentile,
   computePizzaData,
+  computePizzaLabelPlacements,
+  computeSectorSummaries,
 } from "../../components/charts/AttributePizzaChart";
 import { computeWageRegression } from "../../components/charts/WageValueScatterChart";
 import {
@@ -202,6 +205,124 @@ describe("AttributePizzaChart — Percentiles & Vietnamese FM27 extraction", () 
     expect(gkData.isGk).toBe(true);
     expect(gkData.slices).toHaveLength(12);
     expect(gkData.slices.every((s) => s.rawValue > 0)).toBe(true);
+  });
+
+  it("places all 12 dual-line Vietnamese pizza labels inside viewBox with zero overlap and clean halo clearance", () => {
+    const placements = computePizzaLabelPlacements(12);
+    expect(placements).toHaveLength(12);
+
+    const { vbW, vbH, cx, cy, haloR } = PIZZA_SVG_GEOMETRY;
+    const sampleLabels = [
+      "Dứt điểm",
+      "Bình tĩnh",
+      "Chạy chỗ",
+      "Rê bóng",
+      "Chuyền bóng",
+      "Tầm nhìn",
+      "Bước một",
+      "Kỹ thuật",
+      "Tắc bóng",
+      "Chọn vị trí",
+      "Tốc độ",
+      "Sức bền",
+    ];
+
+    const boxes = placements.map((p, idx) => {
+      expect(Number.isFinite(p.x)).toBe(true);
+      expect(Number.isFinite(p.yName)).toBe(true);
+      expect(Number.isFinite(p.yMetric)).toBe(true);
+
+      const estWidth = Math.max(58, sampleLabels[idx].length * 7.2);
+      const left = p.textAnchor === "start" ? p.x : p.x - estWidth;
+      const right = left + estWidth;
+      const top = p.yName - 10.5;
+      const bottom = p.yMetric + 3.5;
+
+      // Must fit strictly inside viewBox with breathing room
+      expect(left).toBeGreaterThanOrEqual(4);
+      expect(right).toBeLessThanOrEqual(vbW - 4);
+      expect(top).toBeGreaterThanOrEqual(4);
+      expect(bottom).toBeLessThanOrEqual(vbH - 4);
+
+      // Anchor corner closest to center must clear the outer domain halo arc
+      const closestX = Math.max(left, Math.min(cx, right));
+      const closestY = Math.max(top, Math.min(cy, bottom));
+      const distToCenter = Math.hypot(closestX - cx, closestY - cy);
+      expect(distToCenter).toBeGreaterThan(haloR + 4);
+
+      return { left, right, top, bottom };
+    });
+
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        const overlaps = !(
+          boxes[i].right <= boxes[j].left ||
+          boxes[i].left >= boxes[j].right ||
+          boxes[i].bottom <= boxes[j].top ||
+          boxes[i].top >= boxes[j].bottom
+        );
+        expect(overlaps).toBe(false);
+      }
+    }
+  });
+
+  it("computes 3-domain tactical summaries including opponent comparison deltas", () => {
+    const entityA: EntityResponse = {
+      kind: "person",
+      isPlayer: true,
+      uid: 10,
+      refKey: "player:10",
+      name: "Player A",
+      fields: [
+        makeAttrField("Dứt điểm", 16),
+        makeAttrField("Bình tĩnh", 16, "Chỉ số tinh thần"),
+        makeAttrField("Di chuyển không bóng", 16, "Chỉ số tinh thần"),
+        makeAttrField("Rê bóng", 16),
+        makeAttrField("Chuyền bóng", 14),
+        makeAttrField("Tầm nhìn", 14, "Chỉ số tinh thần"),
+        makeAttrField("Bước một", 14),
+        makeAttrField("Kỹ thuật", 14),
+        makeAttrField("Tắc bóng", 10),
+        makeAttrField("Chọn vị trí", 10, "Chỉ số tinh thần"),
+        makeAttrField("Tốc độ", 14, "Chỉ số thể chất"),
+        makeAttrField("Sức bền", 14, "Chỉ số thể chất"),
+      ],
+    };
+
+    const entityB: EntityResponse = {
+      kind: "person",
+      isPlayer: true,
+      uid: 11,
+      refKey: "player:11",
+      name: "Player B",
+      fields: [
+        makeAttrField("Dứt điểm", 12),
+        makeAttrField("Bình tĩnh", 12, "Chỉ số tinh thần"),
+        makeAttrField("Di chuyển không bóng", 12, "Chỉ số tinh thần"),
+        makeAttrField("Rê bóng", 12),
+        makeAttrField("Chuyền bóng", 16),
+        makeAttrField("Tầm nhìn", 16, "Chỉ số tinh thần"),
+        makeAttrField("Bước một", 16),
+        makeAttrField("Kỹ thuật", 16),
+        makeAttrField("Tắc bóng", 10),
+        makeAttrField("Chọn vị trí", 10, "Chỉ số tinh thần"),
+        makeAttrField("Tốc độ", 14, "Chỉ số thể chất"),
+        makeAttrField("Sức bền", 14, "Chỉ số thể chất"),
+      ],
+    };
+
+    const pizza = computePizzaData({
+      entity: entityA,
+      compareEntity: entityB,
+      isGoalkeeper: false,
+    });
+    const summaries = computeSectorSummaries(pizza.sectors, pizza.slices);
+    expect(summaries).toHaveLength(3);
+    expect(summaries[0].avgRaw).toBeCloseTo(16, 4);
+    expect(summaries[0].compareAvgRaw).toBeCloseTo(12, 4);
+    expect(summaries[0].avgPct).toBeGreaterThan(summaries[0].compareAvgPct!);
+    expect(summaries[1].avgPct).toBeLessThan(summaries[1].compareAvgPct!);
+    expect(summaries[2].avgPct).toBe(summaries[2].compareAvgPct);
   });
 });
 

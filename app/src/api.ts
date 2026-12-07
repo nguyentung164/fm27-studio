@@ -982,18 +982,28 @@ export const bridgeApi = {
       }
     }
 
-    const res = await fetchJson<SetFieldResponse>("/api/field/set", {
+    const res = await fetchJson<SetFieldResponse & { errorCode?: string }>("/api/field/set", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: liveId, value: String(value) }),
     });
-    if (res.ok && meta) {
+    const resOk = Boolean(res.ok);
+    const resCode =
+      (typeof res.code === "string" && res.code.trim() ? res.code.trim() : undefined) ??
+      (typeof res.errorCode === "string" && res.errorCode.trim()
+        ? res.errorCode.trim()
+        : undefined);
+    const resError =
+      typeof res.error === "string" && res.error.trim() ? res.error.trim() : undefined;
+    if (resOk && meta) {
       writtenRefKeysSinceLoad.add(meta.refKey);
     }
     return {
       ...res,
+      ok: resOk,
       id,
-      code: res.code,
+      code: resCode,
+      error: resError,
       value:
         res.value !== undefined
           ? normalizeReadbackValue(res.value)
@@ -1103,9 +1113,10 @@ export const bridgeApi = {
       const res = await fetchJson<{
         ok?: boolean;
         code?: string;
+        errorCode?: string;
         applied?: number;
         total?: number;
-        results?: BatchSetFieldResultItem[];
+        results?: Array<BatchSetFieldResultItem & { errorCode?: string }>;
         error?: string;
       }>("/api/fields/batch", {
         method: "POST",
@@ -1113,22 +1124,57 @@ export const bridgeApi = {
         body: JSON.stringify({ edits: payloadEdits }),
       });
 
-      if (res.error && !Array.isArray(res.results) && !res.code) {
-        throw new Error(res.error);
-      }
-      if (!firstCode && res.code) firstCode = res.code;
-      if (!firstError && res.error) firstError = res.error;
+      const topCode =
+        (typeof res.code === "string" && res.code.trim() ? res.code.trim() : undefined) ??
+        (typeof res.errorCode === "string" && res.errorCode.trim()
+          ? res.errorCode.trim()
+          : undefined);
+      const topError =
+        typeof res.error === "string" && res.error.trim() ? res.error.trim() : undefined;
 
-      const waveResults: BatchSetFieldResultItem[] = (res.results ?? []).map(
-        (r) => ({
-          ...r,
-          id: origIdByLiveId.get(r.id) ?? r.id,
-          code: r.code,
-          value: normalizeReadbackValue(r.value),
-          displayValue:
-            r.displayValue !== undefined ? String(r.displayValue) : undefined,
-        })
-      );
+      if (topError && !Array.isArray(res.results) && !topCode) {
+        throw new Error(topError);
+      }
+      if (!firstCode && topCode) firstCode = topCode;
+      if (!firstError && topError) firstError = topError;
+
+      const rawWaveResults = Array.isArray(res.results) ? res.results : [];
+      const waveResults: BatchSetFieldResultItem[] =
+        rawWaveResults.length > 0
+          ? rawWaveResults.map((r) => {
+              const itemOk = Boolean(r.ok);
+              const itemCode =
+                (typeof r.code === "string" && r.code.trim() ? r.code.trim() : undefined) ??
+                (typeof r.errorCode === "string" && r.errorCode.trim()
+                  ? r.errorCode.trim()
+                  : undefined);
+              const itemError =
+                typeof r.error === "string" && r.error.trim()
+                  ? r.error.trim()
+                  : undefined;
+              if (!firstCode && itemCode) firstCode = itemCode;
+              if (!firstError && !itemOk && itemError) firstError = itemError;
+              return {
+                ...r,
+                ok: itemOk,
+                id: origIdByLiveId.get(r.id) ?? r.id,
+                code: itemCode,
+                error: itemError,
+                value: normalizeReadbackValue(r.value),
+                displayValue:
+                  r.displayValue !== undefined ? String(r.displayValue) : undefined,
+              };
+            })
+          : !res.ok
+          ? wave.map((e) => ({
+              id: e.id,
+              ok: false,
+              code: topCode,
+              value: "",
+              displayValue: "",
+              error: topError,
+            }))
+          : [];
       totalApplied += res.applied ?? waveResults.filter((r) => r.ok).length;
       allResults.push(...waveResults);
     }
@@ -1163,9 +1209,10 @@ export const bridgeApi = {
         body.value = String(payload);
       }
     }
-    if (options?.canonical !== undefined) {
-      body.canonical = Boolean(options.canonical);
-    }
+    // [v6.0.7] Every FM27 ActionID requires canonical GameReference.Action -> EventFmxDoAction execution
+    // (0/235 ActionID values overlap with InteropEventIDs). Default to canonical: true unless explicitly disabled.
+    body.canonical =
+      options?.canonical !== undefined ? Boolean(options.canonical) : true;
     if (
       options?.choiceIndex !== undefined &&
       Number.isFinite(options.choiceIndex)

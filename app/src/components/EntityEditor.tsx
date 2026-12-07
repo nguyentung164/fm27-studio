@@ -2579,20 +2579,28 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     return (
       <div
         key={f.id}
-        className={`surface-card rounded-xl p-2.5 flex flex-col gap-1.5 transition min-w-0 ${
+        className={`surface-card rounded-xl h-full p-2.5 flex flex-col justify-between gap-1.5 transition min-w-0 ${
           isDirty ? "field-dirty" : vaultRec ? "field-vault-modified" : ""
-        }`}
+        } ${f.isReadOnly ? "opacity-75" : ""}`}
       >
         {/* Top Row: Title + Freeze/Vault + Inline Stepper/Input */}
         <div className="flex items-center justify-between gap-1.5 min-w-0">
           <div className="flex items-center gap-1 min-w-0 flex-1">
             <span
               className="text-[12px] font-semibold ink-primary truncate"
-              title={f.name}
+              title={f.isReadOnly ? `${f.name} — Trường này bị FM27 khóa (chỉ đọc)` : f.name}
             >
               {f.name}
             </span>
-            {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+            {f.isReadOnly && (
+              <span
+                title="Trường này bị FM27 khóa (chỉ đọc)"
+                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full surface-well text-[9.5px] font-semibold ink-muted shrink-0 leading-none"
+              >
+                <Lock className="w-2.5 h-2.5 shrink-0" />
+                <span>Chỉ đọc</span>
+              </span>
+            )}
             {vaultRec && (
               <button
                 type="button"
@@ -2670,7 +2678,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 type="button"
                 onClick={handleStepDown}
                 aria-label={`Giảm ${f.name}`}
-                className="btn-tonal w-5 h-5 rounded-md flex items-center justify-center cursor-pointer"
+                className="btn-tonal w-6 h-6 rounded-md flex items-center justify-center cursor-pointer"
               >
                 <Minus className="w-2.5 h-2.5" />
               </button>
@@ -2680,14 +2688,17 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
               inputMode="numeric"
               disabled={f.isReadOnly}
               value={displayVal}
+              title={f.isReadOnly ? "Trường này bị FM27 khóa (chỉ đọc)" : undefined}
               onFocus={() => handleNumericInputFocus(f)}
               onChange={(e) => handleNumericInputChange(f, e.target.value)}
               onKeyDown={handleNumericInputKeyDown}
               onBlur={() =>
                 handleNumericInputBlur(f, val, minVal, maxVal, isDynamicPa)
               }
-              className={`surface-well w-11 h-6 px-1 text-center text-[12.5px] font-bold tabular-nums rounded-md outline-none disabled:opacity-55 ${
-                isDynamicPa && displayNum < 0
+              className={`surface-well w-11 h-6 px-1 text-center text-[12.5px] font-bold tabular-nums rounded-md outline-none disabled:opacity-55 disabled:cursor-not-allowed ${
+                f.isReadOnly
+                  ? "ink-muted"
+                  : isDynamicPa && displayNum < 0
                   ? dark
                     ? "text-[#38bdf8]"
                     : "text-[#0369a1]"
@@ -2699,7 +2710,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 type="button"
                 onClick={handleStepUp}
                 aria-label={`Tăng ${f.name}`}
-                className="btn-tonal w-5 h-5 rounded-md flex items-center justify-center cursor-pointer"
+                className="btn-tonal w-6 h-6 rounded-md flex items-center justify-center cursor-pointer"
               >
                 <Plus className="w-2.5 h-2.5" />
               </button>
@@ -2745,11 +2756,11 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
             }}
             title={
               f.isReadOnly
-                ? undefined
+                ? "Trường này bị FM27 khóa (chỉ đọc)"
                 : `Kéo trực tiếp (${barMin}–${barMax})`
             }
             className={`flex-1 py-1 touch-none ${
-              f.isReadOnly ? "" : "cursor-ew-resize"
+              f.isReadOnly ? "cursor-not-allowed opacity-45" : "cursor-ew-resize"
             }`}
           >
             <div className="h-1.5 rounded-full overflow-hidden surface-well">
@@ -2759,11 +2770,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 }`}
                 style={{
                   width: `${pct}%`,
-                  backgroundColor: barTone(
-                    Math.max(barMin, displayNum),
-                    barMin,
-                    barMax
-                  ),
+                  backgroundColor: f.isReadOnly
+                    ? "var(--ink-muted)"
+                    : barTone(Math.max(barMin, displayNum), barMin, barMax),
                 }}
               />
             </div>
@@ -2828,17 +2837,25 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         key={f.id}
         className={`surface-card rounded-xl h-full p-2.5 flex flex-col justify-between gap-1.5 transition min-w-0 ${
           isDirty ? "field-dirty" : vaultRec ? "field-vault-modified" : ""
-        }`}
+        } ${f.isReadOnly ? "opacity-75" : ""}`}
       >
         <div className="flex items-center justify-between gap-1.5 min-w-0">
           <div className="flex items-center gap-1 min-w-0 flex-1">
             <span
               className="text-[12px] font-semibold ink-primary truncate"
-              title={f.name}
+              title={f.isReadOnly ? `${f.name} — Trường này bị FM27 khóa (chỉ đọc)` : f.name}
             >
               {f.name}
             </span>
-            {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+            {f.isReadOnly && (
+              <span
+                title="Trường này bị FM27 khóa (chỉ đọc)"
+                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full surface-well text-[9.5px] font-semibold ink-muted shrink-0 leading-none"
+              >
+                <Lock className="w-2.5 h-2.5 shrink-0" />
+                <span>Chỉ đọc</span>
+              </span>
+            )}
             {vaultRec && (
               <button
                 type="button"
@@ -2916,7 +2933,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 type="button"
                 onClick={handleStepDown}
                 aria-label={`Giảm ${f.name}`}
-                className="btn-tonal w-5 h-5 rounded-md flex items-center justify-center cursor-pointer"
+                className="btn-tonal w-6 h-6 rounded-md flex items-center justify-center cursor-pointer"
               >
                 <Minus className="w-2.5 h-2.5" />
               </button>
@@ -2926,23 +2943,23 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
               inputMode="numeric"
               disabled={f.isReadOnly}
               value={displayVal}
+              title={f.isReadOnly ? "Trường này bị FM27 khóa (chỉ đọc)" : undefined}
               onFocus={() => handleNumericInputFocus(f)}
               onChange={(e) => handleNumericInputChange(f, e.target.value)}
               onKeyDown={handleNumericInputKeyDown}
               onBlur={() => handleNumericInputBlur(f, val, minVal, maxVal)}
-              className={`surface-well w-[58px] h-6 px-1 text-center text-[12px] font-bold tabular-nums rounded-md outline-none disabled:opacity-55 ${numTone(
-                Math.max(minVal, displayNum),
-                minVal,
-                maxVal,
-                dark
-              )}`}
+              className={`surface-well w-[58px] h-6 px-1 text-center text-[12px] font-bold tabular-nums rounded-md outline-none disabled:opacity-55 disabled:cursor-not-allowed ${
+                f.isReadOnly
+                  ? "ink-muted"
+                  : numTone(Math.max(minVal, displayNum), minVal, maxVal, dark)
+              }`}
             />
             {!f.isReadOnly && (
               <button
                 type="button"
                 onClick={handleStepUp}
                 aria-label={`Tăng ${f.name}`}
-                className="btn-tonal w-5 h-5 rounded-md flex items-center justify-center cursor-pointer"
+                className="btn-tonal w-6 h-6 rounded-md flex items-center justify-center cursor-pointer"
               >
                 <Plus className="w-2.5 h-2.5" />
               </button>
@@ -2997,11 +3014,11 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
             }}
             title={
               f.isReadOnly
-                ? undefined
+                ? "Trường này bị FM27 khóa (chỉ đọc)"
                 : `Kéo trực tiếp (${minVal.toLocaleString("en-US")}–${maxVal.toLocaleString("en-US")})`
             }
             className={`flex-1 py-1 touch-none ${
-              f.isReadOnly ? "" : "cursor-ew-resize"
+              f.isReadOnly ? "cursor-not-allowed opacity-45" : "cursor-ew-resize"
             }`}
           >
             <div className="h-1.5 rounded-full overflow-hidden surface-well">
@@ -3011,11 +3028,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 }`}
                 style={{
                   width: `${pct}%`,
-                  backgroundColor: barTone(
-                    Math.max(minVal, displayNum),
-                    minVal,
-                    maxVal
-                  ),
+                  backgroundColor: f.isReadOnly
+                    ? "var(--ink-muted)"
+                    : barTone(Math.max(minVal, displayNum), minVal, maxVal),
                 }}
               />
             </div>
@@ -3063,19 +3078,33 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     return (
       <div
         key={f.id}
+        title={f.isReadOnly ? "Trường này bị FM27 khóa (chỉ đọc)" : undefined}
         className={`group row-zebra row-interactive rounded-lg flex items-center gap-2 px-1.5 py-1 min-h-[26px] transition-colors ${
           isDirty ? "field-dirty" : vaultRec ? "field-vault-modified" : ""
-        }`}
+        } ${f.isReadOnly ? "opacity-70" : ""}`}
       >
         {/* Name + Vault Original + Freeze Conflict / Subtle Hover Freeze */}
         <div className="flex items-center gap-1 w-[108px] xl:w-[134px] shrink-0 min-w-0">
           <span
-            className="text-[12px] font-medium ink-primary truncate"
-            title={`${f.name}${f.path ? ` — ${cleanPathLabel(f.path)}` : ""}`}
+            className={`text-[12px] font-medium truncate ${
+              f.isReadOnly ? "ink-secondary" : "ink-primary"
+            }`}
+            title={
+              f.isReadOnly
+                ? `${f.name} — Trường này bị FM27 khóa (chỉ đọc)`
+                : `${f.name}${f.path ? ` — ${cleanPathLabel(f.path)}` : ""}`
+            }
           >
             {f.name}
           </span>
-          {f.isReadOnly && <Lock className="w-2.5 h-2.5 ink-muted shrink-0" />}
+          {f.isReadOnly && (
+            <span
+              title="Trường này bị FM27 khóa (chỉ đọc)"
+              className="inline-flex items-center shrink-0 ink-muted"
+            >
+              <Lock className="w-2.5 h-2.5" />
+            </span>
+          )}
           {vaultRec && (
             <button
               type="button"
@@ -3184,13 +3213,13 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
           }}
           title={
             f.isReadOnly
-              ? undefined
+              ? "Trường này bị FM27 khóa (chỉ đọc)"
               : invertedTone
               ? `Bấm hoặc kéo trực tiếp (${minVal}–${maxVal} · càng thấp càng tốt)`
               : `Bấm hoặc kéo trực tiếp (${minVal}–${maxVal})`
           }
           className={`flex-1 min-w-[36px] py-1.5 touch-none ${
-            f.isReadOnly ? "" : "cursor-ew-resize"
+            f.isReadOnly ? "cursor-not-allowed opacity-40" : "cursor-ew-resize"
           }`}
         >
           <div className="h-1.5 rounded-full overflow-hidden surface-well">
@@ -3200,7 +3229,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
               }`}
               style={{
                 width: `${pct}%`,
-                backgroundColor: invertedTone
+                backgroundColor: f.isReadOnly
+                  ? "var(--ink-muted)"
+                  : invertedTone
                   ? invertedBarTone(displayNum)
                   : barTone(displayNum, minVal, maxVal),
               }}
@@ -3227,15 +3258,18 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
             inputMode="numeric"
             disabled={f.isReadOnly}
             value={displayVal}
+            title={f.isReadOnly ? "Trường này bị FM27 khóa (chỉ đọc)" : undefined}
             onFocus={() => handleNumericInputFocus(f)}
             onChange={(e) => handleNumericInputChange(f, e.target.value)}
             onKeyDown={handleNumericInputKeyDown}
             onBlur={() => handleNumericInputBlur(f, val, minVal, maxVal)}
             className={`w-7 h-5 text-right pr-0.5 focus:text-center focus:pr-0 text-[12px] font-bold tabular-nums rounded-[5px] bg-transparent outline-none focus:bg-[var(--bg-well)] transition ${
-              invertedTone
+              f.isReadOnly
+                ? "ink-muted"
+                : invertedTone
                 ? invertedNumTone(displayNum, dark)
                 : numTone(displayNum, minVal, maxVal, dark)
-            } disabled:opacity-60`}
+            } disabled:opacity-65 disabled:cursor-not-allowed`}
           />
           {!f.isReadOnly && (
             <button
@@ -3459,7 +3493,15 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
               >
                 {f.name}
               </span>
-              {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+              {f.isReadOnly && (
+                <span
+                  title="Trường này bị FM27 khóa (chỉ đọc)"
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full surface-well text-[9.5px] font-semibold ink-muted shrink-0 leading-none"
+                >
+                  <Lock className="w-2.5 h-2.5 shrink-0" />
+                  <span>Chỉ đọc</span>
+                </span>
+              )}
               <span className="text-[11.5px] font-bold tabular-nums text-accent shrink-0">
                 {formatMoney(safeNum, currencySymbol)}
               </span>
@@ -3531,7 +3573,15 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
               >
                 {f.name}
               </span>
-              {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+              {f.isReadOnly && (
+                <span
+                  title="Trường này bị FM27 khóa (chỉ đọc)"
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full surface-well text-[9.5px] font-semibold ink-muted shrink-0 leading-none"
+                >
+                  <Lock className="w-2.5 h-2.5 shrink-0" />
+                  <span>Chỉ đọc</span>
+                </span>
+              )}
               <span className="text-[11.5px] font-bold tabular-nums text-accent shrink-0">
                 {formatMoney(safeNum, currencySymbol)}
                 <span className="text-[10px] font-normal ink-muted">/w</span>
@@ -3585,56 +3635,68 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       return (
         <div
           key={f.id}
-          className={`${rowTone} px-2.5 py-1.5 min-h-[38px] flex items-center justify-between gap-2`}
+          title={f.isReadOnly ? "Trường này bị FM27 khóa (chỉ đọc)" : undefined}
+          className={`${rowTone} px-2.5 py-1.5 min-h-[38px] flex items-center justify-between gap-2 ${
+            f.isReadOnly ? "opacity-75" : ""
+          }`}
         >
           <div className="flex items-center gap-1.5 min-w-0 flex-1">
             <span className="text-[12px] font-medium ink-primary truncate" title={f.name}>
               {f.name}
             </span>
-            {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+            {f.isReadOnly && (
+              <span
+                title="Trường này bị FM27 khóa (chỉ đọc)"
+                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full surface-well text-[9.5px] font-semibold ink-muted shrink-0 leading-none"
+              >
+                <Lock className="w-2.5 h-2.5 shrink-0" />
+                <span>Chỉ đọc</span>
+              </span>
+            )}
             <span
-              className={`text-[11.5px] font-bold tabular-nums shrink-0 ${numTone(
-                safeNum,
-                minVal,
-                maxVal,
-                dark
-              )}`}
+              className={`text-[11.5px] font-bold tabular-nums shrink-0 ${
+                f.isReadOnly ? "ink-muted" : numTone(safeNum, minVal, maxVal, dark)
+              }`}
             >
               {pct}%
             </span>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <input
-              type="range"
-              min={minVal}
-              max={maxVal}
-              step={100}
-              disabled={f.isReadOnly}
-              value={Math.max(minVal, Math.min(maxVal, safeNum))}
-              onChange={(e) => {
-                if (f.isReadOnly) return;
-                sliderDragRef.current = { field: f, value: e.target.value };
-                setSliderDrag({ fieldId: f.id, value: e.target.value });
-              }}
-              onPointerUp={() => commitSliderDragRef.current()}
-              onMouseUp={() => commitSliderDragRef.current()}
-              onTouchEnd={() => commitSliderDragRef.current()}
-              onKeyUp={() => commitSliderDragRef.current()}
-              onBlur={() => commitSliderDragRef.current()}
-              className="studio-slider w-20 hidden sm:block disabled:opacity-45"
-            />
+            {!f.isReadOnly && (
+              <input
+                type="range"
+                min={minVal}
+                max={maxVal}
+                step={100}
+                value={Math.max(minVal, Math.min(maxVal, safeNum))}
+                onChange={(e) => {
+                  sliderDragRef.current = { field: f, value: e.target.value };
+                  setSliderDrag({ fieldId: f.id, value: e.target.value });
+                }}
+                onPointerUp={() => commitSliderDragRef.current()}
+                onMouseUp={() => commitSliderDragRef.current()}
+                onTouchEnd={() => commitSliderDragRef.current()}
+                onKeyUp={() => commitSliderDragRef.current()}
+                onBlur={() => commitSliderDragRef.current()}
+                className="studio-slider w-20 hidden sm:block"
+              />
+            )}
             <input
               type="text"
               inputMode="numeric"
               disabled={f.isReadOnly}
               value={displayRaw}
-              title="Thang 0–10,000"
+              title={
+                f.isReadOnly
+                  ? "Trường này bị FM27 khóa (chỉ đọc)"
+                  : "Thang 0–10,000"
+              }
               onFocus={() => handleNumericInputFocus(f)}
               onChange={(e) => handleNumericInputChange(f, e.target.value)}
               onKeyDown={handleNumericInputKeyDown}
               onBlur={() => handleNumericInputBlur(f, val, minVal, maxVal)}
-              className="surface-well w-16 h-6.5 px-1.5 text-center rounded-md text-[12px] font-bold tabular-nums ink-primary outline-none disabled:opacity-55"
+              className="surface-well w-16 h-6.5 px-1.5 text-center rounded-md text-[12px] font-bold tabular-nums ink-primary outline-none disabled:opacity-55 disabled:cursor-not-allowed"
             />
             {!f.isReadOnly && (
               <button
@@ -3665,13 +3727,24 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       return (
         <div
           key={f.id}
-          className={`${rowTone} px-2.5 py-1.5 min-h-[38px] flex items-center justify-between gap-2`}
+          title={f.isReadOnly ? "Trường này bị FM27 khóa (chỉ đọc)" : undefined}
+          className={`${rowTone} px-2.5 py-1.5 min-h-[38px] flex items-center justify-between gap-2 ${
+            f.isReadOnly ? "opacity-75" : ""
+          }`}
         >
           <div className="flex items-center gap-1.5 min-w-0 flex-1">
             <span className="text-[12px] font-medium ink-primary truncate" title={f.name}>
               {f.name}
             </span>
-            {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+            {f.isReadOnly && (
+              <span
+                title="Trường này bị FM27 khóa (chỉ đọc)"
+                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full surface-well text-[9.5px] font-semibold ink-muted shrink-0 leading-none"
+              >
+                <Lock className="w-2.5 h-2.5 shrink-0" />
+                <span>Chỉ đọc</span>
+              </span>
+            )}
             <span
               className={`px-1.5 py-0.5 rounded-md surface-elevated text-[10px] font-semibold shrink-0 ${fTone.text}`}
             >
@@ -3680,36 +3753,42 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <input
-              type="range"
-              min={minVal}
-              max={sliderMax}
-              step={50}
-              disabled={f.isReadOnly}
-              value={Math.max(minVal, Math.min(sliderMax, safeNum))}
-              onChange={(e) => {
-                if (f.isReadOnly) return;
-                sliderDragRef.current = { field: f, value: e.target.value };
-                setSliderDrag({ fieldId: f.id, value: e.target.value });
-              }}
-              onPointerUp={() => commitSliderDragRef.current()}
-              onMouseUp={() => commitSliderDragRef.current()}
-              onTouchEnd={() => commitSliderDragRef.current()}
-              onKeyUp={() => commitSliderDragRef.current()}
-              onBlur={() => commitSliderDragRef.current()}
-              className="studio-slider w-20 hidden sm:block disabled:opacity-45"
-            />
+            {!f.isReadOnly && (
+              <input
+                type="range"
+                min={minVal}
+                max={sliderMax}
+                step={50}
+                value={Math.max(minVal, Math.min(sliderMax, safeNum))}
+                onChange={(e) => {
+                  sliderDragRef.current = { field: f, value: e.target.value };
+                  setSliderDrag({ fieldId: f.id, value: e.target.value });
+                }}
+                onPointerUp={() => commitSliderDragRef.current()}
+                onMouseUp={() => commitSliderDragRef.current()}
+                onTouchEnd={() => commitSliderDragRef.current()}
+                onKeyUp={() => commitSliderDragRef.current()}
+                onBlur={() => commitSliderDragRef.current()}
+                className="studio-slider w-20 hidden sm:block"
+              />
+            )}
             <input
               type="text"
               inputMode="numeric"
               disabled={f.isReadOnly}
               value={displayRaw}
-              title="Càng thấp càng khỏe (-1000..10000)"
+              title={
+                f.isReadOnly
+                  ? "Trường này bị FM27 khóa (chỉ đọc)"
+                  : "Càng thấp càng khỏe (-1000..10000)"
+              }
               onFocus={() => handleNumericInputFocus(f)}
               onChange={(e) => handleNumericInputChange(f, e.target.value)}
               onKeyDown={handleNumericInputKeyDown}
               onBlur={() => handleNumericInputBlur(f, val, minVal, maxVal)}
-              className={`surface-well w-14 h-6.5 px-1.5 text-center rounded-md text-[12px] font-bold tabular-nums outline-none disabled:opacity-55 ${fTone.text}`}
+              className={`surface-well w-14 h-6.5 px-1.5 text-center rounded-md text-[12px] font-bold tabular-nums outline-none disabled:opacity-55 disabled:cursor-not-allowed ${
+                f.isReadOnly ? "ink-muted" : fTone.text
+              }`}
             />
             {!f.isReadOnly && (
               <button
@@ -3786,7 +3865,15 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
               >
                 {f.name}
               </span>
-              {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+              {f.isReadOnly && (
+                <span
+                  title="Trường này bị FM27 khóa (chỉ đọc)"
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full surface-well text-[9.5px] font-semibold ink-muted shrink-0 leading-none"
+                >
+                  <Lock className="w-2.5 h-2.5 shrink-0" />
+                  <span>Chỉ đọc</span>
+                </span>
+              )}
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
@@ -3981,7 +4068,15 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
             >
               {f.name}
             </span>
-            {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+            {f.isReadOnly && (
+                <span
+                  title="Trường này bị FM27 khóa (chỉ đọc)"
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full surface-well text-[9.5px] font-semibold ink-muted shrink-0 leading-none"
+                >
+                  <Lock className="w-2.5 h-2.5 shrink-0" />
+                  <span>Chỉ đọc</span>
+                </span>
+              )}
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
@@ -4061,7 +4156,15 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
             >
               {f.name}
             </span>
-            {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+            {f.isReadOnly && (
+                <span
+                  title="Trường này bị FM27 khóa (chỉ đọc)"
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full surface-well text-[9.5px] font-semibold ink-muted shrink-0 leading-none"
+                >
+                  <Lock className="w-2.5 h-2.5 shrink-0" />
+                  <span>Chỉ đọc</span>
+                </span>
+              )}
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
@@ -4503,7 +4606,15 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
             >
               {f.name}
             </span>
-            {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+            {f.isReadOnly && (
+                <span
+                  title="Trường này bị FM27 khóa (chỉ đọc)"
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full surface-well text-[9.5px] font-semibold ink-muted shrink-0 leading-none"
+                >
+                  <Lock className="w-2.5 h-2.5 shrink-0" />
+                  <span>Chỉ đọc</span>
+                </span>
+              )}
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0 min-w-0">
@@ -4579,7 +4690,15 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
             <span className="text-[12px] font-medium ink-primary truncate" title={f.name}>
               {f.name}
             </span>
-            {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+            {f.isReadOnly && (
+                <span
+                  title="Trường này bị FM27 khóa (chỉ đọc)"
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full surface-well text-[9.5px] font-semibold ink-muted shrink-0 leading-none"
+                >
+                  <Lock className="w-2.5 h-2.5 shrink-0" />
+                  <span>Chỉ đọc</span>
+                </span>
+              )}
             <span className="px-1.5 py-0.5 rounded-md bg-accent-soft text-accent text-[10.5px] font-semibold truncate max-w-[120px]">
               {nationName ?? (safeNum < 0 ? "Chưa chọn" : `#${safeNum}`)}
             </span>
@@ -4681,7 +4800,10 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       return (
         <div
           key={f.id}
-          className={`${rowTone} px-2.5 py-1.5 min-h-[38px] flex items-center justify-between gap-2`}
+          title={f.isReadOnly ? "Trường này bị FM27 khóa (chỉ đọc)" : undefined}
+          className={`${rowTone} px-2.5 py-1.5 min-h-[38px] flex items-center justify-between gap-2 ${
+            f.isReadOnly ? "opacity-75" : ""
+          }`}
         >
           <div className="flex items-center gap-1.5 min-w-0 flex-1">
             <span
@@ -4690,7 +4812,15 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
             >
               {f.name}
             </span>
-            {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+            {f.isReadOnly && (
+              <span
+                title="Trường này bị FM27 khóa (chỉ đọc)"
+                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full surface-well text-[9.5px] font-semibold ink-muted shrink-0 leading-none"
+              >
+                <Lock className="w-2.5 h-2.5 shrink-0" />
+                <span>Chỉ đọc</span>
+              </span>
+            )}
             {dynamicPaInfo?.rangeText && (
               <span className="px-1.5 py-0.5 rounded-md bg-sky-500/14 text-sky-400 text-[10px] font-semibold shrink-0">
                 {dynamicPaInfo.label}
@@ -4699,7 +4829,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {showBar && (
+            {showBar && !f.isReadOnly && (
               <div className="w-14 h-1 rounded-full overflow-hidden surface-well hidden sm:block">
                 <div
                   className="h-full rounded-full transition-all duration-150"
@@ -4730,7 +4860,11 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 inputMode={isFloat ? "decimal" : "numeric"}
                 disabled={f.isReadOnly}
                 value={val}
-                title={rangeHint || undefined}
+                title={
+                  f.isReadOnly
+                    ? "Trường này bị FM27 khóa (chỉ đọc)"
+                    : rangeHint || undefined
+                }
                 onFocus={() => handleNumericInputFocus(f)}
                 onChange={(e) => handleNumericInputChange(f, e.target.value)}
                 onKeyDown={handleNumericInputKeyDown}
@@ -4739,8 +4873,10 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 }
                 className={`surface-well ${
                   (maxVal ?? 0) > 200 || Math.abs(safeNum) >= 1000 ? "w-20" : "w-12"
-                } h-6.5 px-1.5 text-center text-[12px] font-bold tabular-nums rounded-md outline-none disabled:opacity-55 ${
-                  isDynamicPa && safeNum < 0
+                } h-6.5 px-1.5 text-center text-[12px] font-bold tabular-nums rounded-md outline-none disabled:opacity-55 disabled:cursor-not-allowed ${
+                  f.isReadOnly
+                    ? "ink-muted"
+                    : isDynamicPa && safeNum < 0
                     ? dark
                       ? "text-[#38bdf8]"
                       : "text-[#0369a1]"
@@ -4791,7 +4927,14 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
           >
             {f.name}
           </span>
-          {f.isReadOnly && <Lock className="w-3 h-3 ink-muted shrink-0" />}
+          {f.isReadOnly && (
+            <span
+              title="Trường này bị FM27 khóa (chỉ đọc)"
+              className="inline-flex items-center shrink-0 ink-muted"
+            >
+              <Lock className="w-3 h-3" />
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
@@ -6099,7 +6242,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                   setSubTab(t.id);
                   if (isSearching) setFilter("");
                 }}
-                className={`shrink-0 whitespace-nowrap px-2 xl:px-2.5 py-1 rounded-lg text-[11px] xl:text-[11.5px] inline-flex items-center gap-1 transition cursor-pointer ${
+                className={`shrink-0 whitespace-nowrap h-8 px-2.5 rounded-lg text-[11px] xl:text-[11.5px] inline-flex items-center gap-1 transition cursor-pointer ${
                   active
                     ? "bg-accent-soft text-accent font-semibold"
                     : "font-medium ink-secondary hover:bg-[var(--bg-row-hover)] hover:text-[var(--ink-primary)]"
@@ -6156,7 +6299,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 onChange={(e) => setFilter(e.target.value)}
                 placeholder="Tìm xuyên suốt..."
                 aria-label="Tìm thuộc tính xuyên suốt tất cả tab"
-                className="surface-well w-full h-7 rounded-lg pl-7 pr-6 text-[11.5px] ink-primary placeholder:text-[var(--ink-muted)] outline-none"
+                className="surface-well w-full h-8 rounded-lg pl-7 pr-6 text-[11.5px] ink-primary placeholder:text-[var(--ink-muted)] outline-none"
               />
               {isSearching && (
                 <button

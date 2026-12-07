@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using FM.GamePlugin;
 using FM27StudioBridge;
 
 namespace BridgeTests
@@ -98,6 +99,7 @@ namespace BridgeTests
             TestFinanceEditorDeduplicationAndMerging();
             TestVietnameseLiveFm27FinanceAndFixtureFixes();
             TestWriteRefreshAndFieldMetaOptionHelpers();
+            TestSilentDropRejectionLockedZeroAndCanonicalActions();
 
             Console.WriteLine($"BridgeTests summary: {_passed} passed, {_failed} failed (total {_passed + _failed})");
             if (_failed > 0)
@@ -112,7 +114,7 @@ namespace BridgeTests
 
         private static void TestPluginVersionAndCapabilities()
         {
-            Equal("6.0.6", Plugin.BridgeVersion, "Plugin.BridgeVersion is 6.0.6");
+            Equal("6.0.7", Plugin.BridgeVersion, "Plugin.BridgeVersion is 6.0.7");
             Check(Plugin.BridgeCapabilities.Contains("multi_write_refresh"), "Capabilities include multi_write_refresh");
             Check(Plugin.BridgeCapabilities.Contains("turbo_write_refresh"), "Capabilities include turbo_write_refresh");
             Check(Plugin.BridgeCapabilities.Contains("similar_players"), "Capabilities include similar_players");
@@ -1411,6 +1413,87 @@ namespace BridgeTests
             Equal(true, WriteRefreshPathHelper.LooksSilentlyDropped("boolean", "false", "true", "false"), "Unchanged bool readback detected as silent drop");
             Equal(false, WriteRefreshPathHelper.LooksSilentlyDropped("boolean", "false", "true", "true"), "Accepted bool write is NOT a silent drop");
             Equal(false, WriteRefreshPathHelper.LooksSilentlyDropped("string", "Old", "New", "Old"), "String kind skipped from numeric/bool silent-drop check");
+        }
+
+        private static void TestSilentDropRejectionLockedZeroAndCanonicalActions()
+        {
+            // [v6.0.7] Bug A: Silent-drop retry -> write_rejected escalation
+            Equal(
+                WriteRefreshPathHelper.SilentDropResolution.RetryAutoHeal,
+                WriteRefreshPathHelper.ResolveSilentDropOutcome(0, false, true, "number", "0", "20", "0"),
+                "Attempt 0 silent drop with active session triggers RetryAutoHeal");
+            Equal(
+                WriteRefreshPathHelper.SilentDropResolution.Rejected,
+                WriteRefreshPathHelper.ResolveSilentDropOutcome(1, false, true, "number", "0", "20", "0"),
+                "Attempt 1 persistent silent drop (0->20, readback=0) triggers Rejected (write_rejected)");
+            Equal(
+                WriteRefreshPathHelper.SilentDropResolution.Rejected,
+                WriteRefreshPathHelper.ResolveSilentDropOutcome(0, false, false, "number", "0", "20", "0"),
+                "Silent drop without healable session triggers Rejected immediately");
+            Equal(
+                WriteRefreshPathHelper.SilentDropResolution.Accepted,
+                WriteRefreshPathHelper.ResolveSilentDropOutcome(1, false, true, "number", "0", "20", "20"),
+                "Attempt 1 accepted write (0->20, readback=20) returns Accepted");
+            Equal(
+                WriteRefreshPathHelper.SilentDropResolution.Accepted,
+                WriteRefreshPathHelper.ResolveSilentDropOutcome(1, false, true, "number", "10", "25", "20"),
+                "Clamped write (10->25, readback=20) returns Accepted");
+            Equal(
+                WriteRefreshPathHelper.SilentDropResolution.Accepted,
+                WriteRefreshPathHelper.ResolveSilentDropOutcome(1, false, true, "number", "20", "20", "20"),
+                "No-op write (20->20, readback=20) returns Accepted");
+            Equal(
+                WriteRefreshPathHelper.SilentDropResolution.Accepted,
+                WriteRefreshPathHelper.ResolveSilentDropOutcome(1, true, true, "number", "0", "20", "0"),
+                "Table cell skipped from silent-drop rejection");
+            Equal(
+                WriteRefreshPathHelper.SilentDropResolution.Rejected,
+                WriteRefreshPathHelper.ResolveSilentDropOutcome(1, false, true, "cash", "1000000", "50000000", "1000000"),
+                "Persistent cash silent drop on retry triggers Rejected");
+            Equal(
+                WriteRefreshPathHelper.SilentDropResolution.Rejected,
+                WriteRefreshPathHelper.ResolveSilentDropOutcome(1, false, true, "boolean", "false", "true", "false"),
+                "Persistent boolean silent drop on retry triggers Rejected");
+
+            Equal(
+                "FM27 từ chối thay đổi 'Đàm phán' (giá trị vẫn là 0 — trường này bị game khóa hoặc chỉ đọc)",
+                WriteRefreshPathHelper.FormatWriteRejectedMessage("Đàm phán", "0"),
+                "FormatWriteRejectedMessage produces exact Vietnamese rejection diagnostic");
+
+            // [v6.0.7] Bug A: Locked-zero Human Manager staff attribute detection (value=0 while MinValue>=1 or min==max==0)
+            Equal(true, WriteRefreshPathHelper.IsZeroNumericString("0"), "IsZeroNumericString('0')");
+            Equal(true, WriteRefreshPathHelper.IsZeroNumericString(" 0.0 "), "IsZeroNumericString(' 0.0 ')");
+            Equal(false, WriteRefreshPathHelper.IsZeroNumericString("1"), "IsZeroNumericString('1') is false");
+            Equal(false, WriteRefreshPathHelper.IsZeroNumericString(""), "IsZeroNumericString('') is false");
+
+            Equal(true, WriteRefreshPathHelper.IsLockedZeroField("0", "1", "20"), "value=0 with min=1, max=20 (Human Manager Đàm phán/Physio/SportsScience/TacticalKnowledge) is locked-zero");
+            Equal(true, WriteRefreshPathHelper.IsLockedZeroField("0", "0", "0"), "value=0 with min=0, max=0 is locked-zero");
+            Equal(false, WriteRefreshPathHelper.IsLockedZeroField("0", "0", "20"), "value=0 with min=0, max=20 (valid 0..20 role/reputation) is NOT locked-zero");
+            Equal(false, WriteRefreshPathHelper.IsLockedZeroField("1", "1", "20"), "value=1 with min=1, max=20 is NOT locked-zero");
+            Equal(false, WriteRefreshPathHelper.IsLockedZeroField("20", "1", "20"), "value=20 with min=1, max=20 is NOT locked-zero");
+            Equal(false, WriteRefreshPathHelper.IsLockedZeroField("0", "", "20"), "Missing minValue does NOT falsely lock field");
+
+            // [v6.0.7] Bug B: CanonicalActionHelper defaults ALL valid FM27 ActionIDs to canonical execution
+            Equal(true, CanonicalActionHelper.IsDefaultCanonicalAction(ActionID.PlayerRemoveAllInjuries), "PlayerRemoveAllInjuries defaults to canonical");
+            Equal(true, CanonicalActionHelper.IsDefaultCanonicalAction(ActionID.PlayerRemoveAllBans), "PlayerRemoveAllBans defaults to canonical");
+            Equal(true, CanonicalActionHelper.IsDefaultCanonicalAction(ActionID.PlayerRemoveAllUnhappiness), "PlayerRemoveAllUnhappiness defaults to canonical");
+            Equal(true, CanonicalActionHelper.IsDefaultCanonicalAction(ActionID.PlayerMaximiseTacticalUnderstanding), "PlayerMaximiseTacticalUnderstanding defaults to canonical");
+            Equal(true, CanonicalActionHelper.IsDefaultCanonicalAction(ActionID.TeamRemoveAllInjuries), "TeamRemoveAllInjuries defaults to canonical");
+            Equal(true, CanonicalActionHelper.IsDefaultCanonicalAction(ActionID.TeamRemoveAllBans), "TeamRemoveAllBans defaults to canonical");
+            Equal(true, CanonicalActionHelper.IsDefaultCanonicalAction(ActionID.TeamRemoveAllUnhappiness), "TeamRemoveAllUnhappiness defaults to canonical");
+            Equal(true, CanonicalActionHelper.IsDefaultCanonicalAction(ActionID.TeamChangeAllMorale), "TeamChangeAllMorale defaults to canonical");
+            Equal(true, CanonicalActionHelper.IsDefaultCanonicalAction(ActionID.TeamContainerAllowSquadRegistrationAnytime), "TeamContainerAllowSquadRegistrationAnytime defaults to canonical");
+            Equal(true, CanonicalActionHelper.IsDefaultCanonicalAction(ActionID.PersonFreezeAttributes), "PersonFreezeAttributes defaults to canonical");
+            Equal(true, CanonicalActionHelper.IsDefaultCanonicalAction(ActionID.PersonAskNotToRetire), "PersonAskNotToRetire defaults to canonical");
+            Equal(false, CanonicalActionHelper.IsDefaultCanonicalAction(ActionID.None), "ActionID.None is NOT canonical");
+
+            Equal(true, CanonicalActionHelper.ShouldUseCanonicalExecution(ActionID.PlayerRemoveAllInjuries, null), "ShouldUseCanonicalExecution(PlayerRemoveAllInjuries, null) == true");
+            Equal(true, CanonicalActionHelper.ShouldUseCanonicalExecution(ActionID.PlayerRemoveAllBans, null), "ShouldUseCanonicalExecution(PlayerRemoveAllBans, null) == true");
+            Equal(true, CanonicalActionHelper.ShouldUseCanonicalExecution(ActionID.PlayerRemoveAllUnhappiness, null), "ShouldUseCanonicalExecution(PlayerRemoveAllUnhappiness, null) == true");
+            Equal(true, CanonicalActionHelper.ShouldUseCanonicalExecution(ActionID.TeamRemoveAllInjuries, null), "ShouldUseCanonicalExecution(TeamRemoveAllInjuries, null) == true");
+            Equal(false, CanonicalActionHelper.ShouldUseCanonicalExecution(ActionID.PlayerRemoveAllInjuries, false), "Explicit canonical=false override is respected");
+            Equal(true, CanonicalActionHelper.ShouldUseCanonicalExecution(ActionID.PlayerRemoveAllInjuries, true), "Explicit canonical=true override is respected");
+            Equal(false, CanonicalActionHelper.ShouldUseCanonicalExecution(ActionID.None, true), "ActionID.None always returns false even with explicit canonical=true");
         }
     }
 }

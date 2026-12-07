@@ -570,7 +570,7 @@ export function DynamicsView({
                 type="button"
                 disabled={!connected || fixingUnhappy}
                 onClick={handleClearUnhappiness}
-                className="btn-primary inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                className="btn-primary inline-flex items-center gap-2 rounded-xl h-9 px-3.5 text-xs whitespace-nowrap cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {fixingUnhappy ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -584,7 +584,7 @@ export function DynamicsView({
               type="button"
               disabled={!connected || loading}
               onClick={() => void loadDynamics(true)}
-              className="btn-tonal inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs cursor-pointer disabled:opacity-50"
+              className="btn-tonal inline-flex items-center gap-1.5 rounded-xl h-9 px-3 text-xs whitespace-nowrap cursor-pointer disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
               <span>Làm mới</span>
@@ -614,7 +614,7 @@ export function DynamicsView({
         {/* 4 Metric Gauges */}
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
           {/* Gauge 1: Atmosphere */}
-          <div className="surface-well rounded-xl p-3.5 flex flex-col gap-2">
+          <div className="surface-well h-full rounded-xl p-3.5 flex flex-col justify-between gap-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold ink-secondary flex items-center gap-1.5">
                 <HeartHandshake className="h-3.5 w-3.5 text-accent" />
@@ -639,7 +639,7 @@ export function DynamicsView({
           </div>
 
           {/* Gauge 2: Cohesion */}
-          <div className="surface-well rounded-xl p-3.5 flex flex-col gap-2">
+          <div className="surface-well h-full rounded-xl p-3.5 flex flex-col justify-between gap-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold ink-secondary flex items-center gap-1.5">
                 <Users className="h-3.5 w-3.5 text-accent" />
@@ -664,7 +664,7 @@ export function DynamicsView({
           </div>
 
           {/* Gauge 3: Manager Support */}
-          <div className="surface-well rounded-xl p-3.5 flex flex-col gap-2">
+          <div className="surface-well h-full rounded-xl p-3.5 flex flex-col justify-between gap-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold ink-secondary flex items-center gap-1.5">
                 <UserCheck className="h-3.5 w-3.5 text-accent" />
@@ -689,7 +689,7 @@ export function DynamicsView({
           </div>
 
           {/* Gauge 4: Toxic / Warnings */}
-          <div className="surface-well rounded-xl p-3.5 flex flex-col gap-2">
+          <div className="surface-well h-full rounded-xl p-3.5 flex flex-col justify-between gap-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold ink-secondary flex items-center gap-1.5">
                 <ShieldAlert className={`h-3.5 w-3.5 ${toxicHasIssue ? "text-rose-400" : "text-emerald-400"}`} />
@@ -755,7 +755,7 @@ export function DynamicsView({
         <button
           type="button"
           onClick={() => setActiveTab("mentoring")}
-          className={`flex-1 min-w-[200px] inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition-all cursor-pointer ${
+          className={`flex-1 min-w-[200px] h-10 inline-flex items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold transition-all cursor-pointer ${
             activeTab === "mentoring"
               ? "surface-card ink-primary"
               : "btn-ghost"
@@ -771,7 +771,7 @@ export function DynamicsView({
         <button
           type="button"
           onClick={() => setActiveTab("matrix")}
-          className={`flex-1 min-w-[200px] inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition-all cursor-pointer ${
+          className={`flex-1 min-w-[200px] h-10 inline-flex items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold transition-all cursor-pointer ${
             activeTab === "matrix"
               ? "surface-card ink-primary"
               : "btn-ghost"
@@ -787,7 +787,7 @@ export function DynamicsView({
         <button
           type="button"
           onClick={() => setActiveTab("promises")}
-          className={`flex-1 min-w-[200px] inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition-all cursor-pointer ${
+          className={`flex-1 min-w-[200px] h-10 inline-flex items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold transition-all cursor-pointer ${
             activeTab === "promises"
               ? "surface-card ink-primary"
               : "btn-ghost"
@@ -852,7 +852,7 @@ export function DynamicsView({
               </div>
             </div>
 
-            <div className="surface-well rounded-xl p-1 inline-flex flex-wrap gap-1">
+            <div className="surface-well rounded-xl p-0.5 inline-flex flex-wrap gap-0.5">
               {(
                 [
                   { id: "ALL", label: "Tất cả tuyến" },
@@ -865,7 +865,7 @@ export function DynamicsView({
                   key={tab.id}
                   type="button"
                   onClick={() => setUnitFilter(tab.id)}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                  className={`rounded-lg h-8 px-3 text-xs font-semibold inline-flex items-center transition-all cursor-pointer ${
                     unitFilter === tab.id ? "bg-accent" : "btn-ghost"
                   }`}
                 >
@@ -1117,19 +1117,19 @@ export function DynamicsView({
 
           {/* Filter & Search Bar */}
           <div className="surface-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="surface-well rounded-xl px-3 py-2 flex items-center gap-2 flex-1 min-w-[220px] max-w-md">
+            <div className="surface-well rounded-xl h-9 px-3 flex items-center gap-2 flex-1 min-w-[220px] max-w-md">
               <Search className="h-4 w-4 ink-muted shrink-0" />
               <input
                 type="text"
                 value={matrixSearch}
                 onChange={(e) => setMatrixSearch(e.target.value)}
                 placeholder="Tìm cầu thủ, vị trí, tính cách, nhóm xã hội..."
-                className="w-full bg-transparent text-xs ink-primary placeholder:ink-muted"
+                className="w-full bg-transparent text-xs ink-primary placeholder:ink-muted outline-none"
               />
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="surface-well rounded-xl p-1 inline-flex flex-wrap gap-1">
+              <div className="surface-well rounded-xl p-0.5 inline-flex flex-wrap gap-0.5">
                 {(
                   [
                     { id: "all", label: "Tất cả" },
@@ -1143,7 +1143,7 @@ export function DynamicsView({
                     key={item.id}
                     type="button"
                     onClick={() => setTierFilter(item.id)}
-                    className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-all cursor-pointer ${
+                    className={`rounded-[10px] h-8 px-2.5 text-[11px] font-semibold inline-flex items-center transition-all cursor-pointer whitespace-nowrap ${
                       tierFilter === item.id ? "bg-accent" : "btn-ghost"
                     }`}
                   >
@@ -1155,7 +1155,7 @@ export function DynamicsView({
               <button
                 type="button"
                 onClick={() => setOnlyUnhappy((prev) => !prev)}
-                className={`rounded-xl px-3 py-1.5 text-[11px] font-semibold transition-all cursor-pointer ${
+                className={`rounded-xl h-9 px-3 text-[11px] font-semibold inline-flex items-center transition-all cursor-pointer whitespace-nowrap ${
                   onlyUnhappy
                     ? dark
                       ? "bg-rose-500/22 text-rose-300"
@@ -1170,7 +1170,7 @@ export function DynamicsView({
                 <button
                   type="button"
                   onClick={() => setSocialFilter("all")}
-                  className="btn-tonal rounded-xl px-3 py-1.5 text-[11px] font-semibold cursor-pointer"
+                  className="btn-tonal rounded-xl h-9 px-3 text-[11px] font-semibold inline-flex items-center cursor-pointer whitespace-nowrap"
                 >
                   Bỏ lọc nhóm: {socialFilter}
                 </button>
@@ -1330,7 +1330,7 @@ export function DynamicsView({
                 </p>
               </div>
 
-              <div className="surface-well rounded-xl p-1 inline-flex flex-wrap gap-1">
+              <div className="surface-well rounded-xl p-0.5 inline-flex flex-wrap gap-0.5">
                 {(
                   [
                     { id: "all", label: `Tất cả (${promiseCounts.total})` },
@@ -1343,7 +1343,7 @@ export function DynamicsView({
                     key={pf.id}
                     type="button"
                     onClick={() => setPromiseFilter(pf.id)}
-                    className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-all cursor-pointer ${
+                    className={`rounded-[10px] h-7 px-2.5 text-[11px] font-semibold inline-flex items-center transition-all cursor-pointer ${
                       promiseFilter === pf.id ? "bg-accent" : "btn-ghost"
                     }`}
                   >

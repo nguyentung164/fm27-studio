@@ -5,11 +5,15 @@ import {
   computeMonthsLeft,
   filterAndSortBargains,
   formatGbpCompact,
+  isBridgeV6OrNewer,
+  isLegacyBridgeUnsupportedError,
   parseMoneySegment,
   parseTransferValueMaxFromText,
+  resolveBargainBridgeState,
   resolveEffectivePa,
   type BargainFilterState,
   type BargainItem,
+  type BargainsResponse,
 } from "../bargains";
 import type { ScanItem } from "../../types";
 
@@ -364,5 +368,144 @@ describe("bargains — mode filtering & sorting (filterAndSortBargains)", () => 
     );
     expect(byMonthsAsc[0].refKey).toBe("free");
     expect(byMonthsAsc[1].refKey).toBe("exp");
+  });
+});
+
+describe("bargains — bridge capability & banner state (isBridgeV6OrNewer / resolveBargainBridgeState)", () => {
+  it("parses Bridge semver strings accurately for v6.0+ detection", () => {
+    expect(isBridgeV6OrNewer("6.0.6")).toBe(true);
+    expect(isBridgeV6OrNewer("v6.0.0")).toBe(true);
+    expect(isBridgeV6OrNewer("7.1.2")).toBe(true);
+    expect(isBridgeV6OrNewer("5.3.9")).toBe(false);
+    expect(isBridgeV6OrNewer("v5.3")).toBe(false);
+    expect(isBridgeV6OrNewer("")).toBe(false);
+    expect(isBridgeV6OrNewer(undefined)).toBe(false);
+    expect(isBridgeV6OrNewer("dev")).toBe(false);
+  });
+
+  it("distinguishes legacy 404/unsupported errors from transient runtime errors", () => {
+    expect(isLegacyBridgeUnsupportedError("HTTP 404 Not Found")).toBe(true);
+    expect(isLegacyBridgeUnsupportedError("Unknown endpoint /bargains")).toBe(true);
+    expect(isLegacyBridgeUnsupportedError("Unsupported on legacy bridge")).toBe(true);
+    expect(isLegacyBridgeUnsupportedError("Request timed out")).toBe(false);
+    expect(isLegacyBridgeUnsupportedError("Bridge busy")).toBe(false);
+    expect(isLegacyBridgeUnsupportedError(null)).toBe(false);
+    expect(isLegacyBridgeUnsupportedError(undefined)).toBe(false);
+  });
+
+  it("never shows v5.3 fallback warning on Bridge v6.0.6 (before, during, after scan, or on transient error)", () => {
+    const beforeScan = resolveBargainBridgeState({
+      connected: true,
+      bridgeVersion: "6.0.6",
+      liveResponse: null,
+      scanError: null,
+      loading: false,
+      hasTriggeredLive: false,
+    });
+    expect(beforeScan.isV6Bridge).toBe(true);
+    expect(beforeScan.showLegacyFallbackWarning).toBe(false);
+    expect(beforeScan.bannerKind).toBe("none");
+    expect(beforeScan.versionBadgeLabel).toBe("Live C++ v6.0.6");
+    expect(beforeScan.releaseClauseEmptySubtitle).toBe(
+      "Nhấn Quét Hàng Hời để quét điều khoản phá vỡ"
+    );
+
+    const duringScan = resolveBargainBridgeState({
+      connected: true,
+      bridgeVersion: "6.0.6",
+      liveResponse: null,
+      scanError: null,
+      loading: true,
+      hasTriggeredLive: true,
+    });
+    expect(duringScan.showLegacyFallbackWarning).toBe(false);
+    expect(duringScan.bannerKind).toBe("none");
+    expect(duringScan.isInitialScanning).toBe(true);
+
+    const liveOkZeroClauses: BargainsResponse = {
+      ok: true,
+      mode: "all",
+      gameDate: "2026-12-30",
+      scanned: 14500,
+      count: 0,
+      items: [],
+      isFallback: false,
+    };
+    const afterScan = resolveBargainBridgeState({
+      connected: true,
+      bridgeVersion: "v6.0.6",
+      liveResponse: liveOkZeroClauses,
+      scanError: null,
+      loading: false,
+      hasTriggeredLive: true,
+    });
+    expect(afterScan.showLegacyFallbackWarning).toBe(false);
+    expect(afterScan.bannerKind).toBe("none");
+    expect(afterScan.versionBadgeLabel).toBe("Live C++ v6.0.6");
+    expect(afterScan.releaseClauseEmptySubtitle).toBe(
+      "Không phát hiện phí phá vỡ phù hợp bộ lọc"
+    );
+
+    const transientErr = resolveBargainBridgeState({
+      connected: true,
+      bridgeVersion: "6.0.6",
+      liveResponse: null,
+      scanError: "Bridge tạm bận",
+      loading: false,
+      hasTriggeredLive: true,
+    });
+    expect(transientErr.showLegacyFallbackWarning).toBe(false);
+    expect(transientErr.bannerKind).toBe("v6_error");
+  });
+
+  it("shows legacy v5.3 warning ONLY on confirmed v5.x bridge or unsupported 404 without v6+", () => {
+    const legacyV5 = resolveBargainBridgeState({
+      connected: true,
+      bridgeVersion: "5.3.4",
+      liveResponse: null,
+      scanError: null,
+      loading: false,
+      hasTriggeredLive: false,
+    });
+    expect(legacyV5.isV6Bridge).toBe(false);
+    expect(legacyV5.isLegacyBridge).toBe(true);
+    expect(legacyV5.showLegacyFallbackWarning).toBe(true);
+    expect(legacyV5.bannerKind).toBe("legacy_v5");
+    expect(legacyV5.versionBadgeLabel).toBe("Live C++ v5.3.4");
+    expect(legacyV5.releaseClauseEmptySubtitle).toBe(
+      "Quét với Bridge v6.0 để hiện phí phá vỡ"
+    );
+
+    const disconnectedUnknown = resolveBargainBridgeState({
+      connected: false,
+      bridgeVersion: undefined,
+      liveResponse: null,
+      scanError: null,
+      loading: false,
+      hasTriggeredLive: false,
+    });
+    expect(disconnectedUnknown.showLegacyFallbackWarning).toBe(false);
+    expect(disconnectedUnknown.bannerKind).toBe("none");
+    expect(disconnectedUnknown.versionBadgeLabel).toBe("FM27 Studio v6.0");
+
+    const explicit404UnknownVersion = resolveBargainBridgeState({
+      connected: true,
+      bridgeVersion: undefined,
+      liveResponse: {
+        ok: false,
+        error: "HTTP 404 Not Found",
+        mode: "all",
+        gameDate: "",
+        scanned: 0,
+        count: 0,
+        items: [],
+      },
+      scanError: "HTTP 404 Not Found",
+      loading: false,
+      hasTriggeredLive: true,
+    });
+    expect(explicit404UnknownVersion.isLegacyBridgeUnsupported).toBe(true);
+    expect(explicit404UnknownVersion.showLegacyFallbackWarning).toBe(true);
+    expect(explicit404UnknownVersion.bannerKind).toBe("legacy_v5");
   });
 });

@@ -301,7 +301,7 @@ export const AssetSettingsModal: React.FC<AssetSettingsModalProps> = ({
         className="surface-modal rounded-[20px] w-full max-w-[660px] max-h-[88vh] flex flex-col overflow-hidden"
       >
         {/* Header */}
-        <div className="px-5 pt-4 pb-3 flex items-start justify-between gap-3">
+        <div className="px-5 pt-4 pb-3 flex items-start justify-between gap-3 shrink-0">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-wider text-accent">
               <Sparkles className="w-3.5 h-3.5 shrink-0" />
@@ -347,7 +347,7 @@ export const AssetSettingsModal: React.FC<AssetSettingsModalProps> = ({
             disabled={busy}
             onClick={onClose}
             aria-label="Đóng cài đặt kho ảnh"
-            className="btn-ghost w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-40"
+            className="btn-ghost w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-40"
           >
             <X className="w-4 h-4" />
           </button>
@@ -508,7 +508,7 @@ export const AssetSettingsModal: React.FC<AssetSettingsModalProps> = ({
                       type="button"
                       disabled={busy}
                       onClick={() => void handlePickFolder("addrData")}
-                      className="btn-tonal h-9 px-3 rounded-xl text-[11.5px] font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                      className="btn-tonal h-9 px-3 rounded-xl text-[11.5px] font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                     >
                       {pickingField === "addrData" ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
@@ -528,7 +528,7 @@ export const AssetSettingsModal: React.FC<AssetSettingsModalProps> = ({
                       setSuccessMsg(null);
                     }}
                     title="Xóa đường dẫn tùy chỉnh để tự động nhận diện"
-                    className="btn-ghost h-9 px-2.5 rounded-xl text-[11.5px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                    className="btn-ghost h-9 px-2.5 rounded-xl text-[11.5px] font-semibold inline-flex items-center justify-center gap-1 shrink-0 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
                   >
                     <RotateCcw className="w-3 h-3 shrink-0" />
                     <span>Tự động</span>
@@ -599,7 +599,7 @@ export const AssetSettingsModal: React.FC<AssetSettingsModalProps> = ({
                       type="button"
                       disabled={busy}
                       onClick={() => void handlePickFolder("graphics")}
-                      className="btn-tonal h-9 px-3 rounded-xl text-[11.5px] font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                      className="btn-tonal h-9 px-3 rounded-xl text-[11.5px] font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                     >
                       {pickingField === "graphics" ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
@@ -619,7 +619,7 @@ export const AssetSettingsModal: React.FC<AssetSettingsModalProps> = ({
                       setSuccessMsg(null);
                     }}
                     title="Xóa đường dẫn tùy chỉnh để tự động nhận diện"
-                    className="btn-ghost h-9 px-2.5 rounded-xl text-[11.5px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                    className="btn-ghost h-9 px-2.5 rounded-xl text-[11.5px] font-semibold inline-flex items-center justify-center gap-1 shrink-0 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
                   >
                     <RotateCcw className="w-3 h-3 shrink-0" />
                     <span>Tự động</span>
@@ -682,12 +682,12 @@ export const AssetSettingsModal: React.FC<AssetSettingsModalProps> = ({
           </div>
 
           {/* Footer Actions */}
-          <div className="px-5 py-3 surface-well flex flex-wrap items-center justify-between gap-2.5">
+          <div className="px-5 py-3.5 surface-well shrink-0 rounded-b-[20px] flex flex-wrap items-center justify-between gap-2.5">
             <button
               type="button"
               disabled={busy}
               onClick={() => void handleRescan()}
-              className="btn-tonal h-8.5 px-3.5 rounded-lg text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+              className="btn-tonal h-9 px-4 rounded-xl text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 shrink-0 ${
@@ -702,7 +702,7 @@ export const AssetSettingsModal: React.FC<AssetSettingsModalProps> = ({
                 type="button"
                 disabled={busy}
                 onClick={onClose}
-                className="btn-ghost h-8.5 px-3.5 rounded-lg text-[12px] font-semibold cursor-pointer disabled:opacity-45"
+                className="btn-ghost h-9 px-4 rounded-xl text-[12.5px] font-semibold inline-flex items-center justify-center whitespace-nowrap cursor-pointer disabled:opacity-45"
               >
                 Đóng
               </button>
@@ -710,7 +710,7 @@ export const AssetSettingsModal: React.FC<AssetSettingsModalProps> = ({
               <button
                 type="submit"
                 disabled={busy}
-                className="btn-primary outline-none inline-flex items-center gap-1.5 h-8.5 px-4 rounded-lg text-[12px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                className="btn-primary outline-none inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-xl text-[12.5px] whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 {saving ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />

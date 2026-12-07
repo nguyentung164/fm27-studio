@@ -589,7 +589,7 @@ export function DevelopmentTrackerPanel({
                 <button
                   type="button"
                   onClick={() => setChartMode("capa")}
-                  className={`h-6.5 px-2.5 rounded-md text-[11px] font-semibold transition cursor-pointer ${
+                  className={`h-7 px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center transition cursor-pointer ${
                     chartMode === "capa"
                       ? "surface-card ink-primary"
                       : "ink-secondary hover:text-[var(--ink-primary)]"
@@ -600,7 +600,7 @@ export function DevelopmentTrackerPanel({
                 <button
                   type="button"
                   onClick={() => setChartMode("attrs")}
-                  className={`h-6.5 px-2.5 rounded-md text-[11px] font-semibold transition cursor-pointer ${
+                  className={`h-7 px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center transition cursor-pointer ${
                     chartMode === "attrs"
                       ? "surface-card ink-primary"
                       : "ink-secondary hover:text-[var(--ink-primary)]"
@@ -949,7 +949,7 @@ export function DevelopmentTrackerPanel({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                  <label className="surface-well rounded-lg px-2.5 py-1 inline-flex items-center gap-1.5 text-[11.5px] min-w-0 max-w-full">
+                  <label className="surface-well h-8 rounded-lg px-2.5 inline-flex items-center gap-1.5 text-[11.5px] min-w-0 max-w-full">
                     <span className="text-[10.5px] font-semibold ink-muted shrink-0">
                       Mốc đầu
                     </span>
@@ -958,7 +958,7 @@ export function DevelopmentTrackerPanel({
                       onChange={(e) => handleSelectFromIdx(Number(e.target.value))}
                       style={{ colorScheme: dark ? "dark" : "light" }}
                       aria-label="Chọn mốc đầu"
-                      className="bg-transparent outline-none text-[11.5px] font-semibold ink-primary cursor-pointer tabular-nums min-w-0"
+                      className="h-full py-0 bg-transparent outline-none text-[11.5px] font-semibold ink-primary cursor-pointer tabular-nums min-w-0"
                     >
                       {sorted.map((s, idx) => (
                         <option
@@ -978,7 +978,7 @@ export function DevelopmentTrackerPanel({
 
                   <span className="text-[11.5px] font-bold ink-muted shrink-0">→</span>
 
-                  <label className="surface-well rounded-lg px-2.5 py-1 inline-flex items-center gap-1.5 text-[11.5px] min-w-0 max-w-full">
+                  <label className="surface-well h-8 rounded-lg px-2.5 inline-flex items-center gap-1.5 text-[11.5px] min-w-0 max-w-full">
                     <span className="text-[10.5px] font-semibold ink-muted shrink-0">
                       Mốc cuối
                     </span>
@@ -987,7 +987,7 @@ export function DevelopmentTrackerPanel({
                       onChange={(e) => handleSelectToIdx(Number(e.target.value))}
                       style={{ colorScheme: dark ? "dark" : "light" }}
                       aria-label="Chọn mốc cuối"
-                      className="bg-transparent outline-none text-[11.5px] font-semibold ink-primary cursor-pointer tabular-nums min-w-0"
+                      className="h-full py-0 bg-transparent outline-none text-[11.5px] font-semibold ink-primary cursor-pointer tabular-nums min-w-0"
                     >
                       {sorted.map((s, idx) => (
                         <option
@@ -1019,7 +1019,7 @@ export function DevelopmentTrackerPanel({
 
               {/* Sleek Single-Row 4-Item Inline Metric Strip */}
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-                <div className="surface-well rounded-lg px-3 py-2 flex items-center justify-between gap-2 min-w-0">
+                <div className="surface-well h-full rounded-lg px-3 py-2 flex items-center justify-between gap-2 min-w-0">
                   <div className="min-w-0">
                     <div className="text-[10.5px] font-semibold ink-secondary truncate leading-tight">
                       Thay đổi CA
@@ -1038,7 +1038,7 @@ export function DevelopmentTrackerPanel({
                   </div>
                 </div>
 
-                <div className="surface-well rounded-lg px-3 py-2 flex items-center justify-between gap-2 min-w-0">
+                <div className="surface-well h-full rounded-lg px-3 py-2 flex items-center justify-between gap-2 min-w-0">
                   <div className="min-w-0">
                     <div className="text-[10.5px] font-semibold ink-secondary truncate leading-tight">
                       Thay đổi PA
@@ -1061,7 +1061,7 @@ export function DevelopmentTrackerPanel({
                   </div>
                 </div>
 
-                <div className="surface-well rounded-lg px-3 py-2 flex items-center justify-between gap-2 min-w-0">
+                <div className="surface-well h-full rounded-lg px-3 py-2 flex items-center justify-between gap-2 min-w-0">
                   <div className="min-w-0">
                     <div
                       className="text-[10.5px] font-semibold ink-secondary truncate leading-tight"
@@ -1083,7 +1083,7 @@ export function DevelopmentTrackerPanel({
                   </div>
                 </div>
 
-                <div className="surface-well rounded-lg px-3 py-2 flex items-center justify-between gap-2 min-w-0">
+                <div className="surface-well h-full rounded-lg px-3 py-2 flex items-center justify-between gap-2 min-w-0">
                   <div className="min-w-0">
                     <div
                       className="text-[10.5px] font-semibold ink-secondary truncate leading-tight"

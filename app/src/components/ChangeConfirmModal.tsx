@@ -546,7 +546,7 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
         } max-h-[85vh] flex flex-col overflow-hidden transition-[background-image] duration-500`}
       >
         {/* Header */}
-        <div className="px-5 pt-4 pb-3 flex items-start justify-between gap-3">
+        <div className="px-5 pt-4 pb-3 flex items-start justify-between gap-3 shrink-0">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-wider text-accent">
               <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
@@ -584,7 +584,7 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
             disabled={submitting}
             onClick={handleCloseOrCancel}
             aria-label="Đóng hộp xác nhận"
-            className="btn-ghost w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-40"
+            className="btn-ghost w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-40"
           >
             <X className="w-4 h-4" />
           </button>
@@ -592,7 +592,7 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
 
         {/* Studio Live Telemetry Progress Card (running & done phases) */}
         {phase !== "review" && (
-          <div className="px-5 pb-3">
+          <div className="px-5 pb-3 shrink-0">
             <div className={`${progressPanelTint} rounded-2xl px-4 py-3`}>
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -746,7 +746,7 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
 
             {/* Quick Result Filter Pills (when mixed success + failures on 4+ items) */}
             {showResultFilters && (
-              <div className="flex items-center gap-1.5 mt-2">
+              <div className="flex flex-wrap items-center gap-1.5 mt-2">
                 {(
                   [
                     {
@@ -769,7 +769,7 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
                       key={tab.id}
                       type="button"
                       onClick={() => setResultFilter(tab.id)}
-                      className={`h-6.5 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer transition tabular-nums ${
+                      className={`h-8 px-3 rounded-lg text-[11.5px] font-semibold inline-flex items-center cursor-pointer transition tabular-nums ${
                         active
                           ? tab.id === "error"
                             ? dark
@@ -794,9 +794,9 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
 
         {/* Column Header / Search / Select All Controls (review phase only) */}
         {phase === "review" && (showSearch || allowToggle) && (
-          <div className="px-5 pb-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="px-5 pb-2.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
             {showSearch ? (
-              <div className="surface-well h-7.5 px-2.5 rounded-lg flex items-center gap-1.5 flex-1 min-w-[180px] max-w-[280px]">
+              <div className="surface-well h-9 px-3 rounded-xl flex items-center gap-2 flex-1 min-w-[180px] max-w-[300px]">
                 <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
                 <input
                   type="text"
@@ -804,14 +804,14 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
                   disabled={submitting}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder={`Lọc trong ${totalCount} thay đổi...`}
-                  className="flex-1 min-w-0 bg-transparent outline-none text-[11.5px] ink-primary placeholder:text-[var(--ink-muted)]"
+                  className="flex-1 min-w-0 bg-transparent outline-none text-[12px] ink-primary placeholder:text-[var(--ink-muted)]"
                 />
                 {search && (
                   <button
                     type="button"
                     onClick={() => setSearch("")}
                     aria-label="Xóa từ khóa lọc"
-                    className="btn-ghost p-0.5 rounded-md cursor-pointer"
+                    className="btn-ghost w-5 h-5 rounded-md flex items-center justify-center cursor-pointer shrink-0"
                   >
                     <X className="w-3 h-3" />
                   </button>
@@ -828,7 +828,11 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
                 type="button"
                 disabled={submitting}
                 onClick={toggleAll}
-                className="btn-ghost px-2 py-0.5 rounded-md text-[11px] font-semibold text-accent cursor-pointer disabled:opacity-45 shrink-0"
+                className={`btn-ghost inline-flex items-center justify-center font-semibold text-accent cursor-pointer disabled:opacity-45 shrink-0 ${
+                  showSearch
+                    ? "h-9 px-3 rounded-xl text-[12px]"
+                    : "h-8 px-2.5 rounded-lg text-[11.5px]"
+                }`}
               >
                 {allSelected ? "Bỏ chọn tất cả" : "Chọn tất cả"}
               </button>
@@ -837,7 +841,7 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
         )}
 
         {/* Diff Items List */}
-        <div className="px-5 pb-3 overflow-y-auto space-y-1.5 flex-1 min-h-0">
+        <div className="px-5 pb-3.5 overflow-y-auto space-y-1.5 flex-1 min-h-0">
           {visibleItems.length === 0 ? (
             <div className="surface-well rounded-xl px-4 py-5 text-center text-[12px] ink-muted">
               {phase === "review"
@@ -1027,7 +1031,7 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
                       ) : inRun ? (
                         <div className="flex items-center justify-end gap-1.5 shrink-0 w-[114px]">
                           <span
-                            className={`min-w-[68px] text-center px-2 py-0.5 rounded-md text-[10.5px] font-bold leading-none shrink-0 ${
+                            className={`min-w-[68px] text-center px-2 py-1 rounded-md text-[10.5px] font-bold leading-none shrink-0 ${
                               status === "saved"
                                 ? dark
                                   ? "bg-emerald-500/22 text-emerald-300 confirm-pop"
@@ -1060,7 +1064,7 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
                         </div>
                       ) : (
                         <div className="flex items-center justify-end shrink-0 w-[114px]">
-                          <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold leading-none shrink-0 surface-well ink-muted">
+                          <span className="px-2 py-1 rounded-md text-[10px] font-semibold leading-none shrink-0 surface-well ink-muted">
                             Không chọn
                           </span>
                         </div>
@@ -1074,7 +1078,7 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
                     (status === "error" || status === "skipped") &&
                     itemProg?.detail && (
                       <div
-                        className={`ml-7 px-2.5 py-1 rounded-lg text-[11px] leading-snug ${
+                        className={`ml-7 px-2.5 py-1.5 rounded-lg text-[11px] leading-snug break-words min-w-0 ${
                           status === "error"
                             ? dark
                               ? "bg-rose-500/15 text-rose-200"
@@ -1099,10 +1103,10 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
         </div>
 
         {/* Footer with Optional Smooth Auto-Close Countdown Strip */}
-        <div className="surface-well relative overflow-hidden">
+        <div className="surface-well relative shrink-0 overflow-hidden rounded-b-[22px]">
           {autoCloseMs !== null && (
             <div
-              className="absolute top-0 left-0 right-0 h-[2.5px] bg-emerald-400/90 confirm-countdown-bar"
+              className="absolute top-0 left-0 right-0 h-[2.5px] bg-emerald-400/90 confirm-countdown-bar pointer-events-none"
               style={
                 {
                   "--countdown-ms": `${autoCloseMs}ms`,
@@ -1111,9 +1115,9 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
             />
           )}
 
-          <div className="px-5 py-3 flex items-center justify-between gap-3">
+          <div className="px-5 py-3.5 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="text-[11px] ink-muted tabular-nums truncate">
+              <span className="text-[11.5px] ink-muted tabular-nums truncate">
                 {phase === "running"
                   ? `Đang đồng bộ trực tiếp vào RAM FM27 (${progressSummary.completed}/${progressSummary.total})...`
                   : phase === "done"
@@ -1131,10 +1135,10 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
                 <button
                   type="button"
                   onClick={clearAutoCloseTimer}
-                  className="btn-ghost inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-semibold text-accent cursor-pointer shrink-0"
+                  className="btn-ghost inline-flex items-center gap-1 h-8 px-2.5 rounded-lg text-[11px] font-semibold text-accent cursor-pointer shrink-0"
                   title="Hủy tự đóng để xem kỹ kết quả"
                 >
-                  <Pin className="w-3 h-3" />
+                  <Pin className="w-3 h-3 shrink-0" />
                   <span>Giữ mở</span>
                 </button>
               )}
@@ -1146,7 +1150,7 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
                   <button
                     type="button"
                     onClick={handleCloseOrCancel}
-                    className="btn-tonal h-8 px-3.5 rounded-lg text-[12px] font-semibold cursor-pointer"
+                    className="btn-tonal inline-flex items-center justify-center h-9 px-4 rounded-xl text-[12.5px] font-semibold whitespace-nowrap cursor-pointer"
                   >
                     Hủy
                   </button>
@@ -1155,7 +1159,7 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
                     type="button"
                     disabled={selectedCount === 0}
                     onClick={() => void handleConfirm()}
-                    className="btn-primary outline-none inline-flex items-center gap-1.5 h-8 px-4 rounded-lg text-[12px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                    className="btn-primary outline-none inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-xl text-[12.5px] whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                   >
                     <Save className="w-3.5 h-3.5 shrink-0" />
                     <span>
@@ -1175,7 +1179,7 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
                 <button
                   type="button"
                   disabled
-                  className="btn-primary inline-flex items-center gap-1.5 h-8 px-4 rounded-lg text-[12px] opacity-80 cursor-wait tabular-nums"
+                  className="btn-primary inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-xl text-[12.5px] whitespace-nowrap opacity-80 cursor-wait tabular-nums"
                 >
                   <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                   <span>
@@ -1190,7 +1194,7 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
                     <button
                       type="button"
                       onClick={() => void handleRetryFailed()}
-                      className="btn-primary inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg text-[12px] cursor-pointer"
+                      className="btn-primary inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-xl text-[12.5px] whitespace-nowrap cursor-pointer"
                     >
                       <RotateCcw className="w-3.5 h-3.5 shrink-0" />
                       <span>Thử ghi lại ({progressSummary.failed})</span>
@@ -1202,7 +1206,7 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
                     onClick={handleCloseOrCancel}
                     className={`${
                       progressSummary.failed > 0 ? "btn-tonal" : "btn-primary"
-                    } outline-none h-8 px-4 rounded-lg text-[12px] font-semibold cursor-pointer`}
+                    } outline-none inline-flex items-center justify-center h-9 px-4 rounded-xl text-[12.5px] font-semibold whitespace-nowrap cursor-pointer`}
                   >
                     Đóng
                   </button>

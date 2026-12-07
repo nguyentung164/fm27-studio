@@ -541,7 +541,7 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
             <button
               type="button"
               onClick={() => setShowSimDrawer((v) => !v)}
-              className="btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs cursor-pointer"
+              className="btn-primary inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl text-xs whitespace-nowrap cursor-pointer"
             >
               <CalendarPlus className="w-3.5 h-3.5" />
               Thêm trận mô phỏng lịch
@@ -551,7 +551,7 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
               <button
                 type="button"
                 onClick={handleClearSimulated}
-                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium cursor-pointer transition-colors ${
+                className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
                   dark
                     ? "bg-rose-500/16 text-rose-300 hover:bg-rose-500/24"
                     : "bg-rose-500/12 text-rose-700 hover:bg-rose-500/20"
@@ -566,7 +566,7 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
               type="button"
               onClick={() => void handleLoadFixtures(true)}
               disabled={!connected || loading}
-              className="btn-tonal inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs cursor-pointer disabled:opacity-50"
+              className="btn-tonal inline-flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs whitespace-nowrap cursor-pointer disabled:opacity-50"
             >
               {loading ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -662,7 +662,7 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
                   key={preset.id}
                   type="button"
                   onClick={() => setSimDraft({ ...preset.draft })}
-                  className="btn-tonal inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] cursor-pointer"
+                  className="btn-tonal inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[11px] whitespace-nowrap cursor-pointer"
                 >
                   {preset.draft.competition && (
                     <GameAvatar
@@ -678,14 +678,14 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
               <button
                 type="button"
                 onClick={handleAddSimulatedPack}
-                className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-accent-soft text-accent cursor-pointer"
+                className="inline-flex items-center h-8 px-2.5 rounded-lg text-[11px] font-semibold bg-accent-soft text-accent whitespace-nowrap cursor-pointer"
               >
                 + Nạp trọn gói 5 trận dày đặc
               </button>
             </div>
 
             {/* Form Fields */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 items-end">
               <div className="lg:col-span-2 space-y-1">
                 <label className="text-[11px] ink-muted block">
                   Tên đối thủ
@@ -697,7 +697,7 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
                     setSimDraft((d) => ({ ...d, opponentName: e.target.value }))
                   }
                   placeholder="VD: Real Madrid, Arsenal..."
-                  className="w-full px-3 py-2 rounded-lg text-xs surface-card ink-primary"
+                  className="w-full h-9 px-3 rounded-lg text-xs surface-card ink-primary outline-none"
                 />
               </div>
 
@@ -710,7 +710,7 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
                     setSimDraft((d) => ({ ...d, competition: e.target.value }))
                   }
                   placeholder="Premier League, UCL..."
-                  className="w-full px-3 py-2 rounded-lg text-xs surface-card ink-primary"
+                  className="w-full h-9 px-3 rounded-lg text-xs surface-card ink-primary outline-none"
                 />
               </div>
 
@@ -723,7 +723,7 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
                     setSimDraft((d) => ({ ...d, stage: e.target.value }))
                   }
                   placeholder="Vòng 30, Quarter Final..."
-                  className="w-full px-3 py-2 rounded-lg text-xs surface-card ink-primary"
+                  className="w-full h-9 px-3 rounded-lg text-xs surface-card ink-primary outline-none"
                 />
               </div>
 
@@ -731,20 +731,22 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
                 <label className="text-[11px] ink-muted block">
                   Uy tín đối thủ ({simDraft.opponentRep})
                 </label>
-                <input
-                  type="range"
-                  min={2500}
-                  max={9600}
-                  step={100}
-                  value={simDraft.opponentRep}
-                  onChange={(e) =>
-                    setSimDraft((d) => ({
-                      ...d,
-                      opponentRep: Number(e.target.value),
-                    }))
-                  }
-                  className="w-full accent-emerald-500 mt-1.5"
-                />
+                <div className="h-9 px-2.5 rounded-lg surface-card flex items-center">
+                  <input
+                    type="range"
+                    min={2500}
+                    max={9600}
+                    step={100}
+                    value={simDraft.opponentRep}
+                    onChange={(e) =>
+                      setSimDraft((d) => ({
+                        ...d,
+                        opponentRep: Number(e.target.value),
+                      }))
+                    }
+                    className="w-full accent-emerald-500"
+                  />
+                </div>
               </div>
 
               <div className="space-y-1">
@@ -762,7 +764,7 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
                       daysAfterLast: Number(e.target.value) || 3,
                     }))
                   }
-                  className="w-full px-3 py-2 rounded-lg text-xs surface-card ink-primary tabular-nums"
+                  className="w-full h-9 px-3 rounded-lg text-xs surface-card ink-primary tabular-nums outline-none"
                 />
               </div>
             </div>
@@ -772,7 +774,7 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setSimDraft((d) => ({ ...d, isHome: true }))}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
                     simDraft.isHome
                       ? dark
                         ? "bg-emerald-500/22 text-emerald-300"
@@ -786,7 +788,7 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setSimDraft((d) => ({ ...d, isHome: false }))}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
                     !simDraft.isHome
                       ? dark
                         ? "bg-sky-500/22 text-sky-300"
@@ -802,7 +804,7 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
               <button
                 type="button"
                 onClick={handleAddSimulatedMatch}
-                className="btn-primary inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs cursor-pointer"
+                className="btn-primary inline-flex items-center gap-1.5 h-8 px-4 rounded-lg text-xs whitespace-nowrap cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Thêm vào lịch
@@ -815,7 +817,7 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
       {/* ==================== TOP CONGESTION SUMMARY BAR ==================== */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         {/* Card 1: Upcoming Matches */}
-        <div className="surface-card rounded-2xl p-4 flex flex-col justify-between gap-2">
+        <div className="surface-card h-full rounded-2xl p-4 flex flex-col justify-between gap-2">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-medium ink-secondary">
               Số trận sắp tới
@@ -835,7 +837,7 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
         </div>
 
         {/* Card 2: Densest Congestion Window */}
-        <div className="surface-card rounded-2xl p-4 flex flex-col justify-between gap-2">
+        <div className="surface-card h-full rounded-2xl p-4 flex flex-col justify-between gap-2">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-medium ink-secondary">
               Mật độ dày nhất
@@ -910,7 +912,7 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
         </div>
 
         {/* Card 3: Average Difficulty */}
-        <div className="surface-card rounded-2xl p-4 flex flex-col justify-between gap-2">
+        <div className="surface-card h-full rounded-2xl p-4 flex flex-col justify-between gap-2">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-medium ink-secondary">
               Độ khó TB
@@ -942,7 +944,7 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
               block: "nearest",
             })
           }
-          className="surface-card-interactive rounded-2xl p-4 flex flex-col justify-between gap-2 text-left cursor-pointer"
+          className="surface-card-interactive h-full rounded-2xl p-4 flex flex-col justify-between gap-2 text-left cursor-pointer"
         >
           <div className="flex items-center justify-between w-full">
             <span className="text-[11px] font-medium ink-secondary">
@@ -1577,13 +1579,13 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
             </p>
           </div>
 
-          <div className="surface-well p-1 rounded-xl inline-flex flex-wrap items-center gap-1">
+          <div className="surface-well p-0.5 rounded-xl inline-flex flex-wrap items-center gap-0.5">
             {FORMATION_PRESETS.map((preset) => (
               <button
                 key={preset.id}
                 type="button"
                 onClick={() => setFormationId(preset.id)}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors ${
+                className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center cursor-pointer transition-colors ${
                   formationId === preset.id
                     ? "surface-card text-accent"
                     : "ink-muted hover:ink-primary"
@@ -1620,11 +1622,11 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
       {/* ==================== UNAVAILABLE & RESERVES FOOTER ==================== */}
       <div className="surface-card rounded-2xl p-5 space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="surface-well p-1 rounded-xl inline-flex items-center gap-1">
+          <div className="surface-well p-0.5 rounded-xl inline-flex items-center gap-0.5">
             <button
               type="button"
               onClick={() => setBottomTab("unavailable")}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+              className={`inline-flex items-center gap-1.5 h-7 px-3 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
                 bottomTab === "unavailable"
                   ? "surface-card ink-primary"
                   : "ink-muted hover:ink-primary"
@@ -1636,7 +1638,7 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
             <button
               type="button"
               onClick={() => setBottomTab("reserves")}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+              className={`inline-flex items-center gap-1.5 h-7 px-3 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
                 bottomTab === "reserves"
                   ? "surface-card ink-primary"
                   : "ink-muted hover:ink-primary"

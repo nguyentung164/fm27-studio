@@ -1872,7 +1872,7 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
               setSearchQuery("");
               setActiveCategory("all");
             }}
-            className="btn-tonal h-7.5 px-3 rounded-lg text-[11.5px] font-semibold cursor-pointer"
+            className="btn-tonal h-8 px-3 rounded-lg text-[11.5px] font-semibold cursor-pointer"
           >
             Xóa bộ lọc
           </button>
@@ -2169,7 +2169,7 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setPresetGroupFilter("all")}
-                      className={`h-6 px-2 rounded-md text-[11px] font-semibold cursor-pointer transition ${
+                      className={`h-7 px-2.5 rounded-md text-[11px] font-semibold cursor-pointer transition inline-flex items-center ${
                         presetGroupFilter === "all"
                           ? dark
                             ? "surface-elevated text-accent"
@@ -2184,7 +2184,7 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
                         key={g.name}
                         type="button"
                         onClick={() => setPresetGroupFilter(g.name)}
-                        className={`h-6 px-2 rounded-md text-[11px] font-semibold cursor-pointer transition ${
+                        className={`h-7 px-2.5 rounded-md text-[11px] font-semibold cursor-pointer transition inline-flex items-center ${
                           presetGroupFilter === g.name
                             ? dark
                               ? "surface-elevated text-accent"
@@ -2198,7 +2198,7 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
                   </div>
                 )}
 
-                <div className="surface-well rounded-lg h-7.5 px-2.5 flex items-center gap-1.5 flex-1 min-w-[170px]">
+                <div className="surface-well rounded-lg h-8 px-2.5 flex items-center gap-1.5 flex-1 min-w-[170px]">
                   <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
                   <input
                     type="text"

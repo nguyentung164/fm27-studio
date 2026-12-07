@@ -482,7 +482,7 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
                     key={sec}
                     type="button"
                     onClick={() => onChangeInterval(sec)}
-                    className={`h-6 px-2.5 rounded-[6px] text-[11.5px] font-mono-code font-semibold tabular-nums transition-all cursor-pointer ${
+                    className={`h-7 px-2.5 rounded-[6px] text-[11.5px] font-mono-code font-semibold tabular-nums transition-all cursor-pointer inline-flex items-center ${
                       active
                         ? "bg-accent"
                         : "ink-secondary hover:text-[var(--ink-primary)]"
@@ -502,7 +502,7 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
           disabled={!connected || enforcing || enabledRulesCount === 0}
           title={!connected ? "Chờ kết nối FM27 để áp dụng đóng băng" : undefined}
           onClick={onEnforceNow}
-          className="btn-primary h-7 px-3 rounded-lg text-[12px] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0 whitespace-nowrap"
+          className="btn-primary h-8 px-3 rounded-lg text-[12px] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0 whitespace-nowrap"
         >
           {enforcing ? (
             <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -560,7 +560,7 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setStatusFilter(tab.id)}
-                className={`h-6.5 px-2.5 rounded-[6px] text-[11.5px] font-semibold transition-all cursor-pointer tabular-nums ${
+                className={`h-7 px-2.5 rounded-[6px] text-[11.5px] font-semibold transition-all cursor-pointer tabular-nums inline-flex items-center ${
                   statusFilter === tab.id
                     ? dark
                       ? "surface-elevated text-accent"
@@ -573,7 +573,7 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
             ))}
           </div>
 
-          <div className="surface-well flex items-center gap-2 h-7.5 px-2.5 rounded-lg w-full sm:w-64">
+          <div className="surface-well flex items-center gap-2 h-8 px-2.5 rounded-lg w-full sm:w-64">
             <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
             <input
               type="text"
@@ -636,7 +636,7 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
             ].map((tip) => (
               <div
                 key={tip.title}
-                className="surface-well rounded-xl p-3 space-y-1"
+                className="surface-well h-full rounded-xl p-3 space-y-1"
               >
                 <div className="flex items-center gap-1.5 text-[12px] font-bold ink-primary">
                   <Sparkles className="w-3.5 h-3.5 text-accent shrink-0" />

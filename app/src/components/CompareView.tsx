@@ -8,6 +8,7 @@ import {
   ChevronDown,
   Copy,
   Globe,
+  Layers,
   Loader2,
   RefreshCw,
   Scale,
@@ -760,7 +761,7 @@ const PlayerPicker: React.FC<PlayerPickerProps> = ({
           if (disabled) return;
           setOpen((o) => !o);
         }}
-        className="w-full surface-well hover:bg-[var(--bg-well-focus)] rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 text-left transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed min-w-0"
+        className="w-full h-9 surface-well hover:bg-[var(--bg-well-focus)] rounded-lg px-2.5 flex items-center justify-between gap-2 text-left transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed min-w-0"
       >
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <span
@@ -1147,6 +1148,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
   const [hoveredAxisIdx, setHoveredAxisIdx] = useState<number>(-1);
   const [chartMode, setChartMode] = useState<"radar" | "pizza">("radar");
   const [hoveredPizzaIdx, setHoveredPizzaIdx] = useState<number>(-1);
+  const [showPizzaOverlay, setShowPizzaOverlay] = useState<boolean>(false);
 
   const loadEntityByRef = useCallback(
     (refKey: string): Promise<EntityResponse> =>
@@ -1647,8 +1649,6 @@ export const CompareView: React.FC<CompareViewProps> = ({
   const shortB = getShortName(nameB);
 
   const caA = entityA?.ca ?? playerA?.ca ?? 0;
-  const paA = entityA?.pa ?? playerA?.pa ?? 0;
-  const paBadgeA = formatPotentialBadge(paA);
   const heightA = entityA?.height ?? playerA?.height ?? 0;
   const posA = isGkA
     ? "Thủ môn"
@@ -1656,8 +1656,6 @@ export const CompareView: React.FC<CompareViewProps> = ({
   const squadNumA = entityA?.squadNumber ?? playerA?.squadNumber ?? 0;
 
   const caB = entityB?.ca ?? playerB?.ca ?? 0;
-  const paB = entityB?.pa ?? playerB?.pa ?? 0;
-  const paBadgeB = formatPotentialBadge(paB);
   const heightB = entityB?.height ?? playerB?.height ?? 0;
   const posB = isGkB
     ? "Thủ môn"
@@ -1699,14 +1697,14 @@ export const CompareView: React.FC<CompareViewProps> = ({
           dark={dark}
         />
 
-        <div className="flex items-center justify-center gap-1 shrink-0">
+        <div className="flex items-center justify-center gap-1.5 shrink-0">
           <button
             type="button"
             disabled={cloning || !refA || !refB}
             onClick={handleSwap}
             title="Hoán đổi Cầu thủ A và B"
             aria-label="Hoán đổi Cầu thủ A và B"
-            className="btn-tonal w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+            className="btn-tonal w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
           >
             <ArrowLeftRight className="w-3.5 h-3.5 text-accent" />
           </button>
@@ -1721,7 +1719,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
                 : "Tải lại dữ liệu mới nhất từ FM27"
             }
             aria-label="Tải lại dữ liệu mới nhất từ FM27"
-            className="btn-ghost w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            className="btn-ghost w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <RefreshCw
               className={`w-3.5 h-3.5 ${isLoadingEither ? "animate-spin" : ""}`}
@@ -1776,7 +1774,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
           <button
             type="button"
             onClick={handleForceRefresh}
-            className="btn-tonal h-7 px-2.5 rounded-lg text-[11.5px] cursor-pointer"
+            className="btn-tonal h-8 px-3 rounded-lg text-[11.5px] cursor-pointer"
           >
             Thử lại
           </button>
@@ -1834,7 +1832,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
             {/* Slim Footer Skeleton */}
             <div className="mt-3 surface-well rounded-xl px-3 py-2 flex items-center justify-between gap-2">
               <div className="skeleton h-4 w-44 rounded-md" />
-              <div className="skeleton h-7.5 w-40 rounded-lg" />
+              <div className="skeleton h-8 w-40 rounded-lg" />
             </div>
           </div>
         ) : (
@@ -1844,22 +1842,14 @@ export const CompareView: React.FC<CompareViewProps> = ({
               {/* Left: Player A */}
               <div className="flex items-center gap-3 min-w-0">
                 <div
-                  title={
-                    paBadgeA.isDynamic
-                      ? `CA ${caA} · PA động ${paBadgeA.label}`
-                      : `CA ${caA} · PA ${paA}`
-                  }
-                  className="w-14 py-1.5 rounded-xl bg-accent-soft flex flex-col items-center justify-center shrink-0 font-mono-code tabular-nums"
+                  title={`Năng lực hiện tại (CA): ${caA}`}
+                  className="w-14 h-[46px] rounded-xl bg-accent-soft flex flex-col items-center justify-center shrink-0 font-mono-code tabular-nums"
                 >
-                  <span className="text-[18px] font-extrabold text-accent leading-none">
-                    {caA}
+                  <span className="text-[9px] font-bold uppercase tracking-wider text-accent opacity-75 leading-none">
+                    CA
                   </span>
-                  <span
-                    className={`text-[10px] font-bold leading-none mt-1 ${
-                      dark ? "text-amber-400" : "text-amber-700"
-                    }`}
-                  >
-                    PA {paA}
+                  <span className="text-[19px] font-extrabold text-accent leading-none mt-1 tracking-tight">
+                    {caA}
                   </span>
                 </div>
 
@@ -1937,7 +1927,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
               {/* Center: Tỷ số Pill */}
               <div
                 title={`${shortA} thắng ${scoreSummary.winsA} · Hòa ${scoreSummary.ties} · ${shortB} thắng ${scoreSummary.winsB}`}
-                className="surface-well rounded-xl px-3.5 py-1.5 flex flex-col items-center justify-center shrink-0 justify-self-center"
+                className="surface-well h-[46px] rounded-xl px-3.5 flex flex-col items-center justify-center shrink-0 justify-self-center"
               >
                 <span className="text-[9.5px] font-bold uppercase tracking-wider ink-muted leading-none">
                   TỶ SỐ
@@ -2027,28 +2017,24 @@ export const CompareView: React.FC<CompareViewProps> = ({
                 />
 
                 <div
-                  title={
-                    paBadgeB.isDynamic
-                      ? `CA ${caB} · PA động ${paBadgeB.label}`
-                      : `CA ${caB} · PA ${paB}`
-                  }
-                  className={`w-14 py-1.5 rounded-xl flex flex-col items-center justify-center shrink-0 font-mono-code tabular-nums ${
+                  title={`Năng lực hiện tại (CA): ${caB}`}
+                  className={`w-14 h-[46px] rounded-xl flex flex-col items-center justify-center shrink-0 font-mono-code tabular-nums ${
                     dark ? "bg-sky-500/14" : "bg-sky-600/12"
                   }`}
                 >
                   <span
-                    className={`text-[18px] font-extrabold leading-none ${
+                    className={`text-[9px] font-bold uppercase tracking-wider opacity-75 leading-none ${
+                      dark ? "text-sky-400" : "text-sky-700"
+                    }`}
+                  >
+                    CA
+                  </span>
+                  <span
+                    className={`text-[19px] font-extrabold leading-none mt-1 tracking-tight ${
                       dark ? "text-sky-400" : "text-sky-700"
                     }`}
                   >
                     {caB}
-                  </span>
-                  <span
-                    className={`text-[10px] font-bold leading-none mt-1 ${
-                      dark ? "text-amber-400" : "text-amber-700"
-                    }`}
-                  >
-                    PA {paB}
                   </span>
                 </div>
               </div>
@@ -2056,41 +2042,60 @@ export const CompareView: React.FC<CompareViewProps> = ({
 
             {/* Visual Mode Segmented Switcher: Radar 6 cạnh | Pizza 12 chỉ số */}
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5">
-              <div
-                role="tablist"
-                aria-label="Chế độ biểu đồ so sánh cầu thủ"
-                className="surface-well p-0.5 rounded-lg inline-flex items-center gap-0.5"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={chartMode === "radar"}
-                  onClick={() => setChartMode("radar")}
-                  className={`h-6.5 px-2.5 rounded-md text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
-                    chartMode === "radar"
-                      ? dark
-                        ? "surface-elevated text-accent"
-                        : "surface-card text-accent"
-                      : "ink-secondary hover:ink-primary"
-                  }`}
+              <div className="flex flex-wrap items-center gap-2">
+                <div
+                  role="tablist"
+                  aria-label="Chế độ biểu đồ so sánh cầu thủ"
+                  className="surface-well p-0.5 rounded-xl inline-flex items-center gap-0.5"
                 >
-                  Radar 6 cạnh
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={chartMode === "pizza"}
-                  onClick={() => setChartMode("pizza")}
-                  className={`h-6.5 px-2.5 rounded-md text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
-                    chartMode === "pizza"
-                      ? dark
-                        ? "surface-elevated text-accent"
-                        : "surface-card text-accent"
-                      : "ink-secondary hover:ink-primary"
-                  }`}
-                >
-                  Pizza 12 chỉ số
-                </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={chartMode === "radar"}
+                    onClick={() => setChartMode("radar")}
+                    className={`h-8 px-3 rounded-[10px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                      chartMode === "radar"
+                        ? dark
+                          ? "surface-elevated text-accent"
+                          : "surface-card text-accent"
+                        : "ink-secondary hover:ink-primary"
+                    }`}
+                  >
+                    Radar 6 cạnh
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={chartMode === "pizza"}
+                    onClick={() => setChartMode("pizza")}
+                    className={`h-8 px-3 rounded-[10px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                      chartMode === "pizza"
+                        ? dark
+                          ? "surface-elevated text-accent"
+                          : "surface-card text-accent"
+                        : "ink-secondary hover:ink-primary"
+                    }`}
+                  >
+                    Pizza 12 chỉ số
+                  </button>
+                </div>
+
+                {chartMode === "pizza" && (
+                  <button
+                    type="button"
+                    aria-pressed={showPizzaOverlay}
+                    onClick={() => setShowPizzaOverlay((v) => !v)}
+                    title="Hiển thị đường nét đứt mức phân vị của đối thủ trên từng lát"
+                    className={`h-8 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+                      showPizzaOverlay
+                        ? "bg-accent-soft text-accent"
+                        : "surface-well ink-secondary hover:ink-primary"
+                    }`}
+                  >
+                    <Layers className="w-3.5 h-3.5 shrink-0" />
+                    <span>Chồng mức đối thủ</span>
+                  </button>
+                )}
               </div>
 
               {chartMode === "pizza" && pizzaSummaryA && (
@@ -2104,24 +2109,31 @@ export const CompareView: React.FC<CompareViewProps> = ({
 
             {chartMode === "pizza" ? (
               <div className="space-y-2.5 min-w-0 animate-enter">
-                {/* Side-by-Side 12-Slice FBref Percentile Pizza Charts */}
+                {/* Side-by-Side 12-Slice Studio Percentile Pizza Charts */}
                 <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 items-stretch min-w-0">
                   {/* Player A Pizza */}
-                  <div className="surface-well rounded-xl p-3 flex flex-col items-center gap-2 min-w-0">
-                    <div className="w-full flex items-center justify-between gap-2 px-1">
+                  <div className="surface-well rounded-xl p-3.5 flex flex-col items-center justify-between gap-2.5 min-w-0">
+                    <div className="w-full flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-accent-soft text-accent text-[10px] font-bold uppercase tracking-wider shrink-0">
                           <span className="w-1.5 h-1.5 rounded-full bg-accent" />
                           A
                         </span>
-                        <span className="text-[12.5px] font-bold ink-primary truncate">
+                        <span className="text-[13px] font-bold ink-primary truncate">
                           {nameA}
                         </span>
                       </div>
                       {pizzaSummaryA && pizzaSummaryA.avgPercentile > 0 && (
-                        <span className="px-2 py-0.5 rounded-md bg-accent-soft text-accent font-mono-code text-[10.5px] font-extrabold tabular-nums shrink-0">
-                          TB P{pizzaSummaryA.avgPercentile}
-                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0 font-mono-code tabular-nums">
+                          {pizzaSummaryA.avgRaw > 0 && (
+                            <span className="text-[10.5px] font-semibold ink-muted">
+                              {pizzaSummaryA.avgRaw.toFixed(1)}/20
+                            </span>
+                          )}
+                          <span className="px-2 py-0.5 rounded-md bg-accent-soft text-accent text-[11px] font-extrabold">
+                            P{pizzaSummaryA.avgPercentile}
+                          </span>
+                        </div>
                       )}
                     </div>
                     <AttributePizzaChart
@@ -2132,17 +2144,19 @@ export const CompareView: React.FC<CompareViewProps> = ({
                       forceRole={radarRole}
                       cohort={pizzaCohort}
                       cohortLabel="So với mẫu Scout"
-                      size={270}
+                      size={360}
                       dark={dark}
                       showLegend={false}
+                      showDomainSummary
+                      showCompareOverlay={showPizzaOverlay}
                       highlightedSliceIndex={hoveredPizzaIdx}
                       onHoverSlice={setHoveredPizzaIdx}
                     />
                   </div>
 
                   {/* Player B Pizza */}
-                  <div className="surface-well rounded-xl p-3 flex flex-col items-center gap-2 min-w-0">
-                    <div className="w-full flex items-center justify-between gap-2 px-1">
+                  <div className="surface-well rounded-xl p-3.5 flex flex-col items-center justify-between gap-2.5 min-w-0">
+                    <div className="w-full flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span
                           className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider shrink-0 ${skyBadge}`}
@@ -2150,16 +2164,23 @@ export const CompareView: React.FC<CompareViewProps> = ({
                           <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
                           B
                         </span>
-                        <span className="text-[12.5px] font-bold ink-primary truncate">
+                        <span className="text-[13px] font-bold ink-primary truncate">
                           {nameB}
                         </span>
                       </div>
                       {pizzaSummaryB && pizzaSummaryB.avgPercentile > 0 && (
-                        <span
-                          className={`px-2 py-0.5 rounded-md font-mono-code text-[10.5px] font-extrabold tabular-nums shrink-0 ${skyBadge}`}
-                        >
-                          TB P{pizzaSummaryB.avgPercentile}
-                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0 font-mono-code tabular-nums">
+                          {pizzaSummaryB.avgRaw > 0 && (
+                            <span className="text-[10.5px] font-semibold ink-muted">
+                              {pizzaSummaryB.avgRaw.toFixed(1)}/20
+                            </span>
+                          )}
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-[11px] font-extrabold ${skyBadge}`}
+                          >
+                            P{pizzaSummaryB.avgPercentile}
+                          </span>
+                        </div>
                       )}
                     </div>
                     <AttributePizzaChart
@@ -2170,9 +2191,11 @@ export const CompareView: React.FC<CompareViewProps> = ({
                       forceRole={radarRole}
                       cohort={pizzaCohort}
                       cohortLabel="So với mẫu Scout"
-                      size={270}
+                      size={360}
                       dark={dark}
                       showLegend={false}
+                      showDomainSummary
+                      showCompareOverlay={showPizzaOverlay}
                       highlightedSliceIndex={hoveredPizzaIdx}
                       onHoverSlice={setHoveredPizzaIdx}
                     />
@@ -2433,7 +2456,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
                     disabled={!connected || cloning || samePlayerSelected}
                     title={!connected ? "Chưa kết nối FM27" : undefined}
                     onClick={() => setConfirmClone(true)}
-                    className="bg-accent-soft text-accent hover:brightness-110 h-7.5 px-3 rounded-lg text-[11.5px] font-bold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
+                    className="bg-accent-soft text-accent hover:brightness-110 h-8 px-3 rounded-lg text-[11.5px] font-bold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
                   >
                     {cloning ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -2475,7 +2498,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
                       type="button"
                       disabled={cloning}
                       onClick={handleCloneConfirmed}
-                      className="btn-primary h-7.5 px-3 rounded-lg text-[11.5px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      className="btn-primary h-8 px-3 rounded-lg text-[11.5px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                     >
                       <Check className="w-3.5 h-3.5" />
                       <span>Xác nhận</span>
@@ -2483,7 +2506,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setConfirmClone(false)}
-                      className="btn-ghost h-7.5 px-2.5 rounded-lg text-[11.5px] cursor-pointer"
+                      className="btn-ghost h-8 px-2.5 rounded-lg text-[11.5px] cursor-pointer"
                     >
                       Hủy
                     </button>
@@ -2510,7 +2533,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
                     setActiveTab(tab.id);
                     setWinnerFilter("all");
                   }}
-                  className={`h-7 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
+                  className={`h-8 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
                     active
                       ? "bg-accent"
                       : "surface-well ink-secondary hover:text-[var(--ink-primary)]"
@@ -2531,7 +2554,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
             })}
           </div>
 
-          <div className="surface-well flex items-center gap-1.5 h-7 px-2.5 rounded-lg w-full sm:w-44 lg:w-48">
+          <div className="surface-well flex items-center gap-1.5 h-8 px-2.5 rounded-lg w-full sm:w-44 lg:w-48">
             <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
             <input
               type="text"
@@ -2564,7 +2587,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
                     setWinnerFilter((f) => (f === "A" ? "all" : "A"))
                   }
                   title={`Lọc chỉ các chỉ số ${shortA} thắng`}
-                  className={`px-2 py-0.5 rounded-md transition cursor-pointer ${
+                  className={`h-7 px-2.5 rounded-md inline-flex items-center transition cursor-pointer ${
                     winnerFilter === "A"
                       ? "bg-emerald-500 text-white"
                       : `${emeraldBadge} hover:brightness-110`
@@ -2578,7 +2601,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
                     setWinnerFilter((f) => (f === "tie" ? "all" : "tie"))
                   }
                   title="Lọc chỉ các chỉ số hòa"
-                  className={`px-2 py-0.5 rounded-md transition cursor-pointer ${
+                  className={`h-7 px-2.5 rounded-md inline-flex items-center transition cursor-pointer ${
                     winnerFilter === "tie"
                       ? "bg-accent"
                       : "surface-well ink-secondary hover:text-[var(--ink-primary)]"
@@ -2592,7 +2615,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
                     setWinnerFilter((f) => (f === "B" ? "all" : "B"))
                   }
                   title={`Lọc chỉ các chỉ số ${shortB} thắng`}
-                  className={`px-2 py-0.5 rounded-md transition cursor-pointer ${
+                  className={`h-7 px-2.5 rounded-md inline-flex items-center transition cursor-pointer ${
                     winnerFilter === "B"
                       ? "bg-sky-500 text-white"
                       : `${skyBadge} hover:brightness-110`
@@ -2604,7 +2627,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setWinnerFilter("all")}
-                    className="text-[10.5px] ink-muted hover:ink-primary underline underline-offset-2 cursor-pointer ml-1"
+                    className="h-7 px-1.5 text-[10.5px] ink-muted hover:ink-primary underline underline-offset-2 inline-flex items-center cursor-pointer"
                   >
                     Hiện tất cả
                   </button>
