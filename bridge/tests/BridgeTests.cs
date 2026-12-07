@@ -104,10 +104,19 @@ namespace BridgeTests
 
         private static void TestPluginVersionAndCapabilities()
         {
-            Equal("5.3.0", Plugin.BridgeVersion, "Plugin.BridgeVersion is 5.3.0");
+            Equal("6.0.2", Plugin.BridgeVersion, "Plugin.BridgeVersion is 6.0.2");
             Check(Plugin.BridgeCapabilities.Contains("similar_players"), "Capabilities include similar_players");
             Check(Plugin.BridgeCapabilities.Contains("opposition_scout"), "Capabilities include opposition_scout");
             Check(Plugin.BridgeCapabilities.Contains("club_audit"), "Capabilities include club_audit");
+            Check(Plugin.BridgeCapabilities.Contains("tactics"), "Capabilities include tactics");
+            Check(Plugin.BridgeCapabilities.Contains("datahub"), "Capabilities include datahub");
+            Check(Plugin.BridgeCapabilities.Contains("finances"), "Capabilities include finances");
+            Check(Plugin.BridgeCapabilities.Contains("dynamics"), "Capabilities include dynamics");
+            Check(Plugin.BridgeCapabilities.Contains("fixtures"), "Capabilities include fixtures");
+            Check(Plugin.BridgeCapabilities.Contains("bargains"), "Capabilities include bargains");
+            Check(DynamicsHelper.ClubDynamicsProps.Contains("CurrentDressingRoomAtmosphere"), "Dynamics probes CurrentDressingRoomAtmosphere");
+            Check(DynamicsHelper.ClubDynamicsProps.Contains("CurrentDynamicSupportValue100"), "Dynamics probes CurrentDynamicSupportValue100");
+            Check(DynamicsHelper.ClubDynamicsProps.Contains("HumanActivePromisesMadeList"), "Dynamics probes HumanActivePromisesMadeList");
             Check(Plugin.BridgeCapabilities.Contains("coaching_stars"), "Capabilities include coaching_stars");
             Check(Plugin.BridgeCapabilities.Contains("smart_scout"), "Capabilities include smart_scout");
         }

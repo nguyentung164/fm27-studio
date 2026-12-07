@@ -9980,35 +9980,90 @@ export default function App() {
     []
   );
 
-  const handleFetchTactics = useCallback(async () => {
-    if (!statusRef.current?.ready) return null;
-    return bridgeApi.getTactics();
-  }, []);
+  const analyticsCacheRef = useRef<
+    Map<string, { scopeKey: string; ts: number; data: unknown }>
+  >(new Map());
+  const analyticsInflightRef = useRef<Map<string, Promise<unknown>>>(new Map());
 
-  const handleFetchDataHub = useCallback(async () => {
-    if (!statusRef.current?.ready) return null;
-    return bridgeApi.getDataHub();
-  }, []);
+  const fetchAnalyticsCached = useCallback(
+    async <T,>(
+      endpoint: string,
+      fetcher: () => Promise<T | null>,
+      force = false
+    ): Promise<T | null> => {
+      const st = statusRef.current;
+      if (!st?.ready) return null;
+      const scopeKey = `${st.saveGuid ?? 0}:${st.gameDate ?? ""}:${st.club?.uid ?? 0}:${st.club?.name ?? ""}`;
+      const now = Date.now();
+      const TTL_MS = 45_000;
+
+      if (!force) {
+        const hit = analyticsCacheRef.current.get(endpoint);
+        if (hit && hit.scopeKey === scopeKey && now - hit.ts < TTL_MS) {
+          return hit.data as T;
+        }
+        const inflight = analyticsInflightRef.current.get(endpoint);
+        if (inflight) {
+          return (await inflight) as T | null;
+        }
+      }
+
+      const promise = (async () => {
+        try {
+          const res = await fetcher();
+          if (res && typeof res === "object" && (res as { ok?: boolean }).ok !== false) {
+            analyticsCacheRef.current.set(endpoint, {
+              scopeKey,
+              ts: Date.now(),
+              data: res,
+            });
+          }
+          return res;
+        } finally {
+          analyticsInflightRef.current.delete(endpoint);
+        }
+      })();
+
+      analyticsInflightRef.current.set(endpoint, promise);
+      return promise;
+    },
+    []
+  );
+
+  const handleFetchTactics = useCallback(
+    async (force = false) =>
+      fetchAnalyticsCached("tactics", () => bridgeApi.getTactics(), force),
+    [fetchAnalyticsCached]
+  );
+
+  const handleFetchDataHub = useCallback(
+    async (force = false) =>
+      fetchAnalyticsCached("datahub", () => bridgeApi.getDataHub(), force),
+    [fetchAnalyticsCached]
+  );
 
   const handleFetchLiveMatch = useCallback(async () => {
     if (!statusRef.current?.ready) return null;
     return bridgeApi.getLiveMatch();
   }, []);
 
-  const handleFetchFinances = useCallback(async () => {
-    if (!statusRef.current?.ready) return null;
-    return bridgeApi.getFinances();
-  }, []);
+  const handleFetchFinances = useCallback(
+    async (force = false) =>
+      fetchAnalyticsCached("finances", () => bridgeApi.getFinances(), force),
+    [fetchAnalyticsCached]
+  );
 
-  const handleFetchDynamics = useCallback(async () => {
-    if (!statusRef.current?.ready) return null;
-    return bridgeApi.getDynamics();
-  }, []);
+  const handleFetchDynamics = useCallback(
+    async (force = false) =>
+      fetchAnalyticsCached("dynamics", () => bridgeApi.getDynamics(), force),
+    [fetchAnalyticsCached]
+  );
 
-  const handleFetchFixtures = useCallback(async () => {
-    if (!statusRef.current?.ready) return null;
-    return bridgeApi.getFixtures(undefined, 15);
-  }, []);
+  const handleFetchFixtures = useCallback(
+    async (force = false) =>
+      fetchAnalyticsCached("fixtures", () => bridgeApi.getFixtures(undefined, 15), force),
+    [fetchAnalyticsCached]
+  );
 
   const handleOpenAnalyticsEntity = useCallback(
     (refKey: string, name: string, kind: "person" | "club" = "person") => {

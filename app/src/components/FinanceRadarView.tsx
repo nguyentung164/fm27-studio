@@ -56,7 +56,7 @@ export interface FinanceRadarViewProps {
   gameDate?: string;
   squad: SquadPlayer[];
   bridgeVersion?: string;
-  onFetchFinances: () => Promise<FinanceRadarResponse | null>;
+  onFetchFinances: (force?: boolean) => Promise<FinanceRadarResponse | null>;
   onOpenEntity: (refKey: string, name: string, kind?: "person" | "club") => void;
   onOpenClubEditor?: () => void;
   renderAvatar?: (
@@ -280,7 +280,7 @@ export function FinanceRadarView({
     };
   }, []);
 
-  const refreshFinances = useCallback(async () => {
+  const refreshFinances = useCallback(async (force = false) => {
     if (!connected) {
       setLiveData(null);
       setFetchError(null);
@@ -290,7 +290,7 @@ export function FinanceRadarView({
     setLoading(true);
     setFetchError(null);
     try {
-      const res = await onFetchFinances();
+      const res = await onFetchFinances(force);
       if (!mountedRef.current || reqId !== reqIdRef.current) return;
       if (res && res.ok) {
         setLiveData(res);
@@ -734,7 +734,7 @@ export function FinanceRadarView({
           <div className="flex items-center gap-2.5 flex-wrap">
             <button
               type="button"
-              onClick={() => void refreshFinances()}
+              onClick={() => void refreshFinances(true)}
               disabled={loading || !connected}
               className="btn-tonal px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >

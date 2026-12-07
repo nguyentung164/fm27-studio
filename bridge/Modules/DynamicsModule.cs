@@ -20,18 +20,30 @@ namespace FM27StudioBridge
         public static readonly string[] ClubDynamicsProps = new[]
         {
             "Name", "UniqueId", "MainTeam", "Teams",
-            "Atmosphere", "TeamCohesion", "ManagerSupport",
-            "BoardConfidence", "SupporterConfidence",
-            "SocialGroups", "Promises", "MentoringGroups",
+            "CurrentDressingRoomAtmosphere", "CurrentDressingRoomAtmosphereLevel", "Atmosphere",
+            "TeamCohesion", "MatchCohesionFeedback",
+            "CurrentDynamicSupportValue100", "CurrentDynamicSupportValue", "CurrentDynamicSupportLevel",
+            "CurrentMonthManagerSupportLevel", "ManagerSupportScore", "ManagerSupport",
+            "DebugBoardConfidenceOverallScore", "BoardConfidenceOverallGrade", "BoardConfidenceOverallString", "BoardConfidence",
+            "DebugSupporterConfidenceOverallScore", "SupporterConfidenceOverallGrade", "SupporterConfidenceOverallString", "SupporterConfidence",
+            "SocialGroupList", "SocialGroups",
+            "HumanActivePromisesMadeList", "ActivePromisesMadeByManager", "HumanPlayerPromises", "HumanBoardPromises", "Promises",
+            "MentoringGroups",
             "ClubVisionObjectives", "BoardObjectives"
         };
 
         public static readonly string[] TeamDynamicsProps = new[]
         {
             "Players",
-            "Atmosphere", "TeamCohesion", "ManagerSupport",
-            "BoardConfidence", "SupporterConfidence",
-            "SocialGroups", "Promises", "MentoringGroups",
+            "CurrentDressingRoomAtmosphere", "CurrentDressingRoomAtmosphereLevel", "Atmosphere",
+            "TeamCohesion", "MatchCohesionFeedback",
+            "CurrentDynamicSupportValue100", "CurrentDynamicSupportValue", "CurrentDynamicSupportLevel",
+            "CurrentMonthManagerSupportLevel", "ManagerSupportScore", "ManagerSupport",
+            "DebugBoardConfidenceOverallScore", "BoardConfidenceOverallGrade", "BoardConfidenceOverallString", "BoardConfidence",
+            "DebugSupporterConfidenceOverallScore", "SupporterConfidenceOverallGrade", "SupporterConfidenceOverallString", "SupporterConfidence",
+            "SocialGroupList", "SocialGroups",
+            "HumanActivePromisesMadeList", "ActivePromisesMadeByManager", "HumanPlayerPromises", "Promises",
+            "MentoringGroups",
             "ClubVisionObjectives"
         };
 
@@ -58,11 +70,13 @@ namespace FM27StudioBridge
 
         public static readonly string[] PromiseProps = new[]
         {
-            "UniqueId", "Id", "Title", "Description", "Name",
-            "Player", "Person", "PlayerName",
-            "Status", "State",
+            "UniqueId", "Id",
+            "InteractionPromiseTitle", "Title",
+            "InteractionPromiseDescription", "Description", "Name",
+            "InteractionPromisePromiser", "Player", "Person", "PlayerName",
+            "InteractionPromiseStatusText", "Status", "State",
             "DueDate", "ExpiryDate", "EndDate",
-            "DaysLeft", "DaysRemaining"
+            "InteractionPromiseDaysRemaining", "DaysLeft", "DaysRemaining"
         };
 
         public static readonly string[] SocialGroupProps = new[]
@@ -232,17 +246,39 @@ namespace FM27StudioBridge
                                         {
                                             try
                                             {
-                                                int atmosphere = ReadDynamicsMetric(tVals, cVals, "Atmosphere");
-                                                int cohesion = ReadDynamicsMetric(tVals, cVals, "TeamCohesion");
-                                                int managerSupport = ReadDynamicsMetric(tVals, cVals, "ManagerSupport");
-                                                int boardConfidence = ReadDynamicsMetric(cVals, tVals, "BoardConfidence");
-                                                int supporterConfidence = ReadDynamicsMetric(cVals, tVals, "SupporterConfidence");
+                                                int atmosphere = ReadDynamicsMetricAny(tVals, cVals,
+                                                    "CurrentDressingRoomAtmosphere", "CurrentDressingRoomAtmosphereLevel", "Atmosphere");
+                                                int cohesion = ReadDynamicsMetricAny(tVals, cVals,
+                                                    "TeamCohesion", "MatchCohesionFeedback");
+                                                int managerSupport = ReadDynamicsMetricAny(tVals, cVals,
+                                                    "CurrentDynamicSupportValue100", "CurrentDynamicSupportValue",
+                                                    "CurrentDynamicSupportLevel", "CurrentMonthManagerSupportLevel",
+                                                    "ManagerSupportScore", "ManagerSupport");
+                                                int boardConfidence = ReadDynamicsMetricAny(cVals, tVals,
+                                                    "DebugBoardConfidenceOverallScore", "BoardConfidenceOverallGrade",
+                                                    "BoardConfidenceOverallString", "BoardConfidence");
+                                                int supporterConfidence = ReadDynamicsMetricAny(cVals, tVals,
+                                                    "DebugSupporterConfidenceOverallScore", "SupporterConfidenceOverallGrade",
+                                                    "SupporterConfidenceOverallString", "SupporterConfidence");
 
                                                 var playerList = tVals.GetValueOrDefault("Players")?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>();
                                                 int playerCount = ClubAuditHelper.ClampPlayerCount(playerList != null ? playerList.Count : 0);
 
-                                                var promiseList = FirstNonEmptyTvList(tVals.GetValueOrDefault("Promises"), cVals.GetValueOrDefault("Promises"));
-                                                var socialList = FirstNonEmptyTvList(tVals.GetValueOrDefault("SocialGroups"), cVals.GetValueOrDefault("SocialGroups"));
+                                                var promiseList = FirstNonEmptyTvList(
+                                                    tVals.GetValueOrDefault("HumanActivePromisesMadeList"),
+                                                    cVals.GetValueOrDefault("HumanActivePromisesMadeList"),
+                                                    tVals.GetValueOrDefault("ActivePromisesMadeByManager"),
+                                                    cVals.GetValueOrDefault("ActivePromisesMadeByManager"),
+                                                    tVals.GetValueOrDefault("HumanPlayerPromises"),
+                                                    cVals.GetValueOrDefault("HumanPlayerPromises"),
+                                                    cVals.GetValueOrDefault("HumanBoardPromises"),
+                                                    tVals.GetValueOrDefault("Promises"),
+                                                    cVals.GetValueOrDefault("Promises"));
+                                                var socialList = FirstNonEmptyTvList(
+                                                    tVals.GetValueOrDefault("SocialGroupList"),
+                                                    cVals.GetValueOrDefault("SocialGroupList"),
+                                                    tVals.GetValueOrDefault("SocialGroups"),
+                                                    cVals.GetValueOrDefault("SocialGroups"));
                                                 var mentoringList = FirstNonEmptyTvList(tVals.GetValueOrDefault("MentoringGroups"), cVals.GetValueOrDefault("MentoringGroups"));
                                                 var objectiveList = FirstNonEmptyTvList(
                                                     cVals.GetValueOrDefault("ClubVisionObjectives"),
@@ -282,10 +318,10 @@ namespace FM27StudioBridge
                                                             }
                                                         }
 
-                                                        int effCohesion = cohesion >= 0 ? cohesion : 0;
-                                                        int effSupport = managerSupport >= 0 ? managerSupport : 0;
-                                                        int effBoard = boardConfidence >= 0 ? boardConfidence : 0;
-                                                        int effSupporter = supporterConfidence >= 0 ? supporterConfidence : 0;
+                                                        int effCohesion = cohesion >= 0 ? cohesion : -1;
+                                                        int effSupport = managerSupport >= 0 ? managerSupport : -1;
+                                                        int effBoard = boardConfidence >= 0 ? boardConfidence : -1;
+                                                        int effSupporter = supporterConfidence >= 0 ? supporterConfidence : -1;
 
                                                         // Synthesize social groups from player SocialGroup tags if team list was empty
                                                         if (socialJsons.Count == 0 && validPlayers.Count > 0)
@@ -585,11 +621,14 @@ namespace FM27StudioBridge
                             if (string.IsNullOrEmpty(id)) id = TvToStr(vals.GetValueOrDefault("Id"));
                             if (string.IsNullOrEmpty(id)) id = $"pr_{MiniJson.Num(idx)}";
 
-                            string title = TvToStrOrDyn(vals.GetValueOrDefault("Title"));
+                            string title = TvToStrOrDyn(vals.GetValueOrDefault("InteractionPromiseTitle"));
+                            if (string.IsNullOrEmpty(title)) title = TvToStrOrDyn(vals.GetValueOrDefault("Title"));
+                            if (string.IsNullOrEmpty(title)) title = TvToStrOrDyn(vals.GetValueOrDefault("InteractionPromiseDescription"));
                             if (string.IsNullOrEmpty(title)) title = TvToStrOrDyn(vals.GetValueOrDefault("Description"));
                             if (string.IsNullOrEmpty(title)) title = TvToStrOrDyn(vals.GetValueOrDefault("Name"));
 
-                            string status = TvToStrOrDyn(vals.GetValueOrDefault("Status"));
+                            string status = TvToStrOrDyn(vals.GetValueOrDefault("InteractionPromiseStatusText"));
+                            if (string.IsNullOrEmpty(status)) status = TvToStrOrDyn(vals.GetValueOrDefault("Status"));
                             if (string.IsNullOrEmpty(status)) status = TvToStrOrDyn(vals.GetValueOrDefault("State"));
 
                             string dueRaw = FormatDateOrStr(vals.GetValueOrDefault("DueDate"));
@@ -601,15 +640,18 @@ namespace FM27StudioBridge
                             else
                                 dueIso = dueRaw ?? "";
 
-                            long? directDays = TvToLongOrDyn(vals.GetValueOrDefault("DaysLeft"))
+                            long? directDays = TvToLongOrDyn(vals.GetValueOrDefault("InteractionPromiseDaysRemaining"))
+                                ?? TvToLongOrDyn(vals.GetValueOrDefault("DaysLeft"))
                                 ?? TvToLongOrDyn(vals.GetValueOrDefault("DaysRemaining"));
                             int daysLeft = DynamicsHelper.ComputeDaysLeft(dueIso, gameDateIso, directDays);
                             string risk = DynamicsHelper.ClassifyPromiseRisk(daysLeft, status);
 
                             string playerName = TvToStrOrDyn(vals.GetValueOrDefault("PlayerName"));
+                            if (string.IsNullOrEmpty(playerName)) playerName = TvToStrOrDyn(vals.GetValueOrDefault("InteractionPromisePromiser"));
                             string playerRefKey = "";
 
-                            var personRef = vals.GetValueOrDefault("Player")?.Get()?.TryCast<InteropReference>()
+                            var personRef = vals.GetValueOrDefault("InteractionPromisePromiser")?.Get()?.TryCast<InteropReference>()
+                                ?? vals.GetValueOrDefault("Player")?.Get()?.TryCast<InteropReference>()
                                 ?? vals.GetValueOrDefault("Person")?.Get()?.TryCast<InteropReference>();
 
                             if (personRef != null && string.IsNullOrEmpty(playerName))
@@ -938,6 +980,20 @@ namespace FM27StudioBridge
                     tick();
                 }
             }
+        }
+
+        private int ReadDynamicsMetricAny(
+            Dictionary<string, TypedValue> primary,
+            Dictionary<string, TypedValue> secondary,
+            params string[] props)
+        {
+            if (props == null) return -1;
+            for (int i = 0; i < props.Length; i++)
+            {
+                int v = ReadDynamicsMetric(primary, secondary, props[i]);
+                if (v >= 0) return v;
+            }
+            return -1;
         }
 
         private int ReadDynamicsMetric(

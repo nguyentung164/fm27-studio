@@ -27,6 +27,7 @@ import {
   Users,
   WifiOff,
 } from "lucide-react";
+import { ClubCrest } from "./GameAvatar";
 import type { ClubAuditPlayer, SquadPlayer } from "../types";
 import {
   buildFallbackDynamicsFromSquad,
@@ -52,7 +53,7 @@ export interface DynamicsViewProps {
   squad: SquadPlayer[];
   auditPlayers?: ClubAuditPlayer[];
   bridgeVersion?: string;
-  onFetchDynamics: () => Promise<DynamicsResponse | null>;
+  onFetchDynamics: (force?: boolean) => Promise<DynamicsResponse | null>;
   onOpenEntity: (refKey: string, name: string) => void;
   onRunQuickAction?: (action: string, target: string, label: string) => Promise<void>;
   renderAvatar?: (uid: number, name: string, kind: "person" | "club") => React.ReactNode;
@@ -78,7 +79,15 @@ type PromiseFilter = "all" | "critical" | "warning" | "safe";
 // Visual Helpers (Pure Tonal Surfaces & Translucent Tints)
 // ---------------------------------------------------------------------------
 
-function getMetricTone(pct: number, dark: boolean) {
+function getMetricTone(pct: number, dark: boolean, available = true) {
+  if (!available) {
+    return {
+      bar: dark ? "bg-slate-600/60" : "bg-slate-300",
+      text: "ink-muted",
+      pill: dark ? "bg-slate-500/18 text-slate-300" : "bg-slate-500/14 text-slate-600",
+      label: "Chưa có dữ liệu",
+    };
+  }
   if (pct >= 75) {
     return {
       bar: "bg-emerald-500",
@@ -327,31 +336,34 @@ export function DynamicsView({
     };
   }, []);
 
-  const loadDynamics = useCallback(async () => {
-    if (!connected) return;
-    setLoading(true);
-    setFetchError(null);
-    try {
-      const res = await onFetchDynamics();
-      if (!mountedRef.current) return;
-      if (res && res.ok && res.players && res.players.length > 0) {
-        setLiveData(res);
-      } else {
+  const loadDynamics = useCallback(
+    async (force = false) => {
+      if (!connected) return;
+      setLoading(true);
+      setFetchError(null);
+      try {
+        const res = await onFetchDynamics(force);
+        if (!mountedRef.current) return;
+        if (res && res.ok && res.players && res.players.length > 0) {
+          setLiveData(res);
+        } else {
+          setLiveData(null);
+          if (res?.error) setFetchError(res.error);
+        }
+      } catch (err) {
+        if (!mountedRef.current) return;
         setLiveData(null);
-        if (res?.error) setFetchError(res.error);
+        setFetchError(err instanceof Error ? err.message : "Không thể tải dữ liệu Dynamics từ Bridge");
+      } finally {
+        if (mountedRef.current) setLoading(false);
       }
-    } catch (err) {
-      if (!mountedRef.current) return;
-      setLiveData(null);
-      setFetchError(err instanceof Error ? err.message : "Không thể tải dữ liệu Dynamics từ Bridge");
-    } finally {
-      if (mountedRef.current) setLoading(false);
-    }
-  }, [connected, onFetchDynamics]);
+    },
+    [connected, onFetchDynamics]
+  );
 
   useEffect(() => {
     if (connected) {
-      void loadDynamics();
+      void loadDynamics(false);
     }
   }, [connected, loadDynamics]);
 
@@ -477,15 +489,18 @@ export function DynamicsView({
     setFixingUnhappy(true);
     try {
       await onRunQuickAction("TeamRemoveAllUnhappiness", "team", "Xóa bất mãn phòng thay đồ");
-      await loadDynamics();
+      await loadDynamics(true);
     } finally {
       if (mountedRef.current) setFixingUnhappy(false);
     }
   };
 
-  const atmoTone = getMetricTone(data.metrics.atmosphere, dark);
-  const cohTone = getMetricTone(data.metrics.cohesion, dark);
-  const supTone = getMetricTone(data.metrics.managerSupport, dark);
+  const hasAtmo = data.metrics.atmosphere > 0;
+  const hasCohesion = data.metrics.cohesion > 0;
+  const hasSupport = data.metrics.managerSupport > 0;
+  const atmoTone = getMetricTone(data.metrics.atmosphere, dark, hasAtmo);
+  const cohTone = getMetricTone(data.metrics.cohesion, dark, hasCohesion);
+  const supTone = getMetricTone(data.metrics.managerSupport, dark, hasSupport);
   const toxicCount = toxicWarnings.length;
   const toxicHasIssue = toxicCount > 0 || unhappyCount > 0;
 
@@ -495,9 +510,20 @@ export function DynamicsView({
       <section className="surface-hero rounded-2xl p-5 flex flex-col gap-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-start gap-3.5 min-w-0">
-            <div className="h-11 w-11 shrink-0 rounded-2xl bg-accent-soft flex items-center justify-center text-accent">
-              <Radar className="h-5 w-5" />
-            </div>
+            {data.clubName || clubName ? (
+              <div className="h-11 w-11 shrink-0 rounded-2xl surface-elevated flex items-center justify-center">
+                <ClubCrest
+                  name={data.clubName || clubName || "FM27"}
+                  size="md"
+                  dark={dark}
+                  enabled={connected}
+                />
+              </div>
+            ) : (
+              <div className="h-11 w-11 shrink-0 rounded-2xl bg-accent-soft flex items-center justify-center text-accent">
+                <Radar className="h-5 w-5" />
+              </div>
+            )}
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-lg font-bold tracking-tight ink-primary">
@@ -556,7 +582,7 @@ export function DynamicsView({
             <button
               type="button"
               disabled={!connected || loading}
-              onClick={loadDynamics}
+              onClick={() => void loadDynamics(true)}
               className="btn-tonal inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs cursor-pointer disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
@@ -599,14 +625,14 @@ export function DynamicsView({
             </div>
             <div className="flex items-baseline justify-between">
               <span className={`text-2xl font-extrabold tabular-nums ${atmoTone.text}`}>
-                {data.metrics.atmosphere}%
+                {hasAtmo ? `${data.metrics.atmosphere}%` : "—"}
               </span>
               <span className="text-[11px] ink-muted">Dressing Room</span>
             </div>
             <div className="h-2 w-full rounded-full surface-elevated overflow-hidden">
               <div
                 className={`h-full rounded-full transition-all duration-500 ${atmoTone.bar}`}
-                style={{ width: `${Math.max(4, Math.min(100, data.metrics.atmosphere))}%` }}
+                style={{ width: `${hasAtmo ? Math.max(4, Math.min(100, data.metrics.atmosphere)) : 0}%` }}
               />
             </div>
           </div>
@@ -624,14 +650,14 @@ export function DynamicsView({
             </div>
             <div className="flex items-baseline justify-between">
               <span className={`text-2xl font-extrabold tabular-nums ${cohTone.text}`}>
-                {data.metrics.cohesion}%
+                {hasCohesion ? `${data.metrics.cohesion}%` : "—"}
               </span>
               <span className="text-[11px] ink-muted">Team Cohesion</span>
             </div>
             <div className="h-2 w-full rounded-full surface-elevated overflow-hidden">
               <div
                 className={`h-full rounded-full transition-all duration-500 ${cohTone.bar}`}
-                style={{ width: `${Math.max(4, Math.min(100, data.metrics.cohesion))}%` }}
+                style={{ width: `${hasCohesion ? Math.max(4, Math.min(100, data.metrics.cohesion)) : 0}%` }}
               />
             </div>
           </div>
@@ -649,14 +675,14 @@ export function DynamicsView({
             </div>
             <div className="flex items-baseline justify-between">
               <span className={`text-2xl font-extrabold tabular-nums ${supTone.text}`}>
-                {data.metrics.managerSupport}%
+                {hasSupport ? `${data.metrics.managerSupport}%` : "—"}
               </span>
               <span className="text-[11px] ink-muted">Manager Support</span>
             </div>
             <div className="h-2 w-full rounded-full surface-elevated overflow-hidden">
               <div
                 className={`h-full rounded-full transition-all duration-500 ${supTone.bar}`}
-                style={{ width: `${Math.max(4, Math.min(100, data.metrics.managerSupport))}%` }}
+                style={{ width: `${hasSupport ? Math.max(4, Math.min(100, data.metrics.managerSupport)) : 0}%` }}
               />
             </div>
           </div>

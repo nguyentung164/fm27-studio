@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowUpDown,
@@ -46,7 +46,7 @@ export interface TacticalFitViewProps {
   clubName?: string;
   squad: SquadPlayer[];
   bridgeVersion?: string;
-  onFetchTactics: () => Promise<TacticsResponse | null>;
+  onFetchTactics: (force?: boolean) => Promise<TacticsResponse | null>;
   onOpenEntity: (refKey: string, name: string) => void;
   renderAvatar?: (
     uid: number,
@@ -224,6 +224,16 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
   const [depthSort, setDepthSort] = useState<DepthSortKey>("slot");
   const [depthFilter, setDepthFilter] = useState<DepthFilterKey>("all");
 
+  const mountedRef = useRef(true);
+  const autoScanKeyRef = useRef<string>("");
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   // Reset live cache if club switches dramatically
   useEffect(() => {
     if (
@@ -234,6 +244,7 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
     ) {
       setLiveData(null);
       setScanNote(null);
+      autoScanKeyRef.current = "";
     }
   }, [clubName, liveData]);
 
@@ -305,37 +316,60 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
     return base;
   }, [bestXI.slots, depthFilter, depthSort]);
 
-  const handleScanTactics = async () => {
-    if (!connected || loading) return;
-    setLoading(true);
-    setScanNote(null);
-    try {
-      const res = await onFetchTactics();
-      if (res && res.ok && Array.isArray(res.players) && res.players.length > 0) {
-        setLiveData({ ...res, source: "live" });
-        if (res.formation) {
-          const detected = detectFormationId(res.formation);
-          setFormationId(detected);
-          setRoleOverrides({});
+  const runScanTactics = useCallback(
+    async (force: boolean) => {
+      if (!connected) return;
+      setLoading(true);
+      if (force) setScanNote(null);
+      try {
+        const res = await onFetchTactics(force);
+        if (!mountedRef.current) return;
+        if (res && res.ok && Array.isArray(res.players) && res.players.length > 0) {
+          setLiveData({ ...res, source: "live" });
+          if (res.formation) {
+            const detected = detectFormationId(res.formation);
+            setFormationId(detected);
+            setRoleOverrides({});
+          }
+          if (force) {
+            setScanNote(
+              `Đã quét ${res.players.length} cầu thủ cùng toàn bộ 47 chỉ số từ FM27.`
+            );
+          }
+        } else if (force) {
+          setScanNote(
+            res?.error
+              ? `Không thể đọc chiến thuật trực tiếp (${res.error}). Đang dùng chế độ ước tính từ dữ liệu đội hình.`
+              : `Bridge ${bridgeVersion ? `v${bridgeVersion}` : "hiện tại"} chưa trả về 47 chỉ số chiến thuật — đang hiển thị chế độ ước tính từ CA & vị trí.`
+          );
         }
-        setScanNote(
-          `Đã quét ${res.players.length} cầu thủ cùng toàn bộ 47 chỉ số từ FM27.`
-        );
-      } else {
-        setScanNote(
-          res?.error
-            ? `Không thể đọc chiến thuật trực tiếp (${res.error}). Đang dùng chế độ ước tính từ dữ liệu đội hình.`
-            : `Bridge ${bridgeVersion ? `v${bridgeVersion}` : "hiện tại"} chưa trả về 47 chỉ số chiến thuật — đang hiển thị chế độ ước tính từ CA & vị trí.`
-        );
+      } catch (err) {
+        if (!mountedRef.current) return;
+        if (force) {
+          const msg = err instanceof Error ? err.message : "Lỗi kết nối";
+          setScanNote(
+            `Quét chiến thuật thất bại (${msg}). Đang dùng chế độ ước tính từ đội hình.`
+          );
+        }
+      } finally {
+        if (mountedRef.current) setLoading(false);
       }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Lỗi kết nối";
-      setScanNote(
-        `Quét chiến thuật thất bại (${msg}). Đang dùng chế độ ước tính từ đội hình.`
-      );
-    } finally {
-      setLoading(false);
-    }
+    },
+    [connected, onFetchTactics, bridgeVersion]
+  );
+
+  // Auto-load 47 real FM27 attributes as soon as Tactical Fit opens (uses instant App-level cache on revisits)
+  useEffect(() => {
+    if (!connected) return;
+    const key = `${clubName ?? ""}:${squad.length}`;
+    if (autoScanKeyRef.current === key) return;
+    autoScanKeyRef.current = key;
+    void runScanTactics(false);
+  }, [connected, clubName, squad.length, runScanTactics]);
+
+  const handleScanTactics = () => {
+    if (!connected || loading) return;
+    void runScanTactics(true);
   };
 
   const handleSelectFormation = (nextId: FormationId) => {

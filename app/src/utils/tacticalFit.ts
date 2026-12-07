@@ -1549,14 +1549,23 @@ export function scorePlayerForRole(
     .sort((a, b) => b.value - a.value || b.weight - a.weight)
     .slice(0, 3);
 
-  // Top 2 gaps (lowest value among weighted attrs, prioritizing key attrs)
-  const gaps = [...breakdown]
-    .sort((a, b) => {
-      const aImpact = a.value - (a.isKey ? 1.5 : 0);
-      const bImpact = b.value - (b.isKey ? 1.5 : 0);
-      return aImpact - bImpact;
-    })
-    .slice(0, 2);
+  // Top 2 gaps (lowest value among weighted attrs, never overlapping strengths;
+  // omit when attributes are uniform CA-estimated placeholders)
+  const strengthAttrs = new Set(strengths.map((s) => s.attr));
+  const hasValueSpread =
+    hasFull &&
+    breakdown.length > 1 &&
+    breakdown.some((b) => b.value !== breakdown[0].value);
+  const gaps = hasValueSpread
+    ? [...breakdown]
+        .filter((b) => !strengthAttrs.has(b.attr))
+        .sort((a, b) => {
+          const aImpact = a.value - (a.isKey ? 1.5 : 0);
+          const bImpact = b.value - (b.isKey ? 1.5 : 0);
+          return aImpact - bImpact;
+        })
+        .slice(0, 2)
+    : [];
 
   return {
     player,

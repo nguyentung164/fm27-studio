@@ -57,7 +57,7 @@ export interface FixturePlannerViewProps {
   squad: SquadPlayer[];
   auditPlayers?: ClubAuditPlayer[];
   bridgeVersion?: string;
-  onFetchFixtures: () => Promise<FixturesResponse | null>;
+  onFetchFixtures: (force?: boolean) => Promise<FixturesResponse | null>;
   onOpenEntity: (
     refKey: string,
     name: string,
@@ -290,12 +290,12 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
   const overloadSectionRef = useRef<HTMLDivElement | null>(null);
   const fetchedOnceRef = useRef(false);
 
-  const handleLoadFixtures = useCallback(async () => {
+  const handleLoadFixtures = useCallback(async (force = false) => {
     if (!connected) return;
     setLoading(true);
     setFetchError(null);
     try {
-      const res = await onFetchFixtures();
+      const res = await onFetchFixtures(force);
       if (res && res.ok) {
         setLiveResponse(res);
       } else if (res && res.error) {
@@ -534,7 +534,7 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
 
             <button
               type="button"
-              onClick={() => void handleLoadFixtures()}
+              onClick={() => void handleLoadFixtures(true)}
               disabled={!connected || loading}
               className="btn-tonal inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs cursor-pointer disabled:opacity-50"
             >

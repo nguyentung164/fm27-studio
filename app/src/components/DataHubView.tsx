@@ -51,7 +51,7 @@ export interface DataHubViewProps {
   gameDate?: string;
   squad: SquadPlayer[];
   bridgeVersion?: string;
-  onFetchDataHub: () => Promise<DataHubResponse | null>;
+  onFetchDataHub: (force?: boolean) => Promise<DataHubResponse | null>;
   onOpenEntity: (refKey: string, name: string, kind?: "person" | "club") => void;
   renderAvatar?: (
     uid: number,
@@ -225,7 +225,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
   // Sub-tab 4 interactive state
   const [selectedPassNodeId, setSelectedPassNodeId] = useState<string | null>(null);
 
-  const loadDataHub = useCallback(async () => {
+  const loadDataHub = useCallback(async (force = false) => {
     if (!connected) {
       setLiveData(null);
       setFetchError(null);
@@ -234,7 +234,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
     setLoading(true);
     setFetchError(null);
     try {
-      const res = await onFetchDataHub();
+      const res = await onFetchDataHub(force);
       if (res && res.ok) {
         setLiveData(res);
       } else {
@@ -575,7 +575,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
             )}
             <button
               type="button"
-              onClick={() => void loadDataHub()}
+              onClick={() => void loadDataHub(true)}
               disabled={loading || !connected}
               className="btn-primary px-3.5 py-2 rounded-xl text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >

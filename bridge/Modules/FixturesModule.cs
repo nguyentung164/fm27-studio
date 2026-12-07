@@ -13,20 +13,30 @@ namespace FM27StudioBridge
     {
         private static readonly string[] FixtureCollectionPropNames = new[]
         {
+            "CurrentFixtures",
+            "FixtureListElements",
+            "FixtureList",
+            "FixtureGroups",
+            "CompAndFixtures",
             "UpcomingFixtures",
             "NextFixtures",
             "FutureFixtures",
             "Fixtures",
             "Schedule",
-            "Calendar"
+            "Calendar",
+            "NextFixtureListElement",
+            "NextFixture",
+            "NextClubFixture"
         };
 
         private static readonly string[] FixtureDetailProps = new[]
         {
             "UniqueId",
+            "FixtureID",
             "Date",
             "FixtureDate",
             "MatchDate",
+            "FixtureDateDistanceInDays",
             "CompetitionName",
             "Competition",
             "HomeTeam",
@@ -35,12 +45,16 @@ namespace FM27StudioBridge
             "AwayTeamName",
             "Opponent",
             "OpponentName",
+            "FixtureName",
+            "FixtureNameNoComp",
             "Venue",
             "IsHome",
             "HomeScore",
             "AwayScore",
             "IsPlayed",
+            "FixtureHasResult",
             "Importance",
+            "FixtureImportanceReason",
             "StageName"
         };
 
@@ -143,9 +157,9 @@ namespace FM27StudioBridge
 
                                 var clubProps = new List<string>
                                 {
-                                    "Name", "ShortName", "UniqueId", "Reputation", "MainTeam", "Teams",
-                                    "UpcomingFixtures", "NextFixtures", "FutureFixtures", "Fixtures", "Schedule", "Calendar"
+                                    "Name", "ShortName", "UniqueId", "Reputation", "MainTeam", "Teams"
                                 };
+                                clubProps.AddRange(FixtureCollectionPropNames);
 
                                 BindObjPropsWithContext(clubRef, clubProps, 550, false, _cachedMgrRef, _cachedTeamRef, clubRef, (cVals, _) =>
                                 {
@@ -191,9 +205,9 @@ namespace FM27StudioBridge
 
                                         var teamProps = new List<string>
                                         {
-                                            "Name", "UniqueId", "Players",
-                                            "UpcomingFixtures", "NextFixtures", "FutureFixtures", "Fixtures", "Schedule", "Calendar"
+                                            "Name", "UniqueId", "Players"
                                         };
+                                        teamProps.AddRange(FixtureCollectionPropNames);
 
                                         BindObjPropsWithContext(teamRef, teamProps, 600, false, _cachedMgrRef, teamRef, clubRef, (tVals, __) =>
                                         {
@@ -593,10 +607,15 @@ namespace FM27StudioBridge
                             string oppName = !string.IsNullOrEmpty(directOppName)
                                 ? directOppName
                                 : (isHome ? awayName : homeName);
+                            if (string.IsNullOrEmpty(oppName))
+                                oppName = TvToStrOrDyn(fv.GetValueOrDefault("FixtureNameNoComp"));
+                            if (string.IsNullOrEmpty(oppName))
+                                oppName = TvToStrOrDyn(fv.GetValueOrDefault("FixtureName"));
 
                             InteropReference oppRef = directOppRef ?? (isHome ? awayRef : homeRef);
 
-                            bool isPlayed = TvToBool(fv.GetValueOrDefault("IsPlayed"));
+                            bool isPlayed = TvToBool(fv.GetValueOrDefault("IsPlayed"))
+                                || TvToBool(fv.GetValueOrDefault("FixtureHasResult"));
                             long? hScore = TvToLong(fv.GetValueOrDefault("HomeScore"));
                             long? aScore = TvToLong(fv.GetValueOrDefault("AwayScore"));
                             string score = (isPlayed && hScore.HasValue && aScore.HasValue && hScore.Value >= 0 && aScore.Value >= 0)

@@ -24,7 +24,11 @@ namespace FM27StudioBridge
             "TotalWages", "CurrentWageBill", "CurrentWageTotal", "WageTotal",
             "TransferRevenuePercentage", "TransferRevenuePercent",
             "NetDebt", "Debt", "LoanDebt",
-            "SponsorshipIncome", "Sponsors", "SponsorDeals",
+            "SponsorshipIncome", "ClubSponsorshipIncomeList", "SponsorshipsData",
+            "TotalSponsorshipIncomeThisSeason", "SponsorshipTotalValue", "SponsorshipValuePerSeason",
+            "SummarySponsorsAmount", "SummaryNotableSponsor", "SponsorIncome",
+            "Sponsors", "SponsorDeals",
+            "TransferClausesAll", "TransferClausesIn", "TransferClausesOut",
             "TransferClauses", "ClubTransferClauses", "Clauses",
             "FfpStatus", "FfpProjection", "ProjectionBalance", "ProjectedBalance",
             "Reputation", "SugarDaddy"
@@ -239,11 +243,32 @@ namespace FM27StudioBridge
             catch { }
             if (teamRef == null && isManagedClub) teamRef = _cachedTeamRef;
 
-            // Locate sponsor & clause collections
-            var sponsorListTv = FinFirstNonNullTv(cVals, "Sponsors", "SponsorDeals", "SponsorshipIncome");
-            var clauseListTv = FinFirstNonNullTv(cVals, "TransferClauses", "ClubTransferClauses", "Clauses");
+            // Locate sponsor & clause collections (exact FM27 SI.Bindable names first)
+            var sponsorListTv = FinFirstNonNullTv(
+                cVals,
+                "ClubSponsorshipIncomeList",
+                "SponsorshipsData",
+                "Sponsors",
+                "SponsorDeals",
+                "SponsorshipIncome");
+            var clauseListTv = FinFirstNonNullTv(
+                cVals,
+                "TransferClausesAll",
+                "TransferClausesIn",
+                "TransferClausesOut",
+                "TransferClauses",
+                "ClubTransferClauses",
+                "Clauses");
             long scalarSponsorshipIncome = 0;
-            FinTryFirstSignedMoney(cVals, out scalarSponsorshipIncome, "SponsorshipIncome");
+            FinTryFirstSignedMoney(
+                cVals,
+                out scalarSponsorshipIncome,
+                "TotalSponsorshipIncomeThisSeason",
+                "SponsorshipValuePerSeason",
+                "SummarySponsorsAmount",
+                "SponsorshipTotalValue",
+                "SponsorshipIncome",
+                "SponsorIncome");
 
             List<FinanceSponsorItemData> sponsorsResult = new List<FinanceSponsorItemData>();
             List<FinanceClauseItemData> clausesResult = new List<FinanceClauseItemData>();
