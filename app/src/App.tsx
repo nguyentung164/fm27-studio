@@ -29,6 +29,7 @@ import {
   Image as ImageIcon,
   Info,
   LayoutDashboard,
+  Lock,
   Minus,
   Moon,
   Palette,
@@ -54,6 +55,7 @@ import {
   desktopApi,
   partitionRamBatchResults,
   resolveFreezeRamBatchMode,
+  setClientReadOnlyMode,
 } from "./api";
 import type {
   ChangeConfirmItem,
@@ -138,7 +140,9 @@ import {
   migrateLegacyCareerRecords,
   parseAndClampNumericField,
   sanitizeOutgoingFieldValue,
+  shouldPauseAutoFreeze,
   syncEntitySummary,
+  validateSafeMoneyValue,
   type MassEditMode,
   type TeamScopeState,
 } from "./utils/appHelpers";
@@ -263,7 +267,7 @@ const VaultView = lazy(() =>
 const APP_VERSION =
   typeof __APP_VERSION__ === "string" && __APP_VERSION__.trim()
     ? __APP_VERSION__.trim()
-    : "6.3.0";
+    : "6.3.1";
 
 const RAM_FITNESS_NAME_RX =
   /^(the trang chung|condition|overall condition|do ben tran dau|match sharpness|sharpness|met moi|fatigue|tinh than|morale)$/i;
@@ -566,6 +570,18 @@ export default function App() {
   const [freezeIntervalSec, setFreezeIntervalSec] = useState<number>(
     DEFAULT_SETTINGS.freezeIntervalSec
   );
+  const [readOnlyMode, setReadOnlyMode] = useState<boolean>(
+    Boolean(DEFAULT_SETTINGS.readOnlyMode)
+  );
+  const [ramWritesDisabled, setRamWritesDisabled] = useState<boolean>(
+    Boolean(DEFAULT_SETTINGS.ramWritesDisabled)
+  );
+  const [inMatch, setInMatch] = useState<boolean>(false);
+  const readOnlyModeRef = useRef<boolean>(Boolean(DEFAULT_SETTINGS.readOnlyMode));
+  const ramWritesDisabledRef = useRef<boolean>(
+    Boolean(DEFAULT_SETTINGS.ramWritesDisabled)
+  );
+  const inMatchRef = useRef<boolean>(false);
   const settingsLoadedRef = useRef(false);
 
   // Navigation & Modal State
@@ -1073,6 +1089,15 @@ export default function App() {
           setInstantMode(savedSettings.instantMode);
           setFreezeAutoEnabled(savedSettings.freezeAutoEnabled);
           setFreezeIntervalSec(savedSettings.freezeIntervalSec);
+          const savedReadOnly = Boolean(savedSettings.readOnlyMode);
+          const savedRamWritesDisabled = Boolean(
+            savedSettings.ramWritesDisabled
+          );
+          readOnlyModeRef.current = savedReadOnly;
+          ramWritesDisabledRef.current = savedRamWritesDisabled;
+          setReadOnlyMode(savedReadOnly);
+          setRamWritesDisabled(savedRamWritesDisabled);
+          setClientReadOnlyMode(savedReadOnly);
           settingsLoadedRef.current = true;
 
           const sortedVault = [...savedVault].sort((a, b) =>
@@ -1120,9 +1145,19 @@ export default function App() {
         instantMode,
         freezeAutoEnabled,
         freezeIntervalSec,
+        readOnlyMode,
+        ramWritesDisabled,
       })
       .catch(() => {});
-  }, [dark, accent, instantMode, freezeAutoEnabled, freezeIntervalSec]);
+  }, [
+    dark,
+    accent,
+    instantMode,
+    freezeAutoEnabled,
+    freezeIntervalSec,
+    readOnlyMode,
+    ramWritesDisabled,
+  ]);
 
   // Close Theme Popover on Outside Click or Escape
   useEffect(() => {
@@ -1169,6 +1204,47 @@ export default function App() {
       return null;
     }
   }, []);
+
+  const handleToggleReadOnly = useCallback(
+    async (next: boolean) => {
+      readOnlyModeRef.current = next;
+      setReadOnlyMode(next);
+      setClientReadOnlyMode(next);
+      if (statusRef.current?.connected) {
+        await bridgeApi.setSafetySettings({ readOnlyMode: next }).catch(() => null);
+        void refreshStatus();
+      }
+      pushToast(
+        next ? "Đã bật Chế độ Chỉ Đọc" : "Đã tắt Chế độ Chỉ Đọc",
+        next
+          ? "Toàn bộ lệnh ghi, sửa hàng loạt và 1-Click Cheats đều đã bị khóa an toàn."
+          : "Các thao tác chỉnh sửa đã được mở lại.",
+        next ? "warning" : "info"
+      );
+    },
+    [pushToast, refreshStatus]
+  );
+
+  const handleToggleRamWritesDisabled = useCallback(
+    async (next: boolean) => {
+      ramWritesDisabledRef.current = next;
+      setRamWritesDisabled(next);
+      if (statusRef.current?.connected) {
+        await bridgeApi
+          .setSafetySettings({ ramWritesDisabled: next })
+          .catch(() => null);
+        void refreshStatus();
+      }
+      pushToast(
+        next ? "Đã tắt ghi RAM trực tiếp" : "Đã bật lại ghi RAM trực tiếp",
+        next
+          ? "Mọi lệnh ghi sẽ đi qua Native Bridge an toàn; quét 119k chỉ đọc vẫn giữ tốc độ ~10 ms."
+          : "Các thao tác ghi nhiều trường sẽ sử dụng lại Hybrid RAM Engine tốc độ cao.",
+        next ? "info" : "success"
+      );
+    },
+    [pushToast, refreshStatus]
+  );
 
   const loadNationsInBackground = useCallback(async (saveGuid: number) => {
     if (nationsLoadedSaveRef.current === saveGuid && saveGuid > 0) return;
@@ -1831,7 +1907,8 @@ export default function App() {
         updatedField?: FieldItem;
         prevValue: string;
         newValue: string;
-      }>
+      }>,
+      batchMeta?: { batchId: string; batchLabel: string }
     ) => {
       if (edits.length === 0) return;
 
@@ -1892,6 +1969,9 @@ export default function App() {
             editCount: existing.editCount + 1,
             lastEditedAt: now,
             restored: backToOriginal,
+            ...(batchMeta && !backToOriginal
+              ? { batchId: batchMeta.batchId, batchLabel: batchMeta.batchLabel }
+              : {}),
           };
         } else {
           const freshRecord: VaultRecord = {
@@ -1914,6 +1994,9 @@ export default function App() {
             firstEditedAt: now,
             lastEditedAt: now,
             restored: false,
+            ...(batchMeta
+              ? { batchId: batchMeta.batchId, batchLabel: batchMeta.batchLabel }
+              : {}),
           };
           if (existingIdx !== undefined) {
             nextList[existingIdx] = freshRecord;
@@ -2261,7 +2344,8 @@ export default function App() {
         >();
 
         // [v6.2.0] Direct RAM Multi-Person Batch fast path for numeric person fields
-        const canUseRamBatch = bridgeHasRamDirectBatch();
+        const canUseRamBatch =
+          !ramWritesDisabledRef.current && bridgeHasRamDirectBatch();
         const ramEligibleRecords: VaultRecord[] = [];
         const nativeFallbackRecords: VaultRecord[] = [];
         for (const r of activeTargets) {
@@ -3645,6 +3729,23 @@ export default function App() {
               }
               if (chosen.length === 0) return;
 
+              if (readOnlyModeRef.current) {
+                revertInstantEntries(chosen);
+                for (const item of chosen) {
+                  reporter.setItemStatus(
+                    item.sk,
+                    "error",
+                    "Chế độ Chỉ Đọc đang bật"
+                  );
+                }
+                pushToast(
+                  "Chế độ Chỉ Đọc đang bật",
+                  "Hãy tắt Chế độ Chỉ Đọc trong Công tắc An toàn (Chẩn đoán) trước khi ghi thay đổi.",
+                  "warning"
+                );
+                return;
+              }
+
               if (!statusRef.current?.ready) {
                 revertInstantEntries(chosen);
                 for (const item of chosen) {
@@ -3665,6 +3766,14 @@ export default function App() {
               for (const item of chosen) {
                 instantInFlightRef.current[item.sk] = true;
               }
+
+              const instantBatchMeta =
+                chosen.length >= 2
+                  ? {
+                      batchId: `editor_${Date.now()}`,
+                      batchLabel: `Sửa ${chosen.length} chỉ số · ${activeEnt.name}`,
+                    }
+                  : undefined;
 
               await runExclusiveBridgeJob(async () => {
                 for (let idx = 0; idx < chosen.length; idx += 1) {
@@ -3705,6 +3814,17 @@ export default function App() {
                       ) ?? baseField;
                     if (liveField.isReadOnly) {
                       throw new Error("Chỉ số hiện ở trạng thái chỉ đọc");
+                    }
+                    const moneyCheck = validateSafeMoneyValue(
+                      liveField.kind,
+                      liveField.name,
+                      itemVal
+                    );
+                    if (!moneyCheck.ok) {
+                      throw new Error(
+                        moneyCheck.error ||
+                          "Giá trị tiền vượt ngưỡng an toàn Int32 (±1.9 tỷ)"
+                      );
                     }
 
                     let r: SetFieldResponse | null = null;
@@ -3761,14 +3881,18 @@ export default function App() {
                     );
 
                     // Fix [C5]: ALWAYS record Vault & sync Freeze rules BEFORE returning early on entityRequestSeq!
-                    await recordVaultEdits(capturedEntity, [
-                      {
-                        field: baseField,
-                        updatedField,
-                        prevValue: prevVal,
-                        newValue: updatedField.value,
-                      },
-                    ]);
+                    await recordVaultEdits(
+                      capturedEntity,
+                      [
+                        {
+                          field: baseField,
+                          updatedField,
+                          prevValue: prevVal,
+                          newValue: updatedField.value,
+                        },
+                      ],
+                      instantBatchMeta
+                    );
                     await syncFreezeRulesForCommittedEdits(capturedEntity, [
                       {
                         field: baseField,
@@ -4335,6 +4459,23 @@ export default function App() {
       selectedIds?: Set<string>,
       progressReporter?: ChangeConfirmProgressReporter
     ) => {
+      if (readOnlyModeRef.current) {
+        if (progressReporter && selectedIds) {
+          for (const key of selectedIds) {
+            progressReporter.setItemStatus(
+              key,
+              "error",
+              "Chế độ Chỉ Đọc đang bật"
+            );
+          }
+        }
+        pushToast(
+          "Chế độ Chỉ Đọc đang bật",
+          "Hãy tắt Chế độ Chỉ Đọc trong Công tắc An toàn (Chẩn đoán) trước khi lưu thay đổi.",
+          "warning"
+        );
+        return;
+      }
       if (!statusRef.current?.ready) {
         if (progressReporter && selectedIds) {
           for (const key of selectedIds) {
@@ -4428,6 +4569,21 @@ export default function App() {
               continue;
             }
           const sanitizedValue = sanitized.value;
+          const moneyCheck = validateSafeMoneyValue(
+            f.kind,
+            f.name,
+            sanitizedValue
+          );
+          if (!moneyCheck.ok) {
+            invalidNames.push(f.name);
+            progressReporter?.setItemStatus(
+              f.stableKey,
+              "error",
+              moneyCheck.error ||
+                "Vượt ngưỡng an toàn tài chính Int32 (±1.9 tỷ)"
+            );
+            continue;
+          }
 
           if (
             normalizeComparableValue(f, sanitizedValue) ===
@@ -4670,7 +4826,14 @@ export default function App() {
 
         // Fix [C5]: ALWAYS record Vault & sync Freeze rules BEFORE checking entityRequestSeq!
         if (vaultEdits.length > 0) {
-          await recordVaultEdits(activeEntity, vaultEdits);
+          const editorBatchMeta =
+            vaultEdits.length >= 2
+              ? {
+                  batchId: `editor_${Date.now()}`,
+                  batchLabel: `Sửa ${vaultEdits.length} chỉ số · ${activeEntity.name}`,
+                }
+              : undefined;
+          await recordVaultEdits(activeEntity, vaultEdits, editorBatchMeta);
           await syncFreezeRulesForCommittedEdits(activeEntity, vaultEdits);
           bumpCompareCache();
         }
@@ -7917,13 +8080,69 @@ export default function App() {
     return getPlayerDevSnapshots(devSnapshots, currentSaveGuid, entity.uid);
   }, [devSnapshots, currentSaveGuid, entity]);
 
-  // Auto-Enforce Interval Timer (strictly skips when user is editing or busy)
+  // Sync persisted Fortress Safety switches to Bridge whenever connected
   useEffect(() => {
-    if (!freezeAutoEnabled || activeFreezeCount === 0 || !isReady) return;
+    if (!settingsLoadedRef.current || !isConnected) return;
+    void bridgeApi
+      .setSafetySettings({ readOnlyMode, ramWritesDisabled })
+      .catch(() => null);
+  }, [isConnected, readOnlyMode, ramWritesDisabled]);
+
+  // Refresh live match status when opening Freeze view with Auto-Freeze active
+  useEffect(() => {
+    if (tab !== "freeze" || !freezeAutoEnabled || !isReady) return;
+    let active = true;
+    bridgeApi
+      .getLiveMatch()
+      .then((res) => {
+        if (!active) return;
+        const matchActive = Boolean(res?.ok && res?.inMatch);
+        inMatchRef.current = matchActive;
+        setInMatch(matchActive);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [tab, freezeAutoEnabled, isReady]);
+
+  const effectiveInMatch = Boolean(status?.inMatch || inMatch);
+  const autoFreezePause = useMemo(
+    () =>
+      shouldPauseAutoFreeze({
+        readOnlyMode,
+        inMatch: effectiveInMatch,
+        circuitOpen: Boolean(status?.ramTurbo?.circuitOpen),
+        connected: isConnected,
+        saveReady: isReady,
+      }),
+    [
+      readOnlyMode,
+      effectiveInMatch,
+      status?.ramTurbo?.circuitOpen,
+      isConnected,
+      isReady,
+    ]
+  );
+
+  // Auto-Enforce Interval Timer (strictly skips when user is editing, busy, or safety-paused)
+  useEffect(() => {
+    if (
+      !freezeAutoEnabled ||
+      activeFreezeCount === 0 ||
+      !isReady ||
+      autoFreezePause.paused
+    ) {
+      return;
+    }
     const ms = Math.max(5, freezeIntervalSec) * 1000;
     const timer = setInterval(() => {
       if (
         !statusRef.current?.ready ||
+        readOnlyModeRef.current ||
+        statusRef.current?.ramTurbo?.circuitOpen ||
+        statusRef.current?.inMatch ||
+        inMatchRef.current ||
         enforcingRef.current ||
         applyingRef.current ||
         massEditingRef.current ||
@@ -7934,7 +8153,26 @@ export default function App() {
       ) {
         return;
       }
-      handleEnforceFreezes(true);
+      void (async () => {
+        const liveMatch = await bridgeApi.getLiveMatch().catch(() => null);
+        if (liveMatch?.ok && liveMatch.inMatch) {
+          inMatchRef.current = true;
+          setInMatch(true);
+          return;
+        }
+        if (liveMatch?.ok && !liveMatch.inMatch && inMatchRef.current) {
+          inMatchRef.current = false;
+          setInMatch(false);
+        }
+        if (
+          readOnlyModeRef.current ||
+          !statusRef.current?.ready ||
+          statusRef.current?.ramTurbo?.circuitOpen
+        ) {
+          return;
+        }
+        handleEnforceFreezes(true);
+      })();
     }, ms);
     return () => clearInterval(timer);
   }, [
@@ -7942,6 +8180,7 @@ export default function App() {
     freezeIntervalSec,
     activeFreezeCount,
     isReady,
+    autoFreezePause.paused,
     handleEnforceFreezes,
   ]);
 
@@ -7962,6 +8201,24 @@ export default function App() {
       const reporter = options?.reporter;
       const getConfirmId = (t: MassEditTarget) =>
         options?.confirmIdByTarget?.get(t) ?? t.refKey;
+
+      if (readOnlyModeRef.current) {
+        if (reporter) {
+          for (const t of targets) {
+            reporter.setItemStatus(
+              getConfirmId(t),
+              "error",
+              "Chế độ Chỉ Đọc đang bật"
+            );
+          }
+        }
+        pushToast(
+          "Chế độ Chỉ Đọc đang bật",
+          "Hãy tắt Chế độ Chỉ Đọc trong Công tắc An toàn (Chẩn đoán) trước khi sửa hàng loạt.",
+          "warning"
+        );
+        return;
+      }
 
       if (!statusRef.current?.ready) {
         if (reporter) {
@@ -8042,7 +8299,28 @@ export default function App() {
           mode.type === "peak_fitness" ||
           mode.type === "boost_ca_pa" ||
           mode.type === "preset";
-        const canUseRamBatch = bridgeHasRamDirectBatch() && ramSupportedMode;
+        const massModeLabel =
+          mode.type === "pa_190"
+            ? "Đặt PA 190"
+            : mode.type === "peak_fitness"
+            ? "Thể trạng 100%"
+            : mode.type === "boost_ca_pa"
+            ? `Tăng CA/PA +${mode.delta}`
+            : mode.type === "extend_contract"
+            ? `Gia hạn +${mode.years} năm`
+            : mode.type === "club_boost_budget"
+            ? "Bơm ngân sách CLB"
+            : mode.type === "preset"
+            ? `Preset: ${mode.preset.name}`
+            : "Sửa hàng loạt";
+        const massBatchMeta = {
+          batchId: `mass_${Date.now()}`,
+          batchLabel: `${massModeLabel} (${targets.length} ${targetNoun})`,
+        };
+        const canUseRamBatch =
+          !ramWritesDisabledRef.current &&
+          bridgeHasRamDirectBatch() &&
+          ramSupportedMode;
         const ramEligibleTargets: MassEditTarget[] = [];
         const nativeFallbackTargets: MassEditTarget[] = [];
         const ramWrittenByTarget = new Map<MassEditTarget, number>();
@@ -8463,7 +8741,11 @@ export default function App() {
                         }
 
                         if (synthEntity && vaultEdits.length > 0) {
-                          await recordVaultEdits(synthEntity, vaultEdits);
+                          await recordVaultEdits(
+                            synthEntity,
+                            vaultEdits,
+                            massBatchMeta
+                          );
                           await syncFreezeRulesForCommittedEdits(
                             synthEntity,
                             vaultEdits
@@ -8955,7 +9237,7 @@ export default function App() {
               } else if (vaultEdits.length > 0) {
                 succeededTargets += 1;
                 totalFieldsWritten += vaultEdits.length;
-                await recordVaultEdits(liveEntity, vaultEdits);
+                await recordVaultEdits(liveEntity, vaultEdits, massBatchMeta);
                 await syncFreezeRulesForCommittedEdits(liveEntity, vaultEdits);
                 const combinedSaved = priorRamWritten + vaultEdits.length;
                 if (targetFailedFields > 0) {
@@ -10074,6 +10356,20 @@ export default function App() {
       singleCategoryLabel?: string,
       reporter?: ChangeConfirmProgressReporter
     ): Promise<void> => {
+      if (readOnlyModeRef.current) {
+        if (reporter) {
+          for (const item of assignments) {
+            const key = item.coach.refKey || `uid:${item.coach.uid}`;
+            reporter.setItemStatus(key, "error", "Chế độ Chỉ Đọc đang bật");
+          }
+        }
+        pushToast(
+          "Chế độ Chỉ Đọc đang bật",
+          "Hãy tắt Chế độ Chỉ Đọc trong Công tắc An toàn (Chẩn đoán) trước khi tối ưu HLV.",
+          "warning"
+        );
+        return;
+      }
       if (!statusRef.current?.ready) {
         if (reporter) {
           for (const item of assignments) {
@@ -10155,7 +10451,14 @@ export default function App() {
         let abortedConnection = false;
         let lastErrorMsg = "";
 
-        const canUseRamBatch = bridgeHasRamDirectBatch();
+        const coachBatchMeta = {
+          batchId: `coach_${Date.now()}`,
+          batchLabel: singleCategoryLabel
+            ? `Tối ưu HLV 5★ · ${singleCategoryLabel} (${coachGroups.length} HLV)`
+            : `Tối ưu HLV 5★ (${coachGroups.length} HLV)`,
+        };
+        const canUseRamBatch =
+          !ramWritesDisabledRef.current && bridgeHasRamDirectBatch();
         const ramCoachGroups: Array<{
           coach: StaffMember;
           categoryIds: CoachingCategoryId[];
@@ -10318,7 +10621,11 @@ export default function App() {
                     }
 
                     if (synthEntity && vaultEdits.length > 0) {
-                      await recordVaultEdits(synthEntity, vaultEdits);
+                      await recordVaultEdits(
+                        synthEntity,
+                        vaultEdits,
+                        coachBatchMeta
+                      );
                       await syncFreezeRulesForCommittedEdits(
                         synthEntity,
                         vaultEdits
@@ -10562,7 +10869,7 @@ export default function App() {
               if (vaultEdits.length > 0) {
                 boostedCoaches += 1;
                 totalFieldsWritten += vaultEdits.length;
-                await recordVaultEdits(liveEntity, vaultEdits);
+                await recordVaultEdits(liveEntity, vaultEdits, coachBatchMeta);
                 await syncFreezeRulesForCommittedEdits(liveEntity, vaultEdits);
                 const combinedSaved = priorRamWritten + vaultEdits.length;
                 if (coachFailedFields > 0) {
@@ -11366,7 +11673,11 @@ export default function App() {
 
   const handleFetchLiveMatch = useCallback(async () => {
     if (!statusRef.current?.ready) return null;
-    return bridgeApi.getLiveMatch();
+    const res = await bridgeApi.getLiveMatch();
+    const matchActive = Boolean(res?.ok && res?.inMatch);
+    inMatchRef.current = matchActive;
+    setInMatch(matchActive);
+    return res;
   }, []);
 
   const handleFetchFinances = useCallback(
@@ -11541,7 +11852,7 @@ export default function App() {
       label: "Đóng băng",
       icon: Snowflake,
       badge: activeFreezeCount > 0 ? String(activeFreezeCount) : undefined,
-      pulse: freezeAutoEnabled && activeFreezeCount > 0,
+      pulse: freezeAutoEnabled && activeFreezeCount > 0 && !autoFreezePause.paused,
     },
     { id: "actions", label: "1-Click Cheats", icon: Zap },
   ];
@@ -11778,11 +12089,15 @@ export default function App() {
                 onClick={() => setDiagnosticsOpen(true)}
                 className="min-w-0 text-left flex-1 rounded-lg px-1 py-0.5 -mx-1 hover:bg-[var(--bg-elevated)] transition cursor-pointer"
                 title={
-                  status?.ramTurbo?.circuitOpen
+                  readOnlyMode
+                    ? "Chế độ Chỉ Đọc đang bật — mọi thao tác ghi đã bị khóa an toàn. Bấm mở Chẩn đoán"
+                    : status?.ramTurbo?.circuitOpen
                     ? `RAM Circuit Breaker đang mở (${status.ramTurbo.circuitReason || "An toàn Native"}) — Bấm mở Chẩn đoán`
                     : (status?.ramTurbo?.quarantineCount ?? 0) > 0
                     ? `${status?.ramTurbo?.quarantineCount} trường đang cách ly an toàn — Bấm mở Chẩn đoán`
-                    : "Bấm để mở Trung tâm Chẩn đoán, Telemetry & Log Bridge"
+                    : ramWritesDisabled
+                    ? "RAM Write Kill-Switch đang bật (ghi qua Native Bridge) — Bấm mở Chẩn đoán"
+                    : "Bấm để mở Trung tâm Chẩn đoán, Công tắc An toàn, Telemetry & Log Bridge"
                 }
               >
                 <div className="text-[11.5px] font-semibold ink-primary truncate leading-tight flex items-center gap-1">
@@ -11793,7 +12108,9 @@ export default function App() {
                       ? "Chờ Load Save"
                       : "Chưa kết nối"}
                   </span>
-                  {(status?.ramTurbo?.circuitOpen ||
+                  {(readOnlyMode ||
+                    ramWritesDisabled ||
+                    status?.ramTurbo?.circuitOpen ||
                     (status?.ramTurbo?.quarantineCount ?? 0) > 0) && (
                     <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
                   )}
@@ -11801,7 +12118,11 @@ export default function App() {
                 <div className="text-[10px] ink-muted truncate font-mono-code leading-tight mt-0.5">
                   {isReady
                     ? `Live C++ · v${status?.version || "1.0"}${
-                        status?.ramTurbo?.circuitOpen
+                        readOnlyMode
+                          ? " · Chỉ đọc"
+                          : ramWritesDisabled
+                          ? " · Native Ghi"
+                          : status?.ramTurbo?.circuitOpen
                           ? " · Safe"
                           : status?.ramTurbo?.ready
                           ? " · Turbo"
@@ -11871,6 +12192,19 @@ export default function App() {
                 isMac ? "pr-4" : "pr-2.5"
               }`}
             >
+              {/* Fortress Safety Read-Only Lock Pill (visible when active) */}
+              {readOnlyMode && (
+                <button
+                  type="button"
+                  onClick={() => setDiagnosticsOpen(true)}
+                  className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] font-semibold bg-amber-500/15 text-amber-400 hover:bg-amber-500/20 transition cursor-pointer whitespace-nowrap"
+                  title="Chế độ Chỉ Đọc đang bật — mọi lệnh ghi đều bị khóa an toàn. Bấm để mở Công tắc An toàn."
+                >
+                  <Lock className="w-3 h-3" />
+                  <span>Chỉ đọc</span>
+                </button>
+              )}
+
               {/* Global 1-Click Sync Viewed Screen */}
               <button
                 type="button"
@@ -11928,7 +12262,9 @@ export default function App() {
                 aria-label="Chẩn đoán RAM Turbo & Bridge"
               >
                 <Activity className="w-3.5 h-3.5" />
-                {(status?.ramTurbo?.circuitOpen ||
+                {(readOnlyMode ||
+                  ramWritesDisabled ||
+                  status?.ramTurbo?.circuitOpen ||
                   (status?.ramTurbo?.quarantineCount ?? 0) > 0) && (
                   <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-amber-400" />
                 )}
@@ -12505,6 +12841,9 @@ export default function App() {
                 saveGuid={currentSaveGuid || undefined}
                 saveLabel={careerSaveLabel}
                 autoEnabled={freezeAutoEnabled}
+                autoPauseReason={
+                  autoFreezePause.paused ? autoFreezePause.reason : null
+                }
                 intervalSec={freezeIntervalSec}
                 enforcing={enforcingFreezes}
                 enforceProgress={enforceProgress}
@@ -12522,6 +12861,7 @@ export default function App() {
             {tab === "actions" && (
               <QuickActionsView
                 connected={isReady}
+                readOnlyMode={readOnlyMode}
                 onRunQuickAction={(a, t, l) =>
                   handleRunQuickAction(a, t, l, undefined, true)
                 }
@@ -12588,6 +12928,10 @@ export default function App() {
             accent={accent}
             status={status}
             connected={isReady}
+            readOnlyMode={readOnlyMode}
+            ramWritesDisabled={ramWritesDisabled}
+            onToggleReadOnly={handleToggleReadOnly}
+            onToggleRamWritesDisabled={handleToggleRamWritesDisabled}
             onClose={() => setDiagnosticsOpen(false)}
             onToast={pushToast}
             onRefreshStatus={async () => {

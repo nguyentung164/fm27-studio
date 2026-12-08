@@ -21,10 +21,12 @@ import {
   Home,
   Info,
   Loader2,
+  Lock,
   Plane,
   Play,
   Save,
   Search,
+  ShieldAlert,
   ShieldCheck,
   Shirt,
   Smile,
@@ -71,6 +73,7 @@ export interface QuickActionsViewProps {
   onToast: (title: string, detail?: string, tone?: ToastMsg["tone"]) => void;
   dark: boolean;
   connected?: boolean;
+  readOnlyMode?: boolean;
   status?: StatusResponse | null;
   squad?: SquadPlayer[];
   clubAudit?: ClubAuditResponse | null;
@@ -742,6 +745,36 @@ function matchesActionQuery(spec: ActionSpec, query: string): boolean {
   );
 }
 
+const BENEFICIAL_ACTION_ID_RX =
+  /(heal|removeallinjur|remove.*injur|removeallban|remove.*ban|removeallunhapp|remove.*unhapp|resolve.*unhapp|resolve.*concern|max.*morale|changeallmorale|fitness)/i;
+
+const BENEFICIAL_ACTION_LABEL_RX =
+  /(heal|chua chan thuong|xoa bat man|giai quyet bat man|go an treo gio|max.*morale|tinh than.*max|the luc|fitness)/i;
+
+const DESTRUCTIVE_ACTION_ID_RX =
+  /(bankrupt|destroy|unhappy|sack|terminate|injure|ban|suspend|swap|move|remove.*objective)/i;
+
+const DESTRUCTIVE_ACTION_LABEL_RX =
+  /(bankrupt|destroy|unhappy|sack|terminate|injure|suspend|pha huy|pha san|sa thai|cham dut|bat man|cam thi dau|treo gio|swap|move)/i;
+
+function isDestructiveOrIrreversibleAction(spec: ActionSpec): boolean {
+  const normAction = normalizeSearch(spec.action);
+  const normLabel = normalizeSearch(spec.title);
+  if (
+    BENEFICIAL_ACTION_ID_RX.test(normAction) ||
+    BENEFICIAL_ACTION_LABEL_RX.test(normLabel)
+  ) {
+    return false;
+  }
+  if (
+    DESTRUCTIVE_ACTION_ID_RX.test(normAction) ||
+    DESTRUCTIVE_ACTION_LABEL_RX.test(normLabel)
+  ) {
+    return true;
+  }
+  return Boolean(spec.confirm);
+}
+
 function matchesPresetQuery(p: PresetItem, query: string): boolean {
   if (!query.trim()) return true;
   return matchesQuery(`${p.name} ${p.category} ${p.description}`, query);
@@ -756,6 +789,7 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
   onToast,
   dark,
   connected,
+  readOnlyMode = false,
   status,
   squad = [],
   clubAudit,
@@ -763,6 +797,8 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
   onRunEvent,
 }) => {
   const isOffline = connected === false;
+  const isReadOnly = Boolean(readOnlyMode);
+  const isExecutionBlocked = isOffline || isReadOnly;
   const rootRef = useRef<HTMLDivElement | null>(null);
 
   const [activeCategory, setActiveCategory] = useState<FilterCategory>("all");
@@ -836,14 +872,14 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
   }, []);
 
   useEffect(() => {
-    if (isOffline) {
+    if (isExecutionBlocked) {
       if (confirmTimerRef.current) {
         clearTimeout(confirmTimerRef.current);
         confirmTimerRef.current = null;
       }
       setConfirmAction(null);
     }
-  }, [isOffline]);
+  }, [isExecutionBlocked]);
 
   useEffect(() => {
     if (!confirmAction && !confirmDeleteId && !previewActionSpec && !inspectedPreset) {
@@ -914,7 +950,7 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
   };
 
   const executeAction = async (spec: ActionSpec, bypassConfirm = false) => {
-    if (isOffline || runningRef.current[spec.action]) return;
+    if (isExecutionBlocked || runningRef.current[spec.action]) return;
 
     if (!bypassConfirm && spec.confirm && confirmAction !== spec.action) {
       armConfirm(spec.action);
@@ -1386,7 +1422,8 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
     const Icon = spec.icon;
     const isRunning = Boolean(runningMap[spec.action]);
     const isApplied = Boolean(appliedMap[spec.action]);
-    const isConfirming = !isOffline && confirmAction === spec.action;
+    const isConfirming = !isExecutionBlocked && confirmAction === spec.action;
+    const isIrreversible = isDestructiveOrIrreversibleAction(spec);
 
     return (
       <div
@@ -1406,8 +1443,8 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
           }
         }}
         className={`group rounded-xl px-3 py-2.5 flex items-center justify-between gap-2.5 select-none transition-colors duration-150 min-w-0 ${
-          isOffline
-            ? "bg-[var(--bg-card)] shadow-[var(--shadow-card)] opacity-75 hover:bg-[var(--bg-elevated)] cursor-pointer"
+          isExecutionBlocked
+            ? "bg-[var(--bg-card)] shadow-[var(--shadow-card)] opacity-80 hover:bg-[var(--bg-elevated)] cursor-pointer"
             : isConfirming
             ? "surface-elevated cursor-pointer"
             : "bg-[var(--bg-card)] shadow-[var(--shadow-card)] hover:bg-[var(--bg-elevated)] cursor-pointer"
@@ -1440,6 +1477,21 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
             <div className="text-[11px] leading-snug ink-muted line-clamp-1 mt-0.5">
               {spec.desc}
             </div>
+            {isIrreversible && (
+              <div className="mt-1 flex items-center">
+                <span
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9.5px] font-semibold leading-none whitespace-nowrap ${
+                    dark
+                      ? "bg-rose-500/16 text-rose-300"
+                      : "bg-rose-500/12 text-rose-700"
+                  }`}
+                  title="Hành động này không thể hoàn tác qua Vault — hãy lưu file save FM27 trước khi thực thi"
+                >
+                  <ShieldAlert className="w-2.5 h-2.5 shrink-0" />
+                  <span>Không thể hoàn tác qua Vault</span>
+                </span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -1468,7 +1520,7 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
             <>
               <button
                 type="button"
-                disabled={isRunning || isOffline}
+                disabled={isRunning || isExecutionBlocked}
                 onClick={() => void executeAction(spec)}
                 title={
                   spec.warningNote
@@ -1496,8 +1548,9 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
           ) : (
             <button
               type="button"
-              disabled={isOffline}
+              disabled={isExecutionBlocked}
               onClick={() => {
+                if (isExecutionBlocked) return;
                 if (previewBeforeRun || spec.confirm) {
                   openActionPreview(spec);
                 } else {
@@ -1505,14 +1558,16 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
                 }
               }}
               title={
-                isOffline
+                isReadOnly
+                  ? "Đang bật Chế độ Chỉ Đọc — tắt khóa Chỉ Đọc để thực thi lệnh"
+                  : isOffline
                   ? "Cần kết nối FM27 đang chạy để thực thi lệnh"
                   : previewBeforeRun || spec.confirm
                   ? "Xem trước thay đổi gốc → mới và thực thi"
                   : "Thực thi ngay lệnh này"
               }
               className={`h-7 px-2.5 rounded-lg text-[11.5px] font-semibold transition-colors whitespace-nowrap ${
-                isOffline
+                isExecutionBlocked
                   ? "surface-well ink-muted cursor-not-allowed"
                   : "bg-accent-soft text-accent hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] cursor-pointer"
               }`}
@@ -1553,6 +1608,19 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
             >
               <WifiOff className="w-3 h-3 shrink-0" />
               Ngoại tuyến
+            </span>
+          )}
+          {isReadOnly && (
+            <span
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold whitespace-nowrap ${
+                dark
+                  ? "bg-amber-500/16 text-amber-300"
+                  : "bg-amber-500/15 text-amber-800"
+              }`}
+              title="Chế độ Chỉ Đọc toàn app đang bật"
+            >
+              <Lock className="w-3 h-3 shrink-0" />
+              Chỉ Đọc
             </span>
           )}
         </div>
@@ -1628,6 +1696,24 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
           </div>
         </div>
       </header>
+
+      {/* Read-Only Lock Banner */}
+      {isReadOnly && (
+        <div
+          role="status"
+          className={`rounded-xl px-3.5 py-2 flex items-center gap-2.5 text-[12px] ${
+            dark
+              ? "bg-amber-500/14 text-amber-200"
+              : "bg-amber-500/14 text-amber-900"
+          }`}
+        >
+          <Lock className="w-3.5 h-3.5 shrink-0 opacity-90" />
+          <span className="min-w-0 font-medium">
+            Đang bật Chế độ Chỉ Đọc — mọi lệnh 1-Click đã được khóa an toàn để
+            bảo vệ save
+          </span>
+        </div>
+      )}
 
       {/* Compact Offline Notice */}
       {isOffline && (
@@ -1901,6 +1987,8 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
             {(() => {
               const Icon = previewActionSpec.icon;
               const isBusy = Boolean(runningMap[previewActionSpec.action]);
+              const isPreviewIrreversible =
+                isDestructiveOrIrreversibleAction(previewActionSpec);
               return (
                 <div
                   role="dialog"
@@ -1926,6 +2014,18 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
                           <span className="surface-well px-1.5 py-0.5 rounded-md font-mono-code text-[10px] ink-muted">
                             {previewActionSpec.action}
                           </span>
+                          {isPreviewIrreversible && (
+                            <span
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold whitespace-nowrap ${
+                                dark
+                                  ? "bg-rose-500/18 text-rose-300"
+                                  : "bg-rose-500/14 text-rose-700"
+                              }`}
+                            >
+                              <ShieldAlert className="w-3 h-3 shrink-0" />
+                              <span>Không thể hoàn tác qua Vault</span>
+                            </span>
+                          )}
                         </div>
                         <h3 className="text-[16px] font-bold tracking-[-0.02em] ink-primary mt-0.5">
                           {previewActionSpec.title}
@@ -2034,26 +2134,44 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
                     {/* Warning / Revert Notice */}
                     <div
                       className={`rounded-xl px-3 py-2 flex items-start gap-2 text-[11px] leading-relaxed ${
-                        previewActionSpec.confirm
+                        isPreviewIrreversible
+                          ? dark
+                            ? "bg-rose-500/15 text-rose-200"
+                            : "bg-rose-500/12 text-rose-800"
+                          : previewActionSpec.confirm
                           ? dark
                             ? "bg-amber-500/14 text-amber-200"
                             : "bg-amber-500/14 text-amber-900"
                           : "surface-well ink-muted"
                       }`}
                     >
-                      {previewActionSpec.confirm ? (
+                      {isPreviewIrreversible ? (
+                        <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      ) : previewActionSpec.confirm ? (
                         <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                       ) : (
                         <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 opacity-80" />
                       )}
-                      <span>{activeActionPreview.revertNote}</span>
+                      <span>
+                        {isPreviewIrreversible ? (
+                          <>
+                            <strong>Không thể hoàn tác qua Vault</strong> — hãy
+                            lưu file save FM27 trước khi thực thi.{" "}
+                            {activeActionPreview.revertNote}
+                          </>
+                        ) : (
+                          activeActionPreview.revertNote
+                        )}
+                      </span>
                     </div>
                   </div>
 
                   {/* Footer */}
                   <div className="px-5 py-3 surface-well flex items-center justify-between gap-3">
                     <span className="text-[11px] ink-muted truncate">
-                      {isOffline
+                      {isReadOnly
+                        ? "Đang bật Chế độ Chỉ Đọc — lệnh thực thi đã được khóa an toàn"
+                        : isOffline
                         ? "Kết nối FM27 đang chạy để thực thi lệnh này"
                         : "Áp dụng trực tiếp vào file save FM27 đang mở"}
                     </span>
@@ -2068,8 +2186,9 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
                       </button>
                       <button
                         type="button"
-                        disabled={isOffline || isBusy}
+                        disabled={isExecutionBlocked || isBusy}
                         onClick={async () => {
+                          if (isExecutionBlocked) return;
                           const targetSpec = previewActionSpec;
                           await executeAction(targetSpec, true);
                           setPreviewActionSpec(null);

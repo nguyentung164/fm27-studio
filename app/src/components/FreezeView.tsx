@@ -5,6 +5,7 @@ import {
   ExternalLink,
   Flag,
   Loader2,
+  PauseCircle,
   Play,
   Search,
   ShieldCheck,
@@ -33,6 +34,7 @@ export interface FreezeViewProps {
   saveGuid?: number;
   saveLabel?: string;
   autoEnabled: boolean;
+  autoPauseReason?: string | null;
   intervalSec: number;
   enforcing: boolean;
   enforceProgress: { current: number; total: number; label: string } | null;
@@ -216,6 +218,7 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
   saveGuid,
   saveLabel,
   autoEnabled,
+  autoPauseReason,
   intervalSec,
   enforcing,
   enforceProgress,
@@ -327,6 +330,8 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
     : "bg-cyan-600/12 text-cyan-700";
 
   const isAutoLive = connected && autoEnabled && enabledRulesCount > 0;
+  const trimmedAutoPauseReason = autoPauseReason?.trim() || "";
+  const isSafetyPaused = Boolean(autoEnabled && trimmedAutoPauseReason);
 
   return (
     <div className="space-y-2.5 min-w-0 animate-enter">
@@ -364,7 +369,7 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
               >
                 <span
                   className={`w-1.5 h-1.5 rounded-full ${
-                    isAutoLive
+                    isAutoLive && !isSafetyPaused
                       ? "bg-accent animate-pulse"
                       : "bg-current opacity-50"
                   }`}
@@ -379,6 +384,18 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
                     : "Auto-Keep tắt"}
                 </span>
               </span>
+              {isSafetyPaused && (
+                <span
+                  role="status"
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/15 whitespace-nowrap ${
+                    dark ? "text-amber-300" : "text-amber-600"
+                  }`}
+                  title="Auto-Freeze đang tạm hoãn để bảo vệ an toàn dữ liệu FM27 và sẽ tự động tiếp tục ngay khi trận đấu hoặc khóa xử lý kết thúc."
+                >
+                  <PauseCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>Tạm hoãn an toàn · {trimmedAutoPauseReason}</span>
+                </span>
+              )}
             </div>
           </div>
 

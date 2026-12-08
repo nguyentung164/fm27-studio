@@ -602,13 +602,6 @@ namespace FM27StudioBridge
                 return result;
             }
 
-            if (!engine.TryGetPersonVector(out IntPtr beginPtr, out int count, out string vecErr))
-            {
-                result.Error = vecErr;
-                result.ElapsedMs = sw.ElapsedMilliseconds;
-                return result;
-            }
-
             int cap = maxCandidates > 0
                 ? Math.Min(maxCandidates, 4000)
                 : (HasStage2OnlyFilters(filter) ? 420 : 240);
@@ -660,17 +653,27 @@ namespace FM27StudioBridge
                 if (list.Count > 0) compiledAttrs = list.ToArray();
             }
 
-            var mem = new RamReadRegionCache(engine.MemAccessor);
             var layout = engine.Layout;
             IntPtr expectedPdVt = new IntPtr(engine.ModuleBase.ToInt64() + layout.PlayingDataVtableRva);
-            long beginAddr = beginPtr.ToInt64();
-            bool wholeVecReadable = count > 0 && count <= 2_000_000 && mem.IsReadable(beginPtr, count * 8);
-
             var vtableCache = new Dictionary<IntPtr, CachedVtableInfo>(32);
-            var heap = new TopKCandidateHeap(cap);
-            int matched = 0;
 
-            for (int i = 0; i < count; i++)
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                if (!engine.TryGetPersonVector(out IntPtr beginPtr, out int count, out string vecErr))
+                {
+                    result.Error = vecErr;
+                    result.ElapsedMs = sw.ElapsedMilliseconds;
+                    return result;
+                }
+
+                var mem = new RamReadRegionCache(engine.MemAccessor);
+                long beginAddr = beginPtr.ToInt64();
+                bool wholeVecReadable = count > 0 && count <= 2_000_000 && mem.IsReadable(beginPtr, count * 8);
+
+                var heap = new TopKCandidateHeap(cap);
+                int matched = 0;
+
+                for (int i = 0; i < count; i++)
             {
                 IntPtr slotAddr = new IntPtr(beginAddr + (long)i * 8L);
                 if (!wholeVecReadable && !mem.IsReadable(slotAddr, 8))
@@ -875,14 +878,26 @@ namespace FM27StudioBridge
                     };
                     heap.Offer(cand);
                 }
+                }
+
+                if (engine.TryGetPersonVector(out IntPtr postBegin, out int postCount, out _)
+                    && postBegin == beginPtr
+                    && postCount >= count)
+                {
+                    sw.Stop();
+                    result.Ok = true;
+                    result.TotalPeopleScanned = count;
+                    result.MatchedBeforeCap = matched;
+                    result.ElapsedMs = sw.ElapsedMilliseconds;
+                    result.Candidates = heap.ToSortedDescendingList();
+                    return result;
+                }
             }
 
             sw.Stop();
-            result.Ok = true;
-            result.TotalPeopleScanned = count;
-            result.MatchedBeforeCap = matched;
+            result.Ok = false;
+            result.Error = "person_vec_reallocated_mid_scan";
             result.ElapsedMs = sw.ElapsedMilliseconds;
-            result.Candidates = heap.ToSortedDescendingList();
             return result;
         }
 
@@ -923,20 +938,13 @@ namespace FM27StudioBridge
                 return result;
             }
 
-            if (!engine.TryGetPersonVector(out IntPtr beginPtr, out int count, out string vecErr))
-            {
-                result.Error = vecErr;
-                result.ElapsedMs = sw.ElapsedMilliseconds;
-                return result;
-            }
-
-            var mem = new RamReadRegionCache(engine.MemAccessor);
+            var srcMem = new RamReadRegionCache(engine.MemAccessor);
             var layout = engine.Layout;
             long srcAttrBase = srcPerson.FullObjPtr.ToInt64() + RamFieldRegistry.ActualPlayerAttrBaseOffset;
-            bool sourceIsGk = mem.ReadByte(new IntPtr(srcAttrBase + PosIdxGk)) >= 15;
+            bool sourceIsGk = srcMem.ReadByte(new IntPtr(srcAttrBase + PosIdxGk)) >= 15;
             int[] attrIndices = sourceIsGk ? GkSimilarityAttrIndices : OutfieldSimilarityAttrIndices;
 
-            ReadNaturalPositionsAndZones(mem, srcAttrBase, out ushort srcPosMask, out byte srcZoneMask);
+            ReadNaturalPositionsAndZones(srcMem, srcAttrBase, out ushort srcPosMask, out byte srcZoneMask);
 
             int attrCount = attrIndices.Length;
             double[] srcVec = new double[attrCount];
@@ -946,7 +954,7 @@ namespace FM27StudioBridge
 
             for (int k = 0; k < attrCount; k++)
             {
-                int sInt = DecodeByteFast(mem.ReadByte(new IntPtr(srcAttrBase + attrIndices[k])), srcPerson.PlayerScaled);
+                int sInt = DecodeByteFast(srcMem.ReadByte(new IntPtr(srcAttrBase + attrIndices[k])), srcPerson.PlayerScaled);
                 if (sInt < 0) sInt = 0;
                 if (sInt > 20) sInt = 20;
                 double s = sInt;
@@ -969,14 +977,25 @@ namespace FM27StudioBridge
             int cap = maxCandidates > 0 ? Math.Min(maxCandidates, 2000) : 120;
 
             IntPtr expectedPdVt = new IntPtr(engine.ModuleBase.ToInt64() + layout.PlayingDataVtableRva);
-            long beginAddr = beginPtr.ToInt64();
-            bool wholeVecReadable = count > 0 && count <= 2_000_000 && mem.IsReadable(beginPtr, count * 8);
-
             var vtableCache = new Dictionary<IntPtr, CachedVtableInfo>(32);
-            var heap = new TopKCandidateHeap(cap);
-            int matched = 0;
 
-            for (int i = 0; i < count; i++)
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                if (!engine.TryGetPersonVector(out IntPtr beginPtr, out int count, out string vecErr))
+                {
+                    result.Error = vecErr;
+                    result.ElapsedMs = sw.ElapsedMilliseconds;
+                    return result;
+                }
+
+                var mem = new RamReadRegionCache(engine.MemAccessor);
+                long beginAddr = beginPtr.ToInt64();
+                bool wholeVecReadable = count > 0 && count <= 2_000_000 && mem.IsReadable(beginPtr, count * 8);
+
+                var heap = new TopKCandidateHeap(cap);
+                int matched = 0;
+
+                for (int i = 0; i < count; i++)
             {
                 if (i == sourceDbIdx) continue;
 
@@ -1083,14 +1102,26 @@ namespace FM27StudioBridge
                     Score = simScore
                 };
                 heap.Offer(cand);
+                }
+
+                if (engine.TryGetPersonVector(out IntPtr postBegin, out int postCount, out _)
+                    && postBegin == beginPtr
+                    && postCount >= count)
+                {
+                    sw.Stop();
+                    result.Ok = true;
+                    result.TotalPeopleScanned = count;
+                    result.MatchedBeforeCap = matched;
+                    result.ElapsedMs = sw.ElapsedMilliseconds;
+                    result.Candidates = heap.ToSortedDescendingList();
+                    return result;
+                }
             }
 
             sw.Stop();
-            result.Ok = true;
-            result.TotalPeopleScanned = count;
-            result.MatchedBeforeCap = matched;
+            result.Ok = false;
+            result.Error = "person_vec_reallocated_mid_scan";
             result.ElapsedMs = sw.ElapsedMilliseconds;
-            result.Candidates = heap.ToSortedDescendingList();
             return result;
         }
 
@@ -1110,27 +1141,30 @@ namespace FM27StudioBridge
                 return result;
             }
 
-            if (!engine.TryGetPersonVector(out IntPtr beginPtr, out int count, out string vecErr))
-            {
-                result.Error = vecErr;
-                result.ElapsedMs = sw.ElapsedMilliseconds;
-                return result;
-            }
-
             int effMinPa = minPa > 0 ? minPa : 0;
             int cap = maxCandidates > 0 ? Math.Min(maxCandidates, 4000) : 360;
 
-            var mem = new RamReadRegionCache(engine.MemAccessor);
             var layout = engine.Layout;
             IntPtr expectedPdVt = new IntPtr(engine.ModuleBase.ToInt64() + layout.PlayingDataVtableRva);
-            long beginAddr = beginPtr.ToInt64();
-            bool wholeVecReadable = count > 0 && count <= 2_000_000 && mem.IsReadable(beginPtr, count * 8);
-
             var vtableCache = new Dictionary<IntPtr, CachedVtableInfo>(32);
-            var heap = new TopKCandidateHeap(cap);
-            int matched = 0;
 
-            for (int i = 0; i < count; i++)
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                if (!engine.TryGetPersonVector(out IntPtr beginPtr, out int count, out string vecErr))
+                {
+                    result.Error = vecErr;
+                    result.ElapsedMs = sw.ElapsedMilliseconds;
+                    return result;
+                }
+
+                var mem = new RamReadRegionCache(engine.MemAccessor);
+                long beginAddr = beginPtr.ToInt64();
+                bool wholeVecReadable = count > 0 && count <= 2_000_000 && mem.IsReadable(beginPtr, count * 8);
+
+                var heap = new TopKCandidateHeap(cap);
+                int matched = 0;
+
+                for (int i = 0; i < count; i++)
             {
                 IntPtr slotAddr = new IntPtr(beginAddr + (long)i * 8L);
                 if (!wholeVecReadable && !mem.IsReadable(slotAddr, 8))
@@ -1191,14 +1225,26 @@ namespace FM27StudioBridge
                     Score = score
                 };
                 heap.Offer(cand);
+                }
+
+                if (engine.TryGetPersonVector(out IntPtr postBegin, out int postCount, out _)
+                    && postBegin == beginPtr
+                    && postCount >= count)
+                {
+                    sw.Stop();
+                    result.Ok = true;
+                    result.TotalPeopleScanned = count;
+                    result.MatchedBeforeCap = matched;
+                    result.ElapsedMs = sw.ElapsedMilliseconds;
+                    result.Candidates = heap.ToSortedDescendingList();
+                    return result;
+                }
             }
 
             sw.Stop();
-            result.Ok = true;
-            result.TotalPeopleScanned = count;
-            result.MatchedBeforeCap = matched;
+            result.Ok = false;
+            result.Error = "person_vec_reallocated_mid_scan";
             result.ElapsedMs = sw.ElapsedMilliseconds;
-            result.Candidates = heap.ToSortedDescendingList();
             return result;
         }
     }

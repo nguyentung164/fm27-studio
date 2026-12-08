@@ -120,6 +120,14 @@ export interface RamTurboStatus {
   circuitReason?: string;
   quarantineCount?: number;
   quarantinedFields?: string[];
+  ramWritesDisabled?: boolean;
+}
+
+export interface SafetySettingsResponse {
+  ok: boolean;
+  readOnlyMode: boolean;
+  ramWritesDisabled: boolean;
+  error?: string;
 }
 
 export interface StatusResponse {
@@ -140,6 +148,8 @@ export interface StatusResponse {
   viewed?: { type: string; id: string };
   capabilities?: string[];
   ramTurbo?: RamTurboStatus;
+  safety?: { readOnlyMode: boolean; ramWritesDisabled: boolean };
+  inMatch?: boolean;
   error?: string;
 }
 
@@ -302,6 +312,7 @@ export interface MovePersonRequest {
 export interface MovePersonResponse {
   ok: boolean;
   message?: string;
+  code?: string;
   error?: string;
 }
 
@@ -471,6 +482,8 @@ export interface VaultRecord {
   firstEditedAt: string;
   lastEditedAt: string;
   restored: boolean;
+  batchId?: string;
+  batchLabel?: string;
 }
 
 export interface ActionLogEntry {
@@ -509,6 +522,8 @@ export interface AppSettings {
   instantMode: boolean;
   freezeAutoEnabled: boolean;
   freezeIntervalSec: number;
+  readOnlyMode?: boolean;
+  ramWritesDisabled?: boolean;
 }
 
 export interface SetFieldResponse {
@@ -648,6 +663,7 @@ export interface SwapPlayersResponse {
   personBName?: string;
   clubAName?: string;
   clubBName?: string;
+  code?: string;
   error?: string;
 }
 
@@ -975,6 +991,7 @@ export interface RamDiagnosticsResponse {
   circuitReason?: string;
   quarantineCount?: number;
   quarantinedFields?: string[];
+  ramWritesDisabled?: boolean;
   sessionAudit?: RamSessionAudit;
 }
 

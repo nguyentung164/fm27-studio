@@ -1266,3 +1266,171 @@ export function migrateLegacyCareerRecords(
     devSnapshots: nextDevSnapshots,
   };
 }
+
+// =========================================================================
+// v6.3.1 Fortress Safety Pure Helpers
+// =========================================================================
+
+export const SAFE_MAX_CLUB_MONEY = 1_900_000_000;
+export const SAFE_MIN_CLUB_MONEY = -1_900_000_000;
+
+const SAFE_MONEY_FIELD_NAME_RX =
+  /\b(?:so du|ngan sach|quy luong|balance|budgets?|wages?|salar(?:y|ies)|luong|phi chuyen nhuong|transfer fees?)\b/i;
+
+const SAFE_MONEY_OVERFLOW_ERROR =
+  "Giá trị tiền vượt ngưỡng an toàn ±1.9 tỷ (chống tràn số int32 gây phá sản CLB trong FM27).";
+
+export function validateSafeMoneyValue(
+  fieldKind: string | undefined,
+  fieldName: string | undefined,
+  rawValue: string | number | boolean
+): { ok: true } | { ok: false; error: string; clamped: number } {
+  const isCashKind = (fieldKind ?? "").trim().toLowerCase() === "cash";
+  const normName = normalizeSearch(fieldName ?? "");
+  const isMoneyField = isCashKind || SAFE_MONEY_FIELD_NAME_RX.test(normName);
+  if (!isMoneyField) {
+    return { ok: true };
+  }
+  if (typeof rawValue === "boolean") {
+    return { ok: true };
+  }
+
+  let parsed: number;
+  if (typeof rawValue === "number") {
+    parsed = rawValue;
+  } else {
+    const cleaned = String(rawValue ?? "").replace(/[£$€,\s]/g, "");
+    if (!cleaned) {
+      return { ok: true };
+    }
+    parsed = Number(cleaned);
+  }
+
+  if (!Number.isFinite(parsed)) {
+    return { ok: true };
+  }
+  if (parsed > SAFE_MAX_CLUB_MONEY) {
+    return {
+      ok: false,
+      clamped: SAFE_MAX_CLUB_MONEY,
+      error: SAFE_MONEY_OVERFLOW_ERROR,
+    };
+  }
+  if (parsed < SAFE_MIN_CLUB_MONEY) {
+    return {
+      ok: false,
+      clamped: SAFE_MIN_CLUB_MONEY,
+      error: SAFE_MONEY_OVERFLOW_ERROR,
+    };
+  }
+  return { ok: true };
+}
+
+const BENEFICIAL_REMEDIAL_ACTION_RX =
+  /\b(?:(?:remove|clear|resolve|fix|lift|heal|cure)\s+(?:all\s+|group\s+|team\s+|player\s+)?(?:injur\w*|bans?|suspens\w*|unhapp\w*|concerns?)|(?:chua|xoa|go|giai quyet|hoa giai|khac phuc|tri)\s+(?:sach\s+|toan bo\s+|het\s+)?(?:chan thuong|bat man|cam thi dau|an treo gio)|ban\s+(?:lanh dao|quyen|huan luyen)|unsackable|unban\w*|unsuspend\w*)\b/gi;
+
+const DESTRUCTIVE_ACTION_RX =
+  /\b(?:bankrupt\w*|destroy\w*|unhapp\w*|sack\w*|terminate\w*|injur(?:e|ed|ing)|ban(?:s|ned|ning)?|suspend\w*|remove\s+contract\w*|destroy\s+morale|pha\s+huy|pha\s+san|sa\s+thai|cham\s+dut|bat\s+man|chan\s+thuong|cam\s+thi\s+dau|swap\w*|move\s+player\w*)\b/i;
+
+function normalizeActionTextForSafety(raw?: string): string {
+  if (!raw) return "";
+  const separated = raw
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ");
+  return normalizeSearch(separated).replace(BENEFICIAL_REMEDIAL_ACTION_RX, " ");
+}
+
+export function isDestructiveAction(actionId: string, label?: string): boolean {
+  const normId = normalizeActionTextForSafety(actionId);
+  if (normId && DESTRUCTIVE_ACTION_RX.test(normId)) {
+    return true;
+  }
+  const normLabel = normalizeActionTextForSafety(label);
+  if (normLabel && DESTRUCTIVE_ACTION_RX.test(normLabel)) {
+    return true;
+  }
+  return false;
+}
+
+export function shouldPauseAutoFreeze(ctx: {
+  readOnlyMode?: boolean;
+  inMatch?: boolean;
+  circuitOpen?: boolean;
+  connected?: boolean;
+  saveReady?: boolean;
+}): { paused: boolean; reason: string | null } {
+  if (ctx.readOnlyMode) {
+    return { paused: true, reason: "Đang bật Chế độ Chỉ Đọc" };
+  }
+  if (!ctx.connected || !ctx.saveReady) {
+    return { paused: true, reason: "Chờ kết nối save FM27" };
+  }
+  if (ctx.inMatch) {
+    return { paused: true, reason: "Đang trong trận đấu trực tiếp" };
+  }
+  if (ctx.circuitOpen) {
+    return { paused: true, reason: "RAM Circuit Breaker đang mở" };
+  }
+  return { paused: false, reason: null };
+}
+
+export interface VaultBatchRestoreGroup {
+  batchId: string;
+  batchLabel: string;
+  createdAt: string;
+  activeCount: number;
+  entityCount: number;
+  records: VaultRecord[];
+}
+
+export function groupVaultBatchSnapshots(
+  records: VaultRecord[],
+  maxGroups = 5
+): VaultBatchRestoreGroup[] {
+  if (!Array.isArray(records) || records.length === 0 || maxGroups <= 0) {
+    return [];
+  }
+
+  const buckets = new Map<string, VaultRecord[]>();
+  for (const rec of records) {
+    if (!rec || rec.restored) continue;
+    const bid = typeof rec.batchId === "string" ? rec.batchId.trim() : "";
+    if (!bid) continue;
+    let list = buckets.get(bid);
+    if (!list) {
+      list = [];
+      buckets.set(bid, list);
+    }
+    list.push(rec);
+  }
+
+  const groups: VaultBatchRestoreGroup[] = [];
+  for (const [batchId, groupRecords] of buckets.entries()) {
+    let batchLabel = "";
+    let createdAt = "";
+    const entityUids = new Set<number>();
+
+    for (const r of groupRecords) {
+      if (!batchLabel && typeof r.batchLabel === "string" && r.batchLabel.trim()) {
+        batchLabel = r.batchLabel.trim();
+      }
+      const ts = (r.lastEditedAt || r.firstEditedAt || "").trim();
+      if (ts && (!createdAt || ts > createdAt)) {
+        createdAt = ts;
+      }
+      entityUids.add(r.entityUid);
+    }
+
+    groups.push({
+      batchId,
+      batchLabel: batchLabel || "Đợt chỉnh sửa",
+      createdAt,
+      activeCount: groupRecords.length,
+      entityCount: entityUids.size,
+      records: groupRecords,
+    });
+  }
+
+  groups.sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
+  return groups.slice(0, Math.max(0, Math.trunc(maxGroups)));
+}

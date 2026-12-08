@@ -25,10 +25,10 @@ using UnityEngine;
 
 namespace FM27StudioBridge
 {
-    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "6.3.0")]
+    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "6.3.1")]
     public class Plugin : BasePlugin
     {
-        internal const string BridgeVersion = "6.3.0";
+        internal const string BridgeVersion = "6.3.1";
         internal static readonly string[] BridgeCapabilities = new[]
         {
             "date", "color", "dynamic_ref", "batch_set", "reactive_readback",
@@ -42,7 +42,9 @@ namespace FM27StudioBridge
             "multi_write_refresh", "turbo_write_refresh", "hybrid_ram_turbo",
             "ram_direct_batch", "ram_world_scanner",
             "ram_tactics_read", "ram_dynamics_read", "ram_circuit_breaker",
-            "cooperative_cancel", "bridge_logs"
+            "cooperative_cancel", "bridge_logs",
+            "fortress_safety", "read_only_lock", "ram_write_killswitch",
+            "save_guid_write_guard", "csrf_origin_guard"
         };
         private const long MaxLogFileBytes = 2L * 1024L * 1024L;
         internal static ManualLogSource Logger;
@@ -945,7 +947,9 @@ namespace FM27StudioBridge
             }
 
             if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri)) return false;
-            if (!string.Equals(uri.Scheme, "http", StringComparison.OrdinalIgnoreCase)) return false;
+            bool isHttp = string.Equals(uri.Scheme, "http", StringComparison.OrdinalIgnoreCase);
+            bool isHttps = string.Equals(uri.Scheme, "https", StringComparison.OrdinalIgnoreCase);
+            if (!isHttp && !isHttps) return false;
             if (!string.IsNullOrEmpty(uri.UserInfo)) return false;
             if (!string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment)) return false;
             if (!string.Equals(uri.AbsolutePath, "/", StringComparison.Ordinal)) return false;
@@ -953,8 +957,114 @@ namespace FM27StudioBridge
             string authority = uri.GetLeftPart(UriPartial.Authority);
             if (!string.Equals(origin, authority, StringComparison.OrdinalIgnoreCase)) return false;
 
+            if (string.Equals(uri.Host, "tauri.localhost", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            if (!isHttp) return false;
+
             return string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(uri.Host, "127.0.0.1", StringComparison.Ordinal);
+        }
+
+        public static bool ShouldBlockCrossOrigin(string origin)
+        {
+            return !string.IsNullOrWhiteSpace(origin) && !IsAllowedOrigin(origin);
+        }
+    }
+
+    internal static class WriteSafetyGuard
+    {
+        public static bool TryExtractExpectedSaveGuid(string body, out int expectedGuid)
+        {
+            expectedGuid = 0;
+            if (string.IsNullOrWhiteSpace(body)) return false;
+            if (!MiniJson.TryParseFlatObject(body, out var dict, out _)) return false;
+            if (!dict.TryGetValue("expectedSaveGuid", out string raw) || string.IsNullOrWhiteSpace(raw))
+                return false;
+            if (!int.TryParse(raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed) || parsed <= 0)
+                return false;
+            expectedGuid = parsed;
+            return true;
+        }
+
+        public static bool IsSaveGuidMismatch(int expectedGuid, int activeSaveGuid)
+        {
+            return expectedGuid > 0 && activeSaveGuid != expectedGuid;
+        }
+    }
+
+    internal static class MoneyOverflowGuard
+    {
+        public const long SafeMaxClubMoney = 1_900_000_000L;
+        public const long SafeMinClubMoney = -1_900_000_000L;
+
+        private static readonly string[] MoneyFieldKeywords = new[]
+        {
+            "số dư",
+            "ngân sách",
+            "quỹ lương",
+            "balance",
+            "budget",
+            "wage",
+            "salary",
+            "lương",
+            "phí chuyển nhượng",
+            "transfer fee"
+        };
+
+        public static bool IsMoneyField(string fieldKind, string fieldName)
+        {
+            if (string.Equals((fieldKind ?? "").Trim(), "cash", StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (string.IsNullOrWhiteSpace(fieldName))
+                return false;
+
+            string trimmed = fieldName.Trim();
+            for (int i = 0; i < MoneyFieldKeywords.Length; i++)
+            {
+                if (trimmed.IndexOf(MoneyFieldKeywords[i], StringComparison.OrdinalIgnoreCase) >= 0)
+                    return true;
+            }
+            return false;
+        }
+
+        public static bool TryDetectOverflow(string fieldKind, string fieldName, string rawValue, out string errorMsg)
+        {
+            errorMsg = null;
+            if (!IsMoneyField(fieldKind, fieldName)) return false;
+            if (string.IsNullOrWhiteSpace(rawValue)) return false;
+
+            var sb = new StringBuilder(rawValue.Length);
+            for (int i = 0; i < rawValue.Length; i++)
+            {
+                char c = rawValue[i];
+                if (char.IsWhiteSpace(c) || c == ',' || c == '_' || c == '£' || c == '$' || c == '€' || c == '¥' || c == '₫' || c == '₩')
+                    continue;
+                sb.Append(c);
+            }
+
+            string cleaned = sb.ToString();
+            if (cleaned.Length == 0) return false;
+
+            bool isOverflow = false;
+            if (decimal.TryParse(cleaned, NumberStyles.Number | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out decimal decVal))
+            {
+                isOverflow = decVal > SafeMaxClubMoney || decVal < SafeMinClubMoney;
+            }
+            else if (double.TryParse(cleaned, NumberStyles.Float | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out double dblVal)
+                && !double.IsNaN(dblVal))
+            {
+                isOverflow = double.IsInfinity(dblVal) || dblVal > SafeMaxClubMoney || dblVal < SafeMinClubMoney;
+            }
+            else
+            {
+                return false;
+            }
+
+            if (!isOverflow) return false;
+
+            errorMsg = $"Giá trị tài chính '{rawValue.Trim()}' vượt ngưỡng an toàn Int32 (±1,900,000,000) — đã chặn ghi để tránh tràn số gây phá sản CLB trong FM27.";
+            return true;
         }
     }
 
@@ -5188,6 +5298,82 @@ namespace FM27StudioBridge
         private readonly HybridRamEngine _ramEngine = new HybridRamEngine();
         private readonly Dictionary<long, DelayedTask> _ramUiRefreshTimers = new Dictionary<long, DelayedTask>();
         private readonly ConcurrentDictionary<string, long> _cancelledReqIds = new ConcurrentDictionary<string, long>(StringComparer.Ordinal);
+        private volatile bool _readOnlyMode;
+
+        private const string ReadOnlyModeErrorJson =
+            "{\"ok\":false,\"code\":\"read_only_mode\",\"error\":\"Chế độ Chỉ Đọc đang bật — mọi thao tác ghi đã bị khóa an toàn.\"}";
+        private const string SaveChangedErrorJson =
+            "{\"ok\":false,\"code\":\"save_changed\",\"error\":\"File save FM27 vừa thay đổi hoặc chưa nạp xong — đã hủy ghi an toàn (0 byte).\"}";
+
+        private static bool IsMutatingEndpointPath(string path)
+        {
+            switch (path)
+            {
+                case "/api/field/set":
+                case "/api/field/set-record":
+                case "/api/field/optional":
+                case "/api/fields/batch":
+                case "/api/action":
+                case "/api/event":
+                case "/api/move":
+                case "/api/swap":
+                case "/api/table/row":
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private bool TryCheckWriteSaveGuid(string body, out string errJson)
+        {
+            errJson = null;
+            if (WriteSafetyGuard.TryExtractExpectedSaveGuid(body, out int expectedGuid)
+                && WriteSafetyGuard.IsSaveGuidMismatch(expectedGuid, _saveGuid))
+            {
+                errJson = SaveChangedErrorJson;
+                return false;
+            }
+            return true;
+        }
+
+        private string BuildSafetyFragmentJson()
+        {
+            return $"{{\"readOnlyMode\":{(_readOnlyMode ? "true" : "false")},\"ramWritesDisabled\":{(_ramEngine.RamWritesDisabled ? "true" : "false")}}}";
+        }
+
+        private string BuildSafetyJson()
+        {
+            return $"{{\"ok\":true,\"readOnlyMode\":{(_readOnlyMode ? "true" : "false")},\"ramWritesDisabled\":{(_ramEngine.RamWritesDisabled ? "true" : "false")}}}";
+        }
+
+        private string HandlePostSafety(string body)
+        {
+            if (!string.IsNullOrWhiteSpace(body))
+            {
+                if (!MiniJson.TryParseFlatObject(body, out var dict, out string parseErr))
+                    return $"{{\"ok\":false,\"error\":{MiniJson.Esc("Invalid JSON payload: " + parseErr)}}}";
+
+                if (dict.TryGetValue("readOnlyMode", out string roRaw) && !string.IsNullOrWhiteSpace(roRaw))
+                {
+                    if (!MoveValidationHelper.TryParseOptionalBool(roRaw, "readOnlyMode", out bool? roVal, out string roErr))
+                        return $"{{\"ok\":false,\"error\":{MiniJson.Esc(roErr)}}}";
+                    if (roVal.HasValue)
+                        _readOnlyMode = roVal.Value;
+                }
+
+                if (dict.TryGetValue("ramWritesDisabled", out string rwdRaw) && !string.IsNullOrWhiteSpace(rwdRaw))
+                {
+                    if (!MoveValidationHelper.TryParseOptionalBool(rwdRaw, "ramWritesDisabled", out bool? rwdVal, out string rwdErr))
+                        return $"{{\"ok\":false,\"error\":{MiniJson.Esc(rwdErr)}}}";
+                    if (rwdVal.HasValue)
+                        _ramEngine.RamWritesDisabled = rwdVal.Value;
+                }
+
+                Plugin.WriteLog($"[Safety] Updated locks -> readOnlyMode={_readOnlyMode}, ramWritesDisabled={_ramEngine.RamWritesDisabled}");
+            }
+
+            return BuildSafetyJson();
+        }
 
         public void OnStart()
         {
@@ -5318,15 +5504,61 @@ namespace FM27StudioBridge
         private void HandleRamBatch(string body, Action<string> onDone)
         {
             if (onDone == null) return;
-            EnsureRamEngineReady();
             if (!HybridRamEngine.TryParseDirectBatchRequest(body, out var items, out string parseErr))
             {
                 onDone($"{{\"ok\":false,\"engine\":\"ram\",\"error\":{MiniJson.Esc(parseErr ?? "Invalid batch request JSON")},\"applied\":0,\"skipped\":0,\"fallbackNeeded\":0,\"total\":0,\"elapsedMs\":0,\"writtenUids\":[],\"results\":[]}}");
                 return;
             }
 
+            bool hasMutatingItem = false;
+            if (items != null)
+            {
+                for (int i = 0; i < items.Count; i++)
+                {
+                    var it = items[i];
+                    string m = string.IsNullOrWhiteSpace(it?.Mode) ? "set" : it.Mode.Trim().ToLowerInvariant();
+                    if (m != "read")
+                    {
+                        hasMutatingItem = true;
+                        break;
+                    }
+                }
+            }
+
+            if (hasMutatingItem)
+            {
+                if (_readOnlyMode)
+                {
+                    onDone(ReadOnlyModeErrorJson);
+                    return;
+                }
+                if (!TryCheckWriteSaveGuid(body, out string saveGuidErr))
+                {
+                    onDone(saveGuidErr);
+                    return;
+                }
+            }
+
+            EnsureRamEngineReady();
+
             EnqueueSerializedWrite(releaseWrite =>
             {
+                if (hasMutatingItem)
+                {
+                    if (_readOnlyMode)
+                    {
+                        releaseWrite();
+                        onDone(ReadOnlyModeErrorJson);
+                        return;
+                    }
+                    if (!TryCheckWriteSaveGuid(body, out string queuedSaveErr))
+                    {
+                        releaseWrite();
+                        onDone(queuedSaveErr);
+                        return;
+                    }
+                }
+
                 string json;
                 try
                 {
@@ -7323,7 +7555,7 @@ namespace FM27StudioBridge
         {
             if (!EnsureSubsystems(out var err))
             {
-                onDone($"{{\"connected\":true,\"ready\":false,\"version\":{MiniJson.Esc(Plugin.BridgeVersion)},\"error\":{MiniJson.Esc(err)}}}");
+                onDone($"{{\"connected\":true,\"ready\":false,\"version\":{MiniJson.Esc(Plugin.BridgeVersion)},\"safety\":{BuildSafetyFragmentJson()},\"error\":{MiniJson.Esc(err)}}}");
                 return;
             }
 
@@ -7595,6 +7827,7 @@ namespace FM27StudioBridge
             }
             sb.Append("],");
             sb.Append($"\"ramTurbo\":{_ramEngine.BuildStatusFragmentJson()},");
+            sb.Append($"\"safety\":{BuildSafetyFragmentJson()},");
             sb.Append("\"club\":{");
             sb.Append($"\"name\":{MiniJson.Esc(TvToStr(res.GetValueOrDefault("clubName")))},");
             sb.Append($"\"uid\":{MiniJson.Num(clubUid)},");
@@ -14550,6 +14783,12 @@ namespace FM27StudioBridge
                 return;
             }
 
+            if (MoneyOverflowGuard.TryDetectOverflow(rec?.Kind, rec?.Name, val, out string overflowErr))
+            {
+                onDone(false, "", "", overflowErr, "money_overflow");
+                return;
+            }
+
             if (_ramEngine.TryWriteField(rec, val, out var ramRes))
             {
                 if (rec.OwnerSession != null)
@@ -18840,13 +19079,18 @@ namespace FM27StudioBridge
             }
         }
 
-        private static void WriteJsonResponse(HttpListenerResponse resp, string json)
+        private static void WriteJsonResponseWithStatus(HttpListenerResponse resp, int statusCode, string json)
         {
             byte[] bytes = Encoding.UTF8.GetBytes(json ?? "{}");
-            resp.StatusCode = 200;
+            resp.StatusCode = statusCode;
             resp.ContentType = "application/json; charset=utf-8";
             resp.ContentLength64 = bytes.Length;
             resp.OutputStream.Write(bytes, 0, bytes.Length);
+        }
+
+        private static void WriteJsonResponse(HttpListenerResponse resp, string json)
+        {
+            WriteJsonResponseWithStatus(resp, 200, json);
         }
 
         internal static bool ParseScoutFilterCriteria(NameValueCollection qs, out ScoutFilterCriteria filter, out string error)
@@ -18888,8 +19132,16 @@ namespace FM27StudioBridge
         {
             try
             {
-                // [M-1] Restrict CORS strictly to http://localhost:* / http://127.0.0.1:* (reflect Origin; no wildcard *)
+                // [M-1 + v6.3.1] Restrict CORS strictly to localhost / 127.0.0.1 / tauri.localhost & block evil cross-origin CSRF
                 string origin = ctx.Request.Headers["Origin"];
+                if (CorsHelper.ShouldBlockCrossOrigin(origin))
+                {
+                    WriteJsonResponseWithStatus(
+                        ctx.Response,
+                        403,
+                        "{\"ok\":false,\"code\":\"origin_forbidden\",\"error\":\"Blocked cross-origin request\"}");
+                    return;
+                }
                 if (CorsHelper.IsAllowedOrigin(origin))
                 {
                     ctx.Response.Headers.Add("Access-Control-Allow-Origin", origin);
@@ -18914,8 +19166,8 @@ namespace FM27StudioBridge
                 if (TryHandleImageRequest(ctx, path, qs))
                     return;
 
-                // [v6.3.0] Handle lightweight /api/cancel and /api/logs directly off-main-thread
-                // so cancelling a long scan or viewing logs NEVER blocks behind Unity main-thread work!
+                // [v6.3.0 + v6.3.1] Handle lightweight /api/cancel, /api/logs, and /api/safety directly off-main-thread
+                // so cancelling a long scan, viewing logs, or toggling safety locks NEVER blocks behind Unity main-thread work!
                 if (path == "/api/cancel")
                 {
                     string cancelId = (qs["id"] ?? qs["reqId"] ?? "").Trim();
@@ -18926,6 +19178,29 @@ namespace FM27StudioBridge
                 {
                     int tail = int.TryParse(qs["tail"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int tl) ? tl : 60;
                     WriteJsonResponse(ctx.Response, BuildBridgeLogsJson(tail));
+                    return;
+                }
+                if (path == "/api/safety")
+                {
+                    if (string.Equals(ctx.Request.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (!TryReadRequestBodyCapped(ctx.Request, MaxRequestBodyBytes, out string safetyBody, out string safetyBodyErr))
+                        {
+                            WriteJsonResponse(ctx.Response, $"{{\"ok\":false,\"error\":{MiniJson.Esc(safetyBodyErr)}}}");
+                            return;
+                        }
+                        WriteJsonResponse(ctx.Response, HandlePostSafety(safetyBody));
+                    }
+                    else
+                    {
+                        WriteJsonResponse(ctx.Response, BuildSafetyJson());
+                    }
+                    return;
+                }
+
+                if (_readOnlyMode && IsMutatingEndpointPath(path))
+                {
+                    WriteJsonResponse(ctx.Response, ReadOnlyModeErrorJson);
                     return;
                 }
 
@@ -18950,6 +19225,20 @@ namespace FM27StudioBridge
                     }
                     try
                     {
+                        if (IsMutatingEndpointPath(path))
+                        {
+                            if (_readOnlyMode)
+                            {
+                                tcs.TrySetResult(ReadOnlyModeErrorJson);
+                                return;
+                            }
+                            if (!TryCheckWriteSaveGuid(body, out string saveGuidErr))
+                            {
+                                tcs.TrySetResult(saveGuidErr);
+                                return;
+                            }
+                        }
+
                         switch (path)
                         {
                             case "/":

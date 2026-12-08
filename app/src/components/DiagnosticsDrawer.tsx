@@ -10,8 +10,10 @@ import {
   Download,
   HardDrive,
   Loader2,
+  Lock,
   RefreshCw,
   RotateCcw,
+  Shield,
   ShieldAlert,
   ShieldCheck,
   Terminal,
@@ -47,6 +49,10 @@ export interface DiagnosticsDrawerProps {
     tone?: "success" | "error" | "warning" | "info"
   ) => void;
   onRefreshStatus?: () => Promise<void> | void;
+  readOnlyMode?: boolean;
+  ramWritesDisabled?: boolean;
+  onToggleReadOnly?: (next: boolean) => Promise<void> | void;
+  onToggleRamWritesDisabled?: (next: boolean) => Promise<void> | void;
 }
 
 // Local structural interfaces so DiagnosticsDrawer compiles cleanly regardless
@@ -567,9 +573,15 @@ export const DiagnosticsDrawer: React.FC<DiagnosticsDrawerProps> = ({
   onClose,
   onToast,
   onRefreshStatus,
+  readOnlyMode,
+  ramWritesDisabled,
+  onToggleReadOnly,
+  onToggleRamWritesDisabled,
 }) => {
   const [loading, setLoading] = useState(false);
   const [resettingCircuit, setResettingCircuit] = useState(false);
+  const [togglingReadOnly, setTogglingReadOnly] = useState(false);
+  const [togglingRamWrites, setTogglingRamWrites] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [copiedSummary, setCopiedSummary] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string>("");
@@ -592,7 +604,8 @@ export const DiagnosticsDrawer: React.FC<DiagnosticsDrawerProps> = ({
   openRef.current = open;
   const copyTimerRef = useRef<number | null>(null);
   const busyRef = useRef(false);
-  busyRef.current = resettingCircuit || exporting;
+  busyRef.current =
+    resettingCircuit || exporting || togglingReadOnly || togglingRamWrites;
 
   const clearCopyTimer = () => {
     if (copyTimerRef.current !== null) {
@@ -706,6 +719,52 @@ export const DiagnosticsDrawer: React.FC<DiagnosticsDrawerProps> = ({
     [ramDiag, status]
   );
 
+  const effectiveReadOnly = Boolean(readOnlyMode);
+  const effectiveRamWritesDisabled =
+    typeof ramWritesDisabled === "boolean"
+      ? ramWritesDisabled
+      : Boolean(
+          readBool(
+            effectiveRam?.raw ?? null,
+            "ramWritesDisabled",
+            "ram_writes_disabled",
+            "writesDisabled"
+          )
+        );
+
+  const handleToggleReadOnly = async () => {
+    if (!onToggleReadOnly || togglingReadOnly) return;
+    setTogglingReadOnly(true);
+    try {
+      await onToggleReadOnly(!effectiveReadOnly);
+    } catch (err) {
+      onToast?.(
+        "Không thể đổi Chế độ Chỉ Đọc",
+        err instanceof Error ? err.message : String(err),
+        "error"
+      );
+    } finally {
+      if (openRef.current) setTogglingReadOnly(false);
+    }
+  };
+
+  const handleToggleRamWritesDisabled = async () => {
+    if (!onToggleRamWritesDisabled || togglingRamWrites) return;
+    setTogglingRamWrites(true);
+    try {
+      await onToggleRamWritesDisabled(!effectiveRamWritesDisabled);
+      await loadDiagnostics();
+    } catch (err) {
+      onToast?.(
+        "Không thể đổi Công tắc Ghi RAM",
+        err instanceof Error ? err.message : String(err),
+        "error"
+      );
+    } finally {
+      if (openRef.current) setTogglingRamWrites(false);
+    }
+  };
+
   const clientStats = useMemo(() => {
     if (clientTelemetry.length === 0) {
       return { count: 0, avgMs: 0, errCount: 0, ramCount: 0 };
@@ -764,9 +823,15 @@ export const DiagnosticsDrawer: React.FC<DiagnosticsDrawerProps> = ({
 
   const buildDiagnosticBundle = () => ({
     app: "FM27 Studio",
-    schema: "fm27-diagnostics-v6.3",
+    schema: "fm27-diagnostics-v6.3.1",
     exportedAt: new Date().toISOString(),
     connected,
+    readOnlyMode: effectiveReadOnly,
+    ramWritesDisabled: effectiveRamWritesDisabled,
+    fortressSafety: {
+      readOnlyMode: effectiveReadOnly,
+      ramWritesDisabled: effectiveRamWritesDisabled,
+    },
     bridgeVersion: status?.version ?? null,
     saveGuid: status?.saveGuid ?? null,
     gameDate: status?.gameDate ?? null,
@@ -795,6 +860,11 @@ export const DiagnosticsDrawer: React.FC<DiagnosticsDrawerProps> = ({
       `Thời điểm: ${new Date().toISOString()}`,
       `Kết nối FM27: ${connected ? "Đã kết nối" : "Ngoại tuyến"}${
         status?.version ? ` · Bridge v${status.version}` : ""
+      }`,
+      `Fortress Safety: Read-Only=${
+        effectiveReadOnly ? "BẬT" : "TẮT"
+      } | RAM Write Kill-Switch=${
+        effectiveRamWritesDisabled ? "BẬT (Native-only)" : "TẮT"
       }`,
       `Hybrid RAM Engine: ${ramState} | People=${
         effectiveRam?.peopleCount ?? 0
@@ -990,8 +1060,177 @@ export const DiagnosticsDrawer: React.FC<DiagnosticsDrawerProps> = ({
           </div>
         </div>
 
-        {/* Scrollable 4-Section Tonal Body */}
+        {/* Scrollable Tonal Body */}
         <div className="px-5 pb-4 overflow-y-auto space-y-4 flex-1 min-h-0">
+          {/* SECTION 0: Fortress Safety 1-Click Controls */}
+          <section className="surface-elevated rounded-2xl p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-7 h-7 rounded-xl bg-accent-soft text-accent flex items-center justify-center shrink-0">
+                  <Shield className="w-3.5 h-3.5" />
+                </span>
+                <div className="min-w-0">
+                  <h4 className="text-[13px] font-bold ink-primary leading-tight">
+                    Công tắc An toàn (Fortress Safety)
+                  </h4>
+                  <p className="text-[10.5px] ink-muted leading-tight mt-0.5">
+                    Khóa ghi toàn ứng dụng hoặc định tuyến mọi chỉnh sửa qua
+                    Native Bridge chỉ với 1 click
+                  </p>
+                </div>
+              </div>
+
+              {(effectiveReadOnly || effectiveRamWritesDisabled) && (
+                <span
+                  className={`px-2 py-0.5 rounded-lg text-[10px] font-bold inline-flex items-center gap-1 shrink-0 ${warningPill}`}
+                >
+                  <ShieldCheck className="w-3 h-3 shrink-0" />
+                  <span>Đang bảo vệ</span>
+                </span>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              {/* Toggle Card 1: Read-Only Lock */}
+              <div className="surface-well rounded-xl p-3 flex items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <span
+                    className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+                      effectiveReadOnly ? warningPill : "surface-elevated ink-secondary"
+                    }`}
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[12px] font-bold ink-primary leading-snug">
+                        Chế độ Chỉ Đọc toàn app
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded-md surface-elevated font-mono-code text-[9.5px] font-semibold ink-muted">
+                        Read-Only Lock
+                      </span>
+                    </div>
+                    <p className="text-[11px] ink-muted leading-relaxed mt-0.5">
+                      Khóa toàn bộ thao tác ghi trên UI &amp; Bridge — 0% nguy
+                      cơ sửa nhầm save khi đang soi cầu thủ, phân tích đội hình
+                      hoặc đối chiếu chỉ số.
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  aria-pressed={effectiveReadOnly}
+                  aria-label="Chế độ Chỉ Đọc toàn app (Read-Only Lock)"
+                  disabled={!onToggleReadOnly || togglingReadOnly}
+                  onClick={() => void handleToggleReadOnly()}
+                  className={`h-8 px-2.5 rounded-xl text-[11px] font-bold inline-flex items-center gap-2 shrink-0 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                    effectiveReadOnly
+                      ? warningPill
+                      : "surface-elevated ink-secondary hover:text-[var(--ink-primary)]"
+                  }`}
+                >
+                  {togglingReadOnly ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <span
+                      className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors shrink-0 ${
+                        effectiveReadOnly
+                          ? dark
+                            ? "bg-amber-400"
+                            : "bg-amber-600"
+                          : dark
+                          ? "bg-white/15"
+                          : "bg-slate-400/40"
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3 w-3 rounded-full bg-white shadow-sm transition-transform ${
+                          effectiveReadOnly
+                            ? "translate-x-[14px]"
+                            : "translate-x-[2px]"
+                        }`}
+                      />
+                    </span>
+                  )}
+                  <span className="whitespace-nowrap">
+                    {effectiveReadOnly ? "Đang bật" : "Đang tắt"}
+                  </span>
+                </button>
+              </div>
+
+              {/* Toggle Card 2: RAM Write Kill-Switch */}
+              <div className="surface-well rounded-xl p-3 flex items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <span
+                    className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+                      effectiveRamWritesDisabled
+                        ? warningPill
+                        : "surface-elevated ink-secondary"
+                    }`}
+                  >
+                    <Shield className="w-3.5 h-3.5" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[12px] font-bold ink-primary leading-snug">
+                        Tắt ghi RAM trực tiếp
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded-md surface-elevated font-mono-code text-[9.5px] font-semibold ink-muted">
+                        RAM Write Kill-Switch
+                      </span>
+                    </div>
+                    <p className="text-[11px] ink-muted leading-relaxed mt-0.5">
+                      Định tuyến mọi lệnh chỉnh sửa an toàn qua Native Bridge
+                      chính chủ của SI, vẫn giữ nguyên tốc độ quét đọc ~10ms cho
+                      119k cầu thủ trên RAM.
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  aria-pressed={effectiveRamWritesDisabled}
+                  aria-label="Tắt ghi RAM trực tiếp (RAM Write Kill-Switch)"
+                  disabled={!onToggleRamWritesDisabled || togglingRamWrites}
+                  onClick={() => void handleToggleRamWritesDisabled()}
+                  className={`h-8 px-2.5 rounded-xl text-[11px] font-bold inline-flex items-center gap-2 shrink-0 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                    effectiveRamWritesDisabled
+                      ? warningPill
+                      : "surface-elevated ink-secondary hover:text-[var(--ink-primary)]"
+                  }`}
+                >
+                  {togglingRamWrites ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <span
+                      className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors shrink-0 ${
+                        effectiveRamWritesDisabled
+                          ? dark
+                            ? "bg-amber-400"
+                            : "bg-amber-600"
+                          : dark
+                          ? "bg-white/15"
+                          : "bg-slate-400/40"
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3 w-3 rounded-full bg-white shadow-sm transition-transform ${
+                          effectiveRamWritesDisabled
+                            ? "translate-x-[14px]"
+                            : "translate-x-[2px]"
+                        }`}
+                      />
+                    </span>
+                  )}
+                  <span className="whitespace-nowrap">
+                    {effectiveRamWritesDisabled ? "Native-Only" : "Hybrid RAM"}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </section>
+
           {/* SECTION 1: Hybrid RAM Engine Health */}
           <section className="surface-elevated rounded-2xl p-3.5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1010,18 +1249,38 @@ export const DiagnosticsDrawer: React.FC<DiagnosticsDrawerProps> = ({
                 </div>
               </div>
 
-              <span
-                className={`px-2 py-1 rounded-lg text-[10.5px] font-bold inline-flex items-center gap-1.5 shrink-0 ${ramStatusBadge.cls}`}
-              >
-                {ramCircuitOpen ? (
-                  <ShieldAlert className="w-3 h-3 shrink-0" />
-                ) : effectiveRam?.ready && connected ? (
-                  <ShieldCheck className="w-3 h-3 shrink-0" />
-                ) : (
-                  <AlertTriangle className="w-3 h-3 shrink-0" />
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                {effectiveReadOnly && (
+                  <span
+                    className={`px-2 py-1 rounded-lg text-[10.5px] font-bold inline-flex items-center gap-1 shrink-0 ${warningPill}`}
+                    title="Chế độ Chỉ Đọc toàn app đang bật — mọi thao tác ghi đã được khóa"
+                  >
+                    <Lock className="w-3 h-3 shrink-0" />
+                    <span>Read-Only</span>
+                  </span>
                 )}
-                <span>{ramStatusBadge.label}</span>
-              </span>
+                {effectiveRamWritesDisabled && (
+                  <span
+                    className={`px-2 py-1 rounded-lg text-[10.5px] font-bold inline-flex items-center gap-1 shrink-0 ${warningPill}`}
+                    title="RAM Write Kill-Switch đang bật — mọi lệnh ghi đi qua Native Bridge"
+                  >
+                    <Shield className="w-3 h-3 shrink-0" />
+                    <span>RAM Write: Tắt</span>
+                  </span>
+                )}
+                <span
+                  className={`px-2 py-1 rounded-lg text-[10.5px] font-bold inline-flex items-center gap-1.5 shrink-0 ${ramStatusBadge.cls}`}
+                >
+                  {ramCircuitOpen ? (
+                    <ShieldAlert className="w-3 h-3 shrink-0" />
+                  ) : effectiveRam?.ready && connected ? (
+                    <ShieldCheck className="w-3 h-3 shrink-0" />
+                  ) : (
+                    <AlertTriangle className="w-3 h-3 shrink-0" />
+                  )}
+                  <span>{ramStatusBadge.label}</span>
+                </span>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 tabular-nums">

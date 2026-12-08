@@ -5,13 +5,19 @@ import {
   classifySquadLine,
   computePersistentCareerId,
   formatCareerSaveLabel,
+  groupVaultBatchSnapshots,
   inferUidFromRefKey,
   isBridgeV1,
+  isDestructiveAction,
   isInverseFreezeField,
   isSessionEvictedError,
   migrateLegacyCareerRecords,
   parseAndClampNumericField,
+  SAFE_MAX_CLUB_MONEY,
+  SAFE_MIN_CLUB_MONEY,
+  shouldPauseAutoFreeze,
   summarizeConfirmProgress,
+  validateSafeMoneyValue,
 } from "../appHelpers";
 import type {
   ActionLogEntry,
@@ -28,8 +34,11 @@ import {
   bridgeHasRamDirectBatch,
   chunkBatchEdits,
   clearClientBridgeTelemetry,
+  DEFAULT_SETTINGS,
   desktopApi,
+  getActiveExpectedSaveGuid,
   getClientBridgeTelemetry,
+  getClientReadOnlyMode,
   isSessionEvictedError as isApiSessionEvictedError,
   normalizeRamSectionGroupForMeta,
   partitionRamBatchResults,
@@ -37,6 +46,8 @@ import {
   resolveBatchWaveSize,
   resolveFreezeRamBatchMode,
   sanitizeFieldMetaOptions,
+  setActiveExpectedSaveGuid,
+  setClientReadOnlyMode,
 } from "../../api";
 import {
   buildAnalyticsScopeKey,
@@ -1157,5 +1168,523 @@ describe("appHelpers — extracted pure utilities", () => {
 
     resolveFin({ ok: true });
     expect(await finPromise).toBeNull();
+  });
+
+  // =========================================================================
+  // v6.3.1 Fortress Safety Tests
+  // =========================================================================
+
+  it("validates safe club money bounds (±1.9B) across cash kinds, Vietnamese/English names, and currency strings (v6.3.1)", () => {
+    expect(SAFE_MAX_CLUB_MONEY).toBe(1_900_000_000);
+    expect(SAFE_MIN_CLUB_MONEY).toBe(-1_900_000_000);
+
+    // Exact boundary values allowed
+    expect(validateSafeMoneyValue("cash", "Overall Balance", 1_900_000_000)).toEqual({ ok: true });
+    expect(validateSafeMoneyValue("cash", "Overall Balance", -1_900_000_000)).toEqual({ ok: true });
+    expect(validateSafeMoneyValue("cash", "Balance", "£1,900,000,000")).toEqual({ ok: true });
+
+    // Overflowing positive and negative values rejected with clamped bounds
+    const overPos = validateSafeMoneyValue("cash", "Transfer Budget", 2_500_000_000);
+    expect(overPos.ok).toBe(false);
+    if (!overPos.ok) {
+      expect(overPos.clamped).toBe(SAFE_MAX_CLUB_MONEY);
+      expect(overPos.error).toContain("±1.9 tỷ");
+    }
+
+    const overNeg = validateSafeMoneyValue("number", "Số dư", -2_500_000_000);
+    expect(overNeg.ok).toBe(false);
+    if (!overNeg.ok) {
+      expect(overNeg.clamped).toBe(SAFE_MIN_CLUB_MONEY);
+      expect(overNeg.error).toContain("±1.9 tỷ");
+    }
+
+    // Formatted currency strings (£, $, €, commas, spaces)
+    expect(validateSafeMoneyValue("number", "Ngân sách chuyển nhượng", "£2,500,000,000").ok).toBe(false);
+    expect(validateSafeMoneyValue("number", "Quỹ lương", "-£2,500,000,000").ok).toBe(false);
+    expect(validateSafeMoneyValue("number", "Transfer Fee", "€ 2,100,000,000").ok).toBe(false);
+    expect(validateSafeMoneyValue("number", "Weekly Wage", "$500,000").ok).toBe(true);
+    expect(validateSafeMoneyValue("number", "Phí chuyển nhượng", "£1,200,000,000").ok).toBe(true);
+
+    // Non-money fields are ignored even with huge numbers
+    expect(validateSafeMoneyValue("number", "Unique ID", 2_500_000_000)).toEqual({ ok: true });
+    expect(validateSafeMoneyValue("string", "Player Name", "9999999999")).toEqual({ ok: true });
+    expect(validateSafeMoneyValue("cash", "Balance", true)).toEqual({ ok: true });
+  });
+
+  it("classifies destructive 1-click actions accurately without false-flagging beneficial actions (v6.3.1)", () => {
+    // Destructive actions MUST return true
+    expect(isDestructiveAction("DestroyMorale")).toBe(true);
+    expect(isDestructiveAction("destroy_morale")).toBe(true);
+    expect(isDestructiveAction("BankruptClub")).toBe(true);
+    expect(isDestructiveAction("MovePlayer")).toBe(true);
+    expect(isDestructiveAction("move_player")).toBe(true);
+    expect(isDestructiveAction("TerminateContract")).toBe(true);
+    expect(isDestructiveAction("PersonTerminateNationContract")).toBe(true);
+    expect(isDestructiveAction("CustomAction", "Phá hủy tinh thần")).toBe(true);
+    expect(isDestructiveAction("CustomAction", "Phá sản CLB")).toBe(true);
+    expect(isDestructiveAction("CustomAction", "Sa thải HLV")).toBe(true);
+    expect(isDestructiveAction("CustomAction", "Chấm dứt hợp đồng")).toBe(true);
+    expect(isDestructiveAction("remove_contract")).toBe(true);
+    expect(isDestructiveAction("SwapPlayers")).toBe(true);
+    expect(isDestructiveAction("InjurePlayer")).toBe(true);
+    expect(isDestructiveAction("BanPlayer")).toBe(true);
+    expect(isDestructiveAction("SuspendPlayer")).toBe(true);
+    expect(isDestructiveAction("MakeUnhappy")).toBe(true);
+    expect(isDestructiveAction("CustomAction", "Gây chấn thương")).toBe(true);
+    expect(isDestructiveAction("CustomAction", "Cấm thi đấu")).toBe(true);
+
+    // Beneficial actions MUST return false
+    expect(isDestructiveAction("HealTeam")).toBe(false);
+    expect(isDestructiveAction("RemoveAllInjuries")).toBe(false);
+    expect(isDestructiveAction("TeamRemoveAllInjuries", "Chữa chấn thương cả đội")).toBe(false);
+    expect(isDestructiveAction("PlayerRemoveAllInjuries", "Chữa chấn thương")).toBe(false);
+    expect(isDestructiveAction("TeamRemoveAllUnhappiness", "Xóa bất mãn")).toBe(false);
+    expect(isDestructiveAction("TeamResolveGroupUnhappiness", "Giải quyết bất mãn nhóm")).toBe(false);
+    expect(isDestructiveAction("TeamRemoveAllBans", "Gỡ án treo giò cả đội")).toBe(false);
+    expect(isDestructiveAction("MaxMorale")).toBe(false);
+    expect(isDestructiveAction("BoostFitness")).toBe(false);
+    expect(isDestructiveAction("Inspire")).toBe(false);
+    expect(isDestructiveAction("BecomeUnsackable", "Bất tử ghế HLV (Unsackable)")).toBe(false);
+    expect(isDestructiveAction("TeamContainerAllowLicensedKits", "Mở khóa sửa áo đấu bản quyền")).toBe(false);
+    expect(isDestructiveAction("ClubRemoveBoardObjective", "Xóa mục tiêu Ban lãnh đạo")).toBe(false);
+  });
+
+  it("evaluates shouldPauseAutoFreeze across all 5 priority states accurately (v6.3.1)", () => {
+    // 1. Read-Only Mode takes highest priority even if disconnected, inMatch, and circuitOpen
+    expect(
+      shouldPauseAutoFreeze({
+        readOnlyMode: true,
+        connected: false,
+        saveReady: false,
+        inMatch: true,
+        circuitOpen: true,
+      })
+    ).toEqual({ paused: true, reason: "Đang bật Chế độ Chỉ Đọc" });
+
+    // 2. Disconnected / save not ready takes 2nd priority
+    expect(
+      shouldPauseAutoFreeze({
+        readOnlyMode: false,
+        connected: false,
+        saveReady: true,
+        inMatch: true,
+        circuitOpen: true,
+      })
+    ).toEqual({ paused: true, reason: "Chờ kết nối save FM27" });
+    expect(
+      shouldPauseAutoFreeze({
+        readOnlyMode: false,
+        connected: true,
+        saveReady: false,
+        inMatch: true,
+      })
+    ).toEqual({ paused: true, reason: "Chờ kết nối save FM27" });
+
+    // 3. Live match takes 3rd priority over circuitOpen
+    expect(
+      shouldPauseAutoFreeze({
+        readOnlyMode: false,
+        connected: true,
+        saveReady: true,
+        inMatch: true,
+        circuitOpen: true,
+      })
+    ).toEqual({ paused: true, reason: "Đang trong trận đấu trực tiếp" });
+
+    // 4. RAM Circuit Breaker open takes 4th priority
+    expect(
+      shouldPauseAutoFreeze({
+        readOnlyMode: false,
+        connected: true,
+        saveReady: true,
+        inMatch: false,
+        circuitOpen: true,
+      })
+    ).toEqual({ paused: true, reason: "RAM Circuit Breaker đang mở" });
+
+    // 5. All clear -> active
+    expect(
+      shouldPauseAutoFreeze({
+        readOnlyMode: false,
+        connected: true,
+        saveReady: true,
+        inMatch: false,
+        circuitOpen: false,
+      })
+    ).toEqual({ paused: false, reason: null });
+  });
+
+  it("groups active Vault batch snapshots newest-first, ignores restored/non-batch items, and caps at maxGroups (v6.3.1)", () => {
+    const makeVaultRec = (overrides: Partial<VaultRecord>): VaultRecord => ({
+      id: "v_1",
+      saveGuid: 100_000_001,
+      entityCategory: "player",
+      entityKind: "person",
+      entityUid: 1001,
+      entityRefKey: "p_1001",
+      entityName: "Player A",
+      fieldGroup: "Sections",
+      fieldPath: "Technical",
+      fieldName: "Finishing",
+      fieldKind: "number",
+      originalValue: "14",
+      originalDisplay: "14/20",
+      currentValue: "20",
+      currentDisplay: "20/20",
+      editCount: 1,
+      firstEditedAt: "2026-12-08T10:00:00.000Z",
+      lastEditedAt: "2026-12-08T10:00:00.000Z",
+      restored: false,
+      ...overrides,
+    });
+
+    const records: VaultRecord[] = [
+      // Batch 1 (oldest, 2 records across 2 distinct entities)
+      makeVaultRec({
+        id: "r1",
+        entityUid: 101,
+        batchId: "b_old",
+        batchLabel: "Boost CA +10",
+        lastEditedAt: "2026-12-08T08:00:00.000Z",
+      }),
+      makeVaultRec({
+        id: "r2",
+        entityUid: 102,
+        batchId: "b_old",
+        batchLabel: "Boost CA +10",
+        lastEditedAt: "2026-12-08T08:05:00.000Z",
+      }),
+      // Batch 2 (middle, missing batchLabel -> fallback "Đợt chỉnh sửa", same entity edited twice)
+      makeVaultRec({
+        id: "r3",
+        entityUid: 201,
+        batchId: "b_mid",
+        lastEditedAt: "2026-12-08T09:00:00.000Z",
+      }),
+      makeVaultRec({
+        id: "r4",
+        entityUid: 201,
+        batchId: "b_mid",
+        lastEditedAt: "2026-12-08T09:10:00.000Z",
+      }),
+      // Batch 3 (newest)
+      makeVaultRec({
+        id: "r5",
+        entityUid: 301,
+        batchId: "b_new",
+        batchLabel: "Preset Wonderkid",
+        lastEditedAt: "2026-12-08T11:30:00.000Z",
+      }),
+      // Restored batch record -> MUST be ignored
+      makeVaultRec({
+        id: "r6",
+        entityUid: 401,
+        batchId: "b_restored",
+        batchLabel: "Already Undone",
+        lastEditedAt: "2026-12-08T12:00:00.000Z",
+        restored: true,
+      }),
+      // Non-batch record -> MUST be ignored
+      makeVaultRec({
+        id: "r7",
+        entityUid: 501,
+        lastEditedAt: "2026-12-08T13:00:00.000Z",
+      }),
+    ];
+
+    const allGroups = groupVaultBatchSnapshots(records, 5);
+    expect(allGroups.map((g) => g.batchId)).toEqual(["b_new", "b_mid", "b_old"]);
+    expect(allGroups[0]).toMatchObject({
+      batchId: "b_new",
+      batchLabel: "Preset Wonderkid",
+      createdAt: "2026-12-08T11:30:00.000Z",
+      activeCount: 1,
+      entityCount: 1,
+    });
+    expect(allGroups[1]).toMatchObject({
+      batchId: "b_mid",
+      batchLabel: "Đợt chỉnh sửa",
+      createdAt: "2026-12-08T09:10:00.000Z",
+      activeCount: 2,
+      entityCount: 1,
+    });
+    expect(allGroups[2]).toMatchObject({
+      batchId: "b_old",
+      batchLabel: "Boost CA +10",
+      createdAt: "2026-12-08T08:05:00.000Z",
+      activeCount: 2,
+      entityCount: 2,
+    });
+
+    // Respects maxGroups cap
+    const capped = groupVaultBatchSnapshots(records, 2);
+    expect(capped.map((g) => g.batchId)).toEqual(["b_new", "b_mid"]);
+  });
+
+  it("enforces clientReadOnlyMode, expectedSaveGuid injection, money overflow guard, and /api/safety controls in bridgeApi (v6.3.1)", async () => {
+    expect(DEFAULT_SETTINGS.readOnlyMode).toBe(false);
+    expect(DEFAULT_SETTINGS.ramWritesDisabled).toBe(false);
+
+    const postedBodies: Array<{ path: string; body: Record<string, unknown> }> = [];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      const path = String(url).replace(/^https?:\/\/[^/]+/, "");
+      if (init?.method === "POST" && typeof init.body === "string") {
+        postedBodies.push({
+          path,
+          body: JSON.parse(init.body) as Record<string, unknown>,
+        });
+      }
+      if (path === "/api/status") {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              connected: true,
+              ready: true,
+              saveGuid: 7654321,
+              version: "6.3.1",
+              capabilities: ["multi_write_refresh", "hybrid_ram_turbo", "ram_direct_batch"],
+              safety: { readOnlyMode: false, ramWritesDisabled: false },
+              inMatch: false,
+            }),
+        };
+      }
+      if (path.startsWith("/api/entity?")) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              kind: "club",
+              refKey: "c_680",
+              uid: 680,
+              name: "Man Utd",
+              fields: [
+                {
+                  id: "f_balance",
+                  group: "Sections",
+                  path: "Tài chính",
+                  name: "Overall Balance",
+                  kind: "cash",
+                  value: "100000000",
+                  displayValue: "£100M",
+                  isReadOnly: false,
+                },
+              ],
+            }),
+        };
+      }
+      if (path === "/api/ram/batch") {
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as {
+          edits: RamDirectBatchEdit[];
+        };
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              ok: true,
+              applied: 0,
+              skipped: parsed.edits.length,
+              fallbackNeeded: 0,
+              total: parsed.edits.length,
+              elapsedMs: 1,
+              results: parsed.edits.map((e) => ({
+                key: e.key,
+                ok: true,
+                written: false,
+                skipped: true,
+                fallbackNeeded: false,
+                value: "15",
+                displayValue: "15",
+                engine: "ram",
+              })),
+            }),
+        };
+      }
+      if (path === "/api/safety") {
+        if (init?.method === "POST") {
+          const parsed = JSON.parse(String(init.body ?? "{}")) as {
+            readOnlyMode?: boolean;
+            ramWritesDisabled?: boolean;
+          };
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                ok: true,
+                readOnlyMode: Boolean(parsed.readOnlyMode),
+                ramWritesDisabled: Boolean(parsed.ramWritesDisabled),
+              }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              ok: true,
+              readOnlyMode: false,
+              ramWritesDisabled: true,
+            }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ ok: true, id: "f_balance", value: "500000000" }),
+      };
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      setClientReadOnlyMode(false);
+      setActiveExpectedSaveGuid(0);
+
+      // 1. getStatus automatically tracks activeExpectedSaveGuid
+      await bridgeApi.getStatus();
+      expect(getActiveExpectedSaveGuid()).toBe(7654321);
+
+      // 2. Load club entity so fieldMetaByBridgeId knows f_balance is cash
+      await bridgeApi.loadEntity({ refKey: "c_680", sections: "details", skipCooldown: true });
+
+      // 3. Money overflow guard blocks setField BEFORE HTTP
+      const fetchCountBeforeOverflow = fetchMock.mock.calls.length;
+      const overflowRes = await bridgeApi.setField("f_balance", 2_500_000_000);
+      expect(overflowRes.ok).toBe(false);
+      expect(overflowRes.code).toBe("money_overflow");
+      expect(overflowRes.error).toContain("±1.9 tỷ");
+      expect(fetchMock.mock.calls.length).toBe(fetchCountBeforeOverflow);
+
+      // 4. Valid write injects expectedSaveGuid automatically into JSON body
+      const okWrite = await bridgeApi.setField("f_balance", 500_000_000);
+      expect(okWrite.ok).toBe(true);
+      expect(postedBodies[postedBodies.length - 1]).toEqual({
+        path: "/api/field/set",
+        body: {
+          id: "f_balance",
+          value: "500000000",
+          expectedSaveGuid: 7654321,
+        },
+      });
+
+      // 5. Enable clientReadOnlyMode: blocks setField, mutating ramDirectBatch, and other write APIs WITHOUT sending HTTP
+      setClientReadOnlyMode(true);
+      expect(getClientReadOnlyMode()).toBe(true);
+      const callsBeforeReadOnly = fetchMock.mock.calls.length;
+
+      const roSetField = await bridgeApi.setField("f_balance", 100);
+      expect(roSetField.ok).toBe(false);
+      expect(roSetField.code).toBe("read_only_mode");
+
+      const roBatch = await bridgeApi.batchSetFields([{ id: "f_balance", value: "100" }]);
+      expect(roBatch.ok).toBe(false);
+      expect(roBatch.code).toBe("read_only_mode");
+
+      const roRamWrite = await bridgeApi.ramDirectBatch([
+        {
+          key: "k1",
+          refKey: "p_1001",
+          uid: 1001,
+          sectionGroup: "PlayerAttributeSections",
+          path: "Technical",
+          name: "Finishing",
+          value: "20",
+          mode: "set",
+        },
+      ]);
+      expect(roRamWrite.ok).toBe(false);
+      expect(roRamWrite.code).toBe("read_only_mode");
+      expect(roRamWrite.results[0].fallbackNeeded).toBe(false);
+
+      const roAction = await bridgeApi.runAction("TeamRemoveAllInjuries", "team");
+      expect(roAction.ok).toBe(false);
+      expect(roAction.code).toBe("read_only_mode");
+
+      const roEvent = await bridgeApi.runEvent("EventFmxSaveGame", "game");
+      expect(roEvent.ok).toBe(false);
+      expect(roEvent.code).toBe("read_only_mode");
+
+      const roMove = await bridgeApi.movePerson({
+        personRefKey: "p_1",
+        clubRefKey: "c_2",
+        mode: "permanent",
+      });
+      expect(roMove.ok).toBe(false);
+      expect(roMove.code).toBe("read_only_mode");
+
+      const roSwap = await bridgeApi.swapPlayers({
+        personARefKey: "p_1",
+        personBRefKey: "p_2",
+      });
+      expect(roSwap.ok).toBe(false);
+      expect(roSwap.code).toBe("read_only_mode");
+
+      const roDbRec = await bridgeApi.setDbRecordField("f_rec", { recordRefKey: "c_1" });
+      expect(roDbRec.ok).toBe(false);
+      expect(roDbRec.code).toBe("read_only_mode");
+
+      const roOpt = await bridgeApi.setFieldOptional("f_opt", true);
+      expect(roOpt.ok).toBe(false);
+      expect(roOpt.code).toBe("read_only_mode");
+
+      const roRow = await bridgeApi.mutateTableRow({ tableId: "t_1", op: "delete", rowIndex: 0 });
+      expect(roRow.ok).toBe(false);
+      expect(roRow.code).toBe("read_only_mode");
+
+      // Zero HTTP requests were sent for any of the blocked writes!
+      expect(fetchMock.mock.calls.length).toBe(callsBeforeReadOnly);
+
+      // 6. Pure mode: "read" ramDirectBatch MUST still succeed under clientReadOnlyMode (and omit expectedSaveGuid)!
+      const roRamRead = await bridgeApi.ramDirectBatch([
+        {
+          key: "r1",
+          refKey: "p_1001",
+          uid: 1001,
+          sectionGroup: "PlayerAttributeSections",
+          path: "Technical",
+          name: "Finishing",
+          value: "",
+          mode: "read",
+        },
+      ]);
+      expect(roRamRead.ok).toBe(true);
+      expect(roRamRead.results[0].ok).toBe(true);
+      expect(fetchMock.mock.calls.length).toBe(callsBeforeReadOnly + 1);
+      expect(postedBodies[postedBodies.length - 1].body).not.toHaveProperty("expectedSaveGuid");
+
+      // 7. getSafetySettings & setSafetySettings sync clientReadOnlyMode
+      const fetchedSafety = await bridgeApi.getSafetySettings();
+      expect(fetchedSafety).toEqual({
+        ok: true,
+        readOnlyMode: false,
+        ramWritesDisabled: true,
+      });
+
+      const updatedSafety = await bridgeApi.setSafetySettings({
+        readOnlyMode: false,
+        ramWritesDisabled: false,
+      });
+      expect(updatedSafety).toEqual({
+        ok: true,
+        readOnlyMode: false,
+        ramWritesDisabled: false,
+      });
+      expect(getClientReadOnlyMode()).toBe(false);
+
+      // 8. Legacy bridge 404 returns null cleanly on getSafetySettings/setSafetySettings
+      fetchMock.mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+        text: async () => "Not Found",
+      });
+      expect(await bridgeApi.getSafetySettings()).toBeNull();
+    } finally {
+      setClientReadOnlyMode(false);
+      setActiveExpectedSaveGuid(0);
+      vi.unstubAllGlobals();
+    }
   });
 });

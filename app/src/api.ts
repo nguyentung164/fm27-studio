@@ -34,6 +34,7 @@ import type {
   RawEntityResponse,
   RawFieldItem,
   RustBridgeTelemetryResponse,
+  SafetySettingsResponse,
   ScanEntityType,
   ScanItem,
   SetFieldResponse,
@@ -55,6 +56,7 @@ import type {
   YouthIntakeInfo,
 } from "./types";
 import { enrichEntity, enrichField } from "./utils/fieldMeta";
+import { validateSafeMoneyValue } from "./utils/appHelpers";
 import type { BargainMode, BargainsResponse } from "./utils/bargains";
 import type { TacticsResponse } from "./utils/tacticalFit";
 import type { DataHubResponse } from "./utils/dataHub";
@@ -101,6 +103,40 @@ const writtenRefKeysSinceLoad = new Set<string>();
 const BATCH_WAVE_SIZE = 5;
 const BATCH_TURBO_WAVE_SIZE = 50;
 export const RAM_DIRECT_BATCH_CHUNK_SIZE = 150;
+
+// [v6.3.1] Fortress Safety client-side state & write guards
+const READ_ONLY_BLOCK_ERROR =
+  "Chế độ Chỉ Đọc đang bật — mọi thao tác ghi đã bị khóa an toàn.";
+let activeExpectedSaveGuid = 0;
+let clientReadOnlyMode = false;
+
+export function setActiveExpectedSaveGuid(guid: number): void {
+  activeExpectedSaveGuid =
+    typeof guid === "number" && Number.isFinite(guid) && guid > 0
+      ? Math.trunc(guid)
+      : 0;
+}
+
+export function getActiveExpectedSaveGuid(): number {
+  return activeExpectedSaveGuid;
+}
+
+export function setClientReadOnlyMode(enabled: boolean): void {
+  clientReadOnlyMode = Boolean(enabled);
+}
+
+export function getClientReadOnlyMode(): boolean {
+  return clientReadOnlyMode;
+}
+
+function withExpectedSaveGuid<T extends object>(
+  payload: T
+): T & { expectedSaveGuid?: number } {
+  if (activeExpectedSaveGuid > 0) {
+    return { ...payload, expectedSaveGuid: activeExpectedSaveGuid };
+  }
+  return payload;
+}
 
 // [v6.3.0] Client-side rolling telemetry ring buffer & read-only GET deduplication
 const CLIENT_BRIDGE_TELEMETRY_LIMIT = 40;
@@ -626,6 +662,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   instantMode: false,
   freezeAutoEnabled: false,
   freezeIntervalSec: 30,
+  readOnlyMode: false,
+  ramWritesDisabled: false,
 };
 
 function isTauriEnv(): boolean {
@@ -810,6 +848,16 @@ export const bridgeApi = {
       Array.isArray(res.capabilities) ? res.capabilities : []
     );
     cachedBridgeVersion = res.version ?? "";
+    if (
+      res.ready &&
+      typeof res.saveGuid === "number" &&
+      Number.isFinite(res.saveGuid) &&
+      res.saveGuid > 0
+    ) {
+      activeExpectedSaveGuid = Math.trunc(res.saveGuid);
+    } else if (!res.ready) {
+      activeExpectedSaveGuid = 0;
+    }
     return res;
   },
 
@@ -937,13 +985,20 @@ export const bridgeApi = {
     id: string,
     ticked: boolean
   ): Promise<{ ok: boolean; code?: string; error?: string }> => {
+    if (clientReadOnlyMode) {
+      return {
+        ok: false,
+        code: "read_only_mode",
+        error: READ_ONLY_BLOCK_ERROR,
+      };
+    }
     const liveId = resolveLiveBridgeFieldId(id);
     return fetchJson<{ ok: boolean; code?: string; error?: string }>(
       "/api/field/optional",
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: liveId, ticked }),
+        body: JSON.stringify(withExpectedSaveGuid({ id: liveId, ticked })),
       }
     );
   },
@@ -1288,8 +1343,29 @@ export const bridgeApi = {
     id: string,
     value: string | number | boolean
   ): Promise<SetFieldResponse> => {
+    if (clientReadOnlyMode) {
+      return {
+        ok: false,
+        id,
+        code: "read_only_mode",
+        error: READ_ONLY_BLOCK_ERROR,
+      };
+    }
+
     let liveId = resolveLiveBridgeFieldId(id);
     const meta = fieldMetaByBridgeId.get(liveId) ?? fieldMetaByBridgeId.get(id);
+
+    if (meta) {
+      const moneyCheck = validateSafeMoneyValue(meta.kind, meta.name, value);
+      if (!moneyCheck.ok) {
+        return {
+          ok: false,
+          id,
+          code: "money_overflow",
+          error: moneyCheck.error,
+        };
+      }
+    }
 
     // [v6.0.5] Legacy Bridge (< v6.0.5) guard: FM27 C++ invalidates EditorFieldReference
     // handles after the 1st write on an EntitySession. Automatically reload the entity
@@ -1315,7 +1391,9 @@ export const bridgeApi = {
     const res = await fetchJson<SetFieldResponse & { errorCode?: string }>("/api/field/set", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: liveId, value: String(value) }),
+      body: JSON.stringify(
+        withExpectedSaveGuid({ id: liveId, value: String(value) })
+      ),
     });
     const resOk = Boolean(res.ok);
     const resCode =
@@ -1398,7 +1476,9 @@ export const bridgeApi = {
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ id: freshLiveId, value: String(value) }),
+            body: JSON.stringify(
+              withExpectedSaveGuid({ id: freshLiveId, value: String(value) })
+            ),
           }
         );
         const retryOk = Boolean(retryRes.ok);
@@ -1467,6 +1547,22 @@ export const bridgeApi = {
   ): Promise<BatchSetFieldsResponse> => {
     if (!Array.isArray(edits) || edits.length === 0) {
       return { ok: true, applied: 0, total: 0, results: [] };
+    }
+    if (clientReadOnlyMode) {
+      return {
+        ok: false,
+        code: "read_only_mode",
+        applied: 0,
+        total: edits.length,
+        results: edits.map((e) => ({
+          id: e.id,
+          ok: false,
+          code: "read_only_mode",
+          value: "",
+          error: READ_ONLY_BLOCK_ERROR,
+        })),
+        error: READ_ONLY_BLOCK_ERROR,
+      };
     }
 
     const wantsPerItemProgress = Boolean(
@@ -1688,7 +1784,7 @@ export const bridgeApi = {
           }>("/api/fields/batch", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ edits: payloadEdits }),
+            body: JSON.stringify(withExpectedSaveGuid({ edits: payloadEdits })),
           });
 
           const topCode =
@@ -1799,6 +1895,29 @@ export const bridgeApi = {
       };
     }
 
+    const hasMutatingEdit = edits.some((e) => (e.mode ?? "set") !== "read");
+    if (clientReadOnlyMode && hasMutatingEdit) {
+      return {
+        ok: false,
+        applied: 0,
+        skipped: 0,
+        fallbackNeeded: 0,
+        total: edits.length,
+        elapsedMs: 0,
+        code: "read_only_mode",
+        error: READ_ONLY_BLOCK_ERROR,
+        results: edits.map((e) => ({
+          key: e.key,
+          ok: false,
+          written: false,
+          skipped: false,
+          fallbackNeeded: false,
+          code: "read_only_mode",
+          error: READ_ONLY_BLOCK_ERROR,
+        })),
+      };
+    }
+
     const waves = chunkBatchEdits(edits, RAM_DIRECT_BATCH_CHUNK_SIZE);
     const allResults: RamDirectBatchItemResult[] = [];
     let totalApplied = 0;
@@ -1862,7 +1981,11 @@ export const bridgeApi = {
         >("/api/ram/batch", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ edits: payloadEdits }),
+          body: JSON.stringify(
+            hasMutatingEdit
+              ? withExpectedSaveGuid({ edits: payloadEdits })
+              : { edits: payloadEdits }
+          ),
         });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -2000,6 +2123,14 @@ export const bridgeApi = {
     payload?: string | number | boolean | Record<string, unknown>,
     options?: { canonical?: boolean; choiceIndex?: number }
   ): Promise<ActionResponse> => {
+    if (clientReadOnlyMode) {
+      return {
+        ok: false,
+        action,
+        code: "read_only_mode",
+        error: READ_ONLY_BLOCK_ERROR,
+      };
+    }
     const body: Record<string, unknown> = {
       action,
       target,
@@ -2026,7 +2157,7 @@ export const bridgeApi = {
     return fetchJson<ActionResponse>("/api/action", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      body: JSON.stringify(withExpectedSaveGuid(body)),
     });
   },
 
@@ -2037,24 +2168,41 @@ export const bridgeApi = {
     payload?: string,
     payloadType?: "string" | "int" | "bool"
   ): Promise<ActionResponse> => {
+    if (clientReadOnlyMode) {
+      return {
+        ok: false,
+        event,
+        code: "read_only_mode",
+        error: READ_ONLY_BLOCK_ERROR,
+      };
+    }
     return fetchJson<ActionResponse>("/api/event", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        event,
-        target,
-        refKey: refKey ?? "",
-        ...(payload !== undefined ? { payload } : {}),
-        ...(payloadType !== undefined ? { payloadType } : {}),
-      }),
+      body: JSON.stringify(
+        withExpectedSaveGuid({
+          event,
+          target,
+          refKey: refKey ?? "",
+          ...(payload !== undefined ? { payload } : {}),
+          ...(payloadType !== undefined ? { payloadType } : {}),
+        })
+      ),
     });
   },
 
   movePerson: async (req: MovePersonRequest): Promise<MovePersonResponse> => {
+    if (clientReadOnlyMode) {
+      return {
+        ok: false,
+        code: "read_only_mode",
+        error: READ_ONLY_BLOCK_ERROR,
+      };
+    }
     return fetchJson<MovePersonResponse>("/api/move", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(req),
+      body: JSON.stringify(withExpectedSaveGuid(req)),
     });
   },
 
@@ -2101,12 +2249,19 @@ export const bridgeApi = {
   mutateTableRow: async (
     req: TableRowMutationRequest
   ): Promise<{ ok: boolean; code?: string; error?: string }> => {
+    if (clientReadOnlyMode) {
+      return {
+        ok: false,
+        code: "read_only_mode",
+        error: READ_ONLY_BLOCK_ERROR,
+      };
+    }
     return fetchJson<{ ok: boolean; code?: string; error?: string }>(
       "/api/table/row",
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(req),
+        body: JSON.stringify(withExpectedSaveGuid(req)),
       }
     );
   },
@@ -2153,23 +2308,33 @@ export const bridgeApi = {
       dbIndex?: number;
     }
   ): Promise<SetFieldResponse> => {
+    if (clientReadOnlyMode) {
+      return {
+        ok: false,
+        id,
+        code: "read_only_mode",
+        error: READ_ONLY_BLOCK_ERROR,
+      };
+    }
     const liveId = resolveLiveBridgeFieldId(id);
     const res = await fetchJson<SetFieldResponse>("/api/field/set-record", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        id: liveId,
-        ...(params.recordRefKey !== undefined
-          ? { recordRefKey: params.recordRefKey }
-          : {}),
-        ...(params.clear !== undefined ? { clear: Boolean(params.clear) } : {}),
-        ...(params.dbTableType !== undefined && Number.isFinite(params.dbTableType)
-          ? { dbTableType: params.dbTableType }
-          : {}),
-        ...(params.dbIndex !== undefined && Number.isFinite(params.dbIndex)
-          ? { dbIndex: params.dbIndex }
-          : {}),
-      }),
+      body: JSON.stringify(
+        withExpectedSaveGuid({
+          id: liveId,
+          ...(params.recordRefKey !== undefined
+            ? { recordRefKey: params.recordRefKey }
+            : {}),
+          ...(params.clear !== undefined ? { clear: Boolean(params.clear) } : {}),
+          ...(params.dbTableType !== undefined && Number.isFinite(params.dbTableType)
+            ? { dbTableType: params.dbTableType }
+            : {}),
+          ...(params.dbIndex !== undefined && Number.isFinite(params.dbIndex)
+            ? { dbIndex: params.dbIndex }
+            : {}),
+        })
+      ),
     });
     return {
       ...res,
@@ -2186,10 +2351,17 @@ export const bridgeApi = {
   swapPlayers: async (
     req: SwapPlayersRequest
   ): Promise<SwapPlayersResponse> => {
+    if (clientReadOnlyMode) {
+      return {
+        ok: false,
+        code: "read_only_mode",
+        error: READ_ONLY_BLOCK_ERROR,
+      };
+    }
     return fetchJson<SwapPlayersResponse>("/api/swap", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(req),
+      body: JSON.stringify(withExpectedSaveGuid(req)),
     });
   },
 
@@ -2792,6 +2964,9 @@ export const bridgeApi = {
         ...(Array.isArray(res.quarantinedFields)
           ? { quarantinedFields: res.quarantinedFields }
           : {}),
+        ...(typeof res.ramWritesDisabled === "boolean"
+          ? { ramWritesDisabled: res.ramWritesDisabled }
+          : {}),
         ...(res.sessionAudit ? { sessionAudit: res.sessionAudit } : {}),
       };
     } catch {
@@ -2834,6 +3009,62 @@ export const bridgeApi = {
         count: typeof res.count === "number" ? res.count : lines.length,
         lines,
         ...(typeof res.logPath === "string" ? { logPath: res.logPath } : {}),
+        ...(res.error ? { error: res.error } : {}),
+      };
+    } catch {
+      return null;
+    }
+  },
+
+  // ---- v6.3.1 Fortress Safety Controls (graceful null on legacy Bridge) ----
+
+  getSafetySettings: async (): Promise<SafetySettingsResponse | null> => {
+    try {
+      const res = await fetchJson<Partial<SafetySettingsResponse>>("/api/safety");
+      if (!res || (!res.ok && /unknown endpoint/i.test(res.error ?? ""))) {
+        return null;
+      }
+      return {
+        ok: Boolean(res.ok ?? !res.error),
+        readOnlyMode: Boolean(res.readOnlyMode),
+        ramWritesDisabled: Boolean(res.ramWritesDisabled),
+        ...(res.error ? { error: res.error } : {}),
+      };
+    } catch {
+      return null;
+    }
+  },
+
+  setSafetySettings: async (opts: {
+    readOnlyMode?: boolean;
+    ramWritesDisabled?: boolean;
+  }): Promise<SafetySettingsResponse | null> => {
+    if (opts.readOnlyMode !== undefined) {
+      clientReadOnlyMode = Boolean(opts.readOnlyMode);
+    }
+    try {
+      const payload: Record<string, boolean> = {};
+      if (opts.readOnlyMode !== undefined) {
+        payload.readOnlyMode = Boolean(opts.readOnlyMode);
+      }
+      if (opts.ramWritesDisabled !== undefined) {
+        payload.ramWritesDisabled = Boolean(opts.ramWritesDisabled);
+      }
+      const res = await fetchJson<Partial<SafetySettingsResponse>>("/api/safety", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res || (!res.ok && /unknown endpoint/i.test(res.error ?? ""))) {
+        return null;
+      }
+      if (typeof res.readOnlyMode === "boolean") {
+        clientReadOnlyMode = res.readOnlyMode;
+      }
+      return {
+        ok: Boolean(res.ok ?? !res.error),
+        readOnlyMode: Boolean(res.readOnlyMode),
+        ramWritesDisabled: Boolean(res.ramWritesDisabled),
         ...(res.error ? { error: res.error } : {}),
       };
     } catch {
@@ -2925,6 +3156,14 @@ function sanitizeSettings(raw: unknown): AppSettings {
         ? obj.freezeAutoEnabled
         : DEFAULT_SETTINGS.freezeAutoEnabled,
     freezeIntervalSec: snapFreezeInterval(obj.freezeIntervalSec),
+    readOnlyMode:
+      typeof obj.readOnlyMode === "boolean"
+        ? obj.readOnlyMode
+        : DEFAULT_SETTINGS.readOnlyMode,
+    ramWritesDisabled:
+      typeof obj.ramWritesDisabled === "boolean"
+        ? obj.ramWritesDisabled
+        : DEFAULT_SETTINGS.ramWritesDisabled,
   };
 }
 

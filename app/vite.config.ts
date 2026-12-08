@@ -10,7 +10,7 @@ const appPkg = JSON.parse(
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   define: {
-    __APP_VERSION__: JSON.stringify(appPkg.version || "6.3.0"),
+    __APP_VERSION__: JSON.stringify(appPkg.version || "6.3.1"),
   },
   clearScreen: false,
   build: {

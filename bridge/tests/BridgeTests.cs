@@ -105,6 +105,7 @@ namespace BridgeTests
             TestDirectRamBatchMultiPersonAndModes();
             TestRamTurboWorldScanners();
             TestV630CircuitBreakerQuarantineAndRamReaders();
+            TestV631FortressSafetyGuards();
             TestGamePluginRealPeSelfResolution();
 
             Console.WriteLine($"BridgeTests summary: {_passed} passed, {_failed} failed (total {_passed + _failed})");
@@ -120,7 +121,7 @@ namespace BridgeTests
 
         private static void TestPluginVersionAndCapabilities()
         {
-            Equal("6.3.0", Plugin.BridgeVersion, "Plugin.BridgeVersion is 6.3.0");
+            Equal("6.3.1", Plugin.BridgeVersion, "Plugin.BridgeVersion is 6.3.1");
             Check(Plugin.BridgeCapabilities.Contains("multi_write_refresh"), "Capabilities include multi_write_refresh");
             Check(Plugin.BridgeCapabilities.Contains("turbo_write_refresh"), "Capabilities include turbo_write_refresh");
             Check(Plugin.BridgeCapabilities.Contains("hybrid_ram_turbo"), "Capabilities include hybrid_ram_turbo");
@@ -131,6 +132,11 @@ namespace BridgeTests
             Check(Plugin.BridgeCapabilities.Contains("ram_circuit_breaker"), "Capabilities include ram_circuit_breaker");
             Check(Plugin.BridgeCapabilities.Contains("cooperative_cancel"), "Capabilities include cooperative_cancel");
             Check(Plugin.BridgeCapabilities.Contains("bridge_logs"), "Capabilities include bridge_logs");
+            Check(Plugin.BridgeCapabilities.Contains("fortress_safety"), "Capabilities include fortress_safety");
+            Check(Plugin.BridgeCapabilities.Contains("read_only_lock"), "Capabilities include read_only_lock");
+            Check(Plugin.BridgeCapabilities.Contains("ram_write_killswitch"), "Capabilities include ram_write_killswitch");
+            Check(Plugin.BridgeCapabilities.Contains("save_guid_write_guard"), "Capabilities include save_guid_write_guard");
+            Check(Plugin.BridgeCapabilities.Contains("csrf_origin_guard"), "Capabilities include csrf_origin_guard");
             Check(Plugin.BridgeCapabilities.Contains("similar_players"), "Capabilities include similar_players");
             Check(Plugin.BridgeCapabilities.Contains("opposition_scout"), "Capabilities include opposition_scout");
             Check(Plugin.BridgeCapabilities.Contains("club_audit"), "Capabilities include club_audit");
@@ -2385,6 +2391,161 @@ namespace BridgeTests
             engine.ResetCircuitAndQuarantine();
             Check(!engine.IsCircuitOpen && engine.IsReady, "ResetCircuitAndQuarantine restores IsReady == true");
             Check(engine.TryResolvePerson(1, 777001, out _, out _), "TryResolvePerson succeeds after reset");
+        }
+
+        private static void TestV631FortressSafetyGuards()
+        {
+            // 1. Strict CSRF Cross-Origin Guard
+            Check(!CorsHelper.ShouldBlockCrossOrigin(null), "Null Origin allowed (Rust/curl/native)");
+            Check(!CorsHelper.ShouldBlockCrossOrigin(""), "Empty Origin allowed");
+            Check(!CorsHelper.ShouldBlockCrossOrigin("http://localhost:1420"), "localhost:1420 allowed");
+            Check(!CorsHelper.ShouldBlockCrossOrigin("http://127.0.0.1:1420"), "127.0.0.1:1420 allowed");
+            Check(!CorsHelper.ShouldBlockCrossOrigin("http://tauri.localhost"), "http://tauri.localhost allowed");
+            Check(!CorsHelper.ShouldBlockCrossOrigin("https://tauri.localhost"), "https://tauri.localhost allowed");
+            Check(CorsHelper.ShouldBlockCrossOrigin("https://evil.example"), "https://evil.example blocked");
+            Check(CorsHelper.ShouldBlockCrossOrigin("http://localhost.evil.com"), "http://localhost.evil.com blocked");
+            Check(CorsHelper.ShouldBlockCrossOrigin("http://127.0.0.1.evil.com"), "http://127.0.0.1.evil.com blocked");
+            Check(CorsHelper.ShouldBlockCrossOrigin("http://localhost:1420\r\nX-Bad: 1"), "CRLF header injection origin blocked");
+
+            // 2. WriteSafetyGuard expectedSaveGuid check
+            Check(!WriteSafetyGuard.TryExtractExpectedSaveGuid("{\"id\":\"f1\",\"value\":\"20\"}", out _), "Omitted expectedSaveGuid returns false");
+            Check(WriteSafetyGuard.TryExtractExpectedSaveGuid("{\"id\":\"f1\",\"expectedSaveGuid\":12345}", out int parsedGuid) && parsedGuid == 12345, "Valid expectedSaveGuid extracted");
+            Check(!WriteSafetyGuard.IsSaveGuidMismatch(12345, 12345), "Matching saveGuid allowed");
+            Check(WriteSafetyGuard.IsSaveGuidMismatch(12345, 99999), "Mismatched saveGuid blocked");
+            Check(WriteSafetyGuard.IsSaveGuidMismatch(12345, 0), "Active saveGuid=0 blocked when expectedSaveGuid provided");
+            Check(!WriteSafetyGuard.IsSaveGuidMismatch(0, 99999), "expectedSaveGuid<=0 legacy client allowed");
+
+            // 3. Signed Int32 Club Money Overflow Guard (±1.9B)
+            Check(MoneyOverflowGuard.IsMoneyField("cash", "Balance"), "cash fieldKind detected as money");
+            Check(MoneyOverflowGuard.IsMoneyField("number", "Transfer Budget"), "Transfer Budget detected as money");
+            Check(MoneyOverflowGuard.IsMoneyField("number", "Ngân sách chuyển nhượng"), "VN Ngân sách chuyển nhượng detected as money");
+            Check(!MoneyOverflowGuard.IsMoneyField("number", "Dứt điểm"), "Finishing is NOT a money field");
+            Check(!MoneyOverflowGuard.TryDetectOverflow("cash", "Overall Balance", "1900000000", out _), "1.9B within safe limit");
+            Check(!MoneyOverflowGuard.TryDetectOverflow("cash", "Overall Balance", "-1900000000", out _), "-1.9B within safe limit");
+            Check(MoneyOverflowGuard.TryDetectOverflow("cash", "Overall Balance", "2500000000", out string overErr) && !string.IsNullOrEmpty(overErr), "2.5B blocked by Int32 guard");
+            Check(MoneyOverflowGuard.TryDetectOverflow("cash", "Transfer Budget", "-2500000000", out _), "-2.5B blocked by Int32 guard");
+            Check(MoneyOverflowGuard.TryDetectOverflow("number", "Ngân sách chuyển nhượng", "£2,200,000,000", out _), "Formatted £2.2B blocked by Int32 guard");
+            Check(!MoneyOverflowGuard.TryDetectOverflow("number", "Dứt điểm", "2500000000", out _), "Non-money field ignored by MoneyOverflowGuard");
+
+            // 4. HybridRamEngine RAM Write Kill-Switch (blocks writes with 0 bytes touched & 0 quarantine; keeps reads fast!)
+            var mem = new SyntheticRamAccessor();
+            const long ModBase = 0x180000000L;
+            const uint DbRva = 0x10000U;
+            const int PersonTblOff = 0x68;
+            const int VecOff = 0x80;
+            const uint PersonTblVtRva = 0x2000U;
+            const uint PlayingDataVtRva = 0x3000U;
+            const uint ActualPlayerTdRva = 0x4000U;
+
+            mem.Allocate(ModBase, 0x20000);
+            var personTablePtr = mem.Allocate(0x20000000L, 0x100);
+            var vecPtr = mem.Allocate(0x20010000L, 0x20);
+            var arrPtr = mem.Allocate(0x20020000L, 4 * 8);
+            mem.PutInt64(new IntPtr(ModBase + DbRva + PersonTblOff), personTablePtr.ToInt64());
+            mem.PutInt64(personTablePtr, ModBase + PersonTblVtRva);
+            mem.PutInt64(new IntPtr(personTablePtr.ToInt64() + VecOff), vecPtr.ToInt64());
+            mem.PutInt64(vecPtr, arrPtr.ToInt64());
+            mem.PutInt64(new IntPtr(vecPtr.ToInt64() + 8), arrPtr.ToInt64() + 4 * 8);
+
+            var apCol = mem.Allocate(0x21000000L, 32);
+            var apVtMeta = mem.Allocate(0x21001000L, 32);
+            mem.PutInt32(apCol, 1);
+            mem.PutInt32(new IntPtr(apCol.ToInt64() + 4), 0x288);
+            mem.PutInt32(new IntPtr(apCol.ToInt64() + 12), (int)ActualPlayerTdRva);
+            mem.PutInt64(apVtMeta, apCol.ToInt64());
+
+            var full = mem.Allocate(0x30000000L, 0x320);
+            var per = new IntPtr(full.ToInt64() + 0x288);
+            mem.PutInt64(per, apVtMeta.ToInt64() + 8);
+            mem.PutInt32(new IntPtr(per.ToInt64() + 0x08), 1);
+            mem.PutInt32(new IntPtr(per.ToInt64() + 0x0C), 888001);
+            mem.PutInt64(new IntPtr(full.ToInt64() + 0x148), ModBase + PlayingDataVtRva);
+            mem.PutByteRaw(new IntPtr(full.ToInt64() + 0x278), 0x80);
+            for (int a = 15; a < 69; a++)
+                mem.PutByteRaw(new IntPtr(full.ToInt64() + 0x150 + a), 60);
+            mem.PutByteRaw(new IntPtr(full.ToInt64() + 0x150 + 17), 75); // Finishing = 15
+            mem.PutInt16Raw(new IntPtr(full.ToInt64() + 0x264), 160);    // CA = 160
+            mem.PutInt16Raw(new IntPtr(full.ToInt64() + 0x266), 185);    // PA = 185
+            mem.PutInt64(new IntPtr(arrPtr.ToInt64() + 8), per.ToInt64());
+
+            var engine = new HybridRamEngine(mem);
+            engine.InjectResolvedLayoutForTests(new IntPtr(ModBase), new ResolvedGamePluginLayout
+            {
+                IsValid = true,
+                ImageBase = (ulong)ModBase,
+                DatabaseInstanceRva = DbRva,
+                PersonTableOffset = PersonTblOff,
+                PersonTableVecOffset = VecOff,
+                PersonDbTableVtableRva = PersonTblVtRva,
+                PlayingDataVtableRva = PlayingDataVtRva,
+                ActualPlayerTypeDescRva = ActualPlayerTdRva
+            });
+
+            var pSession = new EntitySession(1, "p_888001_db_1", null)
+            {
+                Category = EntityCategory.Person,
+                Uid = 888001,
+                DbIndex = 1
+            };
+            var finishingField = new FieldRecord
+            {
+                Id = "f_fin",
+                SectionGroup = "PlayerAttributeSections",
+                PathLabel = "Kỹ thuật",
+                Name = "Dứt điểm",
+                Kind = "number",
+                Value = "15",
+                OwnerSession = pSession
+            };
+            var caField = new FieldRecord
+            {
+                Id = "f_ca",
+                SectionGroup = "PlayerAttributeSections",
+                PathLabel = "Chỉ số > Chỉ số chính > Năng lực",
+                Name = "Năng lực hiện tại",
+                Kind = "number",
+                Value = "160",
+                OwnerSession = pSession
+            };
+            var paField = new FieldRecord
+            {
+                Id = "f_pa",
+                SectionGroup = "PlayerAttributeSections",
+                PathLabel = "Chỉ số > Chỉ số chính > Năng lực",
+                Name = "Tiềm năng",
+                Kind = "number",
+                Value = "185",
+                OwnerSession = pSession
+            };
+            pSession.SnapshotFields = new[] { finishingField, caField, paField };
+
+            engine.RamWritesDisabled = true;
+            Check(engine.BuildStatusFragmentJson().Contains("\"ramWritesDisabled\":true"), "Status JSON emits ramWritesDisabled=true");
+            mem.ResetWriteCount();
+
+            // Write via TryWriteField must short-circuit with ram_writes_disabled and 0 writes
+            Check(!engine.TryWriteField(finishingField, "20", out var outcome), "TryWriteField blocked when RamWritesDisabled=true");
+            Equal("ram_writes_disabled", outcome.FallbackReason, "TryWriteField FallbackReason == ram_writes_disabled");
+            Equal(0, mem.WriteOps, "0 bytes written when RamWritesDisabled=true");
+            Check(!engine.IsFieldQuarantined("finishing"), "Kill-switch NEVER triggers field quarantine");
+
+            // Mixed batch: set falls back cleanly, read STILL succeeds at full RAM speed!
+            var mixedBatch = engine.ExecuteDirectBatch(new[]
+            {
+                new RamDirectBatchRequestItem { Key = "w1", RefKey = "p_888001_db_1", SectionGroup = "PlayerAttributeSections", Path = "Kỹ thuật", Name = "Dứt điểm", Value = "20", Mode = "set" },
+                new RamDirectBatchRequestItem { Key = "r1", RefKey = "p_888001_db_1", SectionGroup = "PlayerAttributeSections", Path = "Kỹ thuật", Name = "Dứt điểm", Mode = "read" }
+            });
+            Check(mixedBatch.Results[0].FallbackNeeded && mixedBatch.Results[0].Error == "ram_writes_disabled", "Batch set item falls back with ram_writes_disabled");
+            Check(mixedBatch.Results[1].Ok && mixedBatch.Results[1].Value == "15", "Batch read item STILL reads RAM at full speed when RamWritesDisabled=true");
+            Equal(0, mem.WriteOps, "Still 0 RAM write ops across batch");
+
+            // Bulk tactics reader STILL works at full speed when RamWritesDisabled=true
+            Check(engine.TryReadPlayerTacticsRam(1, 888001, out var snap) && snap != null && snap.Ca == 160 && snap.Attrs["finishing"] == 15, "Tactics RAM read works while RamWritesDisabled=true");
+
+            // Re-enable RAM writes -> write succeeds again!
+            engine.RamWritesDisabled = false;
+            Check(engine.TryWriteField(finishingField, "20", out var okOutcome) && okOutcome.Written, "TryWriteField succeeds after disabling kill-switch");
+            Equal(1, mem.WriteOps, "Exactly 1 write op performed after re-enabling");
         }
 
         private static void TestGamePluginRealPeSelfResolution()

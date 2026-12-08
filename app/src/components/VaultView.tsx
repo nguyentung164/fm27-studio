@@ -86,6 +86,21 @@ interface EntityGroup {
   restoredCount: number;
 }
 
+type VaultRecordWithBatch = VaultRecord & {
+  batchId?: string;
+  batchLabel?: string;
+};
+
+interface BatchRestoreGroup {
+  key: string;
+  batchId: string;
+  batchLabel: string;
+  saveGuid: number;
+  records: VaultRecord[];
+  entityCount: number;
+  lastEditedAt: string;
+}
+
 interface CategoryVisual {
   label: string;
   shortLabel: string;
@@ -282,6 +297,70 @@ export const VaultView: React.FC<VaultViewProps> = ({
     () => scopedRecords.filter((r) => !r.restored),
     [scopedRecords]
   );
+
+  const batchRestoreGroups = useMemo<BatchRestoreGroup[]>(() => {
+    const map = new Map<
+      string,
+      {
+        key: string;
+        batchId: string;
+        batchLabel: string;
+        saveGuid: number;
+        records: VaultRecord[];
+        entityKeys: Set<string>;
+        lastEditedAt: string;
+      }
+    >();
+
+    for (const r of activeRecords) {
+      const rec = r as VaultRecordWithBatch;
+      const rawBatchId =
+        typeof rec.batchId === "string" ? rec.batchId.trim() : "";
+      if (!rawBatchId) continue;
+
+      const rawLabel =
+        typeof rec.batchLabel === "string" ? rec.batchLabel.trim() : "";
+      const key = `${r.saveGuid}::${rawBatchId}`;
+      const entityKey = `${r.entityCategory}::${r.entityUid}`;
+
+      let grp = map.get(key);
+      if (!grp) {
+        grp = {
+          key,
+          batchId: rawBatchId,
+          batchLabel: rawLabel || "Đợt chỉnh sửa",
+          saveGuid: r.saveGuid,
+          records: [],
+          entityKeys: new Set<string>(),
+          lastEditedAt: r.lastEditedAt,
+        };
+        map.set(key, grp);
+      } else {
+        if (grp.batchLabel === "Đợt chỉnh sửa" && rawLabel) {
+          grp.batchLabel = rawLabel;
+        }
+        if (r.lastEditedAt > grp.lastEditedAt) {
+          grp.lastEditedAt = r.lastEditedAt;
+        }
+      }
+
+      grp.records.push(r);
+      grp.entityKeys.add(entityKey);
+    }
+
+    return Array.from(map.values())
+      .sort((a, b) => b.lastEditedAt.localeCompare(a.lastEditedAt))
+      .slice(0, 5)
+      .map((grp) => ({
+        key: grp.key,
+        batchId: grp.batchId,
+        batchLabel: grp.batchLabel,
+        saveGuid: grp.saveGuid,
+        records: grp.records,
+        entityCount: grp.entityKeys.size,
+        lastEditedAt: grp.lastEditedAt,
+      }));
+  }, [activeRecords]);
 
   const restorableActiveRecords = useMemo(
     () =>
@@ -1158,6 +1237,105 @@ export const VaultView: React.FC<VaultViewProps> = ({
           )}
         </div>
       </div>
+
+      {/* 1-Click Batch Restore Points Strip */}
+      {subTab === "vault" && batchRestoreGroups.length > 0 && (
+        <section
+          aria-label="Điểm khôi phục theo đợt"
+          className="surface-card rounded-xl px-3.5 py-2.5 space-y-2 min-w-0"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-6 h-6 rounded-lg bg-accent-soft text-accent flex items-center justify-center shrink-0">
+                <History className="w-3.5 h-3.5" />
+              </span>
+              <h2 className="text-[12.5px] font-bold ink-primary leading-tight">
+                Điểm khôi phục theo đợt
+              </h2>
+              <span className="surface-well px-1.5 py-0.5 rounded-md font-mono-code text-[10.5px] font-semibold ink-secondary tabular-nums">
+                {batchRestoreGroups.length} đợt gần nhất
+              </span>
+            </div>
+            <span className="text-[11px] ink-muted">
+              Hoàn tác nhanh toàn bộ chỉ số trong một đợt chỉnh sửa
+            </span>
+          </div>
+
+          <div className="space-y-1.5">
+            {batchRestoreGroups.map((batch) => {
+              const isForeignBatch = Boolean(
+                hasActiveSave && batch.saveGuid !== saveGuid
+              );
+              const isBatchRestoring = batch.records.some((r) =>
+                restoringIds.has(r.id)
+              );
+              const batchDisabled =
+                !connected ||
+                restoringIds.size > 0 ||
+                isRestoringGlobal ||
+                isForeignBatch;
+
+              return (
+                <div
+                  key={batch.key}
+                  className="surface-well rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 min-w-0"
+                >
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0 flex-1">
+                    <span className="text-[12px] font-semibold ink-primary truncate max-w-[320px]">
+                      {batch.batchLabel}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded-md bg-accent-soft text-accent font-mono-code text-[10.5px] font-semibold tabular-nums whitespace-nowrap">
+                      {batch.records.length} trường
+                    </span>
+                    <span className="surface-elevated px-1.5 py-0.5 rounded-md font-mono-code text-[10.5px] font-medium ink-secondary tabular-nums whitespace-nowrap">
+                      {batch.entityCount} đối tượng
+                    </span>
+                    {isForeignBatch && (
+                      <span
+                        className={`px-1.5 py-0.5 rounded-full font-mono-code text-[10px] font-semibold tabular-nums whitespace-nowrap ${foreignPill}`}
+                      >
+                        Save #{batch.saveGuid} · Chỉ xem
+                      </span>
+                    )}
+                    <span className="inline-flex items-center gap-1 text-[11px] ink-muted tabular-nums whitespace-nowrap">
+                      <Clock className="w-3 h-3 shrink-0" />
+                      <span>{formatRelativeTime(batch.lastEditedAt)}</span>
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={batchDisabled}
+                    title={
+                      !connected
+                        ? "Chưa kết nối FM27"
+                        : isForeignBatch
+                        ? "Không thể khôi phục đợt chỉnh sửa từ Save khác"
+                        : restoringIds.size > 0 || isRestoringGlobal
+                        ? "Đang khôi phục các bản ghi khác..."
+                        : `Hoàn tác toàn bộ ${batch.records.length} trường trong đợt "${batch.batchLabel}"`
+                    }
+                    onClick={() => {
+                      if (batchDisabled) return;
+                      void onRestoreRecords(batch.records);
+                    }}
+                    className="btn-tonal h-7 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
+                  >
+                    {isBatchRestoring ? (
+                      <Loader2 className="w-3 h-3 animate-spin text-accent shrink-0" />
+                    ) : (
+                      <RotateCcw className="w-3 h-3 text-accent shrink-0" />
+                    )}
+                    <span className="tabular-nums">
+                      Hoàn tác cả đợt ({batch.records.length})
+                    </span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Main Content Area */}
       {subTab === "vault" ? (

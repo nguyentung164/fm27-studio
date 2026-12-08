@@ -1749,10 +1749,16 @@ namespace FM27StudioBridge
         private long _writesCount;
         private long _fallbacksCount;
         private string _lastFallbackReason = "";
+        private volatile bool _ramWritesDisabled;
 
         public bool IsReady => !_circuitOpen && _initCompleted && _layout != null && _layout.IsValid && _moduleBase != IntPtr.Zero;
         public bool IsCircuitOpen => _circuitOpen;
         public string CircuitReason => _circuitReason ?? "";
+        public bool RamWritesDisabled
+        {
+            get => _ramWritesDisabled;
+            set => _ramWritesDisabled = value;
+        }
         public ResolvedGamePluginLayout Layout => _layout;
         public long WritesCount => Interlocked.Read(ref _writesCount);
         public long FallbacksCount => Interlocked.Read(ref _fallbacksCount);
@@ -2369,6 +2375,12 @@ namespace FM27StudioBridge
         {
             outcome = default;
 
+            if (_ramWritesDisabled)
+            {
+                outcome.FallbackReason = "ram_writes_disabled";
+                return false;
+            }
+
             // Gate 0: Eligibility (strictly flat editable numeric Person fields)
             if (rec == null || rec.IsReadOnly || rec.IsTableCell || !string.Equals(rec.Kind, "number", StringComparison.Ordinal))
             {
@@ -2760,6 +2772,21 @@ namespace FM27StudioBridge
                     continue;
                 }
 
+                string mode = string.IsNullOrWhiteSpace(item.Mode)
+                    ? "set"
+                    : item.Mode.Trim().ToLowerInvariant();
+                if (_ramWritesDisabled && mode != "read")
+                {
+                    res.FallbackNeeded = true;
+                    res.Code = "fallback_needed";
+                    res.Error = "ram_writes_disabled";
+                    res.Uid = item.Uid;
+                    res.DbIndex = item.DbIndex;
+                    summary.FallbackNeeded++;
+                    summary.Results.Add(res);
+                    continue;
+                }
+
                 // 1. Resolve uid & dbIdx
                 long uid = item.Uid;
                 int dbIdx = item.DbIndex;
@@ -2833,9 +2860,6 @@ namespace FM27StudioBridge
                 }
                 res.SpecKey = spec.CanonicalKey;
 
-                string mode = string.IsNullOrWhiteSpace(item.Mode)
-                    ? "set"
-                    : item.Mode.Trim().ToLowerInvariant();
                 if (mode != "set" && mode != "enforce_min" && mode != "enforce_max" && mode != "read")
                 {
                     res.FallbackNeeded = true;
@@ -3082,6 +3106,7 @@ namespace FM27StudioBridge
             string[] qFields = GetQuarantinedFieldsSnapshot();
             sb.Append($",\"circuitOpen\":{(IsCircuitOpen ? "true" : "false")}");
             sb.Append($",\"circuitReason\":{MiniJson.Esc(CircuitReason)}");
+            sb.Append($",\"ramWritesDisabled\":{(_ramWritesDisabled ? "true" : "false")}");
             sb.Append($",\"quarantineCount\":{MiniJson.Num(qFields.Length)}");
             sb.Append(",\"quarantinedFields\":[");
             for (int i = 0; i < qFields.Length; i++)
