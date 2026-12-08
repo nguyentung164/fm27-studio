@@ -1,18 +1,24 @@
 import React, { useState } from "react";
 import {
   Check,
+  Crown,
+  Gavel,
   GraduationCap,
   Handshake,
   HeartHandshake,
   Loader2,
+  Megaphone,
+  Minus,
   Plus,
   Smile,
   Sparkles,
+  Target,
+  ThumbsUp,
   Trash2,
   Wand2,
 } from "lucide-react";
 import { bridgeApi } from "../api";
-import type { RamDirectBatchEdit } from "../types";
+import type { InteractionActionOp, RamDirectBatchEdit } from "../types";
 import type { DynamicsPlayer } from "../utils/dynamicsOptimizer";
 
 export interface DynamicsEditBarProps {
@@ -108,6 +114,39 @@ export const DynamicsEditBar: React.FC<DynamicsEditBarProps> = ({
           tone: "err",
           text: res.error || "RAM Turbo chưa sẵn sàng hoặc đang ở chế độ Chỉ đọc.",
         });
+      }
+    } catch (e) {
+      setFeedback({
+        tone: "err",
+        text: e instanceof Error ? e.message : String(e),
+      });
+    } finally {
+      setBusyOp(null);
+    }
+  };
+
+  const runInteractionOp = async (
+    op: InteractionActionOp,
+    label: string,
+    opts?: { scope?: "squad" | "single" }
+  ) => {
+    if (!connected || busyOp) return;
+    setBusyOp(`int_${op}`);
+    setFeedback(null);
+    try {
+      const res = await bridgeApi.runInteractionAction({
+        op,
+        scope: opts?.scope,
+      });
+      if (res.ok) {
+        const extra =
+          typeof res.dispatched === "number" && res.dispatched > 0
+            ? ` (${res.dispatched}/${res.total ?? res.dispatched} cầu thủ)`
+            : "";
+        setFeedback({ tone: "ok", text: `Đã thực thi: ${label}${extra}` });
+        onAfterEdit?.();
+      } else {
+        setFeedback({ tone: "err", text: res.error || `Không thể chạy ${label}.` });
       }
     } catch (e) {
       setFeedback({
@@ -255,6 +294,101 @@ export const DynamicsEditBar: React.FC<DynamicsEditBarProps> = ({
             <span>Xóa nhóm cuối</span>
           </button>
         )}
+      </div>
+
+      {/* A.3 Bulk Squad Praise, Team Meeting, Auto Captain/Penalty & Code of Conduct */}
+      <div className="surface-well rounded-xl p-2.5 flex flex-wrap items-center gap-1.5">
+        <span className="text-[10px] font-bold uppercase tracking-wider ink-muted px-1">
+          Phòng thay đồ &amp; Thủ quân:
+        </span>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() =>
+            void runInteractionOp("praise_performance", "Khen phong độ cả đội", {
+              scope: "squad",
+            })
+          }
+          className="btn-tonal h-7 px-2.5 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
+        >
+          <ThumbsUp className="w-3 h-3 text-emerald-400" />
+          <span>Khen phong độ cả đội</span>
+        </button>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() =>
+            void runInteractionOp("praise_training", "Khen tập luyện cả đội", {
+              scope: "squad",
+            })
+          }
+          className="btn-tonal h-7 px-2.5 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
+        >
+          <ThumbsUp className="w-3 h-3 text-sky-400" />
+          <span>Khen tập luyện cả đội</span>
+        </button>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() =>
+            void runInteractionOp("praise_conduct", "Khen thái độ cả đội", {
+              scope: "squad",
+            })
+          }
+          className="btn-tonal h-7 px-2.5 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
+        >
+          <ThumbsUp className="w-3 h-3 text-violet-400" />
+          <span>Khen thái độ cả đội</span>
+        </button>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => void runInteractionOp("team_meeting", "Họp toàn đội (Team Meeting)")}
+          className="btn-tonal h-7 px-2.5 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
+        >
+          <Megaphone className="w-3 h-3 text-amber-400" />
+          <span>Họp toàn đội</span>
+        </button>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => void runInteractionOp("quick_pick_captain", "Auto chọn Đội trưởng")}
+          className="btn-tonal h-7 px-2.5 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
+        >
+          <Crown className="w-3 h-3 text-amber-400" />
+          <span>Auto Đội trưởng</span>
+        </button>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => void runInteractionOp("quick_pick_penalty", "Auto chọn người đá Penalty")}
+          className="btn-tonal h-7 px-2.5 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
+        >
+          <Target className="w-3 h-3 text-cyan-400" />
+          <span>Auto Penalty</span>
+        </button>
+        <div className="inline-flex items-center gap-0.5 surface-card rounded-lg px-1.5 h-7">
+          <Gavel className="w-3 h-3 ink-muted mr-0.5" />
+          <span className="text-[10px] ink-muted mr-1">Mức phạt:</span>
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => void runInteractionOp("code_of_conduct_dec", "Giảm mức phạt nội quy")}
+            className="btn-ghost w-5 h-5 rounded flex items-center justify-center cursor-pointer disabled:opacity-45"
+            title="Giảm mức phạt Code of Conduct"
+          >
+            <Minus className="w-3 h-3" />
+          </button>
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => void runInteractionOp("code_of_conduct_inc", "Tăng mức phạt nội quy")}
+            className="btn-ghost w-5 h-5 rounded flex items-center justify-center cursor-pointer disabled:opacity-45"
+            title="Tăng mức phạt Code of Conduct"
+          >
+            <Plus className="w-3 h-3" />
+          </button>
+        </div>
       </div>
     </div>
   );

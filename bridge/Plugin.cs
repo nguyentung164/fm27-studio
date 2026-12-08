@@ -5992,6 +5992,7 @@ namespace FM27StudioBridge
                 case "/api/forced-results":
                 case "/api/store":
                 case "/api/club/extras":
+                case "/api/ram/tables/status":
                     return true;
                 default:
                     return false;
@@ -6022,6 +6023,10 @@ namespace FM27StudioBridge
                 case "/api/training/action":
                 case "/api/squad/number":
                 case "/api/youth/boost":
+                case "/api/transfers/action":
+                case "/api/interactions/action":
+                case "/api/scouting/action":
+                case "/api/world/action":
                     return true;
                 default:
                     return false;
@@ -20600,6 +20605,27 @@ namespace FM27StudioBridge
                                     break;
                                 case "/api/ram/batch":
                                     HandleRamBatch(body, done);
+                                    break;
+                                case "/api/ram/tables/status":
+                                    HandleRamTablesStatus(done);
+                                    break;
+                                case "/api/ram/entity/batch":
+                                    HandleRamEntityBatch(body, done);
+                                    break;
+                                case "/api/ram/person/extended":
+                                    HandleRamPersonExtended(body, done);
+                                    break;
+                                case "/api/transfers/action":
+                                    HandleTransferAction(body, done);
+                                    break;
+                                case "/api/interactions/action":
+                                    HandleInteractionAction(body, done);
+                                    break;
+                                case "/api/scouting/action":
+                                    HandleScoutingAction(body, done);
+                                    break;
+                                case "/api/world/action":
+                                    HandleWorldAction(body, done);
                                     break;
                                 case "/api/forced-results":
                                     HandleGetForcedResults(done);

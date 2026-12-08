@@ -1995,6 +1995,79 @@ export const SquadView: React.FC<SquadViewProps> = ({
     }
   };
 
+  const [quickBulkBusy, setQuickBulkBusy] = useState<string | null>(null);
+  const [quickBulkMsg, setQuickBulkMsg] = useState<string | null>(null);
+
+  const runSquadSelectedNative = async (
+    kind: "praise_perf" | "praise_train" | "instant_scout" | "planner" | "rejuvenate_2y"
+  ) => {
+    if (!connected || quickBulkBusy || selectedPlayers.length === 0) return;
+    setQuickBulkBusy(kind);
+    setQuickBulkMsg(null);
+    try {
+      const refKeys = selectedPlayers.map((p) => p.refKey).filter(Boolean);
+      const uids = selectedPlayers.map((p) => p.uid).filter((u) => u > 0);
+      if (kind === "praise_perf") {
+        const res = await bridgeApi.runInteractionAction({
+          op: "praise_performance",
+          refKeys,
+        });
+        setQuickBulkMsg(
+          res.ok
+            ? `Đã khen phong độ ${res.dispatched ?? refKeys.length} cầu thủ`
+            : res.error || "Không thể khen phong độ"
+        );
+      } else if (kind === "praise_train") {
+        const res = await bridgeApi.runInteractionAction({
+          op: "praise_training",
+          refKeys,
+        });
+        setQuickBulkMsg(
+          res.ok
+            ? `Đã khen tập luyện ${res.dispatched ?? refKeys.length} cầu thủ`
+            : res.error || "Không thể khen tập luyện"
+        );
+      } else if (kind === "instant_scout") {
+        const res = await bridgeApi.runScoutingAction({
+          op: "debug_scout_player",
+          refKeys,
+        });
+        setQuickBulkMsg(
+          res.ok
+            ? `Đã Instant Scout ${res.scouted ?? refKeys.length} cầu thủ`
+            : res.error || "Không thể Instant Scout"
+        );
+      } else if (kind === "planner") {
+        const res = await bridgeApi.runScoutingAction({
+          op: "squad_planner_add_club",
+          refKeys,
+        });
+        setQuickBulkMsg(
+          res.ok
+            ? `Đã thêm ${res.dispatched ?? refKeys.length} cầu thủ vào Squad Planner`
+            : res.error || "Không thể thêm Squad Planner"
+        );
+      } else if (kind === "rejuvenate_2y" && uids.length > 0) {
+        const res = await bridgeApi.ramPersonExtended({
+          uids,
+          field: "dob_year",
+          mode: "add",
+          value: 2,
+        });
+        setQuickBulkMsg(
+          res.ok
+            ? `⚡ Đã trẻ hóa -2 tuổi cho ${res.applied}/${uids.length} cầu thủ (${res.elapsedMs}ms RAM)`
+            : res.error || "RAM Turbo chưa sẵn sàng"
+        );
+        if (res.ok && res.applied > 0) onRefresh();
+      }
+    } catch (e) {
+      setQuickBulkMsg(e instanceof Error ? e.message : String(e));
+    } finally {
+      setQuickBulkBusy(null);
+    }
+  };
+
   const handleMassEdit = async (mode: SquadMassEditMode) => {
     if (
       !connected ||
@@ -5955,11 +6028,96 @@ export const SquadView: React.FC<SquadViewProps> = ({
                               Xóa án treo giò và thẻ phạt
                             </div>
                           </button>
+
+                          <div className="px-2.5 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider ink-muted">
+                            Native &amp; RAM Turbo
+                          </div>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={massDisabled || quickBulkBusy !== null}
+                            onClick={() => {
+                              setActivePlayerDockMenu(null);
+                              void runSquadSelectedNative("praise_perf");
+                            }}
+                            className="row-interactive w-full text-left px-2.5 py-1.5 rounded-[10px] ink-primary transition cursor-pointer disabled:opacity-50"
+                          >
+                            <div className="flex items-center gap-1.5 text-[11.5px] font-semibold">
+                              <Smile className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                              <span>Khen Phong độ đã chọn</span>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={massDisabled || quickBulkBusy !== null}
+                            onClick={() => {
+                              setActivePlayerDockMenu(null);
+                              void runSquadSelectedNative("praise_train");
+                            }}
+                            className="row-interactive w-full text-left px-2.5 py-1.5 rounded-[10px] ink-primary transition cursor-pointer disabled:opacity-50"
+                          >
+                            <div className="flex items-center gap-1.5 text-[11.5px] font-semibold">
+                              <Sparkles className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                              <span>Khen Tập luyện đã chọn</span>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={massDisabled || quickBulkBusy !== null}
+                            onClick={() => {
+                              setActivePlayerDockMenu(null);
+                              void runSquadSelectedNative("instant_scout");
+                            }}
+                            className="row-interactive w-full text-left px-2.5 py-1.5 rounded-[10px] ink-primary transition cursor-pointer disabled:opacity-50"
+                          >
+                            <div className="flex items-center gap-1.5 text-[11.5px] font-semibold">
+                              <Search className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+                              <span>Instant Scout 100%</span>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={massDisabled || quickBulkBusy !== null}
+                            onClick={() => {
+                              setActivePlayerDockMenu(null);
+                              void runSquadSelectedNative("planner");
+                            }}
+                            className="row-interactive w-full text-left px-2.5 py-1.5 rounded-[10px] ink-primary transition cursor-pointer disabled:opacity-50"
+                          >
+                            <div className="flex items-center gap-1.5 text-[11.5px] font-semibold">
+                              <Users className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                              <span>Thêm vào Squad Planner CLB</span>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={massDisabled || quickBulkBusy !== null}
+                            onClick={() => {
+                              setActivePlayerDockMenu(null);
+                              void runSquadSelectedNative("rejuvenate_2y");
+                            }}
+                            className="row-interactive w-full text-left px-2.5 py-1.5 rounded-[10px] ink-primary transition cursor-pointer disabled:opacity-50"
+                          >
+                            <div className="flex items-center gap-1.5 text-[11.5px] font-semibold">
+                              <CalendarPlus className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                              <span>Trẻ hóa -2 tuổi (RAM 1ms)</span>
+                            </div>
+                          </button>
                         </div>
                       </div>,
                       document.body
                     )}
                 </div>
+
+                {quickBulkMsg && (
+                  <span className="text-[11px] font-semibold text-accent px-2 py-1 rounded-lg bg-accent-soft truncate max-w-[260px]">
+                    {quickBulkMsg}
+                  </span>
+                )}
 
                 {/* Player Preset Selector Dropdown (Viewport-Safe Upward Portal) */}
                 <div className="relative">

@@ -254,10 +254,12 @@ interface ExtendedActionDef {
   action: string;
   label: string;
   hint: string;
+  group?: string;
   danger?: boolean;
   canonical?: boolean;
   targetOverride?: "ref" | "manager";
   isNicknameModal?: boolean;
+  isInstantScout?: boolean;
 }
 
 const PLAYER_EXTENDED_ACTIONS: ExtendedActionDef[] = [
@@ -424,6 +426,328 @@ const PLAYER_EXTENDED_ACTIONS: ExtendedActionDef[] = [
     canonical: true,
   },
   {
+    action: "EventFmxDebugScoutPlayer",
+    label: "Instant Scout 100% (Debug)",
+    hint: "Mở khóa toàn bộ báo cáo tuyển trạch (Scout Report) ngay lập tức cho cầu thủ này",
+    group: "Tuyển trạch & ĐTQG",
+    isInstantScout: true,
+  },
+  {
+    action: "PersonImmediateTransfer",
+    label: "Chuyển nhượng ngay (Immediate Transfer)",
+    hint: "Kích hoạt lệnh chuyển nhượng ngay lập tức trong FM27",
+    group: "Chuyển nhượng & HĐ",
+    canonical: true,
+  },
+  {
+    action: "PersonTriggerAutoExtendContractClause",
+    label: "Kích hoạt tự gia hạn HĐ (+1 năm)",
+    hint: "Kích hoạt điều khoản tự động gia hạn hợp đồng nếu có",
+    group: "Chuyển nhượng & HĐ",
+    canonical: true,
+  },
+  {
+    action: "PersonSetPlayersPlayingTime",
+    label: "Đặt thời lượng ra sân (Playing Time)",
+    hint: "Thay đổi cam kết thời lượng thi đấu của cầu thủ",
+    group: "Chuyển nhượng & HĐ",
+    canonical: true,
+  },
+  {
+    action: "PersonSetPlayersTransferStatus",
+    label: "Chỉnh trạng thái Chuyển nhượng",
+    hint: "Mở thiết lập Transfer/Loan Status cho cầu thủ",
+    group: "Chuyển nhượng & HĐ",
+    canonical: true,
+  },
+  {
+    action: "PersonRemovePlayersFromTransferList",
+    label: "Gỡ khỏi danh sách rao bán",
+    hint: "Xóa cầu thủ khỏi Transfer List",
+    group: "Chuyển nhượng & HĐ",
+    canonical: true,
+  },
+  {
+    action: "PersonRemovePlayersFromLoanList",
+    label: "Gỡ khỏi danh sách cho mượn",
+    hint: "Xóa cầu thủ khỏi Loan List",
+    group: "Chuyển nhượng & HĐ",
+    canonical: true,
+  },
+  {
+    action: "SetForReleasePlayer",
+    label: "Đưa vào diện Thanh lý hết HĐ",
+    hint: "Đánh dấu Set For Release khi hết hạn hợp đồng",
+    group: "Chuyển nhượng & HĐ",
+    canonical: true,
+  },
+  {
+    action: "SetForDofContractRenewalPlayer",
+    label: "Giao DoF gia hạn hợp đồng",
+    hint: "Giao Giám đốc thể thao tự động đàm phán gia hạn hợp đồng",
+    group: "Chuyển nhượng & HĐ",
+    canonical: true,
+  },
+  {
+    action: "PersonChangePlayersClubSquad",
+    label: "Chuyển đội trong CLB (Đội 1 / U21 / U18)",
+    hint: "Điều chuyển cầu thủ giữa các đội trong cùng CLB",
+    group: "Chuyển nhượng & HĐ",
+    canonical: true,
+  },
+  {
+    action: "PersonMovePlayersToAffiliates",
+    label: "Đẩy sang CLB liên kết (Affiliate)",
+    hint: "Gửi cầu thủ sang CLB sân sau / liên kết",
+    group: "Chuyển nhượng & HĐ",
+    canonical: true,
+  },
+  {
+    action: "PersonMoveToChildTeamAffiliate",
+    label: "Đẩy sang đội con liên kết",
+    hint: "Chuyển cầu thủ sang đội B / đội con liên kết",
+    group: "Chuyển nhượng & HĐ",
+    canonical: true,
+  },
+  {
+    action: "PersonMakePlayersAvailableForReserves",
+    label: "Cho phép đá cho đội Dự bị",
+    hint: "Cho cầu thủ thi đấu trận của đội Dự bị / U21 để giữ cảm giác bóng",
+    group: "Chuyển nhượng & HĐ",
+    canonical: true,
+  },
+  {
+    action: "PersonOfferTrialToPlayer",
+    label: "Mời thử việc (Trial)",
+    hint: "Gửi lời mời thử việc cho cầu thủ tự do",
+    group: "Chuyển nhượng & HĐ",
+    canonical: true,
+  },
+  {
+    action: "PersonLoanForOneMatch",
+    label: "Mượn khẩn cấp 1 trận",
+    hint: "Kích hoạt mượn cầu thủ trong 1 trận đấu",
+    group: "Chuyển nhượng & HĐ",
+    canonical: true,
+  },
+  {
+    action: "MakeBuyBackOffer",
+    label: "Kích hoạt điều khoản Mua lại (Buy-Back)",
+    hint: "Gửi đề nghị kích hoạt điều khoản mua lại cầu thủ",
+    group: "Chuyển nhượng & HĐ",
+    canonical: true,
+  },
+  {
+    action: "PersonAllowAbsenceOfLeave",
+    label: "Cho nghỉ phép đặc biệt",
+    hint: "Cho cầu thủ nghỉ phép (Leave of Absence) để hồi phục tinh thần",
+    group: "Chuyển nhượng & HĐ",
+    canonical: true,
+  },
+  {
+    action: "PersonRecallPlayerFromHoliday",
+    label: "Gọi về từ kỳ nghỉ",
+    hint: "Triệu tập cầu thủ quay lại tập trung sớm từ kỳ nghỉ",
+    group: "Chuyển nhượng & HĐ",
+    canonical: true,
+  },
+  {
+    action: "PersonDisciplinePlayer",
+    label: "Kỷ luật cầu thủ",
+    hint: "Mở bảng cảnh cáo / phạt lương cầu thủ",
+    group: "Chuyển nhượng & HĐ",
+    canonical: true,
+  },
+  {
+    action: "PersuadePlayerAgentToDisregardFailedContractNegotiations",
+    label: "Thuyết phục Agent bỏ qua đàm phán hỏng",
+    hint: "Mở lại bàn đàm phán hợp đồng sau khi người đại diện từ chối",
+    group: "Người đại diện (Agent)",
+    canonical: true,
+  },
+  {
+    action: "PersonAskAgentAboutClientContractRenewal",
+    label: "Hỏi Agent về gia hạn HĐ",
+    hint: "Thăm dò yêu cầu gia hạn hợp đồng từ người đại diện",
+    group: "Người đại diện (Agent)",
+    canonical: true,
+  },
+  {
+    action: "PersonAskAgentToOfferClientToClubs",
+    label: "Nhờ Agent chào bán sang CLB khác",
+    hint: "Yêu cầu người đại diện tìm CLB mua cầu thủ này",
+    group: "Người đại diện (Agent)",
+    canonical: true,
+  },
+  {
+    action: "PersonAskIntermediariesToOfferPlayerToClubs",
+    label: "Thuê Môi giới chào bán cầu thủ",
+    hint: "Dùng bên trung gian (Intermediary) để bán nhanh cầu thủ",
+    group: "Người đại diện (Agent)",
+    canonical: true,
+  },
+  {
+    action: "AskPlayerAgentAboutGenerateMarketInterest",
+    label: "Nhờ Agent tạo sóng thị trường",
+    hint: "Yêu cầu người đại diện kích thích các CLB quan tâm cầu thủ",
+    group: "Người đại diện (Agent)",
+    canonical: true,
+  },
+  {
+    action: "PraisePlayerPerformance",
+    label: "Khen Phong độ thi đấu",
+    hint: "Khen ngợi màn trình diễn gần đây để tăng Morale & mối quan hệ",
+    group: "Tương tác (Khen / Cảnh cáo)",
+    canonical: true,
+  },
+  {
+    action: "PraisePlayerTrainingDevelopment",
+    label: "Khen Tập luyện & Tiến bộ",
+    hint: "Khen ngợi tinh thần tập luyện để thúc đẩy phát triển chỉ số",
+    group: "Tương tác (Khen / Cảnh cáo)",
+    canonical: true,
+  },
+  {
+    action: "PraisePlayerConduct",
+    label: "Khen Thái độ & Hành xử",
+    hint: "Khen ngợi sự chuyên nghiệp trong phòng thay đồ",
+    group: "Tương tác (Khen / Cảnh cáo)",
+    canonical: true,
+  },
+  {
+    action: "PraisePlayerLoanSpell",
+    label: "Khen Phong độ cho mượn",
+    hint: "Khen ngợi màn thể hiện khi đang thi đấu theo dạng cho mượn",
+    group: "Tương tác (Khen / Cảnh cáo)",
+    canonical: true,
+  },
+  {
+    action: "PraisePlayerInternational",
+    label: "Khen Phong độ ĐTQG",
+    hint: "Chúc mừng màn trình diễn tốt trên tuyển quốc gia",
+    group: "Tương tác (Khen / Cảnh cáo)",
+    canonical: true,
+  },
+  {
+    action: "WarnPlayerPerformance",
+    label: "Cảnh cáo Phong độ kém",
+    hint: "Nhắc nhở cầu thủ về phong độ thi đấu dưới sức",
+    group: "Tương tác (Khen / Cảnh cáo)",
+    canonical: true,
+  },
+  {
+    action: "WarnPlayerTrainingDevelopment",
+    label: "Cảnh cáo Tập luyện lười",
+    hint: "Nhắc nhở thái độ tập luyện thiếu nỗ lực",
+    group: "Tương tác (Khen / Cảnh cáo)",
+    canonical: true,
+  },
+  {
+    action: "WarnPlayerConduct",
+    label: "Cảnh cáo Kỷ luật / Hành xử",
+    hint: "Cảnh cáo hành vi thiếu chuyên nghiệp của cầu thủ",
+    group: "Tương tác (Khen / Cảnh cáo)",
+    canonical: true,
+  },
+  {
+    action: "WarnPlayerRemoveCaptaincy",
+    label: "Cảnh cáo Tước băng đội trưởng",
+    hint: "Cảnh báo khả năng tước băng thủ quân",
+    group: "Tương tác (Khen / Cảnh cáo)",
+    canonical: true,
+  },
+  {
+    action: "RestPlayerConversation",
+    label: "Nói chuyện cho nghỉ ngơi",
+    hint: "Trao đổi về việc cho cầu thủ nghỉ xoay tua để hồi phục",
+    group: "Tương tác (Khen / Cảnh cáo)",
+    canonical: true,
+  },
+  {
+    action: "TalkToPlayerAboutInjury",
+    label: "Hỏi thăm chấn thương",
+    hint: "Động viên cầu thủ đang trong quá trình hồi phục chấn thương",
+    group: "Tương tác (Khen / Cảnh cáo)",
+    canonical: true,
+  },
+  {
+    action: "TalkToUnhappyTeammate",
+    label: "Nhờ đồng đội khuyên giải bất mãn",
+    hint: "Nhờ thủ lĩnh / đồng đội đứng ra xoa dịu bất mãn",
+    group: "Tương tác (Khen / Cảnh cáo)",
+    canonical: true,
+  },
+  {
+    action: "PersonAddPlayersToClubSquadPlanner",
+    label: "Thêm vào Squad Planner CLB",
+    hint: "Đưa cầu thủ vào bảng quy hoạch đội hình CLB",
+    group: "Tuyển trạch & ĐTQG",
+    canonical: true,
+  },
+  {
+    action: "PersonAddPlayersToNationSquadPlanner",
+    label: "Thêm vào Squad Planner ĐTQG",
+    hint: "Đưa cầu thủ vào quy hoạch đội tuyển quốc gia",
+    group: "Tuyển trạch & ĐTQG",
+    canonical: true,
+  },
+  {
+    action: "PlayerQuickScoutClub",
+    label: "Scout nhanh cho CLB",
+    hint: "Giao trinh sát lập báo cáo nhanh cầu thủ này",
+    group: "Tuyển trạch & ĐTQG",
+    canonical: true,
+  },
+  {
+    action: "PlayerQuickScoutNation",
+    label: "Scout nhanh cho ĐTQG",
+    hint: "Theo dõi nhanh cầu thủ cho đội tuyển quốc gia",
+    group: "Tuyển trạch & ĐTQG",
+    canonical: true,
+  },
+  {
+    action: "PersonCallUpToNationalSquad",
+    label: "Triệu tập ĐTQG",
+    hint: "Gọi cầu thủ vào danh sách triệu tập đội tuyển quốc gia",
+    group: "Tuyển trạch & ĐTQG",
+    canonical: true,
+  },
+  {
+    action: "PersonAddPlayersToNationShortlist",
+    label: "Thêm vào Shortlist ĐTQG",
+    hint: "Đưa cầu thủ vào danh sách theo dõi của ĐTQG",
+    group: "Tuyển trạch & ĐTQG",
+    canonical: true,
+  },
+  {
+    action: "PersonRemovePlayersToNationShortlist",
+    label: "Gỡ khỏi Shortlist ĐTQG",
+    hint: "Xóa cầu thủ khỏi danh sách theo dõi của ĐTQG",
+    group: "Tuyển trạch & ĐTQG",
+    canonical: true,
+  },
+  {
+    action: "CommitToNation",
+    label: "Thuyết phục chọn ĐTQG",
+    hint: "Thuyết phục cầu thủ song tịch cam kết khoác áo ĐTQG",
+    group: "Tuyển trạch & ĐTQG",
+    canonical: true,
+  },
+  {
+    action: "PlayerSetInternationalInstructions",
+    label: "Đặt chỉ dẫn ĐTQG (Giới hạn phút đá)",
+    hint: "Đặt yêu cầu thi đấu 45 phút / hạn chế ra sân khi về tuyển",
+    group: "Tuyển trạch & ĐTQG",
+    canonical: true,
+  },
+  {
+    action: "PersonKeepRetiredPersonData",
+    label: "Giữ hồ sơ sau giải nghệ",
+    hint: "Lưu vĩnh viễn lịch sử & chỉ số huyền thoại sau khi giải nghệ",
+    group: "Tiện ích Save",
+    canonical: true,
+  },
+  {
     action: "EventFmxChangeNickname",
     label: "Đổi biệt danh",
     hint: "Đặt hoặc thay đổi biệt danh hiển thị trong FM27",
@@ -493,6 +817,18 @@ const STAFF_EXTENDED_ACTIONS: ExtendedActionDef[] = [
     action: "PersonAskNotToRetire",
     label: "Khuyên không giải nghệ",
     hint: "Thuyết phục nhân viên tiếp tục làm việc, hoãn giải nghệ",
+    canonical: true,
+  },
+  {
+    action: "PersonOfferStaffNationalJob",
+    label: "Mời làm BHL ĐTQG",
+    hint: "Gửi lời mời gia nhập ban huấn luyện đội tuyển quốc gia",
+    canonical: true,
+  },
+  {
+    action: "PersonKeepRetiredPersonData",
+    label: "Giữ hồ sơ sau giải nghệ",
+    hint: "Lưu vĩnh viễn hồ sơ HLV / nhân viên sau khi nghỉ hưu",
     canonical: true,
   },
   {
@@ -988,6 +1324,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   const [showBoostMenu, setShowBoostMenu] = useState(false);
   const [showTransferMenu, setShowTransferMenu] = useState(false);
   const [showMoreActions, setShowMoreActions] = useState(false);
+  const [moreActionsQuery, setMoreActionsQuery] = useState("");
   const [confirmDangerAction, setConfirmDangerAction] = useState<string | null>(null);
   const [showDiffPreview, setShowDiffPreview] = useState(false);
   const [copiedUid, setCopiedUid] = useState(false);
@@ -5428,12 +5765,35 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       </button>
 
       {showMoreActions && connected && (
-        <div className="surface-modal absolute right-0 top-8.5 z-40 w-[300px] max-w-[calc(100vw-2rem)] max-h-[400px] overflow-y-auto rounded-2xl p-1.5 animate-enter">
-          <div className="px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
-            Hành động Native FM27
+        <div className="surface-modal absolute right-0 top-8.5 z-40 w-[330px] max-w-[calc(100vw-2rem)] max-h-[460px] flex flex-col rounded-2xl p-1.5 animate-enter">
+          <div className="px-2 pt-1 pb-1.5 space-y-1.5 shrink-0">
+            <div className="flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
+              <span>Hành động Native FM27</span>
+              <span className="tabular-nums opacity-75">
+                {activeExtendedActions.length}
+              </span>
+            </div>
+            <input
+              type="text"
+              value={moreActionsQuery}
+              onChange={(e) => setMoreActionsQuery(e.target.value)}
+              placeholder="Lọc nhanh (vd: khen, agent, scout, ĐTQG)..."
+              className="w-full h-7 surface-well rounded-lg px-2.5 text-[11px] ink-primary placeholder:opacity-55 outline-none"
+            />
           </div>
-          <div className="space-y-0.5">
-            {activeExtendedActions.map((item) => {
+          <div className="space-y-0.5 overflow-y-auto flex-1 pr-0.5">
+            {activeExtendedActions
+              .filter((item) => {
+                const q = moreActionsQuery.trim().toLowerCase();
+                if (!q) return true;
+                return (
+                  item.label.toLowerCase().includes(q) ||
+                  item.hint.toLowerCase().includes(q) ||
+                  (item.group ?? "").toLowerCase().includes(q) ||
+                  item.action.toLowerCase().includes(q)
+                );
+              })
+              .map((item) => {
               const isDangerConfirm =
                 Boolean(item.danger) && confirmDangerAction === item.action;
               const isBusy = runningAction === item.action;
@@ -5459,6 +5819,27 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                     }
                     setShowMoreActions(false);
                     setConfirmDangerAction(null);
+                    if (item.isInstantScout) {
+                      setRunningAction(item.action);
+                      try {
+                        if (onRunEvent) {
+                          await onRunEvent(
+                            "EventFmxDebugScoutPlayer",
+                            item.label,
+                            "ref",
+                            entity.refKey
+                          );
+                        } else {
+                          await bridgeApi.runScoutingAction({
+                            op: "debug_scout_player",
+                            refKey: entity.refKey,
+                          });
+                        }
+                      } finally {
+                        setRunningAction(null);
+                      }
+                      return;
+                    }
                     await executeEntityAction(item.action, item.label, {
                       canonical: item.canonical,
                       targetOverride: item.targetOverride,

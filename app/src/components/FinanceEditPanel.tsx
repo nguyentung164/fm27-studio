@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   Award,
+  Briefcase,
   Check,
   Coins,
   Handshake,
@@ -9,10 +10,11 @@ import {
   SlidersHorizontal,
   Target,
   Trash2,
+  Trophy,
   Unlink,
 } from "lucide-react";
 import { bridgeApi } from "../api";
-import type { ClubExtrasResponse } from "../types";
+import type { ClubExtrasResponse, InteractionActionOp } from "../types";
 
 export interface FinanceEditPanelProps {
   dark: boolean;
@@ -161,6 +163,32 @@ export const FinanceEditPanel: React.FC<FinanceEditPanelProps> = ({
       const res = await bridgeApi.editFinances({ op, index, refKey });
       if (res.ok) {
         setFeedback({ tone: "ok", text: `Đã thực thi: ${label}` });
+        void loadExtras();
+        onRefreshFinances?.();
+      } else {
+        setFeedback({ tone: "err", text: res.error || `Không thể chạy ${label}.` });
+      }
+    } catch (e) {
+      setFeedback({
+        tone: "err",
+        text: e instanceof Error ? e.message : String(e),
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleBoardOrBonusAction = async (
+    op: InteractionActionOp,
+    label: string
+  ) => {
+    if (!connected || busyKey) return;
+    setBusyKey(`int_${op}`);
+    setFeedback(null);
+    try {
+      const res = await bridgeApi.runInteractionAction({ op });
+      if (res.ok) {
+        setFeedback({ tone: "ok", text: `Đã gửi lệnh BLĐ / Thưởng: ${label}` });
         void loadExtras();
         onRefreshFinances?.();
       } else {
@@ -496,6 +524,106 @@ export const FinanceEditPanel: React.FC<FinanceEditPanelProps> = ({
               CLB hiện chưa có CLB liên kết nào (hoặc bấm Đồng bộ để kiểm tra).
             </div>
           )}
+        </div>
+      </div>
+
+      {/* Row 3 (A.3): Board Requests & Collective Competition Bonuses */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+        <div className="surface-well rounded-xl p-3 space-y-2">
+          <div className="text-[11px] font-bold uppercase tracking-wider ink-muted inline-flex items-center gap-1">
+            <Briefcase className="w-3.5 h-3.5 text-emerald-400" />
+            Yêu cầu Ban lãnh đạo (Board Requests)
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                ["board_request", "Gửi yêu cầu BLĐ"],
+                ["request_increase_budgets", "Xin tăng Ngân sách"],
+                ["request_affiliate", "Xin CLB Sân sau"],
+                ["request_senior_affiliate", "Xin CLB Đối tác lớn"],
+                ["request_manager_contract", "Xin gia hạn HĐ HLV"],
+                ["propose_affiliate", "Đề xuất Liên kết"],
+                ["cancel_affiliate_proposal", "Hủy đề xuất Liên kết"],
+              ] as Array<[InteractionActionOp, string]>
+            ).map(([op, label]) => (
+              <button
+                key={op}
+                type="button"
+                disabled={disabled}
+                onClick={() => void handleBoardOrBonusAction(op, label)}
+                className="btn-tonal h-7 px-2.5 rounded-lg text-[10.5px] font-semibold cursor-pointer disabled:opacity-45"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="surface-well rounded-xl p-3 space-y-2">
+          <div className="text-[11px] font-bold uppercase tracking-wider ink-muted inline-flex items-center gap-1">
+            <Trophy className="w-3.5 h-3.5 text-amber-400" />
+            Thưởng tập thể đầu mùa (Collective Bonuses)
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {(
+              [
+                {
+                  title: "VĐQG (League)",
+                  low: "bonus_league_low" as InteractionActionOp,
+                  normal: "bonus_league_normal" as InteractionActionOp,
+                  high: "bonus_league_high" as InteractionActionOp,
+                },
+                {
+                  title: "Cúp QG (Cup)",
+                  low: "bonus_cup_low" as InteractionActionOp,
+                  normal: "bonus_cup_normal" as InteractionActionOp,
+                  high: "bonus_cup_high" as InteractionActionOp,
+                },
+                {
+                  title: "Châu lục",
+                  low: "bonus_continental_low" as InteractionActionOp,
+                  normal: "bonus_continental_normal" as InteractionActionOp,
+                  high: "bonus_continental_high" as InteractionActionOp,
+                },
+              ] as const
+            ).map((row) => (
+              <div key={row.title} className="surface-card rounded-lg p-2 space-y-1.5">
+                <div className="text-[10.5px] font-bold ink-primary">{row.title}</div>
+                <div className="grid grid-cols-3 gap-1">
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() =>
+                      void handleBoardOrBonusAction(row.low, `${row.title}: Thưởng Thấp`)
+                    }
+                    className="btn-tonal h-6 rounded text-[10px] font-semibold cursor-pointer disabled:opacity-45"
+                  >
+                    Thấp
+                  </button>
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() =>
+                      void handleBoardOrBonusAction(row.normal, `${row.title}: Thưởng Chuẩn`)
+                    }
+                    className="btn-tonal h-6 rounded text-[10px] font-semibold cursor-pointer disabled:opacity-45"
+                  >
+                    Chuẩn
+                  </button>
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() =>
+                      void handleBoardOrBonusAction(row.high, `${row.title}: Thưởng Cao`)
+                    }
+                    className="bg-accent-soft text-accent h-6 rounded text-[10px] font-bold cursor-pointer disabled:opacity-45"
+                  >
+                    Cao
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       </div>
     </div>

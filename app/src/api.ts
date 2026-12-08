@@ -15,13 +15,19 @@ import type {
   EditorTableRow,
   EntityResponse,
   ExportJsonResult,
+  ExtendedRamBatchItem,
+  ExtendedRamBatchResponse,
+  ExtendedRamEntityKind,
+  ExtendedRamMode,
   FieldMetaResponse,
   FieldOption,
   ForcedResultsResponse,
   FreezeRule,
   GlobalSearchResponse,
+  InteractionActionOp,
   MovePersonRequest,
   MovePersonResponse,
+  NativeActionBatchResponse,
   NationsResponse,
   OppositionPlayer,
   OppositionScoutResponse,
@@ -32,6 +38,7 @@ import type {
   RamDirectBatchItemResult,
   RamDirectBatchMode,
   RamDirectBatchResponse,
+  RamTablesStatusResponse,
   RawEditorTableDetail,
   RawEntityResponse,
   RawFieldItem,
@@ -39,6 +46,7 @@ import type {
   SafetySettingsResponse,
   ScanEntityType,
   ScanItem,
+  ScoutingActionOp,
   SetFieldResponse,
   ShortlistResponse,
   SimilarPlayerMatch,
@@ -54,8 +62,10 @@ import type {
   TableRowMutationRequest,
   TeamsResponse,
   ThemeAccent,
+  TransferActionOp,
   VaultRecord,
   ViewedEntity,
+  WorldActionOp,
   YouthBoostResponse,
   YouthIntakeInfo,
 } from "./types";
@@ -752,7 +762,12 @@ function extractTelemetryOutcome(
   let ramTurbo: boolean | undefined;
   if (typeof obj.ramTurbo === "boolean") {
     ramTurbo = obj.ramTurbo;
-  } else if (path.startsWith("/api/ram/batch") && ok) {
+  } else if (
+    (path.startsWith("/api/ram/batch") ||
+      path.startsWith("/api/ram/entity/batch") ||
+      path.startsWith("/api/ram/person/extended")) &&
+    ok
+  ) {
     ramTurbo = true;
   }
   return {
@@ -3531,7 +3546,128 @@ export const bridgeApi = {
     return fetchJson<YouthBoostResponse>("/api/youth/boost", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(params ?? {}),
+      body: JSON.stringify(withExpectedSaveGuid(params ?? {})),
+    });
+  },
+
+  // ---- v7.0 Extended Multi-Table RAM Turbo (Part B) ----
+  getRamTablesStatus: async (): Promise<RamTablesStatusResponse> => {
+    return fetchJson<RamTablesStatusResponse>("/api/ram/tables/status");
+  },
+
+  ramEntityBatch: async (params: {
+    entityKind: ExtendedRamEntityKind;
+    items?: ExtendedRamBatchItem[];
+    uid?: number;
+    uids?: number[];
+    field?: string;
+    value?: string | number | boolean;
+    mode?: ExtendedRamMode;
+  }): Promise<ExtendedRamBatchResponse> => {
+    const payload: Record<string, unknown> = {
+      entityKind: params.entityKind,
+    };
+    if (params.items && params.items.length > 0) {
+      payload.items = params.items.map((it) => ({
+        ...it,
+        value: it.value !== undefined ? String(it.value) : "",
+      }));
+    }
+    if (params.uid !== undefined) payload.uid = params.uid;
+    if (params.uids && params.uids.length > 0) payload.uids = params.uids;
+    if (params.field !== undefined) payload.field = params.field;
+    if (params.value !== undefined) payload.value = String(params.value);
+    if (params.mode !== undefined) payload.mode = params.mode;
+    return fetchJson<ExtendedRamBatchResponse>("/api/ram/entity/batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(withExpectedSaveGuid(payload)),
+    });
+  },
+
+  ramPersonExtended: async (params: {
+    items?: ExtendedRamBatchItem[];
+    uid?: number;
+    uids?: number[];
+    field?: string;
+    value?: string | number | boolean;
+    mode?: ExtendedRamMode;
+  }): Promise<ExtendedRamBatchResponse> => {
+    const payload: Record<string, unknown> = {};
+    if (params.items && params.items.length > 0) {
+      payload.items = params.items.map((it) => ({
+        ...it,
+        value: it.value !== undefined ? String(it.value) : "",
+      }));
+    }
+    if (params.uid !== undefined) payload.uid = params.uid;
+    if (params.uids && params.uids.length > 0) payload.uids = params.uids;
+    if (params.field !== undefined) payload.field = params.field;
+    if (params.value !== undefined) payload.value = String(params.value);
+    if (params.mode !== undefined) payload.mode = params.mode;
+    return fetchJson<ExtendedRamBatchResponse>("/api/ram/person/extended", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(withExpectedSaveGuid(payload)),
+    });
+  },
+
+  // ---- v7.0 Native FM27 Actions (Part A: A.2, A.3, A.4, A.5) ----
+  runTransferAction: async (params: {
+    op: TransferActionOp;
+    refKey?: string;
+    refKeys?: string[];
+    clubRefKey?: string;
+  }): Promise<NativeActionBatchResponse> => {
+    return fetchJson<NativeActionBatchResponse>("/api/transfers/action", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(withExpectedSaveGuid(params)),
+    });
+  },
+
+  runInteractionAction: async (params: {
+    op: InteractionActionOp;
+    refKey?: string;
+    refKeys?: string[];
+    teamRefKey?: string;
+    clubRefKey?: string;
+    scope?: "squad" | "single";
+    value?: string | number;
+  }): Promise<NativeActionBatchResponse> => {
+    return fetchJson<NativeActionBatchResponse>("/api/interactions/action", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(withExpectedSaveGuid(params)),
+    });
+  },
+
+  runScoutingAction: async (params: {
+    op: ScoutingActionOp;
+    refKey?: string;
+    refKeys?: string[];
+    teamRefKey?: string;
+    clubRefKey?: string;
+    name?: string;
+    value?: string | number;
+  }): Promise<NativeActionBatchResponse> => {
+    return fetchJson<NativeActionBatchResponse>("/api/scouting/action", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(withExpectedSaveGuid(params)),
+    });
+  },
+
+  runWorldAction: async (params: {
+    op: WorldActionOp;
+    refKey?: string;
+    teamRefKey?: string;
+    value?: string | number;
+  }): Promise<NativeActionBatchResponse> => {
+    return fetchJson<NativeActionBatchResponse>("/api/world/action", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(withExpectedSaveGuid(params)),
     });
   },
 };

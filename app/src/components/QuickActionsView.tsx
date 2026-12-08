@@ -57,6 +57,7 @@ import {
 } from "../utils/presets";
 import { matchesQuery, normalizeSearch } from "../utils/text";
 import { HiddenToolsSection } from "./HiddenToolsSection";
+import { RamTurboStudioPanel } from "./RamTurboStudioPanel";
 
 export interface QuickActionsViewProps {
   onRunQuickAction: (action: string, target: string, label: string) => Promise<void>;
@@ -1756,7 +1757,21 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
         </section>
       ))}
 
-      {/* Hidden FM27 Tools: Run To Date, Store Unlocks, Leagues, Manager, Training & Golden Generation */}
+      {/* Extended C++ RAM Turbo Multi-Table Studio (Club, Nation, Stadium, Comp, PersonExt ~1ms) */}
+      {(activeCategory === "all" ||
+        activeCategory === "admin" ||
+        activeCategory === "game") && (
+        <RamTurboStudioPanel
+          dark={dark}
+          connected={Boolean(connected)}
+          readOnlyMode={Boolean(readOnlyMode)}
+          activeClubUid={status?.club?.uid}
+          activeClubName={status?.club?.name}
+          onToast={onToast}
+        />
+      )}
+
+      {/* Hidden FM27 Tools: Run To Date, Store Unlocks, Leagues, Manager, Training & Native Deck A.2-A.5 */}
       {(activeCategory === "all" ||
         activeCategory === "admin" ||
         activeCategory === "game") && (

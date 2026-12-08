@@ -1,14 +1,19 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
+  Briefcase,
   CalendarClock,
   CheckCircle2,
   ClipboardCopy,
   ClipboardPaste,
   FastForward,
   Globe,
+  Inbox,
   Loader2,
+  Megaphone,
+  Radar,
   RefreshCw,
   RotateCcw,
+  Save,
   ShoppingBag,
   Sparkles,
   Trophy,
@@ -18,7 +23,14 @@ import {
   Wand2,
 } from "lucide-react";
 import { bridgeApi } from "../api";
-import type { StoreItemEntry, ToastMsg } from "../types";
+import type {
+  InteractionActionOp,
+  ScoutingActionOp,
+  StoreItemEntry,
+  ToastMsg,
+  TransferActionOp,
+  WorldActionOp,
+} from "../types";
 
 export interface HiddenToolsSectionProps {
   dark: boolean;
@@ -54,6 +66,12 @@ export const HiddenToolsSection: React.FC<HiddenToolsSectionProps> = ({
   const [storeLoaded, setStoreLoaded] = useState(false);
   const [youthPa, setYouthPa] = useState<number>(185);
   const [youthMaxAge, setYouthMaxAge] = useState<number>(19);
+  const [nativeDeckTab, setNativeDeckTab] = useState<
+    "world" | "press" | "scouting" | "transfers"
+  >("world");
+  const [dofGroupName, setDofGroupName] = useState("");
+  const [trainIntensityVal, setTrainIntensityVal] = useState("2");
+  const [debugLangCode, setDebugLangCode] = useState("english");
 
   useEffect(() => {
     if (gameDate && /^\d{4}-\d{2}-\d{2}$/.test(gameDate.trim())) {
@@ -200,6 +218,85 @@ export const HiddenToolsSection: React.FC<HiddenToolsSectionProps> = ({
         e instanceof Error ? e.message : String(e),
         "error"
       );
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleWorldOp = async (
+    op: WorldActionOp,
+    label: string,
+    value?: string | number
+  ) => {
+    setBusyKey(`world_${op}`);
+    try {
+      const res = await bridgeApi.runWorldAction({ op, value });
+      if (res.ok) {
+        onToast(`Đã thực thi: ${label}`, res.event || res.action || op, "success");
+      } else {
+        onToast(`Lỗi ${label}`, res.error || "FM27 chưa hỗ trợ lúc này.", "error");
+      }
+    } catch (e) {
+      onToast(`Lỗi ${label}`, e instanceof Error ? e.message : String(e), "error");
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleInteractionDeckOp = async (
+    op: InteractionActionOp,
+    label: string
+  ) => {
+    setBusyKey(`int_${op}`);
+    try {
+      const res = await bridgeApi.runInteractionAction({ op });
+      if (res.ok) {
+        onToast(`Đã thực thi: ${label}`, res.event || res.action || op, "success");
+      } else {
+        onToast(`Lỗi ${label}`, res.error || "FM27 từ chối thao tác.", "error");
+      }
+    } catch (e) {
+      onToast(`Lỗi ${label}`, e instanceof Error ? e.message : String(e), "error");
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleScoutingDeckOp = async (
+    op: ScoutingActionOp,
+    label: string,
+    extra?: { name?: string; value?: string | number }
+  ) => {
+    setBusyKey(`scout_${op}`);
+    try {
+      const res = await bridgeApi.runScoutingAction({ op, ...extra });
+      if (res.ok) {
+        onToast(`Đã thực thi: ${label}`, res.event || res.action || op, "success");
+        if (op === "dof_create_group") setDofGroupName("");
+      } else {
+        onToast(`Lỗi ${label}`, res.error || "FM27 từ chối thao tác.", "error");
+      }
+    } catch (e) {
+      onToast(`Lỗi ${label}`, e instanceof Error ? e.message : String(e), "error");
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleTransferDeckOp = async (
+    op: TransferActionOp,
+    label: string
+  ) => {
+    setBusyKey(`tr_${op}`);
+    try {
+      const res = await bridgeApi.runTransferAction({ op });
+      if (res.ok) {
+        onToast(`Đã thực thi: ${label}`, res.event || res.action || op, "success");
+      } else {
+        onToast(`Lỗi ${label}`, res.error || "Cần mở màn hình đàm phán/chuyển nhượng tương ứng trong FM27.", "error");
+      }
+    } catch (e) {
+      onToast(`Lỗi ${label}`, e instanceof Error ? e.message : String(e), "error");
     } finally {
       setBusyKey(null);
     }
@@ -616,6 +713,349 @@ export const HiddenToolsSection: React.FC<HiddenToolsSectionProps> = ({
             </button>
           </div>
         </div>
+      </div>
+
+      {/* 5. FM27 Native Command Deck (A.2 Transfers · A.3 Press/Delegation · A.4 Scouting/Planner/Training · A.5 World/Save) */}
+      <div className="surface-card rounded-2xl p-3.5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-accent-soft text-accent flex items-center justify-center shrink-0">
+              <Radar className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-[12.5px] font-bold ink-primary truncate">
+                Bảng điều khiển Native FM27 mở rộng (A.2 – A.5)
+              </div>
+              <div className="text-[10.5px] ink-muted truncate">
+                Toàn bộ lệnh Game World, Inbox, Họp báo, Phân quyền, Tuyển trạch, Squad Planner &amp; Đàm phán
+              </div>
+            </div>
+          </div>
+
+          <div className="surface-well p-1 rounded-xl inline-flex flex-wrap items-center gap-1">
+            {(
+              [
+                { id: "world", label: "World & Inbox", icon: Inbox },
+                { id: "press", label: "Họp báo & Phân quyền", icon: Megaphone },
+                { id: "scouting", label: "Scout, Planner & Tập", icon: Radar },
+                { id: "transfers", label: "Đàm phán CN/HĐ", icon: Briefcase },
+              ] as const
+            ).map((t) => {
+              const Icon = t.icon;
+              const active = nativeDeckTab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setNativeDeckTab(t.id)}
+                  className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                    active
+                      ? "bg-accent-soft text-accent"
+                      : "ink-muted hover:ink-primary"
+                  }`}
+                >
+                  <Icon className="w-3 h-3" />
+                  <span>{t.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {nativeDeckTab === "world" && (
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  ["mark_all_messages_read", "Đọc hết Inbox"],
+                  ["mark_all_messages_unread", "Đánh dấu Chưa đọc hết"],
+                  ["apply_all_advice", "Áp dụng hết Cố vấn BHL"],
+                  ["acknowledge_all_advice", "Xác nhận hết Cố vấn"],
+                  ["continue_game", "Tiếp tục (Continue)"],
+                  ["force_continue_all", "Ép Tiếp tục (Force All)"],
+                  ["break_processing", "Dừng xử lý (Break)"],
+                  ["go_on_holiday", "Đi nghỉ phép (Holiday)"],
+                  ["propose_friendly", "Đề nghị Giao hữu"],
+                  ["confirm_arrange_friendly", "Xác nhận Giao hữu"],
+                  ["cancel_friendly", "Hủy trận Giao hữu"],
+                  ["confirm_detail_levels", "Xác nhận Detail Levels"],
+                  ["set_match_rules", "Cập nhật Luật trận đấu"],
+                  ["export_team", "Xuất đội hình (Export)"],
+                  ["import_shortlist", "Nhập Shortlist"],
+                  ["confirm_save_game", "Xác nhận Lưu Game"],
+                  ["reset_iae_consumables", "Reset IAE Consumables"],
+                  ["trigger_pivotal_moment", "Kích hoạt Pivotal Moment"],
+                ] as Array<[WorldActionOp, string]>
+              ).map(([op, label]) => (
+                <button
+                  key={op}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => void handleWorldOp(op, label)}
+                  className="btn-tonal h-7.5 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
+                >
+                  {busyKey === `world_${op}` ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : op === "confirm_save_game" ? (
+                    <Save className="w-3 h-3 text-emerald-400" />
+                  ) : null}
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+            <div className="surface-well rounded-xl p-2 flex flex-wrap items-center gap-2">
+              <span className="text-[10.5px] font-semibold ink-muted">
+                Đổi ngôn ngữ Debug:
+              </span>
+              <input
+                type="text"
+                value={debugLangCode}
+                disabled={disabled}
+                onChange={(e) => setDebugLangCode(e.target.value)}
+                placeholder="english / vietnamese..."
+                className="h-7 w-40 surface-card rounded-lg px-2 text-[11px] ink-primary outline-none"
+              />
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() =>
+                  void handleWorldOp(
+                    "change_language",
+                    `Đổi ngôn ngữ (${debugLangCode})`,
+                    debugLangCode.trim()
+                  )
+                }
+                className="bg-accent-soft text-accent h-7 px-2.5 rounded-lg text-[11px] font-bold cursor-pointer disabled:opacity-45"
+              >
+                Đổi ngôn ngữ
+              </button>
+            </div>
+          </div>
+        )}
+
+        {nativeDeckTab === "press" && (
+          <div className="space-y-2">
+            <div className="text-[10.5px] font-bold uppercase tracking-wider ink-muted">
+              Họp báo (Press Conference)
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  ["press_send_assistant", "Gửi Trợ lý họp báo"],
+                  ["press_no_comment", "Miễn bình luận (No Comment)"],
+                  ["press_early_exit", "Rời họp báo sớm"],
+                  ["press_storm_out", "Bỏ ra ngoài (Storm Out)"],
+                ] as Array<[InteractionActionOp, string]>
+              ).map(([op, label]) => (
+                <button
+                  key={op}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => void handleInteractionDeckOp(op, label)}
+                  className="btn-tonal h-7.5 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer disabled:opacity-45"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="text-[10.5px] font-bold uppercase tracking-wider ink-muted pt-1">
+              Phân quyền BHL &amp; Tự động phân công Tập luyện
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  ["resp_take_control", "Tự nắm quyền nhóm công việc"],
+                  ["resp_delegate_recommended", "Ủy quyền theo đề xuất"],
+                  ["auto_assign_coaches", "Trợ lý xếp HLV tập luyện"],
+                  ["auto_assign_individual_training", "Trợ lý xếp bài tập cá nhân"],
+                  ["take_control_general_training", "Tự nắm toàn bộ Lịch tập đội"],
+                  ["take_control_player_training", "Tự nắm toàn bộ Bài tập cá nhân"],
+                ] as Array<[InteractionActionOp, string]>
+              ).map(([op, label]) => (
+                <button
+                  key={op}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => void handleInteractionDeckOp(op, label)}
+                  className="btn-tonal h-7.5 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer disabled:opacity-45"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {nativeDeckTab === "scouting" && (
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  ["create_recruitment_focus", "Tạo Recruitment Focus"],
+                  ["create_recommended_focus", "Tạo Focus đề xuất AI"],
+                  ["edit_scouting_range", "Chỉnh tầm Tuyển trạch"],
+                  ["prioritise_scout_team", "Ưu tiên Scout đội"],
+                  ["cancel_scout_team", "Hủy Scout đội"],
+                  ["scouting_acknowledge", "Xác nhận Báo cáo Scout"],
+                  ["scouting_discard", "Bỏ qua Báo cáo Scout"],
+                  ["squad_planner_ask_assistant", "Trợ lý xếp Squad Planner"],
+                  ["squad_planner_copy", "Sao chép Squad Planner"],
+                  ["squad_planner_import", "Import từ Squad Planner"],
+                  ["training_confirm_schedule", "Xác nhận Lịch tập"],
+                  ["training_clear_schedule", "Xóa trắng Lịch tập"],
+                  ["training_create_custom", "Tạo Lịch tập tùy chỉnh"],
+                  ["training_save_custom", "Lưu Lịch tập tùy chỉnh"],
+                  ["training_delete_custom", "Xóa Lịch tập tùy chỉnh"],
+                  ["training_bulk_focus", "Đổi hàng loạt Focus tập"],
+                  ["training_bulk_position", "Đổi hàng loạt Vị trí tập"],
+                  ["training_bulk_oop", "Đổi hàng loạt Vai trò OOP"],
+                ] as Array<[ScoutingActionOp, string]>
+              ).map(([op, label]) => (
+                <button
+                  key={op}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => void handleScoutingDeckOp(op, label)}
+                  className="btn-tonal h-7.5 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer disabled:opacity-45"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+              <div className="surface-well rounded-xl p-2 flex flex-wrap items-center gap-1.5">
+                <span className="text-[10.5px] font-semibold ink-muted">
+                  Nhóm mục tiêu DoF:
+                </span>
+                <input
+                  type="text"
+                  value={dofGroupName}
+                  disabled={disabled}
+                  onChange={(e) => setDofGroupName(e.target.value)}
+                  placeholder="Tên nhóm DoF..."
+                  className="h-7 flex-1 min-w-[110px] surface-card rounded-lg px-2 text-[11px] ink-primary outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() =>
+                    void handleScoutingDeckOp("dof_create_group", "Tạo nhóm DoF", {
+                      name: dofGroupName.trim() || "Mục tiêu ưu tiên",
+                    })
+                  }
+                  className="bg-accent-soft text-accent h-7 px-2 rounded-lg text-[10.5px] font-bold cursor-pointer disabled:opacity-45"
+                >
+                  Tạo
+                </button>
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() =>
+                    void handleScoutingDeckOp("dof_rename_group", "Đổi tên nhóm DoF", {
+                      name: dofGroupName.trim() || "Mục tiêu ưu tiên",
+                    })
+                  }
+                  className="btn-tonal h-7 px-2 rounded-lg text-[10.5px] font-semibold cursor-pointer disabled:opacity-45"
+                >
+                  Đổi tên
+                </button>
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() =>
+                    void handleScoutingDeckOp("dof_delete_group", "Xóa nhóm DoF")
+                  }
+                  className="btn-ghost h-7 px-2 rounded-lg text-[10.5px] font-semibold text-rose-400 cursor-pointer disabled:opacity-45"
+                >
+                  Xóa
+                </button>
+              </div>
+
+              <div className="surface-well rounded-xl p-2 flex flex-wrap items-center gap-1.5">
+                <span className="text-[10.5px] font-semibold ink-muted">
+                  Cường độ tập (0–4):
+                </span>
+                <select
+                  value={trainIntensityVal}
+                  disabled={disabled}
+                  onChange={(e) => setTrainIntensityVal(e.target.value)}
+                  className="h-7 surface-card rounded-lg px-2 text-[11px] font-semibold ink-primary outline-none cursor-pointer"
+                >
+                  <option value="0">0 — Nghỉ (No Pitch)</option>
+                  <option value="1">1 — Nhẹ (Half)</option>
+                  <option value="2">2 — Bình thường</option>
+                  <option value="3">3 — Gấp đôi (Double)</option>
+                  <option value="4">4 — Tự động</option>
+                </select>
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() =>
+                    void handleScoutingDeckOp(
+                      "training_set_intensity",
+                      `Đặt cường độ tập (${trainIntensityVal})`,
+                      { value: Number(trainIntensityVal) }
+                    )
+                  }
+                  className="bg-accent-soft text-accent h-7 px-2.5 rounded-lg text-[10.5px] font-bold cursor-pointer disabled:opacity-45"
+                >
+                  Áp dụng lịch
+                </button>
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() =>
+                    void handleScoutingDeckOp(
+                      "training_bulk_intensity",
+                      `Đổi cường độ tập hàng loạt (${trainIntensityVal})`,
+                      { value: Number(trainIntensityVal) }
+                    )
+                  }
+                  className="btn-tonal h-7 px-2.5 rounded-lg text-[10.5px] font-semibold cursor-pointer disabled:opacity-45"
+                >
+                  Hàng loạt
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {nativeDeckTab === "transfers" && (
+          <div className="space-y-2">
+            <div className="text-[10.5px] ink-muted">
+              Điều khiển nhanh phiên đàm phán Chuyển nhượng / Hợp đồng đang mở trong FM27:
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  ["event_immediate_transfer", "Yêu cầu Chuyển nhượng ngay"],
+                  ["withdraw_transfer_offer", "Rút đề nghị Chuyển nhượng"],
+                  ["remove_loan_to_buy_fees", "Xóa toàn bộ phí Mua đứt"],
+                  ["remove_exchange_players", "Xóa toàn bộ Cầu thủ trao đổi"],
+                  ["withdraw_contract_neg", "Rút đàm phán Hợp đồng"],
+                  ["dof_negotiate_contract", "Giao DoF đàm phán HĐ"],
+                  ["event_set_for_release", "Đặt diện Thanh lý"],
+                  ["delay_one_week", "Hoãn chuyển nhượng 1 tuần"],
+                  ["delay_end_current_season", "Hoãn cuối mùa CLB hiện tại"],
+                  ["delay_end_new_season", "Hoãn cuối mùa CLB mới"],
+                  ["discard_all_agent_offers", "Xóa hết danh sách Agent chào hàng"],
+                ] as Array<[TransferActionOp, string]>
+              ).map(([op, label]) => (
+                <button
+                  key={op}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => void handleTransferDeckOp(op, label)}
+                  className="btn-tonal h-7.5 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer disabled:opacity-45"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </section>
   );

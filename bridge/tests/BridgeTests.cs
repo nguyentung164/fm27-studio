@@ -112,6 +112,7 @@ namespace BridgeTests
             TestSearchBucketQuotaHelper();
             TestGenderFlagHelper();
             TestGameToolsAndExtendedDbTables();
+            TestExtendedMultiTableRamAndNativeActions();
             TestGamePluginRealPeSelfResolution();
 
             Console.WriteLine($"BridgeTests summary: {_passed} passed, {_failed} failed (total {_passed + _failed})");
@@ -1614,6 +1615,13 @@ namespace BridgeTests
                 var b = BitConverter.GetBytes(value);
                 buf[off] = b[0];
                 buf[off + 1] = b[1];
+                WriteOps++;
+            }
+
+            public void WriteInt32(IntPtr address, int value)
+            {
+                if (!TryLocate(address, 4, out _, out var buf, out int off)) throw new InvalidOperationException();
+                Buffer.BlockCopy(BitConverter.GetBytes(value), 0, buf, off, 4);
                 WriteOps++;
             }
 
@@ -3230,7 +3238,253 @@ namespace BridgeTests
                 Check(layout.ActualNonPlayerTypeDescRva > 0, "Resolved ACTUAL_NON_PLAYER RTTI TD");
                 Check(layout.HumanNonPlayerTypeDescRva > 0, "Resolved HUMAN_NON_PLAYER RTTI TD");
                 Check(layout.PlayerAndNonPlayerTypeDescRva > 0, "Resolved ACTUAL_PLAYER_AND_NON_PLAYER RTTI TD");
+
+                // v7.0 Extended Multi-Table PE Self-Resolution checks on real game_plugin.dll
+                Console.WriteLine($"[PE Extended Tables] club=+0x{layout.ClubTableOffset:X}(vt=0x{layout.ClubDbTableVtableRva:X}) comp=+0x{layout.CompTableOffset:X}(vt=0x{layout.CompDbTableVtableRva:X}) nation=+0x{layout.NationTableOffset:X}(vt=0x{layout.NationDbTableVtableRva:X}) stadium=+0x{layout.StadiumTableOffset:X}(vt=0x{layout.StadiumDbTableVtableRva:X})");
+                Check(layout.HasClubTable, "Real PE resolved DATABASE_TABLE<CLUB>");
+                Equal(0x10, layout.ClubTableOffset, "ClubTableOffset == 0x10");
+                Equal(0x80, layout.ClubTableVecOffset, "ClubTableVecOffset == 0x80");
+                Equal(0x4DE88C8U, layout.ClubDbTableVtableRva, "ClubDbTableVtableRva == 0x4DE88C8");
+                Check(layout.ClubTypeDescRva > 0, "Resolved CLUB RTTI TD");
+                Check(layout.ClubFinanceTypeDescRva > 0, "Resolved CLUB_FINANCE RTTI TD");
+
+                Check(layout.HasCompTable, "Real PE resolved DATABASE_TABLE<COMP>");
+                Equal(0x18, layout.CompTableOffset, "CompTableOffset == 0x18");
+                Equal(0x80, layout.CompTableVecOffset, "CompTableVecOffset == 0x80");
+                Equal(0x4DE8938U, layout.CompDbTableVtableRva, "CompDbTableVtableRva == 0x4DE8938");
+                Check(layout.CompTypeDescRva > 0, "Resolved COMP RTTI TD");
+
+                Check(layout.HasNationTable, "Real PE resolved DATABASE_TABLE<NATION>");
+                Equal(0x28, layout.NationTableOffset, "NationTableOffset == 0x28");
+                Equal(0x80, layout.NationTableVecOffset, "NationTableVecOffset == 0x80");
+                Equal(0x4DE8A18U, layout.NationDbTableVtableRva, "NationDbTableVtableRva == 0x4DE8A18");
+                Check(layout.NationTypeDescRva > 0, "Resolved NATION RTTI TD");
+
+                Check(layout.HasStadiumTable, "Real PE resolved DATABASE_TABLE<STADIUM>");
+                Equal(0x80, layout.StadiumTableOffset, "StadiumTableOffset == 0x80");
+                Equal(0x80, layout.StadiumTableVecOffset, "StadiumTableVecOffset == 0x80");
+                Equal(0x4DE8E78U, layout.StadiumDbTableVtableRva, "StadiumDbTableVtableRva == 0x4DE8E78");
+                Check(layout.StadiumTypeDescRva > 0, "Resolved STADIUM RTTI TD");
             }
+        }
+
+        private static void TestExtendedMultiTableRamAndNativeActions()
+        {
+            // 1. ExtendedRamFieldRegistry parsing & alias coverage
+            Check(ExtendedRamFieldRegistry.TryParseEntityKind("club", out var kClub) && kClub == ExtendedRamEntityKind.Club, "Parse club kind");
+            Check(ExtendedRamFieldRegistry.TryParseEntityKind("nation", out var kNat) && kNat == ExtendedRamEntityKind.Nation, "Parse nation kind");
+            Check(ExtendedRamFieldRegistry.TryParseEntityKind("stadium", out var kStad) && kStad == ExtendedRamEntityKind.Stadium, "Parse stadium kind");
+            Check(ExtendedRamFieldRegistry.TryParseEntityKind("competition", out var kComp) && kComp == ExtendedRamEntityKind.Competition, "Parse competition kind");
+            Check(ExtendedRamFieldRegistry.TryParseEntityKind("person_ext", out var kPext) && kPext == ExtendedRamEntityKind.PersonExt, "Parse person_ext kind");
+            Check(!ExtendedRamFieldRegistry.TryParseEntityKind("bogus", out _), "Reject bogus entityKind");
+
+            Check(ExtendedRamFieldRegistry.TryResolveField(ExtendedRamEntityKind.Club, "balance", out var fBal) && fBal.Offset == 0x0C && fBal.Target == ExtendedRamFieldTarget.ClubFinancePtr, "Club balance spec");
+            Check(ExtendedRamFieldRegistry.TryResolveField(ExtendedRamEntityKind.Club, "ngân sách chuyển nhượng", out var fTb) && fTb.Key == "transfer_budget" && fTb.Offset == 0x7C4, "Club Vietnamese transfer budget alias");
+            Check(ExtendedRamFieldRegistry.TryResolveField(ExtendedRamEntityKind.Club, "training_facilities", out var fTf) && fTf.Offset == 0x120, "Club training_facilities spec");
+            Check(ExtendedRamFieldRegistry.TryResolveField(ExtendedRamEntityKind.Club, "reputation", out var fCrep) && fCrep.Target == ExtendedRamFieldTarget.MainTeamPtr && fCrep.Offset == 0xA8, "Club mainTeam reputation spec");
+            Check(ExtendedRamFieldRegistry.TryResolveField(ExtendedRamEntityKind.Nation, "youth_rating", out var fNyr) && fNyr.Offset == 0x86C, "Nation youth_rating spec");
+            Check(ExtendedRamFieldRegistry.TryResolveField(ExtendedRamEntityKind.Stadium, "covered", out var fCov) && fCov.Offset == 0xB6 && fCov.BitMask == 0x01, "Stadium covered bitmask spec");
+            Check(ExtendedRamFieldRegistry.TryResolveField(ExtendedRamEntityKind.Stadium, "undersoil_heating", out var fHeat) && fHeat.Offset == 0xB6 && fHeat.BitMask == 0x02, "Stadium undersoil_heating bitmask spec");
+            Check(ExtendedRamFieldRegistry.TryResolveField(ExtendedRamEntityKind.Competition, "reputation", out var fCompRep) && fCompRep.Offset == 0x188, "Comp reputation spec");
+            Check(ExtendedRamFieldRegistry.TryResolveField(ExtendedRamEntityKind.PersonExt, "dob_year", out var fDob) && fDob.Offset == 0x62 && fDob.Target == ExtendedRamFieldTarget.ActualPersonSubObj, "PersonExt dob_year spec");
+            Equal(200, ExtendedRamFieldRegistry.ClampValue(fNyr, 999), "Clamp Nation youth_rating max 200");
+            Equal(1, ExtendedRamFieldRegistry.ClampValue(fNyr, -5), "Clamp Nation youth_rating min 1");
+
+            // 2. Synthetic in-memory multi-table RAM batch tests (CLUB + NATION + STADIUM + COMP + PERSON_EXT)
+            var mem = new SyntheticRamAccessor();
+            long modBase = 0x180000000L;
+            mem.Allocate(modBase, 0x20000, readOnly: true); // Synthetic game_plugin.dll module space
+            long heap = 0x200000000L;
+            mem.Allocate(heap, 0x40000, readOnly: false); // Synthetic writable heap
+
+            var layout = new ResolvedGamePluginLayout
+            {
+                IsValid = true,
+                ImageBase = (ulong)modBase,
+                SizeOfImage = 0x20000,
+                DatabaseInstanceRva = 0x1000,
+                PersonTableOffset = 0x68,
+                PersonTableVecOffset = 0x80,
+                PersonDbTableVtableRva = 0x2000,
+                PlayingDataVtableRva = 0x2100,
+                ActualPlayerTypeDescRva = 0x3000,
+                ClubTableOffset = 0x10,
+                ClubTableVecOffset = 0x80,
+                ClubDbTableVtableRva = 0x2200,
+                ClubTypeDescRva = 0,
+                ClubFinanceTypeDescRva = 0,
+                CompTableOffset = 0x18,
+                CompTableVecOffset = 0x80,
+                CompDbTableVtableRva = 0x2300,
+                NationTableOffset = 0x28,
+                NationTableVecOffset = 0x80,
+                NationDbTableVtableRva = 0x2400,
+                StadiumTableOffset = 0x80,
+                StadiumTableVecOffset = 0x80,
+                StadiumDbTableVtableRva = 0x2500
+            };
+
+            // Helper to wire a synthetic DATABASE_TABLE<T> with 1 record
+            void WireTable(int tblOff, uint vtRva, long tblAddr, long vecAddr, long arrAddr, long recAddr, int dbIdx, uint uid)
+            {
+                mem.PutInt64(new IntPtr(modBase + layout.DatabaseInstanceRva + tblOff), tblAddr);
+                mem.PutInt64(new IntPtr(tblAddr), modBase + vtRva);
+                mem.PutInt64(new IntPtr(tblAddr + 0x80), vecAddr);
+                mem.PutInt64(new IntPtr(vecAddr), arrAddr);
+                mem.PutInt64(new IntPtr(vecAddr + 8), arrAddr + 8);
+                mem.PutInt64(new IntPtr(arrAddr), recAddr);
+                mem.PutInt32(new IntPtr(recAddr + 0x08), dbIdx);
+                mem.PutInt32(new IntPtr(recAddr + 0x0C), unchecked((int)uid));
+            }
+
+            // CLUB (uid=680): balance=10M, transfer=5M, training=14, rep=7500
+            long clubAddr = heap + 0x1000;
+            long clubFinAddr = heap + 0x2000;
+            long clubTeamsArr = heap + 0x3000;
+            long clubMainTeam = heap + 0x3100;
+            WireTable(layout.ClubTableOffset, layout.ClubDbTableVtableRva, heap + 0x0100, heap + 0x0200, heap + 0x0300, clubAddr, 0, 680);
+            mem.PutInt64(new IntPtr(clubAddr + 0x150), clubFinAddr);
+            mem.PutInt64(new IntPtr(clubAddr + 0x18), clubTeamsArr);
+            mem.PutInt64(new IntPtr(clubAddr + 0x20), clubTeamsArr + 8);
+            mem.PutInt64(new IntPtr(clubTeamsArr), clubMainTeam);
+            mem.PutInt32(new IntPtr(clubFinAddr + 0x0C), 10_000_000);
+            mem.PutInt32(new IntPtr(clubFinAddr + 0x7C4), 5_000_000);
+            mem.WriteByte(new IntPtr(clubAddr + 0x120), 14);
+            mem.WriteInt16(new IntPtr(clubMainTeam + 0xA8), 7500);
+
+            // NATION (uid=765): youth_rating=88, game_importance=2
+            long natAddr = heap + 0x4000;
+            WireTable(layout.NationTableOffset, layout.NationDbTableVtableRva, heap + 0x0400, heap + 0x0500, heap + 0x0600, natAddr, 0, 765);
+            mem.WriteInt16(new IntPtr(natAddr + 0x86C), 88);
+            mem.WriteByte(new IntPtr(natAddr + 0x87D), 2);
+
+            // STADIUM (uid=900): capacity=40000, flags=0x01 (covered=1, heating=0)
+            long stadAddr = heap + 0x6000;
+            WireTable(layout.StadiumTableOffset, layout.StadiumDbTableVtableRva, heap + 0x0700, heap + 0x0800, heap + 0x0900, stadAddr, 0, 900);
+            mem.PutInt32(new IntPtr(stadAddr + 0x7C), 40000);
+            mem.WriteByte(new IntPtr(stadAddr + 0xB6), 0x01);
+
+            // COMP (uid=11): reputation=8000, extraOfficials=0
+            long compAddr = heap + 0x7000;
+            WireTable(layout.CompTableOffset, layout.CompDbTableVtableRva, heap + 0x0A00, heap + 0x0B00, heap + 0x0C00, compAddr, 0, 11);
+            mem.WriteInt16(new IntPtr(compAddr + 0x188), 8000);
+            mem.WriteByte(new IntPtr(compAddr + 0xFB), 0);
+
+            // ACTUAL_PLAYER (uid=1001) + vbtable[2] -> ACTUAL_PERSON subobj (dob_year=1996, intl_caps=25)
+            long apFullObj = heap + 0x8000;
+            long personSubObj = apFullObj + 0x288;
+            long actualPersonSubObj = apFullObj + 0x300;
+            long personVt = modBase + 0x4000;
+            long personCol = modBase + 0x4100;
+            long vbTable = modBase + 0x4200;
+            mem.PutInt32(new IntPtr(personCol + 0), 1);
+            mem.PutInt32(new IntPtr(personCol + 4), 0x288);
+            mem.PutInt32(new IntPtr(personCol + 12), (int)layout.ActualPlayerTypeDescRva);
+            mem.PutInt64(new IntPtr(personVt - 8), personCol);
+            mem.PutInt32(new IntPtr(vbTable + 8), 0x300 - 0x08); // delta from vbptr(fullObj+8) to actualPerson(fullObj+0x300)
+            mem.PutInt64(new IntPtr(apFullObj + 0x08), vbTable);
+            mem.PutInt64(new IntPtr(apFullObj + 0x148), modBase + layout.PlayingDataVtableRva);
+            mem.PutInt64(new IntPtr(personSubObj), personVt);
+            mem.WriteInt16(new IntPtr(actualPersonSubObj + 0x60), 120); // dayOfYear
+            mem.WriteInt16(new IntPtr(actualPersonSubObj + 0x62), 1996); // dobYear
+            mem.WriteInt16(new IntPtr(actualPersonSubObj + 0x10C), 25); // intlCaps
+            WireTable(layout.PersonTableOffset, layout.PersonDbTableVtableRva, heap + 0x0D00, heap + 0x0E00, heap + 0x0F00, personSubObj, 0, 1001);
+
+            var engine = new HybridRamEngine(mem);
+            engine.InjectResolvedLayoutForTests(new IntPtr(modBase), layout);
+
+            Equal(1, engine.TryGetEntityCount(ExtendedRamEntityKind.Club), "Synthetic Club table count == 1");
+            Equal(1, engine.TryGetEntityCount(ExtendedRamEntityKind.Nation), "Synthetic Nation table count == 1");
+            Equal(1, engine.TryGetEntityCount(ExtendedRamEntityKind.Stadium), "Synthetic Stadium table count == 1");
+            Equal(1, engine.TryGetEntityCount(ExtendedRamEntityKind.Competition), "Synthetic Comp table count == 1");
+
+            // Club writes (~1ms)
+            var clubSum = engine.ExecuteExtendedEntityBatch(ExtendedRamEntityKind.Club, new List<ExtendedRamBatchRequestItem>
+            {
+                new ExtendedRamBatchRequestItem { Uid = 680, Field = "balance", Value = "250000000", Mode = "set" },
+                new ExtendedRamBatchRequestItem { Uid = 680, Field = "training_facilities", Value = "20", Mode = "set" },
+                new ExtendedRamBatchRequestItem { Uid = 680, Field = "reputation", Value = "9500", Mode = "set" }
+            }, false);
+            Check(clubSum.Ok && clubSum.Applied == 3, "Club extended RAM writes 3/3");
+            Equal(250_000_000, mem.ReadInt32(new IntPtr(clubFinAddr + 0x0C)), "Club balance updated in RAM");
+            Equal(20, (int)mem.ReadByte(new IntPtr(clubAddr + 0x120)), "Club training_facilities updated in RAM");
+            Equal(9500, (int)mem.ReadInt16(new IntPtr(clubMainTeam + 0xA8)), "Club main team reputation updated in RAM");
+
+            // Nation write (~1ms)
+            var natSum = engine.ExecuteExtendedEntityBatch(ExtendedRamEntityKind.Nation, new List<ExtendedRamBatchRequestItem>
+            {
+                new ExtendedRamBatchRequestItem { Uid = 765, Field = "youth_rating", Value = "200", Mode = "set" }
+            }, false);
+            Check(natSum.Ok && natSum.Applied == 1, "Nation extended RAM write 1/1");
+            Equal(200, (int)mem.ReadInt16(new IntPtr(natAddr + 0x86C)), "Nation youth_rating updated to 200");
+
+            // Stadium bitmask write: enable undersoil_heating (bit 1) while preserving covered (bit 0)!
+            var stadSum = engine.ExecuteExtendedEntityBatch(ExtendedRamEntityKind.Stadium, new List<ExtendedRamBatchRequestItem>
+            {
+                new ExtendedRamBatchRequestItem { Uid = 900, Field = "capacity", Value = "90000", Mode = "set" },
+                new ExtendedRamBatchRequestItem { Uid = 900, Field = "undersoil_heating", Value = "1", Mode = "set" }
+            }, false);
+            Check(stadSum.Ok && stadSum.Applied == 2, "Stadium extended RAM write 2/2");
+            Equal(90000, mem.ReadInt32(new IntPtr(stadAddr + 0x7C)), "Stadium capacity updated to 90000");
+            Equal(0x03, (int)mem.ReadByte(new IntPtr(stadAddr + 0xB6)), "Stadium flags preserved covered(0x01) + set heating(0x02) == 0x03");
+
+            // Comp write
+            var compSum = engine.ExecuteExtendedEntityBatch(ExtendedRamEntityKind.Competition, new List<ExtendedRamBatchRequestItem>
+            {
+                new ExtendedRamBatchRequestItem { Uid = 11, Field = "reputation", Value = "9999", Mode = "set" },
+                new ExtendedRamBatchRequestItem { Uid = 11, Field = "uses_extra_officials", Value = "true", Mode = "set" }
+            }, false);
+            Check(compSum.Ok && compSum.Applied == 2, "Comp extended RAM write 2/2");
+            Equal(9999, (int)mem.ReadInt16(new IntPtr(compAddr + 0x188)), "Comp reputation updated");
+            Equal(1, (int)mem.ReadByte(new IntPtr(compAddr + 0xFB)), "Comp uses_extra_officials updated");
+
+            // PersonExt: shift DOB year +4 (rejuvenate 4 years) + read-only rejection check
+            var pextSum = engine.ExecuteExtendedEntityBatch(ExtendedRamEntityKind.PersonExt, new List<ExtendedRamBatchRequestItem>
+            {
+                new ExtendedRamBatchRequestItem { Uid = 1001, Field = "dob_year", Value = "4", Mode = "add" },
+                new ExtendedRamBatchRequestItem { Uid = 1001, Field = "intl_caps", Value = "50", Mode = "enforce_min" }
+            }, false);
+            Check(pextSum.Ok && pextSum.Applied == 2, "PersonExt RAM write 2/2");
+            Equal(2000, (int)mem.ReadInt16(new IntPtr(actualPersonSubObj + 0x62)), "PersonExt dob_year shifted 1996 -> 2000");
+            Equal(50, (int)mem.ReadInt16(new IntPtr(actualPersonSubObj + 0x10C)), "PersonExt intl_caps enforced to 50");
+
+            // Read-only mode allows read, blocks write!
+            var roSum = engine.ExecuteExtendedEntityBatch(ExtendedRamEntityKind.Nation, new List<ExtendedRamBatchRequestItem>
+            {
+                new ExtendedRamBatchRequestItem { Uid = 765, Field = "youth_rating", Mode = "read" },
+                new ExtendedRamBatchRequestItem { Uid = 765, Field = "youth_rating", Value = "50", Mode = "set" }
+            }, true);
+            Equal(1, roSum.ReadCount, "Read-only mode allows extended RAM read");
+            Equal(0, roSum.Applied, "Read-only mode blocks extended RAM write");
+            Equal(1, roSum.FallbackNeeded, "Read-only blocked write counted in FallbackNeeded");
+            Equal(200, (int)mem.ReadInt16(new IntPtr(natAddr + 0x86C)), "Read-only mode left RAM untouched");
+
+            // 3. NativeActionsHelper validators (A.2, A.3, A.4, A.5) + route gate
+            Check(NativeActionsHelper.TryValidateTransferOp("immediate_transfer", out _), "Transfer op immediate_transfer");
+            Check(NativeActionsHelper.TryValidateTransferOp("persuade_agent", out _), "Transfer op persuade_agent");
+            Check(NativeActionsHelper.TryValidateTransferOp("discard_all_agent_offers", out _), "Transfer op discard_all_agent_offers");
+            Check(!NativeActionsHelper.TryValidateTransferOp("invalid_transfer_op", out _), "Rejects invalid transfer op");
+
+            Check(NativeActionsHelper.TryValidateInteractionOp("praise_performance", out _), "Interaction op praise_performance");
+            Check(NativeActionsHelper.TryValidateInteractionOp("team_meeting", out _), "Interaction op team_meeting");
+            Check(NativeActionsHelper.TryValidateInteractionOp("press_send_assistant", out _), "Interaction op press_send_assistant");
+            Check(NativeActionsHelper.TryValidateInteractionOp("bonus_league_high", out _), "Interaction op bonus_league_high");
+            Check(NativeActionsHelper.TryValidateInteractionOp("auto_assign_coaches", out _), "Interaction op auto_assign_coaches");
+            Check(!NativeActionsHelper.TryValidateInteractionOp("fake_op", out _), "Rejects invalid interaction op");
+
+            Check(NativeActionsHelper.TryValidateScoutingOp("debug_scout_player", out _), "Scouting op debug_scout_player");
+            Check(NativeActionsHelper.TryValidateScoutingOp("squad_planner_ask_assistant", out _), "Scouting op squad_planner_ask_assistant");
+            Check(NativeActionsHelper.TryValidateScoutingOp("call_up_national", out _), "Scouting op call_up_national");
+            Check(NativeActionsHelper.TryValidateScoutingOp("training_clear_schedule", out _), "Scouting op training_clear_schedule");
+            Check(!NativeActionsHelper.TryValidateScoutingOp("fake_scout", out _), "Rejects invalid scouting op");
+
+            Check(NativeActionsHelper.TryValidateWorldOp("mark_all_messages_read", out _), "World op mark_all_messages_read");
+            Check(NativeActionsHelper.TryValidateWorldOp("go_on_holiday", out _), "World op go_on_holiday");
+            Check(NativeActionsHelper.TryValidateWorldOp("apply_all_advice", out _), "World op apply_all_advice");
+            Check(NativeActionsHelper.TryValidateWorldOp("confirm_save_game", out _), "World op confirm_save_game");
+            Check(!NativeActionsHelper.TryValidateWorldOp("fake_world", out _), "Rejects invalid world op");
+
+            Check(BridgeController.IsNativeReadEndpointPath("/api/ram/tables/status"), "Read gate covers /api/ram/tables/status");
         }
     }
 }

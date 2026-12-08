@@ -700,6 +700,33 @@ namespace FM27StudioBridge
         public uint ActualNonPlayerTypeDescRva;
         public uint HumanNonPlayerTypeDescRva;
         public uint PlayerAndNonPlayerTypeDescRva;
+
+        // Extended multi-table RAM layout (v7.0 — CLUB, NATION, STADIUM, COMP)
+        public int ClubTableOffset;
+        public int ClubTableVecOffset;
+        public uint ClubDbTableVtableRva;
+        public uint ClubTypeDescRva;
+        public uint ClubFinanceTypeDescRva;
+
+        public int CompTableOffset;
+        public int CompTableVecOffset;
+        public uint CompDbTableVtableRva;
+        public uint CompTypeDescRva;
+
+        public int NationTableOffset;
+        public int NationTableVecOffset;
+        public uint NationDbTableVtableRva;
+        public uint NationTypeDescRva;
+
+        public int StadiumTableOffset;
+        public int StadiumTableVecOffset;
+        public uint StadiumDbTableVtableRva;
+        public uint StadiumTypeDescRva;
+
+        public bool HasClubTable => ClubDbTableVtableRva != 0 && ClubTableOffset >= 0 && ClubTableVecOffset > 0;
+        public bool HasCompTable => CompDbTableVtableRva != 0 && CompTableOffset >= 0 && CompTableVecOffset > 0;
+        public bool HasNationTable => NationDbTableVtableRva != 0 && NationTableOffset >= 0 && NationTableVecOffset > 0;
+        public bool HasStadiumTable => StadiumDbTableVtableRva != 0 && StadiumTableOffset >= 0 && StadiumTableVecOffset > 0;
     }
 
     internal static class GamePluginPeResolver
@@ -710,6 +737,17 @@ namespace FM27StudioBridge
         private const string RttiActualNonPlayer = ".?AVACTUAL_NON_PLAYER@db@@";
         private const string RttiHumanNonPlayer = ".?AVHUMAN_NON_PLAYER@db@@";
         private const string RttiPlayerAndNonPlayer = ".?AVACTUAL_PLAYER_AND_NON_PLAYER@db@@";
+
+        // Extended multi-table RTTI signatures
+        private const string RttiClubTable = ".?AV?$DATABASE_TABLE@VCLUB@db@@@db@@";
+        private const string RttiCompTable = ".?AV?$DATABASE_TABLE@VCOMP@db@@@db@@";
+        private const string RttiNationTable = ".?AV?$DATABASE_TABLE@VNATION@db@@@db@@";
+        private const string RttiStadiumTable = ".?AV?$DATABASE_TABLE@VSTADIUM@db@@@db@@";
+        private const string RttiClub = ".?AVCLUB@db@@";
+        private const string RttiClubFinance = ".?AVCLUB_FINANCE@db@@";
+        private const string RttiComp = ".?AVCOMP@db@@";
+        private const string RttiNation = ".?AVNATION@db@@";
+        private const string RttiStadium = ".?AVSTADIUM@db@@";
 
         public static ResolvedGamePluginLayout Resolve(IRamImageSource source)
         {
@@ -844,7 +882,16 @@ namespace FM27StudioBridge
                     RttiActualPlayer,
                     RttiActualNonPlayer,
                     RttiHumanNonPlayer,
-                    RttiPlayerAndNonPlayer
+                    RttiPlayerAndNonPlayer,
+                    RttiClubTable,
+                    RttiCompTable,
+                    RttiNationTable,
+                    RttiStadiumTable,
+                    RttiClub,
+                    RttiClubFinance,
+                    RttiComp,
+                    RttiNation,
+                    RttiStadium
                 };
                 var tdRvas = FindTypeDescriptors(source, smallDataSecs, wantedRtti);
                 if (!tdRvas.TryGetValue(RttiPersonTable, out uint personTableTdRva)
@@ -854,7 +901,7 @@ namespace FM27StudioBridge
                     || !tdRvas.TryGetValue(RttiHumanNonPlayer, out uint humanNonPlayerTdRva)
                     || !tdRvas.TryGetValue(RttiPlayerAndNonPlayer, out uint playerAndNonPlayerTdRva))
                 {
-                    layout.Error = $"Missing RTTI TypeDescriptors (found {tdRvas.Count}/6)";
+                    layout.Error = $"Missing core RTTI TypeDescriptors (found {tdRvas.Count}/{wantedRtti.Length})";
                     return layout;
                 }
 
@@ -862,6 +909,12 @@ namespace FM27StudioBridge
                 layout.ActualNonPlayerTypeDescRva = actualNonPlayerTdRva;
                 layout.HumanNonPlayerTypeDescRva = humanNonPlayerTdRva;
                 layout.PlayerAndNonPlayerTypeDescRva = playerAndNonPlayerTdRva;
+
+                tdRvas.TryGetValue(RttiClub, out layout.ClubTypeDescRva);
+                tdRvas.TryGetValue(RttiClubFinance, out layout.ClubFinanceTypeDescRva);
+                tdRvas.TryGetValue(RttiComp, out layout.CompTypeDescRva);
+                tdRvas.TryGetValue(RttiNation, out layout.NationTypeDescRva);
+                tdRvas.TryGetValue(RttiStadium, out layout.StadiumTypeDescRva);
 
                 // Step 2: Locate CompleteObjectLocators (offset==0) & vtable RVAs for DATABASE_TABLE<PERSON> and PLAYING_DATA
                 var rdataCandidates = new List<PeSectionInfo>();
@@ -908,7 +961,7 @@ namespace FM27StudioBridge
                 layout.PersonTableVecOffset = vecOff;
 
                 // Step 4: Walk ExceptionDir + CALL chain: fn1 (DATABASE::init_tables) -> fn2 (DATABASE::ctor) -> static DATABASE lea rcx,[rip+disp]
-                if (!TryFindFunctionStart(excBytes, ctorLeaRva, out uint fn1Start))
+                if (!TryFindFunctionBounds(excBytes, ctorLeaRva, out uint fn1Start, out uint fn1End))
                 {
                     layout.Error = $"ExceptionDir lookup failed for ctorLeaRva 0x{ctorLeaRva:X}";
                     return layout;
@@ -933,6 +986,18 @@ namespace FM27StudioBridge
                 }
 
                 layout.DatabaseInstanceRva = databaseRva;
+
+                // Step 5 (v7.0 Extended Multi-Table): Resolve CLUB, COMP, NATION, STADIUM tables inside DATABASE::init_tables (fn1Start..fn1End)
+                ResolveExtendedDatabaseTables(
+                    source,
+                    codeSec.Value,
+                    rdataCandidates,
+                    peImageBase,
+                    fn1Start,
+                    fn1End,
+                    tdRvas,
+                    layout);
+
                 layout.IsValid = true;
                 return layout;
             }
@@ -1150,7 +1215,13 @@ namespace FM27StudioBridge
 
         public static bool TryFindFunctionStart(byte[] excDirBytes, uint rva, out uint startRva)
         {
+            return TryFindFunctionBounds(excDirBytes, rva, out startRva, out _);
+        }
+
+        public static bool TryFindFunctionBounds(byte[] excDirBytes, uint rva, out uint startRva, out uint endRva)
+        {
             startRva = 0;
+            endRva = 0;
             if (excDirBytes == null || excDirBytes.Length < 12) return false;
             int lo = 0;
             int hi = (excDirBytes.Length / 12) - 1;
@@ -1165,10 +1236,131 @@ namespace FM27StudioBridge
                 else
                 {
                     startRva = begin;
+                    endRva = end;
                     return true;
                 }
             }
             return false;
+        }
+
+        private static void ResolveExtendedDatabaseTables(
+            IRamImageSource source,
+            PeSectionInfo codeSec,
+            List<PeSectionInfo> rdataCandidates,
+            ulong peImageBase,
+            uint fn1Start,
+            uint fn1End,
+            Dictionary<string, uint> tdRvas,
+            ResolvedGamePluginLayout layout)
+        {
+            if (fn1End <= fn1Start || fn1Start < codeSec.VirtualAddress) return;
+            uint fnLenU = fn1End - fn1Start;
+            if (fnLenU < 64 || fnLenU > 256 * 1024) return;
+            int fnLen = (int)fnLenU;
+
+            long fnPos = SectionStart(source, codeSec) + (fn1Start - codeSec.VirtualAddress);
+            byte[] fnBuf = new byte[fnLen];
+            if (!source.ReadBytes(fnPos, fnBuf, fnLen)) return;
+
+            TryResolveSingleTableInInitFn(
+                source, rdataCandidates, peImageBase, fnBuf, fn1Start, tdRvas, RttiClubTable,
+                out layout.ClubDbTableVtableRva, out layout.ClubTableOffset, out layout.ClubTableVecOffset);
+
+            TryResolveSingleTableInInitFn(
+                source, rdataCandidates, peImageBase, fnBuf, fn1Start, tdRvas, RttiCompTable,
+                out layout.CompDbTableVtableRva, out layout.CompTableOffset, out layout.CompTableVecOffset);
+
+            TryResolveSingleTableInInitFn(
+                source, rdataCandidates, peImageBase, fnBuf, fn1Start, tdRvas, RttiNationTable,
+                out layout.NationDbTableVtableRva, out layout.NationTableOffset, out layout.NationTableVecOffset);
+
+            TryResolveSingleTableInInitFn(
+                source, rdataCandidates, peImageBase, fnBuf, fn1Start, tdRvas, RttiStadiumTable,
+                out layout.StadiumDbTableVtableRva, out layout.StadiumTableOffset, out layout.StadiumTableVecOffset);
+        }
+
+        private static void TryResolveSingleTableInInitFn(
+            IRamImageSource source,
+            List<PeSectionInfo> rdataCandidates,
+            ulong peImageBase,
+            byte[] fnBuf,
+            uint fnStartRva,
+            Dictionary<string, uint> tdRvas,
+            string rttiName,
+            out uint vtRva,
+            out int tableOff,
+            out int vecOff)
+        {
+            vtRva = 0;
+            tableOff = -1;
+            vecOff = 0;
+
+            if (!tdRvas.TryGetValue(rttiName, out uint tdRva) || tdRva == 0) return;
+            uint colRva = FindPrimaryColRva(source, rdataCandidates, tdRva);
+            if (colRva == 0) return;
+            uint foundVt = FindVtableRvaByCol(source, rdataCandidates, peImageBase + colRva);
+            if (foundVt == 0) return;
+
+            int scanLimit = fnBuf.Length - 7;
+            for (int i = 0; i < scanLimit; i++)
+            {
+                byte rex = fnBuf[i];
+                if (rex != 0x48 && rex != 0x4C) continue;
+                if (fnBuf[i + 1] != 0x8D) continue;
+                if ((fnBuf[i + 2] & 0xC7) != 0x05) continue;
+
+                uint curRva = fnStartRva + (uint)i;
+                int disp = BitConverter.ToInt32(fnBuf, i + 3);
+                if ((long)curRva + 7L + disp != (long)foundVt) continue;
+
+                int foundVec = 0;
+                int foundTbl = -1;
+                int winEnd = Math.Min(fnBuf.Length - 8, i + 0x1A0);
+                for (int j = i + 7; j < winEnd; j++)
+                {
+                    byte b0 = fnBuf[j];
+                    if ((b0 == 0x48 || b0 == 0x4C) && fnBuf[j + 1] == 0x89)
+                    {
+                        byte modrm = fnBuf[j + 2];
+                        // mov [rdi + disp32], reg  (mod=10, rm=111 -> (modrm & 0xC7) == 0x87)
+                        if (foundVec == 0 && (modrm & 0xC7) == 0x87)
+                        {
+                            int d = BitConverter.ToInt32(fnBuf, j + 3);
+                            if (d >= 0x40 && d <= 0x200) foundVec = d;
+                        }
+                        // mov [rdi + disp8], reg   (mod=01, rm=111 -> (modrm & 0xC7) == 0x47)
+                        else if (foundVec == 0 && (modrm & 0xC7) == 0x47)
+                        {
+                            sbyte d = (sbyte)fnBuf[j + 3];
+                            if (d >= 0x40) foundVec = d;
+                        }
+                        // mov [rsi + disp8/disp32/0], rdi
+                        if (b0 == 0x48 && modrm == 0x3E)
+                        {
+                            foundTbl = 0;
+                            break;
+                        }
+                        if (b0 == 0x48 && modrm == 0x7E)
+                        {
+                            sbyte d = (sbyte)fnBuf[j + 3];
+                            if (d >= 0 && d <= 0x7F) { foundTbl = d; break; }
+                        }
+                        if (b0 == 0x48 && modrm == 0xBE)
+                        {
+                            int d = BitConverter.ToInt32(fnBuf, j + 3);
+                            if (d >= 0 && d <= 0x2000) { foundTbl = d; break; }
+                        }
+                    }
+                }
+
+                if (foundVec > 0 && foundTbl >= 0)
+                {
+                    vtRva = foundVt;
+                    tableOff = foundTbl;
+                    vecOff = foundVec;
+                    return;
+                }
+            }
         }
 
         private static bool TryFindUniqueCallSite(
@@ -1287,6 +1479,7 @@ namespace FM27StudioBridge
         IntPtr ReadPtr(IntPtr address);
         void WriteByte(IntPtr address, byte value);
         void WriteInt16(IntPtr address, short value);
+        void WriteInt32(IntPtr address, int value);
     }
 
     internal sealed class Win32RamAccessor : ILiveRamAccessor
@@ -1409,6 +1602,7 @@ namespace FM27StudioBridge
         public IntPtr ReadPtr(IntPtr address) => Marshal.ReadIntPtr(address);
         public void WriteByte(IntPtr address, byte value) => Marshal.WriteByte(address, value);
         public void WriteInt16(IntPtr address, short value) => Marshal.WriteInt16(address, value);
+        public void WriteInt32(IntPtr address, int value) => Marshal.WriteInt32(address, value);
     }
 
     // Per-scan ephemeral OS memory-region cache for read-only 119k RAM sweeps.
@@ -1558,6 +1752,7 @@ namespace FM27StudioBridge
         public IntPtr ReadPtr(IntPtr address) => _isWin32 ? Marshal.ReadIntPtr(address) : _inner.ReadPtr(address);
         public void WriteByte(IntPtr address, byte value) => _inner.WriteByte(address, value);
         public void WriteInt16(IntPtr address, short value) => _inner.WriteInt16(address, value);
+        public void WriteInt32(IntPtr address, int value) => _inner.WriteInt32(address, value);
     }
 
     internal struct ResolvedPersonRam
@@ -1704,7 +1899,7 @@ namespace FM27StudioBridge
         public int InjuryProneness;
     }
 
-    internal sealed class HybridRamEngine
+    internal sealed partial class HybridRamEngine
     {
         public const int FieldQuarantineThreshold = 2;
         public const int CircuitBreakerThreshold = 3;
@@ -2546,10 +2741,15 @@ namespace FM27StudioBridge
             }
 
             var session = rec.OwnerSession;
-            if (session == null || session.IsDisposed || session.Category != EntityCategory.Person)
+            if (session == null || session.IsDisposed)
             {
-                outcome.FallbackReason = "non_person_or_disposed_session";
+                outcome.FallbackReason = "disposed_session";
                 return false;
+            }
+
+            if (session.Category != EntityCategory.Person)
+            {
+                return TryWriteExtendedEntitySessionField(rec, requestedRawValue, out outcome);
             }
 
             if (session.DbIndex < 0 || session.Uid <= 0)

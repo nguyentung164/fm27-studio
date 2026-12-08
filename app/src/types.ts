@@ -1152,3 +1152,242 @@ export interface YouthBoostResponse {
   message?: string;
   error?: string;
 }
+
+// ---------------------------------------------------------------------------
+// FM27 Studio v7.0 Extended Multi-Table RAM Turbo & Native Actions (A.2–A.5 + Part B)
+// ---------------------------------------------------------------------------
+
+export type ExtendedRamEntityKind =
+  | "club"
+  | "nation"
+  | "stadium"
+  | "competition"
+  | "person_ext";
+
+export type ExtendedRamMode =
+  | "read"
+  | "set"
+  | "add"
+  | "enforce_min"
+  | "enforce_max";
+
+export interface RamTableSlotInfo {
+  ready: boolean;
+  count: number;
+  tableOffset: number;
+  vecOffset: number;
+}
+
+export interface RamTablesStatusResponse {
+  ok: boolean;
+  ready: boolean;
+  ramWritesDisabled?: boolean;
+  circuitOpen?: boolean;
+  resolutionMs?: number;
+  writes?: number;
+  tables: {
+    person?: RamTableSlotInfo;
+    club?: RamTableSlotInfo;
+    nation?: RamTableSlotInfo;
+    stadium?: RamTableSlotInfo;
+    competition?: RamTableSlotInfo;
+  };
+  supportedFields?: Record<string, string[]>;
+  error?: string;
+}
+
+export interface ExtendedRamBatchItem {
+  key?: string;
+  uid: number;
+  dbIndex?: number;
+  field: string;
+  value?: string | number | boolean;
+  mode?: ExtendedRamMode;
+}
+
+export interface ExtendedRamBatchItemResult {
+  key: string;
+  uid: number;
+  dbIndex: number;
+  field: string;
+  mode: string;
+  ok: boolean;
+  written: boolean;
+  skipped: boolean;
+  fallbackNeeded: boolean;
+  previousValue: string;
+  value: string;
+  error: string;
+}
+
+export interface ExtendedRamBatchResponse {
+  ok: boolean;
+  engine: string;
+  entityKind: string;
+  readCount: number;
+  applied: number;
+  skipped: number;
+  fallbackNeeded: number;
+  total: number;
+  elapsedMs: number;
+  error?: string;
+  results: ExtendedRamBatchItemResult[];
+}
+
+export type TransferActionOp =
+  | "immediate_transfer"
+  | "auto_extend_contract"
+  | "set_playing_time"
+  | "set_transfer_status"
+  | "remove_transfer_list"
+  | "remove_loan_list"
+  | "set_for_release"
+  | "set_dof_renewal"
+  | "move_club_squad"
+  | "move_to_affiliate"
+  | "move_to_child_affiliate"
+  | "available_reserves"
+  | "offer_trial"
+  | "loan_one_match"
+  | "make_buyback_offer"
+  | "allow_leave"
+  | "recall_holiday"
+  | "discipline_player"
+  | "persuade_agent"
+  | "ask_agent_renewal"
+  | "ask_agent_offer_clubs"
+  | "ask_intermediary"
+  | "ask_agent_interest"
+  | "event_immediate_transfer"
+  | "withdraw_transfer_offer"
+  | "remove_loan_to_buy_fees"
+  | "remove_exchange_players"
+  | "withdraw_contract_neg"
+  | "dof_negotiate_contract"
+  | "event_set_for_release"
+  | "delay_one_week"
+  | "delay_end_current_season"
+  | "delay_end_new_season"
+  | "discard_all_agent_offers";
+
+export type InteractionActionOp =
+  | "praise_performance"
+  | "praise_training"
+  | "praise_loan"
+  | "praise_conduct"
+  | "praise_international"
+  | "warn_performance"
+  | "warn_training"
+  | "warn_loan"
+  | "warn_conduct"
+  | "warn_remove_captaincy"
+  | "talk_unhappy_teammate"
+  | "rest_player"
+  | "talk_injury"
+  | "team_meeting"
+  | "select_captain"
+  | "select_vice_captain"
+  | "board_request"
+  | "request_increase_budgets"
+  | "request_affiliate"
+  | "request_senior_affiliate"
+  | "request_manager_contract"
+  | "quick_pick_captain"
+  | "quick_pick_penalty"
+  | "press_send_assistant"
+  | "press_no_comment"
+  | "press_storm_out"
+  | "press_early_exit"
+  | "propose_affiliate"
+  | "cancel_affiliate_proposal"
+  | "bonus_league_high"
+  | "bonus_league_normal"
+  | "bonus_league_low"
+  | "bonus_cup_high"
+  | "bonus_cup_normal"
+  | "bonus_cup_low"
+  | "bonus_continental_high"
+  | "bonus_continental_normal"
+  | "bonus_continental_low"
+  | "code_of_conduct_inc"
+  | "code_of_conduct_dec"
+  | "resp_take_control"
+  | "resp_delegate_recommended"
+  | "auto_assign_coaches"
+  | "auto_assign_individual_training"
+  | "take_control_general_training"
+  | "take_control_player_training";
+
+export type ScoutingActionOp =
+  | "debug_scout_player"
+  | "create_recruitment_focus"
+  | "edit_scouting_range"
+  | "quick_scout_club"
+  | "quick_scout_nation"
+  | "squad_planner_add_club"
+  | "squad_planner_add_nation"
+  | "call_up_national"
+  | "add_nation_shortlist"
+  | "remove_nation_shortlist"
+  | "offer_staff_national_job"
+  | "set_intl_instructions"
+  | "national_training_intensity"
+  | "commit_to_nation"
+  | "move_other_national_team"
+  | "prioritise_scout_player"
+  | "cancel_scout_player"
+  | "prioritise_scout_team"
+  | "cancel_scout_team"
+  | "scouting_acknowledge"
+  | "scouting_discard"
+  | "create_recommended_focus"
+  | "dof_create_group"
+  | "dof_delete_group"
+  | "dof_rename_group"
+  | "dof_add_target"
+  | "dof_remove_target"
+  | "squad_planner_ask_assistant"
+  | "squad_planner_copy"
+  | "squad_planner_import"
+  | "training_set_intensity"
+  | "training_clear_schedule"
+  | "training_confirm_schedule"
+  | "training_create_custom"
+  | "training_save_custom"
+  | "training_delete_custom"
+  | "training_bulk_intensity"
+  | "training_bulk_focus"
+  | "training_bulk_position"
+  | "training_bulk_oop"
+  | "training_set_availability";
+
+export type WorldActionOp =
+  | "go_on_holiday"
+  | "propose_friendly"
+  | "keep_retired_data"
+  | "export_team"
+  | "mark_all_messages_read"
+  | "mark_all_messages_unread"
+  | "continue_game"
+  | "force_continue_all"
+  | "break_processing"
+  | "confirm_arrange_friendly"
+  | "cancel_friendly"
+  | "confirm_detail_levels"
+  | "set_match_rules"
+  | "reset_iae_consumables"
+  | "trigger_pivotal_moment"
+  | "change_language"
+  | "import_shortlist"
+  | "confirm_save_game"
+  | "apply_all_advice"
+  | "acknowledge_all_advice";
+
+export interface NativeActionBatchResponse extends ActionResponse {
+  op?: string;
+  event?: string;
+  dispatched?: number;
+  scouted?: number;
+  failed?: number;
+  total?: number;
+}

@@ -4800,6 +4800,35 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                   )}
                   Tạo Shortlist
                 </button>
+                <button
+                  type="button"
+                  disabled={!connected || shortlistActionBusy !== null}
+                  onClick={async () => {
+                    if (!connected || shortlistActionBusy) return;
+                    setShortlistActionBusy("import");
+                    try {
+                      const res = await bridgeApi.runWorldAction({
+                        op: "import_shortlist",
+                      });
+                      if (res.ok) {
+                        onToast("Đã mở nhập Shortlist trong FM27", undefined, "success");
+                      } else {
+                        onToast("Không thể nhập Shortlist", res.error, "error");
+                      }
+                    } catch (err) {
+                      onToast(
+                        "Lỗi nhập Shortlist",
+                        err instanceof Error ? err.message : String(err),
+                        "error"
+                      );
+                    } finally {
+                      setShortlistActionBusy(null);
+                    }
+                  }}
+                  className="btn-tonal inline-flex items-center gap-1 h-7 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  Nhập Shortlist
+                </button>
               </div>
 
               {shortlistList.length > 0 && (
@@ -6412,29 +6441,218 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                   )}
 
                   {isClubMassSelection ? (
-                    /* -------- Club Mass Edit Actions -------- */
-                    <button
-                      type="button"
-                      disabled={massDisabled}
-                      title={!connected ? "Chưa kết nối FM27" : undefined}
-                      onClick={() =>
-                        runMassEdit({
-                          type: "club_boost_budget",
-                          amount: 100_000_000,
-                        })
-                      }
-                      className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
-                        effectiveMassBusy
-                          ? "disabled:cursor-wait"
-                          : "disabled:cursor-not-allowed"
-                      }`}
-                    >
-                      <Wallet className="w-3.5 h-3.5 text-accent shrink-0" />
-                      +100M Ngân sách
-                    </button>
+                    /* -------- Club Mass Edit Actions (IGE + ~1ms RAM Turbo!) -------- */
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={massDisabled}
+                        title={!connected ? "Chưa kết nối FM27" : undefined}
+                        onClick={() =>
+                          runMassEdit({
+                            type: "club_boost_budget",
+                            amount: 100_000_000,
+                          })
+                        }
+                        className={`btn-tonal inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                          effectiveMassBusy
+                            ? "disabled:cursor-wait"
+                            : "disabled:cursor-not-allowed"
+                        }`}
+                      >
+                        <Wallet className="w-3.5 h-3.5 text-accent shrink-0" />
+                        +100M Ngân sách
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={massDisabled}
+                        title="Cộng +200M Số dư & Quỹ CN trực tiếp qua RAM Turbo (~1ms)"
+                        onClick={async () => {
+                          const uids = selectedTargets
+                            .map((t) => t.uid)
+                            .filter((u): u is number => typeof u === "number" && u > 0);
+                          if (uids.length === 0) return;
+                          try {
+                            const items = uids.flatMap((uid) => [
+                              { uid, field: "balance", mode: "add" as const, value: 200_000_000 },
+                              { uid, field: "transfer_budget", mode: "add" as const, value: 200_000_000 },
+                            ]);
+                            const res = await bridgeApi.ramEntityBatch({
+                              entityKind: "club",
+                              items,
+                            });
+                            if (res.ok) {
+                              onToast(
+                                `⚡ +200M RAM Turbo (${res.elapsedMs}ms)`,
+                                `Đã ghi ${res.applied} chỉ số tài chính cho ${uids.length} CLB`,
+                                "success"
+                              );
+                            } else {
+                              onToast("RAM Turbo CLB thất bại", res.error, "error");
+                            }
+                          } catch (e) {
+                            onToast("Lỗi RAM Turbo CLB", e instanceof Error ? e.message : String(e), "error");
+                          }
+                        }}
+                        className="bg-accent-soft text-accent inline-flex items-center gap-1 h-8 px-2.5 rounded-[9px] text-[12px] font-bold cursor-pointer whitespace-nowrap disabled:opacity-50"
+                      >
+                        <Zap className="w-3.5 h-3.5 shrink-0" />
+                        +200M (RAM 1ms)
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={massDisabled}
+                        title="Đẩy toàn bộ Cơ sở tập luyện, Đào tạo trẻ, Tuyển mộ trẻ, Thương mại lên 20/20 qua RAM (~1ms)"
+                        onClick={async () => {
+                          const uids = selectedTargets
+                            .map((t) => t.uid)
+                            .filter((u): u is number => typeof u === "number" && u > 0);
+                          if (uids.length === 0) return;
+                          try {
+                            const facFields = [
+                              "training_facilities",
+                              "youth_facilities",
+                              "junior_coaching",
+                              "youth_recruitment",
+                              "corporate_facilities",
+                              "club_morale",
+                            ];
+                            const items = uids.flatMap((uid) =>
+                              facFields.map((field) => ({
+                                uid,
+                                field,
+                                mode: "set" as const,
+                                value: 20,
+                              }))
+                            );
+                            const res = await bridgeApi.ramEntityBatch({
+                              entityKind: "club",
+                              items,
+                            });
+                            if (res.ok) {
+                              onToast(
+                                `⚡ Max Cơ sở vật chất 20/20 (${res.elapsedMs}ms)`,
+                                `Đã nâng cấp ${uids.length} CLB (${res.applied} trường ghi trực tiếp RAM)`,
+                                "success"
+                              );
+                            } else {
+                              onToast("RAM Turbo Cơ sở vật chất thất bại", res.error, "error");
+                            }
+                          } catch (e) {
+                            onToast("Lỗi RAM Turbo CLB", e instanceof Error ? e.message : String(e), "error");
+                          }
+                        }}
+                        className="btn-tonal inline-flex items-center gap-1 h-8 px-2.5 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50"
+                      >
+                        <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        Max Cơ sở 20/20 (RAM)
+                      </button>
+                    </div>
                   ) : (
                     /* -------- Person (Player / Staff) Grouped Mass Edit Dropdowns -------- */
                     <>
+                      <button
+                        type="button"
+                        disabled={massDisabled}
+                        title="Mở khóa 100% báo cáo Scout tức thì cho các cầu thủ đang chọn"
+                        onClick={async () => {
+                          const refKeys = selectedTargets
+                            .map((t) => t.refKey)
+                            .filter(Boolean);
+                          if (refKeys.length === 0) return;
+                          try {
+                            const res = await bridgeApi.runScoutingAction({
+                              op: "debug_scout_player",
+                              refKeys,
+                            });
+                            if (res.ok) {
+                              onToast(
+                                "Instant Scout hoàn tất",
+                                `Đã mở báo cáo Scout cho ${res.scouted ?? refKeys.length} cầu thủ`,
+                                "success"
+                              );
+                            } else {
+                              onToast("Instant Scout thất bại", res.error, "error");
+                            }
+                          } catch (e) {
+                            onToast("Lỗi Instant Scout", e instanceof Error ? e.message : String(e), "error");
+                          }
+                        }}
+                        className="btn-tonal inline-flex items-center gap-1 h-8 px-2.5 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50"
+                      >
+                        <Eye className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+                        <span>Instant Scout</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={massDisabled}
+                        title="Thêm các cầu thủ đang chọn vào Squad Planner CLB"
+                        onClick={async () => {
+                          const refKeys = selectedTargets
+                            .map((t) => t.refKey)
+                            .filter(Boolean);
+                          if (refKeys.length === 0) return;
+                          try {
+                            const res = await bridgeApi.runScoutingAction({
+                              op: "squad_planner_add_club",
+                              refKeys,
+                            });
+                            if (res.ok) {
+                              onToast(
+                                "Đã thêm vào Squad Planner CLB",
+                                `${res.dispatched ?? refKeys.length} cầu thủ`,
+                                "success"
+                              );
+                            } else {
+                              onToast("Lỗi Squad Planner", res.error, "error");
+                            }
+                          } catch (e) {
+                            onToast("Lỗi Squad Planner", e instanceof Error ? e.message : String(e), "error");
+                          }
+                        }}
+                        className="btn-tonal inline-flex items-center gap-1 h-8 px-2.5 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50"
+                      >
+                        <Users className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                        <span>Planner CLB</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={massDisabled}
+                        title="Trẻ hóa -2 tuổi tức thì qua C++ RAM Turbo (~1ms)"
+                        onClick={async () => {
+                          const uids = selectedTargets
+                            .map((t) => t.uid)
+                            .filter((u): u is number => typeof u === "number" && u > 0);
+                          if (uids.length === 0) return;
+                          try {
+                            const res = await bridgeApi.ramPersonExtended({
+                              uids,
+                              field: "dob_year",
+                              mode: "add",
+                              value: 2,
+                            });
+                            if (res.ok) {
+                              onToast(
+                                `⚡ Trẻ hóa -2 tuổi (${res.elapsedMs}ms RAM)`,
+                                `Đã trẻ hóa ${res.applied}/${uids.length} người`,
+                                "success"
+                              );
+                            } else {
+                              onToast("Trẻ hóa RAM thất bại", res.error, "error");
+                            }
+                          } catch (e) {
+                            onToast("Lỗi Trẻ hóa RAM", e instanceof Error ? e.message : String(e), "error");
+                          }
+                        }}
+                        className="btn-tonal inline-flex items-center gap-1 h-8 px-2.5 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50"
+                      >
+                        <CalendarPlus className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        <span>-2 tuổi (RAM)</span>
+                      </button>
+
                       {/* Grouped Tăng lực Portal Dropdown */}
                       <div ref={boostMenuRef} className="relative">
                         <button
