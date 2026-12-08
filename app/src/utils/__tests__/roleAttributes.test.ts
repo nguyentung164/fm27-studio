@@ -12,6 +12,7 @@ import {
   getRolesForPosition,
   matchFieldToAttrKey,
   pickBestRoleForPosition,
+  rankRolesForPosition,
 } from "../roleAttributes";
 
 function makeField(
@@ -49,7 +50,11 @@ describe("roleAttributes — FM27 Position & Role Highlight Catalog", () => {
         expect(overlap).toEqual([]);
       }
     }
-    expect(EDITOR_ROLE_PROFILES.length).toBeGreaterThanOrEqual(45);
+    expect(EDITOR_ROLE_PROFILES.length).toBeGreaterThanOrEqual(55);
+    // Ensure no duplicate English parenthetical text inside nameVi
+    for (const r of EDITOR_ROLE_PROFILES) {
+      expect(r.nameVi.toLowerCase()).not.toContain(r.nameEn.toLowerCase());
+    }
   });
 
   it("matches ALL 47 live FM27 Vietnamese attribute names accurately", () => {
@@ -184,6 +189,15 @@ describe("roleAttributes — FM27 Position & Role Highlight Catalog", () => {
     const bestSt = pickBestRoleForPosition("ST", strikerFields, (f) => f.value);
     expect(["st_af", "st_poacher", "st_chf"]).toContain(bestSt.id);
     expect(bestSt.id).not.toBe("st_tf");
+
+    const ranked = rankRolesForPosition("ST", strikerFields, (f) => f.value);
+    expect(ranked.length).toBe(getRolesForPosition("ST").length);
+    // Last entry is always the overview, and specific roles are sorted descending by score
+    expect(ranked[ranked.length - 1].isOverview).toBe(true);
+    expect(ranked[0].isBestMatch).toBe(true);
+    for (let i = 1; i < ranked.length - 1; i++) {
+      expect(ranked[i - 1].fit.score).toBeGreaterThanOrEqual(ranked[i].fit.score);
+    }
   });
 
   it("maps Hero Top Role labels cleanly to EditorRoleProfiles", () => {

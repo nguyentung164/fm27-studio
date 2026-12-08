@@ -90,8 +90,8 @@ import {
   EDITOR_POSITIONS,
   findRoleProfileForHeroLabel,
   getRoleProfileById,
-  getRolesForPosition,
   pickBestRoleForPosition,
+  rankRolesForPosition,
   type AttrHighlightTier,
   type EditorPositionCode,
 } from "../utils/roleAttributes";
@@ -1018,6 +1018,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   const [highlightPos, setHighlightPos] = useState<EditorPositionCode | null>(null);
   const [highlightRoleId, setHighlightRoleId] = useState<string | null>(null);
   const [highlightMuted, setHighlightMuted] = useState(false);
+  const [showRolePicker, setShowRolePicker] = useState(false);
 
   const refYear = useMemo(() => {
     const trimmed = (gameDate ?? "").trim();
@@ -1034,6 +1035,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   const boostMenuRef = useRef<HTMLDivElement | null>(null);
   const transferMenuRef = useRef<HTMLDivElement | null>(null);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const rolePickerRef = useRef<HTMLDivElement | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tabsRef = useRef<EditorTabDef[]>(tabs);
   tabsRef.current = tabs;
@@ -1171,6 +1173,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     setSimilarModalOpen(false);
     setHighlightPos(null);
     setHighlightRoleId(null);
+    setShowRolePicker(false);
 
     const matched = initialSubTab
       ? tabsRef.current.find((t) => t.id === initialSubTab || t.key === initialSubTab)
@@ -1260,8 +1263,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     });
   }, [entity]);
 
-  // Dismiss Hero action popovers (Boost, Transfer, Extended Actions) on outside click or Escape
-  const hasHeroPopoverOpen = showBoostMenu || showTransferMenu || showMoreActions;
+  // Dismiss Hero action popovers & Role Picker on outside click or Escape
+  const hasHeroPopoverOpen =
+    showBoostMenu || showTransferMenu || showMoreActions || showRolePicker;
   useEffect(() => {
     if (!hasHeroPopoverOpen) return;
     const onMouseDown = (e: MouseEvent) => {
@@ -1280,6 +1284,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         setShowMoreActions(false);
         setConfirmDangerAction(null);
       }
+      if (showRolePicker && rolePickerRef.current && !rolePickerRef.current.contains(target)) {
+        setShowRolePicker(false);
+      }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return;
@@ -1287,6 +1294,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         setShowBoostMenu(false);
         setShowTransferMenu(false);
         setShowMoreActions(false);
+        setShowRolePicker(false);
         setConfirmDangerAction(null);
       }
     };
@@ -1296,7 +1304,13 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       document.removeEventListener("mousedown", onMouseDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [hasHeroPopoverOpen, showBoostMenu, showTransferMenu, showMoreActions]);
+  }, [
+    hasHeroPopoverOpen,
+    showBoostMenu,
+    showTransferMenu,
+    showMoreActions,
+    showRolePicker,
+  ]);
 
   // Dismiss Preset tray, Diff preview, Enum dropdown, Transfer, Swap, DB Picker & Nickname modals on Escape ([L2])
   const hasClosableOverlay =
@@ -1849,8 +1863,8 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     playerNaturalPositions[0]?.code ?? (isGk ? "GK" : "ST");
   const effectiveHighlightPos: EditorPositionCode | null =
     isPlayer && !highlightMuted ? highlightPos ?? defaultHighlightPos : null;
-  const availableRolesForPos = effectiveHighlightPos
-    ? getRolesForPosition(effectiveHighlightPos)
+  const rankedRolesForPos = effectiveHighlightPos
+    ? rankRolesForPosition(effectiveHighlightPos, entity.fields, getValue)
     : [];
   const requestedRoleProfile = getRoleProfileById(highlightRoleId);
   const activeRoleProfile = effectiveHighlightPos
@@ -1860,6 +1874,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     : null;
   const activeRoleFit = activeRoleProfile
     ? computeRoleHighlightFit(entity.fields, getValue, activeRoleProfile)
+    : null;
+  const activePosMeta = effectiveHighlightPos
+    ? EDITOR_POSITIONS.find((p) => p.code === effectiveHighlightPos) ?? null
     : null;
 
   const entityKindLabel = isClub
@@ -6554,7 +6571,10 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => setHighlightMuted(true)}
+                    onClick={() => {
+                      setHighlightMuted(true);
+                      setShowRolePicker(false);
+                    }}
                     className={`h-6 px-2 rounded-md text-[10.5px] font-semibold transition cursor-pointer shrink-0 ${
                       highlightMuted
                         ? "bg-accent-soft text-accent font-bold"
@@ -6581,6 +6601,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                         key={pos.code}
                         type="button"
                         onClick={() => {
+                          setShowRolePicker(false);
                           if (isSelected) {
                             setHighlightMuted(true);
                           } else {
@@ -6614,6 +6635,15 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                           />
                         )}
                         <span>{pos.shortLabel}</span>
+                        {nat && (
+                          <span
+                            className={`text-[9.5px] tabular-nums ${
+                              isSelected ? "opacity-85" : "ink-muted"
+                            }`}
+                          >
+                            {nat.rating}
+                          </span>
+                        )}
                       </button>
                     );
                   })}
@@ -6669,36 +6699,232 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 const roleKeyEditable = displayedEditableAttrs.filter(
                   (f) => classifyFieldForRole(f, activeRoleProfile) === "key"
                 );
+                const fitScoreTone = (score: number) => {
+                  if (score >= 80) {
+                    return {
+                      text: dark ? "text-emerald-400" : "text-emerald-600",
+                      pill: dark
+                        ? "bg-emerald-500/15 text-emerald-300"
+                        : "bg-emerald-500/14 text-emerald-700",
+                      bar: dark ? "#34d399" : "#10b981",
+                    };
+                  }
+                  if (score >= 68) {
+                    return {
+                      text: dark ? "text-sky-400" : "text-sky-600",
+                      pill: dark
+                        ? "bg-sky-500/15 text-sky-300"
+                        : "bg-sky-500/14 text-sky-700",
+                      bar: dark ? "#38bdf8" : "#0284c7",
+                    };
+                  }
+                  if (score >= 55) {
+                    return {
+                      text: dark ? "text-amber-400" : "text-amber-600",
+                      pill: dark
+                        ? "bg-amber-500/15 text-amber-300"
+                        : "bg-amber-500/14 text-amber-700",
+                      bar: dark ? "#fbbf24" : "#d97706",
+                    };
+                  }
+                  return {
+                    text: "ink-muted",
+                    pill: "surface-elevated ink-muted",
+                    bar: dark ? "rgba(148,163,184,0.45)" : "rgba(100,116,139,0.45)",
+                  };
+                };
+
+                const activeTone = fitScoreTone(activeRoleFit.score);
+
                 return (
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                     <div className="flex flex-wrap items-center gap-2 min-w-0">
-                      <label className="text-[10.5px] font-semibold uppercase tracking-wider ink-muted shrink-0">
+                      <span className="text-[10.5px] font-semibold uppercase tracking-wider ink-muted shrink-0">
                         Vai trò
-                      </label>
-                      <select
-                        aria-label="Chọn vai trò để tô màu chỉ số"
-                        value={activeRoleProfile.id}
-                        onChange={(e) => setHighlightRoleId(e.target.value)}
-                        className="surface-well h-7 px-2.5 rounded-lg text-[11.5px] font-semibold ink-primary outline-none cursor-pointer max-w-[280px]"
-                      >
-                        {availableRolesForPos.map((r) => (
-                          <option key={r.id} value={r.id}>
-                            {r.code} · {r.nameVi} ({r.nameEn})
-                          </option>
-                        ))}
-                      </select>
+                      </span>
 
+                      {/* Custom Zero-Border Frosted-Glass Role Selector */}
+                      <div ref={rolePickerRef} className="relative">
+                        <button
+                          type="button"
+                          onClick={() => setShowRolePicker((o) => !o)}
+                          aria-label="Chọn vai trò để tô màu chỉ số"
+                          aria-haspopup="listbox"
+                          aria-expanded={showRolePicker}
+                          className={`h-8 pl-1.5 pr-2.5 rounded-xl inline-flex items-center gap-2 transition cursor-pointer ${
+                            showRolePicker
+                              ? "surface-elevated"
+                              : "surface-well hover:bg-[var(--bg-elevated)]"
+                          }`}
+                        >
+                          <span className="px-1.5 py-0.5 rounded-md bg-accent-soft text-accent text-[10.5px] font-bold tracking-wide shrink-0">
+                            {activeRoleProfile.code}
+                          </span>
+                          <span className="text-[12px] font-semibold ink-primary truncate max-w-[185px]">
+                            {activeRoleProfile.nameVi}
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded-full text-[10.5px] font-bold tabular-nums shrink-0 ${activeTone.pill}`}
+                          >
+                            {activeRoleFit.score}%
+                          </span>
+                          <ChevronDown
+                            className={`w-3.5 h-3.5 ink-muted transition-transform shrink-0 ${
+                              showRolePicker ? "rotate-180" : ""
+                            }`}
+                          />
+                        </button>
+
+                        {showRolePicker && (
+                          <div
+                            role="listbox"
+                            aria-label="Danh sách vai trò theo vị trí"
+                            className="surface-modal absolute left-0 top-9.5 z-40 w-[392px] max-w-[calc(100vw-2rem)] rounded-2xl p-2 animate-enter"
+                          >
+                            <div className="px-2 pb-1.5 flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="text-[11px] font-bold uppercase tracking-wider ink-primary truncate">
+                                  {activePosMeta
+                                    ? `${activePosMeta.shortLabel} · ${activePosMeta.nameVi}`
+                                    : effectiveHighlightPos}
+                                </span>
+                                {activePosMeta && (
+                                  <span className="text-[10px] font-semibold ink-muted">
+                                    ({activePosMeta.fmLabel})
+                                  </span>
+                                )}
+                              </div>
+                              <span className="text-[10px] font-medium ink-muted shrink-0">
+                                Xếp theo % phù hợp
+                              </span>
+                            </div>
+
+                            <div className="max-h-[340px] overflow-y-auto space-y-0.5 pr-0.5">
+                              {rankedRolesForPos.map((item) => {
+                                const isCurrent = item.profile.id === activeRoleProfile.id;
+                                const tone = fitScoreTone(item.fit.score);
+                                return (
+                                  <React.Fragment key={item.profile.id}>
+                                    {item.isOverview && (
+                                      <div className="px-2.5 pt-2 pb-0.5 text-[9.5px] font-bold uppercase tracking-wider ink-muted">
+                                        Tổng quan vị trí
+                                      </div>
+                                    )}
+                                    <button
+                                      type="button"
+                                      role="option"
+                                      aria-selected={isCurrent}
+                                      onClick={() => {
+                                        setHighlightRoleId(item.profile.id);
+                                        setShowRolePicker(false);
+                                      }}
+                                      className={`w-full text-left px-2 py-2 rounded-xl transition cursor-pointer flex items-center gap-2.5 ${
+                                        isCurrent
+                                          ? "bg-accent-soft"
+                                          : "row-interactive"
+                                      }`}
+                                    >
+                                      {/* Role Code Anchor Badge */}
+                                      <span
+                                        className={`w-11 h-7 rounded-lg flex items-center justify-center text-[10.5px] font-bold tracking-wide shrink-0 ${
+                                          isCurrent
+                                            ? "bg-accent"
+                                            : "surface-elevated ink-secondary"
+                                        }`}
+                                      >
+                                        {item.profile.code}
+                                      </span>
+
+                                      {/* Vietnamese + English + Counts */}
+                                      <div className="flex-1 min-w-0">
+                                        <div className="flex items-center gap-1.5 min-w-0">
+                                          <span
+                                            className={`text-[12px] font-semibold truncate ${
+                                              isCurrent ? "text-accent" : "ink-primary"
+                                            }`}
+                                          >
+                                            {item.profile.nameVi}
+                                          </span>
+                                          {item.isBestMatch && (
+                                            <span
+                                              className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold leading-none shrink-0 ${
+                                                dark
+                                                  ? "bg-emerald-500/18 text-emerald-300"
+                                                  : "bg-emerald-500/16 text-emerald-800"
+                                              }`}
+                                            >
+                                              Gợi ý nhất
+                                            </span>
+                                          )}
+                                        </div>
+                                        <div className="text-[10.5px] ink-muted flex items-center gap-1.5 truncate mt-0.5">
+                                          <span className="truncate">
+                                            {item.profile.nameEn}
+                                          </span>
+                                          <span>·</span>
+                                          <span className="tabular-nums shrink-0">
+                                            {item.fit.matchedKey} chính · {item.fit.matchedPref} phụ
+                                          </span>
+                                        </div>
+                                      </div>
+
+                                      {/* Live Suitability % + Mini Tonal Bar + Check */}
+                                      <div className="shrink-0 flex items-center gap-2">
+                                        <div className="w-[68px] flex flex-col items-end">
+                                          <div className="flex items-baseline gap-1">
+                                            <span
+                                              className={`text-[12.5px] font-bold tabular-nums leading-none ${tone.text}`}
+                                            >
+                                              {item.fit.score}%
+                                            </span>
+                                            {item.fit.keyAvg > 0 && (
+                                              <span className="text-[9.5px] font-medium tabular-nums ink-muted leading-none">
+                                                {item.fit.keyAvg}
+                                              </span>
+                                            )}
+                                          </div>
+                                          <div className="w-full h-1.5 rounded-full surface-well overflow-hidden mt-1">
+                                            <div
+                                              className="h-full rounded-full transition-all"
+                                              style={{
+                                                width: `${Math.max(4, Math.min(100, item.fit.score))}%`,
+                                                backgroundColor: tone.bar,
+                                              }}
+                                            />
+                                          </div>
+                                        </div>
+                                        <Check
+                                          className={`w-3.5 h-3.5 shrink-0 ${
+                                            isCurrent ? "text-accent opacity-100" : "opacity-0"
+                                          }`}
+                                        />
+                                      </div>
+                                    </button>
+                                  </React.Fragment>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Compact Key / Preferable Average Capsule */}
                       <span
-                        className="surface-elevated h-6 px-2 rounded-full inline-flex items-center gap-1.5 text-[10.5px] font-semibold ink-secondary tabular-nums"
-                        title={`Trung bình Chính: ${activeRoleFit.keyAvg}/20 · Trung bình Phụ: ${activeRoleFit.prefAvg}/20`}
+                        className="surface-elevated h-7 px-2.5 rounded-xl inline-flex items-center gap-2 text-[10.5px] font-semibold ink-secondary tabular-nums"
+                        title={`Trung bình chỉ số Chính: ${activeRoleFit.keyAvg}/20 · Trung bình chỉ số Phụ: ${activeRoleFit.prefAvg}/20`}
                       >
-                        <span>Phù hợp</span>
-                        <span className="text-accent font-bold">
-                          {activeRoleFit.score}%
+                        <span className="inline-flex items-center gap-1">
+                          <span className="ink-muted">TB Chính</span>
+                          <span className={dark ? "text-emerald-300 font-bold" : "text-emerald-700 font-bold"}>
+                            {activeRoleFit.keyAvg}
+                          </span>
                         </span>
-                        {activeRoleFit.keyAvg > 0 && (
-                          <span className="ink-muted">
-                            · TB Chính {activeRoleFit.keyAvg}
+                        {activeRoleFit.prefAvg > 0 && (
+                          <span className="inline-flex items-center gap-1">
+                            <span className="ink-muted">· Phụ</span>
+                            <span className={dark ? "text-sky-300 font-bold" : "text-sky-700 font-bold"}>
+                              {activeRoleFit.prefAvg}
+                            </span>
                           </span>
                         )}
                       </span>

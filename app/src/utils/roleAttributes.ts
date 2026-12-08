@@ -51,6 +51,13 @@ export interface RoleHighlightFit {
   matchedPref: number;
 }
 
+export interface RankedRoleOption {
+  profile: EditorRoleProfile;
+  fit: RoleHighlightFit;
+  isOverview: boolean;
+  isBestMatch: boolean;
+}
+
 export const EDITOR_POSITIONS: readonly EditorPositionMeta[] = [
   { code: "GK", shortLabel: "GK", fmLabel: "GK", nameVi: "Thủ môn" },
   { code: "CB", shortLabel: "CB", fmLabel: "DC", nameVi: "Trung vệ" },
@@ -167,6 +174,23 @@ export const EDITOR_ROLE_PROFILES: readonly EditorRoleProfile[] = [
       "positioning",
       "agility",
     ],
+  },
+  {
+    id: "gk_nn",
+    code: "NNGK",
+    position: "GK",
+    nameVi: "Thủ môn chơi an toàn",
+    nameEn: "No-Nonsense Goalkeeper",
+    keyAttrs: [
+      "aerialReach",
+      "commandOfArea",
+      "handling",
+      "reflexes",
+      "concentration",
+      "positioning",
+      "agility",
+    ],
+    preferredAttrs: ["communication", "kicking", "oneOnOnes", "bravery", "decisions"],
   },
 
   // ==================== CB (DC) ====================
@@ -297,7 +321,7 @@ export const EDITOR_ROLE_PROFILES: readonly EditorRoleProfile[] = [
     id: "cb_lib",
     code: "LIB",
     position: "CB",
-    nameVi: "Libero",
+    nameVi: "Trung vệ tự do",
     nameEn: "Libero",
     keyAttrs: [
       "firstTouch",
@@ -320,6 +344,34 @@ export const EDITOR_ROLE_PROFILES: readonly EditorRoleProfile[] = [
       "jumpingReach",
       "pace",
       "stamina",
+      "strength",
+    ],
+  },
+  {
+    id: "cb_ocb",
+    code: "OCB",
+    position: "CB",
+    nameVi: "Trung vệ chồng biên",
+    nameEn: "Overlapping Centre-Back",
+    keyAttrs: [
+      "crossing",
+      "dribbling",
+      "heading",
+      "marking",
+      "tackling",
+      "offTheBall",
+      "positioning",
+      "pace",
+      "stamina",
+    ],
+    preferredAttrs: [
+      "passing",
+      "anticipation",
+      "composure",
+      "decisions",
+      "workRate",
+      "acceleration",
+      "jumpingReach",
       "strength",
     ],
   },
@@ -459,6 +511,28 @@ export const EDITOR_ROLE_PROFILES: readonly EditorRoleProfile[] = [
       "teamwork",
       "pace",
       "stamina",
+    ],
+  },
+  {
+    id: "fb_nfb",
+    code: "NFB",
+    position: "FB",
+    nameVi: "Hậu vệ biên phòng ngự thuần",
+    nameEn: "No-Nonsense Full-Back",
+    keyAttrs: [
+      "marking",
+      "tackling",
+      "concentration",
+      "positioning",
+      "strength",
+    ],
+    preferredAttrs: [
+      "heading",
+      "aggression",
+      "anticipation",
+      "bravery",
+      "teamwork",
+      "pace",
     ],
   },
 
@@ -696,7 +770,7 @@ export const EDITOR_ROLE_PROFILES: readonly EditorRoleProfile[] = [
     id: "dm_hb",
     code: "HB",
     position: "DM",
-    nameVi: "Half-Back (Lùi kẹp trung vệ)",
+    nameVi: "Tiền vệ lùi kẹp trung vệ",
     nameEn: "Half-Back",
     keyAttrs: [
       "marking",
@@ -723,7 +797,7 @@ export const EDITOR_ROLE_PROFILES: readonly EditorRoleProfile[] = [
     id: "dm_reg",
     code: "REG",
     position: "DM",
-    nameVi: "Regista (Nhạc trưởng tự do)",
+    nameVi: "Nhạc trưởng lùi sâu tự do",
     nameEn: "Regista",
     keyAttrs: [
       "firstTouch",
@@ -742,7 +816,7 @@ export const EDITOR_ROLE_PROFILES: readonly EditorRoleProfile[] = [
     id: "dm_sv",
     code: "SV",
     position: "DM",
-    nameVi: "Segundo Volante",
+    nameVi: "Tiền vệ trụ băng lên ghi bàn",
     nameEn: "Segundo Volante",
     keyAttrs: [
       "finishing",
@@ -822,7 +896,7 @@ export const EDITOR_ROLE_PROFILES: readonly EditorRoleProfile[] = [
     id: "cm_bbm",
     code: "BBM",
     position: "CM",
-    nameVi: "Box-to-Box",
+    nameVi: "Tiền vệ con thoi",
     nameEn: "Box-to-Box Midfielder",
     keyAttrs: [
       "passing",
@@ -853,7 +927,7 @@ export const EDITOR_ROLE_PROFILES: readonly EditorRoleProfile[] = [
     id: "cm_mez",
     code: "MEZ",
     position: "CM",
-    nameVi: "Mezzala (Tiền vệ hành lang trong)",
+    nameVi: "Tiền vệ hành lang trong",
     nameEn: "Mezzala",
     keyAttrs: [
       "passing",
@@ -922,7 +996,7 @@ export const EDITOR_ROLE_PROFILES: readonly EditorRoleProfile[] = [
     id: "cm_car",
     code: "CAR",
     position: "CM",
-    nameVi: "Carrilero (Bọc lót cánh)",
+    nameVi: "Tiền vệ bọc lót cánh",
     nameEn: "Carrilero",
     keyAttrs: [
       "firstTouch",
@@ -942,6 +1016,26 @@ export const EDITOR_ROLE_PROFILES: readonly EditorRoleProfile[] = [
       "vision",
       "workRate",
     ],
+  },
+  {
+    id: "cm_bbp",
+    code: "BBP",
+    position: "CM",
+    nameVi: "Con thoi kiến thiết",
+    nameEn: "Box-to-Box Playmaker",
+    keyAttrs: [
+      "firstTouch",
+      "passing",
+      "technique",
+      "composure",
+      "decisions",
+      "offTheBall",
+      "teamwork",
+      "vision",
+      "workRate",
+      "stamina",
+    ],
+    preferredAttrs: ["dribbling", "tackling", "anticipation", "balance"],
   },
   {
     id: "cm_bwm",
@@ -1122,8 +1216,8 @@ export const EDITOR_ROLE_PROFILES: readonly EditorRoleProfile[] = [
     id: "cam_overview",
     code: "CAM+",
     position: "CAM",
-    nameVi: "Tổng quan Tiền vệ công (CAM)",
-    nameEn: "Attacking Midfielder (CAM) Overview",
+    nameVi: "Tổng quan Tiền vệ công",
+    nameEn: "Attacking Midfielder Overview",
     keyAttrs: [
       "firstTouch",
       "passing",
@@ -1172,7 +1266,7 @@ export const EDITOR_ROLE_PROFILES: readonly EditorRoleProfile[] = [
     id: "cam_ap",
     code: "AP",
     position: "CAM",
-    nameVi: "Kiến thiết nâng cao (Số 10)",
+    nameVi: "Kiến thiết nâng cao",
     nameEn: "Advanced Playmaker",
     keyAttrs: [
       "firstTouch",
@@ -1191,7 +1285,7 @@ export const EDITOR_ROLE_PROFILES: readonly EditorRoleProfile[] = [
     id: "cam_ss",
     code: "SS",
     position: "CAM",
-    nameVi: "Tiền đạo ẩn (Shadow Striker)",
+    nameVi: "Tiền đạo ẩn",
     nameEn: "Shadow Striker",
     keyAttrs: [
       "dribbling",
@@ -1218,7 +1312,7 @@ export const EDITOR_ROLE_PROFILES: readonly EditorRoleProfile[] = [
     id: "cam_treq",
     code: "TREQ",
     position: "CAM",
-    nameVi: "Trequartista (Nghệ sĩ tự do)",
+    nameVi: "Nghệ sĩ tự do",
     nameEn: "Trequartista",
     keyAttrs: [
       "dribbling",
@@ -1240,7 +1334,7 @@ export const EDITOR_ROLE_PROFILES: readonly EditorRoleProfile[] = [
     id: "cam_eng",
     code: "ENG",
     position: "CAM",
-    nameVi: "Enganche (Trạm luân chuyển)",
+    nameVi: "Trạm luân chuyển số 10",
     nameEn: "Enganche",
     keyAttrs: [
       "firstTouch",
@@ -1257,6 +1351,32 @@ export const EDITOR_ROLE_PROFILES: readonly EditorRoleProfile[] = [
       "offTheBall",
       "teamwork",
       "agility",
+    ],
+  },
+  {
+    id: "cam_chm",
+    code: "CHM",
+    position: "CAM",
+    nameVi: "Tiền vệ xẻ nách",
+    nameEn: "Channel Midfielder",
+    keyAttrs: [
+      "dribbling",
+      "firstTouch",
+      "passing",
+      "technique",
+      "anticipation",
+      "offTheBall",
+      "acceleration",
+      "stamina",
+    ],
+    preferredAttrs: [
+      "finishing",
+      "composure",
+      "decisions",
+      "vision",
+      "workRate",
+      "agility",
+      "pace",
     ],
   },
 
@@ -1365,7 +1485,7 @@ export const EDITOR_ROLE_PROFILES: readonly EditorRoleProfile[] = [
     id: "w_rmd",
     code: "RMD",
     position: "W",
-    nameVi: "Raumdeuter (Kẻ đánh cắp không gian)",
+    nameVi: "Kẻ đánh cắp không gian",
     nameEn: "Raumdeuter",
     keyAttrs: [
       "finishing",
@@ -1385,11 +1505,34 @@ export const EDITOR_ROLE_PROFILES: readonly EditorRoleProfile[] = [
     ],
   },
   {
+    id: "w_wtf",
+    code: "WTF",
+    position: "W",
+    nameVi: "Tiền đạo cánh làm tường",
+    nameEn: "Wide Target Forward",
+    keyAttrs: [
+      "heading",
+      "bravery",
+      "teamwork",
+      "jumpingReach",
+      "strength",
+    ],
+    preferredAttrs: [
+      "crossing",
+      "firstTouch",
+      "anticipation",
+      "offTheBall",
+      "workRate",
+      "balance",
+      "stamina",
+    ],
+  },
+  {
     id: "w_ap",
     code: "AP",
     position: "W",
     nameVi: "Kiến thiết dạt biên",
-    nameEn: "Advanced Playmaker (Wide)",
+    nameEn: "Playmaking Winger",
     keyAttrs: [
       "firstTouch",
       "passing",
@@ -1409,8 +1552,8 @@ export const EDITOR_ROLE_PROFILES: readonly EditorRoleProfile[] = [
     id: "st_overview",
     code: "ST+",
     position: "ST",
-    nameVi: "Tổng quan Tiền đạo (ST)",
-    nameEn: "Striker (ST) Overview",
+    nameVi: "Tổng quan Tiền đạo",
+    nameEn: "Striker Overview",
     keyAttrs: [
       "finishing",
       "firstTouch",
@@ -1437,7 +1580,7 @@ export const EDITOR_ROLE_PROFILES: readonly EditorRoleProfile[] = [
     code: "AF",
     position: "ST",
     nameVi: "Tiền đạo mũi nhọn",
-    nameEn: "Advanced Forward / Centre Forward",
+    nameEn: "Advanced / Centre Forward",
     keyAttrs: [
       "dribbling",
       "finishing",
@@ -1546,7 +1689,7 @@ export const EDITOR_ROLE_PROFILES: readonly EditorRoleProfile[] = [
     id: "st_poacher",
     code: "P",
     position: "ST",
-    nameVi: "Săn bàn vòng cấm (Poacher)",
+    nameVi: "Săn bàn vòng cấm",
     nameEn: "Poacher",
     keyAttrs: [
       "finishing",
@@ -1566,7 +1709,7 @@ export const EDITOR_ROLE_PROFILES: readonly EditorRoleProfile[] = [
     id: "st_tf",
     code: "TF",
     position: "ST",
-    nameVi: "Tiền đạo mục tiêu (Làm tường)",
+    nameVi: "Tiền đạo mục tiêu",
     nameEn: "Target Forward",
     keyAttrs: [
       "heading",
@@ -1590,7 +1733,7 @@ export const EDITOR_ROLE_PROFILES: readonly EditorRoleProfile[] = [
     id: "st_f9",
     code: "F9",
     position: "ST",
-    nameVi: "Số 9 ảo (False Nine)",
+    nameVi: "Số 9 ảo",
     nameEn: "False Nine",
     keyAttrs: [
       "dribbling",
@@ -1616,7 +1759,7 @@ export const EDITOR_ROLE_PROFILES: readonly EditorRoleProfile[] = [
     id: "st_chf",
     code: "CHF",
     position: "ST",
-    nameVi: "Tiền đạo xẻ nách (Channel Forward)",
+    nameVi: "Tiền đạo xẻ nách",
     nameEn: "Channel Forward",
     keyAttrs: [
       "dribbling",
@@ -1898,6 +2041,51 @@ export function pickBestRoleForPosition(
     }
   }
   return bestScore >= 0 ? best : overview;
+}
+
+/**
+ * Rank all roles within a position by live suitability score (specific roles sorted highest->lowest,
+ * with the #1 specific role flagged as `isBestMatch`, and the Overview profile cleanly separated at the end).
+ */
+export function rankRolesForPosition(
+  pos: EditorPositionCode,
+  fields: FieldItem[],
+  getValue: (f: FieldItem) => string
+): RankedRoleOption[] {
+  const roles = getRolesForPosition(pos);
+  if (roles.length === 0) return [];
+
+  const overviewProfile = roles[0];
+  const specificEntries = roles.slice(1).map((profile) => ({
+    profile,
+    fit: computeRoleHighlightFit(fields, getValue, profile),
+  }));
+
+  specificEntries.sort((a, b) => {
+    if (b.fit.score !== a.fit.score) return b.fit.score - a.fit.score;
+    return b.fit.keyAvg - a.fit.keyAvg;
+  });
+
+  const bestId =
+    specificEntries.length > 0 && specificEntries[0].fit.matchedKey >= 3
+      ? specificEntries[0].profile.id
+      : null;
+
+  const ranked: RankedRoleOption[] = specificEntries.map((entry) => ({
+    profile: entry.profile,
+    fit: entry.fit,
+    isOverview: false,
+    isBestMatch: entry.profile.id === bestId,
+  }));
+
+  ranked.push({
+    profile: overviewProfile,
+    fit: computeRoleHighlightFit(fields, getValue, overviewProfile),
+    isOverview: true,
+    isBestMatch: false,
+  });
+
+  return ranked;
 }
 
 /**
