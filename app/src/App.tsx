@@ -253,6 +253,11 @@ const VaultView = lazy(() =>
   import("./components/VaultView").then((m) => ({ default: m.VaultView }))
 );
 
+const APP_VERSION =
+  typeof __APP_VERSION__ === "string" && __APP_VERSION__.trim()
+    ? __APP_VERSION__.trim()
+    : "6.2.0";
+
 const RAM_FITNESS_NAME_RX =
   /^(the trang chung|condition|overall condition|do ben tran dau|match sharpness|sharpness|met moi|fatigue|tinh than|morale)$/i;
 
@@ -11632,11 +11637,16 @@ export default function App() {
               FM27 <span className="text-accent">Studio</span>
             </span>
           </div>
-          {status?.version && (
-            <span className="text-[10px] font-mono-code ink-muted pointer-events-none">
-              v{status.version}
-            </span>
-          )}
+          <span
+            title={
+              status?.version
+                ? `FM27 Studio v${APP_VERSION} · Bridge v${status.version}`
+                : `FM27 Studio v${APP_VERSION}`
+            }
+            className="px-1.5 py-0.5 rounded-md surface-well text-[10px] font-mono-code font-semibold ink-secondary tabular-nums select-none"
+          >
+            v{APP_VERSION}
+          </span>
         </div>
 
         {/* Spotlight Trigger */}
