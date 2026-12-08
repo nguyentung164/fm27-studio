@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Text;
@@ -66,6 +67,18 @@ namespace FM27StudioBridge
             "AttributeTemperament", "Temperament",
             "AttributeControversy", "Controversy",
             "Consistency", "ImportantMatches", "TrainingRating"
+        };
+
+        // Lightweight non-RAM metadata props used when HybridRamEngine supplies Personality + Hidden + Mental + CA/PA/Morale directly from RAM
+        public static readonly string[] PlayerDynamicsLiteProps = new[]
+        {
+            "UniqueId", "FullName", "Name", "NameSortOrder", "Age",
+            "PositionCombinedString", "NaturalPositionShortString", "Position", "IsGoalkeeper",
+            "MoraleString",
+            "IsUnhappy", "HierarchyOverallHappinessLevel", "HappinessNegativesCount", "HappinessSummary",
+            "Personality", "MediaHandling",
+            "SocialGroup", "SquadInfluence", "HierarchyTier",
+            "TrainingRating"
         };
 
         public static readonly string[] PromiseProps = new[]
@@ -188,6 +201,7 @@ namespace FM27StudioBridge
 
         private void HandleDynamics(string clubRefKey, Action<string> onDone)
         {
+            var sw = Stopwatch.StartNew();
             int doneFlag = 0;
             Action<string> safeDone = payload =>
             {
@@ -290,6 +304,7 @@ namespace FM27StudioBridge
                                                 List<string> socialJsons = new List<string>();
                                                 List<string> mentoringJsons = new List<string>();
                                                 List<string> objectiveJsons = new List<string>();
+                                                int usedRamTurboFlag = 0;
 
                                                 int sectionsRemaining = 5;
                                                 Action finishSection = () =>
@@ -299,6 +314,8 @@ namespace FM27StudioBridge
 
                                                     try
                                                     {
+                                                        sw.Stop();
+                                                        bool usedRamTurbo = Volatile.Read(ref usedRamTurboFlag) != 0;
                                                         var validPlayers = playerRecords.Where(p => p != null).ToList();
 
                                                         // Fill missing atmosphere from live squad morale average if engine didn't expose direct scalar
@@ -331,6 +348,8 @@ namespace FM27StudioBridge
 
                                                         var sb = new StringBuilder(4096);
                                                         sb.Append("{\"ok\":true,");
+                                                        sb.Append($"\"ramTurbo\":{(usedRamTurbo ? "true" : "false")},");
+                                                        sb.Append($"\"elapsedMs\":{MiniJson.Num(sw.ElapsedMilliseconds)},");
                                                         sb.Append($"\"clubName\":{MiniJson.Esc(clubName ?? "")},");
                                                         sb.Append($"\"gameDate\":{MiniJson.Esc(gameDate ?? "")},");
                                                         sb.Append("\"metrics\":{");
@@ -355,8 +374,12 @@ namespace FM27StudioBridge
                                                     }
                                                 };
 
-                                                // Section 1: Players
-                                                ReadDynamicsPlayers(playerList, playerCount, teamRef, clubRef, playerRecords, finishSection);
+                                                // Section 1: Players (RAM Turbo when ready, per-player fallback to full Bindable)
+                                                ReadDynamicsPlayers(playerList, playerCount, teamRef, clubRef, playerRecords, ramUsed =>
+                                                {
+                                                    if (ramUsed) Volatile.Write(ref usedRamTurboFlag, 1);
+                                                    finishSection();
+                                                });
 
                                                 // Section 2: Promises
                                                 ReadDynamicsPromises(promiseList, gameDate ?? "", teamRef, clubRef, list =>
@@ -416,27 +439,162 @@ namespace FM27StudioBridge
             }
         }
 
+        private DynamicsPlayerRecord BuildDynamicsPlayerRecord(
+            int idx,
+            InteropReference pref,
+            Dictionary<string, TypedValue> vals,
+            RamPlayerDynamicsSnapshot ramDyn)
+        {
+            long uid = TvToLong(vals.GetValueOrDefault("UniqueId")) ?? 0;
+            int dbIdx = ExtractCategoryDbIndex(pref, EntityCategory.Person);
+            string refKey = RefKeyHelper.BuildRefKey(EntityCategory.Person, uid, dbIdx, $"dyn_{MiniJson.Num(idx)}");
+            CacheEntity(refKey, pref);
+            if (uid > 0) CacheEntity($"p_{MiniJson.Num(uid)}", pref);
+
+            string name = TvToStr(vals.GetValueOrDefault("FullName"));
+            if (string.IsNullOrEmpty(name)) name = TvToStr(vals.GetValueOrDefault("Name"));
+            if (string.IsNullOrEmpty(name)) name = TvToStr(vals.GetValueOrDefault("NameSortOrder"));
+
+            long age = TvToLong(vals.GetValueOrDefault("Age")) ?? 0;
+            string pos = TvToStr(vals.GetValueOrDefault("PositionCombinedString"));
+            if (string.IsNullOrEmpty(pos)) pos = TvToStr(vals.GetValueOrDefault("NaturalPositionShortString"));
+            if (string.IsNullOrEmpty(pos)) pos = TvToStr(vals.GetValueOrDefault("Position"));
+
+            long ca;
+            long pa;
+            long morale;
+            int leadership;
+            int determination;
+            int professionalism;
+            int ambition;
+            int loyalty;
+            int pressure;
+            int sportsmanship;
+            int temperament;
+            int controversy;
+            int consistency;
+            int importantMatches;
+
+            if (ramDyn != null)
+            {
+                ca = ramDyn.Ca;
+                pa = ramDyn.Pa;
+                morale = ramDyn.Morale;
+                leadership = CoachingAttrHelper.ClampAttr(ramDyn.Leadership);
+                determination = CoachingAttrHelper.ClampAttr(ramDyn.Determination);
+                professionalism = CoachingAttrHelper.ClampAttr(ramDyn.Professionalism);
+                ambition = CoachingAttrHelper.ClampAttr(ramDyn.Ambition);
+                loyalty = CoachingAttrHelper.ClampAttr(ramDyn.Loyalty);
+                pressure = CoachingAttrHelper.ClampAttr(ramDyn.Pressure);
+                sportsmanship = CoachingAttrHelper.ClampAttr(ramDyn.Sportsmanship);
+                temperament = CoachingAttrHelper.ClampAttr(ramDyn.Temperament);
+                controversy = CoachingAttrHelper.ClampAttr(ramDyn.Controversy);
+                consistency = CoachingAttrHelper.ClampAttr(ramDyn.Consistency);
+                importantMatches = CoachingAttrHelper.ClampAttr(ramDyn.ImportantMatches);
+            }
+            else
+            {
+                ca = TvToLong(vals.GetValueOrDefault("PlayerCurrentAbility"))
+                    ?? TvToLong(vals.GetValueOrDefault("CurrentAbility")) ?? 0;
+                pa = TvToLong(vals.GetValueOrDefault("PlayerPotentialAbility"))
+                    ?? TvToLong(vals.GetValueOrDefault("PotentialAbility")) ?? 0;
+                morale = TvToLongOrDyn(vals.GetValueOrDefault("Morale")) ?? 0;
+
+                leadership = ReadDynAttr(vals, "AttributeLeadership", "Leadership");
+                determination = ReadDynAttr(vals, "AttributeDetermination", "Determination");
+                professionalism = ReadDynAttr(vals, "AttributeProfessionalism", "Professionalism");
+                ambition = ReadDynAttr(vals, "AttributeAmbition", "Ambition");
+                loyalty = ReadDynAttr(vals, "AttributeLoyalty", "Loyalty");
+                pressure = ReadDynAttr(vals, "AttributePressure", "Pressure");
+                sportsmanship = ReadDynAttr(vals, "AttributeSportsmanship", "Sportsmanship");
+                temperament = ReadDynAttr(vals, "AttributeTemperament", "Temperament");
+                controversy = ReadDynAttr(vals, "AttributeControversy", "Controversy");
+                consistency = ReadDynAttr(vals, "Consistency", null);
+                importantMatches = ReadDynAttr(vals, "ImportantMatches", null);
+            }
+
+            long? hierHappiness = TvToLongOrDyn(vals.GetValueOrDefault("HierarchyOverallHappinessLevel"));
+            long negCount = TvToLongOrDyn(vals.GetValueOrDefault("HappinessNegativesCount")) ?? 0;
+            bool isUnhappy = TvToBool(vals.GetValueOrDefault("IsUnhappy"))
+                || ClubAuditHelper.ComputeIsUnhappy(hierHappiness, negCount, morale);
+
+            string happiness = TvToStrOrDyn(vals.GetValueOrDefault("HappinessSummary"));
+            if (string.IsNullOrEmpty(happiness)) happiness = TvToStrOrDyn(vals.GetValueOrDefault("MoraleString"));
+
+            string personality = TvToStrOrDyn(vals.GetValueOrDefault("Personality"));
+            string mediaHandling = TvToStrOrDyn(vals.GetValueOrDefault("MediaHandling"));
+            string socialGroup = TvToStrOrDyn(vals.GetValueOrDefault("SocialGroup"));
+            string squadInfluence = TvToStrOrDyn(vals.GetValueOrDefault("SquadInfluence"));
+            string hierarchyTier = TvToStrOrDyn(vals.GetValueOrDefault("HierarchyTier"));
+            if (string.IsNullOrEmpty(hierarchyTier)) hierarchyTier = squadInfluence;
+
+            double trainingRating = DynamicsHelper.ClampTrainingRating(TvToDouble(vals.GetValueOrDefault("TrainingRating")));
+
+            var sb = new StringBuilder(640);
+            sb.Append("{");
+            sb.Append($"\"refKey\":{MiniJson.Esc(refKey)},");
+            sb.Append($"\"uid\":{MiniJson.Num(uid)},");
+            sb.Append($"\"name\":{MiniJson.Esc(name ?? "")},");
+            sb.Append($"\"age\":{MiniJson.Num(age)},");
+            sb.Append($"\"position\":{MiniJson.Esc(pos ?? "")},");
+            sb.Append($"\"ca\":{MiniJson.Num(ca)},");
+            sb.Append($"\"pa\":{MiniJson.Num(pa)},");
+            sb.Append($"\"morale\":{MiniJson.Num(morale)},");
+            sb.Append($"\"isUnhappy\":{(isUnhappy ? "true" : "false")},");
+            sb.Append($"\"happiness\":{MiniJson.Esc(happiness ?? "")},");
+            sb.Append($"\"personality\":{MiniJson.Esc(personality ?? "")},");
+            sb.Append($"\"mediaHandling\":{MiniJson.Esc(mediaHandling ?? "")},");
+            sb.Append($"\"socialGroup\":{MiniJson.Esc(socialGroup ?? "")},");
+            sb.Append($"\"squadInfluence\":{MiniJson.Esc(squadInfluence ?? "")},");
+            sb.Append($"\"hierarchyTier\":{MiniJson.Esc(hierarchyTier ?? "")},");
+            sb.Append($"\"trainingRating\":{MiniJson.Num(trainingRating)},");
+            sb.Append($"\"leadership\":{MiniJson.Num(leadership)},");
+            sb.Append($"\"determination\":{MiniJson.Num(determination)},");
+            sb.Append($"\"professionalism\":{MiniJson.Num(professionalism)},");
+            sb.Append($"\"ambition\":{MiniJson.Num(ambition)},");
+            sb.Append($"\"loyalty\":{MiniJson.Num(loyalty)},");
+            sb.Append($"\"pressure\":{MiniJson.Num(pressure)},");
+            sb.Append($"\"sportsmanship\":{MiniJson.Num(sportsmanship)},");
+            sb.Append($"\"temperament\":{MiniJson.Num(temperament)},");
+            sb.Append($"\"controversy\":{MiniJson.Num(controversy)},");
+            sb.Append($"\"consistency\":{MiniJson.Num(consistency)},");
+            sb.Append($"\"importantMatches\":{MiniJson.Num(importantMatches)}");
+            sb.Append("}");
+
+            return new DynamicsPlayerRecord
+            {
+                Json = sb.ToString(),
+                Name = name ?? "",
+                SocialGroup = socialGroup ?? "",
+                Morale = morale,
+                IsUnhappy = isUnhappy
+            };
+        }
+
         private void ReadDynamicsPlayers(
             Il2CppSystem.Collections.Generic.List<TypedValue> playerList,
             int playerCount,
             InteropReference teamRef,
             InteropReference clubRef,
             DynamicsPlayerRecord[] output,
-            Action onComplete)
+            Action<bool> onComplete)
         {
             if (playerCount <= 0 || playerList == null)
             {
-                onComplete();
+                onComplete(false);
                 return;
             }
 
             int rem = playerCount;
-            var pProps = new List<string>(DynamicsHelper.PlayerDynamicsProps);
+            int ramHits = 0;
+            bool useRamTurbo = _ramEngine != null && _ramEngine.IsReady;
+            var liteProps = useRamTurbo ? new List<string>(DynamicsHelper.PlayerDynamicsLiteProps) : null;
+            List<string> fullProps = useRamTurbo ? null : new List<string>(DynamicsHelper.PlayerDynamicsProps);
 
             Action tick = () =>
             {
                 if (Interlocked.Decrement(ref rem) == 0)
-                    onComplete();
+                    onComplete(Volatile.Read(ref ramHits) > 0);
             };
 
             for (int i = 0; i < playerCount; i++)
@@ -450,116 +608,86 @@ namespace FM27StudioBridge
                     continue;
                 }
 
+                int itemDone = 0;
+                Action completeItem = () =>
+                {
+                    if (Interlocked.Exchange(ref itemDone, 1) == 0)
+                        tick();
+                };
+
                 try
                 {
                     CaptureSaveGuid(pref);
-                    BindObjPropsWithContext(pref, pProps, 550, false, _cachedMgrRef, teamRef, clubRef, (vals, _) =>
+                    if (useRamTurbo)
                     {
-                        try
+                        BindObjPropsWithContext(pref, liteProps, 550, false, _cachedMgrRef, teamRef, clubRef, (vals, _) =>
                         {
-                            long uid = TvToLong(vals.GetValueOrDefault("UniqueId")) ?? 0;
-                            int dbIdx = ExtractCategoryDbIndex(pref, EntityCategory.Person);
-                            string refKey = RefKeyHelper.BuildRefKey(EntityCategory.Person, uid, dbIdx, $"dyn_{MiniJson.Num(idx)}");
-                            CacheEntity(refKey, pref);
-                            if (uid > 0) CacheEntity($"p_{MiniJson.Num(uid)}", pref);
-
-                            string name = TvToStr(vals.GetValueOrDefault("FullName"));
-                            if (string.IsNullOrEmpty(name)) name = TvToStr(vals.GetValueOrDefault("Name"));
-                            if (string.IsNullOrEmpty(name)) name = TvToStr(vals.GetValueOrDefault("NameSortOrder"));
-
-                            long age = TvToLong(vals.GetValueOrDefault("Age")) ?? 0;
-                            string pos = TvToStr(vals.GetValueOrDefault("PositionCombinedString"));
-                            if (string.IsNullOrEmpty(pos)) pos = TvToStr(vals.GetValueOrDefault("NaturalPositionShortString"));
-                            if (string.IsNullOrEmpty(pos)) pos = TvToStr(vals.GetValueOrDefault("Position"));
-
-                            long ca = TvToLong(vals.GetValueOrDefault("PlayerCurrentAbility"))
-                                ?? TvToLong(vals.GetValueOrDefault("CurrentAbility")) ?? 0;
-                            long pa = TvToLong(vals.GetValueOrDefault("PlayerPotentialAbility"))
-                                ?? TvToLong(vals.GetValueOrDefault("PotentialAbility")) ?? 0;
-                            long morale = TvToLongOrDyn(vals.GetValueOrDefault("Morale")) ?? 0;
-
-                            long? hierHappiness = TvToLongOrDyn(vals.GetValueOrDefault("HierarchyOverallHappinessLevel"));
-                            long negCount = TvToLongOrDyn(vals.GetValueOrDefault("HappinessNegativesCount")) ?? 0;
-                            bool isUnhappy = TvToBool(vals.GetValueOrDefault("IsUnhappy"))
-                                || ClubAuditHelper.ComputeIsUnhappy(hierHappiness, negCount, morale);
-
-                            string happiness = TvToStrOrDyn(vals.GetValueOrDefault("HappinessSummary"));
-                            if (string.IsNullOrEmpty(happiness)) happiness = TvToStrOrDyn(vals.GetValueOrDefault("MoraleString"));
-
-                            string personality = TvToStrOrDyn(vals.GetValueOrDefault("Personality"));
-                            string mediaHandling = TvToStrOrDyn(vals.GetValueOrDefault("MediaHandling"));
-                            string socialGroup = TvToStrOrDyn(vals.GetValueOrDefault("SocialGroup"));
-                            string squadInfluence = TvToStrOrDyn(vals.GetValueOrDefault("SquadInfluence"));
-                            string hierarchyTier = TvToStrOrDyn(vals.GetValueOrDefault("HierarchyTier"));
-                            if (string.IsNullOrEmpty(hierarchyTier)) hierarchyTier = squadInfluence;
-
-                            double trainingRating = DynamicsHelper.ClampTrainingRating(TvToDouble(vals.GetValueOrDefault("TrainingRating")));
-
-                            int leadership = ReadDynAttr(vals, "AttributeLeadership", "Leadership");
-                            int determination = ReadDynAttr(vals, "AttributeDetermination", "Determination");
-                            int professionalism = ReadDynAttr(vals, "AttributeProfessionalism", "Professionalism");
-                            int ambition = ReadDynAttr(vals, "AttributeAmbition", "Ambition");
-                            int loyalty = ReadDynAttr(vals, "AttributeLoyalty", "Loyalty");
-                            int pressure = ReadDynAttr(vals, "AttributePressure", "Pressure");
-                            int sportsmanship = ReadDynAttr(vals, "AttributeSportsmanship", "Sportsmanship");
-                            int temperament = ReadDynAttr(vals, "AttributeTemperament", "Temperament");
-                            int controversy = ReadDynAttr(vals, "AttributeControversy", "Controversy");
-                            int consistency = ReadDynAttr(vals, "Consistency", null);
-                            int importantMatches = ReadDynAttr(vals, "ImportantMatches", null);
-
-                            var sb = new StringBuilder(640);
-                            sb.Append("{");
-                            sb.Append($"\"refKey\":{MiniJson.Esc(refKey)},");
-                            sb.Append($"\"uid\":{MiniJson.Num(uid)},");
-                            sb.Append($"\"name\":{MiniJson.Esc(name ?? "")},");
-                            sb.Append($"\"age\":{MiniJson.Num(age)},");
-                            sb.Append($"\"position\":{MiniJson.Esc(pos ?? "")},");
-                            sb.Append($"\"ca\":{MiniJson.Num(ca)},");
-                            sb.Append($"\"pa\":{MiniJson.Num(pa)},");
-                            sb.Append($"\"morale\":{MiniJson.Num(morale)},");
-                            sb.Append($"\"isUnhappy\":{(isUnhappy ? "true" : "false")},");
-                            sb.Append($"\"happiness\":{MiniJson.Esc(happiness ?? "")},");
-                            sb.Append($"\"personality\":{MiniJson.Esc(personality ?? "")},");
-                            sb.Append($"\"mediaHandling\":{MiniJson.Esc(mediaHandling ?? "")},");
-                            sb.Append($"\"socialGroup\":{MiniJson.Esc(socialGroup ?? "")},");
-                            sb.Append($"\"squadInfluence\":{MiniJson.Esc(squadInfluence ?? "")},");
-                            sb.Append($"\"hierarchyTier\":{MiniJson.Esc(hierarchyTier ?? "")},");
-                            sb.Append($"\"trainingRating\":{MiniJson.Num(trainingRating)},");
-                            sb.Append($"\"leadership\":{MiniJson.Num(leadership)},");
-                            sb.Append($"\"determination\":{MiniJson.Num(determination)},");
-                            sb.Append($"\"professionalism\":{MiniJson.Num(professionalism)},");
-                            sb.Append($"\"ambition\":{MiniJson.Num(ambition)},");
-                            sb.Append($"\"loyalty\":{MiniJson.Num(loyalty)},");
-                            sb.Append($"\"pressure\":{MiniJson.Num(pressure)},");
-                            sb.Append($"\"sportsmanship\":{MiniJson.Num(sportsmanship)},");
-                            sb.Append($"\"temperament\":{MiniJson.Num(temperament)},");
-                            sb.Append($"\"controversy\":{MiniJson.Num(controversy)},");
-                            sb.Append($"\"consistency\":{MiniJson.Num(consistency)},");
-                            sb.Append($"\"importantMatches\":{MiniJson.Num(importantMatches)}");
-                            sb.Append("}");
-
-                            output[idx] = new DynamicsPlayerRecord
+                            bool handedOffToFallback = false;
+                            try
                             {
-                                Json = sb.ToString(),
-                                Name = name ?? "",
-                                SocialGroup = socialGroup ?? "",
-                                Morale = morale,
-                                IsUnhappy = isUnhappy
-                            };
-                        }
-                        catch (Exception ex)
+                                long uid = TvToLong(vals.GetValueOrDefault("UniqueId")) ?? 0;
+                                int dbIdx = ExtractCategoryDbIndex(pref, EntityCategory.Person);
+                                if (_ramEngine != null && _ramEngine.IsReady && uid > 0
+                                    && _ramEngine.TryReadPlayerDynamicsRam(dbIdx, uid, out var ramDyn))
+                                {
+                                    Interlocked.Increment(ref ramHits);
+                                    output[idx] = BuildDynamicsPlayerRecord(idx, pref, vals, ramDyn);
+                                }
+                                else
+                                {
+                                    var fallbackProps = fullProps ?? (fullProps = new List<string>(DynamicsHelper.PlayerDynamicsProps));
+                                    handedOffToFallback = true;
+                                    BindObjPropsWithContext(pref, fallbackProps, 550, false, _cachedMgrRef, teamRef, clubRef, (fVals, __) =>
+                                    {
+                                        try
+                                        {
+                                            output[idx] = BuildDynamicsPlayerRecord(idx, pref, fVals, null);
+                                        }
+                                        catch (Exception ex)
+                                        {
+                                            Plugin.WriteLog("ReadDynamicsPlayers fallback error: " + ex.Message);
+                                        }
+                                        finally
+                                        {
+                                            completeItem();
+                                        }
+                                    });
+                                }
+                            }
+                            catch (Exception ex)
+                            {
+                                handedOffToFallback = false;
+                                Plugin.WriteLog("ReadDynamicsPlayers item error: " + ex.Message);
+                            }
+                            finally
+                            {
+                                if (!handedOffToFallback)
+                                    completeItem();
+                            }
+                        });
+                    }
+                    else
+                    {
+                        BindObjPropsWithContext(pref, fullProps, 550, false, _cachedMgrRef, teamRef, clubRef, (vals, _) =>
                         {
-                            Plugin.WriteLog("ReadDynamicsPlayers item error: " + ex.Message);
-                        }
-                        finally
-                        {
-                            tick();
-                        }
-                    });
+                            try
+                            {
+                                output[idx] = BuildDynamicsPlayerRecord(idx, pref, vals, null);
+                            }
+                            catch (Exception ex)
+                            {
+                                Plugin.WriteLog("ReadDynamicsPlayers item error: " + ex.Message);
+                            }
+                            finally
+                            {
+                                completeItem();
+                            }
+                        });
+                    }
                 }
                 catch
                 {
-                    tick();
+                    completeItem();
                 }
             }
         }
@@ -1121,10 +1249,10 @@ namespace FM27StudioBridge
             return sb.ToString();
         }
 
-        private static string BuildEmptyDynamicsJson(bool ok, string error, string clubName, string gameDate)
+        private static string BuildEmptyDynamicsJson(bool ok, string error, string clubName, string gameDate, long elapsedMs = 0)
         {
             var sb = new StringBuilder(256);
-            sb.Append($"{{\"ok\":{(ok ? "true" : "false")},");
+            sb.Append($"{{\"ok\":{(ok ? "true" : "false")},\"ramTurbo\":false,\"elapsedMs\":{MiniJson.Num(elapsedMs)},");
             if (!string.IsNullOrEmpty(error))
                 sb.Append($"\"error\":{MiniJson.Esc(error)},");
             sb.Append($"\"clubName\":{MiniJson.Esc(clubName ?? "")},");

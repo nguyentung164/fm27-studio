@@ -25,10 +25,10 @@ using UnityEngine;
 
 namespace FM27StudioBridge
 {
-    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "6.2.0")]
+    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "6.3.0")]
     public class Plugin : BasePlugin
     {
-        internal const string BridgeVersion = "6.2.0";
+        internal const string BridgeVersion = "6.3.0";
         internal static readonly string[] BridgeCapabilities = new[]
         {
             "date", "color", "dynamic_ref", "batch_set", "reactive_readback",
@@ -40,7 +40,9 @@ namespace FM27StudioBridge
             "smart_scout", "bargains", "extended_db_tables", "tactics",
             "datahub", "live_match", "finances", "dynamics", "fixtures", "game_images",
             "multi_write_refresh", "turbo_write_refresh", "hybrid_ram_turbo",
-            "ram_direct_batch", "ram_world_scanner"
+            "ram_direct_batch", "ram_world_scanner",
+            "ram_tactics_read", "ram_dynamics_read", "ram_circuit_breaker",
+            "cooperative_cancel", "bridge_logs"
         };
         private const long MaxLogFileBytes = 2L * 1024L * 1024L;
         internal static ManualLogSource Logger;
@@ -5185,6 +5187,7 @@ namespace FM27StudioBridge
         private int _clubTeamsCacheSaveGuid = 0;
         private readonly HybridRamEngine _ramEngine = new HybridRamEngine();
         private readonly Dictionary<long, DelayedTask> _ramUiRefreshTimers = new Dictionary<long, DelayedTask>();
+        private readonly ConcurrentDictionary<string, long> _cancelledReqIds = new ConcurrentDictionary<string, long>(StringComparer.Ordinal);
 
         public void OnStart()
         {
@@ -5237,6 +5240,78 @@ namespace FM27StudioBridge
                     latest = _sessionLru.First.Value;
             }
             onDone(_ramEngine.BuildDiagnosticsJson(latest));
+        }
+
+        // ==================== POST /api/ram/reset (v6.3.0 Circuit Breaker & Quarantine Reset) ====================
+        private void HandleRamReset(Action<string> onDone)
+        {
+            _ramEngine.ResetCircuitAndQuarantine();
+            EnsureRamEngineReady();
+            HandleRamDiag(onDone);
+        }
+
+        // ==================== GET /api/logs (v6.3.0 Tail Bridge Log) ====================
+        private static string BuildBridgeLogsJson(int tailRaw)
+        {
+            int tail = tailRaw <= 0 ? 60 : Math.Min(tailRaw, 200);
+            string logPath = Plugin.LogFilePath ?? "";
+            var lines = new List<string>();
+            try
+            {
+                if (!string.IsNullOrEmpty(logPath) && File.Exists(logPath))
+                {
+                    using (var fs = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    using (var sr = new StreamReader(fs, Encoding.UTF8))
+                    {
+                        var ring = new Queue<string>(tail + 1);
+                        string line;
+                        while ((line = sr.ReadLine()) != null)
+                        {
+                            if (ring.Count >= tail) ring.Dequeue();
+                            ring.Enqueue(line);
+                        }
+                        lines.AddRange(ring);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                return $"{{\"ok\":false,\"count\":0,\"logPath\":{MiniJson.Esc(logPath)},\"lines\":[],\"error\":{MiniJson.Esc(ex.Message)}}}";
+            }
+
+            var sb = new StringBuilder(256 + lines.Count * 96);
+            sb.Append("{\"ok\":true,\"count\":");
+            sb.Append(MiniJson.Num(lines.Count));
+            sb.Append(",\"logPath\":");
+            sb.Append(MiniJson.Esc(logPath));
+            sb.Append(",\"lines\":[");
+            for (int i = 0; i < lines.Count; i++)
+            {
+                if (i > 0) sb.Append(",");
+                sb.Append(MiniJson.Esc(lines[i]));
+            }
+            sb.Append("]}");
+            return sb.ToString();
+        }
+
+        // ==================== POST /api/cancel (v6.3.0 Cooperative Request Cancellation) ====================
+        private string RegisterCooperativeCancel(string reqId)
+        {
+            string id = (reqId ?? "").Trim();
+            if (string.IsNullOrEmpty(id))
+                return "{\"ok\":false,\"error\":\"Missing 'id' parameter\"}";
+
+            long now = Environment.TickCount64;
+            _cancelledReqIds[id] = now;
+            if (_cancelledReqIds.Count > 256)
+            {
+                foreach (var kv in _cancelledReqIds)
+                {
+                    if (now - kv.Value > 60000L)
+                        _cancelledReqIds.TryRemove(kv.Key, out _);
+                }
+            }
+            return $"{{\"ok\":true,\"cancelled\":true,\"id\":{MiniJson.Esc(id)}}}";
         }
 
         // ==================== POST /api/ram/batch (v6.2.0 Direct Multi-Person RAM Batch) ====================
@@ -18839,15 +18914,32 @@ namespace FM27StudioBridge
                 if (TryHandleImageRequest(ctx, path, qs))
                     return;
 
+                // [v6.3.0] Handle lightweight /api/cancel and /api/logs directly off-main-thread
+                // so cancelling a long scan or viewing logs NEVER blocks behind Unity main-thread work!
+                if (path == "/api/cancel")
+                {
+                    string cancelId = (qs["id"] ?? qs["reqId"] ?? "").Trim();
+                    WriteJsonResponse(ctx.Response, RegisterCooperativeCancel(cancelId));
+                    return;
+                }
+                if (path == "/api/logs")
+                {
+                    int tail = int.TryParse(qs["tail"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int tl) ? tl : 60;
+                    WriteJsonResponse(ctx.Response, BuildBridgeLogsJson(tail));
+                    return;
+                }
+
                 if (!TryReadRequestBodyCapped(ctx.Request, MaxRequestBodyBytes, out string body, out string bodyErr))
                 {
                     WriteJsonResponse(ctx.Response, $"{{\"ok\":false,\"error\":{MiniJson.Esc(bodyErr)}}}");
                     return;
                 }
 
+                string reqId = (qs["reqId"] ?? "").Trim();
                 var tcs = new TaskCompletionSource<string>();
                 int callerCancelled = 0;
-                Func<bool> isCancelled = () => Volatile.Read(ref callerCancelled) != 0;
+                Func<bool> isCancelled = () => Volatile.Read(ref callerCancelled) != 0
+                    || (!string.IsNullOrEmpty(reqId) && _cancelledReqIds.ContainsKey(reqId));
 
                 _mainQueue.Enqueue(() =>
                 {
@@ -19012,6 +19104,9 @@ namespace FM27StudioBridge
                             case "/api/ram/diag":
                                 HandleRamDiag(res => tcs.TrySetResult(res));
                                 break;
+                            case "/api/ram/reset":
+                                HandleRamReset(res => tcs.TrySetResult(res));
+                                break;
                             case "/api/ram/batch":
                                 HandleRamBatch(body, res => tcs.TrySetResult(res));
                                 break;
@@ -19035,6 +19130,8 @@ namespace FM27StudioBridge
                 }
 
                 WriteJsonResponse(ctx.Response, resp);
+                if (!string.IsNullOrEmpty(reqId))
+                    _cancelledReqIds.TryRemove(reqId, out _);
             }
             catch (Exception ex)
             {

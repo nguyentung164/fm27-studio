@@ -15,6 +15,7 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
+  Undo2,
   X,
 } from "lucide-react";
 import { matchesQuery } from "../utils/text";
@@ -61,6 +62,14 @@ export interface ChangeConfirmRequest {
     selectedIds: string[],
     reporter: ChangeConfirmProgressReporter
   ) => Promise<void>;
+  onRetryFailed?: (
+    failedIds: string[],
+    reporter: ChangeConfirmProgressReporter
+  ) => Promise<void>;
+  onRollbackSaved?: (
+    savedIds: string[],
+    reporter: ChangeConfirmProgressReporter
+  ) => Promise<void>;
   onCancel?: () => void;
 }
 
@@ -98,8 +107,10 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
   const [elapsedMs, setElapsedMs] = useState(0);
   const [statusMessage, setStatusMessage] = useState("");
   const [autoCloseMs, setAutoCloseMs] = useState<number | null>(null);
+  const [rollingBack, setRollingBack] = useState(false);
 
   const submittingRef = useRef(false);
+  const rollingBackRef = useRef(false);
   const hasReportedProgressRef = useRef(false);
   const itemStatesRef = useRef<Record<string, ChangeConfirmItemProgress>>({});
   const itemStartAtRef = useRef<Record<string, number>>({});
@@ -137,7 +148,9 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
       itemStartAtRef.current = {};
       setElapsedMs(0);
       setStatusMessage("");
+      setRollingBack(false);
       submittingRef.current = false;
+      rollingBackRef.current = false;
       hasReportedProgressRef.current = false;
       return;
     }
@@ -154,7 +167,9 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
     itemStartAtRef.current = {};
     setElapsedMs(0);
     setStatusMessage("");
+    setRollingBack(false);
     submittingRef.current = false;
+    rollingBackRef.current = false;
     hasReportedProgressRef.current = false;
 
     // Blur any underlying input so Enter immediately confirms cleanly
@@ -185,6 +200,7 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
   }, [phase]);
 
   const submitting = phase === "running";
+  const busy = submitting || rollingBack;
   const allowToggle = phase === "review" && (request?.items.length ?? 0) > 1;
   const showSearch = phase === "review" && (request?.items.length ?? 0) >= 10;
 
@@ -248,7 +264,7 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
   }, [phase, progressSummary.writingId]);
 
   const handleCloseOrCancel = () => {
-    if (submittingRef.current || !request) return;
+    if (submittingRef.current || rollingBackRef.current || !request) return;
     clearAutoCloseTimer();
     const shouldCallCancel = phase === "review";
     const cancelCb = request.onCancel;
@@ -260,7 +276,14 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
 
   const executeRun = async (runIds: string[], isRetry: boolean) => {
     const curReq = requestRef.current;
-    if (submittingRef.current || !curReq || runIds.length === 0) return;
+    if (
+      submittingRef.current ||
+      rollingBackRef.current ||
+      !curReq ||
+      runIds.length === 0
+    ) {
+      return;
+    }
     clearAutoCloseTimer();
     submittingRef.current = true;
     hasReportedProgressRef.current = isRetry;
@@ -322,7 +345,11 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
 
     let uncaughtError: string | null = null;
     try {
-      await curReq.onConfirm(runIds, reporter);
+      if (isRetry && curReq.onRetryFailed) {
+        await curReq.onRetryFailed(runIds, reporter);
+      } else {
+        await curReq.onConfirm(runIds, reporter);
+      }
     } catch (err) {
       uncaughtError = err instanceof Error ? err.message : String(err);
     } finally {
@@ -408,10 +435,60 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
   };
 
   const handleRetryFailed = async () => {
-    if (submittingRef.current || !request) return;
+    if (submittingRef.current || rollingBackRef.current || !request) return;
     const failed = progressSummary.failedIds;
     if (failed.length === 0) return;
     await executeRun(failed, true);
+  };
+
+  const handleRollbackSaved = async () => {
+    const curReq = requestRef.current;
+    if (
+      submittingRef.current ||
+      rollingBackRef.current ||
+      !curReq?.onRollbackSaved
+    ) {
+      return;
+    }
+    const savedIds = activeRunIdsRef.current.filter(
+      (id) => itemStatesRef.current[id]?.status === "saved"
+    );
+    if (savedIds.length === 0) return;
+
+    clearAutoCloseTimer();
+    rollingBackRef.current = true;
+    setRollingBack(true);
+    setStatusMessage(`Đang hoàn tác ${savedIds.length} mục đã ghi...`);
+
+    const reporter: ChangeConfirmProgressReporter = {
+      setItemStatus: (id, status, detail) => {
+        if (requestRef.current !== curReq) return;
+        const updated: Record<string, ChangeConfirmItemProgress> = {
+          ...itemStatesRef.current,
+          [id]: { status, detail },
+        };
+        itemStatesRef.current = updated;
+        setItemStates(updated);
+      },
+      setStatusMessage: (message) => {
+        if (requestRef.current !== curReq) return;
+        setStatusMessage(message);
+      },
+    };
+
+    try {
+      await curReq.onRollbackSaved(savedIds, reporter);
+    } catch (err) {
+      if (requestRef.current === curReq) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setStatusMessage(`Hoàn tác thất bại: ${msg}`);
+      }
+    } finally {
+      rollingBackRef.current = false;
+      if (requestRef.current === curReq) {
+        setRollingBack(false);
+      }
+    }
   };
 
   // Keyboard shortcuts: Escape closes/cancels when not running; Enter confirms in review or closes when done
@@ -420,7 +497,7 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return;
       if (e.key === "Escape") {
-        if (!submittingRef.current) {
+        if (!submittingRef.current && !rollingBackRef.current) {
           e.preventDefault();
           e.stopPropagation();
           handleCloseOrCancel();
@@ -430,7 +507,7 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
       if (e.key === "Enter") {
         const activeTag = document.activeElement?.tagName;
         if (activeTag === "INPUT" || activeTag === "TEXTAREA") return;
-        if (submittingRef.current) return;
+        if (submittingRef.current || rollingBackRef.current) return;
         if (phase === "review" && selectedCount > 0) {
           e.preventDefault();
           e.stopPropagation();
@@ -531,7 +608,7 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
       data-accent={accent}
       className="fixed inset-0 z-[70] bg-black/58 backdrop-blur-md flex items-center justify-center p-4 animate-enter"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget && !submitting) {
+        if (e.target === e.currentTarget && !busy) {
           handleCloseOrCancel();
         }
       }}
@@ -581,7 +658,7 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
 
           <button
             type="button"
-            disabled={submitting}
+            disabled={busy}
             onClick={handleCloseOrCancel}
             aria-label="Đóng hộp xác nhận"
             className="btn-ghost w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-40"
@@ -1115,11 +1192,13 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
             />
           )}
 
-          <div className="px-5 py-3.5 flex items-center justify-between gap-3">
+          <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-[11.5px] ink-muted tabular-nums truncate">
                 {phase === "running"
                   ? `Đang đồng bộ trực tiếp vào RAM FM27 (${progressSummary.completed}/${progressSummary.total})...`
+                  : rollingBack
+                  ? "Đang hoàn tác các mục đã ghi về giá trị trước đó..."
                   : phase === "done"
                   ? progressSummary.failed > 0
                     ? "Các mục lỗi vẫn giữ nguyên để bạn thử ghi lại ngay."
@@ -1190,23 +1269,44 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
 
               {phase === "done" && (
                 <>
+                  {progressSummary.saved > 0 && request.onRollbackSaved && (
+                    <button
+                      type="button"
+                      disabled={rollingBack}
+                      onClick={() => void handleRollbackSaved()}
+                      className="btn-tonal inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-xl text-[12.5px] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-55 disabled:cursor-wait tabular-nums"
+                    >
+                      {rollingBack ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      ) : (
+                        <Undo2 className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span>
+                        {rollingBack
+                          ? "Đang hoàn tác..."
+                          : `Hoàn tác ${progressSummary.saved} mục đã ghi`}
+                      </span>
+                    </button>
+                  )}
                   {progressSummary.failed > 0 && (
                     <button
                       type="button"
+                      disabled={rollingBack}
                       onClick={() => void handleRetryFailed()}
-                      className="btn-primary inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-xl text-[12.5px] whitespace-nowrap cursor-pointer"
+                      className="btn-primary inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-xl text-[12.5px] whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed tabular-nums"
                     >
                       <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                      <span>Thử ghi lại ({progressSummary.failed})</span>
+                      <span>Thử lại {progressSummary.failed} mục lỗi</span>
                     </button>
                   )}
                   <button
                     ref={closeBtnRef}
                     type="button"
+                    disabled={rollingBack}
                     onClick={handleCloseOrCancel}
                     className={`${
                       progressSummary.failed > 0 ? "btn-tonal" : "btn-primary"
-                    } outline-none inline-flex items-center justify-center h-9 px-4 rounded-xl text-[12.5px] font-semibold whitespace-nowrap cursor-pointer`}
+                    } outline-none inline-flex items-center justify-center h-9 px-4 rounded-xl text-[12.5px] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed`}
                   >
                     Đóng
                   </button>

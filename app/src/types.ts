@@ -116,6 +116,10 @@ export interface RamTurboStatus {
   resolutionMs?: number;
   error?: string;
   lastFallback?: string;
+  circuitOpen?: boolean;
+  circuitReason?: string;
+  quarantineCount?: number;
+  quarantinedFields?: string[];
 }
 
 export interface StatusResponse {
@@ -932,4 +936,97 @@ export interface RamDirectBatchResponse {
   results: RamDirectBatchItemResult[];
   code?: string;
   error?: string;
+}
+
+// ---------------------------------------------------------------------------
+// FM27 Studio v6.3 Diagnostics, Telemetry & Storage Health Types
+// ---------------------------------------------------------------------------
+
+export interface RamSessionAudit {
+  canonicalId: string;
+  uid: number;
+  dbIdx: number;
+  resolved: boolean;
+  ramClass?: string;
+  subObjOffset?: number;
+  playerScaled?: boolean;
+  nonPlayerScaled?: boolean;
+  mappedFields?: number;
+  matchedFields?: number;
+  mismatchCount?: number;
+  mismatches?: string[];
+  error?: string;
+}
+
+export interface RamDiagnosticsResponse {
+  ok: boolean;
+  ready: boolean;
+  moduleBase: string;
+  resolutionMs: number;
+  databaseRva: string;
+  personTableOffset: number;
+  personTableVecOffset: number;
+  peopleCount: number;
+  writes: number;
+  fallbacks: number;
+  error: string;
+  lastFallback: string;
+  circuitOpen?: boolean;
+  circuitReason?: string;
+  quarantineCount?: number;
+  quarantinedFields?: string[];
+  sessionAudit?: RamSessionAudit;
+}
+
+export interface BridgeLogResponse {
+  ok: boolean;
+  count: number;
+  lines: string[];
+  logPath?: string;
+  error?: string;
+}
+
+export interface ClientBridgeTelemetryEntry {
+  id: number;
+  method: string;
+  path: string;
+  ok: boolean;
+  elapsedMs: number;
+  ramTurbo?: boolean;
+  error?: string;
+  at: number;
+}
+
+export interface RustBridgeTelemetryEntry {
+  method: string;
+  path: string;
+  statusCode: number;
+  elapsedMs: number;
+  reusedConn: boolean;
+  ok: boolean;
+  error?: string;
+  timestampMs: number;
+}
+
+export interface RustBridgeTelemetryResponse {
+  ok: boolean;
+  totalRequests: number;
+  reusedConnections: number;
+  reuseRatePct: number;
+  avgElapsedMs: number;
+  recent: RustBridgeTelemetryEntry[];
+}
+
+export interface StorageStoreHealth {
+  name: string;
+  exists: boolean;
+  sizeBytes: number;
+  backupCount: number;
+  modifiedMs: number;
+}
+
+export interface StorageHealthResponse {
+  ok: boolean;
+  dataDir: string;
+  stores: StorageStoreHealth[];
 }

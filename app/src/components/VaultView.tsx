@@ -241,7 +241,9 @@ export const VaultView: React.FC<VaultViewProps> = ({
   const [showRestored, setShowRestored] = useState(false);
   const [showAllSaves, setShowAllSaves] = useState(false);
   const [confirmRestoreAll, setConfirmRestoreAll] = useState(false);
-  const [confirmClearRestored, setConfirmClearRestored] = useState(false);
+  const [confirmClearRestoredAt, setConfirmClearRestoredAt] = useState<
+    "bar" | "empty" | null
+  >(null);
   const [confirmClearActionLog, setConfirmClearActionLog] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const categoryMenuRef = useRef<HTMLDivElement | null>(null);
@@ -326,7 +328,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
 
   useEffect(() => {
     setConfirmRestoreAll(false);
-    setConfirmClearRestored(false);
+    setConfirmClearRestoredAt(null);
     setConfirmClearActionLog(false);
     setCategoryMenuOpen(false);
   }, [subTab, saveGuid, showAllSaves]);
@@ -377,7 +379,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
 
   useEffect(() => {
     if (activeSaveRestoredCount === 0) {
-      setConfirmClearRestored(false);
+      setConfirmClearRestoredAt(null);
     }
   }, [activeSaveRestoredCount]);
 
@@ -1034,48 +1036,46 @@ export const VaultView: React.FC<VaultViewProps> = ({
                 )}
               </button>
 
-              {activeSaveRestoredCount > 0 && !confirmClearRestored && (
+              {activeSaveRestoredCount > 0 && confirmClearRestoredAt !== "bar" && (
                 <button
                   type="button"
-                  onClick={() => setConfirmClearRestored(true)}
-                  className="btn-ghost h-8 px-2.5 rounded-lg text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  onClick={() => setConfirmClearRestoredAt("bar")}
+                  className="btn-tonal h-8 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap tabular-nums"
                   title={
                     hasActiveSave && showAllSaves
-                      ? `Chỉ dọn ${activeSaveRestoredCount} mục đã khôi phục của Save hiện tại`
-                      : "Dọn các mục đã khôi phục khỏi lịch sử Vault"
+                      ? `Chỉ dọn ${activeSaveRestoredCount} mục đã khôi phục của Save hiện tại — các chỉ số đang thay đổi vẫn giữ nguyên`
+                      : "Dọn các mục đã khôi phục khỏi lịch sử Vault — không ảnh hưởng tới các chỉ số đang thay đổi"
                   }
                 >
-                  <Trash2 className="w-3 h-3" />
-                  <span>Dọn đã khôi phục</span>
-                  <span className="font-mono-code text-[10.5px] tabular-nums opacity-80">
-                    ({activeSaveRestoredCount})
-                  </span>
+                  <Trash2 className="w-3.5 h-3.5 ink-secondary shrink-0" />
+                  <span>Dọn {activeSaveRestoredCount} mục đã khôi phục</span>
                 </button>
               )}
 
-              {activeSaveRestoredCount > 0 && confirmClearRestored && (
-                <div className="surface-elevated rounded-lg px-2 py-0.5 h-8 flex items-center gap-1.5">
+              {activeSaveRestoredCount > 0 && confirmClearRestoredAt === "bar" && (
+                <div className="surface-elevated rounded-lg px-2.5 py-0.5 h-8 flex items-center gap-1.5">
                   <span className="text-[11px] font-semibold ink-primary tabular-nums whitespace-nowrap">
-                    Dọn {activeSaveRestoredCount} mục
+                    Dọn {activeSaveRestoredCount} mục đã khôi phục
                     {hasActiveSave && showAllSaves ? " (Save này)" : ""}?
                   </span>
                   <button
                     type="button"
                     onClick={() => {
-                      setConfirmClearRestored(false);
+                      setConfirmClearRestoredAt(null);
                       onClearRestored();
                     }}
-                    className={`h-6 px-2 rounded-md text-[11px] font-semibold cursor-pointer ${
+                    className={`h-6 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
                       dark
                         ? "bg-rose-500/25 text-rose-200 hover:bg-rose-500/35"
                         : "bg-rose-500/18 text-rose-700 hover:bg-rose-500/28"
                     }`}
                   >
-                    Xác nhận
+                    <Check className="w-3 h-3 shrink-0" />
+                    <span>Xác nhận</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => setConfirmClearRestored(false)}
+                    onClick={() => setConfirmClearRestoredAt(null)}
                     className="btn-ghost h-6 px-1.5 rounded-md text-[11px] cursor-pointer"
                   >
                     Hủy
@@ -1204,16 +1204,61 @@ export const VaultView: React.FC<VaultViewProps> = ({
                 ? `Hiện có ${restoredRecords.length} bản ghi đã khôi phục trong lịch sử.`
                 : "Thử đổi bộ lọc danh mục hoặc từ khóa tìm kiếm."}
             </p>
-            <div className="mt-3 flex items-center justify-center gap-2">
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
               {!showRestored && restoredRecords.length > 0 && (
                 <button
                   type="button"
                   onClick={() => setShowRestored(true)}
-                  className="btn-primary h-7.5 px-3 rounded-lg text-[11.5px] cursor-pointer"
+                  className="btn-primary h-8 px-3 rounded-lg text-[11.5px] cursor-pointer"
                 >
                   Hiện {restoredRecords.length} mục đã khôi phục
                 </button>
               )}
+              {!showRestored &&
+                activeRecords.length === 0 &&
+                activeSaveRestoredCount > 0 &&
+                confirmClearRestoredAt !== "empty" && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearRestoredAt("empty")}
+                    className="btn-tonal h-8 px-3 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer tabular-nums"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 ink-secondary shrink-0" />
+                    <span>Dọn {activeSaveRestoredCount} mục đã khôi phục</span>
+                  </button>
+                )}
+              {!showRestored &&
+                activeRecords.length === 0 &&
+                activeSaveRestoredCount > 0 &&
+                confirmClearRestoredAt === "empty" && (
+                  <div className="surface-elevated rounded-lg px-2.5 h-8 inline-flex items-center gap-1.5">
+                    <span className="text-[11px] font-semibold ink-primary tabular-nums whitespace-nowrap">
+                      Dọn {activeSaveRestoredCount} mục đã khôi phục?
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmClearRestoredAt(null);
+                        onClearRestored();
+                      }}
+                      className={`h-6 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                        dark
+                          ? "bg-rose-500/25 text-rose-200 hover:bg-rose-500/35"
+                          : "bg-rose-500/18 text-rose-700 hover:bg-rose-500/28"
+                      }`}
+                    >
+                      <Check className="w-3 h-3 shrink-0" />
+                      <span>Xác nhận</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearRestoredAt(null)}
+                      className="btn-ghost h-6 px-1.5 rounded-md text-[11px] cursor-pointer"
+                    >
+                      Hủy
+                    </button>
+                  </div>
+                )}
               {(category !== "all" || search.trim() !== "") && (
                 <button
                   type="button"
@@ -1221,7 +1266,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
                     setCategory("all");
                     setSearch("");
                   }}
-                  className="btn-tonal h-7.5 px-3 rounded-lg text-[11.5px] cursor-pointer"
+                  className="btn-tonal h-8 px-3 rounded-lg text-[11.5px] cursor-pointer"
                 >
                   Đặt lại bộ lọc
                 </button>

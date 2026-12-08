@@ -8,6 +8,7 @@ import React, {
   useState,
 } from "react";
 import {
+  Activity,
   AlertCircle,
   AlertTriangle,
   ArchiveRestore,
@@ -61,6 +62,7 @@ import type {
 } from "./components/ChangeConfirmModal";
 import { DashboardView } from "./components/DashboardView";
 import { ClubCrest, GameAvatar } from "./components/GameAvatar";
+import { ViewErrorBoundary } from "./components/ViewErrorBoundary";
 import { useAnalyticsCache } from "./hooks/useAnalyticsCache";
 import { useToastQueue } from "./hooks/useToastQueue";
 import type { BargainMode } from "./utils/bargains";
@@ -180,6 +182,11 @@ const AssetSettingsModal = lazy(() =>
     default: m.AssetSettingsModal,
   }))
 );
+const DiagnosticsDrawer = lazy(() =>
+  import("./components/DiagnosticsDrawer").then((m) => ({
+    default: m.DiagnosticsDrawer,
+  }))
+);
 const BargainHunterView = lazy(() =>
   import("./components/BargainHunterView").then((m) => ({
     default: m.BargainHunterView,
@@ -256,7 +263,7 @@ const VaultView = lazy(() =>
 const APP_VERSION =
   typeof __APP_VERSION__ === "string" && __APP_VERSION__.trim()
     ? __APP_VERSION__.trim()
-    : "6.2.0";
+    : "6.3.0";
 
 const RAM_FITNESS_NAME_RX =
   /^(the trang chung|condition|overall condition|do ben tran dau|match sharpness|sharpness|met moi|fatigue|tinh than|morale)$/i;
@@ -544,6 +551,7 @@ export default function App() {
   const [hudMode, setHudMode] = useState<boolean>(false);
   const [themeMenuOpen, setThemeMenuOpen] = useState<boolean>(false);
   const [assetSettingsOpen, setAssetSettingsOpen] = useState<boolean>(false);
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState<boolean>(false);
   const themeMenuRef = useRef<HTMLDivElement>(null);
 
   // Persisted Settings
@@ -4836,6 +4844,11 @@ export default function App() {
       return;
     }
 
+    const origValueById = new Map<string, string>();
+    for (const f of activeEntity.fields) {
+      origValueById.set(f.id, f.value);
+    }
+
     setChangeConfirm({
       eyebrow: "Xác nhận thay đổi",
       modeBadge: "Ghi hàng loạt",
@@ -4852,6 +4865,50 @@ export default function App() {
       items: previewItems,
       onConfirm: async (selectedIds, reporter) => {
         await executeBatchApply(new Set(selectedIds), reporter);
+      },
+      onRollbackSaved: async (savedIds, reporter) => {
+        const revertEdits = savedIds
+          .map((id) => {
+            const orig = origValueById.get(id);
+            return orig !== undefined ? { id, value: orig } : null;
+          })
+          .filter((x): x is { id: string; value: string } => x !== null);
+        if (revertEdits.length === 0) return;
+        reporter.setStatusMessage(
+          `Đang hoàn tác ${revertEdits.length} chỉ số vừa ghi...`
+        );
+        const res = await bridgeApi.batchSetFields(revertEdits);
+        const revertedMap = new Map<string, { value: string; displayValue: string }>();
+        for (const r of res.results) {
+          if (r.ok) {
+            const origF = fieldById.get(r.id);
+            revertedMap.set(r.id, {
+              value: r.value ?? origValueById.get(r.id) ?? "",
+              displayValue: r.displayValue ?? origF?.displayValue ?? r.value ?? "",
+            });
+            reporter.setItemStatus(r.id, "skipped", "Đã hoàn tác về gốc");
+          }
+        }
+        if (revertedMap.size > 0) {
+          setEntity((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  fields: prev.fields.map((f) => {
+                    const rev = revertedMap.get(f.id);
+                    return rev
+                      ? { ...f, value: rev.value, displayValue: rev.displayValue }
+                      : f;
+                  }),
+                }
+              : prev
+          );
+          pushToast(
+            `Đã hoàn tác ${revertedMap.size}/${revertEdits.length} chỉ số vừa ghi`,
+            "Giá trị đã trả về nguyên bản trước khi sửa.",
+            "info"
+          );
+        }
       },
     });
   }, [executeBatchApply, getActiveCurrencySymbol, pushToast]);
@@ -11716,20 +11773,43 @@ export default function App() {
                   }`}
                 />
               )}
-              <div className="min-w-0">
-                <div className="text-[11.5px] font-semibold ink-primary truncate leading-tight">
-                  {isReady
-                    ? status?.club?.name || "FM27 Live"
-                    : isConnected
-                    ? "Chờ Load Save"
-                    : "Chưa kết nối"}
+              <button
+                type="button"
+                onClick={() => setDiagnosticsOpen(true)}
+                className="min-w-0 text-left flex-1 rounded-lg px-1 py-0.5 -mx-1 hover:bg-[var(--bg-elevated)] transition cursor-pointer"
+                title={
+                  status?.ramTurbo?.circuitOpen
+                    ? `RAM Circuit Breaker đang mở (${status.ramTurbo.circuitReason || "An toàn Native"}) — Bấm mở Chẩn đoán`
+                    : (status?.ramTurbo?.quarantineCount ?? 0) > 0
+                    ? `${status?.ramTurbo?.quarantineCount} trường đang cách ly an toàn — Bấm mở Chẩn đoán`
+                    : "Bấm để mở Trung tâm Chẩn đoán, Telemetry & Log Bridge"
+                }
+              >
+                <div className="text-[11.5px] font-semibold ink-primary truncate leading-tight flex items-center gap-1">
+                  <span className="truncate">
+                    {isReady
+                      ? status?.club?.name || "FM27 Live"
+                      : isConnected
+                      ? "Chờ Load Save"
+                      : "Chưa kết nối"}
+                  </span>
+                  {(status?.ramTurbo?.circuitOpen ||
+                    (status?.ramTurbo?.quarantineCount ?? 0) > 0) && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
+                  )}
                 </div>
                 <div className="text-[10px] ink-muted truncate font-mono-code leading-tight mt-0.5">
                   {isReady
-                    ? `Live C++ · v${status?.version || "1.0"}${status?.ramTurbo?.ready ? " · Turbo" : ""}`
+                    ? `Live C++ · v${status?.version || "1.0"}${
+                        status?.ramTurbo?.circuitOpen
+                          ? " · Safe"
+                          : status?.ramTurbo?.ready
+                          ? " · Turbo"
+                          : ""
+                      }`
                     : "127.0.0.1:27027"}
                 </div>
-              </div>
+              </button>
             </div>
             <button
               type="button"
@@ -11833,6 +11913,25 @@ export default function App() {
                 aria-label="Matchday HUD"
               >
                 <PictureInPicture2 className="w-3.5 h-3.5" />
+              </button>
+
+              {/* Diagnostics & Bridge Telemetry Drawer */}
+              <button
+                type="button"
+                onClick={() => setDiagnosticsOpen(true)}
+                className={`relative w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer ${
+                  diagnosticsOpen
+                    ? "bg-accent-soft text-accent"
+                    : "btn-ghost"
+                }`}
+                title="Chẩn đoán RAM Turbo, Telemetry & Nhật ký Bridge"
+                aria-label="Chẩn đoán RAM Turbo & Bridge"
+              >
+                <Activity className="w-3.5 h-3.5" />
+                {(status?.ramTurbo?.circuitOpen ||
+                  (status?.ramTurbo?.quarantineCount ?? 0) > 0) && (
+                  <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-amber-400" />
+                )}
               </button>
 
               {/* Asset / Facepack Settings */}
@@ -12011,6 +12110,10 @@ export default function App() {
 
         {/* Scrollable Workspace */}
         <main className="flex-1 overflow-y-auto px-4 py-3.5 md:px-5 md:py-3.5 select-text">
+          <ViewErrorBoundary
+            tabName={allNav.find((n) => n.id === tab)?.label || tab}
+            resetKey={tab}
+          >
           <div key={tab} className="animate-enter max-w-[1280px] mx-auto">
             {tab === "dashboard" && (
               <DashboardView
@@ -12472,8 +12575,27 @@ export default function App() {
               </Suspense>
             )}
           </div>
+          </ViewErrorBoundary>
         </main>
       </div>
+
+      {/* Diagnostics, RAM Health, Telemetry & Bridge Log Drawer */}
+      {diagnosticsOpen && (
+        <Suspense fallback={null}>
+          <DiagnosticsDrawer
+            open={diagnosticsOpen}
+            dark={dark}
+            accent={accent}
+            status={status}
+            connected={isReady}
+            onClose={() => setDiagnosticsOpen(false)}
+            onToast={pushToast}
+            onRefreshStatus={async () => {
+              await syncConnectionState(false);
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* FM27 Game Images & Facepack Settings Modal */}
       {assetSettingsOpen && (

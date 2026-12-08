@@ -4,6 +4,8 @@ import type {
   AppSettings,
   BatchSetFieldResultItem,
   BatchSetFieldsResponse,
+  BridgeLogResponse,
+  ClientBridgeTelemetryEntry,
   ClubAuditPlayer,
   ClubAuditResponse,
   DbSearchResponse,
@@ -23,6 +25,7 @@ import type {
   OppositionScoutResponse,
   PersonSeasonStats,
   PresetItem,
+  RamDiagnosticsResponse,
   RamDirectBatchEdit,
   RamDirectBatchItemResult,
   RamDirectBatchMode,
@@ -30,6 +33,7 @@ import type {
   RawEditorTableDetail,
   RawEntityResponse,
   RawFieldItem,
+  RustBridgeTelemetryResponse,
   ScanEntityType,
   ScanItem,
   SetFieldResponse,
@@ -40,6 +44,7 @@ import type {
   SquadPlayer,
   StaffResponse,
   StatusResponse,
+  StorageHealthResponse,
   SwapPlayersRequest,
   SwapPlayersResponse,
   TableRowMutationRequest,
@@ -80,15 +85,115 @@ let entityFetchChain: Promise<void> = Promise.resolve();
 // [v6.0.5] Bridge multi-write capability tracking & legacy v6.0.4 automatic handle refresh
 let cachedBridgeCapabilities = new Set<string>();
 let cachedBridgeVersion = "";
-const fieldMetaByBridgeId = new Map<
-  string,
-  { refKey: string; stableKey: string; sections: string }
->();
+interface BridgeFieldMeta {
+  refKey: string;
+  uid: number;
+  stableKey: string;
+  sections: string;
+  group: string;
+  path: string;
+  name: string;
+  kind: string;
+}
+const fieldMetaByBridgeId = new Map<string, BridgeFieldMeta>();
 const liveFieldIdRemap = new Map<string, string>();
 const writtenRefKeysSinceLoad = new Set<string>();
 const BATCH_WAVE_SIZE = 5;
 const BATCH_TURBO_WAVE_SIZE = 50;
 export const RAM_DIRECT_BATCH_CHUNK_SIZE = 150;
+
+// [v6.3.0] Client-side rolling telemetry ring buffer & read-only GET deduplication
+const CLIENT_BRIDGE_TELEMETRY_LIMIT = 40;
+let clientBridgeTelemetrySeq = 0;
+const clientBridgeTelemetryBuffer: ClientBridgeTelemetryEntry[] = [];
+
+const DEDUP_GET_ENDPOINTS = new Set<string>([
+  "/api/status",
+  "/api/squad",
+  "/api/staff",
+  "/api/teams",
+  "/api/nations",
+  "/api/club/audit",
+  "/api/tactics",
+  "/api/dynamics",
+  "/api/finances",
+  "/api/datahub",
+  "/api/fixtures",
+  "/api/db-tables",
+  "/api/image/status",
+]);
+const inFlightGetMap = new Map<string, Promise<unknown>>();
+
+function isDeduplicatableGetPath(path: string): boolean {
+  const qIdx = path.indexOf("?");
+  const basePath = qIdx >= 0 ? path.slice(0, qIdx) : path;
+  return DEDUP_GET_ENDPOINTS.has(basePath);
+}
+
+function recordClientBridgeTelemetry(
+  entry: Omit<ClientBridgeTelemetryEntry, "id">
+): void {
+  clientBridgeTelemetrySeq += 1;
+  clientBridgeTelemetryBuffer.push({
+    id: clientBridgeTelemetrySeq,
+    ...entry,
+  });
+  if (clientBridgeTelemetryBuffer.length > CLIENT_BRIDGE_TELEMETRY_LIMIT) {
+    clientBridgeTelemetryBuffer.splice(
+      0,
+      clientBridgeTelemetryBuffer.length - CLIENT_BRIDGE_TELEMETRY_LIMIT
+    );
+  }
+}
+
+export function getClientBridgeTelemetry(): ClientBridgeTelemetryEntry[] {
+  return clientBridgeTelemetryBuffer.slice();
+}
+
+export function clearClientBridgeTelemetry(): void {
+  clientBridgeTelemetryBuffer.length = 0;
+  clientBridgeTelemetrySeq = 0;
+}
+
+export function isSessionEvictedError(code?: string, error?: string): boolean {
+  if ((code ?? "").trim().toLowerCase() === "session_evicted") return true;
+  return /session.*(evict|expir)|reload.*entity/i.test(error || "");
+}
+
+export function normalizeRamSectionGroupForMeta(meta: {
+  refKey?: string;
+  group?: string;
+  path?: string;
+}): string {
+  const group = (meta.group ?? "").trim();
+  if (/^staffdetailssections$/i.test(group)) return "StaffDetailsSections";
+  if (/^playerattributesections$/i.test(group)) return "PlayerAttributeSections";
+
+  const refKey = (meta.refKey ?? "").trim();
+  if (refKey && !/^p_/i.test(refKey)) {
+    return group;
+  }
+
+  const normPath = normalizeBucketPath(meta.path ?? "");
+  const isDetailsPath =
+    normPath === "chi tiet" ||
+    normPath === "details" ||
+    normPath === "general" ||
+    /(?:^|>|\s)(chi tiet|details)(?:$|>|\s)/i.test(normPath);
+
+  if ((!group || /^sections$/i.test(group)) && !isDetailsPath) {
+    return "PlayerAttributeSections";
+  }
+  return group;
+}
+
+function inferPersonUidFromRefKey(refKey?: string, fallbackUid = 0): number {
+  if (Number.isFinite(fallbackUid) && fallbackUid > 0) {
+    return Math.trunc(fallbackUid);
+  }
+  const m = (refKey ?? "").trim().match(/^p_(\d+)(?:_.*)?$/i);
+  return m ? Number(m[1]) : 0;
+}
 
 export function sanitizeFieldMetaOptions(
   rawOptions: FieldOption[] | undefined | null
@@ -139,8 +244,16 @@ function registerLoadedEntityFieldMap(
   for (const f of entity.fields) {
     fieldMetaByBridgeId.set(f.id, {
       refKey: entity.refKey,
+      uid:
+        typeof entity.uid === "number" && Number.isFinite(entity.uid)
+          ? Math.trunc(entity.uid)
+          : 0,
       stableKey: f.stableKey,
       sections,
+      group: f.group ?? "",
+      path: f.path ?? "",
+      name: f.name ?? "",
+      kind: f.kind ?? "unknown",
     });
     if (!newIdByStable.has(f.stableKey)) {
       newIdByStable.set(f.stableKey, f.id);
@@ -543,34 +656,149 @@ function normalizeReadbackValue(val: string | undefined): string {
   return val;
 }
 
+function extractTelemetryOutcome(
+  path: string,
+  parsed: unknown
+): { ok: boolean; ramTurbo?: boolean; error?: string } {
+  if (!parsed || typeof parsed !== "object") {
+    return { ok: true };
+  }
+  const obj = parsed as Record<string, unknown>;
+  const errStr =
+    typeof obj.error === "string" && obj.error.trim()
+      ? obj.error.trim()
+      : undefined;
+  const ok =
+    typeof obj.ok === "boolean" ? obj.ok : !errStr;
+  let ramTurbo: boolean | undefined;
+  if (typeof obj.ramTurbo === "boolean") {
+    ramTurbo = obj.ramTurbo;
+  } else if (path.startsWith("/api/ram/batch") && ok) {
+    ramTurbo = true;
+  }
+  return {
+    ok,
+    ...(ramTurbo !== undefined ? { ramTurbo } : {}),
+    ...(errStr ? { error: errStr } : {}),
+  };
+}
+
 async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
-  if (isTauriEnv()) {
-    const { invoke } = await import("@tauri-apps/api/core");
-    const method = (init?.method ?? "GET").toUpperCase();
-    const body = typeof init?.body === "string" ? init.body : undefined;
-    const text = await invoke<string>("bridge_request", { method, path, body });
-    return parseBridgeText<T>(text);
+  const method = (init?.method ?? "GET").toUpperCase();
+  const canDedup =
+    method === "GET" && !init?.signal && isDeduplicatableGetPath(path);
+
+  if (canDedup) {
+    const existing = inFlightGetMap.get(path);
+    if (existing) {
+      return existing as Promise<T>;
+    }
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), BRIDGE_TIMEOUT_MS);
-  try {
-    const res = await fetch(`${BASE}${path}`, {
-      ...init,
-      signal: controller.signal,
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const text = await res.text();
-    return parseBridgeText<T>(text);
-  } catch (err) {
-    if (err instanceof DOMException && err.name === "AbortError") {
-      throw new Error(
-        `Hết thời gian chờ phản hồi từ FM27 Bridge (${BRIDGE_TIMEOUT_MS / 1000}s).`
-      );
+  const runRequest = async (): Promise<T> => {
+    const startedAt = Date.now();
+    const t0 =
+      typeof performance !== "undefined" && typeof performance.now === "function"
+        ? performance.now()
+        : startedAt;
+    const calcElapsedMs = () => {
+      const now =
+        typeof performance !== "undefined" &&
+        typeof performance.now === "function"
+          ? performance.now()
+          : Date.now();
+      return Math.max(0, Math.round(now - t0));
+    };
+
+    try {
+      let parsed: T;
+      if (isTauriEnv()) {
+        const { invoke } = await import("@tauri-apps/api/core");
+        const body = typeof init?.body === "string" ? init.body : undefined;
+        const text = await invoke<string>("bridge_request", {
+          method,
+          path,
+          body,
+        });
+        parsed = parseBridgeText<T>(text);
+      } else {
+        const controller = new AbortController();
+        const externalSignal = init?.signal;
+        const onExternalAbort = () => controller.abort();
+        if (externalSignal) {
+          if (externalSignal.aborted) {
+            controller.abort();
+          } else {
+            externalSignal.addEventListener("abort", onExternalAbort, {
+              once: true,
+            });
+          }
+        }
+        const timer = setTimeout(() => controller.abort(), BRIDGE_TIMEOUT_MS);
+        try {
+          const res = await fetch(`${BASE}${path}`, {
+            ...init,
+            signal: controller.signal,
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const text = await res.text();
+          parsed = parseBridgeText<T>(text);
+        } catch (err) {
+          if (externalSignal?.aborted) {
+            throw err;
+          }
+          if (err instanceof DOMException && err.name === "AbortError") {
+            throw new Error(
+              `Hết thời gian chờ phản hồi từ FM27 Bridge (${BRIDGE_TIMEOUT_MS / 1000}s).`
+            );
+          }
+          throw err;
+        } finally {
+          clearTimeout(timer);
+          if (externalSignal) {
+            externalSignal.removeEventListener("abort", onExternalAbort);
+          }
+        }
+      }
+
+      const outcome = extractTelemetryOutcome(path, parsed);
+      recordClientBridgeTelemetry({
+        method,
+        path,
+        ok: outcome.ok,
+        elapsedMs: calcElapsedMs(),
+        ...(outcome.ramTurbo !== undefined
+          ? { ramTurbo: outcome.ramTurbo }
+          : {}),
+        ...(outcome.error ? { error: outcome.error } : {}),
+        at: startedAt,
+      });
+      return parsed;
+    } catch (err) {
+      recordClientBridgeTelemetry({
+        method,
+        path,
+        ok: false,
+        elapsedMs: calcElapsedMs(),
+        error: err instanceof Error ? err.message : String(err),
+        at: startedAt,
+      });
+      throw err;
     }
-    throw err;
+  };
+
+  if (!canDedup) {
+    return runRequest();
+  }
+
+  const sharedPromise = runRequest();
+  inFlightGetMap.set(path, sharedPromise);
+  try {
+    return await sharedPromise;
   } finally {
-    clearTimeout(timer);
+    if (inFlightGetMap.get(path) === sharedPromise) {
+      inFlightGetMap.delete(path);
+    }
   }
 }
 
@@ -1097,6 +1325,117 @@ export const bridgeApi = {
         : undefined);
     const resError =
       typeof res.error === "string" && res.error.trim() ? res.error.trim() : undefined;
+
+    // [v6.3.0] P1: Zero-Interrupt session_evicted Auto-Rehydrate
+    if (!resOk && isSessionEvictedError(resCode, resError) && meta) {
+      const trimmedValue = String(value).trim();
+
+      // Attempt 1 (1ms fast path): direct RAM write when bridge supports ram_direct_batch
+      if (
+        bridgeHasRamDirectBatch() &&
+        meta.refKey?.startsWith("p_") &&
+        meta.name &&
+        /^[+-]?\d+$/.test(trimmedValue)
+      ) {
+        try {
+          const ramRes = await bridgeApi.ramDirectBatch([
+            {
+              key: id,
+              refKey: meta.refKey,
+              uid: inferPersonUidFromRefKey(meta.refKey, meta.uid),
+              sectionGroup: normalizeRamSectionGroupForMeta(meta),
+              path: meta.path,
+              name: meta.name,
+              value: trimmedValue,
+              mode: "set",
+            },
+          ]);
+          const item =
+            ramRes.results.find((r) => r.key === id) ?? ramRes.results[0];
+          if (item?.ok && (item.written || item.skipped)) {
+            writtenRefKeysSinceLoad.add(meta.refKey);
+            return {
+              ok: true,
+              id,
+              value:
+                item.value !== undefined
+                  ? normalizeReadbackValue(item.value)
+                  : trimmedValue,
+              displayValue:
+                item.displayValue !== undefined
+                  ? String(item.displayValue)
+                  : trimmedValue,
+            };
+          }
+          if (
+            item &&
+            !item.ok &&
+            !item.fallbackNeeded &&
+            item.code === "write_rejected"
+          ) {
+            return {
+              ok: false,
+              id,
+              code: item.code,
+              error: item.error,
+            };
+          }
+        } catch {
+          // Fall through to Attempt 2 (transparent session reload)
+        }
+      }
+
+      // Attempt 2 (transparent session reload): reload entity once, remap ID, retry /api/field/set ONCE
+      try {
+        await bridgeApi.loadEntity({
+          refKey: meta.refKey,
+          sections: meta.sections,
+          skipCooldown: true,
+        });
+        const freshLiveId = resolveLiveBridgeFieldId(id);
+        const retryRes = await fetchJson<SetFieldResponse & { errorCode?: string }>(
+          "/api/field/set",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: freshLiveId, value: String(value) }),
+          }
+        );
+        const retryOk = Boolean(retryRes.ok);
+        const retryCode =
+          (typeof retryRes.code === "string" && retryRes.code.trim()
+            ? retryRes.code.trim()
+            : undefined) ??
+          (typeof retryRes.errorCode === "string" && retryRes.errorCode.trim()
+            ? retryRes.errorCode.trim()
+            : undefined);
+        const retryError =
+          typeof retryRes.error === "string" && retryRes.error.trim()
+            ? retryRes.error.trim()
+            : undefined;
+        if (retryOk) {
+          writtenRefKeysSinceLoad.add(meta.refKey);
+        }
+        return {
+          ...retryRes,
+          ok: retryOk,
+          id,
+          code: retryCode,
+          error: retryError,
+          value:
+            retryRes.value !== undefined
+              ? normalizeReadbackValue(retryRes.value)
+              : undefined,
+          displayValue:
+            retryRes.displayValue !== undefined
+              ? String(retryRes.displayValue)
+              : undefined,
+        };
+      } catch {
+        // Fall through and return original session_evicted response cleanly
+      }
+    }
+
     if (resOk && meta) {
       writtenRefKeysSinceLoad.add(meta.refKey);
     }
@@ -1134,120 +1473,254 @@ export const bridgeApi = {
       progress?.onItemStart || progress?.onItemResult
     );
 
-    // [v6.0.5] Sequential per-field path:
-    // - Always used when caller wants real-time per-item progress callbacks (streams 1-by-1 with ~1ms localhost overhead)
-    // - Also used on legacy Bridge (< v6.0.5) so setField() auto-refreshes handles between writes
-    if (!bridgeHasMultiWriteRefresh() || wantsPerItemProgress) {
-      const results: BatchSetFieldResultItem[] = [];
-      let applied = 0;
-      let firstCode: string | undefined;
-      let firstError: string | undefined;
-
-      for (let idx = 0; idx < edits.length; idx += 1) {
-        const edit = edits[idx];
-        progress?.onItemStart?.(edit.id, idx, edits.length);
-
-        let itemResult: BatchSetFieldResultItem;
-        try {
-          const single = await bridgeApi.setField(edit.id, edit.value);
-          const itemOk = Boolean(single.ok);
-          if (itemOk) applied += 1;
-          itemResult = {
-            id: edit.id,
-            ok: itemOk,
-            code: single.code,
-            value: normalizeReadbackValue(single.value),
-            displayValue:
-              single.displayValue !== undefined
-                ? String(single.displayValue)
-                : undefined,
-            error: single.error ?? undefined,
-          };
-        } catch (err) {
-          itemResult = {
-            id: edit.id,
-            ok: false,
-            value: "",
-            displayValue: "",
-            error: err instanceof Error ? err.message : String(err),
-          };
-        }
-
-        if (!firstCode && itemResult.code) firstCode = itemResult.code;
-        if (!firstError && !itemResult.ok && itemResult.error) {
-          firstError = itemResult.error;
-        }
-        results.push(itemResult);
-        progress?.onItemResult?.(itemResult, idx, edits.length);
-
-        // Stop early on session_evicted so caller can reload & auto-retry remaining fields immediately
-        if (!itemResult.ok && itemResult.code === "session_evicted") {
-          break;
-        }
-      }
-
-      return {
-        ok: applied > 0,
-        code: firstCode,
-        applied,
-        total: edits.length,
-        results,
-        error: firstError,
-      };
-    }
-
-    // Bridge v6.0.5+ background bulk path (no per-item progress listener):
-    // On Bridge v6.1.0+ Hybrid RAM Turbo, send up to 50 fields per wave (<5ms total);
-    // on Native-only Bridge v6.0.5+, chunk into waves of 5 to stay well below HTTP timeout limits.
-    const waves = chunkBatchEdits(edits, resolveBatchWaveSize());
-    const allResults: BatchSetFieldResultItem[] = [];
+    const orderedResults: Array<BatchSetFieldResultItem | undefined> = new Array(
+      edits.length
+    );
     let totalApplied = 0;
     let firstCode: string | undefined;
     let firstError: string | undefined;
 
-    for (const wave of waves) {
-      const origIdByLiveId = new Map<string, string>();
-      const payloadEdits = wave.map((e) => {
-        const liveId = resolveLiveBridgeFieldId(e.id);
-        origIdByLiveId.set(liveId, e.id);
-        return { id: liveId, value: String(e.value) };
-      });
+    type RemainingEditItem = {
+      origIdx: number;
+      edit: { id: string; value: string | number | boolean };
+      alreadyStarted: boolean;
+    };
 
-      const res = await fetchJson<{
-        ok?: boolean;
-        code?: string;
-        errorCode?: string;
-        applied?: number;
-        total?: number;
-        results?: Array<BatchSetFieldResultItem & { errorCode?: string }>;
-        error?: string;
-      }>("/api/fields/batch", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ edits: payloadEdits }),
-      });
+    let remainingEdits: RemainingEditItem[] = edits.map((edit, origIdx) => ({
+      origIdx,
+      edit,
+      alreadyStarted: false,
+    }));
 
-      const topCode =
-        (typeof res.code === "string" && res.code.trim() ? res.code.trim() : undefined) ??
-        (typeof res.errorCode === "string" && res.errorCode.trim()
-          ? res.errorCode.trim()
-          : undefined);
-      const topError =
-        typeof res.error === "string" && res.error.trim() ? res.error.trim() : undefined;
+    // [v6.3.0] P2: Single-Entity Direct RAM Batch Fast Path
+    if (edits.length >= 2 && bridgeHasRamDirectBatch()) {
+      const ramEligible: Array<{
+        origIdx: number;
+        edit: { id: string; value: string | number | boolean };
+        meta: BridgeFieldMeta;
+        trimmedValue: string;
+        ramKey: string;
+      }> = [];
+      const nonRamEdits: RemainingEditItem[] = [];
+      const usedRamKeys = new Set<string>();
 
-      if (topError && !Array.isArray(res.results) && !topCode) {
-        throw new Error(topError);
+      for (let origIdx = 0; origIdx < edits.length; origIdx += 1) {
+        const edit = edits[origIdx];
+        const liveId = resolveLiveBridgeFieldId(edit.id);
+        const meta =
+          fieldMetaByBridgeId.get(liveId) ?? fieldMetaByBridgeId.get(edit.id);
+        const trimmedValue = String(edit.value).trim();
+        if (
+          meta &&
+          meta.refKey?.startsWith("p_") &&
+          meta.name &&
+          /^[+-]?\d+$/.test(trimmedValue)
+        ) {
+          const ramKey = usedRamKeys.has(edit.id)
+            ? `${origIdx}::${edit.id}`
+            : edit.id;
+          usedRamKeys.add(ramKey);
+          ramEligible.push({ origIdx, edit, meta, trimmedValue, ramKey });
+        } else {
+          nonRamEdits.push({ origIdx, edit, alreadyStarted: false });
+        }
       }
-      if (!firstCode && topCode) firstCode = topCode;
-      if (!firstError && topError) firstError = topError;
 
-      const rawWaveResults = Array.isArray(res.results) ? res.results : [];
-      const waveResults: BatchSetFieldResultItem[] =
-        rawWaveResults.length > 0
-          ? rawWaveResults.map((r) => {
+      if (ramEligible.length >= 2) {
+        for (const item of ramEligible) {
+          progress?.onItemStart?.(item.edit.id, item.origIdx, edits.length);
+        }
+
+        const ramPayload: RamDirectBatchEdit[] = ramEligible.map((item) => ({
+          key: item.ramKey,
+          refKey: item.meta.refKey,
+          uid: inferPersonUidFromRefKey(item.meta.refKey, item.meta.uid),
+          sectionGroup: normalizeRamSectionGroupForMeta(item.meta),
+          path: item.meta.path,
+          name: item.meta.name,
+          value: item.trimmedValue,
+          mode: "set",
+        }));
+
+        let ramByKey = new Map<string, RamDirectBatchItemResult>();
+        try {
+          const ramRes = await bridgeApi.ramDirectBatch(ramPayload);
+          if (Array.isArray(ramRes.results)) {
+            for (const r of ramRes.results) {
+              if (r && typeof r.key === "string" && r.key !== "") {
+                ramByKey.set(r.key, r);
+              }
+            }
+          }
+        } catch {
+          ramByKey = new Map();
+        }
+
+        const fallbackFromRam: RemainingEditItem[] = [];
+        for (const item of ramEligible) {
+          const r = ramByKey.get(item.ramKey);
+          if (r && r.ok && (r.written || r.skipped)) {
+            const finalized: BatchSetFieldResultItem = {
+              id: item.edit.id,
+              ok: true,
+              code: r.code,
+              value: normalizeReadbackValue(r.value ?? item.trimmedValue),
+              displayValue:
+                r.displayValue !== undefined
+                  ? String(r.displayValue)
+                  : item.trimmedValue,
+            };
+            orderedResults[item.origIdx] = finalized;
+            totalApplied += 1;
+            if (!firstCode && finalized.code) firstCode = finalized.code;
+            writtenRefKeysSinceLoad.add(item.meta.refKey);
+            progress?.onItemResult?.(finalized, item.origIdx, edits.length);
+          } else if (
+            r &&
+            !r.ok &&
+            (r.code === "write_rejected" || !r.fallbackNeeded)
+          ) {
+            // Hard rejection (e.g. write_rejected) — finalize immediately, do NOT fallback
+            const finalized: BatchSetFieldResultItem = {
+              id: item.edit.id,
+              ok: false,
+              code: r.code,
+              value: normalizeReadbackValue(r.value),
+              displayValue:
+                r.displayValue !== undefined ? String(r.displayValue) : undefined,
+              error: r.error,
+            };
+            orderedResults[item.origIdx] = finalized;
+            if (!firstCode && finalized.code) firstCode = finalized.code;
+            if (!firstError && finalized.error) firstError = finalized.error;
+            progress?.onItemResult?.(finalized, item.origIdx, edits.length);
+          } else {
+            fallbackFromRam.push({
+              origIdx: item.origIdx,
+              edit: item.edit,
+              alreadyStarted: true,
+            });
+          }
+        }
+
+        remainingEdits = [...fallbackFromRam, ...nonRamEdits].sort(
+          (a, b) => a.origIdx - b.origIdx
+        );
+      }
+    }
+
+    if (remainingEdits.length > 0) {
+      // [v6.0.5] Sequential per-field path:
+      // - Always used when caller wants real-time per-item progress callbacks (streams 1-by-1 with ~1ms localhost overhead)
+      // - Also used on legacy Bridge (< v6.0.5) so setField() auto-refreshes handles between writes
+      if (!bridgeHasMultiWriteRefresh() || wantsPerItemProgress) {
+        for (const entry of remainingEdits) {
+          const { origIdx, edit, alreadyStarted } = entry;
+          if (!alreadyStarted) {
+            progress?.onItemStart?.(edit.id, origIdx, edits.length);
+          }
+
+          let itemResult: BatchSetFieldResultItem;
+          try {
+            const single = await bridgeApi.setField(edit.id, edit.value);
+            const itemOk = Boolean(single.ok);
+            if (itemOk) totalApplied += 1;
+            itemResult = {
+              id: edit.id,
+              ok: itemOk,
+              code: single.code,
+              value: normalizeReadbackValue(single.value),
+              displayValue:
+                single.displayValue !== undefined
+                  ? String(single.displayValue)
+                  : undefined,
+              error: single.error ?? undefined,
+            };
+          } catch (err) {
+            itemResult = {
+              id: edit.id,
+              ok: false,
+              value: "",
+              displayValue: "",
+              error: err instanceof Error ? err.message : String(err),
+            };
+          }
+
+          if (!firstCode && itemResult.code) firstCode = itemResult.code;
+          if (!firstError && !itemResult.ok && itemResult.error) {
+            firstError = itemResult.error;
+          }
+          orderedResults[origIdx] = itemResult;
+          progress?.onItemResult?.(itemResult, origIdx, edits.length);
+
+          // Stop early on session_evicted so caller can reload & auto-retry remaining fields immediately
+          if (!itemResult.ok && itemResult.code === "session_evicted") {
+            break;
+          }
+        }
+      } else {
+        // Bridge v6.0.5+ background bulk path (no per-item progress listener):
+        // On Bridge v6.1.0+ Hybrid RAM Turbo, send up to 50 fields per wave (<5ms total);
+        // on Native-only Bridge v6.0.5+, chunk into waves of 5 to stay well below HTTP timeout limits.
+        const waves = chunkBatchEdits(remainingEdits, resolveBatchWaveSize());
+
+        for (const wave of waves) {
+          const origEntriesByLiveId = new Map<string, RemainingEditItem[]>();
+          const payloadEdits = wave.map((entry) => {
+            const liveId = resolveLiveBridgeFieldId(entry.edit.id);
+            const bucket = origEntriesByLiveId.get(liveId);
+            if (bucket) {
+              bucket.push(entry);
+            } else {
+              origEntriesByLiveId.set(liveId, [entry]);
+            }
+            return { id: liveId, value: String(entry.edit.value) };
+          });
+
+          const res = await fetchJson<{
+            ok?: boolean;
+            code?: string;
+            errorCode?: string;
+            applied?: number;
+            total?: number;
+            results?: Array<BatchSetFieldResultItem & { errorCode?: string }>;
+            error?: string;
+          }>("/api/fields/batch", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ edits: payloadEdits }),
+          });
+
+          const topCode =
+            (typeof res.code === "string" && res.code.trim()
+              ? res.code.trim()
+              : undefined) ??
+            (typeof res.errorCode === "string" && res.errorCode.trim()
+              ? res.errorCode.trim()
+              : undefined);
+          const topError =
+            typeof res.error === "string" && res.error.trim()
+              ? res.error.trim()
+              : undefined;
+
+          if (topError && !Array.isArray(res.results) && !topCode) {
+            throw new Error(topError);
+          }
+          if (!firstCode && topCode) firstCode = topCode;
+          if (!firstError && topError) firstError = topError;
+
+          const rawWaveResults = Array.isArray(res.results) ? res.results : [];
+          let waveAppliedCount = 0;
+
+          if (rawWaveResults.length > 0) {
+            for (let wi = 0; wi < rawWaveResults.length; wi += 1) {
+              const r = rawWaveResults[wi];
               const itemOk = Boolean(r.ok);
+              if (itemOk) waveAppliedCount += 1;
               const itemCode =
-                (typeof r.code === "string" && r.code.trim() ? r.code.trim() : undefined) ??
+                (typeof r.code === "string" && r.code.trim()
+                  ? r.code.trim()
+                  : undefined) ??
                 (typeof r.errorCode === "string" && r.errorCode.trim()
                   ? r.errorCode.trim()
                   : undefined);
@@ -1257,29 +1730,48 @@ export const bridgeApi = {
                   : undefined;
               if (!firstCode && itemCode) firstCode = itemCode;
               if (!firstError && !itemOk && itemError) firstError = itemError;
-              return {
+
+              const bucket = origEntriesByLiveId.get(r.id);
+              const matchedEntry =
+                bucket && bucket.length > 0 ? bucket.shift() : wave[wi];
+              const normalized: BatchSetFieldResultItem = {
                 ...r,
                 ok: itemOk,
-                id: origIdByLiveId.get(r.id) ?? r.id,
+                id: matchedEntry ? matchedEntry.edit.id : r.id,
                 code: itemCode,
                 error: itemError,
                 value: normalizeReadbackValue(r.value),
                 displayValue:
-                  r.displayValue !== undefined ? String(r.displayValue) : undefined,
+                  r.displayValue !== undefined
+                    ? String(r.displayValue)
+                    : undefined,
               };
-            })
-          : !res.ok
-          ? wave.map((e) => ({
-              id: e.id,
-              ok: false,
-              code: topCode,
-              value: "",
-              displayValue: "",
-              error: topError,
-            }))
-          : [];
-      totalApplied += res.applied ?? waveResults.filter((r) => r.ok).length;
-      allResults.push(...waveResults);
+              if (matchedEntry) {
+                orderedResults[matchedEntry.origIdx] = normalized;
+              }
+            }
+          } else if (!res.ok) {
+            for (const entry of wave) {
+              orderedResults[entry.origIdx] = {
+                id: entry.edit.id,
+                ok: false,
+                code: topCode,
+                value: "",
+                displayValue: "",
+                error: topError,
+              };
+            }
+          }
+
+          totalApplied += res.applied ?? waveAppliedCount;
+        }
+      }
+    }
+
+    const finalResults: BatchSetFieldResultItem[] = [];
+    for (let i = 0; i < orderedResults.length; i += 1) {
+      const item = orderedResults[i];
+      if (item) finalResults.push(item);
     }
 
     return {
@@ -1287,7 +1779,7 @@ export const bridgeApi = {
       code: firstCode,
       applied: totalApplied,
       total: edits.length,
-      results: allResults,
+      results: finalResults,
       error: firstError,
     };
   },
@@ -2007,12 +2499,16 @@ export const bridgeApi = {
     }
   },
 
-  getTactics: async (clubRefKey?: string): Promise<TacticsResponse | null> => {
+  getTactics: async (
+    clubRefKey?: string
+  ): Promise<(TacticsResponse & { ramTurbo?: boolean; elapsedMs?: number }) | null> => {
     try {
       const qs = new URLSearchParams();
       if (clubRefKey?.trim()) qs.set("clubRefKey", clubRefKey.trim());
       const url = qs.toString() ? `/api/tactics?${qs.toString()}` : "/api/tactics";
-      const res = await fetchJson<Partial<TacticsResponse>>(url);
+      const res = await fetchJson<
+        Partial<TacticsResponse> & { ramTurbo?: boolean; elapsedMs?: number }
+      >(url);
       if (!res || (!res.ok && /unknown endpoint/i.test(res.error ?? ""))) {
         return null;
       }
@@ -2025,6 +2521,8 @@ export const bridgeApi = {
         mentality: res.mentality ?? "",
         familiarity: typeof res.familiarity === "number" ? res.familiarity : 0,
         players: Array.isArray(res.players) ? res.players : [],
+        ...(typeof res.ramTurbo === "boolean" ? { ramTurbo: res.ramTurbo } : {}),
+        ...(typeof res.elapsedMs === "number" ? { elapsedMs: res.elapsedMs } : {}),
         error: res.error,
       };
     } catch {
@@ -2146,12 +2644,16 @@ export const bridgeApi = {
     }
   },
 
-  getDynamics: async (clubRefKey?: string): Promise<DynamicsResponse | null> => {
+  getDynamics: async (
+    clubRefKey?: string
+  ): Promise<(DynamicsResponse & { ramTurbo?: boolean; elapsedMs?: number }) | null> => {
     try {
       const qs = new URLSearchParams();
       if (clubRefKey?.trim()) qs.set("clubRefKey", clubRefKey.trim());
       const url = qs.toString() ? `/api/dynamics?${qs.toString()}` : "/api/dynamics";
-      const res = await fetchJson<Partial<DynamicsResponse>>(url);
+      const res = await fetchJson<
+        Partial<DynamicsResponse> & { ramTurbo?: boolean; elapsedMs?: number }
+      >(url);
       if (!res || (!res.ok && /unknown endpoint/i.test(res.error ?? ""))) {
         return null;
       }
@@ -2175,6 +2677,8 @@ export const bridgeApi = {
           ? res.boardObjectives
           : [],
         players: Array.isArray(res.players) ? res.players : [],
+        ...(typeof res.ramTurbo === "boolean" ? { ramTurbo: res.ramTurbo } : {}),
+        ...(typeof res.elapsedMs === "number" ? { elapsedMs: res.elapsedMs } : {}),
         error: res.error,
       };
     } catch {
@@ -2227,6 +2731,110 @@ export const bridgeApi = {
         indexedLogos: typeof res.indexedLogos === "number" ? res.indexedLogos : 0,
         indexedKits: typeof res.indexedKits === "number" ? res.indexedKits : 0,
         cachedImages: typeof res.cachedImages === "number" ? res.cachedImages : 0,
+      };
+    } catch {
+      return null;
+    }
+  },
+
+  // ---- v6.3.0 Request Cancellation & Diagnostics Endpoints ----
+
+  cancelRequest: async (reqId: string): Promise<void> => {
+    const trimmed = (reqId ?? "").trim();
+    if (!trimmed) return;
+    try {
+      await fetchJson<{ ok?: boolean }>(
+        `/api/cancel?id=${encodeURIComponent(trimmed)}`,
+        { method: "POST" }
+      );
+    } catch {
+      // Best-effort cancellation; swallow errors silently so legacy bridges never break
+    }
+  },
+
+  getRamDiagnostics: async (): Promise<RamDiagnosticsResponse | null> => {
+    try {
+      const res = await fetchJson<Partial<RamDiagnosticsResponse>>(
+        "/api/ram/diag"
+      );
+      if (!res || (!res.ok && /unknown endpoint/i.test(res.error ?? ""))) {
+        return null;
+      }
+      return {
+        ok: Boolean(res.ok),
+        ready: Boolean(res.ready),
+        moduleBase: res.moduleBase ?? "",
+        resolutionMs:
+          typeof res.resolutionMs === "number" ? res.resolutionMs : 0,
+        databaseRva: res.databaseRva ?? "",
+        personTableOffset:
+          typeof res.personTableOffset === "number"
+            ? res.personTableOffset
+            : 0,
+        personTableVecOffset:
+          typeof res.personTableVecOffset === "number"
+            ? res.personTableVecOffset
+            : 0,
+        peopleCount: typeof res.peopleCount === "number" ? res.peopleCount : 0,
+        writes: typeof res.writes === "number" ? res.writes : 0,
+        fallbacks: typeof res.fallbacks === "number" ? res.fallbacks : 0,
+        error: res.error ?? "",
+        lastFallback: res.lastFallback ?? "",
+        ...(typeof res.circuitOpen === "boolean"
+          ? { circuitOpen: res.circuitOpen }
+          : {}),
+        ...(typeof res.circuitReason === "string"
+          ? { circuitReason: res.circuitReason }
+          : {}),
+        ...(typeof res.quarantineCount === "number"
+          ? { quarantineCount: res.quarantineCount }
+          : {}),
+        ...(Array.isArray(res.quarantinedFields)
+          ? { quarantinedFields: res.quarantinedFields }
+          : {}),
+        ...(res.sessionAudit ? { sessionAudit: res.sessionAudit } : {}),
+      };
+    } catch {
+      return null;
+    }
+  },
+
+  resetRamCircuit: async (): Promise<{ ok: boolean; error?: string } | null> => {
+    try {
+      const res = await fetchJson<{ ok?: boolean; error?: string }>(
+        "/api/ram/reset",
+        { method: "POST" }
+      );
+      if (!res || (!res.ok && /unknown endpoint/i.test(res.error ?? ""))) {
+        return null;
+      }
+      return {
+        ok: Boolean(res.ok ?? !res.error),
+        ...(res.error ? { error: res.error } : {}),
+      };
+    } catch {
+      return null;
+    }
+  },
+
+  getBridgeLogs: async (tail = 50): Promise<BridgeLogResponse | null> => {
+    try {
+      const safeTail = Number.isFinite(tail)
+        ? Math.max(1, Math.min(2000, Math.trunc(tail)))
+        : 50;
+      const res = await fetchJson<Partial<BridgeLogResponse>>(
+        `/api/logs?tail=${safeTail}`
+      );
+      if (!res || (!res.ok && /unknown endpoint/i.test(res.error ?? ""))) {
+        return null;
+      }
+      const lines = Array.isArray(res.lines) ? res.lines.map(String) : [];
+      return {
+        ok: Boolean(res.ok ?? !res.error),
+        count: typeof res.count === "number" ? res.count : lines.length,
+        lines,
+        ...(typeof res.logPath === "string" ? { logPath: res.logPath } : {}),
+        ...(res.error ? { error: res.error } : {}),
       };
     } catch {
       return null;
@@ -2559,6 +3167,58 @@ export const desktopApi = {
       });
     } catch {
       // Ignore if running on older native shell
+    }
+  },
+
+  // ---- v6.3.0 Rust Transport Telemetry & Storage Health ----
+  async getBridgeTelemetry(): Promise<RustBridgeTelemetryResponse | null> {
+    if (!isTauriEnv()) return null;
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const raw = await invoke<RustBridgeTelemetryResponse | string>(
+        "get_bridge_telemetry"
+      );
+      const res =
+        typeof raw === "string"
+          ? (JSON.parse(raw) as Partial<RustBridgeTelemetryResponse>)
+          : (raw as Partial<RustBridgeTelemetryResponse>);
+      if (!res || typeof res !== "object") return null;
+      return {
+        ok: Boolean(res.ok ?? true),
+        totalRequests:
+          typeof res.totalRequests === "number" ? res.totalRequests : 0,
+        reusedConnections:
+          typeof res.reusedConnections === "number" ? res.reusedConnections : 0,
+        reuseRatePct:
+          typeof res.reuseRatePct === "number" ? res.reuseRatePct : 0,
+        avgElapsedMs:
+          typeof res.avgElapsedMs === "number" ? res.avgElapsedMs : 0,
+        recent: Array.isArray(res.recent) ? res.recent : [],
+      };
+    } catch {
+      return null;
+    }
+  },
+
+  async getStorageHealth(): Promise<StorageHealthResponse | null> {
+    if (!isTauriEnv()) return null;
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const raw = await invoke<StorageHealthResponse | string>(
+        "get_storage_health"
+      );
+      const res =
+        typeof raw === "string"
+          ? (JSON.parse(raw) as Partial<StorageHealthResponse>)
+          : (raw as Partial<StorageHealthResponse>);
+      if (!res || typeof res !== "object") return null;
+      return {
+        ok: Boolean(res.ok ?? true),
+        dataDir: typeof res.dataDir === "string" ? res.dataDir : "",
+        stores: Array.isArray(res.stores) ? res.stores : [],
+      };
+    } catch {
+      return null;
     }
   },
 };

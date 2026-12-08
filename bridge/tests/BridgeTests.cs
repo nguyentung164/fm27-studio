@@ -104,6 +104,7 @@ namespace BridgeTests
             TestHybridRamEngineSyntheticEndToEndAndSafetyGates();
             TestDirectRamBatchMultiPersonAndModes();
             TestRamTurboWorldScanners();
+            TestV630CircuitBreakerQuarantineAndRamReaders();
             TestGamePluginRealPeSelfResolution();
 
             Console.WriteLine($"BridgeTests summary: {_passed} passed, {_failed} failed (total {_passed + _failed})");
@@ -119,12 +120,17 @@ namespace BridgeTests
 
         private static void TestPluginVersionAndCapabilities()
         {
-            Equal("6.2.0", Plugin.BridgeVersion, "Plugin.BridgeVersion is 6.2.0");
+            Equal("6.3.0", Plugin.BridgeVersion, "Plugin.BridgeVersion is 6.3.0");
             Check(Plugin.BridgeCapabilities.Contains("multi_write_refresh"), "Capabilities include multi_write_refresh");
             Check(Plugin.BridgeCapabilities.Contains("turbo_write_refresh"), "Capabilities include turbo_write_refresh");
             Check(Plugin.BridgeCapabilities.Contains("hybrid_ram_turbo"), "Capabilities include hybrid_ram_turbo");
             Check(Plugin.BridgeCapabilities.Contains("ram_direct_batch"), "Capabilities include ram_direct_batch");
             Check(Plugin.BridgeCapabilities.Contains("ram_world_scanner"), "Capabilities include ram_world_scanner");
+            Check(Plugin.BridgeCapabilities.Contains("ram_tactics_read"), "Capabilities include ram_tactics_read");
+            Check(Plugin.BridgeCapabilities.Contains("ram_dynamics_read"), "Capabilities include ram_dynamics_read");
+            Check(Plugin.BridgeCapabilities.Contains("ram_circuit_breaker"), "Capabilities include ram_circuit_breaker");
+            Check(Plugin.BridgeCapabilities.Contains("cooperative_cancel"), "Capabilities include cooperative_cancel");
+            Check(Plugin.BridgeCapabilities.Contains("bridge_logs"), "Capabilities include bridge_logs");
             Check(Plugin.BridgeCapabilities.Contains("similar_players"), "Capabilities include similar_players");
             Check(Plugin.BridgeCapabilities.Contains("opposition_scout"), "Capabilities include opposition_scout");
             Check(Plugin.BridgeCapabilities.Contains("club_audit"), "Capabilities include club_audit");
@@ -2217,6 +2223,168 @@ namespace BridgeTests
             Equal(3, rCache.SyscallCount, "RegionCache binary search hit with 0 extra syscalls");
             Check(!rCache.IsReadable(new IntPtr(0x380000L), 0x40), "RegionCache rejects unmapped hole");
             Check(!rCache.IsReadable(new IntPtr(0x2FFFC0L), 0x80), "RegionCache rejects span crossing into unmapped hole");
+        }
+
+        private static void TestV630CircuitBreakerQuarantineAndRamReaders()
+        {
+            var mem = new SyntheticRamAccessor();
+            const long ModBase = 0x180000000L;
+            const uint DbRva = 0x10000U;
+            const int PersonTblOff = 0x68;
+            const int VecOff = 0x80;
+            const uint PersonTblVtRva = 0x2000U;
+            const uint PlayingDataVtRva = 0x3000U;
+            const uint ActualPlayerTdRva = 0x4000U;
+            const uint ActualNonPlayerTdRva = 0x4100U;
+            const uint HumanNonPlayerTdRva = 0x4200U;
+            const uint PlayerAndNonPlayerTdRva = 0x4300U;
+
+            mem.Allocate(ModBase, 0x20000);
+            var personTablePtr = mem.Allocate(0x20000000L, 0x100);
+            var vecPtr = mem.Allocate(0x20010000L, 0x20);
+            var arrPtr = mem.Allocate(0x20020000L, 4 * 8);
+            mem.PutInt64(new IntPtr(ModBase + DbRva + PersonTblOff), personTablePtr.ToInt64());
+            mem.PutInt64(personTablePtr, ModBase + PersonTblVtRva);
+            mem.PutInt64(new IntPtr(personTablePtr.ToInt64() + VecOff), vecPtr.ToInt64());
+            mem.PutInt64(vecPtr, arrPtr.ToInt64());
+            mem.PutInt64(new IntPtr(vecPtr.ToInt64() + 8), arrPtr.ToInt64() + 4 * 8);
+
+            var apCol = mem.Allocate(0x21000000L, 32);
+            var apVtMeta = mem.Allocate(0x21001000L, 32);
+            mem.PutInt32(apCol, 1);
+            mem.PutInt32(new IntPtr(apCol.ToInt64() + 4), 0x288);
+            mem.PutInt32(new IntPtr(apCol.ToInt64() + 12), (int)ActualPlayerTdRva);
+            mem.PutInt64(apVtMeta, apCol.ToInt64());
+
+            var full = mem.Allocate(0x30000000L, 0x320);
+            var per = new IntPtr(full.ToInt64() + 0x288);
+            mem.PutInt64(per, apVtMeta.ToInt64() + 8);
+            mem.PutInt32(new IntPtr(per.ToInt64() + 0x08), 1);
+            mem.PutInt32(new IntPtr(per.ToInt64() + 0x0C), 777001);
+            // 8 Personality bytes at PERSON+0x70..0x77
+            mem.PutByteRaw(new IntPtr(per.ToInt64() + 0x70), 14); // Adaptability
+            mem.PutByteRaw(new IntPtr(per.ToInt64() + 0x71), 17); // Ambition
+            mem.PutByteRaw(new IntPtr(per.ToInt64() + 0x72), 16); // Loyalty
+            mem.PutByteRaw(new IntPtr(per.ToInt64() + 0x73), 18); // Pressure
+            mem.PutByteRaw(new IntPtr(per.ToInt64() + 0x74), 19); // Professionalism
+            mem.PutByteRaw(new IntPtr(per.ToInt64() + 0x75), 15); // Sportsmanship
+            mem.PutByteRaw(new IntPtr(per.ToInt64() + 0x76), 13); // Temperament
+            mem.PutByteRaw(new IntPtr(per.ToInt64() + 0x77), 4);  // Controversy
+
+            mem.PutInt64(new IntPtr(full.ToInt64() + 0x148), ModBase + PlayingDataVtRva);
+            mem.PutByteRaw(new IntPtr(full.ToInt64() + 0x278), 0x80); // scaled 1..100
+            for (int a = 15; a < 69; a++)
+                mem.PutByteRaw(new IntPtr(full.ToInt64() + 0x150 + a), 60); // baseline 12
+            mem.PutByteRaw(new IntPtr(full.ToInt64() + 0x150 + 17), 85); // Finishing = 17
+            mem.PutByteRaw(new IntPtr(full.ToInt64() + 0x150 + 22), 95); // Passing = 19
+            mem.PutByteRaw(new IntPtr(full.ToInt64() + 0x150 + 53), 90); // Pace = 18
+            mem.PutByteRaw(new IntPtr(full.ToInt64() + 0x150 + 55), 16 * 5); // Leadership = 16
+            mem.PutByteRaw(new IntPtr(full.ToInt64() + 0x150 + 66), 20 * 5); // Determination = 20
+            mem.PutByteRaw(new IntPtr(full.ToInt64() + 0x150 + 59), 17 * 5); // Consistency = 17
+            mem.PutByteRaw(new IntPtr(full.ToInt64() + 0x150 + 62), 18 * 5); // ImportantMatches = 18
+            mem.PutByteRaw(new IntPtr(full.ToInt64() + 0x150 + 63), 5 * 5);  // InjuryProneness = 5
+            mem.PutInt16Raw(new IntPtr(full.ToInt64() + 0x22E), 182);  // Height
+            mem.PutInt16Raw(new IntPtr(full.ToInt64() + 0x258), 9400); // Sharpness
+            mem.PutInt16Raw(new IntPtr(full.ToInt64() + 0x25A), -120); // Fatigue
+            mem.PutInt16Raw(new IntPtr(full.ToInt64() + 0x25C), 9800); // Condition
+            mem.PutInt16Raw(new IntPtr(full.ToInt64() + 0x264), 172);  // CA
+            mem.PutInt16Raw(new IntPtr(full.ToInt64() + 0x266), 188);  // PA
+            mem.PutByteRaw(new IntPtr(full.ToInt64() + 0x26C), 19);    // Morale
+            mem.PutInt64(new IntPtr(arrPtr.ToInt64() + 1 * 8), per.ToInt64());
+
+            var engine = new HybridRamEngine(mem);
+            engine.InjectResolvedLayoutForTests(new IntPtr(ModBase), new ResolvedGamePluginLayout
+            {
+                IsValid = true,
+                ImageBase = (ulong)ModBase,
+                DatabaseInstanceRva = DbRva,
+                PersonTableOffset = PersonTblOff,
+                PersonTableVecOffset = VecOff,
+                PersonDbTableVtableRva = PersonTblVtRva,
+                PlayingDataVtableRva = PlayingDataVtRva,
+                ActualPlayerTypeDescRva = ActualPlayerTdRva,
+                ActualNonPlayerTypeDescRva = ActualNonPlayerTdRva,
+                HumanNonPlayerTypeDescRva = HumanNonPlayerTdRva,
+                PlayerAndNonPlayerTypeDescRva = PlayerAndNonPlayerTdRva
+            });
+
+            // 1. Tactics Bulk RAM Reader (47 visible attrs + scalars)
+            Check(engine.TryReadPlayerTacticsRam(1, 777001, out var tacSnap) && tacSnap != null, "TryReadPlayerTacticsRam succeeds");
+            Equal(172, tacSnap.Ca, "Tactics RAM CA");
+            Equal(188, tacSnap.Pa, "Tactics RAM PA");
+            Equal(9800, tacSnap.Condition, "Tactics RAM Condition");
+            Equal(9400, tacSnap.Sharpness, "Tactics RAM Sharpness");
+            Equal(-120, tacSnap.Fatigue, "Tactics RAM Fatigue");
+            Equal(19, tacSnap.Morale, "Tactics RAM Morale");
+            Equal(182, tacSnap.Height, "Tactics RAM Height");
+            Check(tacSnap.Attrs != null && tacSnap.Attrs.Count == 47, $"Tactics RAM Attrs count == 47 (got {tacSnap.Attrs?.Count})");
+            Equal(17, tacSnap.Attrs["finishing"], "Tactics RAM finishing == 17");
+            Equal(19, tacSnap.Attrs["passing"], "Tactics RAM passing == 19");
+            Equal(18, tacSnap.Attrs["pace"], "Tactics RAM pace == 18");
+            Equal(20, tacSnap.Attrs["determination"], "Tactics RAM determination == 20");
+
+            // 2. Dynamics Bulk RAM Reader (8 personality bytes + hidden + mental + scalars)
+            Check(engine.TryReadPlayerDynamicsRam(-1, 777001, out var dynSnap) && dynSnap != null, "TryReadPlayerDynamicsRam succeeds with uid-only lookup");
+            Equal(14, dynSnap.Adaptability, "Dynamics RAM Adaptability");
+            Equal(17, dynSnap.Ambition, "Dynamics RAM Ambition");
+            Equal(16, dynSnap.Loyalty, "Dynamics RAM Loyalty");
+            Equal(18, dynSnap.Pressure, "Dynamics RAM Pressure");
+            Equal(19, dynSnap.Professionalism, "Dynamics RAM Professionalism");
+            Equal(15, dynSnap.Sportsmanship, "Dynamics RAM Sportsmanship");
+            Equal(13, dynSnap.Temperament, "Dynamics RAM Temperament");
+            Equal(4, dynSnap.Controversy, "Dynamics RAM Controversy");
+            Equal(17, dynSnap.Consistency, "Dynamics RAM Consistency");
+            Equal(18, dynSnap.ImportantMatches, "Dynamics RAM ImportantMatches");
+            Equal(5, dynSnap.InjuryProneness, "Dynamics RAM InjuryProneness");
+            Equal(20, dynSnap.Determination, "Dynamics RAM Determination");
+            Equal(16, dynSnap.Leadership, "Dynamics RAM Leadership");
+
+            // 3. Per-Field Quarantine (2 consecutive pre_value_mismatch quarantines ONLY finishing)
+            var bad1 = engine.ExecuteDirectBatch(new[]
+            {
+                new RamDirectBatchRequestItem { Key = "q1", RefKey = "p_777001_db_1", SectionGroup = "PlayerAttributeSections", Path = "Kỹ thuật", Name = "Dứt điểm", Value = "20", ExpectedPrev = "10", Mode = "set" }
+            });
+            Check(bad1.FallbackNeeded == 1 && !engine.IsFieldQuarantined("finishing"), "1st mismatch does NOT quarantine finishing yet");
+
+            var bad2 = engine.ExecuteDirectBatch(new[]
+            {
+                new RamDirectBatchRequestItem { Key = "q2", RefKey = "p_777001_db_1", SectionGroup = "PlayerAttributeSections", Path = "Kỹ thuật", Name = "Dứt điểm", Value = "20", ExpectedPrev = "10", Mode = "set" }
+            });
+            Check(bad2.FallbackNeeded == 1 && engine.IsFieldQuarantined("finishing"), "2nd consecutive mismatch quarantines finishing");
+
+            // Quarantined field short-circuits immediately with field_quarantined:finishing, while passing STILL works!
+            mem.ResetWriteCount();
+            var mixed = engine.ExecuteDirectBatch(new[]
+            {
+                new RamDirectBatchRequestItem { Key = "qf", RefKey = "p_777001_db_1", SectionGroup = "PlayerAttributeSections", Path = "Kỹ thuật", Name = "Dứt điểm", Value = "20", Mode = "set" },
+                new RamDirectBatchRequestItem { Key = "okp", RefKey = "p_777001_db_1", SectionGroup = "PlayerAttributeSections", Path = "Kỹ thuật", Name = "Chuyền bóng", Value = "20", Mode = "set" }
+            });
+            Check(mixed.Results[0].FallbackNeeded && mixed.Results[0].Error.Contains("field_quarantined:finishing"), "Quarantined field short-circuits cleanly");
+            Check(mixed.Results[1].Ok && mixed.Results[1].Written && mixed.Results[1].Value == "20", "Non-quarantined field still writes via RAM");
+            Equal(1, mem.WriteOps, "Only 1 write op performed (0 bytes touched on quarantined field)");
+
+            // Reset clears quarantine
+            engine.ResetCircuitAndQuarantine();
+            Check(!engine.IsFieldQuarantined("finishing") && engine.GetQuarantinedFieldsSnapshot().Length == 0, "ResetCircuitAndQuarantine clears quarantine");
+
+            // 4. Global Circuit Breaker (3 consecutive structural vtable failures open circuit & flip IsReady = false)
+            mem.PutInt64(new IntPtr(full.ToInt64() + 0x148), ModBase + 0xBEEFU); // corrupt PLAYING_DATA vtable
+            for (int attempt = 1; attempt <= 2; attempt++)
+            {
+                Check(!engine.TryResolvePerson(1, 777001, out _, out _), $"Corrupt PLAYING_DATA vtable attempt {attempt} fails");
+                Check(!engine.IsCircuitOpen && engine.IsReady, $"Circuit stays closed after {attempt} structural failures");
+            }
+            Check(!engine.TryResolvePerson(1, 777001, out _, out _), "3rd structural failure fails");
+            Check(engine.IsCircuitOpen && !engine.IsReady, "3rd consecutive structural failure trips Global Circuit Breaker (IsReady == false)");
+
+            string stJson = engine.BuildStatusFragmentJson();
+            Check(stJson.Contains("\"circuitOpen\":true") && stJson.Contains("\"quarantineCount\":0"), "BuildStatusFragmentJson emits circuitOpen=true");
+
+            // Restore vtable & reset circuit breaker
+            mem.PutInt64(new IntPtr(full.ToInt64() + 0x148), ModBase + PlayingDataVtRva);
+            engine.ResetCircuitAndQuarantine();
+            Check(!engine.IsCircuitOpen && engine.IsReady, "ResetCircuitAndQuarantine restores IsReady == true");
+            Check(engine.TryResolvePerson(1, 777001, out _, out _), "TryResolvePerson succeeds after reset");
         }
 
         private static void TestGamePluginRealPeSelfResolution()

@@ -2,13 +2,14 @@ mod game_assets;
 
 use serde::de::{self, MapAccess, Visitor};
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::fmt;
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
@@ -17,6 +18,12 @@ const BRIDGE_ADDR: &str = "127.0.0.1:27027";
 const BRIDGE_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const BRIDGE_READ_TIMEOUT: Duration = Duration::from_secs(35);
 const BRIDGE_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+const BRIDGE_POOL_MAX_IDLE: usize = 4;
+const BRIDGE_POOL_IDLE_TTL: Duration = Duration::from_secs(25);
+const BRIDGE_TELEMETRY_CAPACITY: usize = 40;
+const BRIDGE_TELEMETRY_MAX_PATH_CHARS: usize = 160;
+const BRIDGE_TELEMETRY_MAX_ERROR_CHARS: usize = 300;
+const ROLLING_BACKUP_GENERATIONS: usize = 3;
 const MAX_HEADER_BYTES: usize = 64 * 1024;
 const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_INFORMATIONAL_RESPONSES: usize = 16;
@@ -25,6 +32,14 @@ const MAX_EXPORT_STEM_BYTES: usize = 200;
 const DEV_SNAPSHOTS_FILE: &str = "dev_snapshots.json";
 const DEV_SNAPSHOTS_DEFAULT: &str = "[]";
 const ASSET_PATHS_FILE: &str = "asset_paths.json";
+const MONITORED_STORAGE_FILES: [&str; 6] = [
+    "vault.json",
+    "freezes.json",
+    "presets.json",
+    "action_log.json",
+    DEV_SNAPSHOTS_FILE,
+    "settings.json",
+];
 const HUD_MIN_WIDTH: f64 = 340.0;
 const HUD_MIN_HEIGHT: f64 = 260.0;
 const HUD_WIDTH: f64 = 388.0;
@@ -286,6 +301,15 @@ fn build_bridge_http_request(
     path: &str,
     body: Option<&str>,
 ) -> Result<String, String> {
+    build_bridge_http_request_with_keepalive(method, path, body, true)
+}
+
+fn build_bridge_http_request_with_keepalive(
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+    keep_alive: bool,
+) -> Result<String, String> {
     if method.bytes().any(|b| !(0x20..0x7F).contains(&b)) {
         return Err("Phương thức HTTP không hợp lệ (chứa ký tự điều khiển).".to_string());
     }
@@ -336,22 +360,31 @@ fn build_bridge_http_request(
         ));
     }
 
+    let conn_header = if keep_alive { "keep-alive" } else { "close" };
     let payload = body.unwrap_or("");
     let req = if matches!(m.as_str(), "POST" | "PUT" | "PATCH") || !payload.is_empty() {
         format!(
-            "{m} {normalized_path} HTTP/1.1\r\nHost: {BRIDGE_ADDR}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+            "{m} {normalized_path} HTTP/1.1\r\nHost: {BRIDGE_ADDR}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: {conn_header}\r\n\r\n{payload}",
             payload.len()
         )
     } else {
         format!(
-            "{m} {normalized_path} HTTP/1.1\r\nHost: {BRIDGE_ADDR}\r\nConnection: close\r\n\r\n"
+            "{m} {normalized_path} HTTP/1.1\r\nHost: {BRIDGE_ADDR}\r\nConnection: {conn_header}\r\n\r\n"
         )
     };
 
     Ok(req)
 }
 
-fn parse_http_headers(header_bytes: &[u8]) -> Result<(u16, Option<usize>, bool), String> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ParsedHttpHeaders {
+    status_code: u16,
+    content_length: Option<usize>,
+    is_chunked: bool,
+    connection_close: bool,
+}
+
+fn parse_http_headers_detailed(header_bytes: &[u8]) -> Result<ParsedHttpHeaders, String> {
     if header_bytes.len() > MAX_HEADER_BYTES {
         return Err(format!(
             "Header phản hồi HTTP từ FM27 Bridge vượt quá giới hạn {MAX_HEADER_BYTES} bytes."
@@ -380,6 +413,8 @@ fn parse_http_headers(header_bytes: &[u8]) -> Result<(u16, Option<usize>, bool),
 
     let mut content_length: Option<usize> = None;
     let mut is_chunked = false;
+    // Only HTTP/1.1 defaults to persistent keep-alive connections; HTTP/1.0 and others close.
+    let mut connection_close = !version.eq_ignore_ascii_case("HTTP/1.1");
 
     for line in lines {
         if let Some((name, value)) = line.split_once(':') {
@@ -408,6 +443,12 @@ fn parse_http_headers(header_bytes: &[u8]) -> Result<(u16, Option<usize>, bool),
                     .any(|token| token.trim().eq_ignore_ascii_case("chunked"))
             {
                 is_chunked = true;
+            } else if name_lower == "connection"
+                && value_trimmed
+                    .split(',')
+                    .any(|token| token.trim().eq_ignore_ascii_case("close"))
+            {
+                connection_close = true;
             }
         }
     }
@@ -417,7 +458,18 @@ fn parse_http_headers(header_bytes: &[u8]) -> Result<(u16, Option<usize>, bool),
         content_length = None;
     }
 
-    Ok((status_code, content_length, is_chunked))
+    Ok(ParsedHttpHeaders {
+        status_code,
+        content_length,
+        is_chunked,
+        connection_close,
+    })
+}
+
+#[cfg(test)]
+fn parse_http_headers(header_bytes: &[u8]) -> Result<(u16, Option<usize>, bool), String> {
+    parse_http_headers_detailed(header_bytes)
+        .map(|h| (h.status_code, h.content_length, h.is_chunked))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -461,6 +513,10 @@ impl ChunkedDecoder {
 
     fn is_done(&self) -> bool {
         matches!(self.state, ChunkedState::Done)
+    }
+
+    fn consumed_bytes(&self) -> usize {
+        self.pos
     }
 
     fn into_output(self) -> Vec<u8> {
@@ -674,20 +730,55 @@ impl TimeoutRead for TcpStream {
 #[cfg(test)]
 impl<T: AsRef<[u8]>> TimeoutRead for std::io::Cursor<T> {}
 
+#[derive(Debug)]
+struct HttpResponseMeta {
+    status_code: u16,
+    body: String,
+    reusable: bool,
+}
+
+#[derive(Debug)]
+enum HttpReadError {
+    /// Connection closed with 0 bytes or reset/broken/aborted before any response bytes arrived.
+    StaleBeforeHeaders(String),
+    /// Timeout, protocol/framing error, or IO failure after response bytes were already received.
+    Fatal(String),
+}
+
+impl HttpReadError {
+    fn into_message(self) -> String {
+        match self {
+            Self::StaleBeforeHeaders(msg) | Self::Fatal(msg) => msg,
+        }
+    }
+}
+
+#[cfg(test)]
 fn read_http_response<R: TimeoutRead>(stream: &mut R) -> Result<(u16, String), String> {
     read_http_response_with_timeout(stream, BRIDGE_READ_TIMEOUT)
 }
 
+#[cfg(test)]
 fn read_http_response_with_timeout<R: TimeoutRead>(
     stream: &mut R,
     total_timeout: Duration,
 ) -> Result<(u16, String), String> {
+    read_http_response_detailed(stream, total_timeout)
+        .map(|meta| (meta.status_code, meta.body))
+        .map_err(HttpReadError::into_message)
+}
+
+fn read_http_response_detailed<R: TimeoutRead>(
+    stream: &mut R,
+    total_timeout: Duration,
+) -> Result<HttpResponseMeta, HttpReadError> {
     let mut raw = Vec::new();
     let mut buf = [0u8; 16384];
     let mut response_offset: usize = 0;
     let mut informational_count: usize = 0;
-    let mut parsed_headers: Option<(usize, u16, Option<usize>, bool)> = None;
+    let mut parsed_headers: Option<(usize, ParsedHttpHeaders)> = None;
     let mut chunked_decoder: Option<ChunkedDecoder> = None;
+    let mut saw_eof = false;
 
     let deadline = Instant::now() + total_timeout;
     let timeout_secs = total_timeout.as_secs();
@@ -695,23 +786,30 @@ fn read_http_response_with_timeout<R: TimeoutRead>(
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            return Err(format!(
+            return Err(HttpReadError::Fatal(format!(
                 "Hết thời gian chờ phản hồi từ FM27 Bridge ({timeout_secs}s)."
-            ));
+            )));
         }
         let _ = stream.set_remaining_read_timeout(remaining.max(Duration::from_millis(1)));
 
         match stream.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => {
-                let next_len = raw
-                    .len()
-                    .checked_add(n)
-                    .ok_or_else(|| "Tràn bộ đệm phản hồi HTTP từ FM27 Bridge.".to_string())?;
-                if next_len > MAX_RESPONSE_BYTES {
-                    return Err(format!(
-                        "Phản hồi HTTP từ FM27 Bridge vượt quá giới hạn {MAX_RESPONSE_BYTES} bytes."
+            Ok(0) => {
+                if raw.is_empty() {
+                    return Err(HttpReadError::StaleBeforeHeaders(
+                        "FM27 Bridge đóng kết nối mà không gửi phản hồi.".to_string(),
                     ));
+                }
+                saw_eof = true;
+                break;
+            }
+            Ok(n) => {
+                let next_len = raw.len().checked_add(n).ok_or_else(|| {
+                    HttpReadError::Fatal("Tràn bộ đệm phản hồi HTTP từ FM27 Bridge.".to_string())
+                })?;
+                if next_len > MAX_RESPONSE_BYTES {
+                    return Err(HttpReadError::Fatal(format!(
+                        "Phản hồi HTTP từ FM27 Bridge vượt quá giới hạn {MAX_RESPONSE_BYTES} bytes."
+                    )));
                 }
                 raw.extend_from_slice(&buf[..n]);
 
@@ -719,74 +817,84 @@ fn read_http_response_with_timeout<R: TimeoutRead>(
                     let slice = &raw[response_offset..];
                     if let Some(rel_split) = slice.windows(4).position(|w| w == b"\r\n\r\n") {
                         if rel_split > MAX_HEADER_BYTES {
-                            return Err(format!(
+                            return Err(HttpReadError::Fatal(format!(
                                 "Header phản hồi HTTP từ FM27 Bridge vượt quá giới hạn {MAX_HEADER_BYTES} bytes."
-                            ));
+                            )));
                         }
-                        let split = response_offset
-                            .checked_add(rel_split)
-                            .ok_or_else(|| "Tràn chỉ số header HTTP từ FM27 Bridge.".to_string())?;
-                        let body_start = split
-                            .checked_add(4)
-                            .ok_or_else(|| "Tràn chỉ số body HTTP từ FM27 Bridge.".to_string())?;
-                        let (status_code, content_length, is_chunked) =
-                            parse_http_headers(&raw[response_offset..split])?;
+                        let split = response_offset.checked_add(rel_split).ok_or_else(|| {
+                            HttpReadError::Fatal(
+                                "Tràn chỉ số header HTTP từ FM27 Bridge.".to_string(),
+                            )
+                        })?;
+                        let body_start = split.checked_add(4).ok_or_else(|| {
+                            HttpReadError::Fatal(
+                                "Tràn chỉ số body HTTP từ FM27 Bridge.".to_string(),
+                            )
+                        })?;
+                        let headers = parse_http_headers_detailed(&raw[response_offset..split])
+                            .map_err(HttpReadError::Fatal)?;
 
-                        if (100..200).contains(&status_code) {
+                        if (100..200).contains(&headers.status_code) {
                             informational_count += 1;
                             if informational_count > MAX_INFORMATIONAL_RESPONSES {
-                                return Err(
+                                return Err(HttpReadError::Fatal(
                                     "Quá nhiều phản hồi HTTP 1xx liên tiếp từ FM27 Bridge."
                                         .to_string(),
-                                );
+                                ));
                             }
                             response_offset = body_start;
                             continue;
                         }
 
-                        if let Some(cl) = content_length {
+                        if let Some(cl) = headers.content_length {
                             if cl > MAX_RESPONSE_BYTES {
-                                return Err(format!(
+                                return Err(HttpReadError::Fatal(format!(
                                     "Kích thước Content-Length ({cl} bytes) vượt quá giới hạn {MAX_RESPONSE_BYTES} bytes."
-                                ));
+                                )));
                             }
                             let expected_end = body_start.checked_add(cl).ok_or_else(|| {
-                                "Tràn kích thước Content-Length HTTP từ FM27 Bridge.".to_string()
+                                HttpReadError::Fatal(
+                                    "Tràn kích thước Content-Length HTTP từ FM27 Bridge."
+                                        .to_string(),
+                                )
                             })?;
                             if expected_end > MAX_RESPONSE_BYTES {
-                                return Err(format!(
+                                return Err(HttpReadError::Fatal(format!(
                                     "Tổng kích thước phản hồi HTTP vượt quá giới hạn {MAX_RESPONSE_BYTES} bytes."
-                                ));
+                                )));
                             }
                         }
 
-                        parsed_headers = Some((body_start, status_code, content_length, is_chunked));
+                        parsed_headers = Some((body_start, headers));
                     } else {
                         if slice.len() > MAX_HEADER_BYTES {
-                            return Err(format!(
+                            return Err(HttpReadError::Fatal(format!(
                                 "Header phản hồi HTTP từ FM27 Bridge vượt quá giới hạn {MAX_HEADER_BYTES} bytes."
-                            ));
+                            )));
                         }
                         break;
                     }
                 }
 
-                if let Some((body_start, status_code, content_length, is_chunked)) = parsed_headers
-                {
-                    if matches!(status_code, 204 | 304) {
+                if let Some((body_start, headers)) = parsed_headers {
+                    if matches!(headers.status_code, 204 | 304) {
                         break;
                     }
-                    if is_chunked {
+                    if headers.is_chunked {
                         let decoder = chunked_decoder.get_or_insert_with(ChunkedDecoder::new);
                         let body_slice = raw.get(body_start..).ok_or_else(|| {
-                            "Phản hồi HTTP không hợp lệ từ FM27 Bridge.".to_string()
+                            HttpReadError::Fatal(
+                                "Phản hồi HTTP không hợp lệ từ FM27 Bridge.".to_string(),
+                            )
                         })?;
-                        if decoder.decode(body_slice)? {
+                        if decoder.decode(body_slice).map_err(HttpReadError::Fatal)? {
                             break;
                         }
-                    } else if let Some(cl) = content_length {
+                    } else if let Some(cl) = headers.content_length {
                         let expected_end = body_start.checked_add(cl).ok_or_else(|| {
-                            "Tràn kích thước Content-Length HTTP từ FM27 Bridge.".to_string()
+                            HttpReadError::Fatal(
+                                "Tràn kích thước Content-Length HTTP từ FM27 Bridge.".to_string(),
+                            )
                         })?;
                         if raw.len() >= expected_end {
                             break;
@@ -796,53 +904,401 @@ fn read_http_response_with_timeout<R: TimeoutRead>(
             }
             Err(e) if e.kind() == ErrorKind::Interrupted => continue,
             Err(e) if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) => {
-                return Err(format!(
+                return Err(HttpReadError::Fatal(format!(
                     "Hết thời gian chờ phản hồi từ FM27 Bridge ({timeout_secs}s)."
-                ));
+                )));
+            }
+            Err(e)
+                if raw.is_empty()
+                    && matches!(
+                        e.kind(),
+                        ErrorKind::ConnectionReset
+                            | ErrorKind::BrokenPipe
+                            | ErrorKind::ConnectionAborted
+                    ) =>
+            {
+                return Err(HttpReadError::StaleBeforeHeaders(format!(
+                    "Đọc phản hồi từ FM27 thất bại: {e}"
+                )));
             }
             Err(e) => {
-                return Err(format!("Đọc phản hồi từ FM27 thất bại: {e}"));
+                return Err(HttpReadError::Fatal(format!(
+                    "Đọc phản hồi từ FM27 thất bại: {e}"
+                )));
             }
         }
     }
 
     if raw.is_empty() {
-        return Err("FM27 Bridge đóng kết nối mà không gửi phản hồi.".to_string());
+        return Err(HttpReadError::StaleBeforeHeaders(
+            "FM27 Bridge đóng kết nối mà không gửi phản hồi.".to_string(),
+        ));
     }
 
-    let (body_start, status_code, content_length, is_chunked) =
-        parsed_headers.ok_or_else(|| "Phản hồi HTTP không hợp lệ từ FM27 Bridge.".to_string())?;
+    let (body_start, headers) = parsed_headers.ok_or_else(|| {
+        HttpReadError::Fatal("Phản hồi HTTP không hợp lệ từ FM27 Bridge.".to_string())
+    })?;
 
-    let raw_body = raw
-        .get(body_start..)
-        .ok_or_else(|| "Phản hồi HTTP không hợp lệ từ FM27 Bridge.".to_string())?;
+    let raw_body = raw.get(body_start..).ok_or_else(|| {
+        HttpReadError::Fatal("Phản hồi HTTP không hợp lệ từ FM27 Bridge.".to_string())
+    })?;
 
-    let body_text = if matches!(status_code, 204 | 304) {
-        String::new()
-    } else if is_chunked {
+    let (body_text, clean_framing) = if matches!(headers.status_code, 204 | 304) {
+        let clean = matches!(headers.content_length, Some(0)) && raw_body.is_empty();
+        (String::new(), clean)
+    } else if headers.is_chunked {
         let decoder = chunked_decoder.take().ok_or_else(|| {
-            "Phản hồi HTTP chunked từ FM27 Bridge bị ngắt giữa chừng.".to_string()
+            HttpReadError::Fatal(
+                "Phản hồi HTTP chunked từ FM27 Bridge bị ngắt giữa chừng.".to_string(),
+            )
         })?;
         if !decoder.is_done() {
-            return Err(
+            return Err(HttpReadError::Fatal(
                 "Phản hồi HTTP chunked từ FM27 Bridge bị ngắt giữa chừng.".to_string(),
-            );
+            ));
         }
-        String::from_utf8_lossy(&decoder.into_output()).into_owned()
-    } else if let Some(cl) = content_length {
+        let exact_end = decoder.consumed_bytes() == raw_body.len();
+        (
+            String::from_utf8_lossy(&decoder.into_output()).into_owned(),
+            exact_end,
+        )
+    } else if let Some(cl) = headers.content_length {
         if raw_body.len() < cl {
-            return Err(format!(
+            return Err(HttpReadError::Fatal(format!(
                 "Phản hồi từ FM27 Bridge bị ngắt giữa chừng (nhận {}/{} bytes).",
                 raw_body.len(),
                 cl
-            ));
+            )));
         }
-        String::from_utf8_lossy(&raw_body[..cl]).into_owned()
+        let exact_end = raw_body.len() == cl;
+        (
+            String::from_utf8_lossy(&raw_body[..cl]).into_owned(),
+            exact_end,
+        )
     } else {
-        String::from_utf8_lossy(raw_body).into_owned()
+        (String::from_utf8_lossy(raw_body).into_owned(), false)
     };
 
-    Ok((status_code, body_text))
+    let reusable = !saw_eof
+        && !headers.connection_close
+        && (headers.content_length.is_some() || headers.is_chunked)
+        && clean_framing;
+
+    Ok(HttpResponseMeta {
+        status_code: headers.status_code,
+        body: body_text,
+        reusable,
+    })
+}
+
+struct PooledBridgeConn {
+    stream: TcpStream,
+    last_used: Instant,
+}
+
+struct BridgeConnectionPool {
+    idle: Mutex<Vec<PooledBridgeConn>>,
+    max_idle: usize,
+    idle_ttl: Duration,
+}
+
+impl BridgeConnectionPool {
+    fn new(max_idle: usize, idle_ttl: Duration) -> Self {
+        Self {
+            idle: Mutex::new(Vec::with_capacity(max_idle)),
+            max_idle,
+            idle_ttl,
+        }
+    }
+
+    fn checkout_idle(&self) -> Option<TcpStream> {
+        let now = Instant::now();
+        let mut guard = self.idle.lock().unwrap_or_else(|e| e.into_inner());
+        guard.retain(|entry| now.saturating_duration_since(entry.last_used) < self.idle_ttl);
+        guard.pop().map(|entry| entry.stream)
+    }
+
+    fn checkin(&self, stream: TcpStream) {
+        if self.max_idle == 0 {
+            return;
+        }
+        let now = Instant::now();
+        let mut guard = self.idle.lock().unwrap_or_else(|e| e.into_inner());
+        guard.retain(|entry| now.saturating_duration_since(entry.last_used) < self.idle_ttl);
+        while guard.len() >= self.max_idle {
+            guard.remove(0);
+        }
+        guard.push(PooledBridgeConn {
+            stream,
+            last_used: now,
+        });
+    }
+
+    #[cfg(test)]
+    fn idle_len(&self) -> usize {
+        self.idle.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+}
+
+static BRIDGE_POOL: OnceLock<BridgeConnectionPool> = OnceLock::new();
+
+fn global_bridge_pool() -> &'static BridgeConnectionPool {
+    BRIDGE_POOL.get_or_init(|| BridgeConnectionPool::new(BRIDGE_POOL_MAX_IDLE, BRIDGE_POOL_IDLE_TTL))
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct BridgeTelemetryEntry {
+    method: String,
+    path: String,
+    status_code: u16,
+    elapsed_ms: u64,
+    reused_conn: bool,
+    ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+    timestamp_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BridgeTelemetrySnapshot {
+    ok: bool,
+    total_requests: usize,
+    reused_connections: usize,
+    reuse_rate_pct: f64,
+    avg_elapsed_ms: f64,
+    recent: Vec<BridgeTelemetryEntry>,
+}
+
+static BRIDGE_TELEMETRY: OnceLock<Mutex<VecDeque<BridgeTelemetryEntry>>> = OnceLock::new();
+
+fn global_bridge_telemetry() -> &'static Mutex<VecDeque<BridgeTelemetryEntry>> {
+    BRIDGE_TELEMETRY.get_or_init(|| Mutex::new(VecDeque::with_capacity(BRIDGE_TELEMETRY_CAPACITY)))
+}
+
+fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis().min(u128::from(u64::MAX)) as u64)
+        .unwrap_or(0)
+}
+
+fn truncate_chars(input: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    for (idx, ch) in input.chars().enumerate() {
+        if idx >= max_chars {
+            break;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn normalize_telemetry_method(method: &str) -> String {
+    let trimmed = method.trim().to_ascii_uppercase();
+    if trimmed.is_empty() {
+        "GET".to_string()
+    } else {
+        truncate_chars(
+            &trimmed
+                .chars()
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .collect::<String>(),
+            16,
+        )
+    }
+}
+
+fn normalize_telemetry_path(raw_path: &str) -> String {
+    let sanitized: String = raw_path
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let normalized = if sanitized.starts_with('/') {
+        sanitized
+    } else {
+        format!("/{sanitized}")
+    };
+    truncate_chars(&normalized, BRIDGE_TELEMETRY_MAX_PATH_CHARS)
+}
+
+fn record_telemetry_into(
+    deque: &mut VecDeque<BridgeTelemetryEntry>,
+    entry: BridgeTelemetryEntry,
+) {
+    while deque.len() >= BRIDGE_TELEMETRY_CAPACITY {
+        deque.pop_front();
+    }
+    deque.push_back(entry);
+}
+
+fn record_bridge_telemetry(entry: BridgeTelemetryEntry) {
+    let mut guard = global_bridge_telemetry()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    record_telemetry_into(&mut guard, entry);
+}
+
+fn build_telemetry_snapshot(
+    deque: &VecDeque<BridgeTelemetryEntry>,
+) -> BridgeTelemetrySnapshot {
+    let total_requests = deque.len();
+    let reused_connections = deque.iter().filter(|e| e.reused_conn).count();
+    let reuse_rate_pct = if total_requests == 0 {
+        0.0
+    } else {
+        ((reused_connections as f64 * 100.0 / total_requests as f64) * 10.0).round() / 10.0
+    };
+    let avg_elapsed_ms = if total_requests == 0 {
+        0.0
+    } else {
+        let total_elapsed: u128 = deque.iter().map(|e| u128::from(e.elapsed_ms)).sum();
+        (((total_elapsed as f64) / (total_requests as f64)) * 10.0).round() / 10.0
+    };
+    let recent: Vec<BridgeTelemetryEntry> = deque.iter().rev().cloned().collect();
+    BridgeTelemetrySnapshot {
+        ok: true,
+        total_requests,
+        reused_connections,
+        reuse_rate_pct,
+        avg_elapsed_ms,
+        recent,
+    }
+}
+
+#[tauri::command]
+fn get_bridge_telemetry() -> Result<String, String> {
+    let guard = global_bridge_telemetry()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let snapshot = build_telemetry_snapshot(&guard);
+    serde_json::to_string(&snapshot)
+        .map_err(|e| format!("Failed to serialize bridge telemetry: {e}"))
+}
+
+fn configure_bridge_stream(stream: &TcpStream) {
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_read_timeout(Some(BRIDGE_READ_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(BRIDGE_WRITE_TIMEOUT));
+}
+
+fn connect_fresh_bridge_stream(addr: SocketAddr, addr_label: &str) -> Result<TcpStream, String> {
+    let stream = TcpStream::connect_timeout(&addr, BRIDGE_CONNECT_TIMEOUT).map_err(|e| {
+        format!(
+            "Không kết nối được FM27 ({addr_label}): {e}. Hãy mở FM27 và đảm bảo FM27StudioBridge.dll đã được nạp."
+        )
+    })?;
+    configure_bridge_stream(&stream);
+    Ok(stream)
+}
+
+#[derive(Debug)]
+struct BridgeExecSuccess {
+    status_code: u16,
+    body: String,
+    reused_conn: bool,
+}
+
+#[derive(Debug)]
+struct BridgeExecError {
+    status_code: u16,
+    reused_conn: bool,
+    message: String,
+}
+
+fn execute_bridge_request_with_pool(
+    pool: &BridgeConnectionPool,
+    addr: SocketAddr,
+    addr_label: &str,
+    req_bytes: &[u8],
+) -> Result<BridgeExecSuccess, BridgeExecError> {
+    if let Some(mut stream) = pool.checkout_idle() {
+        configure_bridge_stream(&stream);
+        let write_res = stream.write_all(req_bytes).and_then(|_| stream.flush());
+        if write_res.is_ok() {
+            match read_http_response_detailed(&mut stream, BRIDGE_READ_TIMEOUT) {
+                Ok(meta) => {
+                    if meta.reusable {
+                        pool.checkin(stream);
+                    }
+                    if meta.status_code >= 400 {
+                        return Err(BridgeExecError {
+                            status_code: meta.status_code,
+                            reused_conn: true,
+                            message: format!(
+                                "FM27 Bridge trả về HTTP {}: {}",
+                                meta.status_code, meta.body
+                            ),
+                        });
+                    }
+                    return Ok(BridgeExecSuccess {
+                        status_code: meta.status_code,
+                        body: meta.body,
+                        reused_conn: true,
+                    });
+                }
+                Err(HttpReadError::StaleBeforeHeaders(_)) => {
+                    // Stale idle socket closed before sending any bytes: discard and retry once on a fresh socket.
+                    drop(stream);
+                }
+                Err(HttpReadError::Fatal(msg)) => {
+                    drop(stream);
+                    return Err(BridgeExecError {
+                        status_code: 0,
+                        reused_conn: true,
+                        message: msg,
+                    });
+                }
+            }
+        } else {
+            // Reused socket failed during write/flush: discard stale socket and retry once on a fresh socket.
+            drop(stream);
+        }
+    }
+
+    let mut stream = connect_fresh_bridge_stream(addr, addr_label).map_err(|msg| {
+        BridgeExecError {
+            status_code: 0,
+            reused_conn: false,
+            message: msg,
+        }
+    })?;
+
+    stream
+        .write_all(req_bytes)
+        .and_then(|_| stream.flush())
+        .map_err(|e| BridgeExecError {
+            status_code: 0,
+            reused_conn: false,
+            message: format!("Gửi yêu cầu tới FM27 thất bại: {e}"),
+        })?;
+
+    let meta = read_http_response_detailed(&mut stream, BRIDGE_READ_TIMEOUT).map_err(|err| {
+        BridgeExecError {
+            status_code: 0,
+            reused_conn: false,
+            message: err.into_message(),
+        }
+    })?;
+
+    if meta.reusable {
+        pool.checkin(stream);
+    }
+
+    if meta.status_code >= 400 {
+        return Err(BridgeExecError {
+            status_code: meta.status_code,
+            reused_conn: false,
+            message: format!("FM27 Bridge trả về HTTP {}: {}", meta.status_code, meta.body),
+        });
+    }
+
+    Ok(BridgeExecSuccess {
+        status_code: meta.status_code,
+        body: meta.body,
+        reused_conn: false,
+    })
 }
 
 fn bridge_request_sync(
@@ -850,34 +1306,74 @@ fn bridge_request_sync(
     path: String,
     body: Option<String>,
 ) -> Result<String, String> {
-    let req = build_bridge_http_request(&method, &path, body.as_deref())?;
+    let started = Instant::now();
+    let telemetry_method = normalize_telemetry_method(&method);
+    let telemetry_path = normalize_telemetry_path(&path);
 
-    let addr: SocketAddr = BRIDGE_ADDR
-        .parse()
-        .map_err(|e| format!("Invalid bridge address: {e}"))?;
-    let mut stream = TcpStream::connect_timeout(&addr, BRIDGE_CONNECT_TIMEOUT).map_err(|e| {
-        format!(
-            "Không kết nối được FM27 ({BRIDGE_ADDR}): {e}. Hãy mở FM27 và đảm bảo FM27StudioBridge.dll đã được nạp."
-        )
-    })?;
-    let _ = stream.set_nodelay(true);
-    let _ = stream.set_read_timeout(Some(BRIDGE_READ_TIMEOUT));
-    let _ = stream.set_write_timeout(Some(BRIDGE_WRITE_TIMEOUT));
+    let req = match build_bridge_http_request(&method, &path, body.as_deref()) {
+        Ok(r) => r,
+        Err(err) => {
+            record_bridge_telemetry(BridgeTelemetryEntry {
+                method: telemetry_method,
+                path: telemetry_path,
+                status_code: 0,
+                elapsed_ms: started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
+                reused_conn: false,
+                ok: false,
+                error: Some(truncate_chars(&err, BRIDGE_TELEMETRY_MAX_ERROR_CHARS)),
+                timestamp_ms: now_unix_ms(),
+            });
+            return Err(err);
+        }
+    };
 
-    stream
-        .write_all(req.as_bytes())
-        .map_err(|e| format!("Gửi yêu cầu tới FM27 thất bại: {e}"))?;
-    stream
-        .flush()
-        .map_err(|e| format!("Gửi yêu cầu tới FM27 thất bại: {e}"))?;
+    let addr: SocketAddr = match BRIDGE_ADDR.parse() {
+        Ok(a) => a,
+        Err(e) => {
+            let err = format!("Invalid bridge address: {e}");
+            record_bridge_telemetry(BridgeTelemetryEntry {
+                method: telemetry_method,
+                path: telemetry_path,
+                status_code: 0,
+                elapsed_ms: started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
+                reused_conn: false,
+                ok: false,
+                error: Some(truncate_chars(&err, BRIDGE_TELEMETRY_MAX_ERROR_CHARS)),
+                timestamp_ms: now_unix_ms(),
+            });
+            return Err(err);
+        }
+    };
 
-    let (status_code, body_text) = read_http_response(&mut stream)?;
-
-    if status_code >= 400 {
-        return Err(format!("FM27 Bridge trả về HTTP {status_code}: {body_text}"));
+    match execute_bridge_request_with_pool(global_bridge_pool(), addr, BRIDGE_ADDR, req.as_bytes())
+    {
+        Ok(res) => {
+            record_bridge_telemetry(BridgeTelemetryEntry {
+                method: telemetry_method,
+                path: telemetry_path,
+                status_code: res.status_code,
+                elapsed_ms: started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
+                reused_conn: res.reused_conn,
+                ok: true,
+                error: None,
+                timestamp_ms: now_unix_ms(),
+            });
+            Ok(res.body)
+        }
+        Err(err) => {
+            record_bridge_telemetry(BridgeTelemetryEntry {
+                method: telemetry_method,
+                path: telemetry_path,
+                status_code: err.status_code,
+                elapsed_ms: started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
+                reused_conn: err.reused_conn,
+                ok: false,
+                error: Some(truncate_chars(&err.message, BRIDGE_TELEMETRY_MAX_ERROR_CHARS)),
+                timestamp_ms: now_unix_ms(),
+            });
+            Err(err.message)
+        }
     }
-
-    Ok(body_text)
 }
 
 #[tauri::command]
@@ -1700,6 +2196,138 @@ fn atomic_write_string(path: &Path, content: &str) -> Result<(), String> {
     Err(format!("Atomic rename error: {err}"))
 }
 
+fn rolling_backup_path(target: &Path, generation: usize) -> Option<PathBuf> {
+    let file_name = target.file_name()?;
+    let mut bak_name = file_name.to_os_string();
+    bak_name.push(format!(".bak.{generation}"));
+    Some(target.with_file_name(bak_name))
+}
+
+/// Rotates up to `max_generations` rolling backups (`.bak.1`, `.bak.2`, `.bak.3`) before an
+/// overwrite of `target`. Best-effort by design: filesystem errors are swallowed so they never
+/// block or fail the primary atomic write.
+fn rotate_rolling_backups(target: &Path, max_generations: usize) {
+    if max_generations == 0 {
+        return;
+    }
+
+    let meta = match fs::metadata(target) {
+        Ok(m) if m.is_file() && m.len() > 0 => m,
+        _ => return,
+    };
+    let _ = meta;
+
+    for gen in (1..max_generations).rev() {
+        let (Some(src), Some(dst)) = (
+            rolling_backup_path(target, gen),
+            rolling_backup_path(target, gen + 1),
+        ) else {
+            continue;
+        };
+        if !src.exists() {
+            continue;
+        }
+        clear_readonly_if_exists(&dst);
+        clear_readonly_if_exists(&src);
+        if fs::rename(&src, &dst).is_err() {
+            let _ = fs::remove_file(&dst);
+            let _ = fs::rename(&src, &dst);
+        }
+    }
+
+    if let Some(bak1) = rolling_backup_path(target, 1) {
+        clear_readonly_if_exists(&bak1);
+        if fs::copy(target, &bak1).is_ok() {
+            clear_readonly_if_exists(&bak1);
+        }
+    }
+}
+
+fn atomic_write_with_rolling_backup(path: &Path, content: &str) -> Result<(), String> {
+    rotate_rolling_backups(path, ROLLING_BACKUP_GENERATIONS);
+    atomic_write_string(path, content)
+}
+
+fn is_critical_json_store(file_name: &str) -> bool {
+    matches!(
+        file_name,
+        "vault.json" | "freezes.json" | "presets.json" | "action_log.json" | DEV_SNAPSHOTS_FILE
+    )
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct StorageFileHealth {
+    name: String,
+    exists: bool,
+    size_bytes: u64,
+    backup_count: usize,
+    modified_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StorageHealthReport {
+    ok: bool,
+    data_dir: String,
+    stores: Vec<StorageFileHealth>,
+}
+
+fn collect_storage_health(dir: &Path) -> StorageHealthReport {
+    let mut stores = Vec::with_capacity(MONITORED_STORAGE_FILES.len());
+    for file_name in MONITORED_STORAGE_FILES {
+        let path = dir.join(file_name);
+        let (exists, size_bytes, modified_ms) = match fs::metadata(&path) {
+            Ok(meta) if meta.is_file() => {
+                let mtime_ms = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map(|d| d.as_millis().min(u128::from(u64::MAX)) as u64)
+                    .unwrap_or(0);
+                (true, meta.len(), mtime_ms)
+            }
+            _ => (false, 0, 0),
+        };
+        let mut backup_count = 0usize;
+        for gen in 1..=ROLLING_BACKUP_GENERATIONS {
+            if let Some(bak) = rolling_backup_path(&path, gen) {
+                if bak.is_file() {
+                    backup_count += 1;
+                }
+            }
+        }
+        stores.push(StorageFileHealth {
+            name: file_name.to_string(),
+            exists,
+            size_bytes,
+            backup_count,
+            modified_ms,
+        });
+    }
+
+    StorageHealthReport {
+        ok: true,
+        data_dir: dir.to_string_lossy().into_owned(),
+        stores,
+    }
+}
+
+#[tauri::command]
+async fn get_storage_health(app: AppHandle) -> Result<String, String> {
+    run_blocking("Storage health", move || {
+        let _guard = STORAGE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = app
+            .path()
+            .app_data_dir()
+            .map_err(|e| format!("Failed to resolve app data dir: {e}"))?;
+        let report = collect_storage_health(&dir);
+        serde_json::to_string(&report)
+            .map_err(|e| format!("Failed to serialize storage health: {e}"))
+    })
+    .await
+}
+
 fn is_windows_reserved_stem(stem: &str) -> bool {
     matches!(
         stem.to_ascii_uppercase().as_str(),
@@ -1965,7 +2593,7 @@ async fn save_preset(app: AppHandle, preset: PresetItem) -> Result<Vec<PresetIte
         }
         let json =
             serde_json::to_string_pretty(&items).map_err(|e| format!("Serialize error: {e}"))?;
-        atomic_write_string(&path, &json)?;
+        atomic_write_with_rolling_backup(&path, &json)?;
         Ok(items)
     })
     .await
@@ -1980,7 +2608,7 @@ async fn delete_preset(app: AppHandle, id: String) -> Result<Vec<PresetItem>, St
         items.retain(|p| p.id != id);
         let json =
             serde_json::to_string_pretty(&items).map_err(|e| format!("Serialize error: {e}"))?;
-        atomic_write_string(&path, &json)?;
+        atomic_write_with_rolling_backup(&path, &json)?;
         Ok(items)
     })
     .await
@@ -2039,7 +2667,11 @@ where
     }
     let _guard = STORAGE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let path = resolve_path()?;
-    atomic_write_string(&path, json)
+    if is_critical_json_store(file_name) {
+        atomic_write_with_rolling_backup(&path, json)
+    } else {
+        atomic_write_string(&path, json)
+    }
 }
 
 fn save_json_store(
@@ -2410,6 +3042,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             bridge_request,
+            get_bridge_telemetry,
+            get_storage_health,
             get_asset_status,
             set_asset_paths,
             rescan_game_assets,
@@ -3768,5 +4402,451 @@ mod tests {
         assert!(err_missing_gfx.contains("không tồn tại"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keepalive_http_request_builder_and_connection_close_header_detection() {
+        // Default builder uses HTTP/1.1 keep-alive for both GET and POST requests.
+        let get_req = build_bridge_http_request("GET", "/api/status", None).unwrap();
+        assert!(get_req.contains("Connection: keep-alive\r\n"));
+        assert!(!get_req.contains("Connection: close\r\n"));
+
+        let post_req =
+            build_bridge_http_request("POST", "/api/write", Some(r#"{"id":1}"#)).unwrap();
+        assert!(post_req.contains("Connection: keep-alive\r\n"));
+        assert!(post_req.contains("Content-Length: 8\r\n"));
+        assert!(post_req.ends_with("\r\n\r\n{\"id\":1}"));
+
+        // Explicit keep_alive = false emits Connection: close.
+        let close_req =
+            build_bridge_http_request_with_keepalive("GET", "/api/status", None, false).unwrap();
+        assert!(close_req.contains("Connection: close\r\n"));
+
+        // Detailed header parsing: HTTP/1.1 defaults to keep-alive unless Connection: close is present.
+        let h1 = parse_http_headers_detailed(
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\n",
+        )
+        .unwrap();
+        assert_eq!(h1.status_code, 200);
+        assert_eq!(h1.content_length, Some(11));
+        assert!(!h1.is_chunked);
+        assert!(!h1.connection_close);
+
+        let h2 = parse_http_headers_detailed(
+            b"HTTP/1.1 200 OK\r\nConnection: keep-alive\r\nTransfer-Encoding: chunked\r\n",
+        )
+        .unwrap();
+        assert!(h2.is_chunked);
+        assert_eq!(h2.content_length, None);
+        assert!(!h2.connection_close);
+
+        let h3 = parse_http_headers_detailed(
+            b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n",
+        )
+        .unwrap();
+        assert!(h3.connection_close);
+
+        let h4 = parse_http_headers_detailed(
+            b"HTTP/1.1 200 OK\r\nConnection: keep-alive, CLOSE\r\nContent-Length: 2\r\n",
+        )
+        .unwrap();
+        assert!(h4.connection_close);
+
+        let h5 = parse_http_headers_detailed(b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n").unwrap();
+        assert!(h5.connection_close);
+
+        // Response reusability checks: clean Content-Length & chunked are reusable;
+        // Connection: close, HTTP/1.0, EOF-delimited, and trailing leftover bytes are NOT reusable.
+        let mut clean_cl = ChunkedMockReader {
+            chunks: vec![b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{\"ok\":true}"],
+            idx: 0,
+            fail_after_exhausted: true,
+        };
+        let meta_cl = read_http_response_detailed(&mut clean_cl, Duration::from_secs(5)).unwrap();
+        assert_eq!(meta_cl.status_code, 200);
+        assert_eq!(meta_cl.body, "{\"ok\":true}");
+        assert!(meta_cl.reusable);
+
+        let mut clean_chunked = ChunkedMockReader {
+            chunks: vec![
+                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n7\r\n{\"a\":1}\r\n0\r\n\r\n",
+            ],
+            idx: 0,
+            fail_after_exhausted: true,
+        };
+        let meta_chunked =
+            read_http_response_detailed(&mut clean_chunked, Duration::from_secs(5)).unwrap();
+        assert!(meta_chunked.reusable);
+
+        let mut trailing_cl = ChunkedMockReader {
+            chunks: vec![b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\n{\"a\":1}EXTRA"],
+            idx: 0,
+            fail_after_exhausted: true,
+        };
+        let meta_trailing =
+            read_http_response_detailed(&mut trailing_cl, Duration::from_secs(5)).unwrap();
+        assert_eq!(meta_trailing.body, "{\"a\":1}");
+        assert!(!meta_trailing.reusable);
+
+        let mut server_close = ChunkedMockReader {
+            chunks: vec![b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 7\r\n\r\n{\"a\":1}"],
+            idx: 0,
+            fail_after_exhausted: true,
+        };
+        let meta_close =
+            read_http_response_detailed(&mut server_close, Duration::from_secs(5)).unwrap();
+        assert!(!meta_close.reusable);
+
+        let mut eof_delimited = Cursor::new(b"HTTP/1.1 200 OK\r\n\r\n{\"eof\":true}".to_vec());
+        let meta_eof =
+            read_http_response_detailed(&mut eof_delimited, Duration::from_secs(5)).unwrap();
+        assert_eq!(meta_eof.body, "{\"eof\":true}");
+        assert!(!meta_eof.reusable);
+
+        // Immediate 0-byte EOF classifies as StaleBeforeHeaders for transparent retry.
+        let mut empty_stream = Cursor::new(Vec::<u8>::new());
+        assert!(matches!(
+            read_http_response_detailed(&mut empty_stream, Duration::from_secs(5)),
+            Err(HttpReadError::StaleBeforeHeaders(_))
+        ));
+    }
+
+    #[test]
+    fn bridge_connection_pool_reuses_tcp_socket_and_retries_stale_eof() {
+        use std::net::TcpListener;
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::mpsc;
+        use std::sync::Arc;
+
+        fn read_one_http_request(stream: &mut TcpStream) -> bool {
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 1024];
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+            loop {
+                match stream.read(&mut chunk) {
+                    Ok(0) => return false,
+                    Ok(n) => {
+                        buf.extend_from_slice(&chunk[..n]);
+                        if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                            return true;
+                        }
+                    }
+                    Err(_) => return false,
+                }
+            }
+        }
+
+        fn send_json(stream: &mut TcpStream, body: &str, close: bool) {
+            let conn = if close { "close" } else { "keep-alive" };
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: {conn}\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(resp.as_bytes()).expect("write response");
+            stream.flush().expect("flush response");
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind ephemeral loopback port");
+        let addr = listener.local_addr().unwrap();
+        let addr_label = addr.to_string();
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let accepted_srv = Arc::clone(&accepted);
+        let (closed_tx, closed_rx) = mpsc::channel::<()>();
+
+        let server = thread::spawn(move || {
+            // Connection 1: serves 2 keep-alive requests on the SAME TCP socket, then drops idle socket.
+            let (mut s1, _) = listener.accept().expect("accept conn 1");
+            accepted_srv.fetch_add(1, Ordering::SeqCst);
+            assert!(read_one_http_request(&mut s1));
+            send_json(&mut s1, r#"{"conn":1,"req":1}"#, false);
+            assert!(read_one_http_request(&mut s1));
+            send_json(&mut s1, r#"{"conn":1,"req":2}"#, false);
+            let _ = s1.shutdown(std::net::Shutdown::Both);
+            drop(s1);
+            let _ = closed_tx.send(());
+
+            // Connection 2: serves request 3 (keep-alive), then request 4 with Connection: close.
+            let (mut s2, _) = listener.accept().expect("accept conn 2");
+            accepted_srv.fetch_add(1, Ordering::SeqCst);
+            assert!(read_one_http_request(&mut s2));
+            send_json(&mut s2, r#"{"conn":2,"req":3}"#, false);
+            assert!(read_one_http_request(&mut s2));
+            send_json(&mut s2, r#"{"conn":2,"req":4}"#, true);
+            drop(s2);
+
+            // Connection 3: serves request 5 cleanly, then sends partial bytes + EOF on request 6.
+            let (mut s3, _) = listener.accept().expect("accept conn 3");
+            accepted_srv.fetch_add(1, Ordering::SeqCst);
+            assert!(read_one_http_request(&mut s3));
+            send_json(&mut s3, r#"{"conn":3,"req":5}"#, false);
+            assert!(read_one_http_request(&mut s3));
+            s3.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\npartial")
+                .expect("write partial");
+            let _ = s3.flush();
+            let _ = s3.shutdown(std::net::Shutdown::Both);
+            drop(s3);
+        });
+
+        let pool = BridgeConnectionPool::new(BRIDGE_POOL_MAX_IDLE, BRIDGE_POOL_IDLE_TTL);
+        let req = build_bridge_http_request("GET", "/api/status", None).unwrap();
+
+        // Request 1: opens fresh TCP connection #1 and returns it to pool.
+        let r1 = execute_bridge_request_with_pool(&pool, addr, &addr_label, req.as_bytes())
+            .expect("req 1 should succeed");
+        assert_eq!(r1.status_code, 200);
+        assert_eq!(r1.body, r#"{"conn":1,"req":1}"#);
+        assert!(!r1.reused_conn);
+        assert_eq!(pool.idle_len(), 1);
+        assert_eq!(accepted.load(Ordering::SeqCst), 1);
+
+        // Request 2: reuses the SAME TCP socket #1 (still only 1 accepted connection!).
+        let r2 = execute_bridge_request_with_pool(&pool, addr, &addr_label, req.as_bytes())
+            .expect("req 2 should reuse socket");
+        assert_eq!(r2.status_code, 200);
+        assert_eq!(r2.body, r#"{"conn":1,"req":2}"#);
+        assert!(r2.reused_conn);
+        assert_eq!(pool.idle_len(), 1);
+        assert_eq!(accepted.load(Ordering::SeqCst), 1);
+
+        // Wait until server has closed idle socket #1 so the pooled connection is stale.
+        closed_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("server should close conn 1");
+        thread::sleep(Duration::from_millis(20));
+
+        // Request 3: hits stale socket EOF before headers and transparently retries on conn #2.
+        let r3 = execute_bridge_request_with_pool(&pool, addr, &addr_label, req.as_bytes())
+            .expect("req 3 should transparently retry stale socket");
+        assert_eq!(r3.status_code, 200);
+        assert_eq!(r3.body, r#"{"conn":2,"req":3}"#);
+        assert!(!r3.reused_conn);
+        assert_eq!(pool.idle_len(), 1);
+        assert_eq!(accepted.load(Ordering::SeqCst), 2);
+
+        // Request 4: reuses conn #2, receives Connection: close, so socket is NOT returned to pool.
+        let r4 = execute_bridge_request_with_pool(&pool, addr, &addr_label, req.as_bytes())
+            .expect("req 4 should succeed on reused conn 2");
+        assert_eq!(r4.body, r#"{"conn":2,"req":4}"#);
+        assert!(r4.reused_conn);
+        assert_eq!(pool.idle_len(), 0);
+        assert_eq!(accepted.load(Ordering::SeqCst), 2);
+
+        // Request 5: opens conn #3 and pools it.
+        let r5 = execute_bridge_request_with_pool(&pool, addr, &addr_label, req.as_bytes())
+            .expect("req 5 should succeed on conn 3");
+        assert_eq!(r5.body, r#"{"conn":3,"req":5}"#);
+        assert!(!r5.reused_conn);
+        assert_eq!(pool.idle_len(), 1);
+        assert_eq!(accepted.load(Ordering::SeqCst), 3);
+
+        // Request 6: reused conn #3 fails AFTER partial bytes -> MUST NOT retry.
+        let err6 = execute_bridge_request_with_pool(&pool, addr, &addr_label, req.as_bytes())
+            .expect_err("partial response EOF must fail without retry");
+        assert!(err6.reused_conn);
+        assert!(err6.message.contains("ngắt giữa chừng"));
+        assert_eq!(pool.idle_len(), 0);
+        assert_eq!(accepted.load(Ordering::SeqCst), 3);
+
+        server.join().expect("server thread should finish cleanly");
+
+        // Verify pool idle cap (max 4) and TTL expiration pruning.
+        let cap_listener = TcpListener::bind("127.0.0.1:0").expect("bind cap listener");
+        let cap_addr = cap_listener.local_addr().unwrap();
+        let cap_server = thread::spawn(move || {
+            let mut held = Vec::new();
+            for _ in 0..6 {
+                if let Ok((s, _)) = cap_listener.accept() {
+                    held.push(s);
+                }
+            }
+            held
+        });
+
+        let capped_pool = BridgeConnectionPool::new(BRIDGE_POOL_MAX_IDLE, BRIDGE_POOL_IDLE_TTL);
+        for _ in 0..5 {
+            let s = TcpStream::connect(cap_addr).expect("connect cap");
+            capped_pool.checkin(s);
+        }
+        assert_eq!(capped_pool.idle_len(), BRIDGE_POOL_MAX_IDLE);
+
+        let short_ttl_pool = BridgeConnectionPool::new(4, Duration::from_millis(15));
+        short_ttl_pool.checkin(TcpStream::connect(cap_addr).expect("connect ttl"));
+        assert_eq!(short_ttl_pool.idle_len(), 1);
+        thread::sleep(Duration::from_millis(30));
+        assert!(short_ttl_pool.checkout_idle().is_none());
+
+        drop(capped_pool);
+        drop(short_ttl_pool);
+        let _ = cap_server.join();
+    }
+
+    #[test]
+    fn rolling_backups_rotate_three_generations_and_storage_health_reports_counts() {
+        let dir = temp_test_dir("rolling_backups");
+        let vault_path = dir.join("vault.json");
+
+        // 1st write when file does not exist -> creates vault.json, no .bak.1 yet.
+        atomic_write_with_rolling_backup(&vault_path, r#"["v1"]"#).expect("write v1");
+        assert_eq!(fs::read_to_string(&vault_path).unwrap(), r#"["v1"]"#);
+        assert!(!rolling_backup_path(&vault_path, 1).unwrap().exists());
+
+        // 2nd write -> .bak.1 = v1.
+        atomic_write_with_rolling_backup(&vault_path, r#"["v2"]"#).expect("write v2");
+        assert_eq!(fs::read_to_string(&vault_path).unwrap(), r#"["v2"]"#);
+        assert_eq!(
+            fs::read_to_string(rolling_backup_path(&vault_path, 1).unwrap()).unwrap(),
+            r#"["v1"]"#
+        );
+        assert!(!rolling_backup_path(&vault_path, 2).unwrap().exists());
+
+        // 3rd write -> .bak.1 = v2, .bak.2 = v1.
+        atomic_write_with_rolling_backup(&vault_path, r#"["v3"]"#).expect("write v3");
+        assert_eq!(
+            fs::read_to_string(rolling_backup_path(&vault_path, 1).unwrap()).unwrap(),
+            r#"["v2"]"#
+        );
+        assert_eq!(
+            fs::read_to_string(rolling_backup_path(&vault_path, 2).unwrap()).unwrap(),
+            r#"["v1"]"#
+        );
+        assert!(!rolling_backup_path(&vault_path, 3).unwrap().exists());
+
+        // 4th write -> .bak.1 = v3, .bak.2 = v2, .bak.3 = v1.
+        atomic_write_with_rolling_backup(&vault_path, r#"["v4"]"#).expect("write v4");
+        assert_eq!(
+            fs::read_to_string(rolling_backup_path(&vault_path, 1).unwrap()).unwrap(),
+            r#"["v3"]"#
+        );
+        assert_eq!(
+            fs::read_to_string(rolling_backup_path(&vault_path, 2).unwrap()).unwrap(),
+            r#"["v2"]"#
+        );
+        assert_eq!(
+            fs::read_to_string(rolling_backup_path(&vault_path, 3).unwrap()).unwrap(),
+            r#"["v1"]"#
+        );
+
+        // 5th write (even when target is read-only) -> .bak.1 = v4, .bak.2 = v3, .bak.3 = v2, no .bak.4.
+        let mut perms = fs::metadata(&vault_path).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&vault_path, perms).expect("set readonly");
+
+        atomic_write_with_rolling_backup(&vault_path, r#"["v5"]"#).expect("write v5");
+        assert_eq!(fs::read_to_string(&vault_path).unwrap(), r#"["v5"]"#);
+        assert_eq!(
+            fs::read_to_string(rolling_backup_path(&vault_path, 1).unwrap()).unwrap(),
+            r#"["v4"]"#
+        );
+        assert_eq!(
+            fs::read_to_string(rolling_backup_path(&vault_path, 2).unwrap()).unwrap(),
+            r#"["v3"]"#
+        );
+        assert_eq!(
+            fs::read_to_string(rolling_backup_path(&vault_path, 3).unwrap()).unwrap(),
+            r#"["v2"]"#
+        );
+        assert!(!rolling_backup_path(&vault_path, 4).unwrap().exists());
+
+        // Empty 0-byte target must NOT overwrite existing .bak.1 when rotate_rolling_backups runs.
+        let empty_path = dir.join("freezes.json");
+        fs::write(&empty_path, "").expect("write empty freezes");
+        rotate_rolling_backups(&empty_path, ROLLING_BACKUP_GENERATIONS);
+        assert!(!rolling_backup_path(&empty_path, 1).unwrap().exists());
+
+        // Verify collect_storage_health JSON schema & exact values.
+        let health = collect_storage_health(&dir);
+        let health_json = serde_json::to_value(&health).expect("serialize health");
+        assert_eq!(health_json["ok"], serde_json::json!(true));
+        assert_eq!(
+            health_json["dataDir"].as_str(),
+            Some(dir.to_string_lossy().as_ref())
+        );
+        let stores = health_json["stores"].as_array().expect("stores array");
+        assert_eq!(stores.len(), MONITORED_STORAGE_FILES.len());
+
+        let vault_entry = stores
+            .iter()
+            .find(|s| s["name"] == "vault.json")
+            .expect("vault.json entry");
+        assert_eq!(vault_entry["exists"], serde_json::json!(true));
+        assert_eq!(vault_entry["sizeBytes"], serde_json::json!(6));
+        assert_eq!(vault_entry["backupCount"], serde_json::json!(3));
+        assert!(vault_entry["modifiedMs"].as_u64().unwrap_or(0) > 0);
+
+        let presets_entry = stores
+            .iter()
+            .find(|s| s["name"] == "presets.json")
+            .expect("presets.json entry");
+        assert_eq!(presets_entry["exists"], serde_json::json!(false));
+        assert_eq!(presets_entry["sizeBytes"], serde_json::json!(0));
+        assert_eq!(presets_entry["backupCount"], serde_json::json!(0));
+        assert_eq!(presets_entry["modifiedMs"], serde_json::json!(0));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bridge_telemetry_ring_buffer_caps_at_40_and_computes_reuse_rate() {
+        let mut deque: VecDeque<BridgeTelemetryEntry> = VecDeque::new();
+
+        // Empty snapshot returns clean zeroed metrics.
+        let empty_snap = build_telemetry_snapshot(&deque);
+        assert!(empty_snap.ok);
+        assert_eq!(empty_snap.total_requests, 0);
+        assert_eq!(empty_snap.reused_connections, 0);
+        assert_eq!(empty_snap.reuse_rate_pct, 0.0);
+        assert_eq!(empty_snap.avg_elapsed_ms, 0.0);
+        assert!(empty_snap.recent.is_empty());
+
+        // Push 55 entries: first 15 are non-reused (will be evicted),
+        // last 40 have 30 reused + 10 non-reused (75.0% reuse rate) and avg elapsed 20.0ms.
+        for i in 0..55usize {
+            let is_reused = i >= 15 && (i - 15) < 30;
+            let elapsed_ms = if i < 15 {
+                999
+            } else if i % 2 == 0 {
+                10
+            } else {
+                30
+            };
+            record_telemetry_into(
+                &mut deque,
+                BridgeTelemetryEntry {
+                    method: "GET".to_string(),
+                    path: normalize_telemetry_path(&format!("/api/item/{i}")),
+                    status_code: 200,
+                    elapsed_ms,
+                    reused_conn: is_reused,
+                    ok: true,
+                    error: None,
+                    timestamp_ms: 1_700_000_000_000 + i as u64,
+                },
+            );
+        }
+
+        assert_eq!(deque.len(), BRIDGE_TELEMETRY_CAPACITY);
+        assert_eq!(deque.front().unwrap().path, "/api/item/15");
+        assert_eq!(deque.back().unwrap().path, "/api/item/54");
+
+        let snap = build_telemetry_snapshot(&deque);
+        let json_val = serde_json::to_value(&snap).expect("serialize telemetry snapshot");
+        assert_eq!(json_val["ok"], serde_json::json!(true));
+        assert_eq!(json_val["totalRequests"], serde_json::json!(40));
+        assert_eq!(json_val["reusedConnections"], serde_json::json!(30));
+        assert_eq!(json_val["reuseRatePct"], serde_json::json!(75.0));
+        assert_eq!(json_val["avgElapsedMs"], serde_json::json!(20.0));
+
+        let recent = json_val["recent"].as_array().expect("recent array");
+        assert_eq!(recent.len(), 40);
+        // Newest entry first in recent array.
+        assert_eq!(recent[0]["path"], serde_json::json!("/api/item/54"));
+        assert_eq!(recent[39]["path"], serde_json::json!("/api/item/15"));
+
+        // Long path normalization caps cleanly at 160 characters and sanitizes control chars.
+        let long_path = format!("/api/scan?q={}\r\nX", "a".repeat(250));
+        let norm_path = normalize_telemetry_path(&long_path);
+        assert_eq!(norm_path.chars().count(), BRIDGE_TELEMETRY_MAX_PATH_CHARS);
+        assert!(!norm_path.contains('\r'));
+        assert!(!norm_path.contains('\n'));
     }
 }

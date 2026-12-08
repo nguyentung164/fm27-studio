@@ -20,18 +20,28 @@ import type {
   FreezeRule,
   RamDirectBatchEdit,
   RamDirectBatchResponse,
+  StatusResponse,
   VaultRecord,
 } from "../../types";
 import {
   bridgeApi,
   bridgeHasRamDirectBatch,
   chunkBatchEdits,
+  clearClientBridgeTelemetry,
+  desktopApi,
+  getClientBridgeTelemetry,
+  isSessionEvictedError as isApiSessionEvictedError,
+  normalizeRamSectionGroupForMeta,
   partitionRamBatchResults,
   RAM_DIRECT_BATCH_CHUNK_SIZE,
   resolveBatchWaveSize,
   resolveFreezeRamBatchMode,
   sanitizeFieldMetaOptions,
 } from "../../api";
+import {
+  buildAnalyticsScopeKey,
+  createAnalyticsCacheController,
+} from "../../hooks/useAnalyticsCache";
 
 function makeField(overrides: Partial<FieldItem>): FieldItem {
   return {
@@ -592,5 +602,560 @@ describe("appHelpers — extracted pure utilities", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("detects session_evicted errors and normalizes RAM sectionGroup metadata accurately (v6.3.0)", () => {
+    // isSessionEvictedError from api.ts
+    expect(isApiSessionEvictedError("session_evicted")).toBe(true);
+    expect(isApiSessionEvictedError("  SESSION_EVICTED  ")).toBe(true);
+    expect(isApiSessionEvictedError(undefined, "Session was evicted by another load")).toBe(true);
+    expect(isApiSessionEvictedError(undefined, "Session expired; please refresh")).toBe(true);
+    expect(isApiSessionEvictedError(undefined, "Please reload entity before writing")).toBe(true);
+    expect(isApiSessionEvictedError("write_rejected", "Locked zero field")).toBe(false);
+    expect(isApiSessionEvictedError(undefined, undefined)).toBe(false);
+
+    // normalizeRamSectionGroupForMeta
+    expect(
+      normalizeRamSectionGroupForMeta({
+        refKey: "p_12345",
+        group: "StaffDetailsSections",
+        path: "Chỉ số > Huấn luyện",
+      })
+    ).toBe("StaffDetailsSections");
+    expect(
+      normalizeRamSectionGroupForMeta({
+        refKey: "p_12345",
+        group: "PlayerAttributeSections",
+        path: "Chỉ số > Kỹ thuật",
+      })
+    ).toBe("PlayerAttributeSections");
+    expect(
+      normalizeRamSectionGroupForMeta({
+        refKey: "p_12345",
+        group: "Sections",
+        path: "Chỉ số > Chỉ số chính > Kỹ thuật",
+      })
+    ).toBe("PlayerAttributeSections");
+    expect(
+      normalizeRamSectionGroupForMeta({
+        refKey: "p_12345",
+        group: "",
+        path: "Năng lực",
+      })
+    ).toBe("PlayerAttributeSections");
+    // Details path on person stays "Sections"
+    expect(
+      normalizeRamSectionGroupForMeta({
+        refKey: "p_12345",
+        group: "Sections",
+        path: "Chi tiết",
+      })
+    ).toBe("Sections");
+    expect(
+      normalizeRamSectionGroupForMeta({
+        refKey: "p_12345",
+        group: "Sections",
+        path: "Details",
+      })
+    ).toBe("Sections");
+    // Non-person entities (clubs) keep original group untouched
+    expect(
+      normalizeRamSectionGroupForMeta({
+        refKey: "c_680",
+        group: "Sections",
+        path: "Cơ sở vật chất",
+      })
+    ).toBe("Sections");
+  });
+
+  it("maintains a 40-entry client bridge telemetry ring buffer and deduplicates concurrent read-only GETs (P3)", async () => {
+    clearClientBridgeTelemetry();
+    expect(getClientBridgeTelemetry()).toEqual([]);
+
+    let releaseFirstStatus!: () => void;
+    const firstStatusGate = new Promise<void>((resolve) => {
+      releaseFirstStatus = resolve;
+    });
+
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith("/api/status")) {
+        await firstStatusGate;
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              connected: true,
+              ready: true,
+              version: "6.3.0",
+              capabilities: ["multi_write_refresh", "hybrid_ram_turbo", "ram_direct_batch"],
+            }),
+        };
+      }
+      if (url.includes("/api/tactics")) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              ok: true,
+              clubName: "Man Utd",
+              tacticName: "Gegenpress",
+              formation: "4-2-3-1",
+              tacticalStyle: "Gegenpress",
+              mentality: "Positive",
+              familiarity: 90,
+              players: [],
+              ramTurbo: true,
+              elapsedMs: 4,
+            }),
+        };
+      }
+      if (url.includes("/api/cancel")) {
+        return {
+          ok: false,
+          status: 404,
+          text: async () => "Not Found",
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ ok: true, count: 0, lines: [] }),
+      };
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      // Concurrent identical GETs to /api/status must share ONE in-flight fetch
+      const p1 = bridgeApi.getStatus();
+      const p2 = bridgeApi.getStatus();
+      releaseFirstStatus();
+      const [s1, s2] = await Promise.all([p1, p2]);
+      expect(s1.version).toBe("6.3.0");
+      expect(s2.version).toBe("6.3.0");
+      expect(
+        fetchMock.mock.calls.filter(([u]) => String(u).endsWith("/api/status")).length
+      ).toBe(1);
+
+      // Subsequent GET after completion triggers a fresh request
+      await bridgeApi.getStatus();
+      expect(
+        fetchMock.mock.calls.filter(([u]) => String(u).endsWith("/api/status")).length
+      ).toBe(2);
+
+      // Tactics preserves dynamic ramTurbo & elapsedMs and records ramTurbo in telemetry
+      const tac = await bridgeApi.getTactics();
+      expect(tac?.ramTurbo).toBe(true);
+      expect(tac?.elapsedMs).toBe(4);
+
+      // cancelRequest swallows HTTP 404 silently
+      await expect(bridgeApi.cancelRequest("req_stale_1")).resolves.toBeUndefined();
+
+      // Ring buffer caps at 40 entries
+      for (let i = 0; i < 45; i += 1) {
+        await bridgeApi.getBridgeLogs(10);
+      }
+      const entries = getClientBridgeTelemetry();
+      expect(entries.length).toBe(40);
+      expect(entries[entries.length - 1].path).toBe("/api/logs?tail=10");
+      expect(entries[entries.length - 1].ok).toBe(true);
+      expect(entries[entries.length - 1].method).toBe("GET");
+
+      clearClientBridgeTelemetry();
+      expect(getClientBridgeTelemetry()).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("auto-rehydrates session_evicted edits via RAM fast path (Attempt 1) and transparent reload (Attempt 2) (P1)", async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/api/status")) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              connected: true,
+              ready: true,
+              version: "6.3.0",
+              capabilities: ["multi_write_refresh", "hybrid_ram_turbo", "ram_direct_batch"],
+            }),
+        };
+      }
+      if (url.includes("/api/entity?")) {
+        const isReload = fetchMock.mock.calls.filter(([u]) => String(u).includes("/api/entity?")).length > 1;
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              kind: "person",
+              refKey: "p_99001",
+              uid: 99001,
+              name: "Test Player",
+              isPlayer: true,
+              fields: [
+                {
+                  id: isReload ? "f_fin_v2" : "f_fin_v1",
+                  group: "Sections",
+                  path: "Chỉ số > Kỹ thuật",
+                  name: "Finishing",
+                  kind: "number",
+                  value: "15",
+                  displayValue: "15",
+                  isReadOnly: false,
+                },
+                {
+                  id: isReload ? "f_name_v2" : "f_name_v1",
+                  group: "Sections",
+                  path: "Chi tiết",
+                  name: "Nickname",
+                  kind: "string",
+                  value: "Old",
+                  displayValue: "Old",
+                  isReadOnly: false,
+                },
+              ],
+            }),
+        };
+      }
+      if (url.endsWith("/api/field/set")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { id: string; value: string };
+        if (body.id === "f_fin_v1" || body.id === "f_name_v1") {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({ ok: false, code: "session_evicted", error: "Session evicted" }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({ ok: true, id: body.id, value: body.value, displayValue: body.value }),
+        };
+      }
+      if (url.endsWith("/api/ram/batch")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { edits: RamDirectBatchEdit[] };
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              ok: true,
+              applied: body.edits.length,
+              skipped: 0,
+              fallbackNeeded: 0,
+              total: body.edits.length,
+              elapsedMs: 1,
+              results: body.edits.map((e) => ({
+                key: e.key,
+                ok: true,
+                written: true,
+                skipped: false,
+                fallbackNeeded: false,
+                value: e.value,
+                displayValue: e.value,
+                engine: "ram",
+              })),
+            }),
+        };
+      }
+      return { ok: false, status: 404, text: async () => "Not Found" };
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await bridgeApi.getStatus();
+      await bridgeApi.loadEntity({ refKey: "p_99001", sections: "details", skipCooldown: true });
+
+      // Attempt 1: integer person field recovers in 1ms via /api/ram/batch WITHOUT reloading entity
+      const ramRecovered = await bridgeApi.setField("f_fin_v1", 20);
+      expect(ramRecovered.ok).toBe(true);
+      expect(ramRecovered.value).toBe("20");
+      expect(
+        fetchMock.mock.calls.filter(([u]) => String(u).endsWith("/api/ram/batch")).length
+      ).toBe(1);
+      expect(
+        fetchMock.mock.calls.filter(([u]) => String(u).includes("/api/entity?")).length
+      ).toBe(1);
+
+      // Attempt 2: string field cannot use RAM -> transparently reloads entity, remaps to f_name_v2, retries ONCE
+      const reloadRecovered = await bridgeApi.setField("f_name_v1", "Wonderkid");
+      expect(reloadRecovered.ok).toBe(true);
+      expect(reloadRecovered.value).toBe("Wonderkid");
+      expect(
+        fetchMock.mock.calls.filter(([u]) => String(u).includes("/api/entity?")).length
+      ).toBe(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("uses Single-Entity RAM Batch fast path in batchSetFields while preserving order and write_rejected semantics (P2)", async () => {
+    const fieldSetIds: string[] = [];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/api/status")) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              connected: true,
+              ready: true,
+              version: "6.3.0",
+              capabilities: ["multi_write_refresh", "hybrid_ram_turbo", "ram_direct_batch"],
+            }),
+        };
+      }
+      if (url.includes("/api/entity?")) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              kind: "person",
+              refKey: "p_88001",
+              uid: 88001,
+              name: "Batch Player",
+              isPlayer: true,
+              fields: [
+                { id: "b_fin", group: "PlayerAttributeSections", path: "Technical", name: "Finishing", kind: "number", value: "14", displayValue: "14", isReadOnly: false },
+                { id: "b_nick", group: "Sections", path: "Details", name: "Nickname", kind: "string", value: "A", displayValue: "A", isReadOnly: false },
+                { id: "b_pass", group: "PlayerAttributeSections", path: "Technical", name: "Passing", kind: "number", value: "15", displayValue: "15", isReadOnly: false },
+                { id: "b_lock", group: "StaffDetailsSections", path: "Knowledge", name: "Negotiation", kind: "number", value: "0", displayValue: "0", isReadOnly: false },
+                { id: "b_fb", group: "PlayerAttributeSections", path: "Contract", name: "Clause", kind: "number", value: "10", displayValue: "10", isReadOnly: false },
+              ],
+            }),
+        };
+      }
+      if (url.endsWith("/api/ram/batch")) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              ok: true,
+              applied: 1,
+              skipped: 1,
+              fallbackNeeded: 1,
+              total: 4,
+              elapsedMs: 2,
+              results: [
+                { key: "b_fin", ok: true, written: true, skipped: false, fallbackNeeded: false, value: "20", displayValue: "20" },
+                { key: "b_pass", ok: true, written: false, skipped: true, fallbackNeeded: false, value: "15", displayValue: "15" },
+                { key: "b_lock", ok: false, written: false, skipped: false, fallbackNeeded: false, code: "write_rejected", error: "Locked zero" },
+                { key: "b_fb", ok: false, written: false, skipped: false, fallbackNeeded: true, code: "fallback_needed", error: "Contract field" },
+              ],
+            }),
+        };
+      }
+      if (url.endsWith("/api/field/set")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { id: string; value: string };
+        fieldSetIds.push(body.id);
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ ok: true, id: body.id, value: body.value, displayValue: body.value }),
+        };
+      }
+      return { ok: false, status: 404, text: async () => "Not Found" };
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await bridgeApi.getStatus();
+      await bridgeApi.loadEntity({ refKey: "p_88001", sections: "details", skipCooldown: true });
+
+      const started: string[] = [];
+      const finished: string[] = [];
+      const res = await bridgeApi.batchSetFields(
+        [
+          { id: "b_fin", value: "20" },
+          { id: "b_nick", value: "Ace" },
+          { id: "b_pass", value: "15" },
+          { id: "b_lock", value: "18" },
+          { id: "b_fb", value: "50" },
+        ],
+        {
+          onItemStart: (id) => started.push(id),
+          onItemResult: (r) => finished.push(r.id),
+        }
+      );
+
+      // Exact original edits order preserved
+      expect(res.results.map((r) => r.id)).toEqual(["b_fin", "b_nick", "b_pass", "b_lock", "b_fb"]);
+      expect(res.results[0].ok).toBe(true);
+      expect(res.results[1].ok).toBe(true);
+      expect(res.results[2].ok).toBe(true);
+      expect(res.results[3].ok).toBe(false);
+      expect(res.results[3].code).toBe("write_rejected");
+      expect(res.results[4].ok).toBe(true);
+      expect(res.applied).toBe(4);
+      expect(res.total).toBe(5);
+
+      // write_rejected NEVER falls back to /api/field/set; only non-RAM (b_nick) & fallbackNeeded (b_fb) do
+      expect(fieldSetIds).toEqual(["b_nick", "b_fb"]);
+      expect(started.length).toBe(5);
+      expect(finished.length).toBe(5);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("supports Diagnostics & Storage Health APIs gracefully across legacy and v6.3.0 bridges (P4)", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith("/api/ram/diag")) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              ok: true,
+              ready: true,
+              moduleBase: "0x7FF00000",
+              resolutionMs: 12,
+              databaseRva: "0x1234",
+              personTableOffset: 104,
+              personTableVecOffset: 16,
+              peopleCount: 42000,
+              writes: 15,
+              fallbacks: 1,
+              error: "",
+              lastFallback: "",
+              circuitOpen: false,
+              quarantineCount: 0,
+              quarantinedFields: [],
+            }),
+        };
+      }
+      if (url.endsWith("/api/ram/reset")) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ ok: true }),
+        };
+      }
+      if (url.includes("/api/logs")) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ ok: false, error: "Unknown endpoint" }),
+        };
+      }
+      return { ok: false, status: 404, text: async () => "Not Found" };
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const diag = await bridgeApi.getRamDiagnostics();
+      expect(diag?.ready).toBe(true);
+      expect(diag?.peopleCount).toBe(42000);
+      expect(diag?.circuitOpen).toBe(false);
+
+      const reset = await bridgeApi.resetRamCircuit();
+      expect(reset).toEqual({ ok: true });
+
+      // Unknown endpoint returns null cleanly
+      const logs = await bridgeApi.getBridgeLogs(50);
+      expect(logs).toBeNull();
+
+      // Outside Tauri, Rust telemetry & storage health return null cleanly
+      expect(await desktopApi.getBridgeTelemetry()).toBeNull();
+      expect(await desktopApi.getStorageHealth()).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("deduplicates in-flight analytics fetches, aborts superseded waves, and cancels on unmount", async () => {
+    const status: StatusResponse = {
+      connected: true,
+      ready: true,
+      saveGuid: 1001,
+      gameDate: "2026-08-01",
+      club: {
+        name: "Man Utd",
+        uid: 680,
+        reputation: 9000,
+        balance: 100_000_000,
+        transferBudget: 50_000_000,
+        wageBudget: 3_000_000,
+        remainingWageText: "500k",
+      },
+    };
+    expect(buildAnalyticsScopeKey(status)).toBe("1001:2026-08-01:680:Man Utd");
+
+    const cancelledReqIds: string[] = [];
+    const ctrl = createAnalyticsCacheController(
+      () => status,
+      60_000,
+      async (reqId) => {
+        cancelledReqIds.push(reqId);
+      }
+    );
+
+    // 1. In-flight deduplication for same endpoint & scope
+    let resolveWave1!: (val: { ok: boolean; wave: number }) => void;
+    let wave1Signal: AbortSignal | undefined;
+    const wave1Promise = new Promise<{ ok: boolean; wave: number }>((resolve) => {
+      resolveWave1 = resolve;
+    });
+    const fetcher1 = vi.fn(({ signal }) => {
+      wave1Signal = signal;
+      return wave1Promise;
+    });
+
+    const a = ctrl.fetchCached("tactics", fetcher1, false, { cancelRequestId: "tac_wave_1" });
+    const b = ctrl.fetchCached("tactics", fetcher1, false, { cancelRequestId: "tac_wave_1" });
+    expect(fetcher1).toHaveBeenCalledTimes(1);
+
+    // 2. Superseding wave1 via force=true aborts wave1's signal & dispatches bridge cancel
+    let resolveWave2!: (val: { ok: boolean; wave: number }) => void;
+    const wave2Promise = new Promise<{ ok: boolean; wave: number }>((resolve) => {
+      resolveWave2 = resolve;
+    });
+    const c = ctrl.fetchCached("tactics", () => wave2Promise, true, {
+      cancelRequestId: "tac_wave_2",
+    });
+
+    expect(wave1Signal?.aborted).toBe(true);
+    expect(cancelledReqIds).toEqual(["tac_wave_1"]);
+
+    // Resolving superseded wave1 returns null and does NOT poison cache
+    resolveWave1({ ok: true, wave: 1 });
+    expect(await a).toBeNull();
+    expect(await b).toBeNull();
+    expect(ctrl.getCached("tactics")).toBeNull();
+
+    // Resolving wave2 populates cache
+    resolveWave2({ ok: true, wave: 2 });
+    expect(await c).toEqual({ ok: true, wave: 2 });
+    expect(ctrl.getCached("tactics")).toEqual({ ok: true, wave: 2 });
+
+    // 3. Unmount dispose() aborts any active wave and notifies bridge cancelRequest
+    let finSignal: AbortSignal | undefined;
+    let resolveFin!: (val: { ok: boolean }) => void;
+    const finPromise = ctrl.fetchCached(
+      "finances",
+      ({ signal }) => {
+        finSignal = signal;
+        return new Promise<{ ok: boolean }>((resolve) => {
+          resolveFin = resolve;
+        });
+      },
+      true,
+      { cancelRequestId: "fin_wave_1" }
+    );
+
+    ctrl.dispose();
+    expect(finSignal?.aborted).toBe(true);
+    expect(cancelledReqIds).toEqual(["tac_wave_1", "fin_wave_1"]);
+
+    resolveFin({ ok: true });
+    expect(await finPromise).toBeNull();
   });
 });

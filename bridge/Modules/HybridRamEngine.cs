@@ -1623,10 +1623,112 @@ namespace FM27StudioBridge
         public HashSet<long> WrittenUids = new HashSet<long>();
     }
 
+    internal sealed class RamPlayerTacticsSnapshot
+    {
+        public int Ca;
+        public int Pa;
+        public int Condition;
+        public int Sharpness;
+        public int Fatigue;
+        public int Morale;
+        public int Height;
+        public Dictionary<string, int> Attrs = new Dictionary<string, int>(47, StringComparer.Ordinal);
+    }
+
+    internal sealed class RamPlayerDynamicsSnapshot
+    {
+        public int Ca;
+        public int Pa;
+        public int Morale;
+        public int Determination;
+        public int Leadership;
+        public int Teamwork;
+        public int WorkRate;
+        public int Aggression;
+        public int Bravery;
+        public int Composure;
+        public int Decisions;
+        public int Adaptability;
+        public int Ambition;
+        public int Loyalty;
+        public int Pressure;
+        public int Professionalism;
+        public int Sportsmanship;
+        public int Temperament;
+        public int Controversy;
+        public int Consistency;
+        public int ImportantMatches;
+        public int InjuryProneness;
+        public int Dirtiness;
+        public int Versatility;
+    }
+
     internal sealed class HybridRamEngine
     {
+        public const int FieldQuarantineThreshold = 2;
+        public const int CircuitBreakerThreshold = 3;
+
+        private static readonly RamFieldSpec PlayerScaledAttrDecodeSpec = new RamFieldSpec(
+            "player_attr", RamFieldTargetBase.ActualPlayerBase, 0, RamFieldEncoding.ByteScaledPlayer, 1, 20);
+
+        private static readonly (string Key, int AttrIndex)[] TacticsRamAttrSpecs = new[]
+        {
+            // Technical (14)
+            ("finishing", 17),
+            ("firstTouch", 37),
+            ("passing", 22),
+            ("dribbling", 16),
+            ("technique", 38),
+            ("crossing", 15),
+            ("tackling", 24),
+            ("marking", 20),
+            ("heading", 18),
+            ("longShots", 19),
+            ("corners", 42),
+            ("freeKickTaking", 50),
+            ("penaltyTaking", 23),
+            ("longThrows", 45),
+            // Mental (14)
+            ("anticipation", 32),
+            ("bravery", 58),
+            ("composure", 67),
+            ("concentration", 68),
+            ("decisions", 33),
+            ("determination", 66),
+            ("flair", 41),
+            ("leadership", 55),
+            ("offTheBall", 21),
+            ("positioning", 35),
+            ("teamwork", 43),
+            ("vision", 25),
+            ("workRate", 44),
+            ("aggression", 60),
+            // Physical (8)
+            ("acceleration", 49),
+            ("agility", 61),
+            ("balance", 57),
+            ("jumpingReach", 54),
+            ("naturalFitness", 65),
+            ("pace", 53),
+            ("stamina", 52),
+            ("strength", 51),
+            // Goalkeeping (11)
+            ("reflexes", 36),
+            ("oneOnOnes", 34),
+            ("handling", 26),
+            ("aerialReach", 27),
+            ("commandOfArea", 28),
+            ("communication", 29),
+            ("kicking", 30),
+            ("throwing", 31),
+            ("rushingOut", 47),
+            ("eccentricity", 46),
+            ("punching", 48)
+        };
+
         private readonly object _initLock = new object();
         private readonly object _uidCacheLock = new object();
+        private readonly object _resilienceLock = new object();
         private readonly ILiveRamAccessor _mem;
         private volatile bool _initInFlight;
         private volatile bool _initCompleted;
@@ -1638,11 +1740,19 @@ namespace FM27StudioBridge
         private IntPtr _uidCacheBeginPtr;
         private int _uidCacheCount;
 
+        private readonly Dictionary<string, int> _fieldMismatchStreaks = new Dictionary<string, int>(StringComparer.Ordinal);
+        private readonly HashSet<string> _quarantinedFields = new HashSet<string>(StringComparer.Ordinal);
+        private int _structuralFailureStreak;
+        private volatile bool _circuitOpen;
+        private string _circuitReason = "";
+
         private long _writesCount;
         private long _fallbacksCount;
         private string _lastFallbackReason = "";
 
-        public bool IsReady => _initCompleted && _layout != null && _layout.IsValid && _moduleBase != IntPtr.Zero;
+        public bool IsReady => !_circuitOpen && _initCompleted && _layout != null && _layout.IsValid && _moduleBase != IntPtr.Zero;
+        public bool IsCircuitOpen => _circuitOpen;
+        public string CircuitReason => _circuitReason ?? "";
         public ResolvedGamePluginLayout Layout => _layout;
         public long WritesCount => Interlocked.Read(ref _writesCount);
         public long FallbacksCount => Interlocked.Read(ref _fallbacksCount);
@@ -1657,6 +1767,98 @@ namespace FM27StudioBridge
             _mem = mem ?? Win32RamAccessor.Instance;
         }
 
+        public bool IsFieldQuarantined(string canonicalKey)
+        {
+            if (string.IsNullOrEmpty(canonicalKey)) return false;
+            lock (_resilienceLock)
+            {
+                return _quarantinedFields.Contains(canonicalKey);
+            }
+        }
+
+        public string[] GetQuarantinedFieldsSnapshot()
+        {
+            lock (_resilienceLock)
+            {
+                if (_quarantinedFields.Count == 0)
+                    return Array.Empty<string>();
+                var arr = new string[_quarantinedFields.Count];
+                _quarantinedFields.CopyTo(arr);
+                Array.Sort(arr, StringComparer.Ordinal);
+                return arr;
+            }
+        }
+
+        public void ResetCircuitAndQuarantine()
+        {
+            lock (_resilienceLock)
+            {
+                _circuitOpen = false;
+                _circuitReason = "";
+                _structuralFailureStreak = 0;
+                _fieldMismatchStreaks.Clear();
+                _quarantinedFields.Clear();
+            }
+        }
+
+        private void RecordFieldMismatch(string canonicalKey)
+        {
+            if (string.IsNullOrEmpty(canonicalKey)) return;
+            bool newlyQuarantined = false;
+            int streak = 0;
+            lock (_resilienceLock)
+            {
+                _fieldMismatchStreaks.TryGetValue(canonicalKey, out streak);
+                streak++;
+                _fieldMismatchStreaks[canonicalKey] = streak;
+                if (streak >= FieldQuarantineThreshold && _quarantinedFields.Add(canonicalKey))
+                {
+                    newlyQuarantined = true;
+                }
+            }
+            if (newlyQuarantined)
+            {
+                Plugin.WriteLog($"[HybridRamEngine] Quarantined field '{canonicalKey}' after {FieldQuarantineThreshold} consecutive mismatches");
+            }
+        }
+
+        private void ResetFieldMismatchStreak(string canonicalKey)
+        {
+            if (string.IsNullOrEmpty(canonicalKey)) return;
+            lock (_resilienceLock)
+            {
+                _fieldMismatchStreaks.Remove(canonicalKey);
+            }
+        }
+
+        private void RecordStructuralFailure(string reason)
+        {
+            bool trippedNow = false;
+            string tripReason = reason ?? "structural_failure";
+            lock (_resilienceLock)
+            {
+                _structuralFailureStreak++;
+                if (!_circuitOpen && _structuralFailureStreak >= CircuitBreakerThreshold)
+                {
+                    _circuitOpen = true;
+                    _circuitReason = tripReason;
+                    trippedNow = true;
+                }
+            }
+            if (trippedNow)
+            {
+                Plugin.WriteLog($"[HybridRamEngine] Circuit breaker OPEN: {tripReason}");
+            }
+        }
+
+        private void ResetStructuralFailureStreak()
+        {
+            lock (_resilienceLock)
+            {
+                _structuralFailureStreak = 0;
+            }
+        }
+
         // For deterministic unit testing with a synthetic layout & in-memory accessor
         internal void InjectResolvedLayoutForTests(IntPtr moduleBase, ResolvedGamePluginLayout layout)
         {
@@ -1664,6 +1866,7 @@ namespace FM27StudioBridge
             _layout = layout;
             _initInFlight = false;
             _initCompleted = true;
+            ResetCircuitAndQuarantine();
             lock (_uidCacheLock)
             {
                 _uidToDbIdxCache = null;
@@ -1766,12 +1969,19 @@ namespace FM27StudioBridge
 
         public bool TryGetPersonVector(out IntPtr beginPtr, out int count, out string error)
         {
+            return TryGetPersonVectorCore(true, out beginPtr, out count, out error);
+        }
+
+        private bool TryGetPersonVectorCore(bool resetStreakOnSuccess, out IntPtr beginPtr, out int count, out string error)
+        {
             beginPtr = IntPtr.Zero;
             count = 0;
             error = "";
             if (!IsReady)
             {
-                error = _layout?.Error ?? "not_initialized";
+                error = _circuitOpen
+                    ? ("circuit_open:" + CircuitReason)
+                    : (_layout?.Error ?? "not_initialized");
                 return false;
             }
 
@@ -1780,6 +1990,7 @@ namespace FM27StudioBridge
             if (!_mem.IsReadable(tableSlot, 8))
             {
                 error = "database_table_slot_unreadable";
+                RecordStructuralFailure(error);
                 return false;
             }
 
@@ -1787,6 +1998,7 @@ namespace FM27StudioBridge
             if (personTablePtr == IntPtr.Zero || !_mem.IsReadable(personTablePtr, _layout.PersonTableVecOffset + 8))
             {
                 error = "person_table_null_or_unreadable";
+                RecordStructuralFailure(error);
                 return false;
             }
 
@@ -1796,6 +2008,7 @@ namespace FM27StudioBridge
             if (actualVt != expectedVt)
             {
                 error = $"person_table_vtable_mismatch(0x{actualVt.ToInt64():X}!=0x{expectedVt.ToInt64():X})";
+                RecordStructuralFailure(error);
                 return false;
             }
 
@@ -1803,6 +2016,7 @@ namespace FM27StudioBridge
             if (vecPtr == IntPtr.Zero || !_mem.IsReadable(vecPtr, 16))
             {
                 error = "person_vec_unreadable";
+                RecordStructuralFailure(error);
                 return false;
             }
 
@@ -1824,6 +2038,8 @@ namespace FM27StudioBridge
 
             beginPtr = begin;
             count = (int)cnt;
+            if (resetStreakOnSuccess)
+                ResetStructuralFailureStreak();
             return true;
         }
 
@@ -1842,7 +2058,7 @@ namespace FM27StudioBridge
                 return false;
             }
 
-            if (!TryGetPersonVector(out IntPtr beginPtr, out int count, out error))
+            if (!TryGetPersonVectorCore(false, out IntPtr beginPtr, out int count, out error))
                 return false;
 
             if (dbIdx >= count)
@@ -1933,6 +2149,7 @@ namespace FM27StudioBridge
                 if (livePdVt != expectedPdVt)
                 {
                     error = $"playing_data_vtable_mismatch(0x{livePdVt.ToInt64():X}!=0x{expectedPdVt.ToInt64():X})";
+                    RecordStructuralFailure(error);
                     return false;
                 }
                 sbyte flag = unchecked((sbyte)_mem.ReadByte(new IntPtr(fullObj.ToInt64() + RamFieldRegistry.ActualPlayerScaleFlagOffset)));
@@ -1952,6 +2169,105 @@ namespace FM27StudioBridge
                 SubObjOffset = subObjOffset,
                 PlayerScaled = playerScaled,
                 NonPlayerScaled = nonPlayerScaled
+            };
+            ResetStructuralFailureStreak();
+            return true;
+        }
+
+        private int ReadScaledPlayerAttr(IntPtr fullObjPtr, int attrIndex, bool playerScaled)
+        {
+            byte raw = _mem.ReadByte(new IntPtr(fullObjPtr.ToInt64() + RamFieldRegistry.ActualPlayerAttrBaseOffset + attrIndex));
+            return RamFieldCodec.DecodeFieldValue(PlayerScaledAttrDecodeSpec, raw, playerScaled);
+        }
+
+        public bool TryReadPlayerTacticsRam(int dbIdx, long uid, out RamPlayerTacticsSnapshot snapshot)
+        {
+            snapshot = null;
+            if (!IsReady || uid <= 0 || uid > int.MaxValue)
+                return false;
+
+            if (dbIdx < 0)
+            {
+                if (!TryFindPersonDbIdxByUid(uid, out dbIdx))
+                    return false;
+            }
+
+            if (!TryResolvePerson(dbIdx, uid, out var person, out _))
+                return false;
+
+            if (person.RamClass != PersonRamClass.ActualPlayer && person.RamClass != PersonRamClass.PlayerAndNonPlayer)
+                return false;
+
+            long fullAddr = person.FullObjPtr.ToInt64();
+            var snap = new RamPlayerTacticsSnapshot
+            {
+                Height = _mem.ReadInt16(new IntPtr(fullAddr + 0x22E)),
+                Sharpness = _mem.ReadInt16(new IntPtr(fullAddr + 0x258)),
+                Fatigue = _mem.ReadInt16(new IntPtr(fullAddr + 0x25A)),
+                Condition = _mem.ReadInt16(new IntPtr(fullAddr + 0x25C)),
+                Ca = _mem.ReadInt16(new IntPtr(fullAddr + 0x264)),
+                Pa = _mem.ReadInt16(new IntPtr(fullAddr + 0x266)),
+                Morale = _mem.ReadByte(new IntPtr(fullAddr + 0x26C))
+            };
+
+            for (int i = 0; i < TacticsRamAttrSpecs.Length; i++)
+            {
+                var entry = TacticsRamAttrSpecs[i];
+                snap.Attrs[entry.Key] = ReadScaledPlayerAttr(person.FullObjPtr, entry.AttrIndex, person.PlayerScaled);
+            }
+
+            snapshot = snap;
+            return true;
+        }
+
+        public bool TryReadPlayerDynamicsRam(int dbIdx, long uid, out RamPlayerDynamicsSnapshot snapshot)
+        {
+            snapshot = null;
+            if (!IsReady || uid <= 0 || uid > int.MaxValue)
+                return false;
+
+            if (dbIdx < 0)
+            {
+                if (!TryFindPersonDbIdxByUid(uid, out dbIdx))
+                    return false;
+            }
+
+            if (!TryResolvePerson(dbIdx, uid, out var person, out _))
+                return false;
+
+            if (person.RamClass != PersonRamClass.ActualPlayer && person.RamClass != PersonRamClass.PlayerAndNonPlayer)
+                return false;
+
+            long fullAddr = person.FullObjPtr.ToInt64();
+            long personAddr = person.PersonPtr.ToInt64();
+            bool scaled = person.PlayerScaled;
+
+            snapshot = new RamPlayerDynamicsSnapshot
+            {
+                Ca = _mem.ReadInt16(new IntPtr(fullAddr + 0x264)),
+                Pa = _mem.ReadInt16(new IntPtr(fullAddr + 0x266)),
+                Morale = _mem.ReadByte(new IntPtr(fullAddr + 0x26C)),
+                Determination = ReadScaledPlayerAttr(person.FullObjPtr, 66, scaled),
+                Leadership = ReadScaledPlayerAttr(person.FullObjPtr, 55, scaled),
+                Teamwork = ReadScaledPlayerAttr(person.FullObjPtr, 43, scaled),
+                WorkRate = ReadScaledPlayerAttr(person.FullObjPtr, 44, scaled),
+                Aggression = ReadScaledPlayerAttr(person.FullObjPtr, 60, scaled),
+                Bravery = ReadScaledPlayerAttr(person.FullObjPtr, 58, scaled),
+                Composure = ReadScaledPlayerAttr(person.FullObjPtr, 67, scaled),
+                Decisions = ReadScaledPlayerAttr(person.FullObjPtr, 33, scaled),
+                Adaptability = _mem.ReadByte(new IntPtr(personAddr + 0x70)),
+                Ambition = _mem.ReadByte(new IntPtr(personAddr + 0x71)),
+                Loyalty = _mem.ReadByte(new IntPtr(personAddr + 0x72)),
+                Pressure = _mem.ReadByte(new IntPtr(personAddr + 0x73)),
+                Professionalism = _mem.ReadByte(new IntPtr(personAddr + 0x74)),
+                Sportsmanship = _mem.ReadByte(new IntPtr(personAddr + 0x75)),
+                Temperament = _mem.ReadByte(new IntPtr(personAddr + 0x76)),
+                Controversy = _mem.ReadByte(new IntPtr(personAddr + 0x77)),
+                Consistency = ReadScaledPlayerAttr(person.FullObjPtr, 59, scaled),
+                ImportantMatches = ReadScaledPlayerAttr(person.FullObjPtr, 62, scaled),
+                InjuryProneness = ReadScaledPlayerAttr(person.FullObjPtr, 63, scaled),
+                Dirtiness = ReadScaledPlayerAttr(person.FullObjPtr, 56, scaled),
+                Versatility = ReadScaledPlayerAttr(person.FullObjPtr, 64, scaled)
             };
             return true;
         }
@@ -2075,6 +2391,11 @@ namespace FM27StudioBridge
 
             if (!IsReady)
             {
+                if (_circuitOpen)
+                {
+                    outcome.FallbackReason = "circuit_open:" + CircuitReason;
+                    return false;
+                }
                 // Lazy-init/retry if game_plugin.dll loaded after Bridge OnStart()
                 if (!_initCompleted) WarmupInBackground();
                 outcome.FallbackReason = "ram_engine_not_ready";
@@ -2110,6 +2431,15 @@ namespace FM27StudioBridge
             }
             outcome.SpecKey = spec.CanonicalKey;
 
+            // Per-field quarantine guard (0 bytes touched)
+            if (IsFieldQuarantined(spec.CanonicalKey))
+            {
+                string qReason = "field_quarantined:" + spec.CanonicalKey;
+                RecordFallback(qReason);
+                outcome.FallbackReason = qReason;
+                return false;
+            }
+
             // Gate 2: Multi-field live fingerprint check (0 mismatches allowed!)
             if (!VerifySessionFingerprint(person, session, rec, out string fpErr))
             {
@@ -2127,6 +2457,7 @@ namespace FM27StudioBridge
             }
             if (livePreVal != expectedPreVal)
             {
+                RecordFieldMismatch(spec.CanonicalKey);
                 string reason = $"pre_value_mismatch({spec.CanonicalKey}:ram={livePreVal},ige={expectedPreVal})";
                 RecordFallback(reason);
                 outcome.FallbackReason = reason;
@@ -2154,12 +2485,14 @@ namespace FM27StudioBridge
             // Immediate readback verification
             if (!TryReadDecodedValue(person, spec, out int livePostVal) || livePostVal != clampedDisplayVal)
             {
+                RecordFieldMismatch(spec.CanonicalKey);
                 string reason = $"post_readback_mismatch({spec.CanonicalKey}:got={livePostVal},exp={clampedDisplayVal})";
                 RecordFallback(reason);
                 outcome.FallbackReason = reason;
                 return false;
             }
 
+            ResetFieldMismatchStreak(spec.CanonicalKey);
             string finalStr = livePostVal.ToString(CultureInfo.InvariantCulture);
             rec.Value = finalStr;
             rec.DisplayValue = finalStr;
@@ -2258,7 +2591,7 @@ namespace FM27StudioBridge
         {
             dbIdx = -1;
             if (uid <= 0 || uid > int.MaxValue) return false;
-            if (!TryGetPersonVector(out IntPtr beginPtr, out int count, out _))
+            if (!TryGetPersonVectorCore(false, out IntPtr beginPtr, out int count, out _))
                 return false;
 
             lock (_uidCacheLock)
@@ -2370,7 +2703,8 @@ namespace FM27StudioBridge
 
             if (!IsReady)
             {
-                if (!_initCompleted) WarmupInBackground();
+                if (!_circuitOpen && !_initCompleted) WarmupInBackground();
+                string notReadyErr = _circuitOpen ? ("circuit_open:" + CircuitReason) : "ram_engine_not_ready";
                 summary.Ok = false;
                 for (int i = 0; i < total; i++)
                 {
@@ -2381,7 +2715,7 @@ namespace FM27StudioBridge
                         Ok = false,
                         FallbackNeeded = true,
                         Code = "fallback_needed",
-                        Error = "ram_engine_not_ready",
+                        Error = notReadyErr,
                         Uid = it?.Uid ?? 0,
                         DbIndex = it?.DbIndex ?? -1
                     });
@@ -2403,6 +2737,18 @@ namespace FM27StudioBridge
                 {
                     Key = item?.Key ?? ""
                 };
+
+                if (_circuitOpen)
+                {
+                    res.FallbackNeeded = true;
+                    res.Code = "fallback_needed";
+                    res.Error = "circuit_open:" + CircuitReason;
+                    res.Uid = item?.Uid ?? 0;
+                    res.DbIndex = item?.DbIndex ?? -1;
+                    summary.FallbackNeeded++;
+                    summary.Results.Add(res);
+                    continue;
+                }
 
                 if (item == null)
                 {
@@ -2517,6 +2863,19 @@ namespace FM27StudioBridge
                     continue;
                 }
 
+                // 4b. Per-field quarantine guard (skip RAM write immediately with 0 bytes touched)
+                if (mode != "read" && IsFieldQuarantined(spec.CanonicalKey))
+                {
+                    string qReason = "field_quarantined:" + spec.CanonicalKey;
+                    RecordFallback(qReason);
+                    res.FallbackNeeded = true;
+                    res.Code = "fallback_needed";
+                    res.Error = qReason;
+                    summary.FallbackNeeded++;
+                    summary.Results.Add(res);
+                    continue;
+                }
+
                 // 5. Read live decoded pre-value
                 if (!TryReadDecodedValue(person, spec, out int livePreVal))
                 {
@@ -2558,8 +2917,14 @@ namespace FM27StudioBridge
                 // 7. Optional ExpectedPrev safety check
                 if (!string.IsNullOrEmpty(item.ExpectedPrev))
                 {
-                    if (!RamFieldCodec.TryParseStrictInt(item.ExpectedPrev, out int expectedPrev) || livePreVal != expectedPrev)
+                    bool parsedPrev = RamFieldCodec.TryParseStrictInt(item.ExpectedPrev, out int expectedPrev);
+                    if (!parsedPrev || livePreVal != expectedPrev)
                     {
+                        if (parsedPrev)
+                        {
+                            RecordFieldMismatch(spec.CanonicalKey);
+                            RecordFallback($"pre_value_mismatch({spec.CanonicalKey}:ram={livePreVal},exp={expectedPrev})");
+                        }
                         res.FallbackNeeded = true;
                         res.Code = "fallback_needed";
                         res.Error = "pre_value_mismatch";
@@ -2622,6 +2987,7 @@ namespace FM27StudioBridge
 
                 if (!TryReadDecodedValue(person, spec, out int livePostVal) || livePostVal != clampedTarget)
                 {
+                    RecordFieldMismatch(spec.CanonicalKey);
                     string rbErr = $"post_readback_mismatch({spec.CanonicalKey}:got={livePostVal},exp={clampedTarget})";
                     RecordFallback(rbErr);
                     res.FallbackNeeded = true;
@@ -2632,6 +2998,7 @@ namespace FM27StudioBridge
                     continue;
                 }
 
+                ResetFieldMismatchStreak(spec.CanonicalKey);
                 string postStr = livePostVal.ToString(CultureInfo.InvariantCulture);
                 Interlocked.Increment(ref _writesCount);
                 summary.Applied++;
@@ -2710,9 +3077,24 @@ namespace FM27StudioBridge
             return sb.ToString();
         }
 
+        private void AppendResilienceJsonFields(StringBuilder sb)
+        {
+            string[] qFields = GetQuarantinedFieldsSnapshot();
+            sb.Append($",\"circuitOpen\":{(IsCircuitOpen ? "true" : "false")}");
+            sb.Append($",\"circuitReason\":{MiniJson.Esc(CircuitReason)}");
+            sb.Append($",\"quarantineCount\":{MiniJson.Num(qFields.Length)}");
+            sb.Append(",\"quarantinedFields\":[");
+            for (int i = 0; i < qFields.Length; i++)
+            {
+                if (i > 0) sb.Append(",");
+                sb.Append(MiniJson.Esc(qFields[i]));
+            }
+            sb.Append("]");
+        }
+
         public string BuildStatusFragmentJson()
         {
-            var sb = new StringBuilder(160);
+            var sb = new StringBuilder(256);
             sb.Append("{");
             sb.Append($"\"ready\":{(IsReady ? "true" : "false")},");
             sb.Append($"\"peopleCount\":{MiniJson.Num(TryGetPeopleCount())},");
@@ -2721,6 +3103,7 @@ namespace FM27StudioBridge
             sb.Append($"\"resolutionMs\":{MiniJson.Num(_layout?.ResolutionMs ?? 0)},");
             sb.Append($"\"error\":{MiniJson.Esc(_layout?.Error ?? "")},");
             sb.Append($"\"lastFallback\":{MiniJson.Esc(LastFallbackReason)}");
+            AppendResilienceJsonFields(sb);
             sb.Append("}");
             return sb.ToString();
         }
@@ -2743,6 +3126,7 @@ namespace FM27StudioBridge
             sb.Append($"\"fallbacks\":{MiniJson.Num(FallbacksCount)},");
             sb.Append($"\"error\":{MiniJson.Esc(_layout?.Error ?? "")},");
             sb.Append($"\"lastFallback\":{MiniJson.Esc(LastFallbackReason)}");
+            AppendResilienceJsonFields(sb);
 
             if (IsReady && activeSession != null && !activeSession.IsDisposed
                 && activeSession.Category == EntityCategory.Person
