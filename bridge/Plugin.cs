@@ -4186,6 +4186,54 @@ namespace FM27StudioBridge
         }
     }
 
+    internal static class SearchBucketQuotaHelper
+    {
+        // Preferred shares for [PersonList, Clubs, Competitions, Nations, NationalTeamContainers]
+        private static readonly int[] DefaultWeightPermille = new[] { 500, 250, 100, 80, 70 };
+
+        public static int[] AllocateCounts(int[] available, int limit)
+        {
+            if (available == null || available.Length == 0)
+                return Array.Empty<int>();
+
+            int n = available.Length;
+            var taken = new int[n];
+            if (limit <= 0) return taken;
+
+            int remaining = limit;
+
+            // Pass 1: allocate balanced reserved quotas so no single bucket (e.g. 60 fuzzy Clubs on "Yamal")
+            // can starve PersonList or other categories to 0.
+            for (int i = 0; i < n && remaining > 0; i++)
+            {
+                int avail = available[i] > 0 ? available[i] : 0;
+                if (avail == 0) continue;
+
+                int weight = i < DefaultWeightPermille.Length ? DefaultWeightPermille[i] : 50;
+                int quota = (int)((long)limit * weight / 1000L);
+                if (quota < 1) quota = 1;
+
+                int take = Math.Min(avail, Math.Min(quota, remaining));
+                taken[i] = take;
+                remaining -= take;
+            }
+
+            // Pass 2: fill any unused capacity from buckets that still have remaining items (in priority order).
+            for (int i = 0; i < n && remaining > 0; i++)
+            {
+                int avail = available[i] > 0 ? available[i] : 0;
+                int extraAvail = avail - taken[i];
+                if (extraAvail <= 0) continue;
+
+                int take = Math.Min(extraAvail, remaining);
+                taken[i] += take;
+                remaining -= take;
+            }
+
+            return taken;
+        }
+    }
+
     internal sealed class BindingScope
     {
         private readonly object _lock = new object();
@@ -5791,6 +5839,7 @@ namespace FM27StudioBridge
         private InteropReference _cachedMgrRef = null;
         private InteropReference _cachedTeamRef = null;
         private InteropReference _cachedClubRef = null;
+        private InteropReference _cachedSearchRef = null;
         private string _cachedGameDateIso = "";
         private static long _cachedGameDateTickMs = 0L;
 
@@ -6295,6 +6344,7 @@ namespace FM27StudioBridge
             _cachedMgrRef = null;
             _cachedTeamRef = null;
             _cachedClubRef = null;
+            _cachedSearchRef = null;
             ClearCachedGameDateIso();
             _nationsCacheJson = null;
             _nationsCacheSaveGuid = 0;
@@ -6529,6 +6579,7 @@ namespace FM27StudioBridge
             _cachedMgrRef = null;
             _cachedTeamRef = null;
             _cachedClubRef = null;
+            _cachedSearchRef = null;
             ClearCachedGameDateIso();
             // NEVER reset _fieldCounter, _tableCounter, _rowCounter or _entitySessionCounter so stale IDs never collide!
         }
@@ -10945,6 +10996,24 @@ namespace FM27StudioBridge
             }
         }
 
+        private void ResolveSearchRefAsync(Action<InteropReference> onDone)
+        {
+            var cached = _cachedSearchRef;
+            if (cached != null)
+            {
+                onDone(cached);
+                return;
+            }
+            int saveGen = Volatile.Read(ref _saveGeneration);
+            BindPathAsync("game.Search", 750, true, (_, stv) =>
+            {
+                var sr = stv?.Get()?.TryCast<InteropReference>();
+                if (sr != null && Volatile.Read(ref _saveGeneration) == saveGen)
+                    _cachedSearchRef = sr;
+                onDone(sr);
+            }, _pinned);
+        }
+
         private void RunNativeSearchInternal(string q, int limit, Func<bool> isCancelled, Action<string> onDone)
         {
             var searchScope = new BindingScope();
@@ -10954,7 +11023,7 @@ namespace FM27StudioBridge
                 onDone(json);
             };
 
-            BindPathAsync("game.Search", 450, true, (_, stv) =>
+            ResolveSearchRefAsync(searchRef =>
             {
                 if (isCancelled != null && isCancelled())
                 {
@@ -10962,7 +11031,6 @@ namespace FM27StudioBridge
                     return;
                 }
 
-                var searchRef = stv?.Get()?.TryCast<InteropReference>();
                 if (searchRef == null)
                 {
                     completeWithCleanup("{\"ok\":false,\"error\":\"game.Search reference unavailable\",\"count\":0,\"results\":[]}");
@@ -11078,24 +11146,33 @@ namespace FM27StudioBridge
                             var rawItems = new List<(InteropReference srRef, EntityCategory fallbackCat)>();
                             var buckets = new (string prop, EntityCategory cat)[]
                             {
-                                ("Clubs", EntityCategory.Club),
                                 ("PersonList", EntityCategory.Person),
+                                ("Clubs", EntityCategory.Club),
                                 ("Competitions", EntityCategory.Competition),
                                 ("Nations", EntityCategory.Nation),
                                 ("NationalTeamContainers", EntityCategory.NationalTeam)
                             };
 
-                            foreach (var b in buckets)
+                            var bucketLists = new Il2CppSystem.Collections.Generic.List<TypedValue>[buckets.Length];
+                            var availableCounts = new int[buckets.Length];
+                            for (int bi = 0; bi < buckets.Length; bi++)
                             {
-                                var list = bVals.GetValueOrDefault(b.prop)?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>();
-                                if (list == null) continue;
-                                int take = Math.Min(list.Count, limit - rawItems.Count);
-                                for (int i = 0; i < take; i++)
+                                var list = bVals.GetValueOrDefault(buckets[bi].prop)?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>();
+                                bucketLists[bi] = list;
+                                availableCounts[bi] = list != null ? list.Count : 0;
+                            }
+
+                            var allocatedCounts = SearchBucketQuotaHelper.AllocateCounts(availableCounts, limit);
+                            for (int bi = 0; bi < buckets.Length; bi++)
+                            {
+                                var list = bucketLists[bi];
+                                int take = allocatedCounts[bi];
+                                if (list == null || take <= 0) continue;
+                                for (int i = 0; i < take && rawItems.Count < limit; i++)
                                 {
                                     var sr = list[i]?.Get()?.TryCast<InteropReference>();
-                                    if (sr != null) rawItems.Add((sr, b.cat));
+                                    if (sr != null) rawItems.Add((sr, buckets[bi].cat));
                                 }
-                                if (rawItems.Count >= limit) break;
                             }
 
                             if (rawItems.Count > 0)
@@ -11166,7 +11243,7 @@ namespace FM27StudioBridge
                         long elapsedMs = (System.DateTime.UtcNow.Ticks - sentAt) / TimeSpan.TicksPerMillisecond;
                         int waitAfter = Volatile.Read(ref sawSearchingFalse) != 0
                             ? 60
-                            : (elapsedMs < 80 ? 180 : 80);
+                            : (elapsedMs < 80 ? 280 : 80);
                         var next = RunDelayed(waitAfter, readSearchResults);
                         var prev = Interlocked.Exchange(ref settleTimer, next);
                         if (prev != null) prev.Cancelled = true;
@@ -11179,6 +11256,7 @@ namespace FM27StudioBridge
                 }
                 catch (Exception ex)
                 {
+                    _cachedSearchRef = null;
                     Plugin.WriteLog("HandleSearch bind Name/SearchIsFinished warning: " + ex.Message);
                 }
 
@@ -11224,6 +11302,7 @@ namespace FM27StudioBridge
                     }
                     catch (Exception ex)
                     {
+                        _cachedSearchRef = null;
                         Plugin.WriteLog("HandleSearch Set Name error: " + ex.Message);
                         if (Interlocked.Exchange(ref phaseDone, 1) == 0)
                             completeWithCleanup($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"count\":0,\"results\":[]}}");
@@ -11234,7 +11313,7 @@ namespace FM27StudioBridge
                     maxTimer = RunDelayed(2500, readSearchResults);
                     if (Volatile.Read(ref phaseDone) != 0) maxTimer.Cancelled = true;
                 });
-            }, searchScope);
+            });
         }
 
         // ==================== /api/db-search (Database Record Picker Search) ====================
@@ -11321,7 +11400,7 @@ namespace FM27StudioBridge
                 onDone(json);
             };
 
-            BindPathAsync("game.Search", 450, true, (_, stv) =>
+            ResolveSearchRefAsync(searchRef =>
             {
                 if (isCancelled != null && isCancelled())
                 {
@@ -11329,7 +11408,6 @@ namespace FM27StudioBridge
                     return;
                 }
 
-                var searchRef = stv?.Get()?.TryCast<InteropReference>();
                 if (searchRef == null)
                 {
                     completeWithCleanup($"{{\"ok\":false,\"error\":\"game.Search reference unavailable\",\"tableType\":{MiniJson.Num(tableType)},\"count\":0,\"results\":[]}}");
@@ -11518,7 +11596,7 @@ namespace FM27StudioBridge
                         long elapsedMs = (System.DateTime.UtcNow.Ticks - sentAt) / TimeSpan.TicksPerMillisecond;
                         int waitAfter = Volatile.Read(ref sawSearchingFalse) != 0
                             ? 60
-                            : (elapsedMs < 80 ? 180 : 80);
+                            : (elapsedMs < 80 ? 280 : 80);
                         var next = RunDelayed(waitAfter, readResults);
                         var prev = Interlocked.Exchange(ref settleTimer, next);
                         if (prev != null) prev.Cancelled = true;
@@ -11531,6 +11609,7 @@ namespace FM27StudioBridge
                 }
                 catch (Exception ex)
                 {
+                    _cachedSearchRef = null;
                     Plugin.WriteLog("HandleDbSearch bind Name/SearchIsFinished warning: " + ex.Message);
                 }
 
@@ -11577,6 +11656,7 @@ namespace FM27StudioBridge
                     }
                     catch (Exception ex)
                     {
+                        _cachedSearchRef = null;
                         if (Interlocked.Exchange(ref phaseDone, 1) == 0)
                             completeWithCleanup($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"tableType\":{MiniJson.Num(tableType)},\"count\":0,\"results\":[]}}");
                         return;
@@ -11585,7 +11665,7 @@ namespace FM27StudioBridge
                     maxTimer = RunDelayed(2500, readResults);
                     if (Volatile.Read(ref phaseDone) != 0) maxTimer.Cancelled = true;
                 });
-            }, searchScope);
+            });
         }
 
         private void RunNativeTeamSearchInternal(string q, int limit, Func<bool> isCancelled, Action<string> onDone)
@@ -11597,7 +11677,7 @@ namespace FM27StudioBridge
                 onDone(json);
             };
 
-            BindPathAsync("game.Search", 450, true, (_, stv) =>
+            ResolveSearchRefAsync(searchRef =>
             {
                 if (isCancelled != null && isCancelled())
                 {
@@ -11605,7 +11685,6 @@ namespace FM27StudioBridge
                     return;
                 }
 
-                var searchRef = stv?.Get()?.TryCast<InteropReference>();
                 if (searchRef == null)
                 {
                     completeWithCleanup("{\"ok\":false,\"error\":\"game.Search reference unavailable\",\"tableType\":24,\"count\":0,\"results\":[]}");
@@ -11742,7 +11821,7 @@ namespace FM27StudioBridge
                         long elapsedMs = (System.DateTime.UtcNow.Ticks - sentAt) / TimeSpan.TicksPerMillisecond;
                         int waitAfter = Volatile.Read(ref sawSearchingFalse) != 0
                             ? 60
-                            : (elapsedMs < 80 ? 180 : 80);
+                            : (elapsedMs < 80 ? 280 : 80);
                         var next = RunDelayed(waitAfter, readClubs);
                         var prev = Interlocked.Exchange(ref settleTimer, next);
                         if (prev != null) prev.Cancelled = true;
@@ -11754,6 +11833,7 @@ namespace FM27StudioBridge
                 }
                 catch (Exception ex)
                 {
+                    _cachedSearchRef = null;
                     Plugin.WriteLog("HandleTeamSearch bind Name/SearchIsFinished warning: " + ex.Message);
                 }
 
@@ -11795,6 +11875,7 @@ namespace FM27StudioBridge
                     }
                     catch (Exception ex)
                     {
+                        _cachedSearchRef = null;
                         if (Interlocked.Exchange(ref phaseDone, 1) == 0)
                             completeWithCleanup($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"tableType\":24,\"count\":0,\"results\":[]}}");
                         return;
@@ -11802,7 +11883,7 @@ namespace FM27StudioBridge
                     maxTimer = RunDelayed(2500, readClubs);
                     if (Volatile.Read(ref phaseDone) != 0) maxTimer.Cancelled = true;
                 });
-            }, searchScope);
+            });
         }
 
         private void RunBoundedDbTableWaveScan(int tableType, string q, int limit, int maxScan, Func<bool> isCancelled, Action<string> onDone)

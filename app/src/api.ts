@@ -63,6 +63,10 @@ import {
   buildRamPlayerReadRequests,
   isRamFastFieldId,
 } from "./utils/ramEntityHydrator";
+import {
+  isTransientSearchUnavailableError,
+  SEARCH_RETRY_DELAYS_MS,
+} from "./utils/quickSearch";
 import type { BargainMode, BargainsResponse } from "./utils/bargains";
 import type { TacticsResponse } from "./utils/tacticalFit";
 import type { DataHubResponse } from "./utils/dataHub";
@@ -946,21 +950,34 @@ export const bridgeApi = {
 
   globalSearch: async (
     query: string,
-    limit?: number
+    limit?: number,
+    shouldAbort?: () => boolean
   ): Promise<GlobalSearchResponse> => {
+    if (shouldAbort?.()) {
+      throw new EntityLoadAbortedError();
+    }
     const qs = new URLSearchParams({ q: query });
     if (limit !== undefined && Number.isFinite(limit)) {
       qs.set("limit", String(limit));
     }
     const url = `/api/search?${qs.toString()}`;
     let res = await fetchJson<GlobalSearchResponse>(url);
-    for (const delayMs of [700, 1200]) {
+    for (const delayMs of SEARCH_RETRY_DELAYS_MS) {
+      if (shouldAbort?.()) {
+        throw new EntityLoadAbortedError();
+      }
       const ok = res.ok ?? !res.error;
-      if (ok || !/Search reference unavailable|busy/i.test(res.error ?? "")) {
+      if (ok || !isTransientSearchUnavailableError(res.error)) {
         break;
       }
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      const stillAlive = await waitCooldownCancellable(delayMs, shouldAbort);
+      if (!stillAlive) {
+        throw new EntityLoadAbortedError();
+      }
       res = await fetchJson<GlobalSearchResponse>(url);
+    }
+    if (shouldAbort?.()) {
+      throw new EntityLoadAbortedError();
     }
     const results = Array.isArray(res.results) ? res.results : [];
     return {
@@ -2432,8 +2449,12 @@ export const bridgeApi = {
   searchDbRecords: async (
     tableType: number,
     query: string,
-    limit?: number
+    limit?: number,
+    shouldAbort?: () => boolean
   ): Promise<DbSearchResponse> => {
+    if (shouldAbort?.()) {
+      throw new EntityLoadAbortedError();
+    }
     const qs = new URLSearchParams({
       tableType: String(tableType),
       q: query ?? "",
@@ -2443,13 +2464,22 @@ export const bridgeApi = {
     }
     const url = `/api/db-search?${qs.toString()}`;
     let res = await fetchJson<DbSearchResponse>(url);
-    for (const delayMs of [700, 1200]) {
+    for (const delayMs of SEARCH_RETRY_DELAYS_MS) {
+      if (shouldAbort?.()) {
+        throw new EntityLoadAbortedError();
+      }
       const ok = res.ok ?? !res.error;
-      if (ok || !/Search reference unavailable|busy/i.test(res.error ?? "")) {
+      if (ok || !isTransientSearchUnavailableError(res.error)) {
         break;
       }
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      const stillAlive = await waitCooldownCancellable(delayMs, shouldAbort);
+      if (!stillAlive) {
+        throw new EntityLoadAbortedError();
+      }
       res = await fetchJson<DbSearchResponse>(url);
+    }
+    if (shouldAbort?.()) {
+      throw new EntityLoadAbortedError();
     }
     const results = Array.isArray(res.results) ? res.results : [];
     return {

@@ -4,16 +4,25 @@ import {
   CornerDownLeft,
   Globe,
   Loader2,
+  RotateCcw,
   Search,
   Trophy,
   User,
   Users,
   X,
 } from "lucide-react";
+import { isEntityLoadAbortedError } from "../api";
 import type { EntityKind, GlobalSearchResult, SquadPlayer } from "../types";
 import { formatPotentialBadge } from "../utils/fieldMeta";
 import type { GameImageKind } from "../utils/gameImages";
-import { matchesQuery } from "../utils/text";
+import {
+  filterSquadPlayersForQuickSearch,
+  rankAndFilterGlobalSearchResults,
+  resolveQuickSearchPanelState,
+  type QuickSearchOptions,
+  type QuickSearchScope,
+} from "../utils/quickSearch";
+import { matchesQuery, normalizeSearch } from "../utils/text";
 import { GameAvatar } from "./GameAvatar";
 
 export interface TitlebarQuickSearchProps {
@@ -23,7 +32,10 @@ export interface TitlebarQuickSearchProps {
   currentRefKey?: string;
   currentUid?: number;
   dark: boolean;
-  onGlobalSearch: (query: string) => Promise<GlobalSearchResult[]>;
+  onGlobalSearch: (
+    query: string,
+    options?: QuickSearchOptions
+  ) => Promise<GlobalSearchResult[]>;
   onOpenPlayer: (player: SquadPlayer) => boolean | void;
   onOpenEntity: (
     refKey: string,
@@ -32,8 +44,6 @@ export interface TitlebarQuickSearchProps {
     uid?: number
   ) => boolean | void;
 }
-
-type SearchScope = "all" | "person" | "club";
 
 interface QuickItem {
   id: string;
@@ -52,6 +62,8 @@ interface QuickItem {
   };
   run: () => boolean | void;
 }
+
+const MAX_CACHE_ENTRIES = 32;
 
 function mapKindToImage(kind?: EntityKind, category?: string): GameImageKind {
   switch (kind) {
@@ -92,12 +104,6 @@ function getKindTag(kind: EntityKind, category?: string): string {
   }
 }
 
-function matchesScope(kind: EntityKind, scope: SearchScope): boolean {
-  if (scope === "all") return true;
-  if (scope === "person") return kind === "person";
-  return kind === "club" || kind === "national_team";
-}
-
 export const TitlebarQuickSearch: React.FC<TitlebarQuickSearchProps> = ({
   connected,
   saveGuid,
@@ -111,18 +117,26 @@ export const TitlebarQuickSearch: React.FC<TitlebarQuickSearchProps> = ({
 }) => {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [scope, setScope] = useState<SearchScope>("all");
+  const [scope, setScope] = useState<QuickSearchScope>("all");
   const [cursor, setCursor] = useState(0);
   const [globalLoading, setGlobalLoading] = useState(false);
   const [globalResults, setGlobalResults] = useState<GlobalSearchResult[]>([]);
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [searchedTerm, setSearchedTerm] = useState("");
+  const [searchedScope, setSearchedScope] = useState<QuickSearchScope>("all");
+  const [retryNonce, setRetryNonce] = useState(0);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const seqRef = useRef(0);
   const mountedRef = useRef(true);
+  const cacheRef = useRef<Map<string, GlobalSearchResult[]>>(new Map());
+  const lastSaveGuidRef = useRef<number | undefined>(saveGuid);
+  const forceFreshOnceRef = useRef(false);
+
+  const trimmed = query.trim();
+  const normalizedTrimmed = normalizeSearch(trimmed);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -132,13 +146,27 @@ export const TitlebarQuickSearch: React.FC<TitlebarQuickSearchProps> = ({
     };
   }, []);
 
-  // Reset global cache on save change or disconnect
+  // Reset per-save cache only when disconnected or when switching to a different save
   useEffect(() => {
-    seqRef.current += 1;
-    setGlobalLoading(false);
-    setGlobalResults([]);
-    setGlobalError(null);
-    setSearchedTerm("");
+    const prevGuid = lastSaveGuidRef.current;
+    const switchedRealSave =
+      prevGuid !== undefined &&
+      prevGuid > 0 &&
+      saveGuid !== undefined &&
+      saveGuid > 0 &&
+      prevGuid !== saveGuid;
+    if (saveGuid !== undefined && saveGuid > 0) {
+      lastSaveGuidRef.current = saveGuid;
+    }
+
+    if (!connected || switchedRealSave) {
+      seqRef.current += 1;
+      cacheRef.current.clear();
+      setGlobalLoading(false);
+      setGlobalResults([]);
+      setGlobalError(null);
+      setSearchedTerm("");
+    }
   }, [connected, saveGuid]);
 
   // Outside click dismissal
@@ -156,9 +184,8 @@ export const TitlebarQuickSearch: React.FC<TitlebarQuickSearchProps> = ({
     return () => document.removeEventListener("mousedown", onMouseDown);
   }, [open]);
 
-  // Debounced live FM27 global search when user types >= 2 characters
+  // Debounced scope-aware live FM27 global search with instant per-save cache & cancellation
   useEffect(() => {
-    const trimmed = query.trim();
     if (!open || !connected || trimmed.length < 2) {
       seqRef.current += 1;
       setGlobalLoading(false);
@@ -170,20 +197,72 @@ export const TitlebarQuickSearch: React.FC<TitlebarQuickSearchProps> = ({
       return;
     }
 
+    const forceFresh = forceFreshOnceRef.current;
+    forceFreshOnceRef.current = false;
+
+    const cacheKey = `${scope}::${normalizedTrimmed}`;
+    const cachedExact = !forceFresh ? cacheRef.current.get(cacheKey) : undefined;
+    if (cachedExact) {
+      seqRef.current += 1;
+      setGlobalResults(cachedExact);
+      setGlobalError(null);
+      setSearchedTerm(trimmed);
+      setSearchedScope(scope);
+      setGlobalLoading(false);
+      return;
+    }
+
+    // If switching from "all" to "person"/"club" and the "all" cache already has rich hits,
+    // reuse instantaneously with 0ms flicker.
+    if (scope !== "all" && !forceFresh) {
+      const allCached = cacheRef.current.get(`all::${normalizedTrimmed}`);
+      if (allCached && allCached.length > 0) {
+        const scopedFromAll = rankAndFilterGlobalSearchResults(
+          allCached,
+          trimmed,
+          scope,
+          25
+        );
+        if (scopedFromAll.length >= 5) {
+          seqRef.current += 1;
+          setGlobalResults(scopedFromAll);
+          setGlobalError(null);
+          setSearchedTerm(trimmed);
+          setSearchedScope(scope);
+          setGlobalLoading(false);
+          return;
+        }
+      }
+    }
+
     const seq = ++seqRef.current;
     setGlobalLoading(true);
     setGlobalError(null);
 
     const timer = window.setTimeout(async () => {
+      const shouldAbort = () => !mountedRef.current || seqRef.current !== seq;
       try {
-        const res = await onGlobalSearch(trimmed);
-        if (!mountedRef.current || seqRef.current !== seq) return;
-        setGlobalResults(Array.isArray(res) ? res : []);
+        const res = await onGlobalSearch(trimmed, { scope, shouldAbort });
+        if (shouldAbort()) return;
+        const safe = Array.isArray(res) ? res : [];
+        // Cache only non-empty results so transient empties never get pinned
+        if (safe.length > 0) {
+          cacheRef.current.delete(cacheKey);
+          cacheRef.current.set(cacheKey, safe);
+          if (cacheRef.current.size > MAX_CACHE_ENTRIES) {
+            const oldest = cacheRef.current.keys().next().value;
+            if (oldest !== undefined) cacheRef.current.delete(oldest);
+          }
+        }
+        setGlobalResults(safe);
+        setGlobalError(null);
         setSearchedTerm(trimmed);
+        setSearchedScope(scope);
       } catch (err) {
-        if (!mountedRef.current || seqRef.current !== seq) return;
+        if (shouldAbort() || isEntityLoadAbortedError(err)) return;
         setGlobalResults([]);
         setSearchedTerm(trimmed);
+        setSearchedScope(scope);
         setGlobalError(
           err instanceof Error ? err.message : "Không thể tìm trong FM27"
         );
@@ -192,12 +271,21 @@ export const TitlebarQuickSearch: React.FC<TitlebarQuickSearchProps> = ({
           setGlobalLoading(false);
         }
       }
-    }, 260);
+    }, 240);
 
     return () => {
       window.clearTimeout(timer);
     };
-  }, [open, query, connected, onGlobalSearch]);
+  }, [
+    open,
+    trimmed,
+    normalizedTrimmed,
+    scope,
+    connected,
+    saveGuid,
+    retryNonce,
+    onGlobalSearch,
+  ]);
 
   const closeAndReset = useCallback(() => {
     setOpen(false);
@@ -207,25 +295,18 @@ export const TitlebarQuickSearch: React.FC<TitlebarQuickSearchProps> = ({
   }, []);
 
   const items = useMemo<QuickItem[]>(() => {
-    const trimmed = query.trim();
     const out: QuickItem[] = [];
     const seenUids = new Set<number>();
     const seenRefKeys = new Set<string>();
 
     // 1. Instant local Squad matches (shown even on empty query for 1-click player switching!)
     if (scope === "all" || scope === "person") {
-      const sortedSquad = [...squad].sort((a, b) => (b.ca || 0) - (a.ca || 0));
-      const matchedSquad = trimmed
-        ? sortedSquad.filter((p) =>
-            matchesQuery(
-              trimmed,
-              `${p.name} ${p.position || ""} ${p.uid || ""}`
-            )
-          )
-        : sortedSquad;
-
-      const squadCap = trimmed ? 8 : 12;
-      for (const p of matchedSquad.slice(0, squadCap)) {
+      const matchedSquad = filterSquadPlayersForQuickSearch(
+        squad,
+        trimmed,
+        trimmed ? 8 : 12
+      );
+      for (const p of matchedSquad) {
         if (p.uid > 0) seenUids.add(p.uid);
         if (p.refKey) seenRefKeys.add(p.refKey);
         const paInfo = formatPotentialBadge(p.pa);
@@ -255,17 +336,26 @@ export const TitlebarQuickSearch: React.FC<TitlebarQuickSearchProps> = ({
       }
     }
 
-    // 2. Live Global FM27 Database results (deduplicated against Squad)
+    // 2. Live Global FM27 Database results (relevance-ranked & deduplicated against Squad)
+    // While a new query is debouncing/loading, keep only prior hits that still directly match `trimmed`
+    // (e.g. "Yama" -> "Yamal" keeps "Lamine Yamal" visible seamlessly; "Yamal" -> "Haaland" shows clean spinner).
     if (trimmed.length >= 2 && globalResults.length > 0) {
-      let addedGlobal = 0;
-      for (const r of globalResults) {
-        if (addedGlobal >= 20) break;
-        if (!matchesScope(r.kind, scope)) continue;
-        if (r.kind === "person" && r.uid > 0 && seenUids.has(r.uid)) continue;
-        if (r.refKey && seenRefKeys.has(r.refKey)) continue;
-        if (r.refKey) seenRefKeys.add(r.refKey);
-        if (r.uid > 0) seenUids.add(r.uid);
-
+      const settled =
+        normalizeSearch(searchedTerm) === normalizedTrimmed &&
+        searchedScope === scope;
+      const sourceResults = settled
+        ? globalResults
+        : globalResults.filter((r) =>
+            matchesQuery(`${r.name} ${r.uid || ""}`, trimmed)
+          );
+      const rankedGlobal = rankAndFilterGlobalSearchResults(
+        sourceResults,
+        trimmed,
+        scope,
+        20,
+        { uids: seenUids, refKeys: seenRefKeys }
+      );
+      for (const r of rankedGlobal) {
         const isCurrent = Boolean(
           (currentRefKey && r.refKey === currentRefKey) ||
             (currentUid && currentUid > 0 && r.uid === currentUid)
@@ -287,16 +377,18 @@ export const TitlebarQuickSearch: React.FC<TitlebarQuickSearchProps> = ({
           },
           run: () => onOpenEntity(r.refKey, r.kind, r.name, r.uid),
         });
-        addedGlobal++;
       }
     }
 
     return out;
   }, [
-    query,
+    trimmed,
+    normalizedTrimmed,
     scope,
     squad,
     globalResults,
+    searchedTerm,
+    searchedScope,
     currentRefKey,
     currentUid,
     onOpenPlayer,
@@ -329,6 +421,14 @@ export const TitlebarQuickSearch: React.FC<TitlebarQuickSearchProps> = ({
     [closeAndReset]
   );
 
+  const handleRetrySearch = useCallback(() => {
+    if (!trimmed || trimmed.length < 2) return;
+    cacheRef.current.delete(`${scope}::${normalizedTrimmed}`);
+    forceFreshOnceRef.current = true;
+    setGlobalError(null);
+    setRetryNonce((n) => n + 1);
+  }, [trimmed, normalizedTrimmed, scope]);
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === "Escape") {
@@ -359,12 +459,25 @@ export const TitlebarQuickSearch: React.FC<TitlebarQuickSearchProps> = ({
       e.preventDefault();
       const target = items[cursor];
       if (target) handleSelectItem(target);
+      else if (globalError) handleRetrySearch();
     }
   };
 
-  const trimmed = query.trim();
   const squadItems = items.filter((i) => i.section === "squad");
   const globalItems = items.filter((i) => i.section === "global");
+  const panelState = resolveQuickSearchPanelState({
+    itemCount: items.length,
+    loading: globalLoading,
+    error: globalError,
+    connected,
+    trimmedQuery: trimmed,
+    searchedTerm,
+    searchedScope,
+    activeScope: scope,
+  });
+  const isSettled =
+    normalizeSearch(searchedTerm) === normalizedTrimmed &&
+    searchedScope === scope;
 
   return (
     <div
@@ -380,7 +493,7 @@ export const TitlebarQuickSearch: React.FC<TitlebarQuickSearchProps> = ({
             : "surface-well hover:bg-[var(--bg-elevated)]"
         }`}
       >
-        {globalLoading ? (
+        {globalLoading || panelState === "loading" ? (
           <Loader2 className="w-3.5 h-3.5 text-accent animate-spin shrink-0" />
         ) : (
           <Search
@@ -396,6 +509,7 @@ export const TitlebarQuickSearch: React.FC<TitlebarQuickSearchProps> = ({
           onFocus={() => setOpen(true)}
           onChange={(e) => {
             setQuery(e.target.value);
+            setRetryNonce(0);
             setCursor(0);
             if (!open) setOpen(true);
           }}
@@ -409,6 +523,7 @@ export const TitlebarQuickSearch: React.FC<TitlebarQuickSearchProps> = ({
             type="button"
             onClick={() => {
               setQuery("");
+              setRetryNonce(0);
               setCursor(0);
               inputRef.current?.focus();
             }}
@@ -449,6 +564,7 @@ export const TitlebarQuickSearch: React.FC<TitlebarQuickSearchProps> = ({
                     type="button"
                     onClick={() => {
                       setScope(s.id);
+                      setRetryNonce(0);
                       setCursor(0);
                     }}
                     className={`h-6 px-2 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 transition cursor-pointer ${
@@ -465,9 +581,9 @@ export const TitlebarQuickSearch: React.FC<TitlebarQuickSearchProps> = ({
             </div>
 
             <span className="text-[10px] ink-muted tabular-nums shrink-0">
-              {globalLoading
+              {globalLoading || panelState === "loading"
                 ? "Đang tìm FM27..."
-                : trimmed.length >= 2 && searchedTerm === trimmed
+                : trimmed.length >= 2 && isSettled
                 ? `${items.length} kết quả`
                 : "Chọn để mở ngay"}
             </span>
@@ -631,33 +747,49 @@ export const TitlebarQuickSearch: React.FC<TitlebarQuickSearchProps> = ({
               </>
             )}
 
-            {/* Empty / Loading / Error States */}
-            {items.length === 0 && !globalLoading && (
-              <div className="py-7 px-4 text-center">
-                {globalError ? (
-                  <div className="text-[11.5px] text-rose-400 font-medium">
-                    {globalError}
-                  </div>
-                ) : !connected ? (
-                  <div className="text-[11.5px] ink-muted">
-                    Kết nối FM27 đang chạy để tìm toàn bộ cơ sở dữ liệu cầu thủ, HLV và CLB.
-                  </div>
-                ) : trimmed.length < 2 ? (
-                  <div className="text-[11.5px] ink-muted">
-                    Nhập ít nhất 2 ký tự (vd: <span className="ink-primary font-semibold">Haaland</span>, <span className="ink-primary font-semibold">Yamal</span>, <span className="ink-primary font-semibold">Pedri</span>) để tìm toàn cầu.
-                  </div>
-                ) : (
-                  <div className="text-[11.5px] ink-muted">
-                    Không tìm thấy kết quả cho &ldquo;{trimmed}&rdquo;.
-                  </div>
-                )}
-              </div>
-            )}
-
-            {globalLoading && items.length === 0 && (
+            {/* Deterministic Empty / Loading / Error States */}
+            {panelState === "loading" && (
               <div className="py-7 px-4 flex items-center justify-center gap-2 text-[11.5px] ink-muted">
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-accent" />
                 <span>Đang tìm &ldquo;{trimmed}&rdquo; trong FM27...</span>
+              </div>
+            )}
+
+            {panelState === "error" && (
+              <div className="py-6 px-4 text-center space-y-2.5">
+                <div className="text-[11.5px] text-rose-400 font-medium">
+                  {globalError}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleRetrySearch}
+                  className="btn-tonal h-7 px-3 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3 text-accent" />
+                  <span>Thử tìm lại</span>
+                </button>
+              </div>
+            )}
+
+            {panelState === "disconnected" && (
+              <div className="py-7 px-4 text-center text-[11.5px] ink-muted">
+                Kết nối FM27 đang chạy để tìm toàn bộ cơ sở dữ liệu cầu thủ, HLV và CLB.
+              </div>
+            )}
+
+            {panelState === "too_short" && (
+              <div className="py-7 px-4 text-center text-[11.5px] ink-muted">
+                Nhập ít nhất 2 ký tự (vd:{" "}
+                <span className="ink-primary font-semibold">Haaland</span>,{" "}
+                <span className="ink-primary font-semibold">Yamal</span>,{" "}
+                <span className="ink-primary font-semibold">Pedri</span>) để tìm
+                toàn cầu.
+              </div>
+            )}
+
+            {panelState === "empty" && (
+              <div className="py-7 px-4 text-center text-[11.5px] ink-muted">
+                Không tìm thấy kết quả cho &ldquo;{trimmed}&rdquo;.
               </div>
             )}
           </div>

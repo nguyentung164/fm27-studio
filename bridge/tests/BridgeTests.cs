@@ -109,6 +109,7 @@ namespace BridgeTests
             TestV632StaffAndOppositionRamReaders();
             TestV633NativeReadGateAndBoundedWindow();
             TestHttpBindRetryCoordinator();
+            TestSearchBucketQuotaHelper();
             TestGamePluginRealPeSelfResolution();
 
             Console.WriteLine($"BridgeTests summary: {_passed} passed, {_failed} failed (total {_passed + _failed})");
@@ -3065,6 +3066,46 @@ namespace BridgeTests
             Check(cancelInvoked, "Stop invoked pending timer cancellation");
             staleCb();
             Equal(1, stopAttempts, "Stale callback after Stop did NOT trigger another bind attempt");
+        }
+
+        private static void TestSearchBucketQuotaHelper()
+        {
+            // 1. Yamal scenario: 60 people + 60 fuzzy clubs, limit=60 -> PersonList gets majority, Clubs still included
+            var yamal = SearchBucketQuotaHelper.AllocateCounts(new[] { 60, 60, 0, 0, 0 }, 60);
+            Equal(5, yamal.Length, "Yamal allocation length == 5");
+            Equal(45, yamal[0], "Yamal PersonList gets 30 reserved + 15 overflow = 45");
+            Equal(15, yamal[1], "Yamal Clubs gets 15 reserved");
+            Equal(0, yamal[2], "Yamal Competitions == 0");
+            Equal(60, yamal.Sum(), "Yamal total == 60");
+
+            // 2. All 5 buckets full with limit=60 -> balanced weighted distribution (31 + 15 + 6 + 4 + 4 = 60)
+            var full = SearchBucketQuotaHelper.AllocateCounts(new[] { 100, 100, 100, 100, 100 }, 60);
+            Equal(31, full[0], "Full PersonList == 31");
+            Equal(15, full[1], "Full Clubs == 15");
+            Equal(6, full[2], "Full Competitions == 6");
+            Equal(4, full[3], "Full Nations == 4");
+            Equal(4, full[4], "Full NationalTeams == 4");
+            Equal(60, full.Sum(), "Full total == 60");
+
+            // 3. Few people (e.g. Haaland = 3), many clubs (60) -> unused person slots flow into clubs cleanly
+            var haaland = SearchBucketQuotaHelper.AllocateCounts(new[] { 3, 60, 0, 0, 0 }, 60);
+            Equal(3, haaland[0], "Haaland takes all 3 people");
+            Equal(57, haaland[1], "Haaland fills remaining 57 with clubs");
+            Equal(60, haaland.Sum(), "Haaland total == 60");
+
+            // 4. Tiny limit (limit=3) with all buckets non-empty -> PersonList, Clubs, Competitions each get >=1
+            var tiny = SearchBucketQuotaHelper.AllocateCounts(new[] { 10, 10, 10, 10, 10 }, 3);
+            Equal(1, tiny[0], "Tiny limit gives PersonList 1");
+            Equal(1, tiny[1], "Tiny limit gives Clubs 1");
+            Equal(1, tiny[2], "Tiny limit gives Competitions 1");
+            Equal(3, tiny.Sum(), "Tiny total == 3");
+
+            // 5. Edge cases: empty / zero limit / negative counts
+            Equal(0, SearchBucketQuotaHelper.AllocateCounts(Array.Empty<int>(), 60).Length, "Empty buckets -> empty array");
+            Equal(0, SearchBucketQuotaHelper.AllocateCounts(new[] { 10, 10 }, 0).Sum(), "Zero limit -> sum 0");
+            var neg = SearchBucketQuotaHelper.AllocateCounts(new[] { -5, 4 }, 10);
+            Equal(0, neg[0], "Negative available clamped to 0");
+            Equal(4, neg[1], "Positive bucket unaffected by negative sibling");
         }
 
         private static void TestGamePluginRealPeSelfResolution()

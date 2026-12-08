@@ -62,6 +62,12 @@ import {
   isRamFastFieldId,
   remapDraftsByStableKey,
 } from "./utils/ramEntityHydrator";
+import {
+  isTransientSearchUnavailableError,
+  rankAndFilterGlobalSearchResults,
+  type QuickSearchOptions,
+} from "./utils/quickSearch";
+import { matchesQuery } from "./utils/text";
 import type {
   ChangeConfirmItem,
   ChangeConfirmProgressReporter,
@@ -5634,32 +5640,93 @@ export default function App() {
     ]
   );
 
-  // Bridge v3.0: Global Search (/api/search) + PersonList supplement (/api/db-search?tableType=1)
-  // Fix [H1]: Throw descriptive errors on offline / Bridge failure instead of swallowing into []
-  // Also augments with direct PersonList search when clubs/comps crowd out player matches (e.g. "Yamal", "Saka")
+  // Bridge v3.0: Scope-aware Global Search (/api/search + direct /api/db-search)
+  // Supports cancellable retries across FM27's post-IGE game.Search blackout & relevance ranking
+  // so fuzzy clubs (Hamar/Damac) never crowd out exact player hits like "Lamine Yamal".
   const handleGlobalSearch = useCallback(
-    async (q: string): Promise<GlobalSearchResult[]> => {
+    async (
+      q: string,
+      options?: QuickSearchOptions
+    ): Promise<GlobalSearchResult[]> => {
       const trimmed = q.trim();
       if (!trimmed) return [];
       if (!statusRef.current?.ready) {
         throw new Error("Chưa kết nối FM27 đang chạy.");
       }
+
+      const scope = options?.scope ?? "all";
+      const shouldAbort = options?.shouldAbort;
+
+      const formatSearchError = (raw?: string): string => {
+        const msg = (raw || "").trim();
+        if (/404|not found|unknown/i.test(msg)) {
+          return "Tìm kiếm toàn cầu cần Bridge v3.0.0+ (FM27StudioBridge.dll).";
+        }
+        if (isTransientSearchUnavailableError(msg)) {
+          return "FM27 đang bận đồng bộ Trình sửa — hãy thử lại ngay.";
+        }
+        return msg || "Tìm kiếm toàn cầu thất bại.";
+      };
+
       try {
-        const res = await bridgeApi.globalSearch(trimmed, 60);
-        if (!res.ok) {
-          const errMsg = res.error || "Tìm kiếm toàn cầu thất bại.";
-          if (/404|not found|unknown/i.test(errMsg)) {
-            throw new Error(
-              "Tìm kiếm toàn cầu cần Bridge v3.0.0+ (FM27StudioBridge.dll)."
+        // Fast 1-call scoped DB search for Person / Club tabs (avoids club-flooding & halves latency!)
+        if ((scope === "person" || scope === "club") && trimmed.length >= 2) {
+          const tableType = scope === "person" ? 1 : 3;
+          const kind: EntityKind = scope === "person" ? "person" : "club";
+          try {
+            const dbRes = await bridgeApi.searchDbRecords(
+              tableType,
+              trimmed,
+              30,
+              shouldAbort
             );
+            if (dbRes.ok) {
+              const mapped: GlobalSearchResult[] = dbRes.results
+                .filter((r) => Boolean(r.refKey))
+                .map((r) => ({
+                  refKey: r.refKey,
+                  uid: r.uid,
+                  name: r.name,
+                  kind,
+                  category: kind,
+                  dbType: r.tableType,
+                }));
+              return rankAndFilterGlobalSearchResults(
+                mapped,
+                trimmed,
+                scope,
+                30
+              );
+            }
+            if (!/404|not found|unknown/i.test(dbRes.error || "")) {
+              throw new Error(formatSearchError(dbRes.error));
+            }
+          } catch (dbErr) {
+            if (isEntityLoadAbortedError(dbErr)) throw dbErr;
+            const dbMsg = dbErr instanceof Error ? dbErr.message : String(dbErr);
+            if (!/404|not found|unknown/i.test(dbMsg)) {
+              throw dbErr instanceof Error
+                ? dbErr
+                : new Error(formatSearchError(dbMsg));
+            }
+            // Fall through to /api/search only on older Bridge without /api/db-search
           }
-          throw new Error(errMsg);
+        }
+
+        const res = await bridgeApi.globalSearch(trimmed, 60, shouldAbort);
+        if (!res.ok) {
+          throw new Error(formatSearchError(res.error));
         }
         const base = res.results;
         const personCount = base.filter((r) => r.kind === "person").length;
-        if (personCount < 5 && trimmed.length >= 2) {
+        if (scope !== "club" && personCount < 5 && trimmed.length >= 2) {
           try {
-            const pRes = await bridgeApi.searchDbRecords(1, trimmed, 20);
+            const pRes = await bridgeApi.searchDbRecords(
+              1,
+              trimmed,
+              25,
+              shouldAbort
+            );
             if (pRes.ok && pRes.results.length > 0) {
               const seen = new Set<string>(
                 base.map((r) => r.refKey || `uid:${r.uid}`)
@@ -5679,24 +5746,42 @@ export default function App() {
                 });
               }
               if (extraPeople.length > 0) {
-                return [...extraPeople, ...base];
+                return rankAndFilterGlobalSearchResults(
+                  [...extraPeople, ...base],
+                  trimmed,
+                  scope,
+                  80
+                );
               }
+            } else if (
+              !pRes.ok &&
+              personCount === 0 &&
+              isTransientSearchUnavailableError(pRes.error) &&
+              !base.some((r) => matchesQuery(r.name, trimmed))
+            ) {
+              throw new Error(formatSearchError(pRes.error));
             }
-          } catch {
+          } catch (pErr) {
+            if (isEntityLoadAbortedError(pErr)) throw pErr;
+            const pMsg = pErr instanceof Error ? pErr.message : String(pErr);
+            if (
+              personCount === 0 &&
+              (isTransientSearchUnavailableError(pMsg) ||
+                /đang bận đồng bộ/i.test(pMsg)) &&
+              !base.some((r) => matchesQuery(r.name, trimmed))
+            ) {
+              throw pErr instanceof Error
+                ? pErr
+                : new Error(formatSearchError(pMsg));
+            }
             // Older bridge without /api/db-search — keep /api/search results cleanly
           }
         }
-        return base;
+        return rankAndFilterGlobalSearchResults(base, trimmed, scope, 80);
       } catch (e) {
+        if (isEntityLoadAbortedError(e)) throw e;
         const msg = e instanceof Error ? e.message : String(e);
-        if (/404|not found|unknown/i.test(msg)) {
-          throw new Error(
-            "Tìm kiếm toàn cầu cần Bridge v3.0.0+ (FM27StudioBridge.dll)."
-          );
-        }
-        throw e instanceof Error
-          ? e
-          : new Error(msg || "Tìm kiếm toàn cầu thất bại.");
+        throw e instanceof Error ? e : new Error(formatSearchError(msg));
       }
     },
     []
@@ -5704,31 +5789,8 @@ export default function App() {
 
   // Direct PersonList search for CompareView (prevents clubs like C-Osaka/Hamar crowding out Saka/Yamal)
   const handleSearchComparePlayers = useCallback(
-    async (q: string): Promise<GlobalSearchResult[]> => {
-      const trimmed = q.trim();
-      if (!trimmed) return [];
-      if (!statusRef.current?.ready) {
-        throw new Error("Chưa kết nối FM27 đang chạy.");
-      }
-      try {
-        const res = await bridgeApi.searchDbRecords(1, trimmed, 30);
-        if (res.ok && res.results.length > 0) {
-          return res.results
-            .filter((p) => Boolean(p.refKey))
-            .map((p) => ({
-              refKey: p.refKey,
-              uid: p.uid,
-              name: p.name,
-              kind: "person" as const,
-              category: "person",
-              dbType: p.tableType,
-            }));
-        }
-      } catch {
-        // Fall through to globalSearch for older Bridge versions
-      }
-      return handleGlobalSearch(trimmed);
-    },
+    async (q: string): Promise<GlobalSearchResult[]> =>
+      handleGlobalSearch(q, { scope: "person" }),
     [handleGlobalSearch]
   );
 
