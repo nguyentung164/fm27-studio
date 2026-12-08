@@ -124,6 +124,47 @@ namespace FM27StudioBridge
             }
         }
 
+        // Hard Pre-Write Raw Domain Sanity Gate for Person/Player/Staff RAM writes:
+        // Inspects the UN-CLAMPED raw byte/int16 in memory before writing so pointer bytes (e.g. 0xB0, 0xC8)
+        // or shifted struct offsets can NEVER be overwritten (even if DecodeScaledByte would have clamped them to 20!).
+        public static bool IsLiveRawValueSaneForWrite(RamFieldSpec spec, int rawValue, bool isScaledFlagSet)
+        {
+            if (spec == null) return false;
+            switch (spec.Encoding)
+            {
+                case RamFieldEncoding.ByteScaledPlayer:
+                case RamFieldEncoding.ByteScaledNonPlayer:
+                {
+                    int b = rawValue & 0xFF;
+                    return isScaledFlagSet ? (b <= 105) : (b <= 22);
+                }
+                case RamFieldEncoding.ByteDirect:
+                {
+                    int b = rawValue & 0xFF;
+                    int maxAllowed = Math.Min(255, spec.MaxValue + 2);
+                    return b <= maxAllowed;
+                }
+                case RamFieldEncoding.Int16Direct:
+                {
+                    short s = (short)rawValue;
+                    string key = spec.CanonicalKey ?? "";
+                    if (key == "player_ca" || key == "player_pa" || key == "staff_ca" || key == "staff_pa")
+                        return s >= -15 && s <= 205; // includes dynamic negative PA (-10..-1) and 0
+                    if (key == "height")
+                        return s == 0 || (s >= 120 && s <= 240);
+                    if (key == "fatigue")
+                        return s >= -2000 && s <= 3000;
+                    if (key == "condition" || key == "sharpness")
+                        return s >= -500 && s <= 10500;
+                    if (key.EndsWith("_rep", StringComparison.Ordinal))
+                        return s >= -100 && s <= 10500;
+                    return s >= spec.MinValue - 250 && s <= spec.MaxValue + 250;
+                }
+                default:
+                    return true;
+            }
+        }
+
         public static bool TryParseStrictInt(string raw, out int value)
         {
             value = 0;
@@ -2655,13 +2696,19 @@ namespace FM27StudioBridge
 
         public bool TryReadDecodedValue(in ResolvedPersonRam person, RamFieldSpec spec, out int decodedValue)
         {
+            return TryReadRawAndDecodedValue(person, spec, out _, out decodedValue);
+        }
+
+        public bool TryReadRawAndDecodedValue(in ResolvedPersonRam person, RamFieldSpec spec, out int rawValue, out int decodedValue)
+        {
+            rawValue = 0;
             decodedValue = 0;
             IntPtr addr = ComputeFieldAddress(person, spec);
             int width = spec.Encoding == RamFieldEncoding.Int16Direct ? 2 : 1;
             if (!_mem.IsReadable(addr, width)) return false;
 
-            int raw = width == 2 ? (int)_mem.ReadInt16(addr) : (int)_mem.ReadByte(addr);
-            decodedValue = RamFieldCodec.DecodeFieldValue(spec, raw, IsScaledFor(person, spec));
+            rawValue = width == 2 ? (int)_mem.ReadInt16(addr) : (int)_mem.ReadByte(addr);
+            decodedValue = RamFieldCodec.DecodeFieldValue(spec, rawValue, IsScaledFor(person, spec));
             return true;
         }
 
@@ -2830,11 +2877,20 @@ namespace FM27StudioBridge
                 return false;
             }
 
-            // Gate 3: Target field's own live RAM value MUST match Native Bridge's pre-edit Value!
-            if (!TryReadDecodedValue(person, spec, out int livePreVal))
+            // Gate 3: Target field's own live RAM raw byte/int16 MUST be domain-sane AND decoded value MUST match Native Bridge's pre-edit Value!
+            bool isScaled = IsScaledFor(person, spec);
+            if (!TryReadRawAndDecodedValue(person, spec, out int liveRawVal, out int livePreVal))
             {
                 RecordFallback("target_unreadable");
                 outcome.FallbackReason = "target_unreadable";
+                return false;
+            }
+            if (!RamFieldCodec.IsLiveRawValueSaneForWrite(spec, liveRawVal, isScaled))
+            {
+                RecordFieldMismatch(spec.CanonicalKey);
+                string saneErr = $"live_pre_value_out_of_sanity_domain({spec.CanonicalKey}:raw={liveRawVal})";
+                RecordFallback(saneErr);
+                outcome.FallbackReason = saneErr;
                 return false;
             }
             if (livePreVal != expectedPreVal)
@@ -2847,7 +2903,6 @@ namespace FM27StudioBridge
             }
 
             // Gate 4: Compute clamped encoded value, verify page writability, write & readback verify!
-            bool isScaled = IsScaledFor(person, spec);
             int encoded = RamFieldCodec.EncodeFieldValue(spec, targetVal, isScaled, out int clampedDisplayVal);
             IntPtr targetAddr = ComputeFieldAddress(person, spec);
             int width = spec.Encoding == RamFieldEncoding.Int16Direct ? 2 : 1;
@@ -3270,8 +3325,8 @@ namespace FM27StudioBridge
                     continue;
                 }
 
-                // 5. Read live decoded pre-value
-                if (!TryReadDecodedValue(person, spec, out int livePreVal))
+                // 5. Read live raw + decoded pre-value
+                if (!TryReadRawAndDecodedValue(person, spec, out int liveRawVal, out int livePreVal))
                 {
                     res.FallbackNeeded = true;
                     res.Code = "fallback_needed";
@@ -3293,6 +3348,21 @@ namespace FM27StudioBridge
                     res.Value = preStr;
                     res.DisplayValue = preStr;
                     res.Engine = "ram";
+                    summary.Results.Add(res);
+                    continue;
+                }
+
+                // 5b. Hard Pre-Write Raw Domain Sanity Gate: refuse mutation if live RAM raw value is garbage/pointer byte!
+                bool isScaled = IsScaledFor(person, spec);
+                if (!RamFieldCodec.IsLiveRawValueSaneForWrite(spec, liveRawVal, isScaled))
+                {
+                    RecordFieldMismatch(spec.CanonicalKey);
+                    string saneErr = $"live_pre_value_out_of_sanity_domain({spec.CanonicalKey}:raw={liveRawVal})";
+                    RecordFallback(saneErr);
+                    res.FallbackNeeded = true;
+                    res.Code = "fallback_needed";
+                    res.Error = saneErr;
+                    summary.FallbackNeeded++;
                     summary.Results.Add(res);
                     continue;
                 }
@@ -3329,7 +3399,6 @@ namespace FM27StudioBridge
                 }
 
                 // 8. Clamp/encode & evaluate enforce_min / enforce_max
-                bool isScaled = IsScaledFor(person, spec);
                 int encoded = RamFieldCodec.EncodeFieldValue(spec, targetVal, isScaled, out int clampedTarget);
 
                 if (mode == "enforce_min" && livePreVal >= clampedTarget)

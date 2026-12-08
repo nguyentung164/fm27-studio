@@ -3677,6 +3677,52 @@ namespace BridgeTests
                 && statusJson.Contains("\"youth_rating\"")
                 && statusJson.Contains("\"undersoil_heating\""),
                 "BuildExtendedTablesStatusJson reports all 5 tables ready with supportedFields");
+
+            // 5. Person/Player/Staff ExecuteDirectBatch Pre-Write Raw Domain Sanity Gate tests (#2)
+            var spFin = RamFieldRegistry.Resolve("PlayerAttributeSections", "", "finishing", PersonRamClass.ActualPlayer);
+            var spMor = RamFieldRegistry.Resolve("PlayerAttributeSections", "", "morale", PersonRamClass.ActualPlayer);
+            var spCa  = RamFieldRegistry.Resolve("PlayerAttributeSections", "", "player_ca", PersonRamClass.ActualPlayer);
+            var spPa  = RamFieldRegistry.Resolve("PlayerAttributeSections", "", "player_pa", PersonRamClass.ActualPlayer);
+            var spHgt = RamFieldRegistry.Resolve("Sections", "chi tiết", "height", PersonRamClass.ActualPlayer);
+            var spFat = RamFieldRegistry.Resolve("PlayerAttributeSections", "", "fatigue", PersonRamClass.ActualPlayer);
+            Check(RamFieldCodec.IsLiveRawValueSaneForWrite(spFin, 85, true), "ByteScaledPlayer raw=85 (scaled) sane");
+            Check(!RamFieldCodec.IsLiveRawValueSaneForWrite(spFin, 0xC8, true), "ByteScaledPlayer raw=0xC8 (200) rejected even though DecodeScaledByte clamps to 20");
+            Check(RamFieldCodec.IsLiveRawValueSaneForWrite(spFin, 18, false), "ByteScaledPlayer raw=18 (unscaled) sane");
+            Check(!RamFieldCodec.IsLiveRawValueSaneForWrite(spFin, 45, false), "ByteScaledPlayer raw=45 (unscaled) rejected");
+            Check(RamFieldCodec.IsLiveRawValueSaneForWrite(spMor, 15, false), "ByteDirect morale=15 sane");
+            Check(!RamFieldCodec.IsLiveRawValueSaneForWrite(spMor, 0xB0, false), "ByteDirect raw=0xB0 pointer byte rejected");
+            Check(RamFieldCodec.IsLiveRawValueSaneForWrite(spPa, -10, false), "Int16Direct dynamic PA=-10 sane");
+            Check(RamFieldCodec.IsLiveRawValueSaneForWrite(spHgt, 0, false), "Int16Direct unset height=0 sane");
+            Check(RamFieldCodec.IsLiveRawValueSaneForWrite(spFat, -600, false), "Int16Direct fatigue=-600 sane");
+            Check(!RamFieldCodec.IsLiveRawValueSaneForWrite(spCa, 28000, false), "Int16Direct corrupt CA=28000 rejected");
+            Check(!RamFieldCodec.IsLiveRawValueSaneForWrite(spHgt, 500, false), "Int16Direct corrupt height=500 rejected");
+
+            // End-to-end ExecuteDirectBatch rejects corrupt raw bytes on ACTUAL_PLAYER (uid=1001) with 0 bytes written!
+            mem.WriteByte(new IntPtr(apFullObj + RamFieldRegistry.ActualPlayerScaleFlagOffset), unchecked((byte)(sbyte)-1)); // scaled
+            mem.WriteByte(new IntPtr(apFullObj + RamFieldRegistry.ActualPlayerAttrBaseOffset + 17), 0xC8); // corrupt finishing raw=200
+            mem.WriteInt16(new IntPtr(apFullObj + 0x264), 28000); // corrupt CA=28000
+            var corruptBatch = engine.ExecuteDirectBatch(new List<RamDirectBatchRequestItem>
+            {
+                new RamDirectBatchRequestItem { Key = "k1", Uid = 1001, DbIndex = 0, SectionGroup = "PlayerAttributeSections", Name = "finishing", Value = "20", Mode = "set" },
+                new RamDirectBatchRequestItem { Key = "k2", Uid = 1001, DbIndex = 0, SectionGroup = "PlayerAttributeSections", Name = "player_ca", Value = "190", Mode = "set" }
+            });
+            Equal(0, corruptBatch.Applied, "ExecuteDirectBatch refused both corrupt raw writes (0 applied)");
+            Equal(2, corruptBatch.FallbackNeeded, "ExecuteDirectBatch routed both corrupt raw writes to FallbackNeeded");
+            Equal(0xC8, (int)mem.ReadByte(new IntPtr(apFullObj + RamFieldRegistry.ActualPlayerAttrBaseOffset + 17)), "Corrupt finishing byte left untouched at 0xC8");
+            Equal(28000, (int)mem.ReadInt16(new IntPtr(apFullObj + 0x264)), "Corrupt CA int16 left untouched at 28000");
+
+            // Restore valid raw values -> ExecuteDirectBatch writes cleanly!
+            engine.ResetCircuitAndQuarantine();
+            mem.WriteByte(new IntPtr(apFullObj + RamFieldRegistry.ActualPlayerAttrBaseOffset + 17), 75); // display 15
+            mem.WriteInt16(new IntPtr(apFullObj + 0x264), 140);
+            var cleanBatch = engine.ExecuteDirectBatch(new List<RamDirectBatchRequestItem>
+            {
+                new RamDirectBatchRequestItem { Key = "k1", Uid = 1001, DbIndex = 0, SectionGroup = "PlayerAttributeSections", Name = "finishing", Value = "19", Mode = "set" },
+                new RamDirectBatchRequestItem { Key = "k2", Uid = 1001, DbIndex = 0, SectionGroup = "PlayerAttributeSections", Name = "player_ca", Value = "185", Mode = "set" }
+            });
+            Equal(2, cleanBatch.Applied, "ExecuteDirectBatch applied both valid raw writes cleanly");
+            Equal(95, (int)mem.ReadByte(new IntPtr(apFullObj + RamFieldRegistry.ActualPlayerAttrBaseOffset + 17)), "Valid finishing updated to scaled 95 (19)");
+            Equal(185, (int)mem.ReadInt16(new IntPtr(apFullObj + 0x264)), "Valid CA updated to 185");
         }
     }
 }
