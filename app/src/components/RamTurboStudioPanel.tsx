@@ -153,6 +153,7 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
   const [uidInput, setUidInput] = useState<string>(
     activeClubUid && activeClubUid > 0 ? String(activeClubUid) : ""
   );
+  const [selectedDbIndex, setSelectedDbIndex] = useState<number | undefined>(undefined);
   const [entityLabel, setEntityLabel] = useState<string>(activeClubName || "");
   const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
   const [origValues, setOrigValues] = useState<Record<string, string>>({});
@@ -186,17 +187,22 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
   }, [activeTab, activeClubUid, activeClubName, uidInput]);
 
   const handleReadEntity = useCallback(
-    async (kind: ExtendedRamEntityKind, uidNum: number, label?: string) => {
+    async (kind: ExtendedRamEntityKind, uidNum: number, label?: string, dbIdx?: number) => {
       if (!connected || !Number.isFinite(uidNum) || uidNum <= 0) return;
       setBusy(true);
       try {
+        const items: ExtendedRamBatchItem[] = ENTITY_FIELDS[kind].map((f) => ({
+          uid: uidNum,
+          ...(dbIdx !== undefined && dbIdx >= 0 ? { dbIndex: dbIdx } : {}),
+          field: f.key,
+          mode: "read",
+        }));
         const res =
           kind === "person_ext"
-            ? await bridgeApi.ramPersonExtended({ uid: uidNum, mode: "read" })
+            ? await bridgeApi.ramPersonExtended({ items })
             : await bridgeApi.ramEntityBatch({
                 entityKind: kind,
-                uid: uidNum,
-                mode: "read",
+                items,
               });
         setLastElapsedMs(res.elapsedMs);
         if (res.ok && res.results.length > 0) {
@@ -263,6 +269,7 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
       if (origValues[sp.key] !== undefined && origValues[sp.key] === cur) continue;
       items.push({
         uid: uidNum,
+        ...(selectedDbIndex !== undefined && selectedDbIndex >= 0 ? { dbIndex: selectedDbIndex } : {}),
         field: sp.key,
         mode: "set",
         value: cur,
@@ -332,6 +339,7 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
     setFieldValues({});
     setOrigValues({});
     setLastElapsedMs(null);
+    setSelectedDbIndex(undefined);
     if (next === "club" && activeClubUid && activeClubUid > 0) {
       setUidInput(String(activeClubUid));
       setEntityLabel(activeClubName || "");
@@ -455,7 +463,10 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
               type="number"
               value={uidInput}
               disabled={!connected}
-              onChange={(e) => setUidInput(e.target.value)}
+              onChange={(e) => {
+                setUidInput(e.target.value);
+                setSelectedDbIndex(undefined);
+              }}
               placeholder="Nhập Unique ID..."
               className="w-32 h-7 surface-card rounded-lg px-2 text-[11.5px] font-bold ink-primary tabular-nums outline-none"
             />
@@ -465,6 +476,7 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
                 disabled={!connected || busy}
                 onClick={() => {
                   setUidInput(String(activeClubUid));
+                  setSelectedDbIndex(undefined);
                   setEntityLabel(activeClubName || `CLB #${activeClubUid}`);
                   void handleReadEntity("club", activeClubUid, activeClubName);
                 }}
@@ -476,7 +488,14 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
             <button
               type="button"
               disabled={!connected || busy || !hasValidUid}
-              onClick={() => void handleReadEntity(activeTab, uidNum, entityLabel || undefined)}
+              onClick={() =>
+                void handleReadEntity(
+                  activeTab,
+                  uidNum,
+                  entityLabel || undefined,
+                  selectedDbIndex
+                )
+              }
               className="bg-accent-soft text-accent h-7 px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 ml-auto cursor-pointer disabled:opacity-45"
             >
               {busy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Zap className="w-3 h-3" />}
@@ -496,9 +515,10 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
                   const u = r.uid ?? 0;
                   if (u > 0) {
                     setUidInput(String(u));
+                    setSelectedDbIndex(r.dbIndex);
                     setEntityLabel(r.name);
                     setSearchResults([]);
-                    void handleReadEntity(activeTab, u, r.name);
+                    void handleReadEntity(activeTab, u, r.name, r.dbIndex);
                   }
                 }}
                 className="surface-card row-interactive h-7 px-2.5 rounded-lg text-[11px] font-semibold ink-primary inline-flex items-center gap-1.5 cursor-pointer"

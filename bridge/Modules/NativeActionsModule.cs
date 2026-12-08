@@ -313,13 +313,74 @@ namespace FM27StudioBridge
                     return;
                 }
                 _interop.SendEvent((uint)evId, target, payload);
-                Plugin.WriteLog($"NativeAction [{opName}] -> InteropEvent {evId}");
-                onDone($"{{\"ok\":true,\"op\":{MiniJson.Esc(opName)},\"event\":{MiniJson.Esc(evId.ToString())}}}");
+                Plugin.WriteLog($"NativeAction [{opName}] -> InteropEvent {evId} on {SafePersistentId(target)}");
+                onDone($"{{\"ok\":true,\"op\":{MiniJson.Esc(opName)},\"event\":{MiniJson.Esc(evId.ToString())},\"target\":{MiniJson.Esc(SafePersistentId(target))}}}");
             }
             catch (Exception ex)
             {
                 onDone($"{{\"ok\":false,\"op\":{MiniJson.Esc(opName)},\"error\":{MiniJson.Esc(ex.Message)}}}");
             }
+        }
+
+        private void ResolveSubRefAndSendEvent(
+            InteropReference baseRef,
+            string[] subPropCandidates,
+            InteropEventIDs evId,
+            TypedValue payload,
+            string opName,
+            Action<string> onDone,
+            bool alsoProbeGameRef = false)
+        {
+            if (subPropCandidates == null || subPropCandidates.Length == 0 || baseRef == null)
+            {
+                SendTypedInteropEvent(evId, baseRef, payload, opName, onDone);
+                return;
+            }
+
+            var propList = new List<string>(subPropCandidates);
+            BindObjPropsWithContext(baseRef, propList, 350, false, _cachedMgrRef, _cachedTeamRef, _cachedClubRef, (vals, _) =>
+            {
+                InteropReference found = null;
+                if (vals != null)
+                {
+                    for (int i = 0; i < subPropCandidates.Length; i++)
+                    {
+                        var r = vals.GetValueOrDefault(subPropCandidates[i])?.Get()?.TryCast<InteropReference>();
+                        if (r != null) { found = r; break; }
+                    }
+                }
+
+                if (found != null)
+                {
+                    SendTypedInteropEvent(evId, found, payload, opName, onDone);
+                    return;
+                }
+
+                if (alsoProbeGameRef)
+                {
+                    InteropReference gameRef = null;
+                    try { gameRef = GameReference.Instance; } catch { }
+                    if (gameRef != null && !ReferenceEquals(gameRef, baseRef))
+                    {
+                        BindObjPropsWithContext(gameRef, propList, 320, false, _cachedMgrRef, _cachedTeamRef, _cachedClubRef, (gVals, __) =>
+                        {
+                            InteropReference gFound = null;
+                            if (gVals != null)
+                            {
+                                for (int i = 0; i < subPropCandidates.Length; i++)
+                                {
+                                    var r = gVals.GetValueOrDefault(subPropCandidates[i])?.Get()?.TryCast<InteropReference>();
+                                    if (r != null) { gFound = r; break; }
+                                }
+                            }
+                            SendTypedInteropEvent(evId, gFound ?? baseRef, payload, opName, onDone);
+                        });
+                        return;
+                    }
+                }
+
+                SendTypedInteropEvent(evId, baseRef, payload, opName, onDone);
+            });
         }
 
         // ==================== A.2: POST /api/transfers/action ====================
@@ -384,21 +445,23 @@ namespace FM27StudioBridge
                 return;
             }
 
-            // InteropEvents for active transfer / contract sessions
+            // InteropEvents for active transfer / contract sessions (resolved against exact UI handler sub-references!)
             InteropEventIDs evId;
+            string[] subProps = null;
+            bool probeGame = false;
             switch (op)
             {
-                case "event_immediate_transfer": evId = InteropEventIDs.EventFmxRequestImmediateTransfer; break;
-                case "withdraw_transfer_offer": evId = InteropEventIDs.EventFmxTransferOfferWithdraw; break;
-                case "remove_loan_to_buy_fees": evId = InteropEventIDs.EventFmxTransferOfferRemoveAllLoanToBuyFees; break;
-                case "remove_exchange_players": evId = InteropEventIDs.EventFmxTransferOfferRemoveAllExchangePlayers; break;
-                case "withdraw_contract_neg": evId = InteropEventIDs.EventFmxWithdrawContractNegotiationProcess; break;
-                case "dof_negotiate_contract": evId = InteropEventIDs.EventFmxSetDofToNegotiateContract; break;
-                case "event_set_for_release": evId = InteropEventIDs.EventFmxSetForRelease; break;
-                case "delay_one_week": evId = InteropEventIDs.EventFmxDelayForOneWeek; break;
-                case "delay_end_current_season": evId = InteropEventIDs.EventFmxDelayEndOfCurrentClubSeason; break;
-                case "delay_end_new_season": evId = InteropEventIDs.EventFmxDelayEndOfNewClubSeason; break;
-                case "discard_all_agent_offers": evId = InteropEventIDs.EventFmxDiscardAllPlayersFromAgentsOfferedList; break;
+                case "event_immediate_transfer": evId = InteropEventIDs.EventFmxRequestImmediateTransfer; probeGame = true; break;
+                case "withdraw_transfer_offer": evId = InteropEventIDs.EventFmxTransferOfferWithdraw; subProps = new[] { "TransferRoom" }; probeGame = true; break;
+                case "remove_loan_to_buy_fees": evId = InteropEventIDs.EventFmxTransferOfferRemoveAllLoanToBuyFees; subProps = new[] { "TransferRoom" }; probeGame = true; break;
+                case "remove_exchange_players": evId = InteropEventIDs.EventFmxTransferOfferRemoveAllExchangePlayers; subProps = new[] { "TransferRoom" }; probeGame = true; break;
+                case "withdraw_contract_neg": evId = InteropEventIDs.EventFmxWithdrawContractNegotiationProcess; subProps = new[] { "ContractEditSession" }; probeGame = true; break;
+                case "dof_negotiate_contract": evId = InteropEventIDs.EventFmxSetDofToNegotiateContract; subProps = new[] { "ContractExpiresSoon" }; probeGame = true; break;
+                case "event_set_for_release": evId = InteropEventIDs.EventFmxSetForRelease; subProps = new[] { "ContractExpiresSoon" }; probeGame = true; break;
+                case "delay_one_week": evId = InteropEventIDs.EventFmxDelayForOneWeek; subProps = new[] { "ContractEditSession" }; probeGame = true; break;
+                case "delay_end_current_season": evId = InteropEventIDs.EventFmxDelayEndOfCurrentClubSeason; subProps = new[] { "ContractEditSession" }; probeGame = true; break;
+                case "delay_end_new_season": evId = InteropEventIDs.EventFmxDelayEndOfNewClubSeason; subProps = new[] { "ContractEditSession" }; probeGame = true; break;
+                case "discard_all_agent_offers": evId = InteropEventIDs.EventFmxDiscardAllPlayersFromAgentsOfferedList; subProps = new[] { "TransferRoom" }; probeGame = true; break;
                 default:
                     onDone("{\"ok\":false,\"error\":\"Unsupported transfer event op\"}");
                     return;
@@ -411,7 +474,7 @@ namespace FM27StudioBridge
                     ResolveEntity("person", refKey, (pRef, _) =>
                     {
                         var target = pRef ?? _cachedClubRef ?? _cachedTeamRef ?? _cachedMgrRef ?? GameReference.Instance;
-                        SendTypedInteropEvent(evId, target, TypedValue.Null, op, onDone);
+                        ResolveSubRefAndSendEvent(target, subProps, evId, TypedValue.Null, op, onDone, probeGame);
                     });
                 }
                 else if (!string.IsNullOrEmpty(clubRefKey))
@@ -419,13 +482,13 @@ namespace FM27StudioBridge
                     ResolveEntity("club", clubRefKey, (cRef, _) =>
                     {
                         var target = cRef ?? _cachedClubRef ?? _cachedTeamRef ?? GameReference.Instance;
-                        SendTypedInteropEvent(evId, target, TypedValue.Null, op, onDone);
+                        ResolveSubRefAndSendEvent(target, subProps, evId, TypedValue.Null, op, onDone, probeGame);
                     });
                 }
                 else
                 {
                     var target = _cachedClubRef ?? _cachedTeamRef ?? _cachedMgrRef ?? GameReference.Instance;
-                    SendTypedInteropEvent(evId, target, TypedValue.Null, op, onDone);
+                    ResolveSubRefAndSendEvent(target, subProps, evId, TypedValue.Null, op, onDone, probeGame);
                 }
             });
         }
@@ -527,36 +590,38 @@ namespace FM27StudioBridge
                     return;
             }
 
-            // 3. InteropEvents (Leadership, Press, Bonuses, Code of Conduct, Responsibilities, Auto-Assign Coaching)
+            // 3. InteropEvents (resolved against exact FM27 UI handler sub-references!)
             InteropEventIDs evId;
             string targetKind = "team";
+            string[] subProps = null;
+            bool probeGame = false;
             switch (op)
             {
-                case "quick_pick_captain": evId = InteropEventIDs.EventFmxCaptainQuickPick; targetKind = "team"; break;
-                case "quick_pick_penalty": evId = InteropEventIDs.EventFmxPenaltyTakerQuickPick; targetKind = "team"; break;
-                case "press_send_assistant": evId = InteropEventIDs.EventFmxPressConferenceSendAssistant; targetKind = "manager"; break;
-                case "press_no_comment": evId = InteropEventIDs.EventFmxPressConferenceNoComment; targetKind = "manager"; break;
-                case "press_storm_out": evId = InteropEventIDs.EventFmxPressConferenceStormOut; targetKind = "manager"; break;
-                case "press_early_exit": evId = InteropEventIDs.EventFmxPressConferenceEarlyExit; targetKind = "manager"; break;
-                case "propose_affiliate": evId = InteropEventIDs.EventFmxProposeAffiliateLink; targetKind = "club"; break;
-                case "cancel_affiliate_proposal": evId = InteropEventIDs.EventFmxCancelAffiliateProposal; targetKind = "club"; break;
-                case "bonus_league_high": evId = InteropEventIDs.EventFmxCollectiveLeagueBonusHigh; targetKind = "club"; break;
-                case "bonus_league_normal": evId = InteropEventIDs.EventFmxCollectiveLeagueBonusNormal; targetKind = "club"; break;
-                case "bonus_league_low": evId = InteropEventIDs.EventFmxCollectiveLeagueBonusLow; targetKind = "club"; break;
-                case "bonus_cup_high": evId = InteropEventIDs.EventFmxCollectiveCupBonusHigh; targetKind = "club"; break;
-                case "bonus_cup_normal": evId = InteropEventIDs.EventFmxCollectiveCupBonusNormal; targetKind = "club"; break;
-                case "bonus_cup_low": evId = InteropEventIDs.EventFmxCollectiveCupBonusLow; targetKind = "club"; break;
-                case "bonus_continental_high": evId = InteropEventIDs.EventFmxCollectiveContinentalBonusHigh; targetKind = "club"; break;
-                case "bonus_continental_normal": evId = InteropEventIDs.EventFmxCollectiveContinentalBonusNormal; targetKind = "club"; break;
-                case "bonus_continental_low": evId = InteropEventIDs.EventFmxCollectiveContinentalBonusLow; targetKind = "club"; break;
-                case "code_of_conduct_inc": evId = InteropEventIDs.EventFmxCodeOfConductIncrementFine; targetKind = "team"; break;
-                case "code_of_conduct_dec": evId = InteropEventIDs.EventFmxCodeOfConductDecrementFine; targetKind = "team"; break;
-                case "resp_take_control": evId = InteropEventIDs.EventFmxResponsibilityGroupTakeControl; targetKind = "club"; break;
-                case "resp_delegate_recommended": evId = InteropEventIDs.EventFmxResponsibilityGroupDelegateRecommended; targetKind = "club"; break;
-                case "auto_assign_coaches": evId = InteropEventIDs.EventFmxAssistantAssignCoaches; targetKind = "team"; break;
-                case "auto_assign_individual_training": evId = InteropEventIDs.EventFmxAssistantAssignIndividualTraining; targetKind = "team"; break;
-                case "take_control_general_training": evId = InteropEventIDs.EventFmxTakeControlAllGeneralTraining; targetKind = "team"; break;
-                case "take_control_player_training": evId = InteropEventIDs.EventFmxTakeControlAllPlayerTraining; targetKind = "team"; break;
+                case "quick_pick_captain": evId = InteropEventIDs.EventFmxCaptainQuickPick; targetKind = "team"; subProps = new[] { "SetPieces", "SetPiece" }; break;
+                case "quick_pick_penalty": evId = InteropEventIDs.EventFmxPenaltyTakerQuickPick; targetKind = "team"; subProps = new[] { "SetPieces", "SetPiece" }; break;
+                case "press_send_assistant": evId = InteropEventIDs.EventFmxPressConferenceSendAssistant; targetKind = "manager"; subProps = new[] { "PressConferenceEditSession" }; probeGame = true; break;
+                case "press_no_comment": evId = InteropEventIDs.EventFmxPressConferenceNoComment; targetKind = "manager"; subProps = new[] { "PressConferenceEditSession" }; probeGame = true; break;
+                case "press_storm_out": evId = InteropEventIDs.EventFmxPressConferenceStormOut; targetKind = "manager"; subProps = new[] { "PressConferenceEditSession" }; probeGame = true; break;
+                case "press_early_exit": evId = InteropEventIDs.EventFmxPressConferenceEarlyExit; targetKind = "manager"; subProps = new[] { "PressConferenceEditSession" }; probeGame = true; break;
+                case "propose_affiliate": evId = InteropEventIDs.EventFmxProposeAffiliateLink; targetKind = "club"; subProps = new[] { "AffiliateEditSession" }; probeGame = true; break;
+                case "cancel_affiliate_proposal": evId = InteropEventIDs.EventFmxCancelAffiliateProposal; targetKind = "club"; subProps = new[] { "AffiliateEditSession" }; probeGame = true; break;
+                case "bonus_league_high": evId = InteropEventIDs.EventFmxCollectiveLeagueBonusHigh; targetKind = "club"; subProps = new[] { "ClubCollectiveWinBonus" }; break;
+                case "bonus_league_normal": evId = InteropEventIDs.EventFmxCollectiveLeagueBonusNormal; targetKind = "club"; subProps = new[] { "ClubCollectiveWinBonus" }; break;
+                case "bonus_league_low": evId = InteropEventIDs.EventFmxCollectiveLeagueBonusLow; targetKind = "club"; subProps = new[] { "ClubCollectiveWinBonus" }; break;
+                case "bonus_cup_high": evId = InteropEventIDs.EventFmxCollectiveCupBonusHigh; targetKind = "club"; subProps = new[] { "ClubCollectiveWinBonus" }; break;
+                case "bonus_cup_normal": evId = InteropEventIDs.EventFmxCollectiveCupBonusNormal; targetKind = "club"; subProps = new[] { "ClubCollectiveWinBonus" }; break;
+                case "bonus_cup_low": evId = InteropEventIDs.EventFmxCollectiveCupBonusLow; targetKind = "club"; subProps = new[] { "ClubCollectiveWinBonus" }; break;
+                case "bonus_continental_high": evId = InteropEventIDs.EventFmxCollectiveContinentalBonusHigh; targetKind = "club"; subProps = new[] { "ClubCollectiveWinBonus" }; break;
+                case "bonus_continental_normal": evId = InteropEventIDs.EventFmxCollectiveContinentalBonusNormal; targetKind = "club"; subProps = new[] { "ClubCollectiveWinBonus" }; break;
+                case "bonus_continental_low": evId = InteropEventIDs.EventFmxCollectiveContinentalBonusLow; targetKind = "club"; subProps = new[] { "ClubCollectiveWinBonus" }; break;
+                case "code_of_conduct_inc": evId = InteropEventIDs.EventFmxCodeOfConductIncrementFine; targetKind = "team"; subProps = new[] { "CodeOfConduct" }; break;
+                case "code_of_conduct_dec": evId = InteropEventIDs.EventFmxCodeOfConductDecrementFine; targetKind = "team"; subProps = new[] { "CodeOfConduct" }; break;
+                case "resp_take_control": evId = InteropEventIDs.EventFmxResponsibilityGroupTakeControl; targetKind = "club"; subProps = new[] { "TeamSettingsEditSession", "Responsibilities" }; probeGame = true; break;
+                case "resp_delegate_recommended": evId = InteropEventIDs.EventFmxResponsibilityGroupDelegateRecommended; targetKind = "club"; subProps = new[] { "TeamSettingsEditSession", "Responsibilities" }; probeGame = true; break;
+                case "auto_assign_coaches": evId = InteropEventIDs.EventFmxAssistantAssignCoaches; targetKind = "team"; subProps = new[] { "TeamTraining", "Training" }; break;
+                case "auto_assign_individual_training": evId = InteropEventIDs.EventFmxAssistantAssignIndividualTraining; targetKind = "team"; subProps = new[] { "TeamTraining", "Training" }; break;
+                case "take_control_general_training": evId = InteropEventIDs.EventFmxTakeControlAllGeneralTraining; targetKind = "team"; subProps = new[] { "Calendar", "TeamTraining" }; break;
+                case "take_control_player_training": evId = InteropEventIDs.EventFmxTakeControlAllPlayerTraining; targetKind = "team"; subProps = new[] { "PlayerTraining", "TeamTraining" }; break;
                 default:
                     onDone("{\"ok\":false,\"error\":\"Unsupported interaction event op\"}");
                     return;
@@ -575,15 +640,15 @@ namespace FM27StudioBridge
 
                 if (!string.IsNullOrEmpty(clubRefKey) && targetKind == "club")
                 {
-                    ResolveEntity("club", clubRefKey, (cRef, _) => SendTypedInteropEvent(evId, cRef ?? target, payload, op, onDone));
+                    ResolveEntity("club", clubRefKey, (cRef, _) => ResolveSubRefAndSendEvent(cRef ?? target, subProps, evId, payload, op, onDone, probeGame));
                 }
                 else if (!string.IsNullOrEmpty(teamRefKey) && targetKind == "team")
                 {
-                    ResolveEntity("team", teamRefKey, (tRef, _) => SendTypedInteropEvent(evId, tRef ?? target, payload, op, onDone));
+                    ResolveEntity("team", teamRefKey, (tRef, _) => ResolveSubRefAndSendEvent(tRef ?? target, subProps, evId, payload, op, onDone, probeGame));
                 }
                 else
                 {
-                    SendTypedInteropEvent(evId, target, payload, op, onDone);
+                    ResolveSubRefAndSendEvent(target, subProps, evId, payload, op, onDone, probeGame);
                 }
             });
         }
@@ -708,37 +773,39 @@ namespace FM27StudioBridge
                 }
             }
 
-            // 3. InteropEvents for Scouting / DoF Groups / Squad Planner / Training Schedules
+            // 3. InteropEvents for Scouting / DoF Groups / Squad Planner / Training Schedules (exact sub-reference resolution!)
             InteropEventIDs evId;
             string targetKind = "team";
+            string[] subProps = null;
+            bool probeGame = false;
             switch (op)
             {
-                case "prioritise_scout_player": evId = InteropEventIDs.EventFmxPrioritiseScoutingPlayer; targetKind = "person"; break;
-                case "cancel_scout_player": evId = InteropEventIDs.EventFmxCancelScoutingPlayer; targetKind = "person"; break;
-                case "prioritise_scout_team": evId = InteropEventIDs.EventFmxPrioritiseScoutingTeam; targetKind = "team"; break;
-                case "cancel_scout_team": evId = InteropEventIDs.EventFmxCancelScoutingTeam; targetKind = "team"; break;
-                case "scouting_acknowledge": evId = InteropEventIDs.EventFmxScoutingCentreAcknowledge; targetKind = "club"; break;
-                case "scouting_discard": evId = InteropEventIDs.EventFmxScoutingCentreDiscard; targetKind = "club"; break;
-                case "create_recommended_focus": evId = InteropEventIDs.EventFmxRecruitmentFocusCreateRecommendedFocus; targetKind = "club"; break;
-                case "dof_create_group": evId = InteropEventIDs.EventFmxCreateDofTargetGroup; targetKind = "club"; break;
-                case "dof_delete_group": evId = InteropEventIDs.EventFmxDeleteDofTargetGroup; targetKind = "club"; break;
-                case "dof_rename_group": evId = InteropEventIDs.EventFmxRenameDofTargetGroup; targetKind = "club"; break;
-                case "dof_add_target": evId = InteropEventIDs.EventFmxAddDofTarget; targetKind = "person"; break;
-                case "dof_remove_target": evId = InteropEventIDs.EventFmxRemoveDofTransferTarget; targetKind = "person"; break;
-                case "squad_planner_ask_assistant": evId = InteropEventIDs.EventFmxSquadPlannerAskAssistant; targetKind = "team"; break;
-                case "squad_planner_copy": evId = InteropEventIDs.EventFmxSquadPlannerCopy; targetKind = "team"; break;
-                case "squad_planner_import": evId = InteropEventIDs.EventFmxImportFromSquadPlanner; targetKind = "team"; break;
-                case "training_set_intensity": evId = InteropEventIDs.EventFmxSetTrainingIntensity; targetKind = "team"; break;
-                case "training_clear_schedule": evId = InteropEventIDs.EventFmxClearTrainingSchedule; targetKind = "team"; break;
-                case "training_confirm_schedule": evId = InteropEventIDs.EventFmxConfirmTrainingSchedule; targetKind = "team"; break;
-                case "training_create_custom": evId = InteropEventIDs.EventFmxCreateCustomTrainingSchedule; targetKind = "team"; break;
-                case "training_save_custom": evId = InteropEventIDs.EventFmxSaveCustomTrainingSchedule; targetKind = "team"; break;
-                case "training_delete_custom": evId = InteropEventIDs.EventFmxDeleteCustomTrainingSchedule; targetKind = "team"; break;
-                case "training_bulk_intensity": evId = InteropEventIDs.EventFmxMultiplePlayerTrainingIntensityLevelChanged; targetKind = "team"; break;
-                case "training_bulk_focus": evId = InteropEventIDs.EventFmxMultiplePlayerTrainingFocusChanged; targetKind = "team"; break;
-                case "training_bulk_position": evId = InteropEventIDs.EventFmxMultiplePlayerTrainingPositionChanged; targetKind = "team"; break;
-                case "training_bulk_oop": evId = InteropEventIDs.EventFmxMultiplePlayerOOPTrainingRoleChanged; targetKind = "team"; break;
-                case "training_set_availability": evId = InteropEventIDs.EventFmxSetPlayerAvailability; targetKind = "person"; break;
+                case "prioritise_scout_player": evId = InteropEventIDs.EventFmxPrioritiseScoutingPlayer; targetKind = "person"; subProps = new[] { "ScoutPlayerPriorities" }; break;
+                case "cancel_scout_player": evId = InteropEventIDs.EventFmxCancelScoutingPlayer; targetKind = "person"; subProps = new[] { "ScoutPlayerPriorities" }; break;
+                case "prioritise_scout_team": evId = InteropEventIDs.EventFmxPrioritiseScoutingTeam; targetKind = "team"; subProps = new[] { "ScoutTeamPriorities" }; break;
+                case "cancel_scout_team": evId = InteropEventIDs.EventFmxCancelScoutingTeam; targetKind = "team"; subProps = new[] { "ScoutTeamPriorities" }; break;
+                case "scouting_acknowledge": evId = InteropEventIDs.EventFmxScoutingCentreAcknowledge; targetKind = "club"; subProps = new[] { "ScoutingCentreActions" }; break;
+                case "scouting_discard": evId = InteropEventIDs.EventFmxScoutingCentreDiscard; targetKind = "club"; subProps = new[] { "ScoutingCentreActions" }; break;
+                case "create_recommended_focus": evId = InteropEventIDs.EventFmxRecruitmentFocusCreateRecommendedFocus; targetKind = "club"; subProps = new[] { "ScoutingInfo" }; break;
+                case "dof_create_group": evId = InteropEventIDs.EventFmxCreateDofTargetGroup; targetKind = "club"; subProps = new[] { "DofTransferTargets" }; break;
+                case "dof_delete_group": evId = InteropEventIDs.EventFmxDeleteDofTargetGroup; targetKind = "club"; subProps = new[] { "DofTransferTargets" }; break;
+                case "dof_rename_group": evId = InteropEventIDs.EventFmxRenameDofTargetGroup; targetKind = "club"; subProps = new[] { "DofTransferTargets" }; break;
+                case "dof_add_target": evId = InteropEventIDs.EventFmxAddDofTarget; targetKind = "person"; subProps = new[] { "DofTransferTargets" }; break;
+                case "dof_remove_target": evId = InteropEventIDs.EventFmxRemoveDofTransferTarget; targetKind = "person"; subProps = new[] { "DofTransferTargets" }; break;
+                case "squad_planner_ask_assistant": evId = InteropEventIDs.EventFmxSquadPlannerAskAssistant; targetKind = "team"; subProps = new[] { "SquadPlanner", "RecruitmentSquadPlanner" }; break;
+                case "squad_planner_copy": evId = InteropEventIDs.EventFmxSquadPlannerCopy; targetKind = "team"; subProps = new[] { "SquadPlanner", "RecruitmentSquadPlanner" }; break;
+                case "squad_planner_import": evId = InteropEventIDs.EventFmxImportFromSquadPlanner; targetKind = "team"; subProps = new[] { "SquadPlanner", "RecruitmentSquadPlanner" }; probeGame = true; break;
+                case "training_set_intensity": evId = InteropEventIDs.EventFmxSetTrainingIntensity; targetKind = "team"; subProps = new[] { "TeamTraining", "Training" }; break;
+                case "training_clear_schedule": evId = InteropEventIDs.EventFmxClearTrainingSchedule; targetKind = "team"; subProps = new[] { "CustomTrainingSchedule", "Calendar" }; break;
+                case "training_confirm_schedule": evId = InteropEventIDs.EventFmxConfirmTrainingSchedule; targetKind = "team"; subProps = new[] { "Calendar", "TeamTraining" }; break;
+                case "training_create_custom": evId = InteropEventIDs.EventFmxCreateCustomTrainingSchedule; targetKind = "team"; subProps = new[] { "CustomTrainingSchedule", "TeamTraining" }; break;
+                case "training_save_custom": evId = InteropEventIDs.EventFmxSaveCustomTrainingSchedule; targetKind = "team"; subProps = new[] { "CustomTrainingSchedule", "TeamTraining" }; break;
+                case "training_delete_custom": evId = InteropEventIDs.EventFmxDeleteCustomTrainingSchedule; targetKind = "team"; subProps = new[] { "CustomTrainingSchedule", "TeamTraining" }; break;
+                case "training_bulk_intensity": evId = InteropEventIDs.EventFmxMultiplePlayerTrainingIntensityLevelChanged; targetKind = "team"; subProps = new[] { "PlayerTraining", "TeamTraining" }; break;
+                case "training_bulk_focus": evId = InteropEventIDs.EventFmxMultiplePlayerTrainingFocusChanged; targetKind = "team"; subProps = new[] { "PlayerTraining", "TeamTraining" }; break;
+                case "training_bulk_position": evId = InteropEventIDs.EventFmxMultiplePlayerTrainingPositionChanged; targetKind = "team"; subProps = new[] { "PlayerTraining", "TeamTraining" }; break;
+                case "training_bulk_oop": evId = InteropEventIDs.EventFmxMultiplePlayerOOPTrainingRoleChanged; targetKind = "team"; subProps = new[] { "PlayerTraining", "TeamTraining" }; break;
+                case "training_set_availability": evId = InteropEventIDs.EventFmxSetPlayerAvailability; targetKind = "person"; subProps = new[] { "PlayerTraining" }; break;
                 default:
                     onDone("{\"ok\":false,\"error\":\"Unsupported scouting event op\"}");
                     return;
@@ -755,21 +822,21 @@ namespace FM27StudioBridge
                 if (targetKind == "person" && !string.IsNullOrEmpty(refKey))
                 {
                     ResolveEntity("person", refKey, (pRef, _) =>
-                        SendTypedInteropEvent(evId, pRef ?? _cachedTeamRef ?? _cachedClubRef, payload, op, onDone));
+                        ResolveSubRefAndSendEvent(pRef ?? _cachedTeamRef ?? _cachedClubRef, subProps, evId, payload, op, onDone, probeGame));
                 }
                 else if (targetKind == "club")
                 {
                     if (!string.IsNullOrEmpty(clubRefKey))
-                        ResolveEntity("club", clubRefKey, (cRef, _) => SendTypedInteropEvent(evId, cRef ?? _cachedClubRef ?? _cachedTeamRef, payload, op, onDone));
+                        ResolveEntity("club", clubRefKey, (cRef, _) => ResolveSubRefAndSendEvent(cRef ?? _cachedClubRef ?? _cachedTeamRef, subProps, evId, payload, op, onDone, probeGame));
                     else
-                        SendTypedInteropEvent(evId, _cachedClubRef ?? _cachedTeamRef ?? GameReference.Instance, payload, op, onDone);
+                        ResolveSubRefAndSendEvent(_cachedClubRef ?? _cachedTeamRef ?? GameReference.Instance, subProps, evId, payload, op, onDone, probeGame);
                 }
                 else
                 {
                     if (!string.IsNullOrEmpty(teamRefKey))
-                        ResolveEntity("team", teamRefKey, (tRef, _) => SendTypedInteropEvent(evId, tRef ?? _cachedTeamRef ?? _cachedClubRef, payload, op, onDone));
+                        ResolveEntity("team", teamRefKey, (tRef, _) => ResolveSubRefAndSendEvent(tRef ?? _cachedTeamRef ?? _cachedClubRef, subProps, evId, payload, op, onDone, probeGame));
                     else
-                        SendTypedInteropEvent(evId, _cachedTeamRef ?? _cachedClubRef ?? GameReference.Instance, payload, op, onDone);
+                        ResolveSubRefAndSendEvent(_cachedTeamRef ?? _cachedClubRef ?? GameReference.Instance, subProps, evId, payload, op, onDone, probeGame);
                 }
             });
         }
@@ -812,18 +879,20 @@ namespace FM27StudioBridge
                     return;
             }
 
-            // 2. InteropEvents for Game World / Save / Inbox / Advice
+            // 2. InteropEvents for Game World / Save / Inbox / Advice (exact sub-reference resolution!)
             InteropEventIDs evId;
             string targetKind = "game";
+            string[] subProps = null;
+            bool probeGame = false;
             switch (op)
             {
-                case "mark_all_messages_read": evId = InteropEventIDs.EventFmxMarkAllHumanMessagesAsRead; targetKind = "manager"; break;
-                case "mark_all_messages_unread": evId = InteropEventIDs.EventFmxMarkAllHumanMessagesAsUnread; targetKind = "manager"; break;
+                case "mark_all_messages_read": evId = InteropEventIDs.EventFmxMarkAllHumanMessagesAsRead; targetKind = "manager"; subProps = new[] { "Portal", "Inbox" }; probeGame = true; break;
+                case "mark_all_messages_unread": evId = InteropEventIDs.EventFmxMarkAllHumanMessagesAsUnread; targetKind = "manager"; subProps = new[] { "Portal", "Inbox" }; probeGame = true; break;
                 case "continue_game": evId = InteropEventIDs.EventFmxContinueGame; targetKind = "game"; break;
                 case "force_continue_all": evId = InteropEventIDs.EventFmxForceContinueAll; targetKind = "game"; break;
                 case "break_processing": evId = InteropEventIDs.EventFmxBreakIntoProcessing; targetKind = "game"; break;
-                case "confirm_arrange_friendly": evId = InteropEventIDs.EventFmxConfirmArrangeFriendly; targetKind = "team"; break;
-                case "cancel_friendly": evId = InteropEventIDs.EventFmxCancelFriendly; targetKind = "team"; break;
+                case "confirm_arrange_friendly": evId = InteropEventIDs.EventFmxConfirmArrangeFriendly; targetKind = "team"; subProps = new[] { "ArrangeFriendly" }; probeGame = true; break;
+                case "cancel_friendly": evId = InteropEventIDs.EventFmxCancelFriendly; targetKind = "team"; subProps = new[] { "ArrangeFriendly" }; probeGame = true; break;
                 case "confirm_detail_levels": evId = InteropEventIDs.EventFmxConfirmDetailLevels; targetKind = "game"; break;
                 case "set_match_rules": evId = InteropEventIDs.EventFmxSetMatchRules; targetKind = "game"; break;
                 case "reset_iae_consumables": evId = InteropEventIDs.EventFmxDebugResetIAEConsumables; targetKind = "game"; break;
@@ -855,7 +924,7 @@ namespace FM27StudioBridge
                     : targetKind == "team" ? (_cachedTeamRef ?? _cachedClubRef ?? gameRef)
                     : targetKind == "club" ? (_cachedClubRef ?? _cachedTeamRef ?? gameRef)
                     : (gameRef ?? _cachedMgrRef ?? _cachedClubRef);
-                SendTypedInteropEvent(evId, target, payload, op, onDone);
+                ResolveSubRefAndSendEvent(target, subProps, evId, payload, op, onDone, probeGame);
             });
         }
     }

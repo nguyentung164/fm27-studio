@@ -3485,6 +3485,91 @@ namespace BridgeTests
             Check(!NativeActionsHelper.TryValidateWorldOp("fake_world", out _), "Rejects invalid world op");
 
             Check(BridgeController.IsNativeReadEndpointPath("/api/ram/tables/status"), "Read gate covers /api/ram/tables/status");
+
+            // 4. Deep JSON Wire-Format Round-Trip tests (exact frontend JSON -> MiniJson -> ParseExtendedRamBatchItems / NativeActionsHelper)
+            string wireClubJson = "{\"entityKind\":\"club\",\"items\":[{\"uid\":680,\"dbIndex\":0,\"field\":\"balance\",\"mode\":\"add\",\"value\":\"200000000\"},{\"uid\":680,\"field\":\"training_facilities\",\"mode\":\"set\",\"value\":\"20\"}],\"expectedSaveGuid\":7777}";
+            var parsedWireClub = MiniJson.ParseFlatObject(wireClubJson);
+            Check(WriteSafetyGuard.TryExtractExpectedSaveGuid(wireClubJson, out int extractedGuid) && extractedGuid == 7777, "Wire JSON extracts expectedSaveGuid alongside nested items[]");
+            var parsedClubItems = BridgeController.ParseExtendedRamBatchItems(parsedWireClub, ExtendedRamEntityKind.Club);
+            Equal(2, parsedClubItems.Count, "Parsed 2 nested items[] from wireClubJson");
+            Equal(680L, parsedClubItems[0].Uid, "Item[0] uid == 680");
+            Equal(0, parsedClubItems[0].DbIndex, "Item[0] dbIndex == 0");
+            Equal("balance", parsedClubItems[0].Field, "Item[0] field == balance");
+            Equal("add", parsedClubItems[0].Mode, "Item[0] mode == add");
+            Equal("200000000", parsedClubItems[0].Value, "Item[0] value == 200000000");
+            Equal("training_facilities", parsedClubItems[1].Field, "Item[1] field == training_facilities");
+
+            // Shorthand uids[] + mode:"read" expands to ALL canonical fields!
+            string wireShorthandRead = "{\"entityKind\":\"stadium\",\"uid\":900,\"mode\":\"read\"}";
+            var parsedStadRead = BridgeController.ParseExtendedRamBatchItems(MiniJson.ParseFlatObject(wireShorthandRead), ExtendedRamEntityKind.Stadium);
+            Equal(6, parsedStadRead.Count, "Shorthand stadium read expands to all 6 verified fields");
+            Check(parsedStadRead.All(x => x.Uid == 900 && x.Mode == "read"), "All expanded stadium items have uid=900, mode=read");
+
+            // Shorthand uids[] bulk rejuvenate for person_ext
+            string wireBulkRejuv = "{\"uids\":[1001,1002,1003],\"field\":\"dob_year\",\"mode\":\"add\",\"value\":\"2\",\"expectedSaveGuid\":999}";
+            var parsedRejuv = BridgeController.ParseExtendedRamBatchItems(MiniJson.ParseFlatObject(wireBulkRejuv), ExtendedRamEntityKind.PersonExt);
+            Equal(3, parsedRejuv.Count, "Bulk person_ext uids[] parsed 3 items");
+            Equal(1003L, parsedRejuv[2].Uid, "Bulk person_ext last uid == 1003");
+            Equal("dob_year", parsedRejuv[2].Field, "Bulk person_ext field == dob_year");
+            Equal("add", parsedRejuv[2].Mode, "Bulk person_ext mode == add");
+
+            // refKeys[] JSON array parsing in NativeActionsHelper
+            string wireBatchAct = "{\"op\":\"debug_scout_player\",\"refKeys\":[\"p_1001\",\"p_db_5_1002\",\"p_1003\"]}";
+            var parsedBatchAct = MiniJson.ParseFlatObject(wireBatchAct);
+            var parsedRefKeys = NativeActionsHelper.ParseStringListRaw(parsedBatchAct["refKeys"]);
+            Equal(3, parsedRefKeys.Count, "NativeActionsHelper parsed 3 refKeys from JSON array");
+            Equal("p_db_5_1002", parsedRefKeys[1], "NativeActionsHelper preserved refKeys[1] exactly");
+
+            // Test ActualNonPlayer (vbptrOff = 0x00) & corrupted DOB sanity rejection!
+            long npFullObj = heap + 0x9000;
+            long npPersonSub = npFullObj + 0x100;
+            long npActualPersonSub = npFullObj + 0x180;
+            long npVt = modBase + 0x4400;
+            long npCol = modBase + 0x4500;
+            long npVbTable = modBase + 0x4600;
+            layout.ActualNonPlayerTypeDescRva = 0x3100;
+            mem.PutInt32(new IntPtr(npCol + 0), 1);
+            mem.PutInt32(new IntPtr(npCol + 4), 0x100);
+            mem.PutInt32(new IntPtr(npCol + 12), (int)layout.ActualNonPlayerTypeDescRva);
+            mem.PutInt64(new IntPtr(npVt - 8), npCol);
+            mem.PutInt32(new IntPtr(npVbTable + 8), 0x180); // delta from vbptr(fullObj+0) to actualPerson(fullObj+0x180)
+            mem.PutInt64(new IntPtr(npFullObj + 0x00), npVbTable);
+            mem.PutInt64(new IntPtr(npPersonSub), npVt);
+            mem.WriteInt16(new IntPtr(npActualPersonSub + 0x60), 45);
+            mem.WriteInt16(new IntPtr(npActualPersonSub + 0x62), 1978);
+            mem.WriteInt16(new IntPtr(npActualPersonSub + 0x10C), 12);
+            var resolvedNp = new ResolvedPersonRam
+            {
+                PersonPtr = new IntPtr(npPersonSub),
+                FullObjPtr = new IntPtr(npFullObj),
+                RamClass = PersonRamClass.ActualNonPlayer,
+                SubObjOffset = 0x100
+            };
+            Check(engine.TryResolveActualPersonSubObj(resolvedNp, out IntPtr resolvedNpAp, out string npApErr)
+                && resolvedNpAp.ToInt64() == npActualPersonSub,
+                "ActualNonPlayer vbptr(+0x00)+vbtable[2] resolves ACTUAL_PERSON cleanly", npApErr);
+
+            // Corrupt dobYear to 9999 -> sanity gate MUST refuse!
+            mem.WriteInt16(new IntPtr(npActualPersonSub + 0x62), 9999);
+            Check(!engine.TryResolveActualPersonSubObj(resolvedNp, out _, out string badDobErr)
+                && badDobErr.Contains("actual_person_dob_sanity_failed"),
+                "Sanity gate blocks corrupted dobYear=9999 before any read/write", badDobErr);
+
+            // Test SerializeExtendedBatchJson produces valid JSON with expected fields
+            string serJson = HybridRamEngine.SerializeExtendedBatchJson(clubSum);
+            Check(serJson.Contains("\"ok\":true") && serJson.Contains("\"entityKind\":\"club\"") && serJson.Contains("\"applied\":3"),
+                "SerializeExtendedBatchJson includes ok, entityKind, applied");
+
+            // Test BuildExtendedTablesStatusJson includes all 5 tables and supportedFields
+            string statusJson = engine.BuildExtendedTablesStatusJson();
+            Check(statusJson.Contains("\"person\":{\"ready\":true,\"count\":1")
+                && statusJson.Contains("\"club\":{\"ready\":true,\"count\":1")
+                && statusJson.Contains("\"nation\":{\"ready\":true,\"count\":1")
+                && statusJson.Contains("\"stadium\":{\"ready\":true,\"count\":1")
+                && statusJson.Contains("\"competition\":{\"ready\":true,\"count\":1")
+                && statusJson.Contains("\"youth_rating\"")
+                && statusJson.Contains("\"undersoil_heating\""),
+                "BuildExtendedTablesStatusJson reports all 5 tables ready with supportedFields");
         }
     }
 }
