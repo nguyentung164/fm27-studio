@@ -8335,7 +8335,7 @@ namespace FM27StudioBridge
             return props;
         }
 
-        private (long uid, string json, bool isBoard) BuildStaffParsedEntry(
+        private (long uid, string json, bool isBoard, bool usedRam) BuildStaffParsedEntry(
             int idx,
             InteropReference pref,
             bool isBoard,
@@ -8411,9 +8411,9 @@ namespace FM27StudioBridge
             if (uid > 0 || !string.IsNullOrEmpty(name))
             {
                 string json = $"{{\"refKey\":{MiniJson.Esc(refKey)},\"uid\":{MiniJson.Num(uid)},\"name\":{MiniJson.Esc(name)},\"age\":{MiniJson.Num(age)},\"nationality\":{MiniJson.Esc(nat)},\"job\":{MiniJson.Esc(job)},\"ca\":{MiniJson.Num(ca)},\"pa\":{MiniJson.Num(pa)},\"reputation\":{MiniJson.Num(rep)},\"wage\":{MiniJson.Num(wage)},\"isBoard\":{(isBoard ? "true" : "false")},\"coaching\":{coachingJson}}}";
-                return (uid, json, isBoard);
+                return (uid, json, isBoard, ramSnap != null);
             }
-            return (0, null, isBoard);
+            return (0, null, isBoard, false);
         }
 
         // ==================== /api/staff ====================
@@ -8453,9 +8453,8 @@ namespace FM27StudioBridge
                         bool useRamTurbo = _ramEngine != null && _ramEngine.IsReady;
                         var liteProps = useRamTurbo ? new List<string>(StaffLiteMetaProps) : null;
                         List<string> fullProps = useRamTurbo ? null : BuildStaffFullPropList();
-                        int ramHits = 0;
 
-                        var parsed = new (long uid, string json, bool isBoard)[snapshot.Count];
+                        var parsed = new (long uid, string json, bool isBoard, bool usedRam)[snapshot.Count];
                         int rem = snapshot.Count;
 
                         Action finishStaffItem = () =>
@@ -8465,6 +8464,7 @@ namespace FM27StudioBridge
                                 sw.Stop();
                                 var seenUids = new HashSet<long>();
                                 var deduped = new List<string>(parsed.Length);
+                                int finalRamHits = 0;
                                 // Prefer board flag if same person appears in both StaffAllList and BoardMembers
                                 var boardUids = new HashSet<long>();
                                 for (int j = 0; j < parsed.Length; j++)
@@ -8482,8 +8482,8 @@ namespace FM27StudioBridge
                                         if (!seenUids.Add(p.uid)) continue;
                                     }
                                     deduped.Add(p.json);
+                                    if (p.usedRam) finalRamHits++;
                                 }
-                                int finalRamHits = Volatile.Read(ref ramHits);
                                 string ramJson = $"{{\"used\":{(finalRamHits > 0 ? "true" : "false")},\"ramHits\":{MiniJson.Num(finalRamHits)},\"total\":{MiniJson.Num(deduped.Count)},\"elapsedMs\":{MiniJson.Num(sw.ElapsedMilliseconds)}}}";
                                 onDone($"{{\"ok\":true,\"count\":{MiniJson.Num(deduped.Count)},\"ramTurbo\":{ramJson},\"staff\":[{string.Join(",", deduped)}]}}");
                             }
@@ -8514,7 +8514,6 @@ namespace FM27StudioBridge
                                         if (_ramEngine != null && _ramEngine.IsReady && uid > 0
                                             && _ramEngine.TryReadStaffCoachingRam(dbIdx, uid, out var ramSnap))
                                         {
-                                            Interlocked.Increment(ref ramHits);
                                             parsed[idx] = BuildStaffParsedEntry(idx, item.pref, item.isBoard, vals, ramSnap);
                                         }
                                         else
