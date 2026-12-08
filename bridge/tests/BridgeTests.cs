@@ -111,6 +111,7 @@ namespace BridgeTests
             TestHttpBindRetryCoordinator();
             TestSearchBucketQuotaHelper();
             TestGenderFlagHelper();
+            TestGameToolsAndExtendedDbTables();
             TestGamePluginRealPeSelfResolution();
 
             Console.WriteLine($"BridgeTests summary: {_passed} passed, {_failed} failed (total {_passed + _failed})");
@@ -3137,6 +3138,70 @@ namespace BridgeTests
             Check(!GenderFlagHelper.MatchesSimilarGender(true, false, null), "Similar default rejects female for male source");
             Check(GenderFlagHelper.MatchesSimilarGender(true, true, "same"), "Similar 'same' matches female->female");
             Check(GenderFlagHelper.MatchesSimilarGender(true, false, "all"), "Similar 'all' allows cross-gender when requested");
+        }
+
+        private static void TestGameToolsAndExtendedDbTables()
+        {
+            // All 29 FM.UI.DatabaseTableType tables exposed
+            Equal(29, BargainsHelper.ExtendedTables.Length, "ExtendedTables exposes all 29 DatabaseTableType tables");
+            var seenTt = new HashSet<int>();
+            foreach (var t in BargainsHelper.ExtendedTables)
+                Check(seenTt.Add(t.TableType), $"Unique DatabaseTableType {t.TableType} ({t.Key})");
+            Check(seenTt.Contains(24), "ExtendedTables includes Team (24)");
+            Check(seenTt.Contains(47), "ExtendedTables includes LocalRegion (47)");
+            Check(seenTt.Contains(41), "ExtendedTables includes CurrencyRecord (41)");
+            Check(seenTt.Contains(14), "ExtendedTables includes PlayingHistory (14)");
+            Check(seenTt.Contains(26), "ExtendedTables includes CompHistory (26)");
+
+            // Dual-role Player-Coach detection
+            Check(GameToolsHelper.HasStaffAbilities(120, 150), "HasStaffAbilities true when NCA/NPA > 0");
+            Check(!GameToolsHelper.HasStaffAbilities(0, 0), "HasStaffAbilities false when both 0");
+            Check(GameToolsHelper.ShouldLoadStaffSections(true, 110, 140), "Player-Coach loads StaffDetailsSections");
+            Check(!GameToolsHelper.ShouldLoadStaffSections(true, 0, 0), "Pure Player skips StaffDetailsSections");
+            Check(GameToolsHelper.ShouldLoadStaffSections(false, 0, 0), "Staff always loads StaffDetailsSections");
+
+            // Forced Results validation
+            Check(GameToolsHelper.TryValidateForcedScore("3", out int s3, out _) && s3 == 3, "Valid score 3");
+            Check(GameToolsHelper.TryValidateForcedScore("0", out int s0, out _) && s0 == 0, "Valid score 0");
+            Check(!GameToolsHelper.TryValidateForcedScore("-1", out _, out _), "Rejects negative score");
+            Check(!GameToolsHelper.TryValidateForcedScore("99", out _, out _), "Rejects out-of-range score");
+            Check(GameToolsHelper.TryValidateForcedResultOp("add", out var opAdd) && opAdd == "add", "ForcedResult op add");
+            Check(GameToolsHelper.TryValidateForcedResultOp("remove", out _), "ForcedResult op remove");
+            Check(!GameToolsHelper.TryValidateForcedResultOp("drop_db", out _), "Rejects unknown ForcedResult op");
+
+            // Store, Tactics, Dynamics, Finances, Training, Shortlists, Leagues ops
+            Check(GameToolsHelper.TryValidateStoreOp("unlock_all_achievements", out _), "Store op unlock_all_achievements");
+            Check(GameToolsHelper.TryValidateTacticsEditOp("quick_pick_best_xi", out _), "Tactics op quick_pick_best_xi");
+            Check(GameToolsHelper.TryValidateTacticsEditOp("set_piece_auto_takers", out _), "Tactics op set_piece_auto_takers");
+            Check(GameToolsHelper.TryValidateDynamicsEditOp("add_mentoring_group", out _), "Dynamics op add_mentoring_group");
+            Check(GameToolsHelper.TryValidateFinancesEditOp("adjust_budget", out _), "Finances op adjust_budget");
+            Check(GameToolsHelper.TryValidateFinancesEditOp("cancel_affiliate", out _), "Finances op cancel_affiliate");
+            Check(GameToolsHelper.TryValidateTrainingActionOp("copy_week", out _), "Training op copy_week");
+            Check(GameToolsHelper.TryValidateShortlistOp("create", out _), "Shortlist op create");
+            Check(GameToolsHelper.TryValidateLeagueOp("add_league", out _), "League op add_league");
+            Check(GameToolsHelper.TryValidateLeagueOp("edit_manager_appearance", out _), "League op edit_manager_appearance");
+            Equal(182, GameToolsHelper.ClampYouthPa(0), "ClampYouthPa default 182");
+            Equal(200, GameToolsHelper.ClampYouthPa(250), "ClampYouthPa cap 200");
+            Equal(100, GameToolsHelper.ClampSliderPct(125.4), "ClampSliderPct cap 100");
+            Equal(0, GameToolsHelper.ClampSliderPct(-12.0), "ClampSliderPct floor 0");
+
+            // Route safety verification
+            Check(BridgeController.IsNativeReadEndpointPath("/api/forced-results"), "Read gate covers /api/forced-results");
+            Check(BridgeController.IsNativeReadEndpointPath("/api/store"), "Read gate covers /api/store");
+            Check(BridgeController.IsNativeReadEndpointPath("/api/club/extras"), "Read gate covers /api/club/extras");
+
+            // YouthBoost & Interactive Edit RAM specs resolve cleanly against RamFieldRegistry
+            Check(RamFieldRegistry.Resolve("PlayerAttributeSections", "attributes", "player_pa", PersonRamClass.ActualPlayer) != null, "YouthBoost RAM resolves player_pa");
+            Check(RamFieldRegistry.Resolve("PlayerAttributeSections", "attributes", "determination", PersonRamClass.ActualPlayer) != null, "YouthBoost RAM resolves determination");
+            Check(RamFieldRegistry.Resolve("Sections", "details", "professionalism", PersonRamClass.ActualPlayer) != null, "YouthBoost RAM resolves professionalism");
+            Check(RamFieldRegistry.Resolve("Sections", "details", "ambition", PersonRamClass.ActualPlayer) != null, "YouthBoost RAM resolves ambition");
+            Check(RamFieldRegistry.Resolve("PlayerAttributeSections", "attributes", "consistency", PersonRamClass.ActualPlayer) != null, "YouthBoost RAM resolves consistency");
+            Check(RamFieldRegistry.Resolve("PlayerAttributeSections", "attributes", "important matches", PersonRamClass.ActualPlayer) != null, "YouthBoost RAM resolves important matches");
+            Check(RamFieldRegistry.Resolve("PlayerAttributeSections", "attributes", "natural fitness", PersonRamClass.ActualPlayer) != null, "Freeze Preset RAM resolves natural fitness");
+            Check(RamFieldRegistry.Resolve("PlayerAttributeSections", "fitness", "condition", PersonRamClass.ActualPlayer) != null, "LiveMatch RAM resolves condition");
+            Check(RamFieldRegistry.Resolve("PlayerAttributeSections", "fitness", "sharpness", PersonRamClass.ActualPlayer) != null, "LiveMatch RAM resolves sharpness");
+            Check(RamFieldRegistry.Resolve("PlayerAttributeSections", "fitness", "fatigue", PersonRamClass.ActualPlayer) != null, "LiveMatch RAM resolves fatigue");
+            Check(RamFieldRegistry.Resolve("PlayerAttributeSections", "fitness", "morale", PersonRamClass.ActualPlayer) != null, "LiveMatch RAM resolves morale");
         }
 
         private static void TestGamePluginRealPeSelfResolution()

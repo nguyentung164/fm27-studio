@@ -56,6 +56,7 @@ import {
   type PresetDisplayItem,
 } from "../utils/presets";
 import { matchesQuery, normalizeSearch } from "../utils/text";
+import { HiddenToolsSection } from "./HiddenToolsSection";
 
 export interface QuickActionsViewProps {
   onRunQuickAction: (action: string, target: string, label: string) => Promise<void>;
@@ -1754,6 +1755,19 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
           </div>
         </section>
       ))}
+
+      {/* Hidden FM27 Tools: Run To Date, Store Unlocks, Leagues, Manager, Training & Golden Generation */}
+      {(activeCategory === "all" ||
+        activeCategory === "admin" ||
+        activeCategory === "game") && (
+        <HiddenToolsSection
+          dark={dark}
+          connected={Boolean(connected)}
+          readOnlyMode={Boolean(readOnlyMode)}
+          gameDate={status?.gameDate}
+          onToast={onToast}
+        />
+      )}
 
       {/* Compact Presets Section */}
       {showPresetsSection && hasVisiblePresets && (

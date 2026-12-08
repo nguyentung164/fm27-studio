@@ -34,6 +34,7 @@ import {
   Zap,
 } from "lucide-react";
 import { GameAvatar } from "./GameAvatar";
+import { bridgeApi } from "../api";
 import type {
   PresetItem,
   SquadPlayer,
@@ -1352,6 +1353,27 @@ export const SquadView: React.FC<SquadViewProps> = ({
       window.removeEventListener("scroll", onScroll, true);
     };
   }, [activeStaffDockMenu]);
+
+  const [editingNumberRefKey, setEditingNumberRefKey] = useState<string | null>(null);
+  const [editingNumberDraft, setEditingNumberDraft] = useState<string>("");
+  const [savingNumberRefKey, setSavingNumberRefKey] = useState<string | null>(null);
+
+  const commitSquadNumberEdit = async (p: SquadPlayer) => {
+    const parsed = parseInt(editingNumberDraft.trim(), 10);
+    setEditingNumberRefKey(null);
+    if (!connected || !Number.isFinite(parsed) || parsed < 1 || parsed > 99 || parsed === p.squadNumber) {
+      return;
+    }
+    setSavingNumberRefKey(p.refKey);
+    try {
+      const res = await bridgeApi.setSquadNumber(p.refKey, parsed);
+      if (res.ok) {
+        onRefresh();
+      }
+    } finally {
+      setSavingNumberRefKey(null);
+    }
+  };
 
   const injuredCount = useMemo(
     () => squad.filter((p) => isPlayerInjured(p)).length,
@@ -4315,6 +4337,66 @@ export const SquadView: React.FC<SquadViewProps> = ({
                             </button>
                           );
                         })}
+
+                        <div className="px-2.5 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider ink-muted">
+                          Đăng ký, Số áo &amp; Tập luyện
+                        </div>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          disabled={!connected || massBusy}
+                          onClick={() => {
+                            setTeamMenuOpen(false);
+                            void handleQuickAction(
+                              "TeamContainerAllowSquadRegistrationAnytime",
+                              "club",
+                              "Mở khóa Đăng ký đội hình mọi lúc"
+                            );
+                          }}
+                          className="w-full text-left px-2.5 py-1.5 rounded-[10px] row-interactive ink-primary text-[11.5px] font-semibold cursor-pointer disabled:opacity-50"
+                        >
+                          Đăng ký đội hình mọi lúc
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          disabled={!connected || massBusy}
+                          onClick={() => {
+                            setTeamMenuOpen(false);
+                            void handleQuickAction(
+                              "TeamContainerAllowSquadNumbersAnytime",
+                              "club",
+                              "Mở khóa Đổi số áo mọi lúc"
+                            );
+                          }}
+                          className="w-full text-left px-2.5 py-1.5 rounded-[10px] row-interactive ink-primary text-[11.5px] font-semibold cursor-pointer disabled:opacity-50"
+                        >
+                          Đổi số áo mọi lúc
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          disabled={!connected || massBusy}
+                          onClick={() => {
+                            setTeamMenuOpen(false);
+                            void bridgeApi.runTrainingAction("recommended_intensity");
+                          }}
+                          className="w-full text-left px-2.5 py-1.5 rounded-[10px] row-interactive ink-primary text-[11.5px] font-semibold cursor-pointer disabled:opacity-50"
+                        >
+                          Tối ưu cường độ tập luyện
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          disabled={!connected || massBusy}
+                          onClick={() => {
+                            setTeamMenuOpen(false);
+                            void bridgeApi.runTrainingAction("auto_training_focus");
+                          }}
+                          className="w-full text-left px-2.5 py-1.5 rounded-[10px] row-interactive ink-primary text-[11.5px] font-semibold cursor-pointer disabled:opacity-50"
+                        >
+                          Tự động chọn Focus tập cá nhân
+                        </button>
                       </div>
                     </div>
                   )}
@@ -4931,10 +5013,53 @@ export const SquadView: React.FC<SquadViewProps> = ({
                           </button>
                         </td>
 
-                        {/* Squad Number */}
+                        {/* Squad Number (Inline Editable) */}
                         {showPlayerCol("squadNumber") && (
-                          <td className="py-1.5 px-1.5 text-[11.5px] font-semibold tabular-nums ink-secondary whitespace-nowrap">
-                            {p.squadNumber > 0 ? p.squadNumber : "—"}
+                          <td
+                            className="py-1.5 px-1.5 text-[11.5px] font-semibold tabular-nums ink-secondary whitespace-nowrap"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {editingNumberRefKey === p.refKey ? (
+                              <input
+                                type="number"
+                                min={1}
+                                max={99}
+                                autoFocus
+                                value={editingNumberDraft}
+                                onChange={(e) => setEditingNumberDraft(e.target.value)}
+                                onBlur={() => void commitSquadNumberEdit(p)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    e.preventDefault();
+                                    void commitSquadNumberEdit(p);
+                                  } else if (e.key === "Escape") {
+                                    setEditingNumberRefKey(null);
+                                  }
+                                }}
+                                className="w-10 h-6 surface-well rounded-md px-1 text-center text-[11px] font-bold ink-primary outline-none tabular-nums"
+                              />
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={!connected || savingNumberRefKey === p.refKey}
+                                title={connected ? "Bấm để đổi số áo (1-99)" : undefined}
+                                onClick={() => {
+                                  setEditingNumberRefKey(p.refKey);
+                                  setEditingNumberDraft(
+                                    p.squadNumber > 0 ? String(p.squadNumber) : ""
+                                  );
+                                }}
+                                className="min-w-[24px] h-6 px-1 rounded-md hover:surface-elevated hover:text-accent transition inline-flex items-center justify-center cursor-pointer disabled:opacity-50"
+                              >
+                                {savingNumberRefKey === p.refKey ? (
+                                  <Loader2 className="w-3 h-3 animate-spin text-accent" />
+                                ) : p.squadNumber > 0 ? (
+                                  p.squadNumber
+                                ) : (
+                                  "—"
+                                )}
+                              </button>
+                            )}
                           </td>
                         )}
 

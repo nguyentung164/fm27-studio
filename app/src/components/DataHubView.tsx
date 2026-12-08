@@ -21,7 +21,8 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
-import type { SquadPlayer } from "../types";
+import type { RamDirectBatchEdit, SquadPlayer } from "../types";
+import { bridgeApi } from "../api";
 import { ClubCrest, GameAvatar } from "./GameAvatar";
 import {
   buildFallbackDataHubFromSquad,
@@ -350,6 +351,58 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
     () => computePlayerFinishingDelta(data.playerAnalytics),
     [data.playerAnalytics]
   );
+
+  const [boostBusy, setBoostBusy] = useState<string | null>(null);
+  const [boostMsg, setBoostMsg] = useState<string | null>(null);
+
+  const handleDataHubRamBoost = async (mode: "underperformers" | "all_sharp_morale") => {
+    if (!connected || boostBusy) return;
+    const edits: RamDirectBatchEdit[] = [];
+    if (mode === "underperformers") {
+      const targets = data.playerAnalytics.filter(
+        (p) => p.uid > 0 && (p.goals - p.xg < -0.15 || p.avgRating < 6.85)
+      );
+      const list = targets.length > 0 ? targets : data.playerAnalytics.slice(0, 12);
+      for (const p of list) {
+        if (!p.uid || p.uid <= 0) continue;
+        edits.push(
+          { key: `dh_${p.uid}_fin`, uid: p.uid, refKey: p.refKey, sectionGroup: "PlayerAttributeSections", path: "attributes", name: "finishing", mode: "enforce_min", value: "16" },
+          { key: `dh_${p.uid}_comp`, uid: p.uid, refKey: p.refKey, sectionGroup: "PlayerAttributeSections", path: "attributes", name: "composure", mode: "enforce_min", value: "16" },
+          { key: `dh_${p.uid}_mor`, uid: p.uid, refKey: p.refKey, sectionGroup: "PlayerAttributeSections", path: "fitness", name: "morale", mode: "set", value: "20" }
+        );
+      }
+    } else {
+      for (const p of squad) {
+        if (!p.uid || p.uid <= 0) continue;
+        edits.push(
+          { key: `dh_${p.uid}_sh`, uid: p.uid, refKey: p.refKey, sectionGroup: "PlayerAttributeSections", path: "fitness", name: "sharpness", mode: "set", value: "10000" },
+          { key: `dh_${p.uid}_mor`, uid: p.uid, refKey: p.refKey, sectionGroup: "PlayerAttributeSections", path: "fitness", name: "morale", mode: "set", value: "20" }
+        );
+      }
+    }
+    if (edits.length === 0) return;
+    setBoostBusy(mode);
+    setBoostMsg(null);
+    try {
+      const res = await bridgeApi.ramDirectBatch(edits);
+      const writtenCount = new Set(
+        (res.results ?? [])
+          .filter((r) => r.written)
+          .map((r) => r.key.split("_")[1] || r.key)
+      ).size;
+      setBoostMsg(
+        res.ok && res.applied > 0
+          ? mode === "underperformers"
+            ? `Đã nâng Dứt điểm ≥16, Bình tĩnh ≥16 & Tinh thần Max cho ${writtenCount} cầu thủ qua RAM!`
+            : `Đã kéo Sharpness 100% & Morale Max cho ${writtenCount} cầu thủ qua RAM!`
+          : res.error || "RAM Turbo chưa sẵn sàng hoặc đang ở chế độ Chỉ đọc."
+      );
+    } catch (e) {
+      setBoostMsg(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBoostBusy(null);
+    }
+  };
 
   const filteredSortedPlayers = useMemo(() => {
     const q = playerSearch.trim().toLowerCase();
@@ -1147,6 +1200,48 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
               )}
             </div>
           </div>
+
+          {/* Interactive RAM Performance Intervention Bar */}
+          {connected && (
+            <div className="surface-card rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-bold uppercase tracking-wider ink-muted mr-1">
+                  Can thiệp hiệu suất (RAM):
+                </span>
+                <button
+                  type="button"
+                  disabled={Boolean(boostBusy)}
+                  onClick={() => void handleDataHubRamBoost("underperformers")}
+                  className="btn-primary h-7.5 px-3 rounded-lg text-[11px] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
+                >
+                  {boostBusy === "underperformers" ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3 h-3" />
+                  )}
+                  <span>Buff nhóm dứt điểm kém xG (Fin/Comp ≥16 + Morale)</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={Boolean(boostBusy) || squad.length === 0}
+                  onClick={() => void handleDataHubRamBoost("all_sharp_morale")}
+                  className="btn-tonal h-7.5 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
+                >
+                  {boostBusy === "all_sharp_morale" ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Flame className="w-3 h-3 text-emerald-400" />
+                  )}
+                  <span>Max Độ sắc bén &amp; Tinh thần cả đội</span>
+                </button>
+              </div>
+              {boostMsg && (
+                <span className="text-[11px] font-semibold text-accent">
+                  {boostMsg}
+                </span>
+              )}
+            </div>
+          )}
 
           {/* Interactive SVG Scatter Plot (xG vs Goals) */}
           <div className="surface-card rounded-2xl p-5">

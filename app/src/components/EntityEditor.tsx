@@ -39,6 +39,7 @@ import {
   X,
 } from "lucide-react";
 import { GameAvatar } from "./GameAvatar";
+import { bridgeApi } from "../api";
 import type {
   DbSearchResult,
   DevSnapshot,
@@ -366,6 +367,60 @@ const PLAYER_EXTENDED_ACTIONS: ExtendedActionDef[] = [
     action: "PersonSendOnIntensiveLanguageCourse",
     label: "Gửi học ngôn ngữ",
     hint: "Cử cầu thủ học khóa ngôn ngữ cấp tốc để hòa nhập nhanh hơn",
+    canonical: true,
+  },
+  {
+    action: "PersonTrainingFocus",
+    label: "Đổi Focus tập luyện cá nhân",
+    hint: "Mở thiết lập bài tập bổ sung (Additional Focus) trong FM27",
+    canonical: true,
+  },
+  {
+    action: "PersonTrainingOOPRole",
+    label: "Đổi Focus Không bóng (OOP)",
+    hint: "Thiết lập vai trò tập luyện khi không có bóng (Out of Possession)",
+    canonical: true,
+  },
+  {
+    action: "PersonTrainingNewPosition",
+    label: "Ép học vị trí mới",
+    hint: "Kích hoạt đào tạo vị trí thi đấu mới cho cầu thủ",
+    canonical: true,
+  },
+  {
+    action: "PersonTrainingNewPreferredMove",
+    label: "Ép học Trait / PPM mới",
+    hint: "Kích hoạt huấn luyện kỹ năng đặc biệt (Player Trait / Preferred Move)",
+    canonical: true,
+  },
+  {
+    action: "PlayerFootednessTraitTraining",
+    label: "Tập luyện chân không thuận",
+    hint: "Rèn luyện cải thiện chân không thuận cho cầu thủ",
+    canonical: true,
+  },
+  {
+    action: "PlayerAskStaffToSuggestPlayerTraitTraining",
+    label: "Hỏi BHL gợi ý Trait / PPM",
+    hint: "Yêu cầu ban huấn luyện đề xuất kỹ năng đặc biệt phù hợp",
+    canonical: true,
+  },
+  {
+    action: "PersonTrainingIntensityRest",
+    label: "Giảm cường độ tập / Nghỉ ngơi",
+    hint: "Điều chỉnh cường độ tập cá nhân để tránh quá tải",
+    canonical: true,
+  },
+  {
+    action: "PersonRestTrainingSchedule",
+    label: "Cho nghỉ tập 1 tuần",
+    hint: "Tạm cho cầu thủ nghỉ tập phục hồi thể lực nhanh",
+    canonical: true,
+  },
+  {
+    action: "PersonCancelRestTrainingSchedule",
+    label: "Hủy nghỉ tập",
+    hint: "Đưa cầu thủ quay lại lịch tập luyện bình thường",
     canonical: true,
   },
   {
@@ -821,6 +876,11 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   const tableCount = entity?.tables?.length ?? 0;
   const hasTables = tableCount > 0;
   const hasStatsTab = Boolean(isPlayer && onLoadPersonStats);
+  const hasPlayerStaffTab = Boolean(
+    isPlayer &&
+      (entity?.isStaff ||
+        entity?.fields.some((f) => f.group === "StaffDetailsSections"))
+  );
 
   const isGk = useMemo(() => (entity ? isGoalkeeperEntity(entity) : false), [entity]);
 
@@ -877,6 +937,16 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         { id: "positions", key: "positions", label: "Vị trí", title: "Vị trí & 2 Chân" },
         { id: "traits", key: "traits", label: "Thể lực", title: "Thể lực & Traits" },
         { id: "details", key: "details", label: "Hồ sơ", title: "Hồ sơ & Hợp đồng" },
+        ...(hasPlayerStaffTab
+          ? [
+              {
+                id: "staff",
+                key: "staff",
+                label: "Nhân sự (HLV)",
+                title: "Chỉ số HLV (Cầu thủ kiêm HLV)",
+              },
+            ]
+          : []),
         ...(hasStatsTab
           ? [{ id: "stats", key: "stats", label: "Mùa giải", title: "Thống kê mùa giải" }]
           : []),
@@ -902,6 +972,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     isGk,
     hasTables,
     hasStatsTab,
+    hasPlayerStaffTab,
   ]);
 
   const [subTab, setSubTab] = useState<string>(() => {
@@ -922,6 +993,8 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   const [copiedUid, setCopiedUid] = useState(false);
   const [runningAction, setRunningAction] = useState<string | null>(null);
   const [restoringAll, setRestoringAll] = useState(false);
+  const [boostingYouth, setBoostingYouth] = useState(false);
+  const [youthBoostMsg, setYouthBoostMsg] = useState<string | null>(null);
   const [scrubPreview, setScrubPreview] = useState<{ fieldId: string; value: number } | null>(null);
 
   // Smooth range slider drag state (commits ONE undo step on release!)
@@ -1178,6 +1251,8 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     setYouthIntake(null);
     setYouthIntakeError(null);
     setYouthIntakeLoading(false);
+    setYouthBoostMsg(null);
+    setBoostingYouth(false);
     youthIntakeLoadedRefKeyRef.current = null;
     youthIntakeInFlightKeyRef.current = null;
     youthIntakeSeqRef.current += 1;
@@ -1827,6 +1902,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   // Key header metrics (live reflecting drafts — strictly ability200, never Staff Judging!)
   const caField = entity.fields.find((f) => {
     if (f.semanticType !== "ability200") return false;
+    if (isPlayer && f.group === "StaffDetailsSections") return false;
     const n = normalizeSearch(f.name);
     if (/\b(danh gia|judg\w*)\b/i.test(n)) return false;
     return (
@@ -1838,6 +1914,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
 
   const paField = entity.fields.find((f) => {
     if (f.semanticType !== "ability200") return false;
+    if (isPlayer && f.group === "StaffDetailsSections") return false;
     const n = normalizeSearch(f.name);
     if (/\b(danh gia|judg\w*)\b/i.test(n)) return false;
     return (
@@ -5530,6 +5607,28 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                     )}
                   </span>
 
+                  {/* Dual-role Player-Coach / Player-Manager Staff CA/PA pill */}
+                  {isPlayer &&
+                    entity.isStaff &&
+                    ((entity.staffCa ?? 0) > 0 || (entity.staffPa ?? 0) > 0) && (
+                      <button
+                        type="button"
+                        onClick={() => setSubTab("staff")}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold tabular-nums cursor-pointer transition hover:brightness-110 ${
+                          dark
+                            ? "bg-violet-500/16 text-violet-300"
+                            : "bg-violet-500/12 text-violet-700"
+                        }`}
+                        title="Cầu thủ kiêm HLV — bấm để mở tab Nhân sự (HLV)"
+                      >
+                        <span>Kiêm HLV</span>
+                        <span className="opacity-70">CA</span>
+                        <span className="font-bold">{entity.staffCa ?? 0}</span>
+                        <span className="opacity-70">· PA</span>
+                        <span className="font-bold">{entity.staffPa ?? 0}</span>
+                      </button>
+                    )}
+
                   {/* Copyable UID Pill */}
                   <button
                     type="button"
@@ -7432,20 +7531,63 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={!connected || youthIntakeLoading}
-                    onClick={() => void loadYouthIntake(entity.refKey)}
-                    className="btn-tonal inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
-                  >
-                    <RefreshCw
-                      className={`w-3.5 h-3.5 ${
-                        youthIntakeLoading ? "animate-spin text-accent" : ""
-                      }`}
-                    />
-                    <span>{youthIntake ? "Tải lại" : "Xem dự báo lứa trẻ"}</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={!connected || boostingYouth}
+                      onClick={async () => {
+                        if (!connected || boostingYouth) return;
+                        setBoostingYouth(true);
+                        setYouthBoostMsg(null);
+                        try {
+                          const res = await bridgeApi.boostYouthIntake({
+                            clubRefKey: entity.refKey,
+                            targetPa: 185,
+                            maxAge: 19,
+                          });
+                          setYouthBoostMsg(
+                            res.ok
+                              ? `Thế hệ vàng: đã buff ${res.boostedPlayers}/${res.candidates} cầu thủ ≤19t lên PA ≥185 & Tính cách đỉnh cao!`
+                              : res.error || "Không thể buff lứa cầu thủ trẻ."
+                          );
+                        } catch (e) {
+                          setYouthBoostMsg(e instanceof Error ? e.message : String(e));
+                        } finally {
+                          setBoostingYouth(false);
+                        }
+                      }}
+                      title="Nâng cấp đồng loạt toàn bộ cầu thủ ≤19 tuổi của CLB lên PA ≥185, Determination ≥17, Professionalism ≥17 qua RAM"
+                      className="btn-primary inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                    >
+                      {boostingYouth ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5" />
+                      )}
+                      <span>Buff lứa trẻ (Golden Gen)</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!connected || youthIntakeLoading}
+                      onClick={() => void loadYouthIntake(entity.refKey)}
+                      className="btn-tonal inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${
+                          youthIntakeLoading ? "animate-spin text-accent" : ""
+                        }`}
+                      />
+                      <span>{youthIntake ? "Tải lại" : "Xem dự báo lứa trẻ"}</span>
+                    </button>
+                  </div>
                 </div>
+
+                {youthBoostMsg && (
+                  <div className="surface-well rounded-lg px-3 py-1.5 text-[11.5px] font-medium text-accent">
+                    {youthBoostMsg}
+                  </div>
+                )}
 
                 {youthIntakeLoading && !youthIntake ? (
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">

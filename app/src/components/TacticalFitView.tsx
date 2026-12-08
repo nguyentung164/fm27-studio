@@ -39,6 +39,7 @@ import {
   type TacticalPlayer,
   type TacticsResponse,
 } from "../utils/tacticalFit";
+import { TacticsEditBar } from "./TacticsEditBar";
 
 export interface TacticalFitViewProps {
   dark: boolean;
@@ -682,6 +683,13 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
           </div>
         </div>
       </section>
+
+      {/* ==================== Interactive FM27 Tactics & Set Pieces Control Bar ==================== */}
+      <TacticsEditBar
+        dark={dark}
+        connected={connected}
+        onAfterEdit={() => void handleScanTactics()}
+      />
 
       {/* ==================== Empty State ==================== */}
       {activeData.players.length === 0 ? (

@@ -434,9 +434,12 @@ export interface EntityResponse {
   uid: number;
   name: string;
   isPlayer?: boolean;
+  isStaff?: boolean;
   isFemale?: boolean;
   ca?: number;
   pa?: number;
+  staffCa?: number;
+  staffPa?: number;
   height?: number;
   squadNumber?: number;
   reputation?: number;
@@ -1063,4 +1066,89 @@ export interface StorageHealthResponse {
   ok: boolean;
   dataDir: string;
   stores: StorageStoreHealth[];
+}
+
+export interface ForcedResultItem {
+  index: number;
+  refKey: string;
+  homeTeam: string;
+  awayTeam: string;
+  homeScore: number;
+  awayScore: number;
+  date: string;
+  competition: string;
+}
+
+export interface ForcedResultsResponse {
+  ok: boolean;
+  available: boolean;
+  maxIndex?: number;
+  items: ForcedResultItem[];
+  error?: string;
+}
+
+export interface StoreItemEntry {
+  id: number;
+  refKey: string;
+  name: string;
+  description: string;
+  status: string;
+  unlocked: boolean;
+  applied: boolean;
+}
+
+export interface StoreItemsResponse {
+  ok: boolean;
+  items: StoreItemEntry[];
+  error?: string;
+}
+
+export interface ClubBudgetAdjustmentInfo {
+  canEdit: boolean;
+  canUp: boolean;
+  canDown: boolean;
+  sliderValue: number;
+  editedTransfer: number;
+  editedWage: number;
+  spendText: string;
+  ffpText: string;
+  boardText: string;
+}
+
+export interface ClubAffiliateItem {
+  index: number;
+  refKey: string;
+  uid: number;
+  name: string;
+  linkType: string;
+  annualFee: number;
+  canCancel: boolean;
+}
+
+export interface ClubVisionObjectiveItem {
+  index: number;
+  refKey: string;
+  title: string;
+  importance: string;
+  status: string;
+}
+
+export interface ClubExtrasResponse {
+  ok: boolean;
+  clubName?: string;
+  budgetAdjustment: ClubBudgetAdjustmentInfo | null;
+  boardObjectives: ClubVisionObjectiveItem[];
+  affiliates: ClubAffiliateItem[];
+  error?: string;
+}
+
+export interface YouthBoostResponse {
+  ok: boolean;
+  candidates?: number;
+  boostedPlayers?: number;
+  applied?: number;
+  targetPa?: number;
+  maxAge?: number;
+  message?: string;
+  error?: string;
 }

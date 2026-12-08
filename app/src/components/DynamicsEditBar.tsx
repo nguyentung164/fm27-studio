@@ -1,0 +1,261 @@
+import React, { useState } from "react";
+import {
+  Check,
+  GraduationCap,
+  Handshake,
+  HeartHandshake,
+  Loader2,
+  Plus,
+  Smile,
+  Sparkles,
+  Trash2,
+  Wand2,
+} from "lucide-react";
+import { bridgeApi } from "../api";
+import type { RamDirectBatchEdit } from "../types";
+import type { DynamicsPlayer } from "../utils/dynamicsOptimizer";
+
+export interface DynamicsEditBarProps {
+  dark: boolean;
+  connected: boolean;
+  players: DynamicsPlayer[];
+  mentoringGroupCount: number;
+  onAfterEdit?: () => void;
+}
+
+export const DynamicsEditBar: React.FC<DynamicsEditBarProps> = ({
+  dark,
+  connected,
+  players,
+  mentoringGroupCount,
+  onAfterEdit,
+}) => {
+  const [busyOp, setBusyOp] = useState<string | null>(null);
+  const [newGroupName, setNewGroupName] = useState("");
+  const [feedback, setFeedback] = useState<{
+    tone: "ok" | "err";
+    text: string;
+  } | null>(null);
+
+  const runDynamicsOp = async (
+    op:
+      | "add_mentoring_group"
+      | "delete_mentoring_group"
+      | "auto_mentoring"
+      | "resolve_group_unhappiness"
+      | "resolve_concerns"
+      | "remove_all_unhappiness"
+      | "max_morale",
+    label: string,
+    extra?: { groupIndex?: number; name?: string }
+  ) => {
+    if (!connected || busyOp) return;
+    setBusyOp(op);
+    setFeedback(null);
+    try {
+      const res = await bridgeApi.editDynamics({ op, ...extra });
+      if (res.ok) {
+        setFeedback({ tone: "ok", text: `Đã thực thi: ${label}` });
+        if (op === "add_mentoring_group") setNewGroupName("");
+        onAfterEdit?.();
+      } else {
+        setFeedback({ tone: "err", text: res.error || `Không thể chạy ${label}.` });
+      }
+    } catch (e) {
+      setFeedback({
+        tone: "err",
+        text: e instanceof Error ? e.message : String(e),
+      });
+    } finally {
+      setBusyOp(null);
+    }
+  };
+
+  const handleModelCitizenSquad = async () => {
+    if (!connected || busyOp || players.length === 0) return;
+    const edits: RamDirectBatchEdit[] = [];
+    for (const p of players) {
+      if (!p.uid || p.uid <= 0) continue;
+      edits.push(
+        { key: `dyn_${p.uid}_prof`, uid: p.uid, refKey: p.refKey, sectionGroup: "Sections", path: "details", name: "professionalism", mode: "enforce_min", value: "18" },
+        { key: `dyn_${p.uid}_amb`, uid: p.uid, refKey: p.refKey, sectionGroup: "Sections", path: "details", name: "ambition", mode: "enforce_min", value: "16" },
+        { key: `dyn_${p.uid}_loy`, uid: p.uid, refKey: p.refKey, sectionGroup: "Sections", path: "details", name: "loyalty", mode: "enforce_min", value: "16" },
+        { key: `dyn_${p.uid}_pres`, uid: p.uid, refKey: p.refKey, sectionGroup: "Sections", path: "details", name: "pressure", mode: "enforce_min", value: "16" },
+        { key: `dyn_${p.uid}_temp`, uid: p.uid, refKey: p.refKey, sectionGroup: "Sections", path: "details", name: "temperament", mode: "enforce_min", value: "16" },
+        { key: `dyn_${p.uid}_spor`, uid: p.uid, refKey: p.refKey, sectionGroup: "Sections", path: "details", name: "sportsmanship", mode: "enforce_min", value: "15" },
+        { key: `dyn_${p.uid}_cont`, uid: p.uid, refKey: p.refKey, sectionGroup: "Sections", path: "details", name: "controversy", mode: "enforce_max", value: "4" },
+        { key: `dyn_${p.uid}_det`, uid: p.uid, refKey: p.refKey, sectionGroup: "PlayerAttributeSections", path: "attributes", name: "determination", mode: "enforce_min", value: "17" }
+      );
+    }
+    if (edits.length === 0) return;
+    setBusyOp("model_citizen");
+    setFeedback(null);
+    try {
+      const res = await bridgeApi.ramDirectBatch(edits);
+      if (res.ok && res.applied > 0) {
+        const writtenCount = new Set(
+          (res.results ?? [])
+            .filter((r) => r.written)
+            .map((r) => r.key.split("_")[1] || r.key)
+        ).size;
+        setFeedback({
+          tone: "ok",
+          text: `Đã nâng tính cách Model Citizen (Prof ≥18, Det ≥17, Controversy ≤4) cho ${writtenCount || players.length} cầu thủ qua RAM!`,
+        });
+        onAfterEdit?.();
+      } else {
+        setFeedback({
+          tone: "err",
+          text: res.error || "RAM Turbo chưa sẵn sàng hoặc đang ở chế độ Chỉ đọc.",
+        });
+      }
+    } catch (e) {
+      setFeedback({
+        tone: "err",
+        text: e instanceof Error ? e.message : String(e),
+      });
+    } finally {
+      setBusyOp(null);
+    }
+  };
+
+  const disabled = !connected || busyOp !== null;
+
+  return (
+    <div className="surface-card rounded-2xl p-3.5 space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="w-7 h-7 rounded-lg bg-accent-soft text-accent flex items-center justify-center shrink-0">
+            <Wand2 className="w-3.5 h-3.5" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-[12.5px] font-bold ink-primary">
+              Chỉnh sửa Phòng thay đồ, Mentoring &amp; Tính cách ẩn trực tiếp
+            </div>
+            <div className="text-[10.5px] ink-muted">
+              Hóa giải bất mãn, quản lý nhóm Mentoring hoặc nâng toàn đội lên Model Citizen tức thì qua RAM
+            </div>
+          </div>
+        </div>
+
+        {feedback && (
+          <span
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold ${
+              feedback.tone === "ok"
+                ? dark
+                  ? "bg-emerald-500/18 text-emerald-300"
+                  : "bg-emerald-500/14 text-emerald-700"
+                : dark
+                ? "bg-rose-500/18 text-rose-300"
+                : "bg-rose-500/14 text-rose-700"
+            }`}
+          >
+            <Check className="w-3 h-3 shrink-0" />
+            <span>{feedback.text}</span>
+          </span>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          disabled={disabled || players.length === 0}
+          onClick={() => void handleModelCitizenSquad()}
+          className="btn-primary h-7.5 px-3 rounded-lg text-[11px] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
+        >
+          {busyOp === "model_citizen" ? (
+            <Loader2 className="w-3 h-3 animate-spin" />
+          ) : (
+            <Sparkles className="w-3 h-3" />
+          )}
+          <span>Model Citizen cả đội (RAM)</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => void runDynamicsOp("max_morale", "Kéo tinh thần cả đội lên Max")}
+          className="btn-tonal h-7.5 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
+        >
+          <Smile className="w-3 h-3 text-emerald-400" />
+          <span>Max Tinh thần</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() =>
+            void runDynamicsOp("resolve_group_unhappiness", "Hòa giải bất mãn nhóm")
+          }
+          className="btn-tonal h-7.5 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
+        >
+          <Handshake className="w-3 h-3 text-cyan-400" />
+          <span>Hòa giải nhóm</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() =>
+            void runDynamicsOp("resolve_concerns", "Xử lý lo ngại & lời hứa cầu thủ")
+          }
+          className="btn-tonal h-7.5 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
+        >
+          <HeartHandshake className="w-3 h-3 text-indigo-400" />
+          <span>Xử lý lo ngại</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => void runDynamicsOp("auto_mentoring", "Tự tối ưu nhóm Mentoring")}
+          className="btn-tonal h-7.5 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
+        >
+          <GraduationCap className="w-3 h-3 text-violet-400" />
+          <span>Auto Mentoring</span>
+        </button>
+
+        {/* Inline Add Mentoring Group */}
+        <div className="surface-well h-7.5 rounded-lg px-2 inline-flex items-center gap-1">
+          <input
+            type="text"
+            value={newGroupName}
+            disabled={disabled}
+            onChange={(e) => setNewGroupName(e.target.value)}
+            placeholder="Tên nhóm Mentoring..."
+            className="w-36 bg-transparent text-[11px] ink-primary placeholder:opacity-55 outline-none"
+          />
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() =>
+              void runDynamicsOp("add_mentoring_group", "Thêm nhóm Mentoring mới", {
+                name: newGroupName.trim() || "Nhóm Mentoring mới",
+              })
+            }
+            className="bg-accent-soft text-accent px-2 py-0.5 rounded-md text-[10.5px] font-bold inline-flex items-center gap-0.5 cursor-pointer disabled:opacity-45"
+          >
+            <Plus className="w-3 h-3" />
+            <span>Thêm</span>
+          </button>
+        </div>
+
+        {mentoringGroupCount > 0 && (
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() =>
+              void runDynamicsOp("delete_mentoring_group", "Xóa nhóm Mentoring cuối", {
+                groupIndex: Math.max(0, mentoringGroupCount - 1),
+              })
+            }
+            className="btn-ghost h-7.5 px-2 rounded-lg text-[11px] font-medium text-rose-400 inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
+          >
+            <Trash2 className="w-3 h-3" />
+            <span>Xóa nhóm cuối</span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};

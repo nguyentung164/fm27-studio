@@ -238,6 +238,7 @@ const FixturePlannerView = lazy(() =>
     default: m.FixturePlannerView,
   }))
 );
+import type { SmartFreezePresetId } from "./components/FreezeView";
 const FreezeView = lazy(() =>
   import("./components/FreezeView").then((m) => ({ default: m.FreezeView }))
 );
@@ -653,6 +654,7 @@ export default function App() {
   const [entityParams, setEntityParams] = useState<{
     target?: string;
     refKey?: string;
+    keepTeam?: boolean;
   }>({});
   const [editorInitialSubTab, setEditorInitialSubTab] = useState<
     string | undefined
@@ -762,7 +764,11 @@ export default function App() {
   } | null>(null);
 
   const entityRef = useRef<EntityResponse | null>(null);
-  const entityParamsRef = useRef<{ target?: string; refKey?: string }>({});
+  const entityParamsRef = useRef<{
+    target?: string;
+    refKey?: string;
+    keepTeam?: boolean;
+  }>({});
   const statusRef = useRef<StatusResponse | null>(null);
   const squadRef = useRef<SquadPlayer[]>([]);
   const firstTeamSquadRef = useRef<SquadPlayer[]>([]);
@@ -3261,7 +3267,7 @@ export default function App() {
 
   const loadEntityIntoEditor = useCallback(
     async (
-      params: { target?: string; refKey?: string },
+      params: { target?: string; refKey?: string; keepTeam?: boolean },
       nextTab: NavTab,
       initialSubTab?: string,
       options?: {
@@ -3301,7 +3307,7 @@ export default function App() {
       }
 
       // Layer 1 (0ms Instant Open): 8-slot LRU Cache hit + silent ~15ms live RAM sync
-      if (!forceReload && refKey) {
+      if (!forceReload && !params.keepTeam && refKey) {
         const cached = getCachedFullEntity(refKey);
         if (cached) {
           entityRef.current = cached;
@@ -3495,12 +3501,15 @@ export default function App() {
       refKey: string,
       kind: EntityKind,
       name?: string,
-      uid?: number
+      uid?: number,
+      keepTeam = false
     ): boolean => {
       const effectiveUid =
         typeof uid === "number" && uid > 0 ? uid : inferUidFromRefKey(refKey);
-      const params = resolveEntityLoadParams(kind, effectiveUid, refKey);
-      if (!params) {
+      const baseParams = keepTeam
+        ? { refKey: refKey.trim(), keepTeam: true }
+        : resolveEntityLoadParams(kind, effectiveUid, refKey);
+      if (!baseParams || (keepTeam && !refKey.trim())) {
         pushToast(
           "Không thể mở đối tượng",
           name
@@ -3510,14 +3519,17 @@ export default function App() {
         );
         return false;
       }
+      const params = baseParams;
 
       const isOwnClub =
+        !keepTeam &&
         kind === "club" &&
         Boolean(
           statusRef.current?.club?.uid &&
             effectiveUid === statusRef.current.club.uid
         );
       const isOwnManager =
+        !keepTeam &&
         kind === "person" &&
         Boolean(
           statusRef.current?.manager?.uid &&
@@ -3536,6 +3548,7 @@ export default function App() {
 
       void loadEntityIntoEditor(params, nextTab, undefined, {
         bypassDraftGuard: true,
+        forceReload: keepTeam,
         hintUid: effectiveUid,
         hintName: name,
         hintKind: kind,
@@ -7471,6 +7484,273 @@ export default function App() {
       pushToast("Đã xóa quy tắc đóng băng", undefined, "info");
     },
     [pushToast]
+  );
+
+  const handleApplySmartFreezePreset = useCallback(
+    async (presetId: SmartFreezePresetId) => {
+      if (!statusRef.current?.ready) {
+        pushToast(
+          "Chưa kết nối FM27 / Chưa nạp Save",
+          "Hãy nạp file save trong FM27 trước khi tạo Preset đóng băng.",
+          "warning"
+        );
+        return;
+      }
+      await hydrationPromiseRef.current;
+      const saveGuid = getActiveSaveGuid();
+      const currencySym = getActiveCurrencySymbol();
+      const nowIso = new Date().toISOString();
+      const createdRules: FreezeRule[] = [];
+
+      const ensureSquadList = async (): Promise<SquadPlayer[]> => {
+        const current =
+          firstTeamSquadRef.current.length > 0
+            ? firstTeamSquadRef.current
+            : squadRef.current;
+        if (current.length > 0) return current;
+        try {
+          const loaded = await bridgeApi.getSquad();
+          return Array.isArray(loaded) ? loaded : [];
+        } catch {
+          return [];
+        }
+      };
+
+      if (presetId === "squad_fitness_100") {
+        const list = await ensureSquadList();
+        const validPlayers = list.filter((p) => p.uid > 0 && p.refKey);
+        if (validPlayers.length === 0) {
+          pushToast("Không tìm thấy cầu thủ trong đội hình", undefined, "warning");
+          return;
+        }
+        const specs: Array<{
+          path: string;
+          name: string;
+          target: string;
+          display: string;
+        }> = [
+          { path: "fitness", name: "condition", target: "10000", display: "10,000" },
+          { path: "fitness", name: "sharpness", target: "10000", display: "10,000" },
+          { path: "fitness", name: "fatigue", target: "-300", display: "-300" },
+          { path: "fitness", name: "morale", target: "20", display: "20" },
+        ];
+        for (const p of validPlayers) {
+          for (const sp of specs) {
+            createdRules.push({
+              id: `${saveGuid}::player::${p.uid}::${sp.path}::${sp.name}`,
+              saveGuid,
+              entityCategory: "player",
+              entityKind: "person",
+              entityUid: p.uid,
+              entityRefKey: p.refKey,
+              entityName: p.name,
+              fieldPath: sp.path,
+              fieldName: sp.name,
+              fieldKind: "number",
+              targetValue: sp.target,
+              displayValue: sp.display,
+              enabled: true,
+              allowIncreaseOnly: false,
+              createdAt: nowIso,
+            });
+          }
+        }
+      } else if (presetId === "veterans_no_decline") {
+        const list = await ensureSquadList();
+        const veterans = list.filter(
+          (p) => p.uid > 0 && p.refKey && (p.age ?? 0) >= 30
+        );
+        if (veterans.length === 0) {
+          pushToast(
+            "Không có lão tướng ≥30 tuổi trong đội hình hiện tại",
+            "Preset này áp dụng cho các cầu thủ từ 30 tuổi trở lên.",
+            "info"
+          );
+          return;
+        }
+        const attrSpecs = [
+          { name: "pace", label: "Pace" },
+          { name: "acceleration", label: "Acceleration" },
+          { name: "stamina", label: "Stamina" },
+          { name: "natural fitness", label: "Natural Fitness" },
+          { name: "agility", label: "Agility" },
+          { name: "player_ca", label: "CA" },
+        ];
+        const readValues = new Map<string, string>();
+        if (bridgeHasRamDirectBatch()) {
+          try {
+            const readEdits: RamDirectBatchEdit[] = [];
+            for (const p of veterans) {
+              for (const sp of attrSpecs) {
+                readEdits.push({
+                  key: `${p.uid}::${sp.name}`,
+                  refKey: p.refKey,
+                  uid: p.uid,
+                  sectionGroup: "PlayerAttributeSections",
+                  path: "attributes",
+                  name: sp.name,
+                  value: "",
+                  mode: "read",
+                });
+              }
+            }
+            const readRes = await bridgeApi.ramDirectBatch(readEdits);
+            for (const r of readRes.results ?? []) {
+              if (r.ok && r.value && /^\d+$/.test(r.value.trim())) {
+                readValues.set(r.key, r.value.trim());
+              }
+            }
+          } catch {
+            // Fall back cleanly if RAM Turbo read isn't available yet
+          }
+        }
+        for (const p of veterans) {
+          for (const sp of attrSpecs) {
+            const liveVal =
+              readValues.get(`${p.uid}::${sp.name}`) ??
+              (sp.name === "player_ca" && p.ca > 0 ? String(p.ca) : "");
+            if (!liveVal) continue;
+            createdRules.push({
+              id: `${saveGuid}::player::${p.uid}::attributes::${sp.name}`,
+              saveGuid,
+              entityCategory: "player",
+              entityKind: "person",
+              entityUid: p.uid,
+              entityRefKey: p.refKey,
+              entityName: p.name,
+              fieldPath: "attributes",
+              fieldName: sp.name,
+              fieldKind: "number",
+              targetValue: liveVal,
+              displayValue: sp.name === "player_ca" ? `${liveVal}/200` : `${liveVal}/20`,
+              enabled: true,
+              allowIncreaseOnly: true,
+              createdAt: nowIso,
+            });
+          }
+        }
+      } else if (presetId === "squad_model_citizen") {
+        const list = await ensureSquadList();
+        const validPlayers = list.filter((p) => p.uid > 0 && p.refKey);
+        if (validPlayers.length === 0) {
+          pushToast("Không tìm thấy cầu thủ trong đội hình", undefined, "warning");
+          return;
+        }
+        for (const p of validPlayers) {
+          createdRules.push(
+            {
+              id: `${saveGuid}::player::${p.uid}::details::professionalism`,
+              saveGuid,
+              entityCategory: "player",
+              entityKind: "person",
+              entityUid: p.uid,
+              entityRefKey: p.refKey,
+              entityName: p.name,
+              fieldPath: "details",
+              fieldName: "professionalism",
+              fieldKind: "number",
+              targetValue: "18",
+              displayValue: "18/20",
+              enabled: true,
+              allowIncreaseOnly: true,
+              createdAt: nowIso,
+            },
+            {
+              id: `${saveGuid}::player::${p.uid}::attributes::determination`,
+              saveGuid,
+              entityCategory: "player",
+              entityKind: "person",
+              entityUid: p.uid,
+              entityRefKey: p.refKey,
+              entityName: p.name,
+              fieldPath: "attributes",
+              fieldName: "determination",
+              fieldKind: "number",
+              targetValue: "17",
+              displayValue: "17/20",
+              enabled: true,
+              allowIncreaseOnly: true,
+              createdAt: nowIso,
+            }
+          );
+        }
+      } else if (presetId === "club_finances_lock") {
+        try {
+          const clubEnt = await bridgeApi.loadEntity({
+            target: "club",
+            sections: "details",
+          });
+          const targets = clubEnt.fields.filter((f) => {
+            if (f.isReadOnly) return false;
+            const n = normalizeSearch(f.name);
+            return (
+              /\b(balance|so du|ngan quy|transfer budget|ngan sach chuyen nhuong|wage budget|quy luong|ngan sach luong)\b/i.test(
+                n
+              ) &&
+              !/\b(remaining|con lai|spent|da chi|committed|percent|phan tram)\b/i.test(
+                n
+              )
+            );
+          });
+          if (targets.length === 0) {
+            pushToast(
+              "Không tìm thấy trường Tài chính khả dụng trên CLB hiện tại",
+              undefined,
+              "warning"
+            );
+            return;
+          }
+          for (const f of targets.slice(0, 4)) {
+            const val = (f.value ?? "").trim();
+            if (!val) continue;
+            createdRules.push({
+              id: `${saveGuid}::club::${clubEnt.uid}::${f.path}::${f.name}`,
+              saveGuid,
+              entityCategory: "club",
+              entityKind: "club",
+              entityUid: clubEnt.uid,
+              entityRefKey: clubEnt.refKey,
+              entityName: clubEnt.name,
+              fieldPath: f.path,
+              fieldName: f.name,
+              fieldKind: f.kind,
+              targetValue: val,
+              displayValue: formatFieldDisplay(f, val, currencySym),
+              enabled: true,
+              allowIncreaseOnly: true,
+              createdAt: nowIso,
+            });
+          }
+        } catch (err) {
+          pushToast(
+            "Không thể đọc ngân sách CLB hiện tại",
+            err instanceof Error ? err.message : String(err),
+            "error"
+          );
+          return;
+        }
+      }
+
+      if (createdRules.length === 0) {
+        pushToast("Không tạo được quy tắc đóng băng mới", undefined, "info");
+        return;
+      }
+
+      const incomingIds = new Set(createdRules.map((r) => r.id));
+      const next = [
+        ...createdRules,
+        ...freezesRef.current.filter((r) => !incomingIds.has(r.id)),
+      ];
+      freezesRef.current = next;
+      setFreezes(next);
+      await desktopApi.saveFreezes(next).catch(() => {});
+      pushToast(
+        `Đã thêm ${createdRules.length} quy tắc đóng băng thông minh`,
+        "Bật Auto-Keep hoặc bấm 'Áp dụng ngay' để duy trì tự động.",
+        "success"
+      );
+    },
+    [getActiveCurrencySymbol, getActiveSaveGuid, pushToast]
   );
 
   const handleEnforceFreezes = useCallback(
@@ -11963,8 +12243,13 @@ export default function App() {
   );
 
   const handleOpenAnalyticsEntity = useCallback(
-    (refKey: string, name: string, kind: "person" | "club" = "person") => {
-      handleOpenRef(refKey, kind, name);
+    (
+      refKey: string,
+      name: string,
+      kind: "person" | "club" = "person",
+      keepTeam = false
+    ) => {
+      handleOpenRef(refKey, kind, name, undefined, keepTeam);
     },
     [handleOpenRef]
   );
@@ -13138,6 +13423,12 @@ export default function App() {
                 onToggleAllowIncrease={handleToggleFreezeAllowIncrease}
                 onDeleteRule={handleDeleteFreezeRule}
                 onEnforceNow={() => handleEnforceFreezes(false)}
+                onApplySmartPreset={handleApplySmartFreezePreset}
+                squadCount={dashboardSquad.length}
+                veteranCount={
+                  dashboardSquad.filter((p) => (p.age ?? 0) >= 30).length
+                }
+                clubName={status?.club?.name}
                 onOpenEntity={handleOpenRef}
                 dark={dark}
               />

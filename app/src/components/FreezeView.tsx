@@ -4,6 +4,7 @@ import {
   Clock,
   ExternalLink,
   Flag,
+  HeartPulse,
   Loader2,
   PauseCircle,
   Play,
@@ -16,7 +17,9 @@ import {
   Trophy,
   User,
   UserCog,
+  Wallet,
   X,
+  Zap,
 } from "lucide-react";
 import type { EntityKind, FreezeRule, VaultEntityCategory } from "../types";
 import type { GameImageKind } from "../utils/gameImages";
@@ -27,6 +30,12 @@ import {
   normalizeSearch,
 } from "../utils/text";
 import { GameAvatar } from "./GameAvatar";
+
+export type SmartFreezePresetId =
+  | "squad_fitness_100"
+  | "veterans_no_decline"
+  | "squad_model_citizen"
+  | "club_finances_lock";
 
 export interface FreezeViewProps {
   rules: FreezeRule[];
@@ -44,6 +53,10 @@ export interface FreezeViewProps {
   onToggleAllowIncrease?: (ruleId: string) => void;
   onDeleteRule: (id: string) => void;
   onEnforceNow: () => Promise<void>;
+  onApplySmartPreset?: (presetId: SmartFreezePresetId) => Promise<void>;
+  squadCount?: number;
+  veteranCount?: number;
+  clubName?: string;
   onOpenEntity: (
     refKey: string,
     kind: EntityKind,
@@ -228,11 +241,18 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
   onToggleAllowIncrease,
   onDeleteRule,
   onEnforceNow,
+  onApplySmartPreset,
+  squadCount = 0,
+  veteranCount = 0,
+  clubName,
   onOpenEntity,
   dark,
 }) => {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [applyingPreset, setApplyingPreset] = useState<SmartFreezePresetId | null>(
+    null
+  );
 
   const hasActiveSave = Boolean(saveGuid);
 
@@ -460,6 +480,89 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
           <span>Giữ cố định đúng giá trị mốc chống suy giảm do tuổi tác &amp; CA</span>
         </div>
       </div>
+
+      {/* Smart 1-Click Freeze Presets */}
+      {onApplySmartPreset && (
+        <div className="surface-card rounded-xl p-3 space-y-2 min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-[12px] font-bold ink-primary">
+              <Zap className="w-3.5 h-3.5 text-accent" />
+              <span>Preset Đóng băng thông minh (1-Click)</span>
+            </div>
+            <span className="text-[10.5px] ink-muted">
+              Tự động tạo bộ quy tắc đóng băng tối ưu theo đội hình hiện tại
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+            {(
+              [
+                {
+                  id: "squad_fitness_100" as const,
+                  title: "Thể lực & Tinh thần 100%",
+                  desc: `Khóa Condition/Sharpness 100%, Fatigue -300, Morale 20 (${squadCount} cầu thủ)`,
+                  icon: HeartPulse,
+                  tint: dark ? "text-emerald-400" : "text-emerald-600",
+                },
+                {
+                  id: "veterans_no_decline" as const,
+                  title: "Chống tụt lão tướng (≥30t)",
+                  desc: `↑ Chỉ chặn giảm thể chất & CA (${veteranCount} cầu thủ ≥30 tuổi)`,
+                  icon: ShieldCheck,
+                  tint: dark ? "text-sky-400" : "text-sky-600",
+                },
+                {
+                  id: "squad_model_citizen" as const,
+                  title: "Khóa Model Citizen cả đội",
+                  desc: `↑ Chỉ chặn giảm Prof ≥18 & Det ≥17 (${squadCount} cầu thủ)`,
+                  icon: Sparkles,
+                  tint: dark ? "text-violet-400" : "text-violet-600",
+                },
+                {
+                  id: "club_finances_lock" as const,
+                  title: "Khóa Ngân sách CLB",
+                  desc: `Khóa Balance, Transfer & Wage Budget (${clubName || "CLB hiện tại"})`,
+                  icon: Wallet,
+                  tint: dark ? "text-amber-400" : "text-amber-600",
+                },
+              ] as const
+            ).map((preset) => {
+              const Icon = preset.icon;
+              const isBusy = applyingPreset === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  disabled={!connected || applyingPreset !== null || enforcing}
+                  onClick={async () => {
+                    if (!connected || applyingPreset) return;
+                    setApplyingPreset(preset.id);
+                    try {
+                      await onApplySmartPreset(preset.id);
+                    } finally {
+                      setApplyingPreset(null);
+                    }
+                  }}
+                  className="surface-well hover:surface-elevated rounded-xl p-2.5 text-left transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="inline-flex items-center gap-1.5 text-[11.5px] font-bold ink-primary">
+                      {isBusy ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-accent shrink-0" />
+                      ) : (
+                        <Icon className={`w-3.5 h-3.5 shrink-0 ${preset.tint}`} />
+                      )}
+                      {preset.title}
+                    </span>
+                  </div>
+                  <div className="text-[10.5px] ink-muted leading-snug">
+                    {preset.desc}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Slim Auto-Keep Control Bar */}
       <div className="surface-card rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2.5 min-w-0">

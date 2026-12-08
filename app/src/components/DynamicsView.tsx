@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { ClubCrest } from "./GameAvatar";
 import { PersonalityScatterChart } from "./charts/PersonalityScatterChart";
+import { DynamicsEditBar } from "./DynamicsEditBar";
 import type { ClubAuditPlayer, SquadPlayer } from "../types";
 import {
   buildFallbackDynamicsFromSquad,
@@ -742,6 +743,15 @@ export function DynamicsView({
           </div>
         </div>
       </section>
+
+      {/* ==================== INTERACTIVE DRESSING ROOM, MENTORING & PERSONALITY RAM EDITOR ==================== */}
+      <DynamicsEditBar
+        dark={dark}
+        connected={connected}
+        players={data.players}
+        mentoringGroupCount={data.mentoringGroups.length}
+        onAfterEdit={() => void loadDynamics(true)}
+      />
 
       {/* ==================== PERSONALITY & DRESSING ROOM SCATTER MAP ==================== */}
       <PersonalityScatterChart

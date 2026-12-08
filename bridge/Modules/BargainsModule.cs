@@ -58,13 +58,26 @@ namespace FM27StudioBridge
             new ExtendedDbTableInfo { TableType = 8,  Key = "Language", Label = "Ngôn ngữ", Category = "extended", Icon = "languages", Description = "Danh mục ngôn ngữ ảnh hưởng tới hòa nhập đội hình" },
             new ExtendedDbTableInfo { TableType = 5,  Key = "Continent", Label = "Châu lục", Category = "extended", Icon = "globe", Description = "Liên đoàn châu lục (UEFA, CONMEBOL, AFC, CAF...)" },
             new ExtendedDbTableInfo { TableType = 19, Key = "Region", Label = "Khu vực địa lý", Category = "extended", Icon = "compass", Description = "Phân vùng scouting và khu vực địa lý trên thế giới" },
+            new ExtendedDbTableInfo { TableType = 47, Key = "LocalRegion", Label = "Vùng địa phương", Category = "extended", Icon = "map-pin", Description = "Tiểu vùng địa lý, nơi sinh và nguồn đào tạo cầu thủ địa phương" },
             new ExtendedDbTableInfo { TableType = 27, Key = "Weather", Label = "Thời tiết", Category = "extended", Icon = "cloud-sun", Description = "Mẫu thời tiết theo mùa ảnh hưởng điều kiện thi đấu" },
             new ExtendedDbTableInfo { TableType = 56, Key = "Agreement", Label = "Hiệp định & Luật", Category = "extended", Icon = "file-text", Description = "Hiệp định EU, giấy phép lao động và quy chế chuyển nhượng" },
+            new ExtendedDbTableInfo { TableType = 41, Key = "CurrencyRecord", Label = "Tiền tệ", Category = "extended", Icon = "scale", Description = "Đơn vị tiền tệ và tỷ giá hối đoái trong nền kinh tế FM27" },
+            new ExtendedDbTableInfo { TableType = 4,  Key = "Colour", Label = "Bảng màu CLB", Category = "extended", Icon = "tag", Description = "Bảng mã màu chuẩn hệ thống dùng cho CLB và giải đấu" },
+            new ExtendedDbTableInfo { TableType = 24, Key = "Team", Label = "Đội bóng (B / U21 / Nữ)", Category = "core", Icon = "users", Description = "Từng đội hình riêng biệt (Đội 1, U21, U18, Đội B, Đội nữ)" },
             new ExtendedDbTableInfo { TableType = 1,  Key = "Person", Label = "Cầu thủ & Nhân sự", Category = "core", Icon = "users", Description = "Toàn bộ cầu thủ, HLV, tuyển trạch viên và chủ tịch" },
             new ExtendedDbTableInfo { TableType = 3,  Key = "Club", Label = "Câu lạc bộ", Category = "core", Icon = "shield", Description = "Tài chính, danh tiếng, cơ sở vật chất và đội hình CLB" },
             new ExtendedDbTableInfo { TableType = 25, Key = "Comp", Label = "Giải đấu", Category = "core", Icon = "medal", Description = "Giải VĐQG, cúp châu lục và hệ thống giải thưởng" },
             new ExtendedDbTableInfo { TableType = 10, Key = "Nation", Label = "Quốc gia", Category = "core", Icon = "flag", Description = "Liên đoàn quốc gia, chỉ số đào tạo trẻ và danh tiếng" },
-            new ExtendedDbTableInfo { TableType = 9,  Key = "NationalTeamContainer", Label = "Đội tuyển QG", Category = "core", Icon = "flag", Description = "Đội tuyển quốc gia các cấp độ (ĐTQG, U21, U19)" }
+            new ExtendedDbTableInfo { TableType = 9,  Key = "NationalTeamContainer", Label = "Đội tuyển QG", Category = "core", Icon = "flag", Description = "Đội tuyển quốc gia các cấp độ (ĐTQG, U21, U19)" },
+            new ExtendedDbTableInfo { TableType = 14, Key = "PlayingHistory", Label = "Lịch sử thi đấu", Category = "history", Icon = "file-text", Description = "Bản ghi lịch sử ra sân, bàn thắng và chuyển nhượng theo mùa" },
+            new ExtendedDbTableInfo { TableType = 44, Key = "NonPlayingHistory", Label = "Lịch sử huấn luyện", Category = "history", Icon = "file-text", Description = "Lịch sử dẫn dắt và công tác của HLV/nhân sự qua các mùa" },
+            new ExtendedDbTableInfo { TableType = 12, Key = "AwardHistory", Label = "Lịch sử giải thưởng", Category = "history", Icon = "award", Description = "Danh sách các cá nhân/đội bóng từng giành giải thưởng" },
+            new ExtendedDbTableInfo { TableType = 26, Key = "CompHistory", Label = "Lịch sử giải đấu", Category = "history", Icon = "trophy", Description = "Đội vô địch, á quân và bảng vàng lịch sử từng mùa giải" },
+            new ExtendedDbTableInfo { TableType = 22, Key = "StadiumChange", Label = "Lịch sử đổi sân", Category = "history", Icon = "building", Description = "Kế hoạch xây sân mới, mở rộng hoặc chuyển sân vận động" },
+            new ExtendedDbTableInfo { TableType = 23, Key = "StageName", Label = "Tên vòng đấu", Category = "history", Icon = "medal", Description = "Tên các vòng bảng, tứ kết, bán kết, chung kết giải đấu" },
+            new ExtendedDbTableInfo { TableType = 57, Key = "FixtureName", Label = "Tên trận đấu đặc biệt", Category = "history", Icon = "flame", Description = "Tên các trận chung kết, siêu cúp và sự kiện đặc biệt" },
+            new ExtendedDbTableInfo { TableType = 35, Key = "PlayerType", Label = "Phân loại cầu thủ", Category = "history", Icon = "users", Description = "Các nhóm phân loại cầu thủ nội bộ trong cơ sở dữ liệu" },
+            new ExtendedDbTableInfo { TableType = 28, Key = "RemovedRecord", Label = "Bản ghi đã gỡ", Category = "history", Icon = "file-text", Description = "Danh mục bản ghi lịch sử đã đánh dấu loại bỏ trong DB" }
         };
 
         public static string NormalizeMode(string raw)

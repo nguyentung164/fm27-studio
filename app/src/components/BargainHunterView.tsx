@@ -97,7 +97,8 @@ export interface BargainHunterViewProps {
   onOpenEntity: (
     refKey: string,
     name: string,
-    kind?: "person" | "club"
+    kind?: "person" | "club",
+    keepTeam?: boolean
   ) => void;
   onComparePlayers?: (refKey: string) => void;
   renderAvatar?: (
@@ -108,7 +109,7 @@ export interface BargainHunterViewProps {
 }
 
 type SubViewTab = "hunter" | "extended_db";
-type ExtendedDbCategoryFilter = "all" | "extended" | "core";
+type ExtendedDbCategoryFilter = "all" | "extended" | "core" | "history";
 
 interface ModeOption {
   id: BargainMode;
@@ -1602,18 +1603,28 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-sm font-bold ink-primary">
-                  Kho Bảng Cơ Sở Dữ Liệu Mở Rộng FM27
+                  Kho Bảng Cơ Sở Dữ Liệu Mở Rộng FM27 (Đủ 29 bảng)
                 </h2>
                 <p className="text-xs ink-secondary">
-                  Chọn bất kỳ bảng nào trong 16 bảng DB (bao gồm 11 bảng mở rộng mới ngoài 5 bảng truyền thống) để tra cứu bản ghi trực tiếp.
+                  Tra cứu trực tiếp toàn bộ 29 bảng `FM.UI.DatabaseTableType` của FM27 (Cốt lõi, Mở rộng, Đội bóng riêng &amp; Lịch sử).
                 </p>
               </div>
-              <div className="surface-well p-1 rounded-xl flex items-center gap-1">
+              <div className="surface-well p-1 rounded-xl flex flex-wrap items-center gap-1">
                 {(
                   [
-                    { id: "all", label: "Tất cả (16)" },
-                    { id: "extended", label: "Bảng mở rộng mới (11)" },
-                    { id: "core", label: "Bảng cốt lõi (5)" },
+                    { id: "all", label: `Tất cả (${EXTENDED_DB_TABLES.length})` },
+                    {
+                      id: "core",
+                      label: `Cốt lõi (${EXTENDED_DB_TABLES.filter((t) => t.category === "core").length})`,
+                    },
+                    {
+                      id: "extended",
+                      label: `Mở rộng (${EXTENDED_DB_TABLES.filter((t) => t.category === "extended").length})`,
+                    },
+                    {
+                      id: "history",
+                      label: `Lịch sử (${EXTENDED_DB_TABLES.filter((t) => t.category === "history").length})`,
+                    },
                   ] as const
                 ).map((cat) => (
                   <button
@@ -1834,16 +1845,31 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                             <span>{rec.refKey}</span>
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onOpenEntity(rec.refKey, rec.name, entityKind)
-                          }
-                          className="btn-tonal px-3 py-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
-                        >
-                          Mở bản ghi
-                          <ArrowUpRight className="w-3 h-3" />
-                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {rec.tableType === 24 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onOpenEntity(rec.refKey, rec.name, undefined, true)
+                              }
+                              title="Mở trực tiếp thực thể Đội bóng (TeamReference) thay vì tự chuyển về CLB chủ quản"
+                              className="btn-tonal px-2.5 py-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              Mở đội riêng
+                              <ArrowUpRight className="w-3 h-3" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenEntity(rec.refKey, rec.name, entityKind)
+                            }
+                            className="btn-tonal px-3 py-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            Mở bản ghi
+                            <ArrowUpRight className="w-3 h-3" />
+                          </button>
+                        </div>
                       </div>
                     );
                   })}

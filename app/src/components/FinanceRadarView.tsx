@@ -50,6 +50,7 @@ import {
 } from "../utils/financeRadar";
 import { WageValueScatterChart } from "./charts/WageValueScatterChart";
 import { ContractCliffChart } from "./charts/ContractCliffChart";
+import { FinanceEditPanel } from "./FinanceEditPanel";
 
 export interface FinanceRadarViewProps {
   dark: boolean;
@@ -1058,6 +1059,17 @@ export function FinanceRadarView({
           )}
         </div>
       </section>
+
+      {/* ==================== DIRECT FINANCE, BUDGET SLIDER, VISION & AFFILIATES EDITOR ==================== */}
+      <FinanceEditPanel
+        dark={dark}
+        connected={connected}
+        currencySymbol={currency}
+        initialBalance={financeData.summary.balance}
+        initialTransferBudget={financeData.summary.transferBudget}
+        initialWageBudget={financeData.summary.wageBudget}
+        onRefreshFinances={() => void refreshFinances(true)}
+      />
 
       {/* ==================== TAB 1: WAGE PYRAMID & WAGE EFFICIENCY ==================== */}
       {activeTab === "pyramid" && (

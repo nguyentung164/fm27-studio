@@ -21,7 +21,8 @@ import {
   Users,
   Zap,
 } from "lucide-react";
-import type { SquadPlayer } from "../types";
+import type { RamDirectBatchEdit, SquadPlayer } from "../types";
+import { bridgeApi } from "../api";
 import { formatIsoDateDisplay } from "../utils/fieldMeta";
 import {
   analyzeLiveMatchAlerts,
@@ -746,6 +747,109 @@ export function LiveMatchPanel({
     }
   };
 
+  const [bulkBusy, setBulkBusy] = useState<string | null>(null);
+
+  const handleBulkSideRam = async (
+    targetSide: "managed" | "opponent",
+    mode: "boost" | "drain"
+  ) => {
+    if (!connected || demoMode || bulkBusy) return;
+    const list =
+      targetSide === "managed"
+        ? managedPlayers.filter((p) => !p.isSubbedOff)
+        : opponentPlayers.filter((p) => !p.isSubbedOff);
+    const edits: RamDirectBatchEdit[] = [];
+    for (const p of list) {
+      const uid = extractUidFromRefKey(p.refKey, p.uid);
+      if (!uid || uid <= 0) continue;
+      if (mode === "boost") {
+        edits.push(
+          { key: `lm_${uid}_cond`, uid, refKey: p.refKey, sectionGroup: "PlayerAttributeSections", path: "fitness", name: "condition", mode: "set", value: "10000" },
+          { key: `lm_${uid}_sharp`, uid, refKey: p.refKey, sectionGroup: "PlayerAttributeSections", path: "fitness", name: "sharpness", mode: "set", value: "10000" },
+          { key: `lm_${uid}_fat`, uid, refKey: p.refKey, sectionGroup: "PlayerAttributeSections", path: "fitness", name: "fatigue", mode: "set", value: "-300" },
+          { key: `lm_${uid}_mor`, uid, refKey: p.refKey, sectionGroup: "PlayerAttributeSections", path: "fitness", name: "morale", mode: "set", value: "20" }
+        );
+      } else {
+        edits.push(
+          { key: `lm_${uid}_cond`, uid, refKey: p.refKey, sectionGroup: "PlayerAttributeSections", path: "fitness", name: "condition", mode: "set", value: "4500" },
+          { key: `lm_${uid}_fat`, uid, refKey: p.refKey, sectionGroup: "PlayerAttributeSections", path: "fitness", name: "fatigue", mode: "set", value: "850" },
+          { key: `lm_${uid}_mor`, uid, refKey: p.refKey, sectionGroup: "PlayerAttributeSections", path: "fitness", name: "morale", mode: "set", value: "2" }
+        );
+      }
+    }
+    if (edits.length === 0) {
+      showFeedback("Chưa tìm thấy cầu thủ hợp lệ trên sân để ghi RAM.");
+      return;
+    }
+    setBulkBusy(`${targetSide}_${mode}`);
+    try {
+      const res = await bridgeApi.ramDirectBatch(edits);
+      if (res.ok && res.applied > 0) {
+        const writtenCount = new Set(
+          (res.results ?? [])
+            .filter((r) => r.written)
+            .map((r) => r.key.split("_")[1] || r.key)
+        ).size;
+        showFeedback(
+          mode === "boost"
+            ? `Đã hồi 100% thể lực & tinh thần Max cho ${writtenCount || list.length} cầu thủ đội nhà (RAM)!`
+            : `Đã rút thể lực & hạ tinh thần ${writtenCount || list.length} cầu thủ đối thủ (RAM)!`
+        );
+        void fetchNow();
+      } else {
+        showFeedback(
+          res.error || "RAM Turbo chưa sẵn sàng hoặc đang bật Chế độ Chỉ Đọc."
+        );
+      }
+    } catch (e) {
+      showFeedback(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (mountedRef.current) setBulkBusy(null);
+    }
+  };
+
+  const handleBulkTeamHealAndBans = async () => {
+    if (!connected || demoMode || bulkBusy) return;
+    setBulkBusy("team_heal_bans");
+    try {
+      await bridgeApi.runAction("TeamRemoveAllInjuries", "team");
+      await bridgeApi.runAction("TeamRemoveAllBans", "team");
+      showFeedback("Đã chữa sạch chấn thương & gỡ án phạt toàn đội!");
+      void fetchNow();
+    } catch (e) {
+      showFeedback(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (mountedRef.current) setBulkBusy(null);
+    }
+  };
+
+  const handleDrainSingleOpponent = async (p: LiveMatchPlayer) => {
+    const uid = extractUidFromRefKey(p.refKey, p.uid);
+    if (!connected || demoMode || !uid) return;
+    setBusyAction((prev) => ({ ...prev, [p.refKey]: "fit" }));
+    try {
+      const res = await bridgeApi.ramDirectBatch([
+        { key: `lm_${uid}_c`, uid, refKey: p.refKey, sectionGroup: "PlayerAttributeSections", path: "fitness", name: "condition", mode: "set", value: "4500" },
+        { key: `lm_${uid}_f`, uid, refKey: p.refKey, sectionGroup: "PlayerAttributeSections", path: "fitness", name: "fatigue", mode: "set", value: "850" },
+        { key: `lm_${uid}_m`, uid, refKey: p.refKey, sectionGroup: "PlayerAttributeSections", path: "fitness", name: "morale", mode: "set", value: "2" },
+      ]);
+      showFeedback(
+        res.ok && res.applied > 0
+          ? `Đã rút thể lực & hạ tinh thần ${p.name} (RAM)`
+          : res.error || `Không thể ghi RAM cho ${p.name}`
+      );
+      void fetchNow();
+    } finally {
+      if (mountedRef.current) {
+        setBusyAction((prev) => {
+          const next = { ...prev };
+          delete next[p.refKey];
+          return next;
+        });
+      }
+    }
+  };
+
   // Telemetry values for Live View
   const matchMeta = effectiveMatch as LiveMatchWithMeta;
   const matchCompetition = (
@@ -1348,6 +1452,61 @@ export function LiveMatchPanel({
               </div>
             </div>
 
+            {/* Live RAM Intervention Action Bar */}
+            {!demoMode && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={!connected || Boolean(bulkBusy) || managedPlayers.length === 0}
+                  onClick={() => void handleBulkSideRam("managed", "boost")}
+                  className={`h-7 px-2.5 rounded-lg text-[10.5px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45 ${
+                    dark
+                      ? "bg-emerald-500/18 hover:bg-emerald-500/28 text-emerald-300"
+                      : "bg-emerald-500/14 hover:bg-emerald-500/24 text-emerald-700"
+                  }`}
+                >
+                  {bulkBusy === "managed_boost" ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Zap className="w-3 h-3" />
+                  )}
+                  <span>Hồi 100% cả đội nhà</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!connected || Boolean(bulkBusy)}
+                  onClick={() => void handleBulkTeamHealAndBans()}
+                  className="btn-tonal h-7 px-2.5 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
+                >
+                  {bulkBusy === "team_heal_bans" ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <HeartPulse className="w-3 h-3 text-rose-400" />
+                  )}
+                  <span>Chữa CT &amp; Gỡ thẻ đội nhà</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!connected || Boolean(bulkBusy) || opponentPlayers.length === 0}
+                  onClick={() => void handleBulkSideRam("opponent", "drain")}
+                  className={`h-7 px-2.5 rounded-lg text-[10.5px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45 ${
+                    dark
+                      ? "bg-rose-500/18 hover:bg-rose-500/28 text-rose-300"
+                      : "bg-rose-500/14 hover:bg-rose-500/24 text-rose-700"
+                  }`}
+                >
+                  {bulkBusy === "opponent_drain" ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <TrendingDown className="w-3 h-3" />
+                  )}
+                  <span>Rút thể lực cả đội đối thủ</span>
+                </button>
+              </div>
+            )}
+
             {displayedPlayers.length === 0 ? (
               <div className="surface-well rounded-xl px-3 py-4 text-center text-[11px] ink-muted">
                 Chưa có danh sách cầu thủ trên sân từ trận đấu.
@@ -1562,6 +1721,27 @@ export function LiveMatchPanel({
                               </button>
                             )}
                           </>
+                        )}
+
+                        {!isManagedPlayer && !p.isSubbedOff && !demoMode && isRealPlayer && (
+                          <button
+                            type="button"
+                            disabled={!connected || Boolean(rowBusy)}
+                            onClick={() => void handleDrainSingleOpponent(p)}
+                            title="Rút thể lực & hạ tinh thần đối thủ qua RAM"
+                            className={`rounded-lg px-1.5 py-1 text-[10px] font-bold inline-flex items-center gap-0.5 cursor-pointer disabled:opacity-45 ${
+                              dark
+                                ? "bg-rose-500/18 hover:bg-rose-500/28 text-rose-300"
+                                : "bg-rose-500/14 hover:bg-rose-500/24 text-rose-700"
+                            }`}
+                          >
+                            {rowBusy ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <TrendingDown className="w-3 h-3" />
+                            )}
+                            <span>Rút</span>
+                          </button>
                         )}
 
                         <span

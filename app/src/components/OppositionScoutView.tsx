@@ -27,7 +27,9 @@ import type {
   GlobalSearchResult,
   OppositionPlayer,
   OppositionScoutResponse,
+  RamDirectBatchEdit,
 } from "../types";
+import { bridgeApi } from "../api";
 import { normalizeFitnessPct } from "../utils/fieldMeta";
 import {
   analyzeOpposition,
@@ -223,6 +225,67 @@ export function OppositionScoutView({
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [highlightedIdx, setHighlightedIdx] = useState(0);
   const [alertTab, setAlertTab] = useState<AlertSubTab>("absentees");
+  const [interventionBusy, setInterventionBusy] = useState<string | null>(null);
+  const [interventionMsg, setInterventionMsg] = useState<string | null>(null);
+
+  const handleDebuffOpponentXI = async (players: OppositionPlayer[]) => {
+    if (!connected || interventionBusy) return;
+    const edits: RamDirectBatchEdit[] = [];
+    for (const p of players) {
+      if (!p.uid || p.uid <= 0) continue;
+      edits.push(
+        { key: `opp_${p.uid}_c`, uid: p.uid, refKey: p.refKey, sectionGroup: "PlayerAttributeSections", path: "fitness", name: "condition", mode: "set", value: "5000" },
+        { key: `opp_${p.uid}_f`, uid: p.uid, refKey: p.refKey, sectionGroup: "PlayerAttributeSections", path: "fitness", name: "fatigue", mode: "set", value: "850" },
+        { key: `opp_${p.uid}_m`, uid: p.uid, refKey: p.refKey, sectionGroup: "PlayerAttributeSections", path: "fitness", name: "morale", mode: "set", value: "2" }
+      );
+    }
+    if (edits.length === 0) return;
+    setInterventionBusy("debuff");
+    setInterventionMsg(null);
+    try {
+      const res = await bridgeApi.ramDirectBatch(edits);
+      if (res.ok && res.applied > 0) {
+        const writtenCount = new Set(
+          (res.results ?? [])
+            .filter((r) => r.written)
+            .map((r) => r.key.split("_")[1] || r.key)
+        ).size;
+        setInterventionMsg(
+          `Đã rút thể lực & hạ tinh thần ${writtenCount || players.length} trụ cột đối thủ qua RAM.`
+        );
+      } else {
+        setInterventionMsg(res.error || "RAM Turbo chưa sẵn sàng hoặc đang bật Chế độ Chỉ Đọc.");
+      }
+    } catch (e) {
+      setInterventionMsg(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (mountedRef.current) setInterventionBusy(null);
+    }
+  };
+
+  const handleForceWinAgainstOpponent = async (opponentClubRefKey: string, clubName: string) => {
+    if (!connected || interventionBusy) return;
+    setInterventionBusy("force_win");
+    setInterventionMsg(null);
+    try {
+      const res = await bridgeApi.mutateForcedResult({
+        op: "add",
+        opponentRefKey: opponentClubRefKey,
+        homeScore: 3,
+        awayScore: 0,
+        isHome: true,
+      });
+      setInterventionMsg(
+        res.ok
+          ? `Đã đặt kết quả ép thắng 3-0 trước ${clubName} (EventFmxAddForcedResult).`
+          : res.error || "FM27 chưa chấp nhận Forced Result cho CLB này."
+      );
+    } catch (e) {
+      setInterventionMsg(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (mountedRef.current) setInterventionBusy(null);
+    }
+  };
 
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
   const searchReqIdRef = useRef(0);
@@ -881,6 +944,62 @@ export function OppositionScoutView({
               dark={dark}
             />
           </section>
+
+          {/* 3A-bis. Pre-Match Active Intervention Bar */}
+          {connected && data?.club && (
+            <section className="surface-card rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-bold uppercase tracking-wider ink-muted mr-1">
+                  Can thiệp trước trận:
+                </span>
+                <button
+                  type="button"
+                  disabled={Boolean(interventionBusy) || analysis.bestXI.length === 0}
+                  onClick={() =>
+                    void handleDebuffOpponentXI(
+                      analysis.bestXI.map((slot) => slot.player)
+                    )
+                  }
+                  className={`h-7.5 px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45 ${
+                    dark
+                      ? "bg-rose-500/18 hover:bg-rose-500/28 text-rose-300"
+                      : "bg-rose-500/14 hover:bg-rose-500/24 text-rose-700"
+                  }`}
+                >
+                  {interventionBusy === "debuff" ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Zap className="w-3 h-3" />
+                  )}
+                  <span>Rút thể lực &amp; tinh thần Best XI đối thủ (RAM)</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={Boolean(interventionBusy)}
+                  onClick={() =>
+                    void handleForceWinAgainstOpponent(
+                      data.club.refKey,
+                      data.club.name
+                    )
+                  }
+                  className="btn-tonal h-7.5 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
+                >
+                  {interventionBusy === "force_win" ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Trophy className="w-3 h-3 text-amber-400" />
+                  )}
+                  <span>Ép thắng 3-0</span>
+                </button>
+              </div>
+              {interventionMsg && (
+                <span className="text-[11px] font-semibold text-accent">
+                  {interventionMsg}
+                </span>
+              )}
+            </section>
+          )}
 
           {/* 3B. Crisp Tactical Tips */}
           <section className="surface-card rounded-xl p-3 space-y-2 min-w-0">

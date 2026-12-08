@@ -30,6 +30,7 @@ import {
 import type { ClubAuditPlayer, SquadPlayer } from "../types";
 import { ClubCrest, GameAvatar } from "./GameAvatar";
 import { FixtureCongestionChart } from "./charts/FixtureCongestionChart";
+import { ForcedResultsPanel } from "./ForcedResultsPanel";
 import {
   buildFallbackFixturesFromSquad,
   buildRotationPlan,
@@ -986,6 +987,14 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
         selectedMatchId={selectedMatch?.fixture.id ?? null}
         onSelectMatch={(fixtureId) => setSelectedMatchId(fixtureId)}
         onLoadSimulatedPack={handleAddSimulatedPack}
+      />
+
+      {/* ==================== FORCED MATCH RESULTS (NATIVE FM27 EDIT) ==================== */}
+      <ForcedResultsPanel
+        dark={dark}
+        connected={connected}
+        clubName={clubName}
+        fixtures={rotationPlan.matches.map((m) => m.fixture)}
       />
 
       {/* ==================== VISUAL FIXTURE TIMELINE STRIP ==================== */}

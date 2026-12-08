@@ -1469,12 +1469,30 @@ namespace FM27StudioBridge
                 case (int)DatabaseTableType.Language:
                 case (int)DatabaseTableType.Continent:
                 case (int)DatabaseTableType.Region:
+                case (int)DatabaseTableType.Weather:
+                case (int)DatabaseTableType.Injury:
+                case (int)DatabaseTableType.CurrencyRecord:
+                case (int)DatabaseTableType.Colour:
+                case (int)DatabaseTableType.PlayerType:
+                case (int)DatabaseTableType.Agreement:
                     maxScan = 512;
                     return true;
                 case (int)DatabaseTableType.Club:
                 case (int)DatabaseTableType.Comp:
                 case (int)DatabaseTableType.Stadium:
                 case (int)DatabaseTableType.Award:
+                case (int)DatabaseTableType.Derby:
+                case (int)DatabaseTableType.City:
+                case (int)DatabaseTableType.MediaSource:
+                case (int)DatabaseTableType.LocalRegion:
+                case (int)DatabaseTableType.StageName:
+                case (int)DatabaseTableType.FixtureName:
+                case (int)DatabaseTableType.StadiumChange:
+                case (int)DatabaseTableType.AwardHistory:
+                case (int)DatabaseTableType.CompHistory:
+                case (int)DatabaseTableType.PlayingHistory:
+                case (int)DatabaseTableType.NonPlayingHistory:
+                case (int)DatabaseTableType.RemovedRecord:
                     maxScan = 1200;
                     return true;
                 default:
@@ -5971,6 +5989,9 @@ namespace FM27StudioBridge
                 case "/api/finances":
                 case "/api/dynamics":
                 case "/api/fixtures":
+                case "/api/forced-results":
+                case "/api/store":
+                case "/api/club/extras":
                     return true;
                 default:
                     return false;
@@ -5990,6 +6011,17 @@ namespace FM27StudioBridge
                 case "/api/move":
                 case "/api/swap":
                 case "/api/table/row":
+                case "/api/forced-results/mutate":
+                case "/api/game/run-to-date":
+                case "/api/store/unlock":
+                case "/api/shortlists/manage":
+                case "/api/leagues/manage":
+                case "/api/tactics/edit":
+                case "/api/dynamics/edit":
+                case "/api/finances/edit":
+                case "/api/training/action":
+                case "/api/squad/number":
+                case "/api/youth/boost":
                     return true;
                 default:
                     return false;
@@ -12379,7 +12411,7 @@ namespace FM27StudioBridge
         }
 
         // ==================== /api/entity (Atomic Session + Minimal Pinning) ====================
-        private void HandleLoadEntity(string target, string refKey, string sectionFilter, Func<bool> isCallerCancelled, Action<string> onDone)
+        private void HandleLoadEntity(string target, string refKey, string sectionFilter, Func<bool> isCallerCancelled, Action<string> onDone, bool keepTeam = false)
         {
             Action run = () =>
             {
@@ -12434,6 +12466,7 @@ namespace FM27StudioBridge
                         target,
                         refKey,
                         sectionFilter,
+                        keepTeam,
                         isAborted,
                         sess => Interlocked.Exchange(ref inFlightSession, sess),
                         committedSess => Interlocked.CompareExchange(ref inFlightSession, null, committedSess),
@@ -12461,6 +12494,7 @@ namespace FM27StudioBridge
             string target,
             string refKey,
             string sectionFilter,
+            bool keepTeam,
             Func<bool> isAborted,
             Action<EntitySession> onSessionCreated,
             Action<EntitySession> onSessionCommitted,
@@ -12483,8 +12517,8 @@ namespace FM27StudioBridge
                     return;
                 }
 
-                // [H-5] Auto-unwrap TeamReference -> Club (or Nation) before accessing .Editor!
-                UnwrapTeamRefIfNeeded(rawOwnerRef, ownerRef =>
+                // [H-5] Auto-unwrap TeamReference -> Club (or Nation) before accessing .Editor unless caller explicitly requests keepTeam=1!
+                Action<InteropReference> continueWithOwner = ownerRef =>
                 {
                     if (isAborted()) { onDone("{\"error\":\"Entity load aborted\"}"); return; }
                     if (ownerRef == null) { onDone("{\"error\":\"Could not resolve entity reference\"}"); return; }
@@ -12587,7 +12621,10 @@ namespace FM27StudioBridge
                                     {
                                         long pca = TvToLong(metaVals.GetValueOrDefault("PlayerCurrentAbility")) ?? 0;
                                         long ppa = TvToLong(metaVals.GetValueOrDefault("PlayerPotentialAbility")) ?? 0;
+                                        long nca = TvToLong(metaVals.GetValueOrDefault("NonPlayerCurrentAbility")) ?? 0;
+                                        long npa = TvToLong(metaVals.GetValueOrDefault("NonPlayerPotentialAbility")) ?? 0;
                                         bool isPlayer = IsPlayerAbilities(pca, ppa);
+                                        bool loadStaffToo = GameToolsHelper.ShouldLoadStaffSections(isPlayer, nca, npa);
                                         if (sf == "attributes") secProps.Add("PlayerAttributeSections");
                                         else if (sf == "staff") secProps.Add("StaffDetailsSections");
                                         else if (sf == "contract") secProps.Add("ClubContractSections");
@@ -12595,6 +12632,7 @@ namespace FM27StudioBridge
                                         else if (sf == "details")
                                         {
                                             secProps.Add("Sections");
+                                            if (isPlayer && loadStaffToo) secProps.Add("StaffDetailsSections");
                                             secProps.Add("NationContractSections");
                                         }
                                         else
@@ -12602,6 +12640,7 @@ namespace FM27StudioBridge
                                             if (isPlayer)
                                             {
                                                 secProps.Add("PlayerAttributeSections");
+                                                if (loadStaffToo) secProps.Add("StaffDetailsSections");
                                                 secProps.Add("ClubContractSections");
                                                 secProps.Add("NationContractSections");
                                                 secProps.Add("Sections");
@@ -12787,7 +12826,12 @@ namespace FM27StudioBridge
                             onDone($"{{\"error\":{MiniJson.Esc(ex.Message)}}}");
                         }
                     }, session.Scope);
-                });
+                };
+
+                if (keepTeam && IsTeamReference(rawOwnerRef))
+                    continueWithOwner(rawOwnerRef);
+                else
+                    UnwrapTeamRefIfNeeded(rawOwnerRef, continueWithOwner);
             });
         }
 
@@ -14038,9 +14082,13 @@ namespace FM27StudioBridge
                 long nca = TvToLong(meta.GetValueOrDefault("NonPlayerCurrentAbility")) ?? 0;
                 long npa = TvToLong(meta.GetValueOrDefault("NonPlayerPotentialAbility")) ?? 0;
                 bool isPlayer = IsPlayerAbilities(pca, ppa);
+                bool isStaff = GameToolsHelper.HasStaffAbilities(nca, npa);
                 sb.Append($"\"isPlayer\":{(isPlayer ? "true" : "false")},");
+                sb.Append($"\"isStaff\":{(isStaff ? "true" : "false")},");
                 sb.Append($"\"ca\":{MiniJson.Num(isPlayer ? pca : nca)},");
                 sb.Append($"\"pa\":{MiniJson.Num(isPlayer ? ppa : npa)},");
+                sb.Append($"\"staffCa\":{MiniJson.Num(nca)},");
+                sb.Append($"\"staffPa\":{MiniJson.Num(npa)},");
                 sb.Append($"\"height\":{MiniJson.Num(TvToLongOrDyn(meta.GetValueOrDefault("Height")) ?? 0)},");
                 sb.Append($"\"squadNumber\":{MiniJson.Num(TvToLong(meta.GetValueOrDefault("SquadNumber")) ?? 0)},");
             }
@@ -20411,7 +20459,13 @@ namespace FM27StudioBridge
                                     HandleViewed(done);
                                     break;
                                 case "/api/entity":
-                                    HandleLoadEntity(qs["target"] ?? "club", qs["refKey"], qs["sections"] ?? "all", isCancelled, done);
+                                    HandleLoadEntity(
+                                        qs["target"] ?? "club",
+                                        qs["refKey"],
+                                        qs["sections"] ?? "all",
+                                        isCancelled,
+                                        done,
+                                        ScoutFilterHelper.ParseBoolFlag(qs["keepTeam"]));
                                     break;
                                 case "/api/scan":
                                     int start = int.TryParse(qs["start"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int s) ? s : 0;
@@ -20546,6 +20600,48 @@ namespace FM27StudioBridge
                                     break;
                                 case "/api/ram/batch":
                                     HandleRamBatch(body, done);
+                                    break;
+                                case "/api/forced-results":
+                                    HandleGetForcedResults(done);
+                                    break;
+                                case "/api/forced-results/mutate":
+                                    HandleMutateForcedResult(body, done);
+                                    break;
+                                case "/api/game/run-to-date":
+                                    HandleRunToDate(body, done);
+                                    break;
+                                case "/api/store":
+                                    HandleGetStoreItems(done);
+                                    break;
+                                case "/api/store/unlock":
+                                    HandleStoreUnlock(body, done);
+                                    break;
+                                case "/api/shortlists/manage":
+                                    HandleManageShortlist(body, done);
+                                    break;
+                                case "/api/leagues/manage":
+                                    HandleManageLeagues(body, done);
+                                    break;
+                                case "/api/tactics/edit":
+                                    HandleTacticsEdit(body, done);
+                                    break;
+                                case "/api/dynamics/edit":
+                                    HandleDynamicsEdit(body, done);
+                                    break;
+                                case "/api/club/extras":
+                                    HandleGetClubExtras(qs["clubRefKey"] ?? qs["refKey"], done);
+                                    break;
+                                case "/api/finances/edit":
+                                    HandleFinancesEdit(body, done);
+                                    break;
+                                case "/api/training/action":
+                                    HandleTrainingAction(body, done);
+                                    break;
+                                case "/api/squad/number":
+                                    HandleSetSquadNumber(body, done);
+                                    break;
+                                case "/api/youth/boost":
+                                    HandleYouthBoost(body, done);
                                     break;
                                 default:
                                     done("{\"ok\":false,\"error\":\"Unknown endpoint\"}");

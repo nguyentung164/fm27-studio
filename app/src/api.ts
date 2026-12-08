@@ -8,6 +8,7 @@ import type {
   ClientBridgeTelemetryEntry,
   ClubAuditPlayer,
   ClubAuditResponse,
+  ClubExtrasResponse,
   DbSearchResponse,
   DevSnapshot,
   EditorTableDetail,
@@ -16,6 +17,7 @@ import type {
   ExportJsonResult,
   FieldMetaResponse,
   FieldOption,
+  ForcedResultsResponse,
   FreezeRule,
   GlobalSearchResponse,
   MovePersonRequest,
@@ -46,6 +48,7 @@ import type {
   StaffResponse,
   StatusResponse,
   StorageHealthResponse,
+  StoreItemsResponse,
   SwapPlayersRequest,
   SwapPlayersResponse,
   TableRowMutationRequest,
@@ -53,6 +56,7 @@ import type {
   ThemeAccent,
   VaultRecord,
   ViewedEntity,
+  YouthBoostResponse,
   YouthIntakeInfo,
 } from "./types";
 import { enrichEntity, enrichField } from "./utils/fieldMeta";
@@ -1128,6 +1132,7 @@ export const bridgeApi = {
     target?: string;
     refKey?: string;
     sections?: string;
+    keepTeam?: boolean;
     skipCooldown?: boolean;
     shouldAbort?: () => boolean;
   }): Promise<EntityResponse> => {
@@ -1139,6 +1144,7 @@ export const bridgeApi = {
       const qs = new URLSearchParams();
       if (params.target) qs.set("target", params.target);
       if (params.refKey) qs.set("refKey", params.refKey);
+      if (params.keepTeam) qs.set("keepTeam", "1");
       // Default to "details" (Sections) — avoids Bridge v1.0.0's duplicate walks & dropped GK attrs and doubles speed
       qs.set("sections", usedSections);
 
@@ -3271,6 +3277,262 @@ export const bridgeApi = {
     } catch {
       return null;
     }
+  },
+
+  getForcedResults: async (): Promise<ForcedResultsResponse> => {
+    try {
+      const res = await fetchJson<Partial<ForcedResultsResponse>>("/api/forced-results");
+      return {
+        ok: Boolean(res?.ok ?? !res?.error),
+        available: Boolean(res?.available),
+        maxIndex: res?.maxIndex ?? 0,
+        items: Array.isArray(res?.items) ? res.items : [],
+        ...(res?.error ? { error: res.error } : {}),
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        available: false,
+        items: [],
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  },
+
+  mutateForcedResult: async (params: {
+    op: "add" | "edit" | "remove" | "move_up" | "move_down";
+    index?: number;
+    refKey?: string;
+    opponentRefKey?: string;
+    homeScore?: number;
+    awayScore?: number;
+    date?: string;
+    isHome?: boolean;
+  }): Promise<ActionResponse> => {
+    return fetchJson<ActionResponse>("/api/forced-results/mutate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(params),
+    });
+  },
+
+  runToDate: async (targetDate: string): Promise<ActionResponse> => {
+    return fetchJson<ActionResponse>("/api/game/run-to-date", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetDate }),
+    });
+  },
+
+  getStoreItems: async (): Promise<StoreItemsResponse> => {
+    try {
+      const res = await fetchJson<Partial<StoreItemsResponse>>("/api/store");
+      return {
+        ok: Boolean(res?.ok ?? !res?.error),
+        items: Array.isArray(res?.items) ? res.items : [],
+        ...(res?.error ? { error: res.error } : {}),
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        items: [],
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  },
+
+  unlockStore: async (params: {
+    op:
+      | "unlock_item"
+      | "apply_item"
+      | "reset_unlocks"
+      | "unlock_all_achievements"
+      | "clear_achievements";
+    itemId?: number | string;
+    refKey?: string;
+  }): Promise<ActionResponse> => {
+    return fetchJson<ActionResponse>("/api/store/unlock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(params),
+    });
+  },
+
+  manageShortlist: async (params: {
+    op:
+      | "create"
+      | "rename"
+      | "delete"
+      | "clear"
+      | "set_active"
+      | "add_player"
+      | "remove_player"
+      | "add_dof_target"
+      | "remove_dof_target";
+    name?: string;
+    index?: number;
+    personRefKey?: string;
+  }): Promise<ActionResponse> => {
+    return fetchJson<ActionResponse>("/api/shortlists/manage", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(params),
+    });
+  },
+
+  manageLeagues: async (params: {
+    op:
+      | "add_league"
+      | "confirm_leagues"
+      | "undo_leagues"
+      | "edit_manager_appearance"
+      | "add_manager";
+    nationRefKey?: string;
+  }): Promise<ActionResponse> => {
+    return fetchJson<ActionResponse>("/api/leagues/manage", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(params),
+    });
+  },
+
+  editTactics: async (params: {
+    op:
+      | "quick_pick_best_xi"
+      | "quick_pick_rotated"
+      | "quick_pick_rotated_more"
+      | "quick_pick_rotated_full"
+      | "quick_pick_youngsters"
+      | "quick_pick_roles_ip"
+      | "quick_pick_roles_oop"
+      | "set_slot"
+      | "set_primary_training_slot"
+      | "set_preset"
+      | "set_team_instruction"
+      | "maximise_familiarity"
+      | "improve_cohesion"
+      | "set_piece_auto_takers"
+      | "set_piece_auto_category";
+    slot?: number;
+    value?: string | number;
+  }): Promise<ActionResponse> => {
+    return fetchJson<ActionResponse>("/api/tactics/edit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(params),
+    });
+  },
+
+  editDynamics: async (params: {
+    op:
+      | "add_mentoring_group"
+      | "edit_mentoring_group"
+      | "rename_mentoring_group"
+      | "delete_mentoring_group"
+      | "auto_mentoring"
+      | "resolve_group_unhappiness"
+      | "resolve_concerns"
+      | "remove_all_unhappiness"
+      | "max_morale";
+    groupIndex?: number;
+    name?: string;
+  }): Promise<ActionResponse> => {
+    return fetchJson<ActionResponse>("/api/dynamics/edit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(params),
+    });
+  },
+
+  getClubExtras: async (clubRefKey?: string): Promise<ClubExtrasResponse> => {
+    try {
+      const qs = clubRefKey ? `?clubRefKey=${encodeURIComponent(clubRefKey)}` : "";
+      const res = await fetchJson<Partial<ClubExtrasResponse>>(`/api/club/extras${qs}`);
+      return {
+        ok: Boolean(res?.ok ?? !res?.error),
+        clubName: res?.clubName ?? "",
+        budgetAdjustment: res?.budgetAdjustment ?? null,
+        boardObjectives: Array.isArray(res?.boardObjectives) ? res.boardObjectives : [],
+        affiliates: Array.isArray(res?.affiliates) ? res.affiliates : [],
+        ...(res?.error ? { error: res.error } : {}),
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        budgetAdjustment: null,
+        boardObjectives: [],
+        affiliates: [],
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  },
+
+  editFinances: async (params: {
+    op:
+      | "adjust_budget"
+      | "set_club_finances"
+      | "remove_board_objective"
+      | "remove_supporter_objective"
+      | "add_vision_objective"
+      | "remove_vision_objective"
+      | "regenerate_vision"
+      | "cancel_affiliate";
+    clubRefKey?: string;
+    refKey?: string;
+    index?: number;
+    sliderValue?: number;
+    balance?: number;
+    transferBudget?: number;
+    wageBudget?: number;
+  }): Promise<ActionResponse> => {
+    return fetchJson<ActionResponse>("/api/finances/edit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(params),
+    });
+  },
+
+  runTrainingAction: async (
+    op:
+      | "recommended_intensity"
+      | "copy_week"
+      | "paste_week"
+      | "reset_week"
+      | "set_all_available"
+      | "set_all_unavailable"
+      | "auto_training_focus"
+  ): Promise<ActionResponse> => {
+    return fetchJson<ActionResponse>("/api/training/action", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ op }),
+    });
+  },
+
+  setSquadNumber: async (
+    personRefKey: string,
+    squadNumber: number
+  ): Promise<ActionResponse> => {
+    return fetchJson<ActionResponse>("/api/squad/number", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ personRefKey, squadNumber }),
+    });
+  },
+
+  boostYouthIntake: async (params?: {
+    clubRefKey?: string;
+    targetPa?: number;
+    minDetermination?: number;
+    minProfessionalism?: number;
+    minConsistency?: number;
+    maxAge?: number;
+  }): Promise<YouthBoostResponse> => {
+    return fetchJson<YouthBoostResponse>("/api/youth/boost", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(params ?? {}),
+    });
   },
 };
 

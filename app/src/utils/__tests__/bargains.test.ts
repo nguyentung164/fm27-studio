@@ -3,6 +3,7 @@ import {
   buildFallbackBargainsFromScan,
   computeBargainSummary,
   computeMonthsLeft,
+  EXTENDED_DB_TABLES,
   filterAndSortBargains,
   formatGbpCompact,
   isBridgeV6OrNewer,
@@ -15,7 +16,8 @@ import {
   type BargainItem,
   type BargainsResponse,
 } from "../bargains";
-import type { ScanItem } from "../../types";
+import type { FieldItem, ScanItem } from "../../types";
+import { classifyEditorTab } from "../fieldMeta";
 
 function makeBargain(
   overrides: Partial<BargainItem> & Pick<BargainItem, "refKey" | "uid" | "name">
@@ -569,5 +571,51 @@ describe("bargains — bridge capability & banner state (isBridgeV6OrNewer / res
       makeFilter({ gender: "all" })
     );
     expect(all).toHaveLength(2);
+  });
+
+  it("exposes all 29 verified FM27 DatabaseTableType entries with unique IDs and categories", () => {
+    expect(EXTENDED_DB_TABLES).toHaveLength(29);
+    const ids = new Set(EXTENDED_DB_TABLES.map((t) => t.tableType));
+    expect(ids.size).toBe(29);
+    expect(ids.has(24)).toBe(true); // Team
+    expect(ids.has(47)).toBe(true); // LocalRegion
+    expect(ids.has(41)).toBe(true); // CurrencyRecord
+    expect(ids.has(14)).toBe(true); // PlayingHistory
+    expect(ids.has(26)).toBe(true); // CompHistory
+    expect(ids.has(44)).toBe(true); // NonPlayingHistory
+    expect(ids.has(57)).toBe(true); // FixtureName
+    const cats = new Set(EXTENDED_DB_TABLES.map((t) => t.category));
+    expect(cats.has("core")).toBe(true);
+    expect(cats.has("extended")).toBe(true);
+    expect(cats.has("history")).toBe(true);
+  });
+
+  it("routes dual-role Player-Coach StaffDetailsSections fields to the dedicated staff tab", () => {
+    const staffField: FieldItem = {
+      id: "f_staff_att",
+      group: "StaffDetailsSections",
+      path: "Huấn luyện",
+      name: "Tấn công",
+      kind: "number",
+      value: "16",
+      displayValue: "16",
+      isReadOnly: false,
+      stableKey: "Huấn luyện::Tấn công",
+      semanticType: "attr20",
+    };
+    const playerField: FieldItem = {
+      id: "f_player_fin",
+      group: "PlayerAttributeSections",
+      path: "Kỹ thuật",
+      name: "Dứt điểm",
+      kind: "number",
+      value: "17",
+      displayValue: "17",
+      isReadOnly: false,
+      stableKey: "Kỹ thuật::Dứt điểm",
+      semanticType: "attr20",
+    };
+    expect(classifyEditorTab(staffField, "person", true)).toBe("staff");
+    expect(classifyEditorTab(playerField, "person", true)).toBe("attributes");
   });
 });

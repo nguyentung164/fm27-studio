@@ -29,6 +29,7 @@ import {
   Sparkles,
   Square,
   TrendingUp,
+  Trash2,
   Trophy,
   User,
   Users,
@@ -1420,6 +1421,8 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   const [shortlistQuery, setShortlistQuery] = useState<string>(
     () => initialCached?.shortlistQuery ?? ""
   );
+  const [newShortlistName, setNewShortlistName] = useState<string>("");
+  const [shortlistActionBusy, setShortlistActionBusy] = useState<string | null>(null);
   const shortlistSeqRef = useRef(0);
   const effectiveModeRef = useRef<ViewMode>(effectiveMode);
   effectiveModeRef.current = effectiveMode;
@@ -4721,6 +4724,165 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                   {renderColumnPicker("person")}
                 </div>
               </div>
+            )}
+
+            {/* Interactive Shortlist Management Bar (Create / Clear / Delete — Player Shortlists) */}
+            {shortlistKind === "player" && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <div className="surface-well flex items-center gap-1.5 h-7 px-2.5 rounded-lg">
+                  <input
+                    value={newShortlistName}
+                    onChange={(e) => setNewShortlistName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                      if (e.key === "Enter" && newShortlistName.trim() && connected && !shortlistActionBusy) {
+                        e.preventDefault();
+                        const name = newShortlistName.trim();
+                        setShortlistActionBusy("create");
+                        void bridgeApi
+                          .manageShortlist({ op: "create", name })
+                          .then((res) => {
+                            if (res.ok) {
+                              setNewShortlistName("");
+                              onToast("Đã tạo Shortlist mới", name, "success");
+                              void loadShortlist(shortlistKind, undefined, true);
+                            } else {
+                              onToast("Không thể tạo Shortlist", res.error, "error");
+                            }
+                          })
+                          .catch((err) =>
+                            onToast("Lỗi tạo Shortlist", err instanceof Error ? err.message : String(err), "error")
+                          )
+                          .finally(() => setShortlistActionBusy(null));
+                      }
+                    }}
+                    placeholder="Tên Shortlist mới..."
+                    disabled={!connected || shortlistActionBusy !== null}
+                    className="w-40 sm:w-48 bg-transparent outline-none text-[11.5px] ink-primary placeholder:text-[var(--ink-muted)]"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={!connected || shortlistActionBusy !== null || !newShortlistName.trim()}
+                  onClick={async () => {
+                    const name = newShortlistName.trim();
+                    if (!name || !connected || shortlistActionBusy) return;
+                    setShortlistActionBusy("create");
+                    try {
+                      const res = await bridgeApi.manageShortlist({
+                        op: "create",
+                        name,
+                      });
+                      if (res.ok) {
+                        setNewShortlistName("");
+                        onToast("Đã tạo Shortlist mới", name, "success");
+                        await loadShortlist(shortlistKind, undefined, true);
+                      } else {
+                        onToast("Không thể tạo Shortlist", res.error, "error");
+                      }
+                    } catch (err) {
+                      onToast(
+                        "Lỗi tạo Shortlist",
+                        err instanceof Error ? err.message : String(err),
+                        "error"
+                      );
+                    } finally {
+                      setShortlistActionBusy(null);
+                    }
+                  }}
+                  className="btn-tonal inline-flex items-center gap-1 h-7 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  {shortlistActionBusy === "create" ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Plus className="w-3 h-3 text-accent" />
+                  )}
+                  Tạo Shortlist
+                </button>
+              </div>
+
+              {shortlistList.length > 0 && (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={!connected || shortlistActionBusy !== null}
+                    onClick={async () => {
+                      if (!connected || shortlistActionBusy) return;
+                      setShortlistActionBusy("clear");
+                      try {
+                        const res = await bridgeApi.manageShortlist({
+                          op: "clear",
+                          index: shortlistSelectedIndex,
+                        });
+                        if (res.ok) {
+                          onToast("Đã làm trống Shortlist hiện tại", undefined, "success");
+                          await loadShortlist(shortlistKind, shortlistSelectedIndex, true);
+                        } else {
+                          onToast("Không thể làm trống Shortlist", res.error, "error");
+                        }
+                      } catch (err) {
+                        onToast(
+                          "Lỗi làm trống Shortlist",
+                          err instanceof Error ? err.message : String(err),
+                          "error"
+                        );
+                      } finally {
+                        setShortlistActionBusy(null);
+                      }
+                    }}
+                    className="btn-tonal inline-flex items-center gap-1 h-7 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                  >
+                    {shortlistActionBusy === "clear" ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <RotateCcw className="w-3 h-3" />
+                    )}
+                    Làm trống
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!connected || shortlistActionBusy !== null}
+                    onClick={async () => {
+                      if (!connected || shortlistActionBusy) return;
+                      setShortlistActionBusy("delete");
+                      try {
+                        const res = await bridgeApi.manageShortlist({
+                          op: "delete",
+                          index: shortlistSelectedIndex,
+                        });
+                        if (res.ok) {
+                          onToast("Đã xóa Shortlist hiện tại", undefined, "success");
+                          await loadShortlist(shortlistKind, 0, true);
+                        } else {
+                          onToast("Không thể xóa Shortlist", res.error, "error");
+                        }
+                      } catch (err) {
+                        onToast(
+                          "Lỗi xóa Shortlist",
+                          err instanceof Error ? err.message : String(err),
+                          "error"
+                        );
+                      } finally {
+                        setShortlistActionBusy(null);
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer transition disabled:opacity-45 disabled:cursor-not-allowed ${
+                      dark
+                        ? "bg-rose-500/16 text-rose-300 hover:bg-rose-500/24"
+                        : "bg-rose-500/12 text-rose-700 hover:bg-rose-500/20"
+                    }`}
+                  >
+                    {shortlistActionBusy === "delete" ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <Trash2 className="w-3 h-3" />
+                    )}
+                    Xóa Shortlist
+                  </button>
+                </div>
+              )}
+            </div>
             )}
           </div>
         ) : (

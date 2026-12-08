@@ -1649,6 +1649,7 @@ export function classifyEditorTab(
 
   // Player
   if (isPlayer) {
+    if (f.group === "StaffDetailsSections") return "staff";
     if (f.semanticType === "ability200") return "attributes";
     if (
       POSITION_PATH_RX.test(normPath) ||
