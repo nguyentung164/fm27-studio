@@ -2142,3 +2142,34 @@ export function buildAttrDeltaChanges(
   }
   return changes;
 }
+
+/**
+ * Filter a column's attribute fields to keep only Key + Preferable attributes
+ * for the active position/role profile when `hideIrrelevant` is enabled.
+ * Automatically returns all fields when `hideIrrelevant` is false or no role profile is active.
+ */
+export function filterColumnFieldsByRole(
+  fields: readonly FieldItem[],
+  profile: EditorRoleProfile | null,
+  hideIrrelevant: boolean
+): FieldItem[] {
+  if (!hideIrrelevant || !profile) {
+    return fields.slice();
+  }
+  return fields.filter((f) => classifyFieldForRole(f, profile) !== null);
+}
+
+/**
+ * Count how many attribute fields in a list are neither Key nor Preferable for `profile`.
+ */
+export function countIrrelevantRoleFields(
+  fields: readonly FieldItem[],
+  profile: EditorRoleProfile | null
+): number {
+  if (!profile || fields.length === 0) return 0;
+  let hidden = 0;
+  for (const f of fields) {
+    if (classifyFieldForRole(f, profile) === null) hidden++;
+  }
+  return hidden;
+}

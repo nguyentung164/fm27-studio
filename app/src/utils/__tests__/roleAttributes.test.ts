@@ -4,9 +4,11 @@ import {
   buildAttrDeltaChanges,
   classifyFieldForRole,
   computeRoleHighlightFit,
+  countIrrelevantRoleFields,
   detectPlayerNaturalPositions,
   EDITOR_POSITIONS,
   EDITOR_ROLE_PROFILES,
+  filterColumnFieldsByRole,
   findRoleProfileForHeroLabel,
   getRoleProfileById,
   getRolesForPosition,
@@ -236,5 +238,59 @@ describe("buildAttrDeltaChanges (+1 / -1 batch nudging)", () => {
     const drafts: Record<string, string> = { a: "15" };
     const plus2 = buildAttrDeltaChanges(fields, (f) => drafts[f.id] ?? f.value, 1);
     expect(plus2.find((c) => c.field.id === "a")?.value).toBe("16");
+  });
+});
+
+describe("filterColumnFieldsByRole & countIrrelevantRoleFields (dynamic show/hide)", () => {
+  const sampleTechFields: FieldItem[] = [
+    makeField({ id: "t1", name: "Tạt bóng" }),
+    makeField({ id: "t2", name: "Rê bóng" }),
+    makeField({ id: "t3", name: "Dứt điểm" }),
+    makeField({ id: "t4", name: "Kèm người" }),
+    makeField({ id: "t5", name: "Tắc bóng" }),
+    makeField({ id: "t6", name: "Đánh đầu" }),
+    makeField({ id: "t7", name: "Bước một" }),
+    makeField({ id: "t8", name: "Chuyền bóng" }),
+  ];
+
+  it("hides non-key/non-preferable attributes and updates dynamically when switching positions/roles", () => {
+    const af = getRoleProfileById("st_af")!;
+    const cb = getRoleProfileById("cb_cd")!;
+
+    // When disabled, returns every field untouched
+    expect(filterColumnFieldsByRole(sampleTechFields, af, false)).toHaveLength(
+      sampleTechFields.length
+    );
+
+    // When enabled for ST (Advanced Forward): hides defensive attrs (Kèm người, Tắc bóng, Đánh đầu)
+    const afVisible = filterColumnFieldsByRole(sampleTechFields, af, true);
+    const afNames = afVisible.map((f) => f.name);
+    expect(afNames).toContain("Dứt điểm");
+    expect(afNames).toContain("Rê bóng");
+    expect(afNames).toContain("Bước một");
+    expect(afNames).not.toContain("Kèm người");
+    expect(afNames).not.toContain("Tắc bóng");
+    expect(countIrrelevantRoleFields(sampleTechFields, af)).toBe(
+      sampleTechFields.length - afVisible.length
+    );
+
+    // Dynamically switching to CB (Central Defender): now Kèm người, Tắc bóng, Đánh đầu appear & Dứt điểm hides!
+    const cbVisible = filterColumnFieldsByRole(sampleTechFields, cb, true);
+    const cbNames = cbVisible.map((f) => f.name);
+    expect(cbNames).toContain("Kèm người");
+    expect(cbNames).toContain("Tắc bóng");
+    expect(cbNames).toContain("Đánh đầu");
+    expect(cbNames).not.toContain("Dứt điểm");
+    expect(cbNames).not.toContain("Tạt bóng");
+    expect(countIrrelevantRoleFields(sampleTechFields, cb)).toBe(
+      sampleTechFields.length - cbVisible.length
+    );
+  });
+
+  it("returns all fields when role profile is null (highlight muted)", () => {
+    expect(filterColumnFieldsByRole(sampleTechFields, null, true)).toHaveLength(
+      sampleTechFields.length
+    );
+    expect(countIrrelevantRoleFields(sampleTechFields, null)).toBe(0);
   });
 });

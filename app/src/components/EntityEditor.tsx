@@ -10,6 +10,8 @@ import {
   ChevronUp,
   Copy,
   Database,
+  Eye,
+  EyeOff,
   HeartPulse,
   History,
   ListFilter,
@@ -86,8 +88,10 @@ import {
   buildAttrDeltaChanges,
   classifyFieldForRole,
   computeRoleHighlightFit,
+  countIrrelevantRoleFields,
   detectPlayerNaturalPositions,
   EDITOR_POSITIONS,
+  filterColumnFieldsByRole,
   findRoleProfileForHeroLabel,
   getRoleProfileById,
   pickBestRoleForPosition,
@@ -1020,6 +1024,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   const [highlightPos, setHighlightPos] = useState<EditorPositionCode | null>(null);
   const [highlightRoleId, setHighlightRoleId] = useState<string | null>(null);
   const [highlightMuted, setHighlightMuted] = useState(false);
+  const [hideNonRoleAttrs, setHideNonRoleAttrs] = useState(false);
   const [showRolePicker, setShowRolePicker] = useState(false);
 
   const refYear = useMemo(() => {
@@ -6661,32 +6666,76 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                   })}
                 </div>
 
-                {!highlightMuted && activeRoleProfile && activeRoleFit && (
-                  <div className="flex flex-wrap items-center gap-2 text-[10.5px] shrink-0">
-                    <span className="inline-flex items-center gap-1 font-semibold ink-secondary">
-                      <span
-                        className={`w-2 h-2 rounded-full ${
-                          dark ? "bg-emerald-400" : "bg-emerald-500"
-                        }`}
-                      />
-                      <span>Chính</span>
-                      <span className="tabular-nums ink-muted">
-                        ({activeRoleFit.matchedKey})
+                {!highlightMuted && activeRoleProfile && activeRoleFit && (() => {
+                  const allMatrixAttrs = inspectorColumns.flatMap((c) => [
+                    ...c.primary,
+                    ...c.secondary,
+                  ]);
+                  const irrelevantCount = countIrrelevantRoleFields(
+                    allMatrixAttrs,
+                    activeRoleProfile
+                  );
+                  const relevantCount = allMatrixAttrs.length - irrelevantCount;
+                  return (
+                    <div className="flex flex-wrap items-center gap-2 text-[10.5px] shrink-0">
+                      <span className="inline-flex items-center gap-1 font-semibold ink-secondary">
+                        <span
+                          className={`w-2 h-2 rounded-full ${
+                            dark ? "bg-emerald-400" : "bg-emerald-500"
+                          }`}
+                        />
+                        <span>Chính</span>
+                        <span className="tabular-nums ink-muted">
+                          ({activeRoleFit.matchedKey})
+                        </span>
                       </span>
-                    </span>
-                    <span className="inline-flex items-center gap-1 font-semibold ink-secondary">
-                      <span
-                        className={`w-2 h-2 rounded-full ${
-                          dark ? "bg-sky-400" : "bg-sky-500"
-                        }`}
-                      />
-                      <span>Phụ</span>
-                      <span className="tabular-nums ink-muted">
-                        ({activeRoleFit.matchedPref})
+                      <span className="inline-flex items-center gap-1 font-semibold ink-secondary">
+                        <span
+                          className={`w-2 h-2 rounded-full ${
+                            dark ? "bg-sky-400" : "bg-sky-500"
+                          }`}
+                        />
+                        <span>Phụ</span>
+                        <span className="tabular-nums ink-muted">
+                          ({activeRoleFit.matchedPref})
+                        </span>
                       </span>
-                    </span>
-                  </div>
-                )}
+                      <button
+                        type="button"
+                        aria-pressed={hideNonRoleAttrs}
+                        onClick={() => setHideNonRoleAttrs((v) => !v)}
+                        title={
+                          hideNonRoleAttrs
+                            ? `Đang chỉ hiển thị ${relevantCount} chỉ số Chính/Phụ của ${activeRoleProfile.code} (${activeRoleProfile.nameVi}) — bấm để hiện lại đầy đủ ${allMatrixAttrs.length} chỉ số`
+                            : `Ẩn ${irrelevantCount} chỉ số không liên quan đến vai trò ${activeRoleProfile.code} (${activeRoleProfile.nameVi}) — tự cập nhật linh động khi đổi vị trí`
+                        }
+                        className={`h-6 px-2 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer shrink-0 ${
+                          hideNonRoleAttrs
+                            ? "bg-accent-soft text-accent font-bold"
+                            : "surface-well ink-secondary hover:text-[var(--ink-primary)] hover:bg-[var(--bg-elevated)]"
+                        }`}
+                      >
+                        {hideNonRoleAttrs ? (
+                          <Eye className="w-3 h-3 shrink-0" />
+                        ) : (
+                          <EyeOff className="w-3 h-3 shrink-0" />
+                        )}
+                        <span>Chỉ Chính/Phụ</span>
+                        {irrelevantCount > 0 && (
+                          <span
+                            className={`tabular-nums text-[9.5px] ${
+                              hideNonRoleAttrs ? "opacity-85" : "ink-muted"
+                            }`}
+                          >
+                            {hideNonRoleAttrs
+                              ? `· ẩn ${irrelevantCount}`
+                              : `(${relevantCount}/${allMatrixAttrs.length})`}
+                          </span>
+                        )}
+                      </button>
+                    </div>
+                  );
+                })()}
               </div>
 
               {!highlightMuted && activeRoleProfile && activeRoleFit && (() => {
@@ -7009,7 +7058,21 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
           {/* Denser 3-Column FM Attribute Matrix (All 3 Columns Side-by-Side at 1060px!) */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
             {inspectorColumns.map((col) => {
-              const allColFields = [...col.primary, ...col.secondary];
+              const filterByRoleActive = Boolean(
+                isPlayer && !highlightMuted && activeRoleProfile && hideNonRoleAttrs
+              );
+              const totalColCount = col.primary.length + col.secondary.length;
+              const visiblePrimary = filterColumnFieldsByRole(
+                col.primary,
+                activeRoleProfile,
+                filterByRoleActive
+              );
+              const visibleSecondary = filterColumnFieldsByRole(
+                col.secondary,
+                activeRoleProfile,
+                filterByRoleActive
+              );
+              const allColFields = [...visiblePrimary, ...visibleSecondary];
               const editableAttr20 = allColFields.filter((f) => {
                 if (f.isReadOnly || f.semanticType !== "attr20") return false;
                 if (isPlayer) {
@@ -7035,7 +7098,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                         {col.title}
                       </span>
                       <span className="text-[10.5px] font-semibold tabular-nums ink-muted">
-                        {allColFields.length}
+                        {filterByRoleActive
+                          ? `${allColFields.length}/${totalColCount}`
+                          : allColFields.length}
                       </span>
                     </div>
                     {editableAttr20.length > 0 && (
@@ -7093,26 +7158,40 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                   </div>
 
                   {allColFields.length === 0 ? (
-                    <div className="py-8 text-center text-[11.5px] ink-muted">
-                      Không có chỉ số trong nhóm này
+                    <div className="py-7 px-3 text-center space-y-2">
+                      <div className="text-[11.5px] ink-muted">
+                        {filterByRoleActive && totalColCount > 0
+                          ? "Không có chỉ số Chính/Phụ ở cột này"
+                          : "Không có chỉ số trong nhóm này"}
+                      </div>
+                      {filterByRoleActive && totalColCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setHideNonRoleAttrs(false)}
+                          className="btn-tonal h-6 px-2.5 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Eye className="w-3 h-3 text-accent" />
+                          <span>Hiện đủ {totalColCount}</span>
+                        </button>
+                      )}
                     </div>
                   ) : (
                     <div className="p-1 flex flex-col gap-0.5">
-                      {col.primary.map((f) =>
+                      {visiblePrimary.map((f) =>
                         renderCompactAttrRow(
                           f,
                           false,
                           isPlayer ? classifyFieldForRole(f, activeRoleProfile) : null
                         )
                       )}
-                      {col.secondary.length > 0 && (
+                      {visibleSecondary.length > 0 && (
                         <>
                           {col.secondaryTitle && (
                             <div className="px-2 pt-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider ink-muted">
                               {col.secondaryTitle}
                             </div>
                           )}
-                          {col.secondary.map((f) =>
+                          {visibleSecondary.map((f) =>
                             renderCompactAttrRow(
                               f,
                               false,
