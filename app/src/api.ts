@@ -23,6 +23,10 @@ import type {
   OppositionScoutResponse,
   PersonSeasonStats,
   PresetItem,
+  RamDirectBatchEdit,
+  RamDirectBatchItemResult,
+  RamDirectBatchMode,
+  RamDirectBatchResponse,
   RawEditorTableDetail,
   RawEntityResponse,
   RawFieldItem,
@@ -84,6 +88,7 @@ const liveFieldIdRemap = new Map<string, string>();
 const writtenRefKeysSinceLoad = new Set<string>();
 const BATCH_WAVE_SIZE = 5;
 const BATCH_TURBO_WAVE_SIZE = 50;
+export const RAM_DIRECT_BATCH_CHUNK_SIZE = 150;
 
 export function sanitizeFieldMetaOptions(
   rawOptions: FieldOption[] | undefined | null
@@ -173,6 +178,91 @@ export function resolveBatchWaveSize(
   return capabilities.has("hybrid_ram_turbo")
     ? BATCH_TURBO_WAVE_SIZE
     : BATCH_WAVE_SIZE;
+}
+
+export function bridgeHasRamDirectBatch(
+  capabilities: ReadonlySet<string> = cachedBridgeCapabilities
+): boolean {
+  return capabilities.has("ram_direct_batch");
+}
+
+export function resolveFreezeRamBatchMode(
+  rule: Pick<FreezeRule, "fieldName" | "allowIncreaseOnly" | "targetValue"> & {
+    fieldSemanticType?: string;
+  },
+  isInverse: boolean
+): RamDirectBatchMode {
+  if (!rule.allowIncreaseOnly) {
+    return "set";
+  }
+  if (isInverse) {
+    return "enforce_max";
+  }
+  const targetNum = Number(String(rule.targetValue ?? "").trim());
+  const isNegativeDynamicPa =
+    Number.isFinite(targetNum) &&
+    targetNum < 0 &&
+    (rule.fieldSemanticType === "ability200" ||
+      /(potential|tiềm năng|tiem nang|\bpa\b)/i.test(rule.fieldName || ""));
+  if (isNegativeDynamicPa) {
+    return "set";
+  }
+  return "enforce_min";
+}
+
+export interface RamBatchPartition<T> {
+  succeeded: Array<{ item: T; result: RamDirectBatchItemResult }>;
+  written: Array<{ item: T; result: RamDirectBatchItemResult }>;
+  skipped: Array<{ item: T; result: RamDirectBatchItemResult }>;
+  fallback: Array<{ item: T; result?: RamDirectBatchItemResult }>;
+  rejected: Array<{ item: T; result: RamDirectBatchItemResult }>;
+}
+
+export function partitionRamBatchResults<T>(
+  items: readonly T[],
+  getKey: (item: T) => string,
+  response: Pick<RamDirectBatchResponse, "results">
+): RamBatchPartition<T> {
+  const byKey = new Map<string, RamDirectBatchItemResult>();
+  if (Array.isArray(response?.results)) {
+    for (const res of response.results) {
+      if (res && typeof res.key === "string" && res.key !== "") {
+        byKey.set(res.key, res);
+      }
+    }
+  }
+
+  const succeeded: Array<{ item: T; result: RamDirectBatchItemResult }> = [];
+  const written: Array<{ item: T; result: RamDirectBatchItemResult }> = [];
+  const skipped: Array<{ item: T; result: RamDirectBatchItemResult }> = [];
+  const fallback: Array<{ item: T; result?: RamDirectBatchItemResult }> = [];
+  const rejected: Array<{ item: T; result: RamDirectBatchItemResult }> = [];
+
+  for (const item of items) {
+    const res = byKey.get(getKey(item));
+    if (!res) {
+      fallback.push({ item });
+      continue;
+    }
+    if (res.ok && (res.written || res.skipped)) {
+      succeeded.push({ item, result: res });
+      if (res.written) {
+        written.push({ item, result: res });
+      } else {
+        skipped.push({ item, result: res });
+      }
+    } else if (res.ok) {
+      // Read mode or compliant result where ok=true without explicit written/skipped
+      succeeded.push({ item, result: res });
+      skipped.push({ item, result: res });
+    } else if (res.fallbackNeeded) {
+      fallback.push({ item, result: res });
+    } else {
+      rejected.push({ item, result: res });
+    }
+  }
+
+  return { succeeded, written, skipped, fallback, rejected };
 }
 
 function runSerializedEntityFetch<T>(task: () => Promise<T>): Promise<T> {
@@ -952,6 +1042,9 @@ export const bridgeApi = {
       error: res.error,
       type: res.type,
       smart: res.smart,
+      ...(typeof res.ramTurbo === "boolean" ? { ramTurbo: res.ramTurbo } : {}),
+      ...(typeof res.ramScanMs === "number" ? { ramScanMs: res.ramScanMs } : {}),
+      ...(typeof res.elapsedMs === "number" ? { elapsedMs: res.elapsedMs } : {}),
       scanned: typeof res.scanned === "number" ? res.scanned : 0,
       eliteClubsScanned:
         typeof res.eliteClubsScanned === "number" ? res.eliteClubsScanned : 0,
@@ -1195,6 +1288,215 @@ export const bridgeApi = {
       applied: totalApplied,
       total: edits.length,
       results: allResults,
+      error: firstError,
+    };
+  },
+
+  ramDirectBatch: async (
+    edits: RamDirectBatchEdit[]
+  ): Promise<RamDirectBatchResponse> => {
+    if (!Array.isArray(edits) || edits.length === 0) {
+      return {
+        ok: true,
+        applied: 0,
+        skipped: 0,
+        fallbackNeeded: 0,
+        total: 0,
+        elapsedMs: 0,
+        results: [],
+      };
+    }
+
+    const waves = chunkBatchEdits(edits, RAM_DIRECT_BATCH_CHUNK_SIZE);
+    const allResults: RamDirectBatchItemResult[] = [];
+    let totalApplied = 0;
+    let totalSkipped = 0;
+    let totalFallbackNeeded = 0;
+    let totalElapsedMs = 0;
+    let firstCode: string | undefined;
+    let firstError: string | undefined;
+    let anyWaveOk = false;
+
+    const markRemainingFallback = (
+      startWaveIdx: number,
+      reasonError: string,
+      reasonCode = "fallback_needed"
+    ): RamDirectBatchResponse => {
+      for (let wi = startWaveIdx; wi < waves.length; wi += 1) {
+        for (const e of waves[wi]) {
+          totalFallbackNeeded += 1;
+          allResults.push({
+            key: e.key,
+            ok: false,
+            written: false,
+            skipped: false,
+            fallbackNeeded: true,
+            code: reasonCode,
+            error: reasonError,
+          });
+        }
+      }
+      return {
+        ok: anyWaveOk && totalApplied + totalSkipped > 0,
+        applied: totalApplied,
+        skipped: totalSkipped,
+        fallbackNeeded: totalFallbackNeeded,
+        total: edits.length,
+        elapsedMs: totalElapsedMs,
+        results: allResults,
+        code: firstCode ?? reasonCode,
+        error: firstError ?? reasonError,
+      };
+    };
+
+    for (let wi = 0; wi < waves.length; wi += 1) {
+      const wave = waves[wi];
+      const payloadEdits = wave.map((e) => ({
+        key: e.key,
+        refKey: e.refKey ?? "",
+        uid: Number.isFinite(e.uid) ? Math.trunc(e.uid) : 0,
+        sectionGroup: e.sectionGroup ?? "",
+        path: e.path ?? "",
+        name: e.name ?? "",
+        value: String(e.value ?? ""),
+        mode: e.mode ?? "set",
+        expectedPrev: e.expectedPrev ?? "",
+      }));
+
+      let rawRes: Partial<RamDirectBatchResponse> & { errorCode?: string };
+      try {
+        rawRes = await fetchJson<
+          Partial<RamDirectBatchResponse> & { errorCode?: string }
+        >("/api/ram/batch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ edits: payloadEdits }),
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/http\s*404|unknown endpoint|not found/i.test(msg)) {
+          return markRemainingFallback(wi, msg, "unknown_endpoint");
+        }
+        throw err;
+      }
+
+      const topError =
+        typeof rawRes?.error === "string" && rawRes.error.trim()
+          ? rawRes.error.trim()
+          : undefined;
+      const topCode =
+        (typeof rawRes?.code === "string" && rawRes.code.trim()
+          ? rawRes.code.trim()
+          : undefined) ??
+        (typeof rawRes?.errorCode === "string" && rawRes.errorCode.trim()
+          ? rawRes.errorCode.trim()
+          : undefined);
+
+      if (
+        !rawRes ||
+        (topError && /unknown endpoint/i.test(topError)) ||
+        (!rawRes.ok &&
+          !Array.isArray(rawRes.results) &&
+          /unknown endpoint|not supported|ram.*not ready/i.test(topError ?? ""))
+      ) {
+        return markRemainingFallback(
+          wi,
+          topError || "Unknown endpoint",
+          topCode || "unknown_endpoint"
+        );
+      }
+
+      if (!firstCode && topCode) firstCode = topCode;
+      if (!firstError && topError) firstError = topError;
+      if (typeof rawRes.elapsedMs === "number" && Number.isFinite(rawRes.elapsedMs)) {
+        totalElapsedMs += Math.max(0, rawRes.elapsedMs);
+      }
+
+      const rawItems = Array.isArray(rawRes.results) ? rawRes.results : [];
+      const seenKeys = new Set<string>();
+      const waveResults: RamDirectBatchItemResult[] = [];
+
+      for (const item of rawItems) {
+        if (!item || typeof item.key !== "string" || !item.key) continue;
+        seenKeys.add(item.key);
+        const itemOk = Boolean(item.ok);
+        const itemWritten = Boolean(item.written);
+        const itemSkipped = Boolean(item.skipped);
+        const itemFallback = Boolean(item.fallbackNeeded);
+        const itemCode =
+          typeof item.code === "string" && item.code.trim()
+            ? item.code.trim()
+            : undefined;
+        const itemError =
+          typeof item.error === "string" && item.error.trim()
+            ? item.error.trim()
+            : undefined;
+
+        if (!firstCode && itemCode) firstCode = itemCode;
+        if (!firstError && !itemOk && itemError) firstError = itemError;
+
+        if (itemOk && itemWritten) {
+          totalApplied += 1;
+        } else if (itemOk && itemSkipped) {
+          totalSkipped += 1;
+        } else if (itemFallback) {
+          totalFallbackNeeded += 1;
+        }
+
+        waveResults.push({
+          key: item.key,
+          ok: itemOk,
+          written: itemWritten,
+          skipped: itemSkipped,
+          fallbackNeeded: itemFallback,
+          previousValue:
+            item.previousValue !== undefined
+              ? normalizeReadbackValue(item.previousValue)
+              : undefined,
+          value:
+            item.value !== undefined
+              ? normalizeReadbackValue(item.value)
+              : undefined,
+          displayValue:
+            item.displayValue !== undefined
+              ? String(item.displayValue)
+              : undefined,
+          engine: typeof item.engine === "string" ? item.engine : undefined,
+          code: itemCode,
+          error: itemError,
+        });
+      }
+
+      // Guarantee every requested edit has a deterministic outcome
+      for (const e of wave) {
+        if (seenKeys.has(e.key)) continue;
+        totalFallbackNeeded += 1;
+        waveResults.push({
+          key: e.key,
+          ok: false,
+          written: false,
+          skipped: false,
+          fallbackNeeded: true,
+          code: topCode || "fallback_needed",
+          error: topError || "missing_result",
+        });
+      }
+
+      if (rawRes.ok !== false) {
+        anyWaveOk = true;
+      }
+      allResults.push(...waveResults);
+    }
+
+    return {
+      ok: anyWaveOk || totalApplied > 0 || totalSkipped > 0,
+      applied: totalApplied,
+      skipped: totalSkipped,
+      fallbackNeeded: totalFallbackNeeded,
+      total: edits.length,
+      elapsedMs: totalElapsedMs,
+      results: allResults,
+      code: firstCode,
       error: firstError,
     };
   },
@@ -1599,6 +1901,9 @@ export const bridgeApi = {
       : [];
     return {
       ok: res.ok ?? !res.error,
+      ...(typeof res.ramTurbo === "boolean" ? { ramTurbo: res.ramTurbo } : {}),
+      ...(typeof res.ramScanMs === "number" ? { ramScanMs: res.ramScanMs } : {}),
+      ...(typeof res.elapsedMs === "number" ? { elapsedMs: res.elapsedMs } : {}),
       source: res.source ?? {
         refKey,
         uid: 0,
@@ -1689,6 +1994,9 @@ export const bridgeApi = {
         ok: Boolean(res.ok ?? !res.error),
         mode: (res.mode as BargainMode) || params.mode || "all",
         gameDate: res.gameDate ?? "",
+        ...(typeof res.ramTurbo === "boolean" ? { ramTurbo: res.ramTurbo } : {}),
+        ...(typeof res.ramScanMs === "number" ? { ramScanMs: res.ramScanMs } : {}),
+        ...(typeof res.elapsedMs === "number" ? { elapsedMs: res.elapsedMs } : {}),
         scanned: typeof res.scanned === "number" ? res.scanned : 0,
         count: typeof res.count === "number" ? res.count : (res.items?.length ?? 0),
         items: Array.isArray(res.items) ? res.items : [],

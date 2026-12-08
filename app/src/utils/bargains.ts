@@ -57,6 +57,9 @@ export interface BargainsResponse {
   error?: string;
   mode: BargainMode;
   gameDate: string;
+  ramTurbo?: boolean;
+  ramScanMs?: number;
+  elapsedMs?: number;
   scanned: number;
   count: number;
   items: BargainItem[];

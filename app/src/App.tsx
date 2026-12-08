@@ -46,7 +46,14 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { bridgeApi, DEFAULT_SETTINGS, desktopApi } from "./api";
+import {
+  bridgeApi,
+  bridgeHasRamDirectBatch,
+  DEFAULT_SETTINGS,
+  desktopApi,
+  partitionRamBatchResults,
+  resolveFreezeRamBatchMode,
+} from "./api";
 import type {
   ChangeConfirmItem,
   ChangeConfirmProgressReporter,
@@ -79,6 +86,7 @@ import type {
   PersonSeasonStats,
   PresetCategory,
   PresetItem,
+  RamDirectBatchEdit,
   ScanEntityType,
   ScanItem,
   SetFieldResponse,
@@ -140,6 +148,7 @@ import {
   upsertDevSnapshot,
 } from "./utils/devTracker";
 import {
+  enrichField,
   formatFieldDisplay,
   formatIsoDateDisplay,
   getDynamicPaCeiling,
@@ -153,7 +162,11 @@ import {
   setLiveNationMap,
   shiftIsoDateYears,
 } from "./utils/fieldMeta";
-import { matchPresetToFields, normalizePresetCategory } from "./utils/presets";
+import {
+  getPresetDisplayItems,
+  matchPresetToFields,
+  normalizePresetCategory,
+} from "./utils/presets";
 import {
   extractCurrencySymbol,
   formatMoney,
@@ -239,6 +252,223 @@ const TacticalFitView = lazy(() =>
 const VaultView = lazy(() =>
   import("./components/VaultView").then((m) => ({ default: m.VaultView }))
 );
+
+const RAM_FITNESS_NAME_RX =
+  /^(the trang chung|condition|overall condition|do ben tran dau|match sharpness|sharpness|met moi|fatigue|tinh than|morale)$/i;
+
+function parseStrictRamInteger(raw: string | undefined | null): number | null {
+  const s = String(raw ?? "").trim();
+  if (!s) return null;
+  if (/^[+-]?\d+$/.test(s)) {
+    const n = Number(s);
+    return Number.isSafeInteger(n) ? n : null;
+  }
+  if (/^[+-]?\d+\.\d+$/.test(s)) {
+    const n = Number(s);
+    if (Number.isFinite(n) && Math.abs(n - Math.round(n)) < 1e-6) {
+      return Math.round(n);
+    }
+  }
+  return null;
+}
+
+interface RamFieldSpecDescriptor {
+  attrKey: string;
+  sectionGroup: string;
+  path: string;
+  name: string;
+  value?: string;
+}
+
+function buildCoachRamSpecs(
+  categoryIds: CoachingCategoryId[]
+): RamFieldSpecDescriptor[] {
+  const byKey = new Map<string, RamFieldSpecDescriptor>();
+  const add = (
+    attrKey: string,
+    path: string,
+    name: string
+  ) => {
+    if (!byKey.has(attrKey)) {
+      byKey.set(attrKey, {
+        attrKey,
+        sectionGroup: "StaffDetailsSections",
+        path,
+        name,
+      });
+    }
+  };
+
+  // Always boost DDM (Determination, Level of Discipline, Motivating)
+  add("determination", "Tinh thần", "Quyết tâm");
+  add("discipline", "Tinh thần", "Quyền hạn");
+  add("motivating", "Tinh thần", "Khả năng tạo động lực");
+
+  for (const catId of categoryIds) {
+    const cat = COACH_CATEGORY_BY_ID[catId];
+    if (!cat) continue;
+    if (cat.id === "gk_shot" || cat.id === "gk_handling") {
+      add("goalkeepers", "Huấn luyện", "Thủ môn");
+    } else if (cat.group === "fitness") {
+      add("fitness", "Huấn luyện", "Thể lực");
+    } else if (cat.group === "defending") {
+      add("defending", "Huấn luyện", "Phòng ngự");
+    } else if (cat.group === "attacking") {
+      add("attacking", "Huấn luyện", "Tấn công");
+    } else if (cat.group === "possession") {
+      add("possession", "Huấn luyện", "Kiểm soát bóng");
+    } else if (cat.group === "set_pieces") {
+      add("set_pieces", "Huấn luyện", "Tình huống cố định");
+    }
+    if (cat.secondaryKey === "tactical") {
+      add("tactical", "Huấn luyện", "Chiến thuật");
+    } else if (cat.secondaryKey === "technical") {
+      add("technical", "Huấn luyện", "Kỹ thuật");
+    }
+  }
+
+  return Array.from(byKey.values());
+}
+
+function buildPresetRamFieldSpecs(
+  preset: PresetItem,
+  isStaffTarget: boolean
+): { eligible: boolean; specs: Array<RamFieldSpecDescriptor & { value: string }> } {
+  const displayItems = getPresetDisplayItems(preset);
+  if (displayItems.length === 0) {
+    return { eligible: false, specs: [] };
+  }
+
+  const sectionGroup = isStaffTarget
+    ? "StaffDetailsSections"
+    : "PlayerAttributeSections";
+  const specs: Array<RamFieldSpecDescriptor & { value: string }> = [];
+  const seen = new Set<string>();
+  const hasBallControlInPreset = displayItems.some(
+    (it) => normalizeSearch(it.label) === "kiem soat bong"
+  );
+
+  for (let i = 0; i < displayItems.length; i += 1) {
+    const item = displayItems[i];
+    const parsedInt = parseStrictRamInteger(item.rawValue);
+    if (parsedInt === null) {
+      return { eligible: false, specs: [] };
+    }
+
+    let fieldName = item.label.trim();
+    let fieldPath = (item.scope ?? "").trim();
+
+    if (
+      isStaffTarget &&
+      normalizeSearch(fieldName) === "tinh than" &&
+      normalizeSearch(fieldPath).includes("huan luyen")
+    ) {
+      // Built-in staff preset maps both "Kiểm soát bóng" and "Tinh thần" (Mental) to the same RAM slot (0x35)
+      if (hasBallControlInPreset) continue;
+      if (item.englishAlias) fieldName = item.englishAlias;
+    }
+
+    if (
+      !isStaffTarget &&
+      !fieldPath &&
+      RAM_FITNESS_NAME_RX.test(normalizeSearch(fieldName))
+    ) {
+      fieldPath = "Chỉ số > Thể lực";
+    }
+
+    const dedupeKey = `${normalizeSearch(fieldPath)}::${normalizeSearch(fieldName)}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    specs.push({
+      attrKey: `p_${i}`,
+      sectionGroup,
+      path: fieldPath,
+      name: fieldName,
+      value: String(parsedInt),
+    });
+  }
+
+  return { eligible: specs.length > 0, specs };
+}
+
+function buildSyntheticRamEntityAndEdit(params: {
+  openEntity: EntityResponse | null;
+  refKey: string;
+  uid: number;
+  name: string;
+  isPlayer: boolean;
+  fieldGroup: string;
+  fieldPath: string;
+  fieldName: string;
+  prevValue: string;
+  newValue: string;
+  displayValue?: string;
+}): {
+  entity: EntityResponse;
+  edit: {
+    field: FieldItem;
+    updatedField: FieldItem;
+    prevValue: string;
+    newValue: string;
+  };
+} {
+  const {
+    openEntity,
+    refKey,
+    uid,
+    name,
+    isPlayer,
+    fieldGroup,
+    fieldPath,
+    fieldName,
+    prevValue,
+    newValue,
+    displayValue,
+  } = params;
+  const matchesOpen = Boolean(
+    openEntity &&
+      openEntity.kind === "person" &&
+      ((uid > 0 && openEntity.uid === uid) ||
+        (Boolean(refKey) && openEntity.refKey === refKey))
+  );
+  const liveField = matchesOpen && openEntity
+    ? findMatchingLiveField(openEntity.fields, fieldPath, fieldName)
+    : undefined;
+
+  const baseField = liveField
+    ? { ...liveField, value: prevValue }
+    : enrichField({
+        id: `ram_${uid}_${fieldPath}_${fieldName}`,
+        group: fieldGroup,
+        path: fieldPath,
+        name: fieldName,
+        kind: "number",
+        value: prevValue,
+        displayValue: prevValue,
+        isReadOnly: false,
+      });
+
+  const updatedField = applyWrittenFieldState(baseField, newValue, displayValue);
+  const entity: EntityResponse = {
+    kind: "person",
+    refKey,
+    uid,
+    name,
+    isPlayer,
+    fields: [updatedField],
+  };
+
+  return {
+    entity,
+    edit: {
+      field: baseField,
+      updatedField,
+      prevValue,
+      newValue: updatedField.value,
+    },
+  };
+}
 
 function ViewLoadingFallback({ label }: { label?: string }) {
   return (
@@ -1850,6 +2080,90 @@ export default function App() {
     [getActiveCurrencySymbol, pushToast]
   );
 
+  const syncOpenEntityFromRamMutations = useCallback(
+    (
+      mutations: Array<{
+        uid: number;
+        refKey?: string;
+        fieldPath: string;
+        fieldName: string;
+        value: string;
+        displayValue?: string;
+      }>
+    ) => {
+      if (mutations.length === 0) return;
+      const openEnt = entityRef.current;
+      if (!openEnt || openEnt.kind !== "person") return;
+
+      const matching = mutations.filter(
+        (m) =>
+          (m.uid > 0 && openEnt.uid === m.uid) ||
+          (Boolean(m.refKey) && openEnt.refKey === m.refKey)
+      );
+      if (matching.length === 0) return;
+
+      if (Object.keys(instantTimers.current).length > 0) {
+        editorScopeDirtyRef.current = true;
+        return;
+      }
+
+      const updatedFieldMap = new Map<string, FieldItem>();
+      let unmatchedAny = false;
+      for (const m of matching) {
+        const liveField = findMatchingLiveField(
+          openEnt.fields,
+          m.fieldPath,
+          m.fieldName
+        );
+        if (!liveField) {
+          unmatchedAny = true;
+          continue;
+        }
+        updatedFieldMap.set(
+          liveField.id,
+          applyWrittenFieldState(liveField, m.value, m.displayValue)
+        );
+      }
+
+      if (updatedFieldMap.size > 0) {
+        setEntity((prev) => {
+          if (
+            !prev ||
+            prev.kind !== "person" ||
+            prev.uid !== openEnt.uid
+          ) {
+            return prev;
+          }
+          const nextFields = prev.fields.map(
+            (f) => updatedFieldMap.get(f.id) ?? f
+          );
+          const synced = syncEntitySummary(prev, nextFields);
+          entityRef.current = synced;
+          return synced;
+        });
+
+        const nextDrafts = { ...draftsRef.current };
+        const removedIds: string[] = [];
+        for (const fid of updatedFieldMap.keys()) {
+          if (fid in nextDrafts) {
+            delete nextDrafts[fid];
+            removedIds.push(fid);
+          }
+        }
+        if (removedIds.length > 0) {
+          draftsRef.current = nextDrafts;
+          setDrafts(nextDrafts);
+        }
+        pruneFieldIdsFromUndoStack(updatedFieldMap.keys());
+      }
+
+      if (unmatchedAny) {
+        editorScopeDirtyRef.current = true;
+      }
+    },
+    [pruneFieldIdsFromUndoStack]
+  );
+
   const handleRestoreVaultRecords = useCallback(
     async (recordsToRestore: VaultRecord[]) => {
       if (!statusRef.current?.ready) {
@@ -1916,62 +2230,8 @@ export default function App() {
 
         restoringRef.current = true;
 
-        // Group records by entity
-        const groups = new Map<
-          string,
-          {
-            entityKind: EntityKind;
-            entityUid: number;
-            entityRefKey: string;
-            entityName: string;
-            records: VaultRecord[];
-          }
-        >();
-
-        for (const r of activeTargets) {
-          const gKey = `${r.entityKind}::${r.entityUid}`;
-          const existing = groups.get(gKey);
-          if (!existing) {
-            groups.set(gKey, {
-              entityKind: r.entityKind,
-              entityUid: r.entityUid,
-              entityRefKey: r.entityRefKey,
-              entityName: r.entityName,
-              records: [r],
-            });
-          } else {
-            existing.records.push(r);
-            if (!existing.entityRefKey && r.entityRefKey) {
-              existing.entityRefKey = r.entityRefKey;
-            }
-          }
-        }
-
-        let openEntityFresh = !editorScopeDirtyRef.current;
-        const groupList = Array.from(groups.values());
-
-        // Process currently open entity FIRST while its Bridge scope is still fresh
-        const openAtStart = entityRef.current;
-        if (openEntityFresh && openAtStart) {
-          const openIdx = groupList.findIndex(
-            (g) =>
-              g.entityUid === openAtStart.uid &&
-              g.entityKind === openAtStart.kind
-          );
-          if (openIdx > 0) {
-            const [openGroup] = groupList.splice(openIdx, 1);
-            groupList.unshift(openGroup);
-          }
-        }
-
         const idsBeingRestored = new Set(activeTargets.map((r) => r.id));
         setRestoringIds((prev) => new Set([...prev, ...idsBeingRestored]));
-        setRestoreProgress({
-          active: true,
-          current: 0,
-          total: groupList.length,
-          label: groupList[0]?.entityName || "",
-        });
 
         let totalSucceeded = 0;
         const totalAttempted = activeTargets.length;
@@ -1979,10 +2239,203 @@ export default function App() {
         let abortedSaveSwitch = false;
         const succeededRecordUpdates = new Map<
           string,
-          { value: string; restoredAt: string; record: VaultRecord }
+          {
+            value: string;
+            display?: string;
+            restoredAt: string;
+            record: VaultRecord;
+          }
         >();
 
+        // [v6.2.0] Direct RAM Multi-Person Batch fast path for numeric person fields
+        const canUseRamBatch = bridgeHasRamDirectBatch();
+        const ramEligibleRecords: VaultRecord[] = [];
+        const nativeFallbackRecords: VaultRecord[] = [];
+        for (const r of activeTargets) {
+          if (
+            canUseRamBatch &&
+            r.entityKind === "person" &&
+            r.fieldKind === "number"
+          ) {
+            ramEligibleRecords.push(r);
+          } else {
+            nativeFallbackRecords.push(r);
+          }
+        }
+
         try {
+          if (ramEligibleRecords.length > 0) {
+            if (startSaveGuid > 0 && getActiveSaveGuid() !== startSaveGuid) {
+              abortedSaveSwitch = true;
+              pushToast(
+                "Đã chuyển file save",
+                "Dừng tiến trình khôi phục hàng loạt để bảo vệ dữ liệu.",
+                "warning"
+              );
+            } else {
+              setRestoreProgress({
+                active: true,
+                current: 1,
+                total: Math.max(1, ramEligibleRecords.length),
+                label: `Khôi phục RAM trực tiếp (${ramEligibleRecords.length} chỉ số)...`,
+              });
+
+              const ramEdits: RamDirectBatchEdit[] = ramEligibleRecords.map(
+                (r) => ({
+                  key: r.id,
+                  refKey: r.entityRefKey || "",
+                  uid: r.entityUid || inferUidFromRefKey(r.entityRefKey),
+                  sectionGroup: r.fieldGroup || "",
+                  path: r.fieldPath || "",
+                  name: r.fieldName || "",
+                  value: r.originalValue,
+                  mode: "set",
+                  expectedPrev: "",
+                })
+              );
+
+              try {
+                const ramRes = await bridgeApi.ramDirectBatch(ramEdits);
+                if (
+                  startSaveGuid > 0 &&
+                  getActiveSaveGuid() !== startSaveGuid
+                ) {
+                  abortedSaveSwitch = true;
+                  pushToast(
+                    "Đã chuyển file save",
+                    "Dừng tiến trình khôi phục hàng loạt để bảo vệ dữ liệu.",
+                    "warning"
+                  );
+                } else {
+                  const ramNow = new Date().toISOString();
+                  const currencySym = getActiveCurrencySymbol();
+                  const partition = partitionRamBatchResults(
+                    ramEligibleRecords,
+                    (r) => r.id,
+                    ramRes
+                  );
+                  const openMutations: Array<{
+                    uid: number;
+                    refKey?: string;
+                    fieldPath: string;
+                    fieldName: string;
+                    value: string;
+                    displayValue?: string;
+                  }> = [];
+
+                  for (const { item: rec, result } of partition.succeeded) {
+                    const finalVal =
+                      result.value !== undefined && result.value !== ""
+                        ? result.value
+                        : rec.originalValue;
+                    const syntheticField = enrichField({
+                      id: rec.id,
+                      group: rec.fieldGroup,
+                      path: rec.fieldPath,
+                      name: rec.fieldName,
+                      kind: rec.fieldKind,
+                      value: finalVal,
+                      displayValue: result.displayValue ?? finalVal,
+                      isReadOnly: false,
+                    });
+                    const finalDisplay =
+                      formatFieldDisplay(syntheticField, finalVal, currencySym) ||
+                      result.displayValue ||
+                      rec.originalDisplay;
+                    totalSucceeded += 1;
+                    succeededRecordUpdates.set(rec.id, {
+                      value: finalVal,
+                      display: finalDisplay,
+                      restoredAt: ramNow,
+                      record: rec,
+                    });
+                    openMutations.push({
+                      uid: rec.entityUid,
+                      refKey: rec.entityRefKey,
+                      fieldPath: rec.fieldPath,
+                      fieldName: rec.fieldName,
+                      value: finalVal,
+                      displayValue: result.displayValue,
+                    });
+                  }
+
+                  for (const { item: rec } of partition.fallback) {
+                    nativeFallbackRecords.push(rec);
+                  }
+
+                  if (openMutations.length > 0) {
+                    syncOpenEntityFromRamMutations(openMutations);
+                  }
+                }
+              } catch (err) {
+                if (isConnectionOrTimeoutError(err)) {
+                  failedGroups += 1;
+                } else {
+                  nativeFallbackRecords.push(...ramEligibleRecords);
+                }
+              }
+            }
+          }
+
+          // Group remaining records by entity for Native Bridge fallback
+          const groups = new Map<
+            string,
+            {
+              entityKind: EntityKind;
+              entityUid: number;
+              entityRefKey: string;
+              entityName: string;
+              records: VaultRecord[];
+            }
+          >();
+
+          if (!abortedSaveSwitch) {
+            for (const r of nativeFallbackRecords) {
+              const gKey = `${r.entityKind}::${r.entityUid}`;
+              const existing = groups.get(gKey);
+              if (!existing) {
+                groups.set(gKey, {
+                  entityKind: r.entityKind,
+                  entityUid: r.entityUid,
+                  entityRefKey: r.entityRefKey,
+                  entityName: r.entityName,
+                  records: [r],
+                });
+              } else {
+                existing.records.push(r);
+                if (!existing.entityRefKey && r.entityRefKey) {
+                  existing.entityRefKey = r.entityRefKey;
+                }
+              }
+            }
+          }
+
+          let openEntityFresh = !editorScopeDirtyRef.current;
+          const groupList = Array.from(groups.values());
+
+          // Process currently open entity FIRST while its Bridge scope is still fresh
+          const openAtStart = entityRef.current;
+          if (openEntityFresh && openAtStart && groupList.length > 0) {
+            const openIdx = groupList.findIndex(
+              (g) =>
+                g.entityUid === openAtStart.uid &&
+                g.entityKind === openAtStart.kind
+            );
+            if (openIdx > 0) {
+              const [openGroup] = groupList.splice(openIdx, 1);
+              groupList.unshift(openGroup);
+            }
+          }
+
+          if (groupList.length > 0) {
+            setRestoreProgress({
+              active: true,
+              current: 0,
+              total: groupList.length,
+              label: groupList[0]?.entityName || "",
+            });
+          }
+
           for (let gi = 0; gi < groupList.length; gi++) {
             // Fix [C6]: Abort loop immediately if FM27 save switched
             if (startSaveGuid > 0 && getActiveSaveGuid() !== startSaveGuid) {
@@ -2329,7 +2782,7 @@ export default function App() {
               return {
                 ...r,
                 currentValue: upd.value,
-                currentDisplay: r.originalDisplay,
+                currentDisplay: upd.display || r.originalDisplay,
                 lastEditedAt: upd.restoredAt,
                 restored: true,
               };
@@ -2417,6 +2870,7 @@ export default function App() {
       adoptFreshOpenEntity,
       bumpCompareCache,
       clearAllInstantTimers,
+      getActiveCurrencySymbol,
       getActiveSaveGuid,
       markBackgroundBridgeEntityLoad,
       pruneFieldIdsFromUndoStack,
@@ -2426,6 +2880,7 @@ export default function App() {
       refreshStatus,
       resolveEntityLoadParams,
       runExclusiveBridgeJob,
+      syncOpenEntityFromRamMutations,
     ]
   );
 
@@ -6575,37 +7030,6 @@ export default function App() {
         enforcingRef.current = true;
         setEnforcingFreezes(true);
 
-        const groups = new Map<
-          string,
-          {
-            entityKind: EntityKind;
-            entityUid: number;
-            entityRefKey: string;
-            entityName: string;
-            rules: FreezeRule[];
-          }
-        >();
-
-        for (const r of enabledRules) {
-          const gKey = `${r.entityKind}::${r.entityUid}`;
-          const existing = groups.get(gKey);
-          if (!existing) {
-            groups.set(gKey, {
-              entityKind: r.entityKind,
-              entityUid: r.entityUid,
-              entityRefKey: r.entityRefKey,
-              entityName: r.entityName,
-              rules: [r],
-            });
-          } else {
-            existing.rules.push(r);
-            if (!existing.entityRefKey && r.entityRefKey) {
-              existing.entityRefKey = r.entityRefKey;
-            }
-          }
-        }
-
-        const groupList = Array.from(groups.values());
         const enforcedTimestamps = new Map<string, string>();
         const raisedFloors = new Map<
           string,
@@ -6618,7 +7042,277 @@ export default function App() {
         let failedWrites = 0;
         let abortedSaveSwitch = false;
 
+        // [v6.2.0] Direct RAM Multi-Person Batch fast path for person freeze rules
+        const canUseRamBatch = bridgeHasRamDirectBatch();
+        const ramCandidateRules: FreezeRule[] = [];
+        const nativeFallbackRules: FreezeRule[] = [];
+        for (const r of enabledRules) {
+          if (canUseRamBatch && r.entityKind === "person") {
+            ramCandidateRules.push(r);
+          } else {
+            nativeFallbackRules.push(r);
+          }
+        }
+
+        let totalGroupCount = 0;
+
         try {
+          if (ramCandidateRules.length > 0) {
+            if (startSaveGuid > 0 && getActiveSaveGuid() !== startSaveGuid) {
+              abortedSaveSwitch = true;
+              if (!silent) {
+                pushToast(
+                  "Đã chuyển file save",
+                  "Dừng tiến trình đóng băng hàng loạt để bảo vệ dữ liệu.",
+                  "warning"
+                );
+              }
+            } else {
+              setEnforceProgress({
+                current: 1,
+                total: Math.max(1, ramCandidateRules.length),
+                label: `Xác minh RAM trực tiếp (${ramCandidateRules.length} quy tắc)...`,
+              });
+
+              const modeByRuleId = new Map<string, ReturnType<typeof resolveFreezeRamBatchMode>>();
+              const ramEdits: RamDirectBatchEdit[] = ramCandidateRules.map(
+                (r) => {
+                  const isInverse = isInverseFreezeField(r);
+                  const mode = resolveFreezeRamBatchMode(r, isInverse);
+                  modeByRuleId.set(r.id, mode);
+                  const sectionGroup =
+                    r.entityCategory === "staff"
+                      ? "StaffDetailsSections"
+                      : r.entityCategory === "player"
+                      ? "PlayerAttributeSections"
+                      : "";
+                  return {
+                    key: r.id,
+                    refKey: r.entityRefKey || "",
+                    uid: r.entityUid || inferUidFromRefKey(r.entityRefKey),
+                    sectionGroup,
+                    path: r.fieldPath || "",
+                    name: r.fieldName || "",
+                    value: String(r.targetValue),
+                    mode,
+                    expectedPrev: "",
+                  };
+                }
+              );
+
+              try {
+                const ramRes = await bridgeApi.ramDirectBatch(ramEdits);
+                if (
+                  startSaveGuid > 0 &&
+                  getActiveSaveGuid() !== startSaveGuid
+                ) {
+                  abortedSaveSwitch = true;
+                  if (!silent) {
+                    pushToast(
+                      "Đã chuyển file save",
+                      "Dừng tiến trình đóng băng hàng loạt để bảo vệ dữ liệu.",
+                      "warning"
+                    );
+                  }
+                } else {
+                  const ramNow = new Date().toISOString();
+                  const currencySym = getActiveCurrencySymbol();
+                  const postRamActiveIds = new Set(
+                    freezesRef.current.filter((r) => r.enabled).map((r) => r.id)
+                  );
+                  const partition = partitionRamBatchResults(
+                    ramCandidateRules,
+                    (r) => r.id,
+                    ramRes
+                  );
+
+                  const openMutations: Array<{
+                    uid: number;
+                    refKey?: string;
+                    fieldPath: string;
+                    fieldName: string;
+                    value: string;
+                    displayValue?: string;
+                  }> = [];
+                  const vaultBatchByEntity = new Map<
+                    string,
+                    {
+                      entity: EntityResponse;
+                      edits: Array<{
+                        field: FieldItem;
+                        updatedField: FieldItem;
+                        prevValue: string;
+                        newValue: string;
+                      }>;
+                    }
+                  >();
+
+                  for (const { item: rule, result } of partition.written) {
+                    const finalVal =
+                      result.value !== undefined && result.value !== ""
+                        ? result.value
+                        : String(rule.targetValue);
+                    const prevVal =
+                      result.previousValue !== undefined &&
+                      result.previousValue !== ""
+                        ? result.previousValue
+                        : finalVal;
+                    driftedFixedCount += 1;
+                    verifiedRules += 1;
+                    if (postRamActiveIds.has(rule.id)) {
+                      enforcedTimestamps.set(rule.id, ramNow);
+                    }
+                    openMutations.push({
+                      uid: rule.entityUid,
+                      refKey: rule.entityRefKey,
+                      fieldPath: rule.fieldPath,
+                      fieldName: rule.fieldName,
+                      value: finalVal,
+                      displayValue: result.displayValue,
+                    });
+
+                    const sectionGroup =
+                      rule.entityCategory === "staff"
+                        ? "StaffDetailsSections"
+                        : "PlayerAttributeSections";
+                    const built = buildSyntheticRamEntityAndEdit({
+                      openEntity: entityRef.current,
+                      refKey: rule.entityRefKey,
+                      uid: rule.entityUid,
+                      name: rule.entityName,
+                      isPlayer: rule.entityCategory !== "staff",
+                      fieldGroup: sectionGroup,
+                      fieldPath: rule.fieldPath,
+                      fieldName: rule.fieldName,
+                      prevValue: prevVal,
+                      newValue: finalVal,
+                      displayValue: result.displayValue,
+                    });
+                    const entKey = `${rule.entityCategory}::${rule.entityUid}`;
+                    const bucket = vaultBatchByEntity.get(entKey);
+                    if (!bucket) {
+                      vaultBatchByEntity.set(entKey, {
+                        entity: built.entity,
+                        edits: [built.edit],
+                      });
+                    } else {
+                      bucket.edits.push(built.edit);
+                    }
+                  }
+
+                  for (const { item: rule, result } of partition.skipped) {
+                    if (!postRamActiveIds.has(rule.id)) continue;
+                    verifiedRules += 1;
+                    enforcedTimestamps.set(rule.id, ramNow);
+
+                    // Preserve allowIncreaseOnly growth-floor raising when live RAM > locked target
+                    if (
+                      modeByRuleId.get(rule.id) === "enforce_min" &&
+                      !isInverseFreezeField(rule)
+                    ) {
+                      const liveValStr =
+                        result.value !== undefined && result.value !== ""
+                          ? result.value
+                          : result.previousValue;
+                      if (liveValStr !== undefined && liveValStr.trim() !== "") {
+                        const liveNum = Number(liveValStr.trim());
+                        const targetNum = Number(String(rule.targetValue ?? "").trim());
+                        if (
+                          Number.isFinite(liveNum) &&
+                          Number.isFinite(targetNum) &&
+                          liveNum > targetNum
+                        ) {
+                          const synthField = enrichField({
+                            id: rule.id,
+                            group:
+                              rule.entityCategory === "staff"
+                                ? "StaffDetailsSections"
+                                : "PlayerAttributeSections",
+                            path: rule.fieldPath,
+                            name: rule.fieldName,
+                            kind: rule.fieldKind,
+                            value: liveValStr,
+                            displayValue: result.displayValue ?? liveValStr,
+                            isReadOnly: false,
+                          });
+                          const nextDisplayVal =
+                            result.displayValue ||
+                            formatFieldDisplay(synthField, liveValStr, currencySym) ||
+                            liveValStr;
+                          raisedFloors.set(rule.id, {
+                            targetValue: liveValStr,
+                            displayValue: nextDisplayVal,
+                            enforcedAt: ramNow,
+                          });
+                          raisedFloorCount += 1;
+                        }
+                      }
+                    }
+                  }
+
+                  for (const { item: rule } of partition.fallback) {
+                    if (postRamActiveIds.has(rule.id)) {
+                      nativeFallbackRules.push(rule);
+                    }
+                  }
+
+                  for (const _rej of partition.rejected) {
+                    failedWrites += 1;
+                  }
+
+                  for (const bucket of vaultBatchByEntity.values()) {
+                    await recordVaultEdits(bucket.entity, bucket.edits);
+                  }
+
+                  if (openMutations.length > 0) {
+                    syncOpenEntityFromRamMutations(openMutations);
+                  }
+                }
+              } catch (err) {
+                if (isConnectionOrTimeoutError(err)) {
+                  failedGroups += 1;
+                } else {
+                  nativeFallbackRules.push(...ramCandidateRules);
+                }
+              }
+            }
+          }
+
+          const groups = new Map<
+            string,
+            {
+              entityKind: EntityKind;
+              entityUid: number;
+              entityRefKey: string;
+              entityName: string;
+              rules: FreezeRule[];
+            }
+          >();
+
+          if (!abortedSaveSwitch) {
+            for (const r of nativeFallbackRules) {
+              const gKey = `${r.entityKind}::${r.entityUid}`;
+              const existing = groups.get(gKey);
+              if (!existing) {
+                groups.set(gKey, {
+                  entityKind: r.entityKind,
+                  entityUid: r.entityUid,
+                  entityRefKey: r.entityRefKey,
+                  entityName: r.entityName,
+                  rules: [r],
+                });
+              } else {
+                existing.rules.push(r);
+                if (!existing.entityRefKey && r.entityRefKey) {
+                  existing.entityRefKey = r.entityRefKey;
+                }
+              }
+            }
+          }
+
+          const groupList = Array.from(groups.values());
+          totalGroupCount = groupList.length;
+
           for (let i = 0; i < groupList.length; i++) {
             // Fix [C6]: Abort loop immediately on save switch
             if (startSaveGuid > 0 && getActiveSaveGuid() !== startSaveGuid) {
@@ -6945,7 +7639,7 @@ export default function App() {
                 "Kiểm tra đóng băng gặp lỗi",
                 `Không thể xác minh ${
                   failedGroups > 0
-                    ? `${failedGroups}/${groupList.length} đối tượng`
+                    ? `${failedGroups}/${Math.max(failedGroups, totalGroupCount)} đối tượng`
                     : `${failedWrites} chỉ số`
                 }${
                   verifiedRules > 0
@@ -6993,6 +7687,7 @@ export default function App() {
       refreshStatus,
       resolveEntityLoadParams,
       runExclusiveBridgeJob,
+      syncOpenEntityFromRamMutations,
     ]
   );
 
@@ -7261,8 +7956,523 @@ export default function App() {
         let abortedSaveSwitch = false;
         let lastErrorMsg = "";
 
+        const ramSupportedMode =
+          mode.type === "pa_190" ||
+          mode.type === "peak_fitness" ||
+          mode.type === "boost_ca_pa" ||
+          mode.type === "preset";
+        const canUseRamBatch = bridgeHasRamDirectBatch() && ramSupportedMode;
+        const ramEligibleTargets: MassEditTarget[] = [];
+        const nativeFallbackTargets: MassEditTarget[] = [];
+        const ramWrittenByTarget = new Map<MassEditTarget, number>();
+
+        for (const target of targets) {
+          if (
+            canUseRamBatch &&
+            target.kind === "person" &&
+            (target.uid > 0 || Boolean(target.refKey))
+          ) {
+            ramEligibleTargets.push(target);
+          } else {
+            nativeFallbackTargets.push(target);
+          }
+        }
+
         try {
-          for (let i = 0; i < targets.length; i++) {
+          if (ramEligibleTargets.length > 0) {
+            if (startSaveGuid > 0 && getActiveSaveGuid() !== startSaveGuid) {
+              abortedSaveSwitch = true;
+              pushToast(
+                "Đã chuyển file save",
+                "Dừng tiến trình sửa hàng loạt để bảo vệ dữ liệu.",
+                "warning"
+              );
+            } else {
+              interface PlannedMassRamEdit {
+                target: MassEditTarget;
+                confirmId: string;
+                edit: RamDirectBatchEdit;
+                isPlayer: boolean;
+              }
+
+              const plannedEdits: PlannedMassRamEdit[] = [];
+              const editsByTarget = new Map<MassEditTarget, PlannedMassRamEdit[]>();
+              const addPlanned = (item: PlannedMassRamEdit) => {
+                plannedEdits.push(item);
+                const list = editsByTarget.get(item.target);
+                if (!list) {
+                  editsByTarget.set(item.target, [item]);
+                } else {
+                  list.push(item);
+                }
+              };
+
+              reporter?.setStatusMessage(
+                `Đang xử lý RAM trực tiếp ${ramEligibleTargets.length} ${targetNoun}...`
+              );
+              setMassProgress({
+                active: true,
+                current: 1,
+                total: targets.length,
+                label: `RAM trực tiếp · ${ramEligibleTargets.length} ${targetNoun}`,
+              });
+
+              try {
+                if (mode.type === "boost_ca_pa") {
+                  // Pass 1: Read live CA & PA for all person targets in ONE ~2ms RAM batch
+                  const readEdits: RamDirectBatchEdit[] = [];
+                  const targetKeyByTarget = new Map<MassEditTarget, string>();
+                  ramEligibleTargets.forEach((t, idx) => {
+                    const confirmId = getConfirmId(t);
+                    reporter?.setItemStatus(confirmId, "writing");
+                    const tKey = `m_${idx}_${t.uid || t.refKey}`;
+                    targetKeyByTarget.set(t, tKey);
+                    const sectionGroup = t.isStaff
+                      ? "StaffDetailsSections"
+                      : "PlayerAttributeSections";
+                    const uid = t.uid || inferUidFromRefKey(t.refKey);
+                    readEdits.push(
+                      {
+                        key: `${tKey}::ca`,
+                        refKey: t.refKey || "",
+                        uid,
+                        sectionGroup,
+                        path: "Năng lực",
+                        name: "Năng lực hiện tại",
+                        value: "",
+                        mode: "read",
+                        expectedPrev: "",
+                      },
+                      {
+                        key: `${tKey}::pa`,
+                        refKey: t.refKey || "",
+                        uid,
+                        sectionGroup,
+                        path: "Năng lực",
+                        name: "Tiềm năng",
+                        value: "",
+                        mode: "read",
+                        expectedPrev: "",
+                      }
+                    );
+                  });
+
+                  const readRes = await bridgeApi.ramDirectBatch(readEdits);
+                  if (
+                    startSaveGuid > 0 &&
+                    getActiveSaveGuid() !== startSaveGuid
+                  ) {
+                    abortedSaveSwitch = true;
+                    pushToast(
+                      "Đã chuyển file save",
+                      "Dừng tiến trình sửa hàng loạt để bảo vệ dữ liệu.",
+                      "warning"
+                    );
+                  } else {
+                    const readByKey = new Map(
+                      readRes.results.map((r) => [r.key, r])
+                    );
+
+                    for (const t of ramEligibleTargets) {
+                      const tKey = targetKeyByTarget.get(t)!;
+                      const confirmId = getConfirmId(t);
+                      const caRes = readByKey.get(`${tKey}::ca`);
+                      const paRes = readByKey.get(`${tKey}::pa`);
+                      const caValStr = caRes?.value ?? caRes?.previousValue ?? "";
+                      const paValStr = paRes?.value ?? paRes?.previousValue ?? "";
+                      const curCa = parseStrictRamInteger(caValStr);
+                      const curPa = parseStrictRamInteger(paValStr);
+
+                      if (
+                        !caRes?.ok ||
+                        !paRes?.ok ||
+                        caRes.fallbackNeeded ||
+                        paRes.fallbackNeeded ||
+                        curCa === null ||
+                        curPa === null
+                      ) {
+                        nativeFallbackTargets.push(t);
+                        continue;
+                      }
+
+                      const sectionGroup = t.isStaff
+                        ? "StaffDetailsSections"
+                        : "PlayerAttributeSections";
+                      const uid = t.uid || inferUidFromRefKey(t.refKey);
+                      const nextCa = Math.min(200, Math.max(1, curCa + mode.delta));
+                      let targetQueued = 0;
+
+                      if (nextCa !== curCa) {
+                        addPlanned({
+                          target: t,
+                          confirmId,
+                          isPlayer: !t.isStaff,
+                          edit: {
+                            key: `${tKey}::set_ca`,
+                            refKey: t.refKey || "",
+                            uid,
+                            sectionGroup,
+                            path: "Năng lực",
+                            name: "Năng lực hiện tại",
+                            value: String(nextCa),
+                            mode: "set",
+                            expectedPrev: "",
+                          },
+                        });
+                        targetQueued += 1;
+                      }
+
+                      const dynCeiling = getDynamicPaCeiling(curPa);
+                      if (dynCeiling !== null) {
+                        if (nextCa > dynCeiling) {
+                          const nextPa = Math.min(200, nextCa);
+                          addPlanned({
+                            target: t,
+                            confirmId,
+                            isPlayer: !t.isStaff,
+                            edit: {
+                              key: `${tKey}::set_pa`,
+                              refKey: t.refKey || "",
+                              uid,
+                              sectionGroup,
+                              path: "Năng lực",
+                              name: "Tiềm năng",
+                              value: String(nextPa),
+                              mode: "set",
+                              expectedPrev: "",
+                            },
+                          });
+                          targetQueued += 1;
+                        }
+                      } else {
+                        const nextPa = Math.min(
+                          200,
+                          Math.max(nextCa, curPa > 0 ? curPa + mode.delta : nextCa)
+                        );
+                        if (nextPa !== curPa) {
+                          addPlanned({
+                            target: t,
+                            confirmId,
+                            isPlayer: !t.isStaff,
+                            edit: {
+                              key: `${tKey}::set_pa`,
+                              refKey: t.refKey || "",
+                              uid,
+                              sectionGroup,
+                              path: "Năng lực",
+                              name: "Tiềm năng",
+                              value: String(nextPa),
+                              mode: "set",
+                              expectedPrev: "",
+                            },
+                          });
+                          targetQueued += 1;
+                        }
+                      }
+
+                      if (targetQueued === 0) {
+                        reporter?.setItemStatus(
+                          confirmId,
+                          "skipped",
+                          "Đã đạt mục tiêu"
+                        );
+                      }
+                    }
+                  }
+                } else if (mode.type === "pa_190") {
+                  ramEligibleTargets.forEach((t, idx) => {
+                    const confirmId = getConfirmId(t);
+                    reporter?.setItemStatus(confirmId, "writing");
+                    const uid = t.uid || inferUidFromRefKey(t.refKey);
+                    addPlanned({
+                      target: t,
+                      confirmId,
+                      isPlayer: !t.isStaff,
+                      edit: {
+                        key: `pa190_${idx}_${uid || t.refKey}`,
+                        refKey: t.refKey || "",
+                        uid,
+                        sectionGroup: t.isStaff
+                          ? "StaffDetailsSections"
+                          : "PlayerAttributeSections",
+                        path: "Năng lực",
+                        name: "Tiềm năng",
+                        value: "190",
+                        mode: "enforce_min",
+                        expectedPrev: "",
+                      },
+                    });
+                  });
+                } else if (mode.type === "peak_fitness") {
+                  ramEligibleTargets.forEach((t, idx) => {
+                    const confirmId = getConfirmId(t);
+                    reporter?.setItemStatus(confirmId, "writing");
+                    const uid = t.uid || inferUidFromRefKey(t.refKey);
+                    const prefix = `fit_${idx}_${uid || t.refKey}`;
+                    const fitSpecs: Array<{
+                      suffix: string;
+                      name: string;
+                      value: string;
+                      mode: "enforce_min" | "enforce_max";
+                    }> = [
+                      {
+                        suffix: "cond",
+                        name: "Thể trạng chung",
+                        value: "10000",
+                        mode: "enforce_min",
+                      },
+                      {
+                        suffix: "sharp",
+                        name: "Độ bén trận đấu",
+                        value: "10000",
+                        mode: "enforce_min",
+                      },
+                      {
+                        suffix: "fat",
+                        name: "Mệt mỏi",
+                        value: "0",
+                        mode: "enforce_max",
+                      },
+                    ];
+                    for (const fs of fitSpecs) {
+                      addPlanned({
+                        target: t,
+                        confirmId,
+                        isPlayer: !t.isStaff,
+                        edit: {
+                          key: `${prefix}::${fs.suffix}`,
+                          refKey: t.refKey || "",
+                          uid,
+                          sectionGroup: "PlayerAttributeSections",
+                          path: "Chỉ số > Thể lực",
+                          name: fs.name,
+                          value: fs.value,
+                          mode: fs.mode,
+                          expectedPrev: "",
+                        },
+                      });
+                    }
+                  });
+                } else if (mode.type === "preset") {
+                  const playerPresetRam = buildPresetRamFieldSpecs(
+                    mode.preset,
+                    false
+                  );
+                  const staffPresetRam = buildPresetRamFieldSpecs(
+                    mode.preset,
+                    true
+                  );
+                  ramEligibleTargets.forEach((t, idx) => {
+                    const specPack = t.isStaff ? staffPresetRam : playerPresetRam;
+                    if (!specPack.eligible || specPack.specs.length === 0) {
+                      nativeFallbackTargets.push(t);
+                      return;
+                    }
+                    const confirmId = getConfirmId(t);
+                    reporter?.setItemStatus(confirmId, "writing");
+                    const uid = t.uid || inferUidFromRefKey(t.refKey);
+                    const prefix = `pr_${idx}_${uid || t.refKey}`;
+                    for (const sp of specPack.specs) {
+                      addPlanned({
+                        target: t,
+                        confirmId,
+                        isPlayer: !t.isStaff,
+                        edit: {
+                          key: `${prefix}::${sp.attrKey}`,
+                          refKey: t.refKey || "",
+                          uid,
+                          sectionGroup: sp.sectionGroup,
+                          path: sp.path,
+                          name: sp.name,
+                          value: sp.value,
+                          mode: "set",
+                          expectedPrev: "",
+                        },
+                      });
+                    }
+                  });
+                }
+
+                // Pass 2 (or Single Pass for pa_190 / peak_fitness / preset): Execute ONE RAM batch write!
+                if (!abortedSaveSwitch && plannedEdits.length > 0) {
+                  if (
+                    startSaveGuid > 0 &&
+                    getActiveSaveGuid() !== startSaveGuid
+                  ) {
+                    abortedSaveSwitch = true;
+                    pushToast(
+                      "Đã chuyển file save",
+                      "Dừng tiến trình sửa hàng loạt để bảo vệ dữ liệu.",
+                      "warning"
+                    );
+                  } else {
+                    const writeRes = await bridgeApi.ramDirectBatch(
+                      plannedEdits.map((p) => p.edit)
+                    );
+                    if (
+                      startSaveGuid > 0 &&
+                      getActiveSaveGuid() !== startSaveGuid
+                    ) {
+                      abortedSaveSwitch = true;
+                      pushToast(
+                        "Đã chuyển file save",
+                        "Dừng tiến trình sửa hàng loạt để bảo vệ dữ liệu.",
+                        "warning"
+                      );
+                    } else {
+                      const openMutations: Array<{
+                        uid: number;
+                        refKey?: string;
+                        fieldPath: string;
+                        fieldName: string;
+                        value: string;
+                        displayValue?: string;
+                      }> = [];
+
+                      for (const [target, targetItems] of editsByTarget.entries()) {
+                        const confirmId = getConfirmId(target);
+                        const partition = partitionRamBatchResults(
+                          targetItems,
+                          (p) => p.edit.key,
+                          writeRes
+                        );
+
+                        const vaultEdits: Array<{
+                          field: FieldItem;
+                          updatedField: FieldItem;
+                          prevValue: string;
+                          newValue: string;
+                        }> = [];
+                        let synthEntity: EntityResponse | null = null;
+
+                        for (const { item, result } of partition.written) {
+                          const finalVal =
+                            result.value !== undefined && result.value !== ""
+                              ? result.value
+                              : item.edit.value;
+                          const prevVal =
+                            result.previousValue !== undefined &&
+                            result.previousValue !== ""
+                              ? result.previousValue
+                              : finalVal;
+
+                          const built = buildSyntheticRamEntityAndEdit({
+                            openEntity: entityRef.current,
+                            refKey: target.refKey,
+                            uid: target.uid || inferUidFromRefKey(target.refKey),
+                            name: target.name,
+                            isPlayer: item.isPlayer,
+                            fieldGroup: item.edit.sectionGroup,
+                            fieldPath: item.edit.path,
+                            fieldName: item.edit.name,
+                            prevValue: prevVal,
+                            newValue: finalVal,
+                            displayValue: result.displayValue,
+                          });
+                          synthEntity = built.entity;
+                          vaultEdits.push(built.edit);
+                          openMutations.push({
+                            uid: built.entity.uid,
+                            refKey: target.refKey,
+                            fieldPath: item.edit.path,
+                            fieldName: item.edit.name,
+                            value: finalVal,
+                            displayValue: result.displayValue,
+                          });
+                        }
+
+                        if (synthEntity && vaultEdits.length > 0) {
+                          await recordVaultEdits(synthEntity, vaultEdits);
+                          await syncFreezeRulesForCommittedEdits(
+                            synthEntity,
+                            vaultEdits
+                          );
+                        }
+
+                        if (partition.fallback.length > 0) {
+                          if (vaultEdits.length > 0) {
+                            totalFieldsWritten += vaultEdits.length;
+                            ramWrittenByTarget.set(target, vaultEdits.length);
+                          }
+                          nativeFallbackTargets.push(target);
+                          continue;
+                        }
+
+                        const rejectedCount = partition.rejected.length;
+                        let targetLastErr = "";
+                        for (const { result } of partition.rejected) {
+                          failedFieldWrites += 1;
+                          if (result.error) {
+                            lastErrorMsg = result.error;
+                            targetLastErr = result.error;
+                          }
+                        }
+
+                        if (vaultEdits.length > 0) {
+                          succeededTargets += 1;
+                          totalFieldsWritten += vaultEdits.length;
+                          if (rejectedCount > 0) {
+                            reporter?.setItemStatus(
+                              confirmId,
+                              "error",
+                              `Lưu ${vaultEdits.length}/${targetItems.length} chỉ số${
+                                targetLastErr ? ` · ${targetLastErr}` : ""
+                              }`
+                            );
+                          } else {
+                            reporter?.setItemStatus(
+                              confirmId,
+                              "saved",
+                              `${vaultEdits.length} chỉ số`
+                            );
+                          }
+                        } else if (rejectedCount > 0) {
+                          failedTargets += 1;
+                          reporter?.setItemStatus(
+                            confirmId,
+                            "error",
+                            targetLastErr ||
+                              writeRes.error ||
+                              "Ghi chỉ số thất bại"
+                          );
+                        } else {
+                          reporter?.setItemStatus(
+                            confirmId,
+                            "skipped",
+                            "Đã đạt mục tiêu"
+                          );
+                        }
+                      }
+
+                      if (openMutations.length > 0) {
+                        syncOpenEntityFromRamMutations(openMutations);
+                      }
+                    }
+                  }
+                }
+              } catch (err) {
+                lastErrorMsg = err instanceof Error ? err.message : String(err);
+                if (isConnectionOrTimeoutError(err)) {
+                  abortedConnection = true;
+                  for (const t of ramEligibleTargets) {
+                    failedTargets += 1;
+                    reporter?.setItemStatus(
+                      getConfirmId(t),
+                      "error",
+                      lastErrorMsg
+                    );
+                  }
+                } else {
+                  nativeFallbackTargets.push(...ramEligibleTargets);
+                }
+              }
+            }
+          }
+
+          const fallbackLoopTargets =
+            abortedSaveSwitch || abortedConnection ? [] : nativeFallbackTargets;
+
+          for (let i = 0; i < fallbackLoopTargets.length; i++) {
             // Fix [C6]: Abort loop immediately if FM27 save switched
             if (startSaveGuid > 0 && getActiveSaveGuid() !== startSaveGuid) {
               abortedSaveSwitch = true;
@@ -7274,16 +8484,16 @@ export default function App() {
               break;
             }
 
-            const target = targets[i];
+            const target = fallbackLoopTargets[i];
             const confirmId = getConfirmId(target);
             reporter?.setItemStatus(confirmId, "writing");
             reporter?.setStatusMessage(
-              `Đang xử lý ${i + 1}/${targets.length} · ${target.name}...`
+              `Đang xử lý ${i + 1}/${fallbackLoopTargets.length} · ${target.name}...`
             );
             setMassProgress({
               active: true,
               current: i + 1,
-              total: targets.length,
+              total: fallbackLoopTargets.length,
               label: target.name,
             });
 
@@ -7569,7 +8779,17 @@ export default function App() {
               }
 
               if (edits.length === 0) {
-                reporter?.setItemStatus(confirmId, "skipped", "Đã đạt mục tiêu");
+                const priorRamWritten = ramWrittenByTarget.get(target) ?? 0;
+                if (priorRamWritten > 0) {
+                  succeededTargets += 1;
+                  reporter?.setItemStatus(
+                    confirmId,
+                    "saved",
+                    `${priorRamWritten} chỉ số`
+                  );
+                } else {
+                  reporter?.setItemStatus(confirmId, "skipped", "Đã đạt mục tiêu");
+                }
                 if (isOpenEntity) {
                   adoptFreshOpenEntity(liveEntity);
                 }
@@ -7631,24 +8851,37 @@ export default function App() {
                 }
               }
 
+              const priorRamWritten = ramWrittenByTarget.get(target) ?? 0;
               if (edits.length > 0 && vaultEdits.length === 0) {
-                failedTargets += 1;
-                if (!lastErrorMsg && res.error) lastErrorMsg = res.error;
-                reporter?.setItemStatus(
-                  confirmId,
-                  "error",
-                  targetLastErr || res.error || "Ghi chỉ số thất bại"
-                );
+                if (priorRamWritten > 0) {
+                  succeededTargets += 1;
+                  reporter?.setItemStatus(
+                    confirmId,
+                    "error",
+                    `Lưu ${priorRamWritten}/${priorRamWritten + edits.length} chỉ số${
+                      targetLastErr ? ` · ${targetLastErr}` : ""
+                    }`
+                  );
+                } else {
+                  failedTargets += 1;
+                  if (!lastErrorMsg && res.error) lastErrorMsg = res.error;
+                  reporter?.setItemStatus(
+                    confirmId,
+                    "error",
+                    targetLastErr || res.error || "Ghi chỉ số thất bại"
+                  );
+                }
               } else if (vaultEdits.length > 0) {
                 succeededTargets += 1;
                 totalFieldsWritten += vaultEdits.length;
                 await recordVaultEdits(liveEntity, vaultEdits);
                 await syncFreezeRulesForCommittedEdits(liveEntity, vaultEdits);
+                const combinedSaved = priorRamWritten + vaultEdits.length;
                 if (targetFailedFields > 0) {
                   reporter?.setItemStatus(
                     confirmId,
                     "error",
-                    `Lưu ${vaultEdits.length}/${edits.length} chỉ số${
+                    `Lưu ${combinedSaved}/${priorRamWritten + edits.length} chỉ số${
                       targetLastErr ? ` · ${targetLastErr}` : ""
                     }`
                   );
@@ -7656,7 +8889,7 @@ export default function App() {
                   reporter?.setItemStatus(
                     confirmId,
                     "saved",
-                    `${vaultEdits.length} chỉ số`
+                    `${combinedSaved} chỉ số`
                   );
                 }
               }
@@ -7830,6 +9063,7 @@ export default function App() {
       resolveEntityLoadParams,
       runExclusiveBridgeJob,
       syncFreezeRulesForCommittedEdits,
+      syncOpenEntityFromRamMutations,
     ]
   );
 
@@ -8840,8 +10074,270 @@ export default function App() {
         let abortedConnection = false;
         let lastErrorMsg = "";
 
+        const canUseRamBatch = bridgeHasRamDirectBatch();
+        const ramCoachGroups: Array<{
+          coach: StaffMember;
+          categoryIds: CoachingCategoryId[];
+          coachKey: string;
+          specs: RamFieldSpecDescriptor[];
+        }> = [];
+        const fallbackCoachGroups: Array<{
+          coach: StaffMember;
+          categoryIds: CoachingCategoryId[];
+        }> = [];
+        const ramWrittenByCoachKey = new Map<string, number>();
+
+        for (const grp of coachGroups) {
+          const coachKey = grp.coach.refKey || `uid:${grp.coach.uid}`;
+          const specs = canUseRamBatch
+            ? buildCoachRamSpecs(grp.categoryIds)
+            : [];
+          if (
+            canUseRamBatch &&
+            specs.length > 0 &&
+            (grp.coach.uid > 0 || Boolean(grp.coach.refKey))
+          ) {
+            ramCoachGroups.push({
+              coach: grp.coach,
+              categoryIds: grp.categoryIds,
+              coachKey,
+              specs,
+            });
+          } else {
+            fallbackCoachGroups.push(grp);
+          }
+        }
+
         try {
-          for (let i = 0; i < coachGroups.length; i++) {
+          if (ramCoachGroups.length > 0) {
+            if (startSaveGuid > 0 && getActiveSaveGuid() !== startSaveGuid) {
+              abortedSaveSwitch = true;
+              pushToast(
+                "Đã chuyển file save",
+                "Dừng tối ưu HLV để bảo vệ dữ liệu.",
+                "warning"
+              );
+            } else {
+              reporter?.setStatusMessage(
+                `Đang tối ưu 5★ qua RAM trực tiếp (${ramCoachGroups.length} HLV)...`
+              );
+              setMassProgress({
+                active: true,
+                current: 1,
+                total: coachGroups.length,
+                label: `RAM trực tiếp · ${ramCoachGroups.length} HLV`,
+              });
+
+              const ramEdits: RamDirectBatchEdit[] = [];
+              const editSpecByCoachKey = new Map<
+                string,
+                Array<{ key: string; spec: RamFieldSpecDescriptor }>
+              >();
+
+              for (const grp of ramCoachGroups) {
+                reporter?.setItemStatus(grp.coachKey, "writing");
+                const uid =
+                  grp.coach.uid || inferUidFromRefKey(grp.coach.refKey);
+                const entries: Array<{
+                  key: string;
+                  spec: RamFieldSpecDescriptor;
+                }> = [];
+                for (const spec of grp.specs) {
+                  const key = `${grp.coachKey}::${spec.attrKey}`;
+                  entries.push({ key, spec });
+                  ramEdits.push({
+                    key,
+                    refKey: grp.coach.refKey || "",
+                    uid,
+                    sectionGroup: "StaffDetailsSections",
+                    path: spec.path,
+                    name: spec.name,
+                    value: "20",
+                    mode: "enforce_min",
+                    expectedPrev: "",
+                  });
+                }
+                editSpecByCoachKey.set(grp.coachKey, entries);
+              }
+
+              try {
+                const ramRes = await bridgeApi.ramDirectBatch(ramEdits);
+                if (
+                  startSaveGuid > 0 &&
+                  getActiveSaveGuid() !== startSaveGuid
+                ) {
+                  abortedSaveSwitch = true;
+                  pushToast(
+                    "Đã chuyển file save",
+                    "Dừng tối ưu HLV để bảo vệ dữ liệu.",
+                    "warning"
+                  );
+                } else {
+                  const openMutations: Array<{
+                    uid: number;
+                    refKey?: string;
+                    fieldPath: string;
+                    fieldName: string;
+                    value: string;
+                    displayValue?: string;
+                  }> = [];
+
+                  for (const grp of ramCoachGroups) {
+                    const coachEntries =
+                      editSpecByCoachKey.get(grp.coachKey) ?? [];
+                    const partition = partitionRamBatchResults(
+                      coachEntries,
+                      (e) => e.key,
+                      ramRes
+                    );
+
+                    const vaultEdits: Array<{
+                      field: FieldItem;
+                      updatedField: FieldItem;
+                      prevValue: string;
+                      newValue: string;
+                    }> = [];
+                    let synthEntity: EntityResponse | null = null;
+                    const uid =
+                      grp.coach.uid || inferUidFromRefKey(grp.coach.refKey);
+
+                    for (const { item, result } of partition.written) {
+                      const finalVal =
+                        result.value !== undefined && result.value !== ""
+                          ? result.value
+                          : "20";
+                      const prevVal =
+                        result.previousValue !== undefined &&
+                        result.previousValue !== ""
+                          ? result.previousValue
+                          : finalVal;
+                      const built = buildSyntheticRamEntityAndEdit({
+                        openEntity: entityRef.current,
+                        refKey: grp.coach.refKey,
+                        uid,
+                        name: grp.coach.name,
+                        isPlayer: false,
+                        fieldGroup: "StaffDetailsSections",
+                        fieldPath: item.spec.path,
+                        fieldName: item.spec.name,
+                        prevValue: prevVal,
+                        newValue: finalVal,
+                        displayValue: result.displayValue,
+                      });
+                      synthEntity = built.entity;
+                      vaultEdits.push(built.edit);
+                      openMutations.push({
+                        uid: built.entity.uid,
+                        refKey: grp.coach.refKey,
+                        fieldPath: item.spec.path,
+                        fieldName: item.spec.name,
+                        value: finalVal,
+                        displayValue: result.displayValue,
+                      });
+                    }
+
+                    if (synthEntity && vaultEdits.length > 0) {
+                      await recordVaultEdits(synthEntity, vaultEdits);
+                      await syncFreezeRulesForCommittedEdits(
+                        synthEntity,
+                        vaultEdits
+                      );
+                    }
+
+                    if (partition.fallback.length > 0) {
+                      if (vaultEdits.length > 0) {
+                        totalFieldsWritten += vaultEdits.length;
+                        ramWrittenByCoachKey.set(
+                          grp.coachKey,
+                          vaultEdits.length
+                        );
+                      }
+                      fallbackCoachGroups.push({
+                        coach: grp.coach,
+                        categoryIds: grp.categoryIds,
+                      });
+                      continue;
+                    }
+
+                    const rejectedCount = partition.rejected.length;
+                    let coachLastErr = "";
+                    for (const { result } of partition.rejected) {
+                      failedFieldWrites += 1;
+                      if (result.error) {
+                        lastErrorMsg = result.error;
+                        coachLastErr = result.error;
+                      }
+                    }
+
+                    if (vaultEdits.length > 0) {
+                      boostedCoaches += 1;
+                      totalFieldsWritten += vaultEdits.length;
+                      if (rejectedCount > 0) {
+                        reporter?.setItemStatus(
+                          grp.coachKey,
+                          "error",
+                          `Lưu ${vaultEdits.length}/${coachEntries.length} chỉ số${
+                            coachLastErr ? ` · ${coachLastErr}` : ""
+                          }`
+                        );
+                      } else {
+                        reporter?.setItemStatus(
+                          grp.coachKey,
+                          "saved",
+                          `+${vaultEdits.length} chỉ số (5★)`
+                        );
+                      }
+                    } else if (rejectedCount > 0) {
+                      failedCoaches += 1;
+                      reporter?.setItemStatus(
+                        grp.coachKey,
+                        "error",
+                        coachLastErr ||
+                          ramRes.error ||
+                          "Không ghi được chỉ số HLV"
+                      );
+                    } else {
+                      alreadyMaxedCoaches += 1;
+                      reporter?.setItemStatus(
+                        grp.coachKey,
+                        "skipped",
+                        "Đã đạt 20/20"
+                      );
+                    }
+                  }
+
+                  if (openMutations.length > 0) {
+                    syncOpenEntityFromRamMutations(openMutations);
+                  }
+                }
+              } catch (err) {
+                lastErrorMsg = err instanceof Error ? err.message : String(err);
+                if (isConnectionOrTimeoutError(err)) {
+                  abortedConnection = true;
+                  for (const grp of ramCoachGroups) {
+                    failedCoaches += 1;
+                    reporter?.setItemStatus(
+                      grp.coachKey,
+                      "error",
+                      lastErrorMsg
+                    );
+                  }
+                } else {
+                  for (const grp of ramCoachGroups) {
+                    fallbackCoachGroups.push({
+                      coach: grp.coach,
+                      categoryIds: grp.categoryIds,
+                    });
+                  }
+                }
+              }
+            }
+          }
+
+          const nativeCoachGroups =
+            abortedSaveSwitch || abortedConnection ? [] : fallbackCoachGroups;
+
+          for (let i = 0; i < nativeCoachGroups.length; i++) {
             if (startSaveGuid > 0 && getActiveSaveGuid() !== startSaveGuid) {
               abortedSaveSwitch = true;
               pushToast(
@@ -8852,16 +10348,16 @@ export default function App() {
               break;
             }
 
-            const { coach, categoryIds } = coachGroups[i];
+            const { coach, categoryIds } = nativeCoachGroups[i];
             const coachKey = coach.refKey || `uid:${coach.uid}`;
             reporter?.setItemStatus(coachKey, "writing");
             reporter?.setStatusMessage(
-              `Đang tối ưu ${i + 1}/${coachGroups.length} · ${coach.name}...`
+              `Đang tối ưu ${i + 1}/${nativeCoachGroups.length} · ${coach.name}...`
             );
             setMassProgress({
               active: true,
               current: i + 1,
-              total: coachGroups.length,
+              total: nativeCoachGroups.length,
               label: coach.name,
             });
 
@@ -8910,8 +10406,18 @@ export default function App() {
 
               const edits = buildCoachBoostEdits(liveEntity, categoryIds);
               if (edits.length === 0) {
-                alreadyMaxedCoaches += 1;
-                reporter?.setItemStatus(coachKey, "skipped", "Đã đạt 20/20");
+                const priorRamWritten = ramWrittenByCoachKey.get(coachKey) ?? 0;
+                if (priorRamWritten > 0) {
+                  boostedCoaches += 1;
+                  reporter?.setItemStatus(
+                    coachKey,
+                    "saved",
+                    `+${priorRamWritten} chỉ số (5★)`
+                  );
+                } else {
+                  alreadyMaxedCoaches += 1;
+                  reporter?.setItemStatus(coachKey, "skipped", "Đã đạt 20/20");
+                }
                 if (isOpenEntity) {
                   adoptFreshOpenEntity(liveEntity);
                 }
@@ -8971,16 +10477,18 @@ export default function App() {
                 }
               }
 
+              const priorRamWritten = ramWrittenByCoachKey.get(coachKey) ?? 0;
               if (vaultEdits.length > 0) {
                 boostedCoaches += 1;
                 totalFieldsWritten += vaultEdits.length;
                 await recordVaultEdits(liveEntity, vaultEdits);
                 await syncFreezeRulesForCommittedEdits(liveEntity, vaultEdits);
+                const combinedSaved = priorRamWritten + vaultEdits.length;
                 if (coachFailedFields > 0) {
                   reporter?.setItemStatus(
                     coachKey,
                     "error",
-                    `Lưu ${vaultEdits.length}/${edits.length} chỉ số${
+                    `Lưu ${combinedSaved}/${priorRamWritten + edits.length} chỉ số${
                       coachLastErr ? ` · ${coachLastErr}` : ""
                     }`
                   );
@@ -8988,7 +10496,7 @@ export default function App() {
                   reporter?.setItemStatus(
                     coachKey,
                     "saved",
-                    `+${vaultEdits.length} chỉ số (5★)`
+                    `+${combinedSaved} chỉ số (5★)`
                   );
                 }
                 if (
@@ -9005,6 +10513,15 @@ export default function App() {
                     overwrittenStableKeys
                   );
                 }
+              } else if (priorRamWritten > 0) {
+                boostedCoaches += 1;
+                reporter?.setItemStatus(
+                  coachKey,
+                  "error",
+                  `Lưu ${priorRamWritten}/${priorRamWritten + edits.length} chỉ số${
+                    coachLastErr ? ` · ${coachLastErr}` : ""
+                  }`
+                );
               } else {
                 failedCoaches += 1;
                 if (!lastErrorMsg && res.error) lastErrorMsg = res.error;
@@ -9104,6 +10621,7 @@ export default function App() {
       resolveEntityLoadParams,
       runExclusiveBridgeJob,
       syncFreezeRulesForCommittedEdits,
+      syncOpenEntityFromRamMutations,
     ]
   );
 

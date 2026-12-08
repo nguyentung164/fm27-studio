@@ -363,6 +363,9 @@ export interface SmartScoutResponse {
   error?: string;
   type?: string;
   smart?: boolean;
+  ramTurbo?: boolean;
+  ramScanMs?: number;
+  elapsedMs?: number;
   scanned: number;
   eliteClubsScanned: number;
   bandsScanned: number;
@@ -807,6 +810,9 @@ export interface SimilarPlayerMatch {
 
 export interface SimilarPlayersResponse {
   ok: boolean;
+  ramTurbo?: boolean;
+  ramScanMs?: number;
+  elapsedMs?: number;
   source: {
     refKey: string;
     uid: number;
@@ -882,4 +888,48 @@ export interface DevSnapshot {
   pa: number;
   age?: number;
   attrs: Record<string, number>;
+}
+
+// ---------------------------------------------------------------------------
+// FM27 Studio v6.2 Direct RAM Multi-Person Batch Types (POST /api/ram/batch)
+// ---------------------------------------------------------------------------
+
+export type RamDirectBatchMode = "set" | "enforce_min" | "enforce_max" | "read";
+
+export interface RamDirectBatchEdit {
+  key: string;
+  refKey: string;
+  uid: number;
+  sectionGroup: string;
+  path: string;
+  name: string;
+  value: string;
+  mode?: RamDirectBatchMode;
+  expectedPrev?: string;
+}
+
+export interface RamDirectBatchItemResult {
+  key: string;
+  ok: boolean;
+  written: boolean;
+  skipped: boolean;
+  fallbackNeeded: boolean;
+  previousValue?: string;
+  value?: string;
+  displayValue?: string;
+  engine?: string;
+  code?: string;
+  error?: string;
+}
+
+export interface RamDirectBatchResponse {
+  ok: boolean;
+  applied: number;
+  skipped: number;
+  fallbackNeeded: number;
+  total: number;
+  elapsedMs: number;
+  results: RamDirectBatchItemResult[];
+  code?: string;
+  error?: string;
 }

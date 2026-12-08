@@ -15,6 +15,7 @@ import {
   ScanSearch,
   Sparkles,
   X,
+  Zap,
 } from "lucide-react";
 import type {
   EntityResponse,
@@ -156,6 +157,12 @@ function similarityTone(pct: number, dark: boolean): string {
   return dark
     ? "bg-amber-500/18 text-amber-300"
     : "bg-amber-500/16 text-amber-800";
+}
+
+function formatScanDurationMs(ms?: number): string | null {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return null;
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  return `${(ms / 1000).toFixed(2)}s`;
 }
 
 function sanitizeContractDate(raw?: string): string | null {
@@ -378,6 +385,45 @@ export function SimilarPlayersModal({
   if (typeof result?.bandsScanned === "number" && result.bandsScanned > 0) {
     coverageParts.push(`${result.bandsScanned} vùng DB`);
   }
+
+  const turboMeta = result as
+    | (SimilarPlayersResponse & {
+        ramTurbo?: boolean;
+        ramScanMs?: number;
+        elapsedMs?: number;
+      })
+    | null;
+  const isRamTurbo = Boolean(
+    result && (turboMeta?.ramTurbo || result.scanned >= 50_000)
+  );
+  const ramScanMs =
+    typeof turboMeta?.ramScanMs === "number" &&
+    Number.isFinite(turboMeta.ramScanMs)
+      ? turboMeta.ramScanMs
+      : undefined;
+  const elapsedMs =
+    typeof turboMeta?.elapsedMs === "number" &&
+    Number.isFinite(turboMeta.elapsedMs)
+      ? turboMeta.elapsedMs
+      : undefined;
+  const ramTurboDuration = formatScanDurationMs(elapsedMs ?? ramScanMs);
+  const ramTurboTooltip = result
+    ? (() => {
+        const parts = [
+          `RAM Turbo World Scanner · Quét toàn bộ ${result.scanned.toLocaleString("en-US")} nhân sự trực tiếp trong RAM FM27`,
+        ];
+        const ramStr = formatScanDurationMs(ramScanMs);
+        const elapsedStr = formatScanDurationMs(elapsedMs);
+        if (ramStr && elapsedStr && ramStr !== elapsedStr) {
+          parts.push(`Quét RAM ${ramStr} · Tổng ${elapsedStr}`);
+        } else if (elapsedStr) {
+          parts.push(`Hoàn tất trong ${elapsedStr}`);
+        } else if (ramStr) {
+          parts.push(`Quét RAM trong ${ramStr}`);
+        }
+        return parts.join(" — ");
+      })()
+    : undefined;
 
   return createPortal(
     <div
@@ -670,7 +716,7 @@ export function SimilarPlayersModal({
           </div>
 
           {/* Compact 1-Line Scan Telemetry Summary */}
-          <div className="text-[11px] ink-secondary flex items-center gap-1.5 min-w-0 leading-tight">
+          <div className="text-[11px] ink-secondary flex flex-wrap items-center gap-1.5 min-w-0 leading-tight">
             {loading ? (
               <>
                 <Loader2 className="w-3 h-3 animate-spin text-accent shrink-0" />
@@ -679,24 +725,45 @@ export function SimilarPlayersModal({
                 </span>
               </>
             ) : result ? (
-              <span className="tabular-nums truncate">
-                Đã quét{" "}
-                <strong className="ink-primary">
-                  {result.scanned.toLocaleString()}
-                </strong>{" "}
-                cầu thủ
-                {coverageParts.length > 0 && (
-                  <span className="ink-muted">
-                    {" "}
-                    ({coverageParts.join(" · ")})
+              isRamTurbo ? (
+                <>
+                  <span
+                    title={ramTurboTooltip}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10.5px] font-semibold leading-none shrink-0 tabular-nums"
+                  >
+                    <Zap className="w-3 h-3 shrink-0" />
+                    <span>
+                      RAM Turbo · {result.scanned.toLocaleString("en-US")} cầu thủ
+                      {ramTurboDuration ? ` · ${ramTurboDuration}` : ""}
+                    </span>
                   </span>
-                )}{" "}
-                ·{" "}
-                <strong className="text-accent">
-                  {result.matches.length}
-                </strong>{" "}
-                bản sao phù hợp
-              </span>
+                  <span className="tabular-nums truncate">
+                    <strong className="text-accent">
+                      {result.matches.length}
+                    </strong>{" "}
+                    bản sao phù hợp
+                  </span>
+                </>
+              ) : (
+                <span className="tabular-nums truncate">
+                  Đã quét{" "}
+                  <strong className="ink-primary">
+                    {result.scanned.toLocaleString("en-US")}
+                  </strong>{" "}
+                  cầu thủ
+                  {coverageParts.length > 0 && (
+                    <span className="ink-muted">
+                      {" "}
+                      ({coverageParts.join(" · ")})
+                    </span>
+                  )}{" "}
+                  ·{" "}
+                  <strong className="text-accent">
+                    {result.matches.length}
+                  </strong>{" "}
+                  bản sao phù hợp
+                </span>
+              )
             ) : (
               <span className="ink-muted">
                 Sẵn sàng quét hồ sơ cầu thủ tương đồng

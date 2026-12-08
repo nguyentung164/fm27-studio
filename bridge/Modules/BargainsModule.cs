@@ -448,6 +448,8 @@ namespace FM27StudioBridge
                         var seenUids = new HashSet<long>();
                         var hits = new List<BargainHit>();
                         int totalScanned = 0;
+                        bool usedRamTurbo = false;
+                        long ramScanMs = 0;
                         int finishedFlag = 0;
 
                         Func<long, bool> claimUid = uid =>
@@ -467,9 +469,10 @@ namespace FM27StudioBridge
                             try
                             {
                                 int scannedSnap = Volatile.Read(ref totalScanned);
+                                string ramMeta = $"\"ramTurbo\":{(usedRamTurbo ? "true" : "false")},\"ramScanMs\":{MiniJson.Num(ramScanMs)},\"elapsedMs\":{MiniJson.Num(sw.ElapsedMilliseconds)}";
                                 if (!string.IsNullOrEmpty(errMsg))
                                 {
-                                    onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(errMsg)},\"mode\":{MiniJson.Esc(normMode)},\"gameDate\":{MiniJson.Esc(safeGameDate)},\"scanned\":{MiniJson.Num(scannedSnap)},\"count\":0,\"items\":[]}}");
+                                    onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(errMsg)},\"mode\":{MiniJson.Esc(normMode)},\"gameDate\":{MiniJson.Esc(safeGameDate)},{ramMeta},\"scanned\":{MiniJson.Num(scannedSnap)},\"count\":0,\"items\":[]}}");
                                     return;
                                 }
 
@@ -494,11 +497,11 @@ namespace FM27StudioBridge
                                     itemJsons.Add(h.Json);
                                 }
 
-                                onDone($"{{\"ok\":true,\"mode\":{MiniJson.Esc(normMode)},\"gameDate\":{MiniJson.Esc(safeGameDate)},\"scanned\":{MiniJson.Num(scannedSnap)},\"count\":{MiniJson.Num(itemJsons.Count)},\"items\":[{string.Join(",", itemJsons)}]}}");
+                                onDone($"{{\"ok\":true,\"mode\":{MiniJson.Esc(normMode)},\"gameDate\":{MiniJson.Esc(safeGameDate)},{ramMeta},\"scanned\":{MiniJson.Num(scannedSnap)},\"count\":{MiniJson.Num(itemJsons.Count)},\"items\":[{string.Join(",", itemJsons)}]}}");
                             }
                             catch (Exception ex)
                             {
-                                onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"mode\":{MiniJson.Esc(normMode)},\"gameDate\":{MiniJson.Esc(safeGameDate)},\"scanned\":0,\"count\":0,\"items\":[]}}");
+                                onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"mode\":{MiniJson.Esc(normMode)},\"gameDate\":{MiniJson.Esc(safeGameDate)},\"ramTurbo\":false,\"ramScanMs\":0,\"elapsedMs\":0,\"scanned\":0,\"count\":0,\"items\":[]}}");
                             }
                         };
 
@@ -628,7 +631,8 @@ namespace FM27StudioBridge
                                     {
                                         if (Interlocked.Decrement(ref waveRem) == 0)
                                         {
-                                            Interlocked.Add(ref totalScanned, waveCount);
+                                            if (!usedRamTurbo)
+                                                Interlocked.Add(ref totalScanned, waveCount);
                                             runBandWave(waveOffset + waveCount);
                                         }
                                     };
@@ -727,6 +731,96 @@ namespace FM27StudioBridge
                                 }
                             }
                         };
+
+                        // [v6.2.0] RAM Turbo 119k World Scanner Fast Path for Bargains & Release Clauses
+                        EnsureRamEngineReady();
+                        if (_ramEngine.IsReady)
+                        {
+                            int bargainRamPool = (normMode == "free" || normMode == "release_clause" || normMode == "expiring" || normMode == "unhappy")
+                                ? 480
+                                : 300;
+                            var ramScan = RamTurboScanner.ScanBargainCandidates(_ramEngine, effMinPa, bargainRamPool);
+                            if (ramScan.Ok && ramScan.TotalPeopleScanned > 0)
+                            {
+                                usedRamTurbo = true;
+                                ramScanMs = ramScan.ElapsedMs;
+                                Volatile.Write(ref totalScanned, ramScan.TotalPeopleScanned);
+
+                                if (ramScan.Candidates.Count == 0)
+                                {
+                                    finishBargains(null);
+                                    return;
+                                }
+
+                                var ramCandidates = ramScan.Candidates;
+                                Action<int> runRamBargainWave = null;
+                                runRamBargainWave = waveOffset =>
+                                {
+                                    if (isCancelled != null && isCancelled())
+                                    {
+                                        finishBargains("Request timed out");
+                                        return;
+                                    }
+
+                                    int curHits;
+                                    lock (stateLock) curHits = hits.Count;
+                                    if (curHits >= effLimit)
+                                    {
+                                        finishBargains(null);
+                                        return;
+                                    }
+
+                                    if (waveOffset >= ramCandidates.Count || sw.ElapsedMilliseconds >= BargainsHelper.TotalSoftBudgetMs)
+                                    {
+                                        if (curHits < Math.Min(effLimit, 15)
+                                            && ramScan.MatchedBeforeCap > ramCandidates.Count
+                                            && sw.ElapsedMilliseconds < BargainsHelper.TotalSoftBudgetMs - 2000)
+                                        {
+                                            runStage1Bands();
+                                        }
+                                        else
+                                        {
+                                            finishBargains(null);
+                                        }
+                                        return;
+                                    }
+
+                                    int waveCount = Math.Min(BargainsHelper.WaveSize, ramCandidates.Count - waveOffset);
+                                    int waveRem = waveCount;
+                                    Action finishRamSlot = () =>
+                                    {
+                                        if (Interlocked.Decrement(ref waveRem) == 0)
+                                            runRamBargainWave(waveOffset + waveCount);
+                                    };
+
+                                    for (int i = 0; i < waveCount; i++)
+                                    {
+                                        int dbIdx = ramCandidates[waveOffset + i].DbIdx;
+                                        InteropReference pref;
+                                        try
+                                        {
+                                            pref = CreateDbRef(EntityCategory.Person, dbIdx);
+                                        }
+                                        catch
+                                        {
+                                            finishRamSlot();
+                                            continue;
+                                        }
+
+                                        InspectPersonForBargain(
+                                            pref, dbIdx, "", normMode, effMaxAge, effMinPa, effMaxFee,
+                                            effContractMonths, safeGameDate, claimUid, hit =>
+                                            {
+                                                recordHit(hit);
+                                                finishRamSlot();
+                                            });
+                                    }
+                                };
+
+                                runRamBargainWave(0);
+                                return;
+                            }
+                        }
 
                         // Free agent mode skips club roster stage
                         if (normMode == "free")

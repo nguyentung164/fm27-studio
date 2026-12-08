@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   ACCENT_THEMES,
   areDraftRecordsEqual,
@@ -13,8 +13,25 @@ import {
   parseAndClampNumericField,
   summarizeConfirmProgress,
 } from "../appHelpers";
-import type { ActionLogEntry, DevSnapshot, FieldItem, FreezeRule, VaultRecord } from "../../types";
-import { chunkBatchEdits, resolveBatchWaveSize, sanitizeFieldMetaOptions } from "../../api";
+import type {
+  ActionLogEntry,
+  DevSnapshot,
+  FieldItem,
+  FreezeRule,
+  RamDirectBatchEdit,
+  RamDirectBatchResponse,
+  VaultRecord,
+} from "../../types";
+import {
+  bridgeApi,
+  bridgeHasRamDirectBatch,
+  chunkBatchEdits,
+  partitionRamBatchResults,
+  RAM_DIRECT_BATCH_CHUNK_SIZE,
+  resolveBatchWaveSize,
+  resolveFreezeRamBatchMode,
+  sanitizeFieldMetaOptions,
+} from "../../api";
 
 function makeField(overrides: Partial<FieldItem>): FieldItem {
   return {
@@ -352,5 +369,228 @@ describe("appHelpers — extracted pure utilities", () => {
     expect(res.vault.find((r) => r.entityUid === 1708)?.saveGuid).toBe(777777);
     expect(res.actionLog[0].saveGuid).toBe(careerId);
     expect(res.devSnapshots[0].saveGuid).toBe(careerId);
+  });
+
+  it("selects RAM Direct Batch mode accurately for Freeze rules (set / enforce_min / enforce_max)", () => {
+    expect(bridgeHasRamDirectBatch(new Set(["hybrid_ram_turbo"]))).toBe(false);
+    expect(bridgeHasRamDirectBatch(new Set(["hybrid_ram_turbo", "ram_direct_batch"]))).toBe(true);
+
+    // Strict freeze (allowIncreaseOnly false/omitted) always uses "set"
+    expect(
+      resolveFreezeRamBatchMode(
+        { fieldName: "Finishing", targetValue: "18", allowIncreaseOnly: false },
+        isInverseFreezeField({ fieldName: "Finishing" })
+      )
+    ).toBe("set");
+
+    // Normal attribute with allowIncreaseOnly uses "enforce_min"
+    expect(
+      resolveFreezeRamBatchMode(
+        { fieldName: "Passing", targetValue: "17", allowIncreaseOnly: true },
+        isInverseFreezeField({ fieldName: "Passing" })
+      )
+    ).toBe("enforce_min");
+
+    // Inverse attributes (Fatigue, Injury Proneness) with allowIncreaseOnly use "enforce_max"
+    expect(
+      resolveFreezeRamBatchMode(
+        { fieldName: "Fatigue", targetValue: "0", allowIncreaseOnly: true },
+        isInverseFreezeField({ fieldName: "Fatigue" })
+      )
+    ).toBe("enforce_max");
+    expect(
+      resolveFreezeRamBatchMode(
+        { fieldName: "Khả năng chấn thương", targetValue: "3", allowIncreaseOnly: true },
+        isInverseFreezeField({ fieldName: "Khả năng chấn thương" })
+      )
+    ).toBe("enforce_max");
+
+    // Negative dynamic PA (-9) stays on strict "set" rather than enforce_min
+    expect(
+      resolveFreezeRamBatchMode(
+        { fieldName: "Potential Ability", targetValue: "-9", allowIncreaseOnly: true },
+        isInverseFreezeField({ fieldName: "Potential Ability" })
+      )
+    ).toBe("set");
+  });
+
+  it("partitions RAM Direct Batch results into written, skipped, fallback, and write_rejected cleanly", () => {
+    const items = [
+      { id: "r_written", label: "Passing" },
+      { id: "r_skipped", label: "Stamina" },
+      { id: "r_fallback", label: "Contract Expiry" },
+      { id: "r_rejected", label: "Human Manager Locked Field" },
+      { id: "r_missing", label: "Omitted From Response" },
+    ];
+
+    const response: RamDirectBatchResponse = {
+      ok: true,
+      applied: 1,
+      skipped: 1,
+      fallbackNeeded: 1,
+      total: 5,
+      elapsedMs: 3,
+      results: [
+        {
+          key: "r_written",
+          ok: true,
+          written: true,
+          skipped: false,
+          fallbackNeeded: false,
+          previousValue: "16",
+          value: "20",
+          displayValue: "20",
+          engine: "ram",
+        },
+        {
+          key: "r_skipped",
+          ok: true,
+          written: false,
+          skipped: true,
+          fallbackNeeded: false,
+          previousValue: "20",
+          value: "20",
+          displayValue: "20",
+          engine: "ram",
+        },
+        {
+          key: "r_fallback",
+          ok: false,
+          written: false,
+          skipped: false,
+          fallbackNeeded: true,
+          code: "fallback_needed",
+          error: "Non-RAM field",
+        },
+        {
+          key: "r_rejected",
+          ok: false,
+          written: false,
+          skipped: false,
+          fallbackNeeded: false,
+          code: "write_rejected",
+          error: "FM27 locked-zero human manager field",
+        },
+      ],
+    };
+
+    const part = partitionRamBatchResults(items, (x) => x.id, response);
+    expect(part.succeeded.map((x) => x.item.id)).toEqual(["r_written", "r_skipped"]);
+    expect(part.written.map((x) => x.item.id)).toEqual(["r_written"]);
+    expect(part.skipped.map((x) => x.item.id)).toEqual(["r_skipped"]);
+    expect(part.fallback.map((x) => x.item.id)).toEqual(["r_fallback", "r_missing"]);
+    expect(part.rejected.map((x) => x.item.id)).toEqual(["r_rejected"]);
+    expect(part.rejected[0].result.code).toBe("write_rejected");
+    expect(part.rejected[0].result.fallbackNeeded).toBe(false);
+  });
+
+  it("chunks >150 ramDirectBatch edits into waves and falls back gracefully on 404 / Unknown endpoint", async () => {
+    const makeEdits = (count: number): RamDirectBatchEdit[] =>
+      Array.from({ length: count }, (_, i) => ({
+        key: `k_${i}`,
+        refKey: `p_${1000 + i}`,
+        uid: 1000 + i,
+        sectionGroup: "PlayerAttributeSections",
+        path: "Năng lực",
+        name: "Tiềm năng",
+        value: "190",
+        mode: "enforce_min",
+      }));
+
+    // 1. Chunking 320 edits into 150 + 150 + 20 waves + preserving write_rejected
+    const waveSizes: number[] = [];
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        edits: RamDirectBatchEdit[];
+      };
+      waveSizes.push(body.edits.length);
+      const results = body.edits.map((e, idx) => {
+        if (e.key === "k_2") {
+          return {
+            key: e.key,
+            ok: false,
+            written: false,
+            skipped: false,
+            fallbackNeeded: false,
+            code: "write_rejected",
+            error: "Locked zero",
+          };
+        }
+        if (e.key === "k_3") {
+          return {
+            key: e.key,
+            ok: false,
+            written: false,
+            skipped: false,
+            fallbackNeeded: true,
+            code: "fallback_needed",
+            error: "Unsupported",
+          };
+        }
+        const isSkipped = idx % 5 === 0;
+        return {
+          key: e.key,
+          ok: true,
+          written: !isSkipped,
+          skipped: isSkipped,
+          fallbackNeeded: false,
+          previousValue: isSkipped ? "195" : "160",
+          value: isSkipped ? "195" : "190",
+          displayValue: isSkipped ? "195" : "190",
+          engine: "ram",
+        };
+      });
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            ok: true,
+            applied: results.filter((r) => r.written).length,
+            skipped: results.filter((r) => r.skipped).length,
+            fallbackNeeded: results.filter((r) => r.fallbackNeeded).length,
+            total: results.length,
+            elapsedMs: 2,
+            results,
+          }),
+      };
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const edits320 = makeEdits(RAM_DIRECT_BATCH_CHUNK_SIZE * 2 + 20);
+      const res = await bridgeApi.ramDirectBatch(edits320);
+      expect(waveSizes).toEqual([150, 150, 20]);
+      expect(res.total).toBe(320);
+      expect(res.elapsedMs).toBe(6);
+      expect(res.fallbackNeeded).toBe(1);
+      expect(res.results.find((r) => r.key === "k_2")?.code).toBe("write_rejected");
+      expect(res.results.find((r) => r.key === "k_2")?.fallbackNeeded).toBe(false);
+      expect(res.results.find((r) => r.key === "k_3")?.fallbackNeeded).toBe(true);
+
+      // 2. HTTP 404 graceful fallback (does not throw; marks every edit fallbackNeeded: true)
+      fetchMock.mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+        text: async () => "Not Found",
+      });
+      const res404 = await bridgeApi.ramDirectBatch(makeEdits(3));
+      expect(res404.ok).toBe(false);
+      expect(res404.fallbackNeeded).toBe(3);
+      expect(res404.results.every((r) => r.fallbackNeeded && !r.ok)).toBe(true);
+
+      // 3. JSON "Unknown endpoint" graceful fallback
+      fetchMock.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ ok: false, error: "Unknown endpoint" }),
+      });
+      const resUnknown = await bridgeApi.ramDirectBatch(makeEdits(2));
+      expect(resUnknown.ok).toBe(false);
+      expect(resUnknown.fallbackNeeded).toBe(2);
+      expect(resUnknown.results.every((r) => r.fallbackNeeded && !r.ok)).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

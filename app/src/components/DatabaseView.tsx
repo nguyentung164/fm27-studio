@@ -172,6 +172,35 @@ interface SmartScoutMeta {
   eliteClubsScanned: number;
   bandsScanned: number;
   fallback?: boolean;
+  ramTurbo?: boolean;
+  ramScanMs?: number;
+  elapsedMs?: number;
+}
+
+function formatScanDurationMs(ms?: number): string | null {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return null;
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  return `${(ms / 1000).toFixed(2)}s`;
+}
+
+function buildRamTurboTooltip(
+  scanned: number,
+  ramScanMs?: number,
+  elapsedMs?: number
+): string {
+  const parts = [
+    `RAM Turbo World Scanner · Quét toàn bộ ${scanned.toLocaleString("en-US")} nhân sự trực tiếp trong RAM FM27`,
+  ];
+  const ramStr = formatScanDurationMs(ramScanMs);
+  const elapsedStr = formatScanDurationMs(elapsedMs);
+  if (ramStr && elapsedStr && ramStr !== elapsedStr) {
+    parts.push(`Quét RAM ${ramStr} · Tổng ${elapsedStr}`);
+  } else if (elapsedStr) {
+    parts.push(`Hoàn tất trong ${elapsedStr}`);
+  } else if (ramStr) {
+    parts.push(`Quét RAM trong ${ramStr}`);
+  }
+  return parts.join(" — ");
 }
 
 type DockMenuId = "boost" | "recovery" | "preset";
@@ -2130,18 +2159,42 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
 
           if (res.ok !== false && !res.error) {
             const deduped = dedupeScanItems(res.items ?? []);
+            const turboRes = res as {
+              ramTurbo?: boolean;
+              ramScanMs?: number;
+              elapsedMs?: number;
+            };
+            const scannedCount = res.scanned ?? 0;
             const meta: SmartScoutMeta = {
-              scanned: res.scanned ?? 0,
+              scanned: scannedCount,
               eliteClubsScanned: res.eliteClubsScanned ?? 0,
               bandsScanned: res.bandsScanned ?? 0,
+              ramTurbo: Boolean(turboRes.ramTurbo) || scannedCount >= 50_000,
+              ramScanMs:
+                typeof turboRes.ramScanMs === "number" &&
+                Number.isFinite(turboRes.ramScanMs)
+                  ? turboRes.ramScanMs
+                  : undefined,
+              elapsedMs:
+                typeof turboRes.elapsedMs === "number" &&
+                Number.isFinite(turboRes.elapsedMs)
+                  ? turboRes.elapsedMs
+                  : undefined,
             };
             onItemsChange(deduped);
             setSmartMeta(meta);
             updateLastScannedEnd(null);
             if (deduped.length === 0) {
+              const durationStr = formatScanDurationMs(
+                meta.elapsedMs ?? meta.ramScanMs
+              );
               onToast(
                 "Không tìm thấy hồ sơ khớp",
-                `Smart Scout đã quét ${meta.scanned} hồ sơ (${meta.eliteClubsScanned} CLB lớn, ${meta.bandsScanned} dải). Thử nới nhẹ điều kiện lọc.`,
+                meta.ramTurbo
+                  ? `RAM Turbo đã quét toàn bộ ${meta.scanned.toLocaleString("en-US")} nhân sự trong save${
+                      durationStr ? ` (${durationStr})` : ""
+                    }. Thử nới nhẹ điều kiện lọc.`
+                  : `Smart Scout đã quét ${meta.scanned.toLocaleString("en-US")} hồ sơ (${meta.eliteClubsScanned} CLB lớn, ${meta.bandsScanned} dải). Thử nới nhẹ điều kiện lọc.`,
                 "info"
               );
             }
@@ -5658,14 +5711,39 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                   })}
                 </div>
                 <div className="flex flex-wrap items-center gap-2 text-[11px] ink-muted tabular-nums">
-                  {smartMeta && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full surface-well text-[10.5px] font-semibold ink-secondary">
-                      <Sparkles className="w-3 h-3 text-accent shrink-0" />
-                      {smartMeta.fallback
-                        ? `Quét đa dải · ${smartMeta.bandsScanned} dải · ${smartMeta.scanned.toLocaleString("en-US")} hồ sơ`
-                        : `Smart Scout · ${smartMeta.eliteClubsScanned.toLocaleString("en-US")} CLB lớn · ${smartMeta.bandsScanned} dải · ${smartMeta.scanned.toLocaleString("en-US")} hồ sơ`}
-                    </span>
-                  )}
+                  {smartMeta &&
+                    (!smartMeta.fallback &&
+                    (smartMeta.ramTurbo || smartMeta.scanned >= 50_000) ? (
+                      (() => {
+                        const durationStr = formatScanDurationMs(
+                          smartMeta.elapsedMs ?? smartMeta.ramScanMs
+                        );
+                        return (
+                          <span
+                            title={buildRamTurboTooltip(
+                              smartMeta.scanned,
+                              smartMeta.ramScanMs,
+                              smartMeta.elapsedMs
+                            )}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10.5px] font-semibold leading-none tabular-nums"
+                          >
+                            <Zap className="w-3 h-3 shrink-0" />
+                            <span>
+                              RAM Turbo · Quét{" "}
+                              {smartMeta.scanned.toLocaleString("en-US")} nhân sự
+                              {durationStr ? ` · ${durationStr}` : ""}
+                            </span>
+                          </span>
+                        );
+                      })()
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full surface-well text-[10.5px] font-semibold ink-secondary">
+                        <Sparkles className="w-3 h-3 text-accent shrink-0" />
+                        {smartMeta.fallback
+                          ? `Quét đa dải · ${smartMeta.bandsScanned} dải · ${smartMeta.scanned.toLocaleString("en-US")} hồ sơ`
+                          : `Smart Scout · ${smartMeta.eliteClubsScanned.toLocaleString("en-US")} CLB lớn · ${smartMeta.bandsScanned} dải · ${smartMeta.scanned.toLocaleString("en-US")} hồ sơ`}
+                      </span>
+                    ))}
                   <span>
                     {filteredItems.length} / {items.length} kết quả
                     {!smartMeta ? ` · Từ #${startIdx}` : ""}

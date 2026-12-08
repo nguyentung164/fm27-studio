@@ -102,6 +102,8 @@ namespace BridgeTests
             TestSilentDropRejectionLockedZeroAndCanonicalActions();
             TestHybridRamCodecAndRegistry();
             TestHybridRamEngineSyntheticEndToEndAndSafetyGates();
+            TestDirectRamBatchMultiPersonAndModes();
+            TestRamTurboWorldScanners();
             TestGamePluginRealPeSelfResolution();
 
             Console.WriteLine($"BridgeTests summary: {_passed} passed, {_failed} failed (total {_passed + _failed})");
@@ -117,10 +119,12 @@ namespace BridgeTests
 
         private static void TestPluginVersionAndCapabilities()
         {
-            Equal("6.1.0", Plugin.BridgeVersion, "Plugin.BridgeVersion is 6.1.0");
+            Equal("6.2.0", Plugin.BridgeVersion, "Plugin.BridgeVersion is 6.2.0");
             Check(Plugin.BridgeCapabilities.Contains("multi_write_refresh"), "Capabilities include multi_write_refresh");
             Check(Plugin.BridgeCapabilities.Contains("turbo_write_refresh"), "Capabilities include turbo_write_refresh");
             Check(Plugin.BridgeCapabilities.Contains("hybrid_ram_turbo"), "Capabilities include hybrid_ram_turbo");
+            Check(Plugin.BridgeCapabilities.Contains("ram_direct_batch"), "Capabilities include ram_direct_batch");
+            Check(Plugin.BridgeCapabilities.Contains("ram_world_scanner"), "Capabilities include ram_world_scanner");
             Check(Plugin.BridgeCapabilities.Contains("similar_players"), "Capabilities include similar_players");
             Check(Plugin.BridgeCapabilities.Contains("opposition_scout"), "Capabilities include opposition_scout");
             Check(Plugin.BridgeCapabilities.Contains("club_audit"), "Capabilities include club_audit");
@@ -1857,6 +1861,332 @@ namespace BridgeTests
             var fClubRep = new FieldRecord { OwnerSession = clubSession, SectionGroup = "Sections", PathLabel = "Chung", Name = "Danh tiếng hiện tại", Kind = "number", Value = "8150" };
             Check(!engine.TryWriteField(fClubRep, "9000", out var gClub) && !gClub.Written, "Club entity safely falls back to Native Bridge");
             Equal(0, mem.WriteOps, "Club fallback wrote 0 bytes");
+        }
+
+        private static void TestDirectRamBatchMultiPersonAndModes()
+        {
+            // 1. RefKey parser checks
+            Check(HybridRamEngine.TryParseRefKeyPerson("p_43124203_db_14340", out long u1, out int d1) && u1 == 43124203 && d1 == 14340, "TryParseRefKeyPerson parses p_uid_db_idx");
+            Check(HybridRamEngine.TryParseRefKeyPerson("p_43124203", out long u2, out int d2) && u2 == 43124203 && d2 == -1, "TryParseRefKeyPerson parses p_uid without dbIdx");
+            Check(!HybridRamEngine.TryParseRefKeyPerson("club_680_db_12", out _, out _), "TryParseRefKeyPerson rejects club refKey");
+
+            // 2. Request JSON parser check
+            string sampleBody = "{\"edits\":[{\"key\":\"k1\",\"refKey\":\"p_1001_db_2\",\"name\":\"Năng lực hiện tại\",\"value\":\"180\",\"mode\":\"set\"},{\"key\":\"k2\",\"uid\":1002,\"name\":\"Đàm phán\",\"value\":\"20\"}]}";
+            Check(HybridRamEngine.TryParseDirectBatchRequest(sampleBody, out var parsed, out string pErr) && parsed.Count == 2, "TryParseDirectBatchRequest parses 2 items", pErr);
+            Equal("k1", parsed[0].Key, "Batch item 0 key");
+            Equal("p_1001_db_2", parsed[0].RefKey, "Batch item 0 refKey");
+            Equal("set", parsed[0].Mode, "Batch item 0 mode");
+            Equal(1002L, parsed[1].Uid, "Batch item 1 numeric uid");
+            Equal("set", parsed[1].Mode, "Batch item 1 defaults to set mode");
+
+            // 3. Build synthetic RAM DB with Player (idx=2, uid=1001), AI Staff (idx=4, uid=1002), Human Manager (idx=6, uid=1003)
+            var mem = new SyntheticRamAccessor();
+            const long ModBase = 0x180000000L;
+            const uint DbRva = 0x10000U;
+            const int PersonTblOff = 0x68;
+            const int VecOff = 0x80;
+            const uint PersonTblVtRva = 0x2000U;
+            const uint PlayingDataVtRva = 0x3000U;
+            const uint ActualPlayerTdRva = 0x4000U;
+            const uint ActualNonPlayerTdRva = 0x4100U;
+            const uint HumanNonPlayerTdRva = 0x4200U;
+            const uint PlayerAndNonPlayerTdRva = 0x4300U;
+
+            mem.Allocate(ModBase, 0x20000);
+            var personTablePtr = mem.Allocate(0x20000000L, 0x100);
+            var vecPtr = mem.Allocate(0x20010000L, 0x20);
+            var arrPtr = mem.Allocate(0x20020000L, 12 * 8);
+            mem.PutInt64(new IntPtr(ModBase + DbRva + PersonTblOff), personTablePtr.ToInt64());
+            mem.PutInt64(personTablePtr, ModBase + PersonTblVtRva);
+            mem.PutInt64(new IntPtr(personTablePtr.ToInt64() + VecOff), vecPtr.ToInt64());
+            mem.PutInt64(vecPtr, arrPtr.ToInt64());
+            mem.PutInt64(new IntPtr(vecPtr.ToInt64() + 8), arrPtr.ToInt64() + 12 * 8);
+
+            // Player (dbIdx=2, uid=1001)
+            var apFull = mem.Allocate(0x30000000L, 0x320);
+            var apPerson = new IntPtr(apFull.ToInt64() + 0x288);
+            var apCol = mem.Allocate(0x21000000L, 32);
+            var apVtMeta = mem.Allocate(0x21001000L, 32);
+            mem.PutInt32(apCol, 1);
+            mem.PutInt32(new IntPtr(apCol.ToInt64() + 4), 0x288);
+            mem.PutInt32(new IntPtr(apCol.ToInt64() + 12), (int)ActualPlayerTdRva);
+            mem.PutInt64(apVtMeta, apCol.ToInt64());
+            mem.PutInt64(apPerson, apVtMeta.ToInt64() + 8);
+            mem.PutInt32(new IntPtr(apPerson.ToInt64() + 0x08), 2);
+            mem.PutInt32(new IntPtr(apPerson.ToInt64() + 0x0C), 1001);
+            mem.PutInt64(new IntPtr(apFull.ToInt64() + 0x148), ModBase + PlayingDataVtRva);
+            mem.PutByteRaw(new IntPtr(apFull.ToInt64() + 0x278), 0x80);
+            mem.PutInt16Raw(new IntPtr(apFull.ToInt64() + 0x25C), 8500); // Condition
+            mem.PutInt16Raw(new IntPtr(apFull.ToInt64() + 0x258), 9200); // Sharpness
+            mem.PutInt16Raw(new IntPtr(apFull.ToInt64() + 0x25A), 350);  // Fatigue
+            mem.PutInt16Raw(new IntPtr(apFull.ToInt64() + 0x264), 150);  // CA
+            mem.PutInt16Raw(new IntPtr(apFull.ToInt64() + 0x266), 170);  // PA
+            mem.PutByteRaw(new IntPtr(apFull.ToInt64() + 0x150 + 22), 75); // Passing = 15
+            mem.PutInt64(new IntPtr(arrPtr.ToInt64() + 2 * 8), apPerson.ToInt64());
+
+            // AI Staff (dbIdx=4, uid=1002, subObjOffset=0x100)
+            var stFull = mem.Allocate(0x31000000L, 0x200);
+            var stPerson = new IntPtr(stFull.ToInt64() + 0x100);
+            var stCol = mem.Allocate(0x21002000L, 32);
+            var stVtMeta = mem.Allocate(0x21003000L, 32);
+            mem.PutInt32(stCol, 1);
+            mem.PutInt32(new IntPtr(stCol.ToInt64() + 4), 0x100);
+            mem.PutInt32(new IntPtr(stCol.ToInt64() + 12), (int)ActualNonPlayerTdRva);
+            mem.PutInt64(stVtMeta, stCol.ToInt64());
+            mem.PutInt64(stPerson, stVtMeta.ToInt64() + 8);
+            mem.PutInt32(new IntPtr(stPerson.ToInt64() + 0x08), 4);
+            mem.PutInt32(new IntPtr(stPerson.ToInt64() + 0x0C), 1002);
+            mem.PutByteRaw(new IntPtr(stFull.ToInt64() + 0xEB), 1);
+            mem.PutByteRaw(new IntPtr(stFull.ToInt64() + 0x32), 65); // Attacking = 13
+            mem.PutByteRaw(new IntPtr(stFull.ToInt64() + 0x41), 60); // Negotiating = 12 (editable on AI Staff!)
+            mem.PutInt64(new IntPtr(arrPtr.ToInt64() + 4 * 8), stPerson.ToInt64());
+
+            // Human Manager (dbIdx=6, uid=1003, subObjOffset=0x440)
+            var hmFull = mem.Allocate(0x32000000L, 0x500);
+            var hmPerson = new IntPtr(hmFull.ToInt64() + 0x440);
+            var hmCol = mem.Allocate(0x21004000L, 32);
+            var hmVtMeta = mem.Allocate(0x21005000L, 32);
+            mem.PutInt32(hmCol, 1);
+            mem.PutInt32(new IntPtr(hmCol.ToInt64() + 4), 0x440);
+            mem.PutInt32(new IntPtr(hmCol.ToInt64() + 12), (int)HumanNonPlayerTdRva);
+            mem.PutInt64(hmVtMeta, hmCol.ToInt64());
+            mem.PutInt64(hmPerson, hmVtMeta.ToInt64() + 8);
+            mem.PutInt32(new IntPtr(hmPerson.ToInt64() + 0x08), 6);
+            mem.PutInt32(new IntPtr(hmPerson.ToInt64() + 0x0C), 1003);
+            mem.PutByteRaw(new IntPtr(hmFull.ToInt64() + 0xEB), 1);
+            mem.PutByteRaw(new IntPtr(hmFull.ToInt64() + 0x41), 0); // Locked-zero Negotiating
+            mem.PutInt64(new IntPtr(arrPtr.ToInt64() + 6 * 8), hmPerson.ToInt64());
+
+            var engine = new HybridRamEngine(mem);
+            engine.InjectResolvedLayoutForTests(new IntPtr(ModBase), new ResolvedGamePluginLayout
+            {
+                IsValid = true,
+                ImageBase = (ulong)ModBase,
+                DatabaseInstanceRva = DbRva,
+                PersonTableOffset = PersonTblOff,
+                PersonTableVecOffset = VecOff,
+                PersonDbTableVtableRva = PersonTblVtRva,
+                PlayingDataVtableRva = PlayingDataVtRva,
+                ActualPlayerTypeDescRva = ActualPlayerTdRva,
+                ActualNonPlayerTypeDescRva = ActualNonPlayerTdRva,
+                HumanNonPlayerTypeDescRva = HumanNonPlayerTdRva,
+                PlayerAndNonPlayerTypeDescRva = PlayerAndNonPlayerTdRva
+            });
+
+            // UID-only reverse lookup
+            Check(engine.TryFindPersonDbIdxByUid(1002, out int foundStaffIdx) && foundStaffIdx == 4, "TryFindPersonDbIdxByUid finds AI Staff idx=4");
+
+            var batch = new List<RamDirectBatchRequestItem>
+            {
+                // 0: set Condition 8500 -> 10000 via refKey
+                new RamDirectBatchRequestItem { Key = "cond_set", RefKey = "p_1001_db_2", Name = "Thể trạng chung", Value = "10000", Mode = "set" },
+                // 1: enforce_min Sharpness 9200 vs 9000 -> SKIPPED (already >= 9000)
+                new RamDirectBatchRequestItem { Key = "sharp_skip", RefKey = "p_1001_db_2", Name = "Độ bén trận đấu", Value = "9000", Mode = "enforce_min" },
+                // 2: enforce_max Fatigue 350 vs 0 -> WRITTEN to 0
+                new RamDirectBatchRequestItem { Key = "fat_cap", RefKey = "p_1001_db_2", Name = "Mệt mỏi", Value = "0", Mode = "enforce_max" },
+                // 3: read CA (no write!)
+                new RamDirectBatchRequestItem { Key = "ca_read", RefKey = "p_1001_db_2", Name = "Năng lực hiện tại", Mode = "read" },
+                // 4: UID-only AI Staff Attacking 13 -> 20 + Negotiating 12 -> 19 (allowed on AI Staff!)
+                new RamDirectBatchRequestItem { Key = "staff_atk", Uid = 1002, Name = "Coaching Attacking", Value = "20", Mode = "set" },
+                new RamDirectBatchRequestItem { Key = "staff_neg", Uid = 1002, Name = "Đàm phán", Value = "19", Mode = "set" },
+                // 6: Human Manager locked-zero Negotiating -> write_rejected (0 bytes written!)
+                new RamDirectBatchRequestItem { Key = "hm_neg_lock", RefKey = "p_1003_db_6", Name = "Đàm phán", Value = "20", Mode = "set" },
+                // 7: ExpectedPrev mismatch -> fallbackNeeded
+                new RamDirectBatchRequestItem { Key = "prev_mismatch", RefKey = "p_1001_db_2", Name = "Chuyền bóng", Value = "20", ExpectedPrev = "12", Mode = "set" },
+                // 8: Non-RAM Wage field -> fallbackNeeded
+                new RamDirectBatchRequestItem { Key = "wage_fb", RefKey = "p_1001_db_2", Name = "Lương", Value = "50000", Mode = "set" },
+                // 9: Club refKey -> fallbackNeeded
+                new RamDirectBatchRequestItem { Key = "club_fb", RefKey = "club_680_db_1", Name = "Danh tiếng hiện tại", Value = "9000", Mode = "set" }
+            };
+
+            var summary = engine.ExecuteDirectBatch(batch);
+            Check(summary.Ok, "Direct batch summary.Ok");
+            Equal(10, summary.Total, "Direct batch total == 10");
+            Equal(4, summary.Applied, "Direct batch applied == 4 (cond, fatigue, staff_atk, staff_neg)");
+            Equal(1, summary.Skipped, "Direct batch skipped == 1 (sharpness enforce_min)");
+            Equal(3, summary.FallbackNeeded, "Direct batch fallbackNeeded == 3 (prev_mismatch, wage, club)");
+            Check(summary.WrittenUids.Contains(1001) && summary.WrittenUids.Contains(1002) && !summary.WrittenUids.Contains(1003), "WrittenUids contains player + AI staff, NOT human manager");
+
+            // Verify raw RAM bytes & outcomes
+            Equal((short)10000, mem.ReadInt16(new IntPtr(apFull.ToInt64() + 0x25C)), "Condition written to 10000");
+            Equal((short)9200, mem.ReadInt16(new IntPtr(apFull.ToInt64() + 0x258)), "Sharpness untouched (skipped)");
+            Equal((short)0, mem.ReadInt16(new IntPtr(apFull.ToInt64() + 0x25A)), "Fatigue capped to 0");
+            Equal("150", summary.Results[3].Value, "Read mode returned live CA=150");
+            Check(!summary.Results[3].Written && summary.Results[3].Ok, "Read mode Ok && !Written");
+            Equal((byte)100, mem.ReadByte(new IntPtr(stFull.ToInt64() + 0x32)), "AI Staff Attacking written to 20 (raw 100)");
+            Equal((byte)95, mem.ReadByte(new IntPtr(stFull.ToInt64() + 0x41)), "AI Staff Negotiating written to 19 (raw 95)");
+            Equal((byte)0, mem.ReadByte(new IntPtr(hmFull.ToInt64() + 0x41)), "Human Manager Negotiating untouched (0)");
+            Equal("write_rejected", summary.Results[6].Code, "Human Manager locked-zero returns write_rejected");
+            Check(!summary.Results[6].FallbackNeeded, "Human Manager write_rejected does NOT trigger fallback");
+            Equal((byte)75, mem.ReadByte(new IntPtr(apFull.ToInt64() + 0x150 + 22)), "ExpectedPrev mismatch left Passing untouched at 15");
+
+            string json = HybridRamEngine.SerializeDirectBatchJson(summary);
+            Check(json.Contains("\"engine\":\"ram\"") && json.Contains("\"applied\":4") && json.Contains("\"write_rejected\""), "SerializeDirectBatchJson emits expected payload");
+        }
+
+        private static void TestRamTurboWorldScanners()
+        {
+            // Verify Bindable attribute map lookups
+            Check(RamTurboScanner.TryGetBindableAttrSpec("AttributeFinishing", false, out var finSpec) && finSpec.Offset == 0x150 + 17, "Bindable AttributeFinishing -> PLAYING_DATA[17]");
+            Check(RamTurboScanner.TryGetBindableAttrSpec("AttributeMovement", false, out var otbSpec) && otbSpec.Offset == 0x150 + 21, "Bindable AttributeMovement -> PLAYING_DATA[21]");
+            Check(RamTurboScanner.TryGetBindableAttrSpec("AttributeTendencyToPunch", false, out var punchSpec) && punchSpec.Offset == 0x150 + 48, "Bindable AttributeTendencyToPunch -> PLAYING_DATA[48]");
+            Check(RamTurboScanner.TryGetBindableAttrSpec("CoachingAttacking", true, out var cAtkSpec) && cAtkSpec.Offset == 0x32, "Bindable CoachingAttacking -> np+0x32");
+            Check(RamTurboScanner.TryGetBindableAttrSpec("PeopleManagement", true, out var pmSpec) && pmSpec.Offset == 0x2E, "Bindable PeopleManagement -> np+0x2E");
+            Check(RamTurboScanner.TryGetBindableAttrSpec("WorkingWithYoungster", true, out var wwySpec) && wwySpec.Offset == 0x1C, "Bindable WorkingWithYoungster -> np+0x1C");
+
+            // Build synthetic 4-person world:
+            // [0] Wonderkid ST (uid=5001, CA=125, PA=185, ST=20, Fin=17, Pace=18, Cons=16, Inj=6, Prof=18)
+            // [1] Veteran AMC  (uid=5002, CA=178, PA=178, AMC=20, Pass=18, Vision=18, Fin=15, Prof=16)
+            // [2] Elite GK     (uid=5003, CA=165, PA=172, GK=20, Reflex=18, Handling=17, Prof=15)
+            // [3] Top Coach    (uid=5004, CA=175, PA=185, ActualNonPlayer, Attacking=19, Det=18)
+            var mem = new SyntheticRamAccessor();
+            const long ModBase = 0x180000000L;
+            const uint DbRva = 0x10000U;
+            const int PersonTblOff = 0x68;
+            const int VecOff = 0x80;
+            const uint PersonTblVtRva = 0x2000U;
+            const uint PlayingDataVtRva = 0x3000U;
+            const uint ActualPlayerTdRva = 0x4000U;
+            const uint ActualNonPlayerTdRva = 0x4100U;
+            const uint HumanNonPlayerTdRva = 0x4200U;
+            const uint PlayerAndNonPlayerTdRva = 0x4300U;
+
+            mem.Allocate(ModBase, 0x20000);
+            var personTablePtr = mem.Allocate(0x20000000L, 0x100);
+            var vecPtr = mem.Allocate(0x20010000L, 0x20);
+            var arrPtr = mem.Allocate(0x20020000L, 4 * 8);
+            mem.PutInt64(new IntPtr(ModBase + DbRva + PersonTblOff), personTablePtr.ToInt64());
+            mem.PutInt64(personTablePtr, ModBase + PersonTblVtRva);
+            mem.PutInt64(new IntPtr(personTablePtr.ToInt64() + VecOff), vecPtr.ToInt64());
+            mem.PutInt64(vecPtr, arrPtr.ToInt64());
+            mem.PutInt64(new IntPtr(vecPtr.ToInt64() + 8), arrPtr.ToInt64() + 4 * 8);
+
+            var apCol = mem.Allocate(0x21000000L, 32);
+            var apVtMeta = mem.Allocate(0x21001000L, 32);
+            mem.PutInt32(apCol, 1);
+            mem.PutInt32(new IntPtr(apCol.ToInt64() + 4), 0x288);
+            mem.PutInt32(new IntPtr(apCol.ToInt64() + 12), (int)ActualPlayerTdRva);
+            mem.PutInt64(apVtMeta, apCol.ToInt64());
+            long apVt = apVtMeta.ToInt64() + 8;
+
+            var stCol = mem.Allocate(0x21002000L, 32);
+            var stVtMeta = mem.Allocate(0x21003000L, 32);
+            mem.PutInt32(stCol, 1);
+            mem.PutInt32(new IntPtr(stCol.ToInt64() + 4), 0x100);
+            mem.PutInt32(new IntPtr(stCol.ToInt64() + 12), (int)ActualNonPlayerTdRva);
+            mem.PutInt64(stVtMeta, stCol.ToInt64());
+            long stVt = stVtMeta.ToInt64() + 8;
+
+            Func<long, int, int, short, short, short, byte, IntPtr> addPlayer = (baseAddr, idx, uid, ca, pa, wRep, prof) =>
+            {
+                var full = mem.Allocate(baseAddr, 0x320);
+                var per = new IntPtr(full.ToInt64() + 0x288);
+                mem.PutInt64(per, apVt);
+                mem.PutInt32(new IntPtr(per.ToInt64() + 0x08), idx);
+                mem.PutInt32(new IntPtr(per.ToInt64() + 0x0C), uid);
+                mem.PutByteRaw(new IntPtr(per.ToInt64() + 0x74), prof);
+                mem.PutInt64(new IntPtr(full.ToInt64() + 0x148), ModBase + PlayingDataVtRva);
+                mem.PutByteRaw(new IntPtr(full.ToInt64() + 0x278), 0x80);
+                mem.PutInt16Raw(new IntPtr(full.ToInt64() + 0x262), wRep);
+                mem.PutInt16Raw(new IntPtr(full.ToInt64() + 0x264), ca);
+                mem.PutInt16Raw(new IntPtr(full.ToInt64() + 0x266), pa);
+                // Baseline outfield attrs = 10 (raw 50)
+                for (int a = 15; a < 69; a++)
+                    mem.PutByteRaw(new IntPtr(full.ToInt64() + 0x150 + a), 50);
+                mem.PutInt64(new IntPtr(arrPtr.ToInt64() + idx * 8), per.ToInt64());
+                return full;
+            };
+
+            var p0 = addPlayer(0x30000000L, 0, 5001, 125, 185, 5200, 18);
+            mem.PutByteRaw(new IntPtr(p0.ToInt64() + 0x150 + 12), 20); // ST
+            mem.PutByteRaw(new IntPtr(p0.ToInt64() + 0x150 + 17), 85); // Finishing = 17
+            mem.PutByteRaw(new IntPtr(p0.ToInt64() + 0x150 + 53), 90); // Pace = 18
+            mem.PutByteRaw(new IntPtr(p0.ToInt64() + 0x150 + 59), 80); // Consistency = 16
+            mem.PutByteRaw(new IntPtr(p0.ToInt64() + 0x150 + 63), 30); // InjuryProneness = 6
+
+            var p1 = addPlayer(0x31000000L, 1, 5002, 178, 178, 8600, 16);
+            mem.PutByteRaw(new IntPtr(p1.ToInt64() + 0x150 + 10), 20); // AMC
+            mem.PutByteRaw(new IntPtr(p1.ToInt64() + 0x150 + 22), 90); // Passing = 18
+            mem.PutByteRaw(new IntPtr(p1.ToInt64() + 0x150 + 25), 90); // Vision = 18
+            mem.PutByteRaw(new IntPtr(p1.ToInt64() + 0x150 + 17), 75); // Finishing = 15
+
+            var p2 = addPlayer(0x32000000L, 2, 5003, 165, 172, 7200, 15);
+            mem.PutByteRaw(new IntPtr(p2.ToInt64() + 0x150 + 0), 20);  // GK
+            mem.PutByteRaw(new IntPtr(p2.ToInt64() + 0x150 + 36), 90); // Reflexes = 18
+            mem.PutByteRaw(new IntPtr(p2.ToInt64() + 0x150 + 26), 85); // Handling = 17
+
+            var s3 = mem.Allocate(0x33000000L, 0x200);
+            var s3Per = new IntPtr(s3.ToInt64() + 0x100);
+            mem.PutInt64(s3Per, stVt);
+            mem.PutInt32(new IntPtr(s3Per.ToInt64() + 0x08), 3);
+            mem.PutInt32(new IntPtr(s3Per.ToInt64() + 0x0C), 5004);
+            mem.PutByteRaw(new IntPtr(s3Per.ToInt64() + 0x74), 19);
+            mem.PutByteRaw(new IntPtr(s3.ToInt64() + 0xEB), 1);
+            mem.PutByteRaw(new IntPtr(s3.ToInt64() + 0x32), 95); // Attacking = 19
+            mem.PutByteRaw(new IntPtr(s3.ToInt64() + 0x1D), 90); // Determination = 18
+            mem.PutInt16Raw(new IntPtr(s3.ToInt64() + 0xDA), 175);
+            mem.PutInt16Raw(new IntPtr(s3.ToInt64() + 0xDC), 185);
+            mem.PutInt64(new IntPtr(arrPtr.ToInt64() + 3 * 8), s3Per.ToInt64());
+
+            var engine = new HybridRamEngine(mem);
+            engine.InjectResolvedLayoutForTests(new IntPtr(ModBase), new ResolvedGamePluginLayout
+            {
+                IsValid = true,
+                ImageBase = (ulong)ModBase,
+                DatabaseInstanceRva = DbRva,
+                PersonTableOffset = PersonTblOff,
+                PersonTableVecOffset = VecOff,
+                PersonDbTableVtableRva = PersonTblVtRva,
+                PlayingDataVtableRva = PlayingDataVtRva,
+                ActualPlayerTypeDescRva = ActualPlayerTdRva,
+                ActualNonPlayerTypeDescRva = ActualNonPlayerTdRva,
+                HumanNonPlayerTypeDescRva = HumanNonPlayerTdRva,
+                PlayerAndNonPlayerTypeDescRva = PlayerAndNonPlayerTdRva
+            });
+
+            // 1. Smart Scout: Wonderkid (MaxAge=21 youth scoring ranks PA=185 gap=60 ABOVE Veteran CA=178 PA=178)
+            var wkScan = RamTurboScanner.ScanSmartScoutCandidates(engine, new ScoutFilterCriteria { MinPa = 170, MaxAge = 21 }, 20);
+            Check(wkScan.Ok && wkScan.TotalPeopleScanned == 4 && wkScan.Candidates.Count == 3, "Youth SmartScout scanned all 4 & matched 3 high-PA players");
+            Equal(5001L, wkScan.Candidates[0].Uid, "Youth SmartScout ranks Wonderkid ST (PA 185, gap 60) #1 ahead of Veteran");
+
+            // 2. Smart Scout: Position AMC
+            var amcScan = RamTurboScanner.ScanSmartScoutCandidates(engine, new ScoutFilterCriteria { Position = "AMC" }, 20);
+            Equal(1, amcScan.Candidates.Count, "Position=AMC matched 1 player");
+            Equal(5002L, amcScan.Candidates[0].Uid, "Position=AMC matched Veteran AMC");
+
+            // 3. Smart Scout: Role GK
+            var gkScan = RamTurboScanner.ScanSmartScoutCandidates(engine, new ScoutFilterCriteria { Role = "gk" }, 20);
+            Equal(1, gkScan.Candidates.Count, "Role=gk matched 1 player");
+            Equal(5003L, gkScan.Candidates[0].Uid, "Role=gk matched Elite GK");
+
+            // 4. Smart Scout: Hidden attrs (Consistency >= 15, InjuryProneness <= 8, Professionalism >= 17)
+            var hiddenScan = RamTurboScanner.ScanSmartScoutCandidates(engine, new ScoutFilterCriteria { MinConsistency = 15, MaxInjuryProneness = 8, MinProfessionalism = 17 }, 20);
+            Equal(1, hiddenScan.Candidates.Count, "Hidden attr filter matched 1 player");
+            Equal(5001L, hiddenScan.Candidates[0].Uid, "Hidden attr filter matched Wonderkid ST");
+
+            // 5. Smart Scout: Staff role + AttrFilter Attacking >= 18
+            var staffScan = RamTurboScanner.ScanSmartScoutCandidates(engine, new ScoutFilterCriteria
+            {
+                Role = "staff",
+                AttrFilters = new List<(string attr, int minVal, bool isPlayerAttr)> { ("CoachingAttacking", 18, false) }
+            }, 20);
+            Equal(1, staffScan.Candidates.Count, "Staff scan + Attacking>=18 matched 1 coach");
+            Equal(5004L, staffScan.Candidates[0].Uid, "Staff scan matched Top Coach");
+
+            // 6. Similar Players: Outfield source excludes self & GK; GK source excludes outfield
+            var simOutfield = RamTurboScanner.ScanSimilarCandidates(engine, 1, 5002, 150, 10);
+            Check(simOutfield.Ok && simOutfield.TotalPeopleScanned == 4, "Similar outfield scanned all 4");
+            Equal(1, simOutfield.Candidates.Count, "Similar outfield returned only the other outfield player (excluded self & GK)");
+            Equal(5001L, simOutfield.Candidates[0].Uid, "Similar outfield matched Wonderkid ST");
+
+            var simGk = RamTurboScanner.ScanSimilarCandidates(engine, 2, 5003, 150, 10);
+            Check(simGk.Ok && simGk.Candidates.Count == 0, "Similar GK excluded self and all outfield players");
+
+            // 7. Bargains Scanner: excludes Staff, includes high-PA players ranked cleanly
+            var bargScan = RamTurboScanner.ScanBargainCandidates(engine, 175, 10);
+            Check(bargScan.Ok && bargScan.TotalPeopleScanned == 4, "Bargains scanned all 4");
+            Equal(2, bargScan.Candidates.Count, "Bargains minPa=175 matched 2 players (excluded GK 172 & Coach)");
+            Equal(5001L, bargScan.Candidates[0].Uid, "Bargains ranks Wonderkid ST (PA 185, gap 60) #1");
         }
 
         private static void TestGamePluginRealPeSelfResolution()

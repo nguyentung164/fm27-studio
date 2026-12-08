@@ -36,6 +36,7 @@ import {
   Users,
   WifiOff,
   X,
+  Zap,
 } from "lucide-react";
 import type { ScanItem } from "../types";
 import { formatIsoDateDisplay, formatWeeklyWage } from "../utils/fieldMeta";
@@ -213,6 +214,12 @@ function getHiddenPillClass(val: number, dark: boolean): string {
       : "bg-amber-500/13 text-amber-700";
   }
   return "surface-elevated ink-muted";
+}
+
+function formatScanDurationMs(ms?: number): string | null {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return null;
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  return `${(ms / 1000).toFixed(2)}s`;
 }
 
 function formatClauseTypeVi(raw: string): string {
@@ -437,6 +444,41 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
   };
 
   const effectiveGameDate = activeResponse.gameDate || gameDate || "";
+  const activeTurboMeta = activeResponse as BargainsResponse & {
+    ramTurbo?: boolean;
+    ramScanMs?: number;
+    elapsedMs?: number;
+  };
+  const isRamTurbo = Boolean(
+    !activeResponse.isFallback &&
+      (activeTurboMeta.ramTurbo || activeResponse.scanned >= 50_000)
+  );
+  const ramScanMs =
+    typeof activeTurboMeta.ramScanMs === "number" &&
+    Number.isFinite(activeTurboMeta.ramScanMs)
+      ? activeTurboMeta.ramScanMs
+      : undefined;
+  const elapsedMs =
+    typeof activeTurboMeta.elapsedMs === "number" &&
+    Number.isFinite(activeTurboMeta.elapsedMs)
+      ? activeTurboMeta.elapsedMs
+      : undefined;
+  const ramTurboDuration = formatScanDurationMs(elapsedMs ?? ramScanMs);
+  const ramTurboTooltip = (() => {
+    const parts = [
+      `RAM Turbo World Scanner · Quét toàn bộ ${activeResponse.scanned.toLocaleString("en-US")} nhân sự trực tiếp trong RAM FM27`,
+    ];
+    const ramStr = formatScanDurationMs(ramScanMs);
+    const elapsedStr = formatScanDurationMs(elapsedMs);
+    if (ramStr && elapsedStr && ramStr !== elapsedStr) {
+      parts.push(`Quét RAM ${ramStr} · Tổng ${elapsedStr}`);
+    } else if (elapsedStr) {
+      parts.push(`Hoàn tất trong ${elapsedStr}`);
+    } else if (ramStr) {
+      parts.push(`Quét RAM trong ${ramStr}`);
+    }
+    return parts.join(" — ");
+  })();
 
   return (
     <div className="space-y-4 animate-enter pb-10">
@@ -449,6 +491,21 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                 <Sparkles className="w-3.5 h-3.5" />
                 {bridgeState.versionBadgeLabel}
               </span>
+              {isRamTurbo && (
+                <span
+                  title={ramTurboTooltip}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-accent-soft text-accent tabular-nums"
+                >
+                  <Zap className="w-3 h-3 shrink-0" />
+                  <span>RAM Turbo</span>
+                  {activeResponse.scanned > 0 && (
+                    <span className="opacity-85 font-medium">
+                      · {activeResponse.scanned.toLocaleString("en-US")} nhân sự
+                      {ramTurboDuration ? ` · ${ramTurboDuration}` : ""}
+                    </span>
+                  )}
+                </span>
+              )}
               {effectiveGameDate && (
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium surface-elevated ink-secondary tabular-nums">
                   <CalendarClock className="w-3 h-3" />
@@ -549,10 +606,17 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                     ? "…"
                     : summary.totalCount}
                 </span>
-                <span className="text-xs ink-muted tabular-nums">
+                <span
+                  className="text-xs ink-muted tabular-nums"
+                  title={isRamTurbo ? ramTurboTooltip : undefined}
+                >
                   {bridgeState.isInitialScanning && activeResponse.scanned === 0
                     ? "Đang quét trực tiếp..."
-                    : `/ ${activeResponse.scanned.toLocaleString("vi-VN")} đã quét`}
+                    : `/ ${activeResponse.scanned.toLocaleString("en-US")} đã quét${
+                        isRamTurbo && ramTurboDuration
+                          ? ` · ${ramTurboDuration}`
+                          : ""
+                      }`}
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">

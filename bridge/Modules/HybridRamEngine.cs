@@ -227,7 +227,7 @@ namespace FM27StudioBridge
             AddPlayerAttr(18, "heading", "đánh đầu", "heading");
             AddPlayerAttr(19, "long_shots", "sút xa", "long shots");
             AddPlayerAttr(20, "marking", "kèm người", "marking");
-            AddPlayerAttr(21, "off_the_ball", "chạy chỗ", "off the ball");
+            AddPlayerAttr(21, "off_the_ball", "chạy chỗ", "off the ball", "movement");
             AddPlayerAttr(22, "passing", "chuyền bóng", "passing");
             AddPlayerAttr(23, "penalty_taking", "đá phạt đền", "penalty taking");
             AddPlayerAttr(24, "tackling", "tắc bóng", "tackling");
@@ -252,9 +252,9 @@ namespace FM27StudioBridge
             AddPlayerAttr(45, "long_throws", "ném biên", "long throws");
             AddPlayerAttr(46, "eccentricity", "độ lập dị", "eccentricity");
             AddPlayerAttr(47, "rushing_out", "băng ra (xu hướng)", "băng ra", "rushing out (tendency)", "rushing out");
-            AddPlayerAttr(48, "punching", "đấm bóng (xu hướng)", "đấm bóng", "punching (tendency)", "punching");
+            AddPlayerAttr(48, "punching", "đấm bóng (xu hướng)", "đấm bóng", "punching (tendency)", "punching", "tendency to punch");
             AddPlayerAttr(49, "acceleration", "tăng tốc", "acceleration");
-            AddPlayerAttr(50, "free_kick_taking", "đá phạt", "free kick taking");
+            AddPlayerAttr(50, "free_kick_taking", "đá phạt", "free kick taking", "free kicks");
             AddPlayerAttr(51, "strength", "sức mạnh", "strength");
             AddPlayerAttr(52, "stamina", "thể lực", "stamina");
             AddPlayerAttr(53, "pace", "tốc độ", "pace");
@@ -278,22 +278,22 @@ namespace FM27StudioBridge
             Register(_playerGeneralSpecs, new RamFieldSpec("height", RamFieldTargetBase.ActualPlayerBase, 0x22E, RamFieldEncoding.Int16Direct, 150, 212, true),
                 "chiều cao", "height");
             Register(_playerGeneralSpecs, new RamFieldSpec("player_home_rep", RamFieldTargetBase.ActualPlayerBase, 0x25E, RamFieldEncoding.Int16Direct, 0, 10000, true),
-                "danh tiếng trong nước", "home reputation");
+                "danh tiếng trong nước", "home reputation", "home_rep", "player_home_rep");
             Register(_playerGeneralSpecs, new RamFieldSpec("player_current_rep", RamFieldTargetBase.ActualPlayerBase, 0x260, RamFieldEncoding.Int16Direct, 0, 10000, true),
-                "danh tiếng hiện tại", "current reputation");
+                "danh tiếng hiện tại", "current reputation", "current_rep", "player_current_rep");
             Register(_playerGeneralSpecs, new RamFieldSpec("player_world_rep", RamFieldTargetBase.ActualPlayerBase, 0x262, RamFieldEncoding.Int16Direct, 0, 10000, true),
-                "danh tiếng thế giới", "world reputation");
+                "danh tiếng thế giới", "world reputation", "world_rep", "player_world_rep");
             Register(_playerGeneralSpecs, new RamFieldSpec("player_ca", RamFieldTargetBase.ActualPlayerBase, 0x264, RamFieldEncoding.Int16Direct, 1, 200, true),
-                "năng lực hiện tại", "current ability");
+                "năng lực hiện tại", "current ability", "ca", "player_ca", "playercurrentability");
             Register(_playerGeneralSpecs, new RamFieldSpec("player_pa", RamFieldTargetBase.ActualPlayerBase, 0x266, RamFieldEncoding.Int16Direct, 1, 200, true),
-                "tiềm năng", "potential ability");
+                "tiềm năng", "năng lực tiềm năng", "potential ability", "pa", "player_pa", "playerpotentialability");
 
             Register(_playerFitnessSpecs, new RamFieldSpec("sharpness", RamFieldTargetBase.ActualPlayerBase, 0x258, RamFieldEncoding.Int16Direct, 0, 10000, true),
-                "độ bén trận đấu", "match sharpness", "sharpness");
+                "độ bén trận đấu", "độ sắc bén", "match sharpness", "sharpness");
             Register(_playerFitnessSpecs, new RamFieldSpec("fatigue", RamFieldTargetBase.ActualPlayerBase, 0x25A, RamFieldEncoding.Int16Direct, -500, 1000, true),
                 "mệt mỏi", "fatigue");
             Register(_playerFitnessSpecs, new RamFieldSpec("condition", RamFieldTargetBase.ActualPlayerBase, 0x25C, RamFieldEncoding.Int16Direct, 0, 10000, true),
-                "thể trạng chung", "condition", "overall condition");
+                "thể trạng chung", "thể trạng", "condition", "overall condition", "match condition");
             Register(_playerFitnessSpecs, new RamFieldSpec("morale", RamFieldTargetBase.ActualPlayerBase, 0x26C, RamFieldEncoding.ByteDirect, 0, 20),
                 "tinh thần", "morale");
 
@@ -317,27 +317,27 @@ namespace FM27StudioBridge
 
             // ---- 5. Staff / Manager Attributes (ACTUAL_NON_PLAYER & HUMAN_NON_PLAYER, np = fullObj) ----
             // Coaching
-            AddStaffScaled(_staffCoachingSpecs, 0x32, "staff_attacking", "tấn công", "attacking");
-            AddStaffScaled(_staffCoachingSpecs, 0x33, "staff_defending", "phòng ngự", "defending");
-            AddStaffScaled(_staffCoachingSpecs, 0x34, "staff_fitness", "thể lực", "fitness");
-            AddStaffScaled(_staffCoachingSpecs, 0x2B, "staff_goalkeepers", "thủ môn", "goalkeepers", "gk shot stopping");
-            AddStaffScaled(_staffCoachingSpecs, 0x35, "staff_mental_ball_control", "kiểm soát bóng", "mental", "ball control");
-            AddStaffScaled(_staffCoachingSpecs, 0x36, "staff_technical", "kỹ thuật", "technical");
-            AddStaffScaled(_staffCoachingSpecs, 0x37, "staff_tactical", "chiến thuật", "tactical");
-            AddStaffScaled(_staffCoachingSpecs, 0x43, "staff_set_pieces", "tình huống cố định", "set pieces");
-            AddStaffDirect(_staffCoachingSpecs, 0x1C, "staff_youngsters", "làm việc với cầu thủ trẻ", "working with youngsters");
+            AddStaffScaled(_staffCoachingSpecs, 0x32, "staff_attacking", "tấn công", "attacking", "coaching attacking");
+            AddStaffScaled(_staffCoachingSpecs, 0x33, "staff_defending", "phòng ngự", "defending", "coaching defending");
+            AddStaffScaled(_staffCoachingSpecs, 0x34, "staff_fitness", "thể lực", "fitness", "coaching fitness");
+            AddStaffScaled(_staffCoachingSpecs, 0x2B, "staff_goalkeepers", "thủ môn", "goalkeepers", "goalkeeping", "goalkeeping coaching", "gk shot stopping");
+            AddStaffScaled(_staffCoachingSpecs, 0x35, "staff_mental_ball_control", "kiểm soát bóng", "mental", "ball control", "possession");
+            AddStaffScaled(_staffCoachingSpecs, 0x36, "staff_technical", "kỹ thuật", "technical", "coaching technical");
+            AddStaffScaled(_staffCoachingSpecs, 0x37, "staff_tactical", "chiến thuật", "tactical", "coaching tactical");
+            AddStaffScaled(_staffCoachingSpecs, 0x43, "staff_set_pieces", "tình huống cố định", "set pieces", "coaching set pieces");
+            AddStaffDirect(_staffCoachingSpecs, 0x1C, "staff_youngsters", "làm việc với cầu thủ trẻ", "working with youngsters", "working with youngster");
 
             // Mental, Knowledge, Medical
-            AddStaffDirect(_staffMentalKnowledgeMedicalSpecs, 0x14, "staff_discipline", "quyền hạn", "level of discipline");
+            AddStaffDirect(_staffMentalKnowledgeMedicalSpecs, 0x14, "staff_discipline", "quyền hạn", "level of discipline", "discipline", "authority");
             AddStaffScaled(_staffMentalKnowledgeMedicalSpecs, 0x1D, "staff_determination", "quyết tâm", "determination");
-            AddStaffScaled(_staffMentalKnowledgeMedicalSpecs, 0x2E, "staff_man_management", "quản lý nhân sự", "man management");
+            AddStaffScaled(_staffMentalKnowledgeMedicalSpecs, 0x2E, "staff_man_management", "quản lý nhân sự", "man management", "people management");
             AddStaffScaled(_staffMentalKnowledgeMedicalSpecs, 0x2F, "staff_motivating", "khả năng tạo động lực", "motivating");
             AddStaffScaled(_staffMentalKnowledgeMedicalSpecs, 0x2C, "staff_jpa", "đánh giá khả năng cầu thủ", "judging player ability");
             AddStaffScaled(_staffMentalKnowledgeMedicalSpecs, 0x2D, "staff_jpp", "đánh giá tiềm năng cầu thủ", "judging player potential");
             AddStaffScaled(_staffMentalKnowledgeMedicalSpecs, 0x42, "staff_jsa", "đánh giá năng lực nhân viên", "judging staff ability");
             AddStaffScaled(_staffMentalKnowledgeMedicalSpecs, 0x41, "staff_negotiating", "đàm phán", "negotiating");
             AddStaffScaled(_staffMentalKnowledgeMedicalSpecs, 0x31, "staff_tactical_knowledge", "kiến thức chiến thuật", "tactical knowledge");
-            AddStaffScaled(_staffMentalKnowledgeMedicalSpecs, 0x3C, "staff_analysing_data", "phân tích dữ liệu", "analysing data");
+            AddStaffScaled(_staffMentalKnowledgeMedicalSpecs, 0x3C, "staff_analysing_data", "phân tích dữ liệu", "analysing data", "analyzing data");
             AddStaffScaled(_staffMentalKnowledgeMedicalSpecs, 0x30, "staff_physiotherapy", "vật lý trị liệu", "physiotherapy");
             AddStaffScaled(_staffMentalKnowledgeMedicalSpecs, 0x3F, "staff_sports_science", "khoa học thể thao", "sports science");
             AddStaffScaled(_staffMentalKnowledgeMedicalSpecs, 0x3B, "staff_versatility", "đa năng", "versatility");
@@ -359,39 +359,58 @@ namespace FM27StudioBridge
 
             // Staff Ability & Reputations (int16)
             Register(_staffAbilityRepSpecs, new RamFieldSpec("staff_home_rep", RamFieldTargetBase.ActualNonPlayerBase, 0xD4, RamFieldEncoding.Int16Direct, 0, 10000, true),
-                "danh tiếng trong nước", "home reputation");
+                "danh tiếng trong nước", "home reputation", "home_rep", "staff_home_rep");
             Register(_staffAbilityRepSpecs, new RamFieldSpec("staff_current_rep", RamFieldTargetBase.ActualNonPlayerBase, 0xD6, RamFieldEncoding.Int16Direct, 0, 10000, true),
-                "danh tiếng hiện tại", "current reputation");
+                "danh tiếng hiện tại", "current reputation", "current_rep", "staff_current_rep");
             Register(_staffAbilityRepSpecs, new RamFieldSpec("staff_world_rep", RamFieldTargetBase.ActualNonPlayerBase, 0xD8, RamFieldEncoding.Int16Direct, 0, 10000, true),
-                "danh tiếng thế giới", "world reputation");
+                "danh tiếng thế giới", "world reputation", "world_rep", "staff_world_rep");
             Register(_staffAbilityRepSpecs, new RamFieldSpec("staff_ca", RamFieldTargetBase.ActualNonPlayerBase, 0xDA, RamFieldEncoding.Int16Direct, 1, 200, true),
-                "năng lực hiện tại", "current ability");
+                "năng lực hiện tại", "current ability", "ca", "staff_ca", "nonplayercurrentability");
             Register(_staffAbilityRepSpecs, new RamFieldSpec("staff_pa", RamFieldTargetBase.ActualNonPlayerBase, 0xDC, RamFieldEncoding.Int16Direct, 1, 200, true),
-                "tiềm năng", "potential ability");
+                "tiềm năng", "năng lực tiềm năng", "potential ability", "pa", "staff_pa", "nonplayerpotentialability");
         }
 
         private static void AddPlayerPos(int index, string key, params string[] names)
         {
             var spec = new RamFieldSpec(key, RamFieldTargetBase.ActualPlayerBase, ActualPlayerAttrBaseOffset + index, RamFieldEncoding.ByteDirect, 1, 20);
             Register(_playerPositionSpecs, spec, names);
+            Register(_playerPositionSpecs, spec, key);
         }
 
         private static void AddPlayerAttr(int index, string key, params string[] names)
         {
             var spec = new RamFieldSpec(key, RamFieldTargetBase.ActualPlayerBase, ActualPlayerAttrBaseOffset + index, RamFieldEncoding.ByteScaledPlayer, 1, 20);
             Register(_playerGeneralSpecs, spec, names);
+            Register(_playerGeneralSpecs, spec, key);
         }
 
         private static void AddStaffScaled(Dictionary<string, RamFieldSpec> dict, int offset, string key, params string[] names)
         {
             var spec = new RamFieldSpec(key, RamFieldTargetBase.ActualNonPlayerBase, offset, RamFieldEncoding.ByteScaledNonPlayer, 1, 20);
             Register(dict, spec, names);
+            Register(dict, spec, key);
         }
 
         private static void AddStaffDirect(Dictionary<string, RamFieldSpec> dict, int offset, string key, params string[] names)
         {
             var spec = new RamFieldSpec(key, RamFieldTargetBase.ActualNonPlayerBase, offset, RamFieldEncoding.ByteDirect, 1, 20);
             Register(dict, spec, names);
+            Register(dict, spec, key);
+        }
+
+        public static bool IsHumanManagerLockedZeroSpec(RamFieldSpec spec)
+        {
+            if (spec == null || string.IsNullOrEmpty(spec.CanonicalKey)) return false;
+            switch (spec.CanonicalKey)
+            {
+                case "staff_negotiating":
+                case "staff_tactical_knowledge":
+                case "staff_physiotherapy":
+                case "staff_sports_science":
+                    return true;
+                default:
+                    return false;
+            }
         }
 
         private static void Register(Dictionary<string, RamFieldSpec> dict, RamFieldSpec spec, params string[] names)
@@ -510,6 +529,8 @@ namespace FM27StudioBridge
             bool isFitnessSection = path == "chỉ số > thể lực"
                 || path.EndsWith("> thể lực", StringComparison.Ordinal)
                 || path == "thể lực"
+                || path == "fitness"
+                || path == "condition"
                 || path.EndsWith("> fitness", StringComparison.Ordinal)
                 || path.EndsWith("> condition", StringComparison.Ordinal)
                 || PathContains(path, "morale");
@@ -518,8 +539,8 @@ namespace FM27StudioBridge
                 return _playerFitnessSpecs.TryGetValue(name, out var fitSpec) ? fitSpec : null;
             }
 
-            // Avoid matching "thể lực" (Stamina) outside Physical section!
-            if (name == "thể lực" || name == "stamina")
+            // Avoid matching Vietnamese "thể lực" (Stamina) outside Physical section!
+            if (name == "thể lực")
             {
                 if (PathContains(path, "thể chất") || PathContains(path, "physical"))
                     return _playerGeneralSpecs.TryGetValue(name, out var stamSpec) ? stamSpec : null;
@@ -537,6 +558,15 @@ namespace FM27StudioBridge
             // General Player Technical / Mental / Physical / GK / Hidden / CA / PA / Reputations
             if (_playerGeneralSpecs.TryGetValue(name, out var genSpec))
                 return genSpec;
+
+            // Unambiguous Fitness / Morale scalar fields (Condition, Match Sharpness, Fatigue, Morale)
+            // when called directly with empty/generic sectionGroup or path (e.g., Mass Edit / Direct RAM Batch)
+            if (_playerFitnessSpecs.TryGetValue(name, out var directFitSpec))
+                return directFitSpec;
+
+            // Player Positions when called with empty path (e.g., Direct RAM Batch)
+            if (string.IsNullOrEmpty(path) && _playerPositionSpecs.TryGetValue(name, out var directPosSpec))
+                return directPosSpec;
 
             return null;
         }
@@ -1385,15 +1415,64 @@ namespace FM27StudioBridge
         public string SpecKey;
     }
 
+    internal sealed class RamDirectBatchRequestItem
+    {
+        public string Key = "";
+        public string RefKey = "";
+        public long Uid;
+        public int DbIndex = -1;
+        public string SectionGroup = "";
+        public string Path = "";
+        public string Name = "";
+        public string Value = "";
+        public string Mode = "set";
+        public string ExpectedPrev = "";
+    }
+
+    internal sealed class RamDirectBatchItemResult
+    {
+        public string Key = "";
+        public bool Ok;
+        public bool Written;
+        public bool Skipped;
+        public bool FallbackNeeded;
+        public string PreviousValue = "";
+        public string Value = "";
+        public string DisplayValue = "";
+        public string Engine = "";
+        public string Code = "";
+        public string Error = "";
+        public long Uid;
+        public int DbIndex = -1;
+        public string SpecKey = "";
+    }
+
+    internal sealed class RamDirectBatchSummary
+    {
+        public bool Ok;
+        public int Applied;
+        public int Skipped;
+        public int FallbackNeeded;
+        public int Total;
+        public long ElapsedMs;
+        public List<RamDirectBatchItemResult> Results = new List<RamDirectBatchItemResult>();
+        public HashSet<long> WrittenUids = new HashSet<long>();
+    }
+
     internal sealed class HybridRamEngine
     {
         private readonly object _initLock = new object();
+        private readonly object _uidCacheLock = new object();
         private readonly ILiveRamAccessor _mem;
         private volatile bool _initInFlight;
         private volatile bool _initCompleted;
         private long _lastNotLoadedTickMs;
         private ResolvedGamePluginLayout _layout;
         private IntPtr _moduleBase;
+
+        private Dictionary<long, int> _uidToDbIdxCache;
+        private IntPtr _uidCacheBeginPtr;
+        private int _uidCacheCount;
 
         private long _writesCount;
         private long _fallbacksCount;
@@ -1404,6 +1483,8 @@ namespace FM27StudioBridge
         public long WritesCount => Interlocked.Read(ref _writesCount);
         public long FallbacksCount => Interlocked.Read(ref _fallbacksCount);
         public string LastFallbackReason => _lastFallbackReason ?? "";
+        internal ILiveRamAccessor MemAccessor => _mem;
+        internal IntPtr ModuleBase => _moduleBase;
 
         public HybridRamEngine() : this(Win32RamAccessor.Instance) { }
 
@@ -1419,6 +1500,12 @@ namespace FM27StudioBridge
             _layout = layout;
             _initInFlight = false;
             _initCompleted = true;
+            lock (_uidCacheLock)
+            {
+                _uidToDbIdxCache = null;
+                _uidCacheBeginPtr = IntPtr.Zero;
+                _uidCacheCount = 0;
+            }
         }
 
         public void WarmupInBackground()
@@ -1925,6 +2012,537 @@ namespace FM27StudioBridge
             Interlocked.Increment(ref _fallbacksCount);
             _lastFallbackReason = reason ?? "";
             Plugin.WriteLog($"[HybridRamEngine] Safe fallback -> Native Bridge: {reason}");
+        }
+
+        public static bool TryParseRefKeyPerson(string refKey, out long uid, out int dbIdx)
+        {
+            uid = 0;
+            dbIdx = -1;
+            if (string.IsNullOrWhiteSpace(refKey)) return false;
+
+            string s = refKey.Trim();
+            if (s.Length <= 2 || !s.StartsWith("p_", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            string rest = s.Substring(2);
+            int dbMarker = rest.IndexOf("_db_", StringComparison.OrdinalIgnoreCase);
+            if (dbMarker >= 0)
+            {
+                string uidPart = rest.Substring(0, dbMarker);
+                string dbPart = rest.Substring(dbMarker + 4);
+                if (!long.TryParse(uidPart, NumberStyles.None, CultureInfo.InvariantCulture, out long parsedUid) || parsedUid <= 0)
+                    return false;
+                if (!int.TryParse(dbPart, NumberStyles.None, CultureInfo.InvariantCulture, out int parsedDbIdx) || parsedDbIdx < 0)
+                    return false;
+                uid = parsedUid;
+                dbIdx = parsedDbIdx;
+                return true;
+            }
+
+            if (!long.TryParse(rest, NumberStyles.None, CultureInfo.InvariantCulture, out long simpleUid) || simpleUid <= 0)
+                return false;
+
+            uid = simpleUid;
+            dbIdx = -1;
+            return true;
+        }
+
+        private Dictionary<long, int> BuildUidToDbIdxCacheLocked(IntPtr beginPtr, int count)
+        {
+            var map = new Dictionary<long, int>(count);
+            long beginAddr = beginPtr.ToInt64();
+            bool wholeVecReadable = count > 0 && count <= 2_000_000 && _mem.IsReadable(beginPtr, count * 8);
+
+            for (int i = 0; i < count; i++)
+            {
+                IntPtr slotAddr = new IntPtr(beginAddr + (long)i * 8L);
+                if (!wholeVecReadable && !_mem.IsReadable(slotAddr, 8))
+                    continue;
+
+                IntPtr p = _mem.ReadPtr(slotAddr);
+                if (p == IntPtr.Zero || !_mem.IsReadable(p, 0x10))
+                    continue;
+
+                int liveDbIdx = _mem.ReadInt32(new IntPtr(p.ToInt64() + 0x08));
+                if (liveDbIdx != i) continue;
+
+                int liveUid = _mem.ReadInt32(new IntPtr(p.ToInt64() + 0x0C));
+                if (liveUid > 0)
+                    map[liveUid] = i;
+            }
+
+            _uidToDbIdxCache = map;
+            _uidCacheBeginPtr = beginPtr;
+            _uidCacheCount = count;
+            return map;
+        }
+
+        private bool VerifyCachedSlot(IntPtr beginPtr, int count, int candidateDbIdx, long expectedUid)
+        {
+            if (candidateDbIdx < 0 || candidateDbIdx >= count) return false;
+            IntPtr slotAddr = new IntPtr(beginPtr.ToInt64() + (long)candidateDbIdx * 8L);
+            if (!_mem.IsReadable(slotAddr, 8)) return false;
+            IntPtr p = _mem.ReadPtr(slotAddr);
+            if (p == IntPtr.Zero || !_mem.IsReadable(p, 0x10)) return false;
+            int liveDbIdx = _mem.ReadInt32(new IntPtr(p.ToInt64() + 0x08));
+            int liveUid = _mem.ReadInt32(new IntPtr(p.ToInt64() + 0x0C));
+            return liveDbIdx == candidateDbIdx && liveUid == (int)expectedUid;
+        }
+
+        public bool TryFindPersonDbIdxByUid(long uid, out int dbIdx)
+        {
+            dbIdx = -1;
+            if (uid <= 0 || uid > int.MaxValue) return false;
+            if (!TryGetPersonVector(out IntPtr beginPtr, out int count, out _))
+                return false;
+
+            lock (_uidCacheLock)
+            {
+                bool rebuilt = false;
+                if (_uidToDbIdxCache == null || _uidCacheBeginPtr != beginPtr || _uidCacheCount != count)
+                {
+                    BuildUidToDbIdxCacheLocked(beginPtr, count);
+                    rebuilt = true;
+                }
+
+                if (_uidToDbIdxCache.TryGetValue(uid, out int foundIdx))
+                {
+                    if (rebuilt || VerifyCachedSlot(beginPtr, count, foundIdx, uid))
+                    {
+                        dbIdx = foundIdx;
+                        return true;
+                    }
+
+                    // Cache slot went stale (e.g., save reloaded at identical address/size) — rebuild once
+                    BuildUidToDbIdxCacheLocked(beginPtr, count);
+                    if (_uidToDbIdxCache.TryGetValue(uid, out foundIdx) && VerifyCachedSlot(beginPtr, count, foundIdx, uid))
+                    {
+                        dbIdx = foundIdx;
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        private static string GetBatchProp(Dictionary<string, string> dict, params string[] keys)
+        {
+            if (dict == null || keys == null) return "";
+            for (int i = 0; i < keys.Length; i++)
+            {
+                if (dict.TryGetValue(keys[i], out string v) && v != null)
+                    return v;
+            }
+            return "";
+        }
+
+        public static bool TryParseDirectBatchRequest(string body, out List<RamDirectBatchRequestItem> items, out string parseError)
+        {
+            items = new List<RamDirectBatchRequestItem>();
+            parseError = null;
+            if (!MiniJson.TryParseEditsArray(body, out var rawList, out parseError))
+                return false;
+
+            items.Capacity = rawList.Count;
+            for (int i = 0; i < rawList.Count; i++)
+            {
+                var d = rawList[i];
+                if (d == null) continue;
+
+                var item = new RamDirectBatchRequestItem
+                {
+                    Key = GetBatchProp(d, "key", "id"),
+                    RefKey = GetBatchProp(d, "refKey", "ref_key"),
+                    SectionGroup = GetBatchProp(d, "sectionGroup", "section_group"),
+                    Path = GetBatchProp(d, "path", "pathLabel", "path_label"),
+                    Name = GetBatchProp(d, "name", "field", "fieldName"),
+                    Value = GetBatchProp(d, "value"),
+                    ExpectedPrev = GetBatchProp(d, "expectedPrev", "expected_prev", "prevValue")
+                };
+
+                string modeRaw = GetBatchProp(d, "mode").Trim().ToLowerInvariant();
+                item.Mode = string.IsNullOrEmpty(modeRaw) ? "set" : modeRaw;
+
+                string uidStr = GetBatchProp(d, "uid");
+                if (!string.IsNullOrWhiteSpace(uidStr)
+                    && long.TryParse(uidStr.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long parsedUid))
+                {
+                    item.Uid = parsedUid;
+                }
+
+                string dbIdxStr = GetBatchProp(d, "dbIndex", "dbIdx", "db_index", "db_idx");
+                if (!string.IsNullOrWhiteSpace(dbIdxStr)
+                    && int.TryParse(dbIdxStr.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedDbIdx))
+                {
+                    item.DbIndex = parsedDbIdx;
+                }
+
+                items.Add(item);
+            }
+
+            return true;
+        }
+
+        public RamDirectBatchSummary ExecuteDirectBatch(IReadOnlyList<RamDirectBatchRequestItem> items)
+        {
+            var sw = Stopwatch.StartNew();
+            int total = items?.Count ?? 0;
+            var summary = new RamDirectBatchSummary
+            {
+                Ok = true,
+                Total = total,
+                Results = new List<RamDirectBatchItemResult>(total),
+                WrittenUids = new HashSet<long>()
+            };
+
+            if (total == 0)
+            {
+                sw.Stop();
+                summary.ElapsedMs = sw.ElapsedMilliseconds;
+                return summary;
+            }
+
+            if (!IsReady)
+            {
+                if (!_initCompleted) WarmupInBackground();
+                summary.Ok = false;
+                for (int i = 0; i < total; i++)
+                {
+                    var it = items[i];
+                    summary.Results.Add(new RamDirectBatchItemResult
+                    {
+                        Key = it?.Key ?? "",
+                        Ok = false,
+                        FallbackNeeded = true,
+                        Code = "fallback_needed",
+                        Error = "ram_engine_not_ready",
+                        Uid = it?.Uid ?? 0,
+                        DbIndex = it?.DbIndex ?? -1
+                    });
+                    summary.FallbackNeeded++;
+                }
+                sw.Stop();
+                summary.ElapsedMs = sw.ElapsedMilliseconds;
+                return summary;
+            }
+
+            // Local per-batch person resolution cache avoids redundant RTTI/VirtualQuery checks
+            // when editing multiple fields on the same player/staff within one batch call.
+            var resolvedCache = new Dictionary<long, (bool ok, ResolvedPersonRam person, string err)>();
+
+            for (int i = 0; i < total; i++)
+            {
+                var item = items[i];
+                var res = new RamDirectBatchItemResult
+                {
+                    Key = item?.Key ?? ""
+                };
+
+                if (item == null)
+                {
+                    res.FallbackNeeded = true;
+                    res.Code = "fallback_needed";
+                    res.Error = "null_item";
+                    summary.FallbackNeeded++;
+                    summary.Results.Add(res);
+                    continue;
+                }
+
+                // 1. Resolve uid & dbIdx
+                long uid = item.Uid;
+                int dbIdx = item.DbIndex;
+                if ((uid <= 0 || dbIdx < 0) && !string.IsNullOrWhiteSpace(item.RefKey))
+                {
+                    if (TryParseRefKeyPerson(item.RefKey, out long rkUid, out int rkDbIdx))
+                    {
+                        if (uid <= 0) uid = rkUid;
+                        if (dbIdx < 0 && rkDbIdx >= 0) dbIdx = rkDbIdx;
+                    }
+                }
+
+                if (uid <= 0 || uid > int.MaxValue)
+                {
+                    res.FallbackNeeded = true;
+                    res.Code = "fallback_needed";
+                    res.Error = "invalid_uid_or_refKey";
+                    summary.FallbackNeeded++;
+                    summary.Results.Add(res);
+                    continue;
+                }
+
+                if (dbIdx < 0)
+                {
+                    if (!TryFindPersonDbIdxByUid(uid, out dbIdx))
+                    {
+                        res.Uid = uid;
+                        res.FallbackNeeded = true;
+                        res.Code = "fallback_needed";
+                        res.Error = "uid_not_found_in_ram";
+                        summary.FallbackNeeded++;
+                        summary.Results.Add(res);
+                        continue;
+                    }
+                }
+
+                res.Uid = uid;
+                res.DbIndex = dbIdx;
+
+                // 2. Gate 1: Verify dbIdx, uid, RTTI class & PLAYING_DATA vtable
+                long cacheKey = ((long)dbIdx << 32) | (uint)uid;
+                if (!resolvedCache.TryGetValue(cacheKey, out var cachedPerson))
+                {
+                    bool okRes = TryResolvePerson(dbIdx, uid, out var pRam, out string pErr);
+                    cachedPerson = (okRes, pRam, pErr);
+                    resolvedCache[cacheKey] = cachedPerson;
+                }
+
+                if (!cachedPerson.ok)
+                {
+                    res.FallbackNeeded = true;
+                    res.Code = "fallback_needed";
+                    res.Error = cachedPerson.err;
+                    summary.FallbackNeeded++;
+                    summary.Results.Add(res);
+                    continue;
+                }
+
+                var person = cachedPerson.person;
+
+                // 3. Resolve field spec
+                var spec = RamFieldRegistry.Resolve(item.SectionGroup, item.Path, item.Name, person.RamClass);
+                if (spec == null)
+                {
+                    res.FallbackNeeded = true;
+                    res.Code = "fallback_needed";
+                    res.Error = "unmapped_field";
+                    summary.FallbackNeeded++;
+                    summary.Results.Add(res);
+                    continue;
+                }
+                res.SpecKey = spec.CanonicalKey;
+
+                string mode = string.IsNullOrWhiteSpace(item.Mode)
+                    ? "set"
+                    : item.Mode.Trim().ToLowerInvariant();
+                if (mode != "set" && mode != "enforce_min" && mode != "enforce_max" && mode != "read")
+                {
+                    res.FallbackNeeded = true;
+                    res.Code = "fallback_needed";
+                    res.Error = "unsupported_mode";
+                    summary.FallbackNeeded++;
+                    summary.Results.Add(res);
+                    continue;
+                }
+
+                // 4. Hard guard: FM27 locks 4 specialist staff attributes to 0 on Human Manager (NEVER touch RAM!)
+                if (person.RamClass == PersonRamClass.HumanNonPlayer && RamFieldRegistry.IsHumanManagerLockedZeroSpec(spec))
+                {
+                    res.Ok = false;
+                    res.Written = false;
+                    res.Skipped = false;
+                    res.FallbackNeeded = false;
+                    res.PreviousValue = "0";
+                    res.Value = "0";
+                    res.DisplayValue = "0";
+                    res.Engine = "ram";
+                    res.Code = "write_rejected";
+                    res.Error = "FM27 khóa chỉ số này trên HLV người chơi (chỉ đọc)";
+                    summary.Results.Add(res);
+                    continue;
+                }
+
+                // 5. Read live decoded pre-value
+                if (!TryReadDecodedValue(person, spec, out int livePreVal))
+                {
+                    res.FallbackNeeded = true;
+                    res.Code = "fallback_needed";
+                    res.Error = "target_unreadable";
+                    summary.FallbackNeeded++;
+                    summary.Results.Add(res);
+                    continue;
+                }
+
+                string preStr = livePreVal.ToString(CultureInfo.InvariantCulture);
+                res.PreviousValue = preStr;
+
+                if (mode == "read")
+                {
+                    res.Ok = true;
+                    res.Written = false;
+                    res.Skipped = false;
+                    res.FallbackNeeded = false;
+                    res.Value = preStr;
+                    res.DisplayValue = preStr;
+                    res.Engine = "ram";
+                    summary.Results.Add(res);
+                    continue;
+                }
+
+                // 6. Parse requested integer target
+                if (!RamFieldCodec.TryParseStrictInt(item.Value, out int targetVal))
+                {
+                    res.FallbackNeeded = true;
+                    res.Code = "fallback_needed";
+                    res.Error = "non_integer_requested_value";
+                    summary.FallbackNeeded++;
+                    summary.Results.Add(res);
+                    continue;
+                }
+
+                // 7. Optional ExpectedPrev safety check
+                if (!string.IsNullOrEmpty(item.ExpectedPrev))
+                {
+                    if (!RamFieldCodec.TryParseStrictInt(item.ExpectedPrev, out int expectedPrev) || livePreVal != expectedPrev)
+                    {
+                        res.FallbackNeeded = true;
+                        res.Code = "fallback_needed";
+                        res.Error = "pre_value_mismatch";
+                        summary.FallbackNeeded++;
+                        summary.Results.Add(res);
+                        continue;
+                    }
+                }
+
+                // 8. Clamp/encode & evaluate enforce_min / enforce_max
+                bool isScaled = IsScaledFor(person, spec);
+                int encoded = RamFieldCodec.EncodeFieldValue(spec, targetVal, isScaled, out int clampedTarget);
+
+                if (mode == "enforce_min" && livePreVal >= clampedTarget)
+                {
+                    res.Ok = true;
+                    res.Written = false;
+                    res.Skipped = true;
+                    res.FallbackNeeded = false;
+                    res.Value = preStr;
+                    res.DisplayValue = preStr;
+                    res.Engine = "ram";
+                    summary.Skipped++;
+                    summary.Results.Add(res);
+                    continue;
+                }
+
+                if (mode == "enforce_max" && livePreVal <= clampedTarget)
+                {
+                    res.Ok = true;
+                    res.Written = false;
+                    res.Skipped = true;
+                    res.FallbackNeeded = false;
+                    res.Value = preStr;
+                    res.DisplayValue = preStr;
+                    res.Engine = "ram";
+                    summary.Skipped++;
+                    summary.Results.Add(res);
+                    continue;
+                }
+
+                // 9. Verify writability, write byte/int16, and immediately readback-verify
+                IntPtr targetAddr = ComputeFieldAddress(person, spec);
+                int width = spec.Encoding == RamFieldEncoding.Int16Direct ? 2 : 1;
+                if (!_mem.IsWritable(targetAddr, width))
+                {
+                    RecordFallback("target_page_not_writable");
+                    res.FallbackNeeded = true;
+                    res.Code = "fallback_needed";
+                    res.Error = "target_page_not_writable";
+                    summary.FallbackNeeded++;
+                    summary.Results.Add(res);
+                    continue;
+                }
+
+                if (width == 2)
+                    _mem.WriteInt16(targetAddr, (short)encoded);
+                else
+                    _mem.WriteByte(targetAddr, (byte)(encoded & 0xFF));
+
+                if (!TryReadDecodedValue(person, spec, out int livePostVal) || livePostVal != clampedTarget)
+                {
+                    string rbErr = $"post_readback_mismatch({spec.CanonicalKey}:got={livePostVal},exp={clampedTarget})";
+                    RecordFallback(rbErr);
+                    res.FallbackNeeded = true;
+                    res.Code = "fallback_needed";
+                    res.Error = rbErr;
+                    summary.FallbackNeeded++;
+                    summary.Results.Add(res);
+                    continue;
+                }
+
+                string postStr = livePostVal.ToString(CultureInfo.InvariantCulture);
+                Interlocked.Increment(ref _writesCount);
+                summary.Applied++;
+                summary.WrittenUids.Add(uid);
+
+                res.Ok = true;
+                res.Written = true;
+                res.Skipped = false;
+                res.FallbackNeeded = false;
+                res.Value = postStr;
+                res.DisplayValue = postStr;
+                res.Engine = "ram";
+                summary.Results.Add(res);
+            }
+
+            sw.Stop();
+            summary.ElapsedMs = sw.ElapsedMilliseconds;
+            return summary;
+        }
+
+        public static string SerializeDirectBatchJson(RamDirectBatchSummary summary)
+        {
+            if (summary == null)
+                return "{\"ok\":false,\"engine\":\"ram\",\"applied\":0,\"skipped\":0,\"fallbackNeeded\":0,\"total\":0,\"elapsedMs\":0,\"writtenUids\":[],\"results\":[]}";
+
+            var sb = new StringBuilder(256 + (summary.Results?.Count ?? 0) * 160);
+            sb.Append("{");
+            sb.Append($"\"ok\":{(summary.Ok ? "true" : "false")},");
+            sb.Append("\"engine\":\"ram\",");
+            sb.Append($"\"applied\":{MiniJson.Num(summary.Applied)},");
+            sb.Append($"\"skipped\":{MiniJson.Num(summary.Skipped)},");
+            sb.Append($"\"fallbackNeeded\":{MiniJson.Num(summary.FallbackNeeded)},");
+            sb.Append($"\"total\":{MiniJson.Num(summary.Total)},");
+            sb.Append($"\"elapsedMs\":{MiniJson.Num(summary.ElapsedMs)},");
+
+            sb.Append("\"writtenUids\":[");
+            if (summary.WrittenUids != null && summary.WrittenUids.Count > 0)
+            {
+                bool firstUid = true;
+                foreach (long uid in summary.WrittenUids)
+                {
+                    if (!firstUid) sb.Append(",");
+                    firstUid = false;
+                    sb.Append(MiniJson.Num(uid));
+                }
+            }
+            sb.Append("],\"results\":[");
+
+            var results = summary.Results;
+            if (results != null)
+            {
+                for (int i = 0; i < results.Count; i++)
+                {
+                    if (i > 0) sb.Append(",");
+                    var r = results[i];
+                    sb.Append("{");
+                    sb.Append($"\"key\":{MiniJson.Esc(r.Key ?? "")},");
+                    sb.Append($"\"ok\":{(r.Ok ? "true" : "false")},");
+                    sb.Append($"\"written\":{(r.Written ? "true" : "false")},");
+                    sb.Append($"\"skipped\":{(r.Skipped ? "true" : "false")},");
+                    sb.Append($"\"fallbackNeeded\":{(r.FallbackNeeded ? "true" : "false")},");
+                    sb.Append($"\"previousValue\":{MiniJson.Esc(r.PreviousValue ?? "")},");
+                    sb.Append($"\"value\":{MiniJson.Esc(r.Value ?? "")},");
+                    sb.Append($"\"displayValue\":{MiniJson.Esc(r.DisplayValue ?? "")},");
+                    sb.Append($"\"engine\":{MiniJson.Esc(r.Engine ?? "")},");
+                    sb.Append($"\"code\":{MiniJson.Esc(r.Code ?? "")},");
+                    sb.Append($"\"error\":{MiniJson.Esc(r.Error ?? "")},");
+                    sb.Append($"\"uid\":{MiniJson.Num(r.Uid)},");
+                    sb.Append($"\"dbIndex\":{MiniJson.Num(r.DbIndex)},");
+                    sb.Append($"\"specKey\":{MiniJson.Esc(r.SpecKey ?? "")}");
+                    sb.Append("}");
+                }
+            }
+
+            sb.Append("]}");
+            return sb.ToString();
         }
 
         public string BuildStatusFragmentJson()

@@ -25,10 +25,10 @@ using UnityEngine;
 
 namespace FM27StudioBridge
 {
-    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "6.1.0")]
+    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "6.2.0")]
     public class Plugin : BasePlugin
     {
-        internal const string BridgeVersion = "6.1.0";
+        internal const string BridgeVersion = "6.2.0";
         internal static readonly string[] BridgeCapabilities = new[]
         {
             "date", "color", "dynamic_ref", "batch_set", "reactive_readback",
@@ -39,7 +39,8 @@ namespace FM27StudioBridge
             "coaching_stars", "club_audit", "similar_players", "opposition_scout",
             "smart_scout", "bargains", "extended_db_tables", "tactics",
             "datahub", "live_match", "finances", "dynamics", "fixtures", "game_images",
-            "multi_write_refresh", "turbo_write_refresh", "hybrid_ram_turbo"
+            "multi_write_refresh", "turbo_write_refresh", "hybrid_ram_turbo",
+            "ram_direct_batch", "ram_world_scanner"
         };
         private const long MaxLogFileBytes = 2L * 1024L * 1024L;
         internal static ManualLogSource Logger;
@@ -5221,6 +5222,12 @@ namespace FM27StudioBridge
             });
         }
 
+        private void EnsureRamEngineReady()
+        {
+            if (!_ramEngine.IsReady)
+                _ramEngine.InitializeSync();
+        }
+
         private void HandleRamDiag(Action<string> onDone)
         {
             EntitySession latest = null;
@@ -5230,6 +5237,94 @@ namespace FM27StudioBridge
                     latest = _sessionLru.First.Value;
             }
             onDone(_ramEngine.BuildDiagnosticsJson(latest));
+        }
+
+        // ==================== POST /api/ram/batch (v6.2.0 Direct Multi-Person RAM Batch) ====================
+        private void HandleRamBatch(string body, Action<string> onDone)
+        {
+            if (onDone == null) return;
+            EnsureRamEngineReady();
+            if (!HybridRamEngine.TryParseDirectBatchRequest(body, out var items, out string parseErr))
+            {
+                onDone($"{{\"ok\":false,\"engine\":\"ram\",\"error\":{MiniJson.Esc(parseErr ?? "Invalid batch request JSON")},\"applied\":0,\"skipped\":0,\"fallbackNeeded\":0,\"total\":0,\"elapsedMs\":0,\"writtenUids\":[],\"results\":[]}}");
+                return;
+            }
+
+            EnqueueSerializedWrite(releaseWrite =>
+            {
+                string json;
+                try
+                {
+                    var summary = _ramEngine.ExecuteDirectBatch(items);
+                    if (summary.WrittenUids != null && summary.WrittenUids.Count > 0)
+                    {
+                        var updatesByUid = new Dictionary<long, Dictionary<string, (string val, string disp)>>();
+                        if (summary.Results != null)
+                        {
+                            for (int i = 0; i < summary.Results.Count; i++)
+                            {
+                                var r = summary.Results[i];
+                                if (r == null || !r.Ok || !r.Written || r.Uid <= 0 || string.IsNullOrEmpty(r.SpecKey))
+                                    continue;
+                                if (!updatesByUid.TryGetValue(r.Uid, out var specMap))
+                                {
+                                    specMap = new Dictionary<string, (string val, string disp)>(StringComparer.Ordinal);
+                                    updatesByUid[r.Uid] = specMap;
+                                }
+                                specMap[r.SpecKey] = (r.Value ?? "", r.DisplayValue ?? r.Value ?? "");
+                            }
+                        }
+
+                        var sessionsToRefresh = new List<EntitySession>();
+                        lock (_sessionLock)
+                        {
+                            for (var node = _sessionLru.First; node != null; node = node.Next)
+                            {
+                                var s = node.Value;
+                                if (s != null && !s.IsDisposed && s.Category == EntityCategory.Person && s.Uid > 0 && summary.WrittenUids.Contains(s.Uid))
+                                    sessionsToRefresh.Add(s);
+                            }
+                        }
+
+                        for (int si = 0; si < sessionsToRefresh.Count; si++)
+                        {
+                            var s = sessionsToRefresh[si];
+                            if (s.IsDisposed) continue;
+                            if (updatesByUid.TryGetValue(s.Uid, out var specMap)
+                                && s.SnapshotFields != null
+                                && s.DbIndex >= 0
+                                && _ramEngine.TryResolvePerson(s.DbIndex, s.Uid, out var resolvedPerson, out _))
+                            {
+                                for (int fi = 0; fi < s.SnapshotFields.Count; fi++)
+                                {
+                                    var f = s.SnapshotFields[fi];
+                                    if (f == null || f.IsTableCell || f.Kind != "number") continue;
+                                    var spec = RamFieldRegistry.Resolve(f.SectionGroup, f.PathLabel, f.Name, resolvedPerson.RamClass);
+                                    if (spec != null && specMap.TryGetValue(spec.CanonicalKey, out var upd))
+                                    {
+                                        f.Value = upd.val;
+                                        f.DisplayValue = upd.disp;
+                                    }
+                                }
+                            }
+                            s.NeedsWriteRefresh = true;
+                            ScheduleDebouncedRamUiRefresh(s);
+                        }
+                    }
+
+                    json = HybridRamEngine.SerializeDirectBatchJson(summary);
+                }
+                catch (Exception ex)
+                {
+                    Plugin.WriteLog("HandleRamBatch error: " + ex.Message);
+                    json = $"{{\"ok\":false,\"engine\":\"ram\",\"error\":{MiniJson.Esc(ex.Message)},\"applied\":0,\"skipped\":0,\"fallbackNeeded\":0,\"total\":0,\"elapsedMs\":0,\"writtenUids\":[],\"results\":[]}}";
+                }
+                finally
+                {
+                    releaseWrite();
+                }
+                onDone(json);
+            });
         }
 
         public void OnDestroy()
@@ -9066,6 +9161,8 @@ namespace FM27StudioBridge
                         int totalScanned = 0;
                         int eliteClubsScanned = 0;
                         int bandsScanned = 0;
+                        bool usedRamTurbo = false;
+                        long ramScanMs = 0;
                         int finishedFlag = 0;
 
                         Func<long, bool> claimUid = uid =>
@@ -9087,9 +9184,11 @@ namespace FM27StudioBridge
                                 int scannedSnap = Volatile.Read(ref totalScanned);
                                 int eliteSnap = Volatile.Read(ref eliteClubsScanned);
                                 int bandsSnap = Volatile.Read(ref bandsScanned);
+                                long elapsedSnap = sw.ElapsedMilliseconds;
+                                string ramMeta = $"\"ramTurbo\":{(usedRamTurbo ? "true" : "false")},\"ramScanMs\":{MiniJson.Num(ramScanMs)},\"elapsedMs\":{MiniJson.Num(elapsedSnap)}";
                                 if (!string.IsNullOrEmpty(errMsg))
                                 {
-                                    onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(errMsg)},\"type\":\"person\",\"smart\":true,\"scanned\":{MiniJson.Num(scannedSnap)},\"eliteClubsScanned\":{MiniJson.Num(eliteSnap)},\"bandsScanned\":{MiniJson.Num(bandsSnap)},\"start\":0,\"count\":0,\"items\":[]}}");
+                                    onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(errMsg)},\"type\":\"person\",\"smart\":true,{ramMeta},\"scanned\":{MiniJson.Num(scannedSnap)},\"eliteClubsScanned\":{MiniJson.Num(eliteSnap)},\"bandsScanned\":{MiniJson.Num(bandsSnap)},\"start\":0,\"count\":0,\"items\":[]}}");
                                     return;
                                 }
 
@@ -9114,11 +9213,11 @@ namespace FM27StudioBridge
                                     itemJsons.Add(item.hit.Json);
                                 }
 
-                                onDone($"{{\"ok\":true,\"type\":\"person\",\"smart\":true,\"scanned\":{MiniJson.Num(scannedSnap)},\"eliteClubsScanned\":{MiniJson.Num(eliteSnap)},\"bandsScanned\":{MiniJson.Num(bandsSnap)},\"start\":0,\"count\":{MiniJson.Num(itemJsons.Count)},\"items\":[{string.Join(",", itemJsons)}]}}");
+                                onDone($"{{\"ok\":true,\"type\":\"person\",\"smart\":true,{ramMeta},\"scanned\":{MiniJson.Num(scannedSnap)},\"eliteClubsScanned\":{MiniJson.Num(eliteSnap)},\"bandsScanned\":{MiniJson.Num(bandsSnap)},\"start\":0,\"count\":{MiniJson.Num(itemJsons.Count)},\"items\":[{string.Join(",", itemJsons)}]}}");
                             }
                             catch (Exception ex)
                             {
-                                onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"type\":\"person\",\"smart\":true,\"scanned\":0,\"eliteClubsScanned\":0,\"bandsScanned\":0,\"start\":0,\"count\":0,\"items\":[]}}");
+                                onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)},\"type\":\"person\",\"smart\":true,\"ramTurbo\":false,\"ramScanMs\":0,\"elapsedMs\":0,\"scanned\":0,\"eliteClubsScanned\":0,\"bandsScanned\":0,\"start\":0,\"count\":0,\"items\":[]}}");
                             }
                         };
 
@@ -9255,7 +9354,8 @@ namespace FM27StudioBridge
                                     {
                                         if (Interlocked.Decrement(ref waveRem) == 0)
                                         {
-                                            Interlocked.Add(ref totalScanned, waveCount);
+                                            if (!usedRamTurbo)
+                                                Interlocked.Add(ref totalScanned, waveCount);
                                             runAdaptiveWave(waveOffset + waveCount);
                                         }
                                     };
@@ -9359,6 +9459,102 @@ namespace FM27StudioBridge
                                 }
                             }
                         };
+
+                        // [v6.2.0] RAM Turbo 119k World Scanner Fast Path (100% world coverage in ~25ms + fast finalist hydration)
+                        EnsureRamEngineReady();
+                        if (_ramEngine.IsReady && string.IsNullOrWhiteSpace(filter?.Query))
+                        {
+                            bool hasSparseStage2Filter = filter != null && (
+                                filter.FreeAgentOnly
+                                || !string.IsNullOrWhiteSpace(filter.Nationality)
+                                || !string.IsNullOrWhiteSpace(filter.Gender)
+                                || filter.MaxWage.HasValue
+                                || (filter.ContractExpiringMonths.HasValue && filter.ContractExpiringMonths.Value > 0));
+                            bool hasAgeFilter = filter != null && (filter.MinAge.HasValue || filter.MaxAge.HasValue);
+                            int ramPoolCap = hasSparseStage2Filter
+                                ? Math.Max(limit * 6, 480)
+                                : (hasAgeFilter ? Math.Max(limit * 5, 360) : Math.Max(limit * 2, 120));
+
+                            var ramScan = RamTurboScanner.ScanSmartScoutCandidates(_ramEngine, filter, ramPoolCap);
+                            if (ramScan.Ok && ramScan.TotalPeopleScanned > 0)
+                            {
+                                usedRamTurbo = true;
+                                ramScanMs = ramScan.ElapsedMs;
+                                Volatile.Write(ref totalScanned, ramScan.TotalPeopleScanned);
+
+                                if (ramScan.Candidates.Count == 0)
+                                {
+                                    finishScout(null);
+                                    return;
+                                }
+
+                                var ramCandidates = ramScan.Candidates;
+                                Action<int> runRamHydrationWave = null;
+                                runRamHydrationWave = waveOffset =>
+                                {
+                                    if (isCancelled != null && isCancelled())
+                                    {
+                                        finishScout("Request timed out");
+                                        return;
+                                    }
+
+                                    int curHits;
+                                    lock (stateLock) curHits = hits.Count;
+                                    if (curHits >= limit)
+                                    {
+                                        finishScout(null);
+                                        return;
+                                    }
+
+                                    if (waveOffset >= ramCandidates.Count || sw.ElapsedMilliseconds >= SmartScoutHelper.TotalSoftBudgetMs)
+                                    {
+                                        if (curHits < limit
+                                            && (hasSparseStage2Filter || hasAgeFilter)
+                                            && ramScan.MatchedBeforeCap > ramCandidates.Count
+                                            && sw.ElapsedMilliseconds < SmartScoutHelper.TotalSoftBudgetMs - 1500)
+                                        {
+                                            runStage1Adaptive();
+                                        }
+                                        else
+                                        {
+                                            finishScout(null);
+                                        }
+                                        return;
+                                    }
+
+                                    int waveCount = Math.Min(SmartScoutHelper.WaveSize, ramCandidates.Count - waveOffset);
+                                    int waveRem = waveCount;
+                                    Action finishRamSlot = () =>
+                                    {
+                                        if (Interlocked.Decrement(ref waveRem) == 0)
+                                            runRamHydrationWave(waveOffset + waveCount);
+                                    };
+
+                                    for (int i = 0; i < waveCount; i++)
+                                    {
+                                        int dbIdx = ramCandidates[waveOffset + i].DbIdx;
+                                        InteropReference pref;
+                                        try
+                                        {
+                                            pref = CreateDbRef(EntityCategory.Person, dbIdx);
+                                        }
+                                        catch
+                                        {
+                                            finishRamSlot();
+                                            continue;
+                                        }
+                                        InspectPersonForScout(pref, dbIdx, "", filter, currentGameDateIso, requestedAttrProps, claimUid, (hit, hRef) =>
+                                        {
+                                            recordHit(hit, hRef);
+                                            finishRamSlot();
+                                        });
+                                    }
+                                };
+
+                                runRamHydrationWave(0);
+                                return;
+                            }
+                        }
 
                         if (!SmartScoutHelper.ShouldRunEliteClubStage(filter))
                         {
@@ -17115,6 +17311,7 @@ namespace FM27StudioBridge
             public InteropReference ClubRef;
             public InteropReference ContractRef;
             public double PosCompat;
+            public double RamSimilarityScore = -1.0;
             // Phase 2 fields
             public string ClubName = "";
             public string ContractExpiry = "";
@@ -17232,9 +17429,17 @@ namespace FM27StudioBridge
                                             int totalScanned = 0;
                                             int eliteClubsScanned = 0;
                                             int bandsScanned = 0;
+                                            bool usedRamTurbo = false;
+                                            long ramScanMs = 0;
+                                            Dictionary<int, double> ramScoreByDbIdx = null;
 
                                             Comparison<SimilarCandidate> comparePhase1 = (a, b) =>
                                             {
+                                                if (a.RamSimilarityScore >= 0.0 || b.RamSimilarityScore >= 0.0)
+                                                {
+                                                    int ramCmp = b.RamSimilarityScore.CompareTo(a.RamSimilarityScore);
+                                                    if (ramCmp != 0) return ramCmp;
+                                                }
                                                 double scoreA = SimilarityHelper.ComputePhase1Priority(a.PosCompat, a.EffectivePa, a.Ca, srcCa);
                                                 double scoreB = SimilarityHelper.ComputePhase1Priority(b.PosCompat, b.EffectivePa, b.Ca, srcCa);
                                                 int cmp = scoreB.CompareTo(scoreA);
@@ -17248,7 +17453,7 @@ namespace FM27StudioBridge
                                             {
                                                 if (isCancelled != null && isCancelled())
                                                 {
-                                                    onDone("{\"ok\":false,\"error\":\"Request timed out\",\"scanned\":0,\"eliteClubsScanned\":0,\"bandsScanned\":0,\"count\":0,\"matches\":[]}");
+                                                    onDone("{\"ok\":false,\"error\":\"Request timed out\",\"ramTurbo\":false,\"ramScanMs\":0,\"elapsedMs\":0,\"scanned\":0,\"eliteClubsScanned\":0,\"bandsScanned\":0,\"count\":0,\"matches\":[]}");
                                                     return;
                                                 }
 
@@ -17260,7 +17465,7 @@ namespace FM27StudioBridge
 
                                                 if (shortlist.Count == 0)
                                                 {
-                                                    onDone($"{{\"ok\":true,\"source\":{sourceJson},\"scanned\":{MiniJson.Num(scannedSnapshot)},\"eliteClubsScanned\":{MiniJson.Num(eliteClubsSnapshot)},\"bandsScanned\":{MiniJson.Num(bandsScanned)},\"count\":0,\"matches\":[]}}");
+                                                    onDone($"{{\"ok\":true,\"ramTurbo\":{(usedRamTurbo ? "true" : "false")},\"ramScanMs\":{MiniJson.Num(ramScanMs)},\"elapsedMs\":{MiniJson.Num(sw.ElapsedMilliseconds)},\"source\":{sourceJson},\"scanned\":{MiniJson.Num(scannedSnapshot)},\"eliteClubsScanned\":{MiniJson.Num(eliteClubsSnapshot)},\"bandsScanned\":{MiniJson.Num(bandsScanned)},\"count\":0,\"matches\":[]}}");
                                                     return;
                                                 }
 
@@ -17319,7 +17524,7 @@ namespace FM27StudioBridge
                                                         matchJsons.Add(msb.ToString());
                                                     }
 
-                                                    onDone($"{{\"ok\":true,\"source\":{sourceJson},\"scanned\":{MiniJson.Num(scannedSnapshot)},\"eliteClubsScanned\":{MiniJson.Num(eliteClubsSnapshot)},\"bandsScanned\":{MiniJson.Num(bandsScanned)},\"count\":{MiniJson.Num(matchJsons.Count)},\"matches\":[{string.Join(",", matchJsons)}]}}");
+                                                    onDone($"{{\"ok\":true,\"ramTurbo\":{(usedRamTurbo ? "true" : "false")},\"ramScanMs\":{MiniJson.Num(ramScanMs)},\"elapsedMs\":{MiniJson.Num(sw.ElapsedMilliseconds)},\"source\":{sourceJson},\"scanned\":{MiniJson.Num(scannedSnapshot)},\"eliteClubsScanned\":{MiniJson.Num(eliteClubsSnapshot)},\"bandsScanned\":{MiniJson.Num(bandsScanned)},\"count\":{MiniJson.Num(matchJsons.Count)},\"matches\":[{string.Join(",", matchJsons)}]}}");
                                                 };
 
                                                 for (int ci = 0; ci < shortlist.Count; ci++)
@@ -17611,7 +17816,8 @@ namespace FM27StudioBridge
                                                                                 ClubRef = clubRef,
                                                                                 ClubName = fallbackClubName ?? "",
                                                                                 ContractRef = contractRef,
-                                                                                PosCompat = SimilarityHelper.ComputePositionCompatibility(srcPos, pos)
+                                                                                PosCompat = SimilarityHelper.ComputePositionCompatibility(srcPos, pos),
+                                                                                RamSimilarityScore = (ramScoreByDbIdx != null && ramScoreByDbIdx.TryGetValue(dbIdx, out double rScore)) ? rScore : -1.0
                                                                             });
                                                                         }
                                                                     }
@@ -17825,7 +18031,8 @@ namespace FM27StudioBridge
                                                         {
                                                             if (Interlocked.Decrement(ref waveRem) == 0)
                                                             {
-                                                                Interlocked.Add(ref totalScanned, waveCount);
+                                                                if (!usedRamTurbo)
+                                                                    Interlocked.Add(ref totalScanned, waveCount);
                                                                 runAdaptiveWave(waveOffset + waveCount);
                                                             }
                                                         };
@@ -17910,6 +18117,97 @@ namespace FM27StudioBridge
                                                     });
                                                 }
                                             };
+
+                                            // [v6.2.0] RAM Turbo 119k World Scanner Fast Path for Similar Players
+                                            EnsureRamEngineReady();
+                                            if (_ramEngine.IsReady)
+                                            {
+                                                bool hasSecondarySimFilters = freeAgentOnly || contractMonths > 0 || effectiveMaxAge < 35;
+                                                int simRamPool = (freeAgentOnly || contractMonths > 0)
+                                                    ? 420
+                                                    : (effectiveMaxAge < 35 ? 240 : Math.Max(limit * 4, 80));
+
+                                                var ramScan = RamTurboScanner.ScanSimilarCandidates(_ramEngine, srcDbIdx, srcUid, minPa, simRamPool);
+                                                if (ramScan.Ok && ramScan.TotalPeopleScanned > 0)
+                                                {
+                                                    usedRamTurbo = true;
+                                                    ramScanMs = ramScan.ElapsedMs;
+                                                    Volatile.Write(ref totalScanned, ramScan.TotalPeopleScanned);
+
+                                                    if (ramScan.Candidates.Count == 0)
+                                                    {
+                                                        runAfterPhase1();
+                                                        return;
+                                                    }
+
+                                                    var ramCandidates = ramScan.Candidates;
+                                                    ramScoreByDbIdx = new Dictionary<int, double>(ramCandidates.Count);
+                                                    for (int ri = 0; ri < ramCandidates.Count; ri++)
+                                                        ramScoreByDbIdx[ramCandidates[ri].DbIdx] = ramCandidates[ri].Score;
+
+                                                    int ramHydrateTarget = Math.Max(limit * 2, contractMonths > 0 ? 120 : 40);
+                                                    Action<int> runRamSimWave = null;
+                                                    runRamSimWave = waveOffset =>
+                                                    {
+                                                        if (isCancelled != null && isCancelled())
+                                                        {
+                                                            onDone("{\"ok\":false,\"error\":\"Request timed out\",\"ramTurbo\":true,\"ramScanMs\":0,\"elapsedMs\":0,\"scanned\":0,\"eliteClubsScanned\":0,\"bandsScanned\":0,\"count\":0,\"matches\":[]}");
+                                                            return;
+                                                        }
+
+                                                        int curCandCount;
+                                                        lock (candLock) curCandCount = phase1Candidates.Count;
+                                                        if (curCandCount >= ramHydrateTarget)
+                                                        {
+                                                            runAfterPhase1();
+                                                            return;
+                                                        }
+
+                                                        if (waveOffset >= ramCandidates.Count || sw.ElapsedMilliseconds >= SimilarityHelper.Phase1SoftBudgetMs)
+                                                        {
+                                                            if (curCandCount < limit
+                                                                && hasSecondarySimFilters
+                                                                && ramScan.MatchedBeforeCap > ramCandidates.Count
+                                                                && sw.ElapsedMilliseconds < SimilarityHelper.Phase1SoftBudgetMs - 1500)
+                                                            {
+                                                                runStage1Adaptive();
+                                                            }
+                                                            else
+                                                            {
+                                                                runAfterPhase1();
+                                                            }
+                                                            return;
+                                                        }
+
+                                                        int waveCount = Math.Min(SimilarityHelper.WaveSize, ramCandidates.Count - waveOffset);
+                                                        int waveRem = waveCount;
+                                                        Action finishRamSimSlot = () =>
+                                                        {
+                                                            if (Interlocked.Decrement(ref waveRem) == 0)
+                                                                runRamSimWave(waveOffset + waveCount);
+                                                        };
+
+                                                        for (int i = 0; i < waveCount; i++)
+                                                        {
+                                                            int dbIdx = ramCandidates[waveOffset + i].DbIdx;
+                                                            InteropReference pref;
+                                                            try
+                                                            {
+                                                                pref = CreateDbRef(EntityCategory.Person, dbIdx);
+                                                            }
+                                                            catch
+                                                            {
+                                                                finishRamSimSlot();
+                                                                continue;
+                                                            }
+                                                            inspectPersonPhase1(pref, dbIdx, "", finishRamSimSlot);
+                                                        }
+                                                    };
+
+                                                    runRamSimWave(0);
+                                                    return;
+                                                }
+                                            }
 
                                             if (freeAgentOnly)
                                             {
@@ -18713,6 +19011,9 @@ namespace FM27StudioBridge
                                 break;
                             case "/api/ram/diag":
                                 HandleRamDiag(res => tcs.TrySetResult(res));
+                                break;
+                            case "/api/ram/batch":
+                                HandleRamBatch(body, res => tcs.TrySetResult(res));
                                 break;
                             default:
                                 tcs.TrySetResult("{\"ok\":false,\"error\":\"Unknown endpoint\"}");
