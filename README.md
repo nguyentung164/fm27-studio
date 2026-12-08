@@ -1,6 +1,6 @@
 # FM27 Studio
 
-Real-time In-Game Editor, Pro Tactical Intelligence Suite, Advanced Genie Scout & Universal Mass Editor for **Football Manager 27**, built with **Tauri v2 (Rust)**, **React 19 + TypeScript + Tailwind CSS v4**, and a **BepInEx 6 IL2CPP C# Bridge** (`v6.3.1` with **Fortress Safety Hardening, Hybrid Native-RAM Turbo Engine & 119k World Scanner**, `127.0.0.1:27027`).
+Real-time In-Game Editor, Pro Tactical Intelligence Suite, Advanced Genie Scout & Universal Mass Editor for **Football Manager 27**, built with **Tauri v2 (Rust)**, **React 19 + TypeScript + Tailwind CSS v4**, and a **BepInEx 6 IL2CPP C# Bridge** (`v6.3.2` with **Fortress Safety Hardening, Hybrid Native-RAM Turbo Engine & 119k World Scanner**, `127.0.0.1:27027`).
 
 ![FM27 Studio — Compact Save Health & Club Audit Dashboard (Obsidian Dark)](docs/screenshots/club-audit-dashboard.png)
 
@@ -15,7 +15,7 @@ Real-time In-Game Editor, Pro Tactical Intelligence Suite, Advanced Genie Scout 
 | **Hệ điều hành** | Windows 10 / Windows 11 (**64-bit**) | Cần **Microsoft Edge WebView2 Runtime** (cài sẵn trên Windows 11; tự cài miễn phí trên Windows 10). |
 | **Game** | **Football Manager 27** (`fm.exe` 64-bit) | Cần nạp sẵn một save trong game để app chuyển sang trạng thái `Ready`. |
 | **Mod Loader** | **BepInEx 6 (`Unity.IL2CPP` x64)** | Đã kiểm thử ổn định trên `BepInEx 6.0.0-be.791` (Unity `6000.3.18f1`). Chạy game ít nhất 1 lần sau khi cài BepInEx để sinh thư mục `BepInEx\interop`. |
-| **Bridge Plugin** | `FM27StudioBridge.dll` (**v6.3.1**) | Đặt vào `<Thư mục FM27>\BepInEx\plugins\FM27StudioBridge\FM27StudioBridge.dll`. Tích hợp **Fortress Safety** (`Read-Only Lock`, `RAM Write Kill-Switch`, `expectedSaveGuid` write guard, Int32 money guard, CSRF 403), **Hybrid Native-RAM Turbo** (`POST /api/ram/batch`, Per-Field Quarantine & Global Circuit Breaker), **119k World Scanner** (`RamReadRegionCache`), đọc RAM trực tiếp cho Tactics & Dynamics, và hủy request cộng tác `/api/cancel`. |
+| **Bridge Plugin** | `FM27StudioBridge.dll` (**v6.3.2**) | Đặt vào `<Thư mục FM27>\BepInEx\plugins\FM27StudioBridge\FM27StudioBridge.dll`. Tích hợp **Fortress Safety** (`Read-Only Lock`, `RAM Write Kill-Switch`, `expectedSaveGuid` write guard, Int32 money guard, CSRF 403), **Hybrid Native-RAM Turbo** (`POST /api/ram/batch`, Per-Field Quarantine & Global Circuit Breaker), **119k World Scanner** (`RamReadRegionCache`), đọc RAM trực tiếp cho **Tactics, Dynamics, Staff 5★ & Opposition Scout**, và hủy request cộng tác `/api/cancel`. |
 | **Plugin đổi Font & UI In-Game** *(Đi kèm tùy chọn)* | `FM27FontSwitcher.dll` (**v3.2.0**) | Đặt tại `<Thư mục FM27>\BepInEx\plugins\FM27FontSwitcher\` cùng `fonts\` & `backgrounds\`. Bấm **`F8`** trong game để đổi 7 bộ font tiếng Việt Semi-Condensed, màu nhấn, nền & thẻ kính mờ ([hướng dẫn chi tiết](font-switcher/README.md)). |
 | **Cổng nội bộ** | `127.0.0.1:27027` & `127.0.0.1:27028` | Chỉ lắng nghe cục bộ (`localhost`), không cần mở firewall ra internet. `27027` là Bridge C#; `27028` là máy chủ ảnh phụ (Desktop App ưu tiên giao thức nội bộ `fmimg://`). |
 | **Kho ảnh FM27 & Facepack** *(Tùy chọn)* | Bộ cài FM27 (`fm_Data\StreamingAssets\AddrData`) hoặc thư mục `graphics` | App **tự động đọc 19,569+ ảnh bản quyền** trực tiếp từ bộ cài FM27 ngoài tiến trình game (không cần cài thêm Facepack). Nếu có Facepack/Logopack/Kitpack (`config.xml`) tại `Documents\Sports Interactive\Football Manager 27\graphics`, app tự ưu tiên hiển thị theo `UID` và cho phép chọn đường dẫn tùy chỉnh + **Quét lại ảnh ngay** trên giao diện. |
@@ -45,7 +45,7 @@ Real-time In-Game Editor, Pro Tactical Intelligence Suite, Advanced Genie Scout 
 | **Node.js & npm** | Node.js `>= 20` (đã test trên `v24.19`) | Build frontend React 19 / Vite 6 & chạy `Vitest`. |
 | **Rust Toolchain** | `rustup` + `cargo` (Edition 2021) | Build backend Tauri v2 & engine giải mã ảnh `UnityFS` (`LZ4HC`/`BC7`/`DXT5Crunched`). |
 | **Visual Studio 2022 Build Tools** | Workload **Desktop development with C++** + **Roslyn `csc.exe`** | Linker MSVC cho Tauri Rust và biên dịch `FM27StudioBridge.dll` (`/warn:4 /warnaserror+`). |
-| **.NET Runtime / SDK** | `.NET 6.0+` | Chạy bộ kiểm thử C# `BridgeTests` (`886` tests). |
+| **.NET Runtime / SDK** | `.NET 6.0+` | Chạy bộ kiểm thử C# `BridgeTests` (`945` tests). |
 | **Bộ cài FM27 đã cài BepInEx 6** | Có sẵn `dotnet\`, `BepInEx\core\`, `BepInEx\interop\` | Reference DLL cho `bridge\build.ps1` (truyền `-FmRoot "<đường dẫn>"` nếu cài ở thư mục khác). |
 
 ---
@@ -87,7 +87,7 @@ fm27-studio/
 │   │   ├── DynamicsModule.cs    # RAM Turbo 8 hidden personality bytes, promises & mentoring 5★
 │   │   ├── FixturesModule.cs    # Upcoming fixtures, opponent resolver & squad readiness
 │   │   └── ImageModule.cs       # Safe pure-.NET graphics pack reader
-│   ├── tests/                   # Standalone C# regression test suite (886 tests)
+│   ├── tests/                   # Standalone C# regression test suite (945 tests)
 │   └── build.ps1                # Compile (/warn:4 /warnaserror+) & atomic -Deploy
 ├── font-switcher/               # BepInEx 6 In-Game UI & Font Customizer (v3.2.0)
 │   ├── FM27FontSwitcher.cs      # Runtime font/theme/card/background switcher (hotkey F8)
@@ -110,7 +110,11 @@ fm27-studio/
 
 ---
 
-## Key Features (v6.3.1 — Fortress Safety, Performance, Resilience & RAM Turbo Suite)
+## Key Features (v6.3.2 — Fortress Safety, Performance, Resilience & RAM Turbo Suite)
+
+### New in v6.3.2 (RAM Turbo Reads for Staff & Opposition Scout)
+- **RAM Turbo Read for `/api/staff` (`TryReadStaffCoachingRam`)**: Reads `CA`, `PA`, `WorldReputation`, and all **13 Coaching 5★ attributes** (`Attacking`, `Defending`, `Fitness`, `Goalkeeping`, `Tactical`, `Technical`, `Possession`, `SetPieces`, `Determination`, `Discipline`, `Motivating`, `PeopleManagement`, `WorkingWithYoungsters`) directly from RAM — cutting per-staff IL2CPP binds from **24 → 8 props (-67%)** with automatic Native fallback for Player/Coaches (`PlayerAndNonPlayer`) and board members.
+- **RAM Turbo Read for `/api/opposition` (`TryReadOppositionPlayerRam`)**: Reads `CA`, `PA`, `Condition`, `Sharpness`, `Fatigue`, `Morale`, and all **11 scouting & hidden attributes** (`Composure`, `Bravery`, `Concentration`, `Anticipation`, `Pace`, `Acceleration`, `Finishing`, `ImportantMatches`, `Consistency`, `Dirtiness`, `InjuryProneness`) straight from RAM — cutting per-player IL2CPP binds from **28 → 11 props (-61%)** with automatic Native fallback and full read-only compatibility even when `RAM Write Kill-Switch` is enabled.
 
 ### New in v6.3.1 (Fortress Safety Hardening)
 - **End-to-End `expectedSaveGuid` Write Guard**: Every mutating API call automatically attaches the active `saveGuid` and is validated on the Bridge before any RAM or Native write (`code: "save_changed"` — zero bytes written if you switch/reload saves mid-flight).
@@ -163,7 +167,7 @@ fm27-studio/
 
 ## Development, Testing & Build
 
-### 1. Build & Deploy BepInEx Plugins (`FM27StudioBridge v6.3.1` & `FM27FontSwitcher v3.2.0`)
+### 1. Build & Deploy BepInEx Plugins (`FM27StudioBridge v6.3.2` & `FM27FontSwitcher v3.2.0`)
 ```powershell
 # Compile FM27StudioBridge.dll only (outputs bridge/bin/FM27StudioBridge.dll with /warn:4 /warnaserror+)
 powershell -ExecutionPolicy Bypass -File .\bridge\build.ps1
@@ -179,7 +183,7 @@ powershell -ExecutionPolicy Bypass -File .\font-switcher\build.ps1 -Deploy
 # powershell -ExecutionPolicy Bypass -File .\font-switcher\build.ps1 -Deploy -FmRoot "D:\Games\Football Manager 27"
 ```
 
-### 2. Run Automated Regression Tests (`1,026 tests total`)
+### 2. Run Automated Regression Tests (`1,085 tests total`)
 ```powershell
 # Frontend TypeScript & Vitest suite (106 tests across 10 suites)
 cd app
@@ -189,7 +193,7 @@ npm test
 # Rust / Tauri backend, Keep-Alive pool & UnityFS image engine tests (34 tests)
 cargo test --manifest-path app\src-tauri\Cargo.toml
 ```
-*(Bridge C# `bridge/tests/BridgeTests.cs` contains **886 tests** compiled with Roslyn `/warn:4 /warnaserror+` and executed via `dotnet`.)*
+*(Bridge C# `bridge/tests/BridgeTests.cs` contains **945 tests** compiled with Roslyn `/warn:4 /warnaserror+` and executed via `dotnet`.)*
 
 ### 3. Build Desktop Executable (`FM27 Studio.exe`)
 > **Important:** Always build with **`npx tauri build --no-bundle`** (never bare `cargo build --release`). Bare Cargo builds omit Tauri's `custom-protocol` feature, causing the executable to look for `http://localhost:1420` (`ERR_CONNECTION_REFUSED`) instead of serving the embedded `dist/` bundle.

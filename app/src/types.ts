@@ -234,6 +234,12 @@ export interface StaffResponse {
   ok: boolean;
   count: number;
   staff: StaffMember[];
+  ramTurbo?: {
+    used: boolean;
+    ramHits: number;
+    total: number;
+    elapsedMs: number;
+  };
   error?: string;
 }
 
@@ -893,6 +899,12 @@ export interface OppositionScoutResponse {
   };
   count: number;
   players: OppositionPlayer[];
+  ramTurbo?: {
+    used: boolean;
+    ramHits: number;
+    total: number;
+    elapsedMs: number;
+  };
   error?: string;
 }
 

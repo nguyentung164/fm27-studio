@@ -106,6 +106,7 @@ namespace BridgeTests
             TestRamTurboWorldScanners();
             TestV630CircuitBreakerQuarantineAndRamReaders();
             TestV631FortressSafetyGuards();
+            TestV632StaffAndOppositionRamReaders();
             TestGamePluginRealPeSelfResolution();
 
             Console.WriteLine($"BridgeTests summary: {_passed} passed, {_failed} failed (total {_passed + _failed})");
@@ -121,7 +122,7 @@ namespace BridgeTests
 
         private static void TestPluginVersionAndCapabilities()
         {
-            Equal("6.3.1", Plugin.BridgeVersion, "Plugin.BridgeVersion is 6.3.1");
+            Equal("6.3.2", Plugin.BridgeVersion, "Plugin.BridgeVersion is 6.3.2");
             Check(Plugin.BridgeCapabilities.Contains("multi_write_refresh"), "Capabilities include multi_write_refresh");
             Check(Plugin.BridgeCapabilities.Contains("turbo_write_refresh"), "Capabilities include turbo_write_refresh");
             Check(Plugin.BridgeCapabilities.Contains("hybrid_ram_turbo"), "Capabilities include hybrid_ram_turbo");
@@ -129,6 +130,8 @@ namespace BridgeTests
             Check(Plugin.BridgeCapabilities.Contains("ram_world_scanner"), "Capabilities include ram_world_scanner");
             Check(Plugin.BridgeCapabilities.Contains("ram_tactics_read"), "Capabilities include ram_tactics_read");
             Check(Plugin.BridgeCapabilities.Contains("ram_dynamics_read"), "Capabilities include ram_dynamics_read");
+            Check(Plugin.BridgeCapabilities.Contains("ram_staff_read"), "Capabilities include ram_staff_read");
+            Check(Plugin.BridgeCapabilities.Contains("ram_opposition_read"), "Capabilities include ram_opposition_read");
             Check(Plugin.BridgeCapabilities.Contains("ram_circuit_breaker"), "Capabilities include ram_circuit_breaker");
             Check(Plugin.BridgeCapabilities.Contains("cooperative_cancel"), "Capabilities include cooperative_cancel");
             Check(Plugin.BridgeCapabilities.Contains("bridge_logs"), "Capabilities include bridge_logs");
@@ -2546,6 +2549,203 @@ namespace BridgeTests
             engine.RamWritesDisabled = false;
             Check(engine.TryWriteField(finishingField, "20", out var okOutcome) && okOutcome.Written, "TryWriteField succeeds after disabling kill-switch");
             Equal(1, mem.WriteOps, "Exactly 1 write op performed after re-enabling");
+        }
+
+        private static void TestV632StaffAndOppositionRamReaders()
+        {
+            // 1. OppositionPlayerLiteMetaProps is a strict 11-prop subset of OppositionPlayerProps
+            Equal(11, OppositionHelper.OppositionPlayerLiteMetaProps.Length, "OppositionPlayerLiteMetaProps has 11 metadata props");
+            var fullOppSet = new HashSet<string>(OppositionHelper.OppositionPlayerProps, StringComparer.Ordinal);
+            for (int i = 0; i < OppositionHelper.OppositionPlayerLiteMetaProps.Length; i++)
+                Check(fullOppSet.Contains(OppositionHelper.OppositionPlayerLiteMetaProps[i]), $"Lite prop {OppositionHelper.OppositionPlayerLiteMetaProps[i]} exists in OppositionPlayerProps");
+
+            // 2. Build synthetic RAM with 3 persons:
+            //    dbIdx=1: ActualPlayer (opposition striker)
+            //    dbIdx=2: ActualNonPlayer (scaled 5-star coach)
+            //    dbIdx=3: HumanNonPlayer (unscaled manager with a zeroed coaching byte)
+            var mem = new SyntheticRamAccessor();
+            const long ModBase = 0x180000000L;
+            const uint DbRva = 0x10000U;
+            const int PersonTblOff = 0x68;
+            const int VecOff = 0x80;
+            const uint PersonTblVtRva = 0x2000U;
+            const uint PlayingDataVtRva = 0x3000U;
+            const uint ActualPlayerTdRva = 0x4000U;
+            const uint ActualNonPlayerTdRva = 0x4100U;
+            const uint HumanNonPlayerTdRva = 0x4200U;
+            const uint PlayerAndNonPlayerTdRva = 0x4300U;
+
+            mem.Allocate(ModBase, 0x20000);
+            var personTablePtr = mem.Allocate(0x20000000L, 0x100);
+            var vecPtr = mem.Allocate(0x20010000L, 0x20);
+            var arrPtr = mem.Allocate(0x20020000L, 6 * 8);
+            mem.PutInt64(new IntPtr(ModBase + DbRva + PersonTblOff), personTablePtr.ToInt64());
+            mem.PutInt64(personTablePtr, ModBase + PersonTblVtRva);
+            mem.PutInt64(new IntPtr(personTablePtr.ToInt64() + VecOff), vecPtr.ToInt64());
+            mem.PutInt64(vecPtr, arrPtr.ToInt64());
+            mem.PutInt64(new IntPtr(vecPtr.ToInt64() + 8), arrPtr.ToInt64() + 6 * 8);
+
+            // RTTI metadata for ActualPlayer (subObjOffset = 0x288)
+            var apCol = mem.Allocate(0x21000000L, 32);
+            var apVtMeta = mem.Allocate(0x21001000L, 32);
+            mem.PutInt32(apCol, 1);
+            mem.PutInt32(new IntPtr(apCol.ToInt64() + 4), 0x288);
+            mem.PutInt32(new IntPtr(apCol.ToInt64() + 12), (int)ActualPlayerTdRva);
+            mem.PutInt64(apVtMeta, apCol.ToInt64());
+
+            // RTTI metadata for ActualNonPlayer (subObjOffset = 0xF8)
+            var npCol = mem.Allocate(0x21010000L, 32);
+            var npVtMeta = mem.Allocate(0x21011000L, 32);
+            mem.PutInt32(npCol, 1);
+            mem.PutInt32(new IntPtr(npCol.ToInt64() + 4), 0xF8);
+            mem.PutInt32(new IntPtr(npCol.ToInt64() + 12), (int)ActualNonPlayerTdRva);
+            mem.PutInt64(npVtMeta, npCol.ToInt64());
+
+            // RTTI metadata for HumanNonPlayer (subObjOffset = 0xF8)
+            var hmCol = mem.Allocate(0x21020000L, 32);
+            var hmVtMeta = mem.Allocate(0x21021000L, 32);
+            mem.PutInt32(hmCol, 1);
+            mem.PutInt32(new IntPtr(hmCol.ToInt64() + 4), 0xF8);
+            mem.PutInt32(new IntPtr(hmCol.ToInt64() + 12), (int)HumanNonPlayerTdRva);
+            mem.PutInt64(hmVtMeta, hmCol.ToInt64());
+
+            // dbIdx=1: Opposition ActualPlayer (uid=910001)
+            var oppFull = mem.Allocate(0x30000000L, 0x320);
+            var oppPer = new IntPtr(oppFull.ToInt64() + 0x288);
+            mem.PutInt64(oppPer, apVtMeta.ToInt64() + 8);
+            mem.PutInt32(new IntPtr(oppPer.ToInt64() + 0x08), 1);
+            mem.PutInt32(new IntPtr(oppPer.ToInt64() + 0x0C), 910001);
+            mem.PutInt64(new IntPtr(oppFull.ToInt64() + 0x148), ModBase + PlayingDataVtRva);
+            mem.PutByteRaw(new IntPtr(oppFull.ToInt64() + 0x278), 0x80); // scaled player
+            mem.PutInt16Raw(new IntPtr(oppFull.ToInt64() + 0x258), 9200); // Sharpness
+            mem.PutInt16Raw(new IntPtr(oppFull.ToInt64() + 0x25A), -210); // Fatigue
+            mem.PutInt16Raw(new IntPtr(oppFull.ToInt64() + 0x25C), 8950); // Condition
+            mem.PutInt16Raw(new IntPtr(oppFull.ToInt64() + 0x264), 168);  // CA
+            mem.PutInt16Raw(new IntPtr(oppFull.ToInt64() + 0x266), 179);  // PA
+            mem.PutByteRaw(new IntPtr(oppFull.ToInt64() + 0x26C), 14);    // Morale
+            mem.PutByteRaw(new IntPtr(oppFull.ToInt64() + 0x150 + 67), 16 * 5); // Composure = 16
+            mem.PutByteRaw(new IntPtr(oppFull.ToInt64() + 0x150 + 58), 11 * 5); // Bravery = 11
+            mem.PutByteRaw(new IntPtr(oppFull.ToInt64() + 0x150 + 68), 9 * 5);  // Concentration = 9
+            mem.PutByteRaw(new IntPtr(oppFull.ToInt64() + 0x150 + 32), 15 * 5); // Anticipation = 15
+            mem.PutByteRaw(new IntPtr(oppFull.ToInt64() + 0x150 + 53), 18 * 5); // Pace = 18
+            mem.PutByteRaw(new IntPtr(oppFull.ToInt64() + 0x150 + 49), 17 * 5); // Acceleration = 17
+            mem.PutByteRaw(new IntPtr(oppFull.ToInt64() + 0x150 + 17), 19 * 5); // Finishing = 19
+            mem.PutByteRaw(new IntPtr(oppFull.ToInt64() + 0x150 + 62), 7 * 5);  // ImportantMatches = 7
+            mem.PutByteRaw(new IntPtr(oppFull.ToInt64() + 0x150 + 59), 13 * 5); // Consistency = 13
+            mem.PutByteRaw(new IntPtr(oppFull.ToInt64() + 0x150 + 56), 17 * 5); // Dirtiness = 17
+            mem.PutByteRaw(new IntPtr(oppFull.ToInt64() + 0x150 + 63), 15 * 5); // InjuryProneness = 15
+            mem.PutInt64(new IntPtr(arrPtr.ToInt64() + 1 * 8), oppPer.ToInt64());
+
+            // dbIdx=2: Scaled ActualNonPlayer Coach (uid=920002)
+            var coachFull = mem.Allocate(0x31000000L, 0x200);
+            var coachPer = new IntPtr(coachFull.ToInt64() + 0xF8);
+            mem.PutInt64(coachPer, npVtMeta.ToInt64() + 8);
+            mem.PutInt32(new IntPtr(coachPer.ToInt64() + 0x08), 2);
+            mem.PutInt32(new IntPtr(coachPer.ToInt64() + 0x0C), 920002);
+            mem.PutByteRaw(new IntPtr(coachFull.ToInt64() + 0xEB), 0x01); // NonPlayerScaled = true
+            mem.PutInt16Raw(new IntPtr(coachFull.ToInt64() + 0xD8), 7850); // WorldRep
+            mem.PutInt16Raw(new IntPtr(coachFull.ToInt64() + 0xDA), 175);  // CA
+            mem.PutInt16Raw(new IntPtr(coachFull.ToInt64() + 0xDC), 188);  // PA
+            mem.PutByteRaw(new IntPtr(coachFull.ToInt64() + 0x32), 19 * 5); // Attacking = 19
+            mem.PutByteRaw(new IntPtr(coachFull.ToInt64() + 0x33), 14 * 5); // Defending = 14
+            mem.PutByteRaw(new IntPtr(coachFull.ToInt64() + 0x34), 16 * 5); // Fitness = 16
+            mem.PutByteRaw(new IntPtr(coachFull.ToInt64() + 0x2B), 12 * 5); // Goalkeeping = 12
+            mem.PutByteRaw(new IntPtr(coachFull.ToInt64() + 0x37), 18 * 5); // Tactical = 18
+            mem.PutByteRaw(new IntPtr(coachFull.ToInt64() + 0x36), 20 * 5); // Technical = 20
+            mem.PutByteRaw(new IntPtr(coachFull.ToInt64() + 0x35), 17 * 5); // Possession = 17
+            mem.PutByteRaw(new IntPtr(coachFull.ToInt64() + 0x43), 15 * 5); // SetPieces = 15
+            mem.PutByteRaw(new IntPtr(coachFull.ToInt64() + 0x1D), 20 * 5); // Determination = 20
+            mem.PutByteRaw(new IntPtr(coachFull.ToInt64() + 0x14), 18);     // Discipline (direct) = 18
+            mem.PutByteRaw(new IntPtr(coachFull.ToInt64() + 0x2F), 19 * 5); // Motivating = 19
+            mem.PutByteRaw(new IntPtr(coachFull.ToInt64() + 0x2E), 16 * 5); // PeopleMgmt = 16
+            mem.PutByteRaw(new IntPtr(coachFull.ToInt64() + 0x1C), 17);     // Youngsters (direct) = 17
+            mem.PutInt64(new IntPtr(arrPtr.ToInt64() + 2 * 8), coachPer.ToInt64());
+
+            // dbIdx=3: Unscaled HumanNonPlayer Manager (uid=930003)
+            var mgrFull = mem.Allocate(0x32000000L, 0x200);
+            var mgrPer = new IntPtr(mgrFull.ToInt64() + 0xF8);
+            mem.PutInt64(mgrPer, hmVtMeta.ToInt64() + 8);
+            mem.PutInt32(new IntPtr(mgrPer.ToInt64() + 0x08), 3);
+            mem.PutInt32(new IntPtr(mgrPer.ToInt64() + 0x0C), 930003);
+            mem.PutByteRaw(new IntPtr(mgrFull.ToInt64() + 0xEB), 0x00); // NonPlayerScaled = false
+            mem.PutInt16Raw(new IntPtr(mgrFull.ToInt64() + 0xD8), 6400);
+            mem.PutInt16Raw(new IntPtr(mgrFull.ToInt64() + 0xDA), 140);
+            mem.PutInt16Raw(new IntPtr(mgrFull.ToInt64() + 0xDC), 190);
+            mem.PutByteRaw(new IntPtr(mgrFull.ToInt64() + 0x32), 15); // Attacking = 15 (unscaled)
+            mem.PutByteRaw(new IntPtr(mgrFull.ToInt64() + 0x2B), 0);  // Goalkeeping = 0 (unset stays 0)
+            mem.PutByteRaw(new IntPtr(mgrFull.ToInt64() + 0x14), 19); // Discipline = 19
+            mem.PutByteRaw(new IntPtr(mgrFull.ToInt64() + 0x1C), 14); // Youngsters = 14
+            mem.PutInt64(new IntPtr(arrPtr.ToInt64() + 3 * 8), mgrPer.ToInt64());
+
+            var engine = new HybridRamEngine(mem);
+            engine.InjectResolvedLayoutForTests(new IntPtr(ModBase), new ResolvedGamePluginLayout
+            {
+                IsValid = true,
+                ImageBase = (ulong)ModBase,
+                DatabaseInstanceRva = DbRva,
+                PersonTableOffset = PersonTblOff,
+                PersonTableVecOffset = VecOff,
+                PersonDbTableVtableRva = PersonTblVtRva,
+                PlayingDataVtableRva = PlayingDataVtRva,
+                ActualPlayerTypeDescRva = ActualPlayerTdRva,
+                ActualNonPlayerTypeDescRva = ActualNonPlayerTdRva,
+                HumanNonPlayerTypeDescRva = HumanNonPlayerTdRva,
+                PlayerAndNonPlayerTypeDescRva = PlayerAndNonPlayerTdRva
+            });
+
+            // Even with RamWritesDisabled=true, read-only Staff & Opposition RAM readers run at full speed!
+            engine.RamWritesDisabled = true;
+
+            // 3. Opposition Player RAM Reader (both direct dbIdx and uid-only lookup)
+            Check(engine.TryReadOppositionPlayerRam(-1, 910001, out var oppSnap) && oppSnap != null, "TryReadOppositionPlayerRam succeeds via uid-only lookup");
+            Equal(168, oppSnap.Ca, "Opposition RAM CA");
+            Equal(179, oppSnap.Pa, "Opposition RAM PA");
+            Equal(8950, oppSnap.Condition, "Opposition RAM Condition");
+            Equal(9200, oppSnap.Sharpness, "Opposition RAM Sharpness");
+            Equal(-210, oppSnap.Fatigue, "Opposition RAM Fatigue");
+            Equal(14, oppSnap.Morale, "Opposition RAM Morale");
+            Equal(16, oppSnap.Composure, "Opposition RAM Composure");
+            Equal(11, oppSnap.Bravery, "Opposition RAM Bravery");
+            Equal(9, oppSnap.Concentration, "Opposition RAM Concentration");
+            Equal(15, oppSnap.Anticipation, "Opposition RAM Anticipation");
+            Equal(18, oppSnap.Pace, "Opposition RAM Pace");
+            Equal(17, oppSnap.Acceleration, "Opposition RAM Acceleration");
+            Equal(19, oppSnap.Finishing, "Opposition RAM Finishing");
+            Equal(7, oppSnap.ImportantMatches, "Opposition RAM ImportantMatches");
+            Equal(13, oppSnap.Consistency, "Opposition RAM Consistency");
+            Equal(17, oppSnap.Dirtiness, "Opposition RAM Dirtiness");
+            Equal(15, oppSnap.InjuryProneness, "Opposition RAM InjuryProneness");
+            Check(!engine.TryReadOppositionPlayerRam(2, 920002, out _), "TryReadOppositionPlayerRam rejects ActualNonPlayer");
+
+            // 4. Staff Coaching RAM Reader (scaled ActualNonPlayer + unscaled HumanNonPlayer)
+            Check(engine.TryReadStaffCoachingRam(2, 920002, out var staffSnap) && staffSnap != null, "TryReadStaffCoachingRam succeeds for scaled ActualNonPlayer");
+            Equal(175, staffSnap.Ca, "Staff RAM CA");
+            Equal(188, staffSnap.Pa, "Staff RAM PA");
+            Equal(7850, staffSnap.WorldReputation, "Staff RAM WorldReputation");
+            Equal(19, staffSnap.Attacking, "Staff RAM Attacking");
+            Equal(14, staffSnap.Defending, "Staff RAM Defending");
+            Equal(16, staffSnap.Fitness, "Staff RAM Fitness");
+            Equal(12, staffSnap.Goalkeeping, "Staff RAM Goalkeeping");
+            Equal(18, staffSnap.Tactical, "Staff RAM Tactical");
+            Equal(20, staffSnap.Technical, "Staff RAM Technical");
+            Equal(17, staffSnap.Possession, "Staff RAM Possession");
+            Equal(15, staffSnap.SetPieces, "Staff RAM SetPieces");
+            Equal(20, staffSnap.Determination, "Staff RAM Determination");
+            Equal(18, staffSnap.Discipline, "Staff RAM Discipline (direct)");
+            Equal(19, staffSnap.Motivating, "Staff RAM Motivating");
+            Equal(16, staffSnap.PeopleManagement, "Staff RAM PeopleManagement");
+            Equal(17, staffSnap.WorkingWithYoungsters, "Staff RAM WorkingWithYoungsters (direct)");
+
+            Check(engine.TryReadStaffCoachingRam(-1, 930003, out var mgrSnap) && mgrSnap != null, "TryReadStaffCoachingRam succeeds for unscaled HumanNonPlayer via uid-only lookup");
+            Equal(140, mgrSnap.Ca, "Human Manager RAM CA");
+            Equal(190, mgrSnap.Pa, "Human Manager RAM PA");
+            Equal(6400, mgrSnap.WorldReputation, "Human Manager RAM WorldRep");
+            Equal(15, mgrSnap.Attacking, "Human Manager RAM Attacking (unscaled)");
+            Equal(0, mgrSnap.Goalkeeping, "Human Manager RAM raw 0 stays 0");
+            Equal(19, mgrSnap.Discipline, "Human Manager RAM Discipline");
+            Equal(14, mgrSnap.WorkingWithYoungsters, "Human Manager RAM Youngsters");
+
+            Check(!engine.TryReadStaffCoachingRam(1, 910001, out _), "TryReadStaffCoachingRam rejects ActualPlayer (clean Native fallback)");
         }
 
         private static void TestGamePluginRealPeSelfResolution()

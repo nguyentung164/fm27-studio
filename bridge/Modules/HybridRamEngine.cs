@@ -1663,6 +1663,47 @@ namespace FM27StudioBridge
         public int Versatility;
     }
 
+    internal sealed class RamStaffCoachingSnapshot
+    {
+        public int Ca;
+        public int Pa;
+        public int WorldReputation;
+        public int Attacking;
+        public int Defending;
+        public int Fitness;
+        public int Goalkeeping;
+        public int Tactical;
+        public int Technical;
+        public int Possession;
+        public int SetPieces;
+        public int Determination;
+        public int Discipline;
+        public int Motivating;
+        public int PeopleManagement;
+        public int WorkingWithYoungsters;
+    }
+
+    internal sealed class RamOppositionPlayerSnapshot
+    {
+        public int Ca;
+        public int Pa;
+        public int Condition;
+        public int Sharpness;
+        public int Fatigue;
+        public int Morale;
+        public int Composure;
+        public int Bravery;
+        public int Concentration;
+        public int Anticipation;
+        public int Pace;
+        public int Acceleration;
+        public int Finishing;
+        public int ImportantMatches;
+        public int Consistency;
+        public int Dirtiness;
+        public int InjuryProneness;
+    }
+
     internal sealed class HybridRamEngine
     {
         public const int FieldQuarantineThreshold = 2;
@@ -1670,6 +1711,9 @@ namespace FM27StudioBridge
 
         private static readonly RamFieldSpec PlayerScaledAttrDecodeSpec = new RamFieldSpec(
             "player_attr", RamFieldTargetBase.ActualPlayerBase, 0, RamFieldEncoding.ByteScaledPlayer, 1, 20);
+
+        private static readonly RamFieldSpec NonPlayerScaledAttrDecodeSpec = new RamFieldSpec(
+            "staff_attr", RamFieldTargetBase.ActualNonPlayerBase, 0, RamFieldEncoding.ByteScaledNonPlayer, 1, 20);
 
         private static readonly (string Key, int AttrIndex)[] TacticsRamAttrSpecs = new[]
         {
@@ -2274,6 +2318,117 @@ namespace FM27StudioBridge
                 InjuryProneness = ReadScaledPlayerAttr(person.FullObjPtr, 63, scaled),
                 Dirtiness = ReadScaledPlayerAttr(person.FullObjPtr, 56, scaled),
                 Versatility = ReadScaledPlayerAttr(person.FullObjPtr, 64, scaled)
+            };
+            return true;
+        }
+
+        private int ReadScaledStaffAttr(IntPtr fullObjPtr, int offset, bool nonPlayerScaled)
+        {
+            byte raw = _mem.ReadByte(new IntPtr(fullObjPtr.ToInt64() + offset));
+            if (raw == 0) return 0;
+            int decoded = RamFieldCodec.DecodeFieldValue(NonPlayerScaledAttrDecodeSpec, raw, nonPlayerScaled);
+            return RamFieldCodec.Clamp(decoded, 0, 20);
+        }
+
+        private int ReadDirectStaffAttr(IntPtr fullObjPtr, int offset)
+        {
+            byte raw = _mem.ReadByte(new IntPtr(fullObjPtr.ToInt64() + offset));
+            return RamFieldCodec.Clamp(raw, 0, 20);
+        }
+
+        public bool TryReadStaffCoachingRam(int dbIdx, long uid, out RamStaffCoachingSnapshot snapshot)
+        {
+            snapshot = null;
+            if (!IsReady || uid <= 0 || uid > int.MaxValue)
+                return false;
+
+            if (dbIdx < 0)
+            {
+                if (!TryFindPersonDbIdxByUid(uid, out dbIdx))
+                    return false;
+            }
+
+            if (!TryResolvePerson(dbIdx, uid, out var person, out _))
+                return false;
+
+            if (person.RamClass != PersonRamClass.ActualNonPlayer && person.RamClass != PersonRamClass.HumanNonPlayer)
+                return false;
+
+            if (!_mem.IsReadable(person.FullObjPtr, 0xF0))
+                return false;
+
+            long fullAddr = person.FullObjPtr.ToInt64();
+            bool scaled = person.NonPlayerScaled;
+
+            int rawCa = _mem.ReadInt16(new IntPtr(fullAddr + 0xDA));
+            int rawPa = _mem.ReadInt16(new IntPtr(fullAddr + 0xDC));
+            int rawRep = _mem.ReadInt16(new IntPtr(fullAddr + 0xD8));
+
+            snapshot = new RamStaffCoachingSnapshot
+            {
+                Ca = RamFieldCodec.Clamp(rawCa, 0, 200),
+                Pa = RamFieldCodec.Clamp(rawPa, 0, 200),
+                WorldReputation = RamFieldCodec.Clamp(rawRep, 0, 10000),
+                Attacking = ReadScaledStaffAttr(person.FullObjPtr, 0x32, scaled),
+                Defending = ReadScaledStaffAttr(person.FullObjPtr, 0x33, scaled),
+                Fitness = ReadScaledStaffAttr(person.FullObjPtr, 0x34, scaled),
+                Goalkeeping = ReadScaledStaffAttr(person.FullObjPtr, 0x2B, scaled),
+                Tactical = ReadScaledStaffAttr(person.FullObjPtr, 0x37, scaled),
+                Technical = ReadScaledStaffAttr(person.FullObjPtr, 0x36, scaled),
+                Possession = ReadScaledStaffAttr(person.FullObjPtr, 0x35, scaled),
+                SetPieces = ReadScaledStaffAttr(person.FullObjPtr, 0x43, scaled),
+                Determination = ReadScaledStaffAttr(person.FullObjPtr, 0x1D, scaled),
+                Discipline = ReadDirectStaffAttr(person.FullObjPtr, 0x14),
+                Motivating = ReadScaledStaffAttr(person.FullObjPtr, 0x2F, scaled),
+                PeopleManagement = ReadScaledStaffAttr(person.FullObjPtr, 0x2E, scaled),
+                WorkingWithYoungsters = ReadDirectStaffAttr(person.FullObjPtr, 0x1C)
+            };
+            return true;
+        }
+
+        public bool TryReadOppositionPlayerRam(int dbIdx, long uid, out RamOppositionPlayerSnapshot snapshot)
+        {
+            snapshot = null;
+            if (!IsReady || uid <= 0 || uid > int.MaxValue)
+                return false;
+
+            if (dbIdx < 0)
+            {
+                if (!TryFindPersonDbIdxByUid(uid, out dbIdx))
+                    return false;
+            }
+
+            if (!TryResolvePerson(dbIdx, uid, out var person, out _))
+                return false;
+
+            if (person.RamClass != PersonRamClass.ActualPlayer && person.RamClass != PersonRamClass.PlayerAndNonPlayer)
+                return false;
+
+            if (!_mem.IsReadable(person.FullObjPtr, 0x280))
+                return false;
+
+            long fullAddr = person.FullObjPtr.ToInt64();
+            bool scaled = person.PlayerScaled;
+
+            snapshot = new RamOppositionPlayerSnapshot
+            {
+                Sharpness = _mem.ReadInt16(new IntPtr(fullAddr + 0x258)),
+                Fatigue = _mem.ReadInt16(new IntPtr(fullAddr + 0x25A)),
+                Condition = _mem.ReadInt16(new IntPtr(fullAddr + 0x25C)),
+                Ca = _mem.ReadInt16(new IntPtr(fullAddr + 0x264)),
+                Pa = _mem.ReadInt16(new IntPtr(fullAddr + 0x266)),
+                Morale = _mem.ReadByte(new IntPtr(fullAddr + 0x26C)),
+                Composure = ReadScaledPlayerAttr(person.FullObjPtr, 67, scaled),
+                Bravery = ReadScaledPlayerAttr(person.FullObjPtr, 58, scaled),
+                Concentration = ReadScaledPlayerAttr(person.FullObjPtr, 68, scaled),
+                Anticipation = ReadScaledPlayerAttr(person.FullObjPtr, 32, scaled),
+                Pace = ReadScaledPlayerAttr(person.FullObjPtr, 53, scaled),
+                Acceleration = ReadScaledPlayerAttr(person.FullObjPtr, 49, scaled),
+                Finishing = ReadScaledPlayerAttr(person.FullObjPtr, 17, scaled),
+                ImportantMatches = ReadScaledPlayerAttr(person.FullObjPtr, 62, scaled),
+                Consistency = ReadScaledPlayerAttr(person.FullObjPtr, 59, scaled),
+                Dirtiness = ReadScaledPlayerAttr(person.FullObjPtr, 56, scaled),
+                InjuryProneness = ReadScaledPlayerAttr(person.FullObjPtr, 63, scaled)
             };
             return true;
         }

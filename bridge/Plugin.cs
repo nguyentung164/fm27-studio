@@ -25,10 +25,10 @@ using UnityEngine;
 
 namespace FM27StudioBridge
 {
-    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "6.3.1")]
+    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "6.3.2")]
     public class Plugin : BasePlugin
     {
-        internal const string BridgeVersion = "6.3.1";
+        internal const string BridgeVersion = "6.3.2";
         internal static readonly string[] BridgeCapabilities = new[]
         {
             "date", "color", "dynamic_ref", "batch_set", "reactive_readback",
@@ -41,8 +41,8 @@ namespace FM27StudioBridge
             "datahub", "live_match", "finances", "dynamics", "fixtures", "game_images",
             "multi_write_refresh", "turbo_write_refresh", "hybrid_ram_turbo",
             "ram_direct_batch", "ram_world_scanner",
-            "ram_tactics_read", "ram_dynamics_read", "ram_circuit_breaker",
-            "cooperative_cancel", "bridge_logs",
+            "ram_tactics_read", "ram_dynamics_read", "ram_staff_read", "ram_opposition_read",
+            "ram_circuit_breaker", "cooperative_cancel", "bridge_logs",
             "fortress_safety", "read_only_lock", "ram_write_killswitch",
             "save_guid_write_guard", "csrf_origin_guard"
         };
@@ -3621,6 +3621,14 @@ namespace FM27StudioBridge
             "AttributeComposure", "AttributeBravery", "AttributeConcentration", "AttributeAnticipation",
             "AttributePace", "AttributeAcceleration", "AttributeFinishing",
             "ImportantMatches", "Consistency", "Dirtiness", "InjuryProneness"
+        };
+
+        // [v6.3.2] 11 Native metadata props when RAM Turbo reads all 17 numeric scalars & attributes
+        public static readonly string[] OppositionPlayerLiteMetaProps = new[]
+        {
+            "UniqueId", "Name", "NameSortOrder", "Age",
+            "PositionCombinedString", "NaturalPositionShortString", "IsGoalkeeper",
+            "MoraleString", "IsInjured", "CurrentInjury", "SuspensionsCount"
         };
 
         public static int ClampAttr(long? raw)
@@ -8308,11 +8316,112 @@ namespace FM27StudioBridge
             }
         }
 
+        // [v6.3.2] 8 Native metadata props when RAM Turbo reads CA/PA/Rep + all 13 coaching attributes (16/24 props cut)
+        private static readonly string[] StaffLiteMetaProps = new[]
+        {
+            "UniqueId", "Name", "NameSortOrder", "Age", "NationalityText",
+            "JobString", "ContextContractWeeklyWage", "IsNonPlayer"
+        };
+
+        private static List<string> BuildStaffFullPropList()
+        {
+            var props = new List<string>
+            {
+                "UniqueId", "Name", "NameSortOrder", "Age", "NationalityText",
+                "JobString", "NonPlayerCurrentAbility", "NonPlayerPotentialAbility",
+                "NonPlayerWorldReputation", "ContextContractWeeklyWage", "IsNonPlayer"
+            };
+            props.AddRange(CoachingAttrHelper.StaffCoachingProps);
+            return props;
+        }
+
+        private (long uid, string json, bool isBoard) BuildStaffParsedEntry(
+            int idx,
+            InteropReference pref,
+            bool isBoard,
+            Dictionary<string, TypedValue> vals,
+            RamStaffCoachingSnapshot ramSnap)
+        {
+            long uid = TvToLong(vals.GetValueOrDefault("UniqueId")) ?? 0;
+            int dbIdx = ExtractCategoryDbIndex(pref, EntityCategory.Person);
+            string refKey = RefKeyHelper.BuildRefKey(EntityCategory.Person, uid, dbIdx, $"staff_{MiniJson.Num(idx)}");
+            CacheEntity(refKey, pref);
+            if (uid > 0) CacheEntity($"p_{MiniJson.Num(uid)}", pref);
+
+            string name = TvToStr(vals.GetValueOrDefault("Name"));
+            if (string.IsNullOrEmpty(name)) name = TvToStr(vals.GetValueOrDefault("NameSortOrder"));
+            long age = TvToLong(vals.GetValueOrDefault("Age")) ?? 0;
+            string nat = TvToStr(vals.GetValueOrDefault("NationalityText"));
+            string job = TvToStr(vals.GetValueOrDefault("JobString"));
+            long wage = TvToLongOrDyn(vals.GetValueOrDefault("ContextContractWeeklyWage")) ?? 0;
+
+            long ca;
+            long pa;
+            long rep;
+            int cAttacking, cDefending, cFitness, cGoalkeeping;
+            int cTactical, cTechnical, cPossession, cSetPieces;
+            int cDetermination, cDiscipline, cMotivating, cPeopleMgmt, cYoungsters;
+
+            if (ramSnap != null)
+            {
+                ca = ramSnap.Ca;
+                pa = ramSnap.Pa;
+                rep = ramSnap.WorldReputation;
+                cAttacking = ramSnap.Attacking;
+                cDefending = ramSnap.Defending;
+                cFitness = ramSnap.Fitness;
+                cGoalkeeping = ramSnap.Goalkeeping;
+                cTactical = ramSnap.Tactical;
+                cTechnical = ramSnap.Technical;
+                cPossession = ramSnap.Possession;
+                cSetPieces = ramSnap.SetPieces;
+                cDetermination = ramSnap.Determination;
+                cDiscipline = ramSnap.Discipline;
+                cMotivating = ramSnap.Motivating;
+                cPeopleMgmt = ramSnap.PeopleManagement;
+                cYoungsters = ramSnap.WorkingWithYoungsters;
+            }
+            else
+            {
+                ca = TvToLong(vals.GetValueOrDefault("NonPlayerCurrentAbility")) ?? 0;
+                pa = TvToLong(vals.GetValueOrDefault("NonPlayerPotentialAbility")) ?? 0;
+                rep = TvToLongOrDyn(vals.GetValueOrDefault("NonPlayerWorldReputation")) ?? 0;
+
+                cAttacking = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("Attacking")));
+                cDefending = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("Defending")));
+                cFitness = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("CoachingFitness")));
+                cGoalkeeping = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("GoalkeepingCoaching")));
+                cTactical = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("Tactical")));
+                cTechnical = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("Technical")));
+                cPossession = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("Possession")));
+                cSetPieces = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("SetPieces")));
+                cDetermination = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("Determination")));
+                cDiscipline = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("Authority")));
+                cMotivating = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("Motivating")));
+                cPeopleMgmt = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("PeopleManagement")));
+                cYoungsters = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("WorkingWithYoungster")));
+            }
+
+            string coachingJson = CoachingAttrHelper.BuildCoachingJson(
+                cAttacking, cDefending, cFitness, cGoalkeeping,
+                cTactical, cTechnical, cPossession, cSetPieces,
+                cDetermination, cDiscipline, cMotivating,
+                cPeopleMgmt, cYoungsters);
+
+            if (uid > 0 || !string.IsNullOrEmpty(name))
+            {
+                string json = $"{{\"refKey\":{MiniJson.Esc(refKey)},\"uid\":{MiniJson.Num(uid)},\"name\":{MiniJson.Esc(name)},\"age\":{MiniJson.Num(age)},\"nationality\":{MiniJson.Esc(nat)},\"job\":{MiniJson.Esc(job)},\"ca\":{MiniJson.Num(ca)},\"pa\":{MiniJson.Num(pa)},\"reputation\":{MiniJson.Num(rep)},\"wage\":{MiniJson.Num(wage)},\"isBoard\":{(isBoard ? "true" : "false")},\"coaching\":{coachingJson}}}";
+                return (uid, json, isBoard);
+            }
+            return (0, null, isBoard);
+        }
+
         // ==================== /api/staff ====================
         private void HandleStaff(string clubRefKey, Action<string> onDone)
         {
             if (!EnsureSubsystems(out var err)) { onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(err)},\"count\":0,\"staff\":[]}}"); return; }
 
+            var sw = Stopwatch.StartNew();
             EnsureContextRefsThen(() =>
             {
                 Action<InteropReference, InteropReference> loadStaffAndBoard = (teamRef, clubRef) =>
@@ -8341,101 +8450,125 @@ namespace FM27StudioBridge
                             return;
                         }
 
-                        var props = new List<string>
-                        {
-                            "UniqueId", "Name", "NameSortOrder", "Age", "NationalityText",
-                            "JobString", "NonPlayerCurrentAbility", "NonPlayerPotentialAbility",
-                            "NonPlayerWorldReputation", "ContextContractWeeklyWage", "IsNonPlayer"
-                        };
-                        props.AddRange(CoachingAttrHelper.StaffCoachingProps);
+                        bool useRamTurbo = _ramEngine != null && _ramEngine.IsReady;
+                        var liteProps = useRamTurbo ? new List<string>(StaffLiteMetaProps) : null;
+                        List<string> fullProps = useRamTurbo ? null : BuildStaffFullPropList();
+                        int ramHits = 0;
 
                         var parsed = new (long uid, string json, bool isBoard)[snapshot.Count];
                         int rem = snapshot.Count;
+
+                        Action finishStaffItem = () =>
+                        {
+                            if (Interlocked.Decrement(ref rem) == 0)
+                            {
+                                sw.Stop();
+                                var seenUids = new HashSet<long>();
+                                var deduped = new List<string>(parsed.Length);
+                                // Prefer board flag if same person appears in both StaffAllList and BoardMembers
+                                var boardUids = new HashSet<long>();
+                                for (int j = 0; j < parsed.Length; j++)
+                                {
+                                    if (parsed[j].json != null && parsed[j].isBoard && parsed[j].uid > 0)
+                                        boardUids.Add(parsed[j].uid);
+                                }
+                                for (int j = 0; j < parsed.Length; j++)
+                                {
+                                    var p = parsed[j];
+                                    if (p.json == null) continue;
+                                    if (p.uid > 0)
+                                    {
+                                        if (boardUids.Contains(p.uid) && !p.isBoard) continue;
+                                        if (!seenUids.Add(p.uid)) continue;
+                                    }
+                                    deduped.Add(p.json);
+                                }
+                                int finalRamHits = Volatile.Read(ref ramHits);
+                                string ramJson = $"{{\"used\":{(finalRamHits > 0 ? "true" : "false")},\"ramHits\":{MiniJson.Num(finalRamHits)},\"total\":{MiniJson.Num(deduped.Count)},\"elapsedMs\":{MiniJson.Num(sw.ElapsedMilliseconds)}}}";
+                                onDone($"{{\"ok\":true,\"count\":{MiniJson.Num(deduped.Count)},\"ramTurbo\":{ramJson},\"staff\":[{string.Join(",", deduped)}]}}");
+                            }
+                        };
 
                         for (int i = 0; i < snapshot.Count; i++)
                         {
                             int idx = i;
                             var item = snapshot[i];
-                            CaptureSaveGuid(item.pref);
-                            // [CRITICAL-3] JobString requires [team, human] sibling contexts!
-                            BindObjPropsWithContext(item.pref, props, 550, false, _cachedMgrRef, effTeamCtx, effClubCtx, (vals, _) =>
+                            int itemDone = 0;
+                            Action completeItem = () =>
                             {
-                                try
+                                if (Interlocked.Exchange(ref itemDone, 1) == 0)
+                                    finishStaffItem();
+                            };
+
+                            CaptureSaveGuid(item.pref);
+                            if (useRamTurbo)
+                            {
+                                // [CRITICAL-3] JobString requires [team, human] sibling contexts!
+                                BindObjPropsWithContext(item.pref, liteProps, 550, false, _cachedMgrRef, effTeamCtx, effClubCtx, (vals, _) =>
                                 {
-                                    long uid = TvToLong(vals.GetValueOrDefault("UniqueId")) ?? 0;
-                                    int dbIdx = ExtractCategoryDbIndex(item.pref, EntityCategory.Person);
-                                    string refKey = RefKeyHelper.BuildRefKey(EntityCategory.Person, uid, dbIdx, $"staff_{MiniJson.Num(idx)}");
-                                    CacheEntity(refKey, item.pref);
-                                    if (uid > 0) CacheEntity($"p_{MiniJson.Num(uid)}", item.pref);
-
-                                    string name = TvToStr(vals.GetValueOrDefault("Name"));
-                                    if (string.IsNullOrEmpty(name)) name = TvToStr(vals.GetValueOrDefault("NameSortOrder"));
-                                    long age = TvToLong(vals.GetValueOrDefault("Age")) ?? 0;
-                                    string nat = TvToStr(vals.GetValueOrDefault("NationalityText"));
-                                    string job = TvToStr(vals.GetValueOrDefault("JobString"));
-                                    long ca = TvToLong(vals.GetValueOrDefault("NonPlayerCurrentAbility")) ?? 0;
-                                    long pa = TvToLong(vals.GetValueOrDefault("NonPlayerPotentialAbility")) ?? 0;
-                                    long rep = TvToLongOrDyn(vals.GetValueOrDefault("NonPlayerWorldReputation")) ?? 0;
-                                    long wage = TvToLongOrDyn(vals.GetValueOrDefault("ContextContractWeeklyWage")) ?? 0;
-
-                                    int cAttacking = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("Attacking")));
-                                    int cDefending = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("Defending")));
-                                    int cFitness = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("CoachingFitness")));
-                                    int cGoalkeeping = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("GoalkeepingCoaching")));
-                                    int cTactical = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("Tactical")));
-                                    int cTechnical = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("Technical")));
-                                    int cPossession = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("Possession")));
-                                    int cSetPieces = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("SetPieces")));
-                                    int cDetermination = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("Determination")));
-                                    int cDiscipline = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("Authority")));
-                                    int cMotivating = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("Motivating")));
-                                    int cPeopleMgmt = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("PeopleManagement")));
-                                    int cYoungsters = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("WorkingWithYoungster")));
-
-                                    string coachingJson = CoachingAttrHelper.BuildCoachingJson(
-                                        cAttacking, cDefending, cFitness, cGoalkeeping,
-                                        cTactical, cTechnical, cPossession, cSetPieces,
-                                        cDetermination, cDiscipline, cMotivating,
-                                        cPeopleMgmt, cYoungsters);
-
-                                    if (uid > 0 || !string.IsNullOrEmpty(name))
+                                    bool handedOffToFallback = false;
+                                    try
                                     {
-                                        string json = $"{{\"refKey\":{MiniJson.Esc(refKey)},\"uid\":{MiniJson.Num(uid)},\"name\":{MiniJson.Esc(name)},\"age\":{MiniJson.Num(age)},\"nationality\":{MiniJson.Esc(nat)},\"job\":{MiniJson.Esc(job)},\"ca\":{MiniJson.Num(ca)},\"pa\":{MiniJson.Num(pa)},\"reputation\":{MiniJson.Num(rep)},\"wage\":{MiniJson.Num(wage)},\"isBoard\":{(item.isBoard ? "true" : "false")},\"coaching\":{coachingJson}}}";
-                                        parsed[idx] = (uid, json, item.isBoard);
-                                    }
-                                }
-                                catch (Exception ex)
-                                {
-                                    Plugin.WriteLog($"HandleStaff person[{idx}] error: {ex.Message}");
-                                }
-                                finally
-                                {
-                                    if (Interlocked.Decrement(ref rem) == 0)
-                                    {
-                                        var seenUids = new HashSet<long>();
-                                        var deduped = new List<string>(parsed.Length);
-                                        // Prefer board flag if same person appears in both StaffAllList and BoardMembers
-                                        var boardUids = new HashSet<long>();
-                                        for (int j = 0; j < parsed.Length; j++)
+                                        long uid = TvToLong(vals.GetValueOrDefault("UniqueId")) ?? 0;
+                                        int dbIdx = ExtractCategoryDbIndex(item.pref, EntityCategory.Person);
+                                        if (_ramEngine != null && _ramEngine.IsReady && uid > 0
+                                            && _ramEngine.TryReadStaffCoachingRam(dbIdx, uid, out var ramSnap))
                                         {
-                                            if (parsed[j].json != null && parsed[j].isBoard && parsed[j].uid > 0)
-                                                boardUids.Add(parsed[j].uid);
+                                            Interlocked.Increment(ref ramHits);
+                                            parsed[idx] = BuildStaffParsedEntry(idx, item.pref, item.isBoard, vals, ramSnap);
                                         }
-                                        for (int j = 0; j < parsed.Length; j++)
+                                        else
                                         {
-                                            var p = parsed[j];
-                                            if (p.json == null) continue;
-                                            if (p.uid > 0)
+                                            var fallbackProps = fullProps ?? (fullProps = BuildStaffFullPropList());
+                                            handedOffToFallback = true;
+                                            BindObjPropsWithContext(item.pref, fallbackProps, 550, false, _cachedMgrRef, effTeamCtx, effClubCtx, (fVals, __) =>
                                             {
-                                                if (boardUids.Contains(p.uid) && !p.isBoard) continue;
-                                                if (!seenUids.Add(p.uid)) continue;
-                                            }
-                                            deduped.Add(p.json);
+                                                try
+                                                {
+                                                    parsed[idx] = BuildStaffParsedEntry(idx, item.pref, item.isBoard, fVals, null);
+                                                }
+                                                catch (Exception ex)
+                                                {
+                                                    Plugin.WriteLog($"HandleStaff fallback person[{idx}] error: {ex.Message}");
+                                                }
+                                                finally
+                                                {
+                                                    completeItem();
+                                                }
+                                            });
                                         }
-                                        onDone($"{{\"ok\":true,\"count\":{MiniJson.Num(deduped.Count)},\"staff\":[{string.Join(",", deduped)}]}}");
                                     }
-                                }
-                            });
+                                    catch (Exception ex)
+                                    {
+                                        handedOffToFallback = false;
+                                        Plugin.WriteLog($"HandleStaff person[{idx}] error: {ex.Message}");
+                                    }
+                                    finally
+                                    {
+                                        if (!handedOffToFallback)
+                                            completeItem();
+                                    }
+                                });
+                            }
+                            else
+                            {
+                                // [CRITICAL-3] JobString requires [team, human] sibling contexts!
+                                BindObjPropsWithContext(item.pref, fullProps, 550, false, _cachedMgrRef, effTeamCtx, effClubCtx, (vals, _) =>
+                                {
+                                    try
+                                    {
+                                        parsed[idx] = BuildStaffParsedEntry(idx, item.pref, item.isBoard, vals, null);
+                                    }
+                                    catch (Exception ex)
+                                    {
+                                        Plugin.WriteLog($"HandleStaff person[{idx}] error: {ex.Message}");
+                                    }
+                                    finally
+                                    {
+                                        completeItem();
+                                    }
+                                });
+                            }
                         }
                     };
 
@@ -18768,7 +18901,7 @@ namespace FM27StudioBridge
                 guidErr => onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(guidErr)},\"scanned\":0,\"eliteClubsScanned\":0,\"bandsScanned\":0,\"count\":0,\"matches\":[]}}"));
         }
 
-        // ==================== /api/opposition (v5.0 Opposition Scout) ====================
+        // ==================== /api/opposition (v5.0 Opposition Scout + v6.3.2 RAM Turbo Read) ====================
         private void HandleOpposition(string clubRefKey, Action<string> onDone)
         {
             if (!EnsureSubsystems(out var err))
@@ -18777,6 +18910,7 @@ namespace FM27StudioBridge
                 return;
             }
 
+            var sw = Stopwatch.StartNew();
             EnsureContextRefsThen(() =>
             {
                 ResolveEntity("club", clubRefKey, (oppClubRef, rErr) =>
@@ -18828,13 +18962,17 @@ namespace FM27StudioBridge
                                     string managerName = "";
                                     long managerCa = 0;
                                     var playerJsons = new string[count];
+                                    int ramHits = 0;
 
                                     int totalPending = (mgrRef != null ? 1 : 0) + count;
                                     Action emitOpposition = () =>
                                     {
+                                        sw.Stop();
                                         var valid = playerJsons.Where(x => x != null).ToList();
+                                        int finalRamHits = Volatile.Read(ref ramHits);
+                                        string ramJson = $"{{\"used\":{(finalRamHits > 0 ? "true" : "false")},\"ramHits\":{MiniJson.Num(finalRamHits)},\"total\":{MiniJson.Num(valid.Count)},\"elapsedMs\":{MiniJson.Num(sw.ElapsedMilliseconds)}}}";
                                         string clubJson = $"{{\"refKey\":{MiniJson.Esc(resolvedClubRefKey)},\"uid\":{MiniJson.Num(clubUid)},\"name\":{MiniJson.Esc(clubName)},\"reputation\":{MiniJson.Num(clubRep)},\"managerName\":{MiniJson.Esc(managerName)},\"managerCa\":{MiniJson.Num(managerCa)}}}";
-                                        onDone($"{{\"ok\":true,\"club\":{clubJson},\"count\":{MiniJson.Num(valid.Count)},\"players\":[{string.Join(",", valid)}]}}");
+                                        onDone($"{{\"ok\":true,\"club\":{clubJson},\"count\":{MiniJson.Num(valid.Count)},\"ramTurbo\":{ramJson},\"players\":[{string.Join(",", valid)}]}}");
                                     };
 
                                     if (totalPending == 0)
@@ -18870,7 +19008,146 @@ namespace FM27StudioBridge
                                         });
                                     }
 
-                                    var pProps = new List<string>(OppositionHelper.OppositionPlayerProps);
+                                    Action<int, InteropReference, Dictionary<string, TypedValue>, RamOppositionPlayerSnapshot, Action> finishOppositionPlayer = (idx, pref, vals, ramSnap, completeItem) =>
+                                    {
+                                        try
+                                        {
+                                            long uid = TvToLong(vals.GetValueOrDefault("UniqueId")) ?? 0;
+                                            int dbIdx = ExtractCategoryDbIndex(pref, EntityCategory.Person);
+                                            string pRefKey = RefKeyHelper.BuildRefKey(EntityCategory.Person, uid, dbIdx, $"opp_{MiniJson.Num(idx)}");
+                                            CacheEntity(pRefKey, pref);
+                                            if (uid > 0) CacheEntity($"p_{MiniJson.Num(uid)}", pref);
+
+                                            string name = TvToStr(vals.GetValueOrDefault("Name"));
+                                            if (string.IsNullOrEmpty(name)) name = TvToStr(vals.GetValueOrDefault("NameSortOrder"));
+                                            long age = TvToLong(vals.GetValueOrDefault("Age")) ?? 0;
+                                            string pos = TvToStr(vals.GetValueOrDefault("PositionCombinedString"));
+                                            if (string.IsNullOrEmpty(pos)) pos = TvToStr(vals.GetValueOrDefault("NaturalPositionShortString"));
+                                            bool isGk = TvToBool(vals.GetValueOrDefault("IsGoalkeeper"));
+
+                                            long ca, pa, condition, sharpness, fatigue, morale;
+                                            int composure, bravery, concentration, anticipation, pace, acceleration, finishing;
+                                            int importantMatches, consistency, dirtiness, injuryProneness;
+
+                                            if (ramSnap != null)
+                                            {
+                                                ca = ramSnap.Ca;
+                                                pa = ramSnap.Pa;
+                                                condition = ramSnap.Condition;
+                                                sharpness = ramSnap.Sharpness;
+                                                fatigue = ramSnap.Fatigue;
+                                                morale = ramSnap.Morale;
+                                                composure = ramSnap.Composure;
+                                                bravery = ramSnap.Bravery;
+                                                concentration = ramSnap.Concentration;
+                                                anticipation = ramSnap.Anticipation;
+                                                pace = ramSnap.Pace;
+                                                acceleration = ramSnap.Acceleration;
+                                                finishing = ramSnap.Finishing;
+                                                importantMatches = ramSnap.ImportantMatches;
+                                                consistency = ramSnap.Consistency;
+                                                dirtiness = ramSnap.Dirtiness;
+                                                injuryProneness = ramSnap.InjuryProneness;
+                                            }
+                                            else
+                                            {
+                                                ca = TvToLong(vals.GetValueOrDefault("PlayerCurrentAbility")) ?? 0;
+                                                pa = TvToLong(vals.GetValueOrDefault("PlayerPotentialAbility")) ?? 0;
+                                                condition = TvToLongOrDyn(vals.GetValueOrDefault("Condition")) ?? 0;
+                                                sharpness = TvToLongOrDyn(vals.GetValueOrDefault("Sharpness")) ?? 0;
+                                                fatigue = TvToLongOrDyn(vals.GetValueOrDefault("Fatigue")) ?? 0;
+                                                morale = TvToLongOrDyn(vals.GetValueOrDefault("Morale")) ?? 0;
+
+                                                composure = OppositionHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("AttributeComposure")));
+                                                bravery = OppositionHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("AttributeBravery")));
+                                                concentration = OppositionHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("AttributeConcentration")));
+                                                anticipation = OppositionHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("AttributeAnticipation")));
+                                                pace = OppositionHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("AttributePace")));
+                                                acceleration = OppositionHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("AttributeAcceleration")));
+                                                finishing = OppositionHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("AttributeFinishing")));
+                                                importantMatches = OppositionHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("ImportantMatches")));
+                                                consistency = OppositionHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("Consistency")));
+                                                dirtiness = OppositionHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("Dirtiness")));
+                                                injuryProneness = OppositionHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("InjuryProneness")));
+                                            }
+
+                                            string moraleText = TvToStrOrDyn(vals.GetValueOrDefault("MoraleString"));
+                                            if (string.IsNullOrEmpty(moraleText))
+                                            {
+                                                moraleText = ramSnap != null
+                                                    ? morale.ToString(CultureInfo.InvariantCulture)
+                                                    : TvToStrOrDyn(vals.GetValueOrDefault("Morale"));
+                                            }
+                                            bool isInjured = TvToBool(vals.GetValueOrDefault("IsInjured"));
+                                            long suspensions = TvToLong(vals.GetValueOrDefault("SuspensionsCount")) ?? 0;
+
+                                            InteropReference injuryRef = null;
+                                            string syncInjText = isInjured
+                                                ? ExtractSyncInjuryText(vals.GetValueOrDefault("CurrentInjury"), out injuryRef)
+                                                : "";
+
+                                            Action<string> emitOppPlayer = injuryText =>
+                                            {
+                                                var sb = new StringBuilder(512);
+                                                sb.Append("{");
+                                                sb.Append($"\"refKey\":{MiniJson.Esc(pRefKey)},");
+                                                sb.Append($"\"uid\":{MiniJson.Num(uid)},");
+                                                sb.Append($"\"name\":{MiniJson.Esc(name)},");
+                                                sb.Append($"\"age\":{MiniJson.Num(age)},");
+                                                sb.Append($"\"position\":{MiniJson.Esc(pos)},");
+                                                sb.Append($"\"isGoalkeeper\":{(isGk ? "true" : "false")},");
+                                                sb.Append($"\"ca\":{MiniJson.Num(ca)},");
+                                                sb.Append($"\"pa\":{MiniJson.Num(pa)},");
+                                                sb.Append($"\"condition\":{MiniJson.Num(condition)},");
+                                                sb.Append($"\"sharpness\":{MiniJson.Num(sharpness)},");
+                                                sb.Append($"\"fatigue\":{MiniJson.Num(fatigue)},");
+                                                sb.Append($"\"morale\":{MiniJson.Num(morale)},");
+                                                sb.Append($"\"moraleText\":{MiniJson.Esc(moraleText)},");
+                                                sb.Append($"\"isInjured\":{(isInjured ? "true" : "false")},");
+                                                sb.Append($"\"injuryText\":{MiniJson.Esc(injuryText ?? "")},");
+                                                sb.Append($"\"suspensions\":{MiniJson.Num(suspensions)},");
+                                                sb.Append($"\"composure\":{MiniJson.Num(composure)},");
+                                                sb.Append($"\"bravery\":{MiniJson.Num(bravery)},");
+                                                sb.Append($"\"concentration\":{MiniJson.Num(concentration)},");
+                                                sb.Append($"\"anticipation\":{MiniJson.Num(anticipation)},");
+                                                sb.Append($"\"pace\":{MiniJson.Num(pace)},");
+                                                sb.Append($"\"acceleration\":{MiniJson.Num(acceleration)},");
+                                                sb.Append($"\"finishing\":{MiniJson.Num(finishing)},");
+                                                sb.Append($"\"importantMatches\":{MiniJson.Num(importantMatches)},");
+                                                sb.Append($"\"consistency\":{MiniJson.Num(consistency)},");
+                                                sb.Append($"\"dirtiness\":{MiniJson.Num(dirtiness)},");
+                                                sb.Append($"\"injuryProneness\":{MiniJson.Num(injuryProneness)}");
+                                                sb.Append("}");
+                                                playerJsons[idx] = sb.ToString();
+                                                completeItem();
+                                            };
+
+                                            if (injuryRef != null)
+                                            {
+                                                BindObjPropsWithContext(injuryRef, new List<string> { "InjuryDescription" }, 220, false, _cachedMgrRef, oppMainTeam, oppClubRef, (iv, ____) =>
+                                                {
+                                                    string txt = syncInjText;
+                                                    try { txt = TvToStrOrDyn(iv.GetValueOrDefault("InjuryDescription")); } catch { }
+                                                    emitOppPlayer(txt);
+                                                });
+                                            }
+                                            else
+                                            {
+                                                emitOppPlayer(syncInjText);
+                                            }
+                                        }
+                                        catch (Exception ex)
+                                        {
+                                            Plugin.WriteLog($"HandleOpposition player[{idx}] error: {ex.Message}");
+                                            playerJsons[idx] = null;
+                                            completeItem();
+                                        }
+                                    };
+
+                                    bool useRamTurbo = _ramEngine != null && _ramEngine.IsReady;
+                                    var liteProps = useRamTurbo ? new List<string>(OppositionHelper.OppositionPlayerLiteMetaProps) : null;
+                                    List<string> fullProps = useRamTurbo ? null : new List<string>(OppositionHelper.OppositionPlayerProps);
+
                                     for (int i = 0; i < count; i++)
                                     {
                                         int idx = i;
@@ -18881,110 +19158,61 @@ namespace FM27StudioBridge
                                             partDone();
                                             continue;
                                         }
-                                        CaptureSaveGuid(pref);
 
-                                        BindObjPropsWithContext(pref, pProps, 550, false, _cachedMgrRef, oppMainTeam, oppClubRef, (vals, ___) =>
+                                        int itemDone = 0;
+                                        Action completeItem = () =>
                                         {
-                                            try
-                                            {
-                                                long uid = TvToLong(vals.GetValueOrDefault("UniqueId")) ?? 0;
-                                                int dbIdx = ExtractCategoryDbIndex(pref, EntityCategory.Person);
-                                                string pRefKey = RefKeyHelper.BuildRefKey(EntityCategory.Person, uid, dbIdx, $"opp_{MiniJson.Num(idx)}");
-                                                CacheEntity(pRefKey, pref);
-                                                if (uid > 0) CacheEntity($"p_{MiniJson.Num(uid)}", pref);
-
-                                                string name = TvToStr(vals.GetValueOrDefault("Name"));
-                                                if (string.IsNullOrEmpty(name)) name = TvToStr(vals.GetValueOrDefault("NameSortOrder"));
-                                                long age = TvToLong(vals.GetValueOrDefault("Age")) ?? 0;
-                                                string pos = TvToStr(vals.GetValueOrDefault("PositionCombinedString"));
-                                                if (string.IsNullOrEmpty(pos)) pos = TvToStr(vals.GetValueOrDefault("NaturalPositionShortString"));
-                                                bool isGk = TvToBool(vals.GetValueOrDefault("IsGoalkeeper"));
-
-                                                long ca = TvToLong(vals.GetValueOrDefault("PlayerCurrentAbility")) ?? 0;
-                                                long pa = TvToLong(vals.GetValueOrDefault("PlayerPotentialAbility")) ?? 0;
-                                                long condition = TvToLongOrDyn(vals.GetValueOrDefault("Condition")) ?? 0;
-                                                long sharpness = TvToLongOrDyn(vals.GetValueOrDefault("Sharpness")) ?? 0;
-                                                long fatigue = TvToLongOrDyn(vals.GetValueOrDefault("Fatigue")) ?? 0;
-                                                long morale = TvToLongOrDyn(vals.GetValueOrDefault("Morale")) ?? 0;
-                                                string moraleText = TvToStrOrDyn(vals.GetValueOrDefault("MoraleString"));
-                                                if (string.IsNullOrEmpty(moraleText)) moraleText = TvToStrOrDyn(vals.GetValueOrDefault("Morale"));
-                                                bool isInjured = TvToBool(vals.GetValueOrDefault("IsInjured"));
-                                                long suspensions = TvToLong(vals.GetValueOrDefault("SuspensionsCount")) ?? 0;
-
-                                                int composure = OppositionHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("AttributeComposure")));
-                                                int bravery = OppositionHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("AttributeBravery")));
-                                                int concentration = OppositionHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("AttributeConcentration")));
-                                                int anticipation = OppositionHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("AttributeAnticipation")));
-                                                int pace = OppositionHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("AttributePace")));
-                                                int acceleration = OppositionHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("AttributeAcceleration")));
-                                                int finishing = OppositionHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("AttributeFinishing")));
-                                                int importantMatches = OppositionHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("ImportantMatches")));
-                                                int consistency = OppositionHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("Consistency")));
-                                                int dirtiness = OppositionHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("Dirtiness")));
-                                                int injuryProneness = OppositionHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("InjuryProneness")));
-
-                                                InteropReference injuryRef = null;
-                                                string syncInjText = isInjured
-                                                    ? ExtractSyncInjuryText(vals.GetValueOrDefault("CurrentInjury"), out injuryRef)
-                                                    : "";
-
-                                                Action<string> emitOppPlayer = injuryText =>
-                                                {
-                                                    var sb = new StringBuilder(512);
-                                                    sb.Append("{");
-                                                    sb.Append($"\"refKey\":{MiniJson.Esc(pRefKey)},");
-                                                    sb.Append($"\"uid\":{MiniJson.Num(uid)},");
-                                                    sb.Append($"\"name\":{MiniJson.Esc(name)},");
-                                                    sb.Append($"\"age\":{MiniJson.Num(age)},");
-                                                    sb.Append($"\"position\":{MiniJson.Esc(pos)},");
-                                                    sb.Append($"\"isGoalkeeper\":{(isGk ? "true" : "false")},");
-                                                    sb.Append($"\"ca\":{MiniJson.Num(ca)},");
-                                                    sb.Append($"\"pa\":{MiniJson.Num(pa)},");
-                                                    sb.Append($"\"condition\":{MiniJson.Num(condition)},");
-                                                    sb.Append($"\"sharpness\":{MiniJson.Num(sharpness)},");
-                                                    sb.Append($"\"fatigue\":{MiniJson.Num(fatigue)},");
-                                                    sb.Append($"\"morale\":{MiniJson.Num(morale)},");
-                                                    sb.Append($"\"moraleText\":{MiniJson.Esc(moraleText)},");
-                                                    sb.Append($"\"isInjured\":{(isInjured ? "true" : "false")},");
-                                                    sb.Append($"\"injuryText\":{MiniJson.Esc(injuryText ?? "")},");
-                                                    sb.Append($"\"suspensions\":{MiniJson.Num(suspensions)},");
-                                                    sb.Append($"\"composure\":{MiniJson.Num(composure)},");
-                                                    sb.Append($"\"bravery\":{MiniJson.Num(bravery)},");
-                                                    sb.Append($"\"concentration\":{MiniJson.Num(concentration)},");
-                                                    sb.Append($"\"anticipation\":{MiniJson.Num(anticipation)},");
-                                                    sb.Append($"\"pace\":{MiniJson.Num(pace)},");
-                                                    sb.Append($"\"acceleration\":{MiniJson.Num(acceleration)},");
-                                                    sb.Append($"\"finishing\":{MiniJson.Num(finishing)},");
-                                                    sb.Append($"\"importantMatches\":{MiniJson.Num(importantMatches)},");
-                                                    sb.Append($"\"consistency\":{MiniJson.Num(consistency)},");
-                                                    sb.Append($"\"dirtiness\":{MiniJson.Num(dirtiness)},");
-                                                    sb.Append($"\"injuryProneness\":{MiniJson.Num(injuryProneness)}");
-                                                    sb.Append("}");
-                                                    playerJsons[idx] = sb.ToString();
-                                                    partDone();
-                                                };
-
-                                                if (injuryRef != null)
-                                                {
-                                                    BindObjPropsWithContext(injuryRef, new List<string> { "InjuryDescription" }, 220, false, _cachedMgrRef, oppMainTeam, oppClubRef, (iv, ____) =>
-                                                    {
-                                                        string txt = syncInjText;
-                                                        try { txt = TvToStrOrDyn(iv.GetValueOrDefault("InjuryDescription")); } catch { }
-                                                        emitOppPlayer(txt);
-                                                    });
-                                                }
-                                                else
-                                                {
-                                                    emitOppPlayer(syncInjText);
-                                                }
-                                            }
-                                            catch (Exception ex)
-                                            {
-                                                Plugin.WriteLog($"HandleOpposition player[{idx}] error: {ex.Message}");
-                                                playerJsons[idx] = null;
+                                            if (Interlocked.Exchange(ref itemDone, 1) == 0)
                                                 partDone();
-                                            }
-                                        });
+                                        };
+
+                                        CaptureSaveGuid(pref);
+                                        if (useRamTurbo)
+                                        {
+                                            BindObjPropsWithContext(pref, liteProps, 550, false, _cachedMgrRef, oppMainTeam, oppClubRef, (vals, ___) =>
+                                            {
+                                                bool handedOff = false;
+                                                try
+                                                {
+                                                    long uid = TvToLong(vals.GetValueOrDefault("UniqueId")) ?? 0;
+                                                    int dbIdx = ExtractCategoryDbIndex(pref, EntityCategory.Person);
+                                                    if (_ramEngine != null && _ramEngine.IsReady && uid > 0
+                                                        && _ramEngine.TryReadOppositionPlayerRam(dbIdx, uid, out var ramSnap))
+                                                    {
+                                                        Interlocked.Increment(ref ramHits);
+                                                        handedOff = true;
+                                                        finishOppositionPlayer(idx, pref, vals, ramSnap, completeItem);
+                                                    }
+                                                    else
+                                                    {
+                                                        var fallbackProps = fullProps ?? (fullProps = new List<string>(OppositionHelper.OppositionPlayerProps));
+                                                        handedOff = true;
+                                                        BindObjPropsWithContext(pref, fallbackProps, 550, false, _cachedMgrRef, oppMainTeam, oppClubRef, (fVals, ____) =>
+                                                        {
+                                                            finishOppositionPlayer(idx, pref, fVals, null, completeItem);
+                                                        });
+                                                    }
+                                                }
+                                                catch (Exception ex)
+                                                {
+                                                    handedOff = false;
+                                                    Plugin.WriteLog($"HandleOpposition RAM player[{idx}] error: {ex.Message}");
+                                                    playerJsons[idx] = null;
+                                                }
+                                                finally
+                                                {
+                                                    if (!handedOff)
+                                                        completeItem();
+                                                }
+                                            });
+                                        }
+                                        else
+                                        {
+                                            BindObjPropsWithContext(pref, fullProps, 550, false, _cachedMgrRef, oppMainTeam, oppClubRef, (vals, ___) =>
+                                            {
+                                                finishOppositionPlayer(idx, pref, vals, null, completeItem);
+                                            });
+                                        }
                                     }
                                 }
                                 catch (Exception ex)

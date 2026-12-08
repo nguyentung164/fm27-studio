@@ -2624,6 +2624,7 @@ export const bridgeApi = {
       },
       count: typeof res.count === "number" ? res.count : players.length,
       players,
+      ramTurbo: res.ramTurbo,
       error: res.error,
     };
   },
