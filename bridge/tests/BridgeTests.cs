@@ -2749,6 +2749,37 @@ namespace BridgeTests
             Equal(14, mgrSnap.WorkingWithYoungsters, "Human Manager RAM Youngsters");
 
             Check(!engine.TryReadStaffCoachingRam(1, 910001, out _), "TryReadStaffCoachingRam rejects ActualPlayer (clean Native fallback)");
+
+            // 5. Human Manager locked-zero specialist fields in BOTH 'Sections' (sections=details) & 'StaffDetailsSections':
+            //    TryWriteField MUST short-circuit with human_manager_locked_zero, write 0 bytes, and NEVER quarantine!
+            engine.RamWritesDisabled = false;
+            mem.PutByteRaw(new IntPtr(mgrFull.ToInt64() + 0x31), 15); // Tactical Knowledge raw=15 while IGE reports 0
+            mem.PutByteRaw(new IntPtr(mgrFull.ToInt64() + 0x30), 15); // Physiotherapy raw=15 while IGE reports 0
+            mem.PutByteRaw(new IntPtr(mgrFull.ToInt64() + 0x3F), 15); // Sports Science raw=15 while IGE reports 0
+            mem.PutByteRaw(new IntPtr(mgrFull.ToInt64() + 0x41), 15); // Negotiating raw=15 while IGE reports 0
+
+            var hmSession = new EntitySession(99, "p_930003_db_3", null) { Category = EntityCategory.Person, Uid = 930003, DbIndex = 3 };
+            var fHmCa = new FieldRecord { OwnerSession = hmSession, SectionGroup = "Sections", PathLabel = "Năng lực", Name = "Năng lực hiện tại", Kind = "number", Value = "140" };
+            var fHmPa = new FieldRecord { OwnerSession = hmSession, SectionGroup = "Sections", PathLabel = "Năng lực", Name = "Tiềm năng", Kind = "number", Value = "190" };
+            var fHmTac = new FieldRecord { OwnerSession = hmSession, SectionGroup = "Sections", PathLabel = "Chỉ số > Chỉ số chính > Chỉ số chính > Kiến thức", Name = "Kiến thức chiến thuật", Kind = "number", Value = "0" };
+            var fHmPhy = new FieldRecord { OwnerSession = hmSession, SectionGroup = "Sections", PathLabel = "Chỉ số > Chỉ số chính > Chỉ số chính > Y tế", Name = "Vật lý trị liệu", Kind = "number", Value = "0" };
+            var fHmSci = new FieldRecord { OwnerSession = hmSession, SectionGroup = "Sections", PathLabel = "Sections", Name = "Khoa học thể thao", Kind = "number", Value = "0" };
+            var fHmNeg = new FieldRecord { OwnerSession = hmSession, SectionGroup = "Sections", PathLabel = "Chỉ số > Chỉ số chính > Chỉ số chính > Kiến thức", Name = "Đàm phán", Kind = "number", Value = "0" };
+            hmSession.SnapshotFields = new[] { fHmCa, fHmPa, fHmTac, fHmPhy, fHmSci, fHmNeg };
+
+            mem.ResetWriteCount();
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                Check(!engine.TryWriteField(fHmTac, "20", out var oTac) && oTac.FallbackReason == "human_manager_locked_zero", $"HumanMgr TacticalKnowledge blocked (attempt {attempt + 1})");
+                Check(!engine.TryWriteField(fHmPhy, "20", out var oPhy) && oPhy.FallbackReason == "human_manager_locked_zero", $"HumanMgr Physiotherapy blocked (attempt {attempt + 1})");
+                Check(!engine.TryWriteField(fHmSci, "20", out var oSci) && oSci.FallbackReason == "human_manager_locked_zero", $"HumanMgr SportsScience blocked (attempt {attempt + 1})");
+                Check(!engine.TryWriteField(fHmNeg, "20", out var oNeg) && oNeg.FallbackReason == "human_manager_locked_zero", $"HumanMgr Negotiating blocked (attempt {attempt + 1})");
+            }
+            Equal(0, mem.WriteOps, "0 RAM bytes written on Human Manager locked-zero fields");
+            Check(!engine.IsFieldQuarantined("staff_tactical_knowledge"), "TacticalKnowledge NEVER falsely quarantined");
+            Check(!engine.IsFieldQuarantined("staff_physiotherapy"), "Physiotherapy NEVER falsely quarantined");
+            Check(!engine.IsFieldQuarantined("staff_sports_science"), "SportsScience NEVER falsely quarantined");
+            Check(!engine.IsFieldQuarantined("staff_negotiating"), "Negotiating NEVER falsely quarantined");
         }
 
         private static void TestV633NativeReadGateAndBoundedWindow()

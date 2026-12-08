@@ -12361,10 +12361,19 @@ namespace FM27StudioBridge
                                                             if (r != null
                                                                 && !r.IsReadOnly
                                                                 && r.FieldRef != null
-                                                                && string.Equals(r.SectionGroup, "StaffDetailsSections", StringComparison.Ordinal)
+                                                                && (string.Equals(r.SectionGroup, "StaffDetailsSections", StringComparison.Ordinal)
+                                                                    || string.Equals(r.SectionGroup, "Sections", StringComparison.Ordinal))
                                                                 && r.Kind == "number"
                                                                 && WriteRefreshPathHelper.IsZeroNumericString(r.Value))
                                                             {
+                                                                // Immediate 0ms lock for FM27's 4 known Human Manager locked-zero specialist fields
+                                                                var hmSpec = RamFieldRegistry.Resolve(r.SectionGroup, r.PathLabel, r.Name, PersonRamClass.HumanNonPlayer);
+                                                                if (hmSpec != null && RamFieldRegistry.IsHumanManagerLockedZeroSpec(hmSpec))
+                                                                {
+                                                                    r.IsReadOnly = true;
+                                                                    Plugin.WriteLog($"HandleLoadEntity: marked Human Manager locked-zero field '{r.Name}' readOnly (group={r.SectionGroup}, val={r.Value})");
+                                                                    continue;
+                                                                }
                                                                 zeroStaffCandidates.Add(r);
                                                             }
                                                         }
@@ -15459,6 +15468,12 @@ namespace FM27StudioBridge
                     ScheduleDebouncedRamUiRefresh(rec.OwnerSession);
                 }
                 onDone(true, ramRes.WrittenValue, ramRes.DisplayValue, null, null);
+                return;
+            }
+
+            if (string.Equals(ramRes.FallbackReason, "human_manager_locked_zero", StringComparison.Ordinal))
+            {
+                onDone(false, "0", "0", $"FM27 khóa chỉ số '{rec.Name}' ở mức 0 trên HLV trưởng (chỉ đọc)", "write_rejected");
                 return;
             }
 

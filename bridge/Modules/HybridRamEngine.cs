@@ -2501,6 +2501,8 @@ namespace FM27StudioBridge
 
                     // Skip Human Manager locked-zero staff fields from fingerprint check (their RAM may differ from IGE's 0)
                     if (f.IsReadOnly && expectedVal == 0) continue;
+                    if (person.RamClass == PersonRamClass.HumanNonPlayer && RamFieldRegistry.IsHumanManagerLockedZeroSpec(spec))
+                        continue;
 
                     checkedCount++;
                     if (!TryReadDecodedValue(person, spec, out int liveVal))
@@ -2597,6 +2599,14 @@ namespace FM27StudioBridge
                 return false;
             }
             outcome.SpecKey = spec.CanonicalKey;
+
+            // Hard guard: FM27 locks 4 specialist staff attributes to 0 on Human Manager
+            // (NEVER touch RAM and NEVER increment global field quarantine mismatch streaks!)
+            if (person.RamClass == PersonRamClass.HumanNonPlayer && RamFieldRegistry.IsHumanManagerLockedZeroSpec(spec))
+            {
+                outcome.FallbackReason = "human_manager_locked_zero";
+                return false;
+            }
 
             // Per-field quarantine guard (0 bytes touched)
             if (IsFieldQuarantined(spec.CanonicalKey))
