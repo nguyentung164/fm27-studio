@@ -62,7 +62,7 @@ namespace FM27StudioBridge
             try
             {
                 AddComponent<BridgeBehaviour>();
-                WriteLog("BridgeBehaviour attached! API listening at http://127.0.0.1:27027/api/");
+                WriteLog("BridgeBehaviour attached! Initializing HTTP API at http://127.0.0.1:27027/api/...");
             }
             catch (Exception ex)
             {
@@ -4066,6 +4066,126 @@ namespace FM27StudioBridge
         }
     }
 
+    /// <summary>
+    /// Resilient HTTP listener bind coordinator.
+    /// If port 27027 is temporarily held at FM27 startup (e.g. a previous fm.exe is still exiting
+    /// or two instances briefly overlapped, causing HttpListenerException 183), automatically retries
+    /// on a gentle cadence (2s -&gt; 3s -&gt; 5s) with rate-limited logging until bound or stopped.
+    /// </summary>
+    internal sealed class HttpBindRetryCoordinator
+    {
+        private readonly Func<string> _tryStart;
+        private readonly Func<int, Action, Action> _scheduleDelayed;
+        private readonly Action<string> _log;
+        private readonly object _lock = new object();
+
+        private bool _started;
+        private bool _stopped;
+        private int _attempts;
+        private Action _cancelPending;
+
+        public bool IsStarted { get { lock (_lock) return _started; } }
+        public bool IsStopped { get { lock (_lock) return _stopped; } }
+        public int AttemptCount { get { lock (_lock) return _attempts; } }
+
+        public HttpBindRetryCoordinator(
+            Func<string> tryStart,
+            Func<int, Action, Action> scheduleDelayed,
+            Action<string> log = null)
+        {
+            _tryStart = tryStart ?? throw new ArgumentNullException(nameof(tryStart));
+            _scheduleDelayed = scheduleDelayed ?? throw new ArgumentNullException(nameof(scheduleDelayed));
+            _log = log;
+        }
+
+        public static int ComputeRetryDelayMs(int failedAttempt)
+        {
+            if (failedAttempt <= 1) return 2000;
+            if (failedAttempt <= 5) return 3000;
+            return 5000;
+        }
+
+        public static bool ShouldLogFailure(int failedAttempt)
+        {
+            return failedAttempt == 1 || failedAttempt == 5 || failedAttempt == 10 || (failedAttempt > 10 && failedAttempt % 20 == 0);
+        }
+
+        public bool TryStartOrScheduleRetry()
+        {
+            int attempt;
+            lock (_lock)
+            {
+                if (_started || _stopped) return _started;
+                _cancelPending = null;
+                _attempts++;
+                attempt = _attempts;
+            }
+
+            string error = null;
+            try
+            {
+                error = _tryStart();
+            }
+            catch (Exception ex)
+            {
+                error = $"{ex.GetType().Name}: {ex.Message}";
+            }
+
+            if (string.IsNullOrEmpty(error))
+            {
+                lock (_lock)
+                {
+                    _started = true;
+                    _cancelPending = null;
+                }
+                if (attempt > 1)
+                    _log?.Invoke($"[HttpBind] Recovered! HTTP API listening at http://127.0.0.1:27027/api/ after {attempt} attempts.");
+                else
+                    _log?.Invoke("HTTP API listening at http://127.0.0.1:27027/api/");
+                return true;
+            }
+
+            int delayMs = ComputeRetryDelayMs(attempt);
+            bool shouldSchedule;
+            lock (_lock)
+            {
+                shouldSchedule = !_started && !_stopped;
+            }
+            if (!shouldSchedule) return false;
+
+            if (ShouldLogFailure(attempt))
+            {
+                _log?.Invoke($"[HttpBind] Port 27027 unavailable on attempt #{attempt} ({error}); retrying every {delayMs / 1000}s until free...");
+            }
+
+            Action cancel = _scheduleDelayed(delayMs, () => TryStartOrScheduleRetry());
+            lock (_lock)
+            {
+                if (_started || _stopped)
+                {
+                    try { cancel?.Invoke(); } catch { }
+                }
+                else
+                {
+                    _cancelPending = cancel;
+                }
+            }
+            return false;
+        }
+
+        public void Stop()
+        {
+            Action cancel;
+            lock (_lock)
+            {
+                _stopped = true;
+                cancel = _cancelPending;
+                _cancelPending = null;
+            }
+            try { cancel?.Invoke(); } catch { }
+        }
+    }
+
     internal sealed class BindingScope
     {
         private readonly object _lock = new object();
@@ -5623,6 +5743,7 @@ namespace FM27StudioBridge
 
         private HttpListener _http;
         private Thread _httpThread;
+        private HttpBindRetryCoordinator _httpBindRetry;
         private volatile bool _running = true;
 
         private BindingSubsystem _bindings;
@@ -5845,8 +5966,16 @@ namespace FM27StudioBridge
                     TransientBindSlotPool.DefaultMaxConcurrent,
                     next => _mainQueue.Enqueue(next));
                 _ownerToken = new Il2CppSystem.Object();
-                StartHttpServer();
                 _ramEngine.WarmupInBackground();
+                _httpBindRetry = new HttpBindRetryCoordinator(
+                    StartHttpServer,
+                    (ms, cb) =>
+                    {
+                        var dt = RunDelayed(ms, cb);
+                        return () => { dt.Cancelled = true; };
+                    },
+                    Plugin.WriteLog);
+                _httpBindRetry.TryStartOrScheduleRetry();
             }
             catch (Exception ex) { Plugin.WriteLog("OnStart error: " + ex); }
         }
@@ -6153,6 +6282,7 @@ namespace FM27StudioBridge
         public void OnDestroy()
         {
             _running = false;
+            try { _httpBindRetry?.Stop(); } catch { }
             try { _http?.Stop(); } catch { }
             try { _http?.Close(); } catch { }
             DisposeAllSessions();
@@ -19784,13 +19914,25 @@ namespace FM27StudioBridge
         }
 
         // ==================== HTTP Server ====================
-        private void StartHttpServer()
+        private string StartHttpServer()
         {
-            _http = new HttpListener();
-            _http.Prefixes.Add("http://127.0.0.1:27027/");
-            _http.Start();
-            _httpThread = new Thread(HttpLoop) { IsBackground = true, Name = "FM27StudioHttp" };
-            _httpThread.Start();
+            if (!_running) return "bridge_stopped";
+            HttpListener listener = null;
+            try
+            {
+                listener = new HttpListener();
+                listener.Prefixes.Add("http://127.0.0.1:27027/");
+                listener.Start();
+                _http = listener;
+                _httpThread = new Thread(HttpLoop) { IsBackground = true, Name = "FM27StudioHttp" };
+                _httpThread.Start();
+                return null;
+            }
+            catch (Exception ex)
+            {
+                try { listener?.Close(); } catch { }
+                return $"{ex.GetType().Name}: {ex.Message}";
+            }
         }
 
         private void HttpLoop()

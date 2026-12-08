@@ -108,6 +108,7 @@ namespace BridgeTests
             TestV631FortressSafetyGuards();
             TestV632StaffAndOppositionRamReaders();
             TestV633NativeReadGateAndBoundedWindow();
+            TestHttpBindRetryCoordinator();
             TestGamePluginRealPeSelfResolution();
 
             Console.WriteLine($"BridgeTests summary: {_passed} passed, {_failed} failed (total {_passed + _failed})");
@@ -2964,6 +2965,106 @@ namespace BridgeTests
             Equal(16, bindPool.PeakActive, "Global transient bind peak NEVER exceeded 16");
             Equal(0, bindPool.ActiveCount, "TransientBindSlotPool active == 0 after drain");
             Equal(0, bindPool.QueuedCount, "TransientBindSlotPool queued == 0 after drain");
+        }
+
+        private static void TestHttpBindRetryCoordinator()
+        {
+            // 1. Delay schedule & log rate-limiting
+            Equal(2000, HttpBindRetryCoordinator.ComputeRetryDelayMs(1), "First failure retries in 2000ms");
+            Equal(3000, HttpBindRetryCoordinator.ComputeRetryDelayMs(2), "Attempt 2 retries in 3000ms");
+            Equal(3000, HttpBindRetryCoordinator.ComputeRetryDelayMs(5), "Attempt 5 retries in 3000ms");
+            Equal(5000, HttpBindRetryCoordinator.ComputeRetryDelayMs(6), "Attempt 6+ retries in 5000ms");
+            Check(HttpBindRetryCoordinator.ShouldLogFailure(1), "Logs attempt 1");
+            Check(!HttpBindRetryCoordinator.ShouldLogFailure(2), "Suppresses spam on attempt 2");
+            Check(!HttpBindRetryCoordinator.ShouldLogFailure(4), "Suppresses spam on attempt 4");
+            Check(HttpBindRetryCoordinator.ShouldLogFailure(5), "Logs attempt 5");
+            Check(HttpBindRetryCoordinator.ShouldLogFailure(10), "Logs attempt 10");
+            Check(!HttpBindRetryCoordinator.ShouldLogFailure(15), "Suppresses spam on attempt 15");
+            Check(HttpBindRetryCoordinator.ShouldLogFailure(20), "Logs attempt 20");
+
+            // 2. Immediate bind success on attempt 1
+            var logs1 = new List<string>();
+            int scheduled1 = 0;
+            var okCoord = new HttpBindRetryCoordinator(
+                () => null,
+                (ms, cb) => { scheduled1++; return () => { }; },
+                msg => logs1.Add(msg));
+            Check(okCoord.TryStartOrScheduleRetry(), "Immediate bind returns true");
+            Check(okCoord.IsStarted, "IsStarted == true on immediate bind");
+            Equal(1, okCoord.AttemptCount, "AttemptCount == 1");
+            Equal(0, scheduled1, "No retry scheduled when attempt 1 succeeds");
+            Equal(1, logs1.Count, "Single listening log emitted");
+            Check(logs1[0].Contains("HTTP API listening"), "Listening log mentions HTTP API");
+
+            // 3. Transient port 27027 conflict (error 183) -> recovers on attempt 4!
+            var logs2 = new List<string>();
+            var delays2 = new List<int>();
+            Action nextRetry = null;
+            int callNo = 0;
+            var retryCoord = new HttpBindRetryCoordinator(
+                () =>
+                {
+                    callNo++;
+                    if (callNo == 1) return "HttpListenerException: prefix conflict (183)";
+                    if (callNo == 2) throw new InvalidOperationException("still busy");
+                    if (callNo == 3) return "still busy 3";
+                    return null; // Port freed!
+                },
+                (ms, cb) =>
+                {
+                    delays2.Add(ms);
+                    nextRetry = cb;
+                    return () => { nextRetry = null; };
+                },
+                msg => logs2.Add(msg));
+
+            Check(!retryCoord.TryStartOrScheduleRetry(), "Attempt 1 fails cleanly");
+            Check(!retryCoord.IsStarted, "Not started after attempt 1");
+            Equal(1, delays2.Count, "1 retry scheduled");
+            Equal(2000, delays2[0], "First retry delay is 2000ms");
+            Equal(1, logs2.Count, "Attempt 1 failure logged once");
+
+            // Attempt 2 (throws exception) -> caught and rescheduled cleanly, no log spam
+            nextRetry();
+            Check(!retryCoord.IsStarted, "Not started after attempt 2");
+            Equal(3000, delays2[1], "Second retry delay is 3000ms");
+            Equal(1, logs2.Count, "Attempt 2 did not spam log");
+
+            // Attempt 3 -> fails cleanly, rescheduled, no log spam
+            nextRetry();
+            Check(!retryCoord.IsStarted, "Not started after attempt 3");
+            Equal(3000, delays2[2], "Third retry delay is 3000ms");
+            Equal(1, logs2.Count, "Attempt 3 did not spam log");
+
+            // Attempt 4 -> port freed, recovers!
+            nextRetry();
+            Check(retryCoord.IsStarted, "Recovered on attempt 4");
+            Equal(4, retryCoord.AttemptCount, "AttemptCount == 4");
+            Equal(2, logs2.Count, "Recovery logged once");
+            Check(logs2[1].Contains("Recovered"), "Recovery log mentions Recovered");
+
+            // Extra call after started is a no-op
+            Check(retryCoord.TryStartOrScheduleRetry(), "Subsequent call returns true immediately");
+            Equal(4, retryCoord.AttemptCount, "No extra bind attempt after started");
+
+            // 4. Stop() cancels pending retry and prevents stale callback execution
+            bool cancelInvoked = false;
+            Action staleCb = null;
+            int stopAttempts = 0;
+            var stopCoord = new HttpBindRetryCoordinator(
+                () => { stopAttempts++; return "busy"; },
+                (ms, cb) =>
+                {
+                    staleCb = cb;
+                    return () => { cancelInvoked = true; };
+                });
+            Check(!stopCoord.TryStartOrScheduleRetry(), "Initial attempt fails");
+            Equal(1, stopAttempts, "1 attempt made before Stop");
+            stopCoord.Stop();
+            Check(stopCoord.IsStopped, "IsStopped == true after Stop");
+            Check(cancelInvoked, "Stop invoked pending timer cancellation");
+            staleCb();
+            Equal(1, stopAttempts, "Stale callback after Stop did NOT trigger another bind attempt");
         }
 
         private static void TestGamePluginRealPeSelfResolution()
