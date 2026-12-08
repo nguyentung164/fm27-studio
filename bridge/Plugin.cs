@@ -6434,6 +6434,7 @@ namespace FM27StudioBridge
             _cachedTeamRef = null;
             _cachedClubRef = null;
             _cachedSearchRef = null;
+            _ramEngine?.InvalidateExtendedCaches();
             ClearCachedGameDateIso();
             _nationsCacheJson = null;
             _nationsCacheSaveGuid = 0;
@@ -6669,6 +6670,7 @@ namespace FM27StudioBridge
             _cachedTeamRef = null;
             _cachedClubRef = null;
             _cachedSearchRef = null;
+            _ramEngine?.InvalidateExtendedCaches();
             ClearCachedGameDateIso();
             // NEVER reset _fieldCounter, _tableCounter, _rowCounter or _entitySessionCounter so stale IDs never collide!
         }

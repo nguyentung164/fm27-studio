@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Building2,
   Check,
@@ -160,6 +160,7 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
   const [origValues, setOrigValues] = useState<Record<string, string>>({});
   const [lastElapsedMs, setLastElapsedMs] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  const tabSeqRef = useRef(0);
 
   const fetchTablesStatus = useCallback(async () => {
     if (!connected) return;
@@ -190,6 +191,7 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
   const handleReadEntity = useCallback(
     async (kind: ExtendedRamEntityKind, uidNum: number, label?: string, dbIdx?: number) => {
       if (!connected || !Number.isFinite(uidNum) || uidNum <= 0) return;
+      const reqSeq = tabSeqRef.current;
       setBusy(true);
       try {
         const items: ExtendedRamBatchItem[] = ENTITY_FIELDS[kind].map((f) => ({
@@ -205,6 +207,7 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
                 entityKind: kind,
                 items,
               });
+        if (tabSeqRef.current !== reqSeq) return;
         setLastElapsedMs(res.elapsedMs);
         if (res.ok && res.results.length > 0) {
           const nextVals: Record<string, string> = {};
@@ -227,9 +230,10 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
           );
         }
       } catch (e) {
+        if (tabSeqRef.current !== reqSeq) return;
         onToast("Lỗi đọc RAM Turbo", e instanceof Error ? e.message : String(e), "error");
       } finally {
-        setBusy(false);
+        if (tabSeqRef.current === reqSeq) setBusy(false);
       }
     },
     [connected, onToast]
@@ -249,6 +253,7 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
     if (!q && activeTab !== "stadium" && activeTab !== "competition" && activeTab !== "nation") {
       return;
     }
+    const reqSeq = tabSeqRef.current;
     setSearching(true);
     try {
       // 1. Nation tab: instant local filter over /api/nations (works in Vietnamese & English!)
@@ -256,6 +261,7 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
         let pool = nationsCache;
         if (!pool) {
           const nRes = await bridgeApi.getNations();
+          if (tabSeqRef.current !== reqSeq) return;
           if (nRes.ok && Array.isArray(nRes.nations) && nRes.nations.length > 0) {
             pool = nRes.nations.map((n) => ({
               refKey: n.refKey,
@@ -289,6 +295,7 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
       if (activeTab === "stadium" || activeTab === "competition") {
         try {
           const ramRes = await bridgeApi.ramSearchEntities(activeTab, q, 20);
+          if (tabSeqRef.current !== reqSeq) return;
           if (ramRes.ok && Array.isArray(ramRes.results)) {
             setSearchResults(ramRes.results);
             if (ramRes.results.length === 0) {
@@ -303,14 +310,16 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
 
       const tableType = ENTITY_TABLE_TYPE[activeTab];
       const res = await bridgeApi.searchDbRecords(tableType, q, 12);
+      if (tabSeqRef.current !== reqSeq) return;
       setSearchResults(res.results ?? []);
       if (!res.results || res.results.length === 0) {
         onToast("Không tìm thấy kết quả", `Từ khóa "${q}" không khớp bản ghi nào.`, "info");
       }
     } catch (e) {
+      if (tabSeqRef.current !== reqSeq) return;
       onToast("Lỗi tìm kiếm CSDL", e instanceof Error ? e.message : String(e), "error");
     } finally {
-      setSearching(false);
+      if (tabSeqRef.current === reqSeq) setSearching(false);
     }
   };
 
@@ -394,9 +403,12 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
   };
 
   const switchTab = (next: ExtendedRamEntityKind) => {
+    tabSeqRef.current += 1;
     setActiveTab(next);
     setSearchQuery("");
     setSearchResults([]);
+    setSearching(false);
+    setBusy(false);
     setFieldValues({});
     setOrigValues({});
     setLastElapsedMs(null);
@@ -509,12 +521,24 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
             />
             <button
               type="button"
-              disabled={!connected || searching || !searchQuery.trim()}
+              disabled={
+                !connected ||
+                searching ||
+                (!searchQuery.trim() &&
+                  activeTab !== "stadium" &&
+                  activeTab !== "competition" &&
+                  activeTab !== "nation")
+              }
               onClick={() => void handleSearchEntities()}
               className="btn-tonal h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45 shrink-0"
             >
               {searching ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
-              <span>Tìm</span>
+              <span>
+                {!searchQuery.trim() &&
+                (activeTab === "stadium" || activeTab === "competition" || activeTab === "nation")
+                  ? "Top 20"
+                  : "Tìm"}
+              </span>
             </button>
           </div>
 

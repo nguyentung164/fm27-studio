@@ -3530,6 +3530,41 @@ namespace BridgeTests
             Equal(200, (int)mem.ReadInt16(new IntPtr(ntcAddr + 0x86C)), "Mismatched RTTI left RAM untouched");
             mem.PutInt32(new IntPtr(ntcCol + 12), (int)layout.NationalTeamContainerTypeDescRva); // restore clean
 
+            // Corrupt BoolByte (0xB0 instead of 0/1) -> MUST REFUSE WRITE!
+            mem.WriteByte(new IntPtr(compAddr + 0xFB), 0xB0);
+            var badBoolSum = engine.ExecuteExtendedEntityBatch(ExtendedRamEntityKind.Competition, new List<ExtendedRamBatchRequestItem>
+            {
+                new ExtendedRamBatchRequestItem { Uid = 11, Field = "uses_extra_officials", Value = "true", Mode = "set" }
+            }, false);
+            Equal(0, badBoolSum.Applied, "Non-boolean raw byte (0xB0) refused BoolByte write");
+            Equal(0xB0, (int)mem.ReadByte(new IntPtr(compAddr + 0xFB)), "Corrupt BoolByte left untouched");
+            mem.WriteByte(new IntPtr(compAddr + 0xFB), 1);
+
+            // Verify Stadium capacity edit invalidates RAM name index metric immediately
+            Check(engine.TrySearchEntitiesInRam(ExtendedRamEntityKind.Stadium, "trafford", 5, out var stadPostHits, out _, out _)
+                && stadPostHits.Count == 1 && stadPostHits[0].Metric == 90000, "RAM Stadium search reflects updated capacity 90000");
+
+            // Verify 4KB page-boundary safety: Stadium record sitting only 0xC0 bytes before end of allocated region!
+            long tightPage = 0x300000000L;
+            mem.Allocate(tightPage, 0x1000, readOnly: false);
+            long edgeStadAddr = tightPage + 0x1000 - 0xC0; // only 0xC0 bytes readable before page end!
+            mem.PutInt32(new IntPtr(edgeStadAddr + 0x08), 0);
+            mem.PutInt32(new IntPtr(edgeStadAddr + 0x0C), 901);
+            PutSiCoreString(edgeStadAddr + 0x40, tightPage + 0x200, "Edge Arena");
+            mem.PutInt32(new IntPtr(edgeStadAddr + 0x7C), 55000);
+            mem.WriteByte(new IntPtr(edgeStadAddr + 0xB6), 0x01);
+            mem.PutInt64(new IntPtr(heap + 0x0900), edgeStadAddr); // swap stadium table entry[0] -> edgeStadAddr
+            engine.InvalidateExtendedCaches();
+            Check(engine.TrySearchEntitiesInRam(ExtendedRamEntityKind.Stadium, "edge", 5, out var edgeHits, out _, out _)
+                && edgeHits.Count == 1 && edgeHits[0].Uid == 901 && edgeHits[0].Metric == 55000, "Page-boundary Stadium (0xC0 from end) searchable in RAM");
+            var edgeRead = engine.ExecuteExtendedEntityBatch(ExtendedRamEntityKind.Stadium, new List<ExtendedRamBatchRequestItem>
+            {
+                new ExtendedRamBatchRequestItem { Uid = 901, Field = "capacity", Mode = "read" }
+            }, false);
+            Check(edgeRead.Ok && edgeRead.ReadCount == 1 && edgeRead.Results[0].Value == "55000", "Page-boundary Stadium readable via ExecuteExtendedEntityBatch");
+            mem.PutInt64(new IntPtr(heap + 0x0900), stadAddr); // restore original
+            engine.InvalidateExtendedCaches();
+
             // 3. NativeActionsHelper validators (A.2, A.3, A.4, A.5) + route gate
             Check(NativeActionsHelper.TryValidateTransferOp("immediate_transfer", out _), "Transfer op immediate_transfer");
             Check(NativeActionsHelper.TryValidateTransferOp("persuade_agent", out _), "Transfer op persuade_agent");

@@ -2048,6 +2048,7 @@ namespace FM27StudioBridge
                 _fieldMismatchStreaks.Clear();
                 _quarantinedFields.Clear();
             }
+            InvalidateExtendedCaches();
         }
 
         private void RecordFieldMismatch(string canonicalKey)

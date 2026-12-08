@@ -631,7 +631,7 @@ namespace FM27StudioBridge
             }
 
             IntPtr ptr = _mem.ReadPtr(slot);
-            if (ptr == IntPtr.Zero || !_mem.IsReadable(ptr, 0x100))
+            if (ptr == IntPtr.Zero || !_mem.IsReadable(ptr, 0x20))
             {
                 error = "entity_ptr_null_or_unreadable";
                 return false;
@@ -648,7 +648,7 @@ namespace FM27StudioBridge
                     if (_mem.IsReadable(retrySlot, 8))
                     {
                         IntPtr retryPtr = _mem.ReadPtr(retrySlot);
-                        if (retryPtr != IntPtr.Zero && _mem.IsReadable(retryPtr, 0x100))
+                        if (retryPtr != IntPtr.Zero && _mem.IsReadable(retryPtr, 0x20))
                         {
                             int rIdx = _mem.ReadInt32(new IntPtr(retryPtr.ToInt64() + ExtendedRamFieldRegistry.RecordDbIndexOffset));
                             long rUid = _mem.ReadUInt32(new IntPtr(retryPtr.ToInt64() + ExtendedRamFieldRegistry.RecordUniqueIdOffset));
@@ -1007,6 +1007,11 @@ namespace FM27StudioBridge
             }
 
             int livePre = ReadExtendedRawValue(fieldAddr, spec);
+            if (spec.ValueType == ExtendedRamValueType.BoolByte && _mem.ReadByte(fieldAddr) > 1)
+            {
+                outcome.FallbackReason = $"live_bool_byte_invalid({spec.Key}=0x{_mem.ReadByte(fieldAddr):X2})";
+                return false;
+            }
             if (!ExtendedRamFieldRegistry.IsLivePreValueSaneForWrite(spec, livePre))
             {
                 outcome.FallbackReason = $"live_pre_value_out_of_sanity_domain({spec.Key}={livePre})";
@@ -1182,6 +1187,14 @@ namespace FM27StudioBridge
                 }
 
                 // Hard Pre-Write Domain Sanity Gate: NEVER overwrite unexpected bytes (e.g. pointer bytes across future FM patches)
+                if (spec.ValueType == ExtendedRamValueType.BoolByte && _mem.ReadByte(fieldAddr) > 1)
+                {
+                    res.FallbackNeeded = true;
+                    res.Error = $"live_bool_byte_invalid({spec.Key}=0x{_mem.ReadByte(fieldAddr):X2})";
+                    summary.FallbackNeeded++;
+                    summary.Results.Add(res);
+                    continue;
+                }
                 if (!ExtendedRamFieldRegistry.IsLivePreValueSaneForWrite(spec, livePre))
                 {
                     res.FallbackNeeded = true;
@@ -1270,6 +1283,11 @@ namespace FM27StudioBridge
                 }
 
                 Interlocked.Increment(ref _writesCount);
+                if ((kind == ExtendedRamEntityKind.Stadium && spec.Key == "capacity")
+                    || (kind == ExtendedRamEntityKind.Competition && spec.Key == "reputation"))
+                {
+                    lock (_extNameIndexLock) { _extNameIndices.Remove(kind); }
+                }
                 res.Ok = true;
                 res.Written = true;
                 res.Value = livePost.ToString(CultureInfo.InvariantCulture);
@@ -1397,6 +1415,12 @@ namespace FM27StudioBridge
         private readonly Dictionary<ExtendedRamEntityKind, RamEntityNameIndex> _extNameIndices =
             new Dictionary<ExtendedRamEntityKind, RamEntityNameIndex>();
 
+        public void InvalidateExtendedCaches()
+        {
+            lock (_extUidCacheLock) { _extUidCaches.Clear(); }
+            lock (_extNameIndexLock) { _extNameIndices.Clear(); }
+        }
+
         internal static bool TryReadSiCoreString(ILiveRamAccessor mem, IntPtr strFieldAddr, byte[] scratchBuf, out string text)
         {
             text = "";
@@ -1513,13 +1537,14 @@ namespace FM27StudioBridge
                 long baseAddr = beginPtr.ToInt64();
                 int metricOff = kind == ExtendedRamEntityKind.Stadium ? 0x7C : 0x188;
                 bool metricInt32 = kind == ExtendedRamEntityKind.Stadium;
+                int minRecBytes = kind == ExtendedRamEntityKind.Stadium ? 0x80 : 0x18A;
 
                 for (int i = 0; i < count; i++)
                 {
                     IntPtr slot = new IntPtr(baseAddr + (long)i * 8L);
                     if (!fastMem.IsReadable(slot, 8)) continue;
                     IntPtr recPtr = fastMem.ReadPtr(slot);
-                    if (recPtr == IntPtr.Zero || !fastMem.IsReadable(recPtr, 0x190)) continue;
+                    if (recPtr == IntPtr.Zero || !fastMem.IsReadable(recPtr, minRecBytes)) continue;
                     int recDbIdx = fastMem.ReadInt32(new IntPtr(recPtr.ToInt64() + ExtendedRamFieldRegistry.RecordDbIndexOffset));
                     if (recDbIdx != i) continue;
                     long recUid = fastMem.ReadUInt32(new IntPtr(recPtr.ToInt64() + ExtendedRamFieldRegistry.RecordUniqueIdOffset));
