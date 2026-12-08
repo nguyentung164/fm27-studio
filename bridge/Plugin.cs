@@ -5993,6 +5993,7 @@ namespace FM27StudioBridge
                 case "/api/store":
                 case "/api/club/extras":
                 case "/api/ram/tables/status":
+                case "/api/ram/entity/search":
                     return true;
                 default:
                     return false;
@@ -11479,6 +11480,14 @@ namespace FM27StudioBridge
 
             EnsureSaveGuidThen(() =>
             {
+                // Fast ~2-5ms C++ RAM search across ALL 28,533 stadiums (and empty-query competitions sorted by reputation)
+                if (tableType == (int)DatabaseTableType.Stadium
+                    || (tableType == (int)DatabaseTableType.Comp && string.IsNullOrEmpty(q)))
+                {
+                    if (TryServeDbSearchFromRam(tableType, q, limit, onDone))
+                        return;
+                }
+
                 // Empty query: fast bounded wave scan so picker opens pre-populated immediately!
                 if (string.IsNullOrEmpty(q))
                 {
@@ -20611,6 +20620,10 @@ namespace FM27StudioBridge
                                     break;
                                 case "/api/ram/entity/batch":
                                     HandleRamEntityBatch(body, done);
+                                    break;
+                                case "/api/ram/entity/search":
+                                    int ramSrchLim = int.TryParse(qs["limit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int rsl) ? rsl : 25;
+                                    HandleRamEntitySearch(qs["kind"] ?? qs["entityKind"] ?? "", qs["q"] ?? qs["query"] ?? "", ramSrchLim, done);
                                     break;
                                 case "/api/ram/person/extended":
                                     HandleRamPersonExtended(body, done);

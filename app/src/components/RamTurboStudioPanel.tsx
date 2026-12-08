@@ -118,7 +118,7 @@ const ENTITY_FIELDS: Record<ExtendedRamEntityKind, FieldMeta[]> = {
     { key: "undersoil_heating", label: "Sưởi mặt sân (Undersoil Heating)", min: 0, max: 1, kind: "bool" },
   ],
   competition: [
-    { key: "reputation", label: "Danh tiếng giải đấu (0–10000)", min: 0, max: 10000 },
+    { key: "reputation", label: "Danh tiếng giải đấu (0–200)", min: 0, max: 200 },
     { key: "crowd_tendencies", label: "Xu hướng khán giả (0–1000)", min: 0, max: 1000 },
     { key: "overridden_sub_rules", label: "Luật thay người (-1..12)", min: -1, max: 12 },
     { key: "uses_extra_officials", label: "Dùng trọng tài phụ", min: 0, max: 1, kind: "bool" },
@@ -149,6 +149,7 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<DbSearchResult[]>([]);
   const [searching, setSearching] = useState(false);
+  const [nationsCache, setNationsCache] = useState<DbSearchResult[] | null>(null);
 
   const [uidInput, setUidInput] = useState<string>(
     activeClubUid && activeClubUid > 0 ? String(activeClubUid) : ""
@@ -234,12 +235,72 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
     [connected, onToast]
   );
 
+  const foldVi = (s: string) =>
+    s
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/đ/g, "d")
+      .replace(/Đ/g, "d")
+      .toLowerCase();
+
   const handleSearchEntities = async () => {
     if (!connected || searching) return;
     const q = searchQuery.trim();
-    if (!q) return;
+    if (!q && activeTab !== "stadium" && activeTab !== "competition" && activeTab !== "nation") {
+      return;
+    }
     setSearching(true);
     try {
+      // 1. Nation tab: instant local filter over /api/nations (works in Vietnamese & English!)
+      if (activeTab === "nation") {
+        let pool = nationsCache;
+        if (!pool) {
+          const nRes = await bridgeApi.getNations();
+          if (nRes.ok && Array.isArray(nRes.nations) && nRes.nations.length > 0) {
+            pool = nRes.nations.map((n) => ({
+              refKey: n.refKey,
+              uid: n.uid,
+              dbIndex: n.dbIndex,
+              name: n.name,
+              tableType: 10,
+            }));
+            setNationsCache(pool);
+          }
+        }
+        if (pool && pool.length > 0) {
+          const qFold = foldVi(q);
+          const filtered = qFold
+            ? pool.filter(
+                (n) =>
+                  foldVi(n.name).includes(qFold) ||
+                  (n.uid !== undefined && String(n.uid).includes(q))
+              )
+            : pool;
+          const top = filtered.slice(0, 20);
+          setSearchResults(top);
+          if (top.length === 0) {
+            onToast("Không tìm thấy quốc gia", `Từ khóa "${q}" không khớp bản ghi nào.`, "info");
+          }
+          return;
+        }
+      }
+
+      // 2. Stadium & Competition tabs: instant ~2-5ms C++ RAM full-table search across all 28k+ stadiums / 8k+ comps!
+      if (activeTab === "stadium" || activeTab === "competition") {
+        try {
+          const ramRes = await bridgeApi.ramSearchEntities(activeTab, q, 20);
+          if (ramRes.ok && Array.isArray(ramRes.results)) {
+            setSearchResults(ramRes.results);
+            if (ramRes.results.length === 0) {
+              onToast("Không tìm thấy kết quả", `Từ khóa "${q}" không khớp bản ghi nào.`, "info");
+            }
+            return;
+          }
+        } catch {
+          // fall through to standard db-search
+        }
+      }
+
       const tableType = ENTITY_TABLE_TYPE[activeTab];
       const res = await bridgeApi.searchDbRecords(tableType, q, 12);
       setSearchResults(res.results ?? []);
@@ -653,14 +714,14 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
                   void executeRamItems(
                     "competition",
                     uidNum,
-                    [{ uid: uidNum, field: "reputation", mode: "set", value: 10000 }],
-                    "Danh tiếng giải đấu 10.000"
+                    [{ uid: uidNum, field: "reputation", mode: "set", value: 200 }],
+                    "Danh tiếng giải đấu Max 200"
                   )
                 }
                 className="btn-tonal h-7 px-2.5 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
               >
                 <Trophy className="w-3 h-3 text-amber-400" />
-                <span>Danh tiếng Max 10.000</span>
+                <span>Danh tiếng Max 200</span>
               </button>
             )}
 

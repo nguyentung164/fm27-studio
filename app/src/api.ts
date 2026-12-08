@@ -38,6 +38,7 @@ import type {
   RamDirectBatchItemResult,
   RamDirectBatchMode,
   RamDirectBatchResponse,
+  RamEntitySearchResponse,
   RamTablesStatusResponse,
   RawEditorTableDetail,
   RawEntityResponse,
@@ -3553,6 +3554,19 @@ export const bridgeApi = {
   // ---- v7.0 Extended Multi-Table RAM Turbo (Part B) ----
   getRamTablesStatus: async (): Promise<RamTablesStatusResponse> => {
     return fetchJson<RamTablesStatusResponse>("/api/ram/tables/status");
+  },
+
+  ramSearchEntities: async (
+    kind: "stadium" | "competition",
+    query: string,
+    limit = 25
+  ): Promise<RamEntitySearchResponse> => {
+    const qs = new URLSearchParams({
+      kind,
+      q: query ?? "",
+      limit: String(limit),
+    });
+    return fetchJson<RamEntitySearchResponse>(`/api/ram/entity/search?${qs.toString()}`);
   },
 
   ramEntityBatch: async (params: {

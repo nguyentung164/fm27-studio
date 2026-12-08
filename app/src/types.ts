@@ -1234,6 +1234,22 @@ export interface ExtendedRamBatchResponse {
   results: ExtendedRamBatchItemResult[];
 }
 
+export interface RamEntitySearchHit extends DbSearchResult {
+  metric?: number;
+}
+
+export interface RamEntitySearchResponse {
+  ok: boolean;
+  engine: string;
+  entityKind: string;
+  tableType?: number;
+  query: string;
+  elapsedMs?: number;
+  count: number;
+  results: RamEntitySearchHit[];
+  error?: string;
+}
+
 export type TransferActionOp =
   | "immediate_transfer"
   | "auto_extend_contract"

@@ -48,6 +48,25 @@ describe("v7.0 Extended RAM Turbo & Native Actions (A.2–A.5 + Part B) API cont
     expect(fetchMock.mock.calls[0][0]).toContain("/api/ram/tables/status");
   });
 
+  it("calls GET /api/ram/entity/search for stadium & competition full-table RAM search", async () => {
+    mockJsonOk({
+      ok: true,
+      engine: "ram",
+      entityKind: "stadium",
+      tableType: 21,
+      query: "Old Trafford",
+      elapsedMs: 3,
+      count: 1,
+      results: [
+        { refKey: "db_21_900_12", uid: 900, dbIndex: 12, tableType: 21, name: "Old Trafford", metric: 74310 },
+      ],
+    });
+    const res = await bridgeApi.ramSearchEntities("stadium", "Old Trafford", 20);
+    expect(res.ok).toBe(true);
+    expect(res.results[0]?.name).toBe("Old Trafford");
+    expect(fetchMock.mock.calls[0][0]).toContain("/api/ram/entity/search?kind=stadium&q=Old+Trafford&limit=20");
+  });
+
   it("calls POST /api/ram/entity/batch with items[], stringified values, expectedSaveGuid, and records ramTurbo telemetry", async () => {
     mockJsonOk({
       ok: true,

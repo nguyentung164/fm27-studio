@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Threading;
+using FM.UI;
 
 namespace FM27StudioBridge
 {
@@ -22,7 +23,10 @@ namespace FM27StudioBridge
         EntityDirect = 0,
         ClubFinancePtr = 1,
         MainTeamPtr = 2,
-        ActualPersonSubObj = 3
+        ActualPersonSubObj = 3,
+        ClubExtraPtr = 4,
+        NationContainerPtr = 5,
+        NationContainerMainTeamPtr = 6
     }
 
     internal enum ExtendedRamValueType
@@ -127,13 +131,20 @@ namespace FM27StudioBridge
         // Verified pointer offsets from game_plugin.dll disassembly (FM27):
         // - DATABASE_RECORD header: +0x08 int32 DbIndex, +0x0C int32 UniqueId
         // - CLUB: +0x18..+0x20 std::vector<TEAM*> (mainTeamPtr + 0xA8 = int16 Reputation)
-        //         +0x150 CLUB_FINANCE*
-        // - NATION: +0x18..+0x20 std::vector<TEAM*> (mainTeamPtr + 0xA8 = int16 Reputation)
+        //         +0x100 CLUB_EXTRA* (non-virtual sub-struct holding facilities +0x120..+0x12D; CLUB_LOG_1 caller @0x01173F7D)
+        //         +0x150 CLUB_FINANCE* (RTTI .?AVCLUB_FINANCE@db@@)
+        // - NATION: +0x108 NATIONAL_TEAM_CONTAINER* (RTTI .?AVNATIONAL_TEAM_CONTAINER@db@@; NATION::SetProperty @0x0120E9D9)
+        //           ntc + 0x18..+0x20 std::vector<TEAM*> (mainTeamPtr + 0xA8 = int16 Reputation)
+        //           ntc + 0x86C..+0x88A (youth_rating, game_importance, fifa_full_member, fa_financial_power, state_of_development)
+        // - STADIUM / COMP: +0x40 sicore::STRING* (ptr-4 = refCount, ptr+0 = int32 byteLen, ptr+4 = UTF-8 bytes)
         public const int RecordDbIndexOffset = 0x08;
         public const int RecordUniqueIdOffset = 0x0C;
         public const int EntityTeamsVecBeginOffset = 0x18;
         public const int EntityTeamsVecEndOffset = 0x20;
+        public const int EntityNameStringPtrOffset = 0x40;
         public const int TeamReputationOffset = 0xA8;
+        public const int ClubExtraPtrOffset = 0x100;
+        public const int NationTeamContainerPtrOffset = 0x108;
         public const int ClubFinancePtrOffset = 0x150;
 
         // Verified ACTUAL_PERSON subobject field offsets (resolved via vbptr + vbtable[2]):
@@ -177,33 +188,33 @@ namespace FM27StudioBridge
                 "sugardaddy", "ông bầu", "sugar daddy");
             Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Club, "corporate_facilities", ExtendedRamFieldTarget.ClubFinancePtr, 0x8AD, ExtendedRamValueType.SByte, 1, 20),
                 "corporatefacilities", "cơ sở thương mại", "corporate facilities");
-            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Club, "training_facilities", ExtendedRamFieldTarget.EntityDirect, 0x120, ExtendedRamValueType.SByte, 1, 20),
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Club, "training_facilities", ExtendedRamFieldTarget.ClubExtraPtr, 0x120, ExtendedRamValueType.SByte, 1, 20),
                 "training", "trainingfacilities", "cơ sở tập luyện", "training facilities");
-            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Club, "club_morale", ExtendedRamFieldTarget.EntityDirect, 0x121, ExtendedRamValueType.SByte, 1, 20),
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Club, "club_morale", ExtendedRamFieldTarget.ClubExtraPtr, 0x121, ExtendedRamValueType.SByte, 1, 20),
                 "morale", "clubmorale", "tinh thần câu lạc bộ", "club morale");
-            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Club, "youth_facilities", ExtendedRamFieldTarget.EntityDirect, 0x12B, ExtendedRamValueType.SByte, 1, 20),
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Club, "youth_facilities", ExtendedRamFieldTarget.ClubExtraPtr, 0x12B, ExtendedRamValueType.SByte, 1, 20),
                 "youthfacilities", "cơ sở đào tạo trẻ", "youth facilities");
-            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Club, "junior_coaching", ExtendedRamFieldTarget.EntityDirect, 0x12C, ExtendedRamValueType.SByte, 1, 20),
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Club, "junior_coaching", ExtendedRamFieldTarget.ClubExtraPtr, 0x12C, ExtendedRamValueType.SByte, 1, 20),
                 "youth_coaching", "juniorcoaching", "huấn luyện trẻ", "junior coaching");
-            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Club, "youth_recruitment", ExtendedRamFieldTarget.EntityDirect, 0x12D, ExtendedRamValueType.SByte, 1, 20),
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Club, "youth_recruitment", ExtendedRamFieldTarget.ClubExtraPtr, 0x12D, ExtendedRamValueType.SByte, 1, 20),
                 "youthrecruitment", "tuyển trạch trẻ", "tuyển mộ trẻ", "youth recruitment");
             Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Club, "world_reputation", ExtendedRamFieldTarget.EntityDirect, 0x166, ExtendedRamValueType.Int16, 0, 10000),
                 "worldreputation", "danh tiếng thế giới", "world reputation");
             Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Club, "reputation", ExtendedRamFieldTarget.MainTeamPtr, TeamReputationOffset, ExtendedRamValueType.Int16, 0, 10000),
                 "club_reputation", "danh tiếng", "danh tiếng câu lạc bộ", "club reputation");
 
-            // ---- 2. NATION (6 disassembly-verified fields) ----
-            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "youth_rating", ExtendedRamFieldTarget.EntityDirect, 0x86C, ExtendedRamValueType.Int16, 1, 200),
+            // ---- 2. NATION via NATIONAL_TEAM_CONTAINER* at *(NATION+0x108) (6 disassembly-verified fields) ----
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "youth_rating", ExtendedRamFieldTarget.NationContainerPtr, 0x86C, ExtendedRamValueType.Int16, 1, 200),
                 "youthrating", "chỉ số đào tạo trẻ", "youth rating");
-            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "reputation", ExtendedRamFieldTarget.MainTeamPtr, TeamReputationOffset, ExtendedRamValueType.Int16, 0, 10000),
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "reputation", ExtendedRamFieldTarget.NationContainerMainTeamPtr, TeamReputationOffset, ExtendedRamValueType.Int16, 0, 10000),
                 "nation_reputation", "danh tiếng", "danh tiếng quốc gia", "nation reputation");
-            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "game_importance", ExtendedRamFieldTarget.EntityDirect, 0x87D, ExtendedRamValueType.Byte, 0, 4),
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "game_importance", ExtendedRamFieldTarget.NationContainerPtr, 0x87D, ExtendedRamValueType.Byte, 0, 4),
                 "gameimportance", "tầm quan trọng bóng đá", "game importance");
-            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "fifa_full_member", ExtendedRamFieldTarget.EntityDirect, 0x87F, ExtendedRamValueType.BoolByte, 0, 1),
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "fifa_full_member", ExtendedRamFieldTarget.NationContainerPtr, 0x87F, ExtendedRamValueType.BoolByte, 0, 1),
                 "fifafullmember", "thành viên fifa", "fifa full member");
-            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "fa_financial_power", ExtendedRamFieldTarget.EntityDirect, 0x883, ExtendedRamValueType.Byte, 0, 20),
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "fa_financial_power", ExtendedRamFieldTarget.NationContainerPtr, 0x883, ExtendedRamValueType.Byte, 0, 20),
                 "fafinancialpower", "tiềm lực tài chính liên đoàn", "fa financial power");
-            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "state_of_development", ExtendedRamFieldTarget.EntityDirect, 0x88A, ExtendedRamValueType.Byte, 0, 3),
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "state_of_development", ExtendedRamFieldTarget.NationContainerPtr, 0x88A, ExtendedRamValueType.Byte, 0, 3),
                 "stateofdevelopment", "mức độ phát triển", "state of development");
 
             // ---- 3. STADIUM (6 disassembly-verified fields) ----
@@ -220,8 +231,8 @@ namespace FM27StudioBridge
             Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Stadium, "undersoil_heating", ExtendedRamFieldTarget.EntityDirect, 0xB6, ExtendedRamValueType.BoolBit, 0, 1, 0x02),
                 "undersoilheating", "sưởi mặt sân", "undersoil heating");
 
-            // ---- 4. COMPETITION (5 disassembly-verified fields) ----
-            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Competition, "reputation", ExtendedRamFieldTarget.EntityDirect, 0x188, ExtendedRamValueType.Int16, 0, 10000),
+            // ---- 4. COMPETITION (5 disassembly-verified fields; reputation scale is 0..200 in FM!) ----
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Competition, "reputation", ExtendedRamFieldTarget.EntityDirect, 0x188, ExtendedRamValueType.Int16, 0, 200),
                 "comp_reputation", "danh tiếng", "danh tiếng giải đấu", "competition reputation");
             Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Competition, "crowd_tendencies", ExtendedRamFieldTarget.EntityDirect, 0x160, ExtendedRamValueType.UInt16, 0, 1000),
                 "crowdtendencies", "xu hướng khán giả", "crowd tendencies");
@@ -329,6 +340,40 @@ namespace FM27StudioBridge
             if (requested < spec.MinValue) return spec.MinValue;
             if (requested > spec.MaxValue) return spec.MaxValue;
             return requested;
+        }
+
+        // Hard pre-write domain sanity guard: refuses RAM mutation if the existing live value
+        // sits wildly outside the field's sane domain (prevents ever overwriting a shifted pointer/field).
+        public static bool IsLivePreValueSaneForWrite(ExtendedRamFieldSpec spec, int livePre)
+        {
+            if (spec == null) return false;
+            switch (spec.ValueType)
+            {
+                case ExtendedRamValueType.BoolBit:
+                case ExtendedRamValueType.BoolByte:
+                    return livePre == 0 || livePre == 1;
+                case ExtendedRamValueType.SByte:
+                case ExtendedRamValueType.Byte:
+                    // Allow small game sentinel values like 0 or -1 for 1..20 ratings, never pointer garbage like -80 / 127
+                    return livePre >= spec.MinValue - 2 && livePre <= spec.MaxValue + 2;
+                case ExtendedRamValueType.Int16:
+                case ExtendedRamValueType.UInt16:
+                {
+                    int slack = spec.MaxValue <= 500 ? 20 : 250;
+                    int lo = Math.Max(short.MinValue, spec.MinValue - slack);
+                    int hi = spec.MaxValue + slack;
+                    if (spec.Key == "dob_year") { lo = 1850; hi = 2200; }
+                    return livePre >= lo && livePre <= hi;
+                }
+                case ExtendedRamValueType.Int32:
+                {
+                    if (spec.EntityKind == ExtendedRamEntityKind.Stadium)
+                        return livePre >= -1 && livePre <= 500_000;
+                    return livePre >= -2_000_000_000 && livePre <= 2_000_000_000;
+                }
+                default:
+                    return true;
+            }
         }
     }
 
@@ -751,23 +796,46 @@ namespace FM27StudioBridge
                         : FailAddr("club_finance_field_unreadable", out error);
                 }
 
-                case ExtendedRamFieldTarget.MainTeamPtr:
+                case ExtendedRamFieldTarget.ClubExtraPtr:
                 {
-                    IntPtr vecSlot = new IntPtr(baseEntityPtr.ToInt64() + ExtendedRamFieldRegistry.EntityTeamsVecBeginOffset);
-                    if (!_mem.IsReadable(vecSlot, 16)) return FailAddr("teams_vec_unreadable", out error);
-                    IntPtr vecBegin = _mem.ReadPtr(vecSlot);
-                    IntPtr vecEnd = _mem.ReadPtr(new IntPtr(baseEntityPtr.ToInt64() + ExtendedRamFieldRegistry.EntityTeamsVecEndOffset));
-                    long span = vecEnd.ToInt64() - vecBegin.ToInt64();
-                    if (vecBegin == IntPtr.Zero || span < 8 || (span & 7L) != 0 || span > 64 * 8)
-                        return FailAddr("teams_vec_empty_or_invalid", out error);
-                    if (!_mem.IsReadable(vecBegin, 8)) return FailAddr("main_team_slot_unreadable", out error);
-                    IntPtr teamPtr = _mem.ReadPtr(vecBegin);
-                    if (teamPtr == IntPtr.Zero) return FailAddr("main_team_null", out error);
-                    fieldAddr = new IntPtr(teamPtr.ToInt64() + spec.Offset);
+                    IntPtr ptrSlot = new IntPtr(baseEntityPtr.ToInt64() + ExtendedRamFieldRegistry.ClubExtraPtrOffset);
+                    if (!_mem.IsReadable(ptrSlot, 8)) return FailAddr("club_extra_slot_unreadable", out error);
+                    IntPtr extraPtr = _mem.ReadPtr(ptrSlot);
+                    if (extraPtr == IntPtr.Zero || !_mem.IsReadable(extraPtr, 0x130))
+                        return FailAddr("club_extra_ptr_null_or_unreadable", out error);
+                    // Structural cluster sanity check on non-virtual CLUB_EXTRA:
+                    // Verify facility bytes (+0x120, +0x12B, +0x12C, +0x12D) are sane signed ratings (-1..25), never heap pointers!
+                    sbyte tr = (sbyte)_mem.ReadByte(new IntPtr(extraPtr.ToInt64() + 0x120));
+                    sbyte yf = (sbyte)_mem.ReadByte(new IntPtr(extraPtr.ToInt64() + 0x12B));
+                    sbyte jc = (sbyte)_mem.ReadByte(new IntPtr(extraPtr.ToInt64() + 0x12C));
+                    sbyte yr = (sbyte)_mem.ReadByte(new IntPtr(extraPtr.ToInt64() + 0x12D));
+                    if (tr < -1 || tr > 25 || yf < -1 || yf > 25 || jc < -1 || jc > 25 || yr < -1 || yr > 25)
+                        return FailAddr($"club_extra_cluster_sanity_failed(tr={tr},yf={yf},jc={jc},yr={yr})", out error);
+                    fieldAddr = new IntPtr(extraPtr.ToInt64() + spec.Offset);
                     return _mem.IsReadable(fieldAddr, spec.ByteWidth)
                         ? true
-                        : FailAddr("main_team_field_unreadable", out error);
+                        : FailAddr("club_extra_field_unreadable", out error);
                 }
+
+                case ExtendedRamFieldTarget.NationContainerPtr:
+                {
+                    if (!TryResolveNationContainerPtr(baseEntityPtr, out IntPtr ntcPtr, out error))
+                        return false;
+                    fieldAddr = new IntPtr(ntcPtr.ToInt64() + spec.Offset);
+                    return _mem.IsReadable(fieldAddr, spec.ByteWidth)
+                        ? true
+                        : FailAddr("nation_container_field_unreadable", out error);
+                }
+
+                case ExtendedRamFieldTarget.NationContainerMainTeamPtr:
+                {
+                    if (!TryResolveNationContainerPtr(baseEntityPtr, out IntPtr ntcPtr, out error))
+                        return false;
+                    return TryResolveMainTeamFieldAddress(ntcPtr, spec, out fieldAddr, out error);
+                }
+
+                case ExtendedRamFieldTarget.MainTeamPtr:
+                    return TryResolveMainTeamFieldAddress(baseEntityPtr, spec, out fieldAddr, out error);
 
                 case ExtendedRamFieldTarget.ActualPersonSubObj:
                 {
@@ -782,6 +850,42 @@ namespace FM27StudioBridge
                 default:
                     return FailAddr("unknown_target", out error);
             }
+        }
+
+        private bool TryResolveNationContainerPtr(IntPtr nationPtr, out IntPtr ntcPtr, out string error)
+        {
+            ntcPtr = IntPtr.Zero;
+            error = "";
+            IntPtr ptrSlot = new IntPtr(nationPtr.ToInt64() + ExtendedRamFieldRegistry.NationTeamContainerPtrOffset);
+            if (!_mem.IsReadable(ptrSlot, 8)) return FailAddr("nation_container_slot_unreadable", out error);
+            IntPtr ptr = _mem.ReadPtr(ptrSlot);
+            if (ptr == IntPtr.Zero || !_mem.IsReadable(ptr, 0x8A0))
+                return FailAddr("nation_container_ptr_null_or_unreadable", out error);
+            if (_layout != null && _layout.NationalTeamContainerTypeDescRva != 0
+                && !TryVerifyObjectRtti(ptr, _layout.NationalTeamContainerTypeDescRva))
+                return FailAddr("nation_container_rtti_mismatch", out error);
+            ntcPtr = ptr;
+            return true;
+        }
+
+        private bool TryResolveMainTeamFieldAddress(IntPtr teamContainerPtr, ExtendedRamFieldSpec spec, out IntPtr fieldAddr, out string error)
+        {
+            fieldAddr = IntPtr.Zero;
+            error = "";
+            IntPtr vecSlot = new IntPtr(teamContainerPtr.ToInt64() + ExtendedRamFieldRegistry.EntityTeamsVecBeginOffset);
+            if (!_mem.IsReadable(vecSlot, 16)) return FailAddr("teams_vec_unreadable", out error);
+            IntPtr vecBegin = _mem.ReadPtr(vecSlot);
+            IntPtr vecEnd = _mem.ReadPtr(new IntPtr(teamContainerPtr.ToInt64() + ExtendedRamFieldRegistry.EntityTeamsVecEndOffset));
+            long span = vecEnd.ToInt64() - vecBegin.ToInt64();
+            if (vecBegin == IntPtr.Zero || span < 8 || (span & 7L) != 0 || span > 64 * 8)
+                return FailAddr("teams_vec_empty_or_invalid", out error);
+            if (!_mem.IsReadable(vecBegin, 8)) return FailAddr("main_team_slot_unreadable", out error);
+            IntPtr teamPtr = _mem.ReadPtr(vecBegin);
+            if (teamPtr == IntPtr.Zero) return FailAddr("main_team_null", out error);
+            fieldAddr = new IntPtr(teamPtr.ToInt64() + spec.Offset);
+            return _mem.IsReadable(fieldAddr, spec.ByteWidth)
+                ? true
+                : FailAddr("main_team_field_unreadable", out error);
         }
 
         private static bool FailAddr(string reason, out string error)
@@ -903,6 +1007,11 @@ namespace FM27StudioBridge
             }
 
             int livePre = ReadExtendedRawValue(fieldAddr, spec);
+            if (!ExtendedRamFieldRegistry.IsLivePreValueSaneForWrite(spec, livePre))
+            {
+                outcome.FallbackReason = $"live_pre_value_out_of_sanity_domain({spec.Key}={livePre})";
+                return false;
+            }
             if (livePre != expectedPreVal)
             {
                 // Live value doesn't match IGE snapshot (e.g., currency conversion or scale difference) -> safe IGE fallback!
@@ -1068,6 +1177,16 @@ namespace FM27StudioBridge
                     res.Ok = true;
                     res.Value = preStr;
                     summary.ReadCount++;
+                    summary.Results.Add(res);
+                    continue;
+                }
+
+                // Hard Pre-Write Domain Sanity Gate: NEVER overwrite unexpected bytes (e.g. pointer bytes across future FM patches)
+                if (!ExtendedRamFieldRegistry.IsLivePreValueSaneForWrite(spec, livePre))
+                {
+                    res.FallbackNeeded = true;
+                    res.Error = $"live_pre_value_out_of_sanity_domain({spec.Key}={livePre})";
+                    summary.FallbackNeeded++;
                     summary.Results.Add(res);
                     continue;
                 }
@@ -1257,10 +1376,332 @@ namespace FM27StudioBridge
             sb.Append("]}");
             return sb.ToString();
         }
+
+        internal sealed class RamEntitySearchHit
+        {
+            public long Uid;
+            public int DbIndex;
+            public string Name = "";
+            public string FoldedName = "";
+            public int Metric; // Stadium: capacity; Competition: reputation
+        }
+
+        private sealed class RamEntityNameIndex
+        {
+            public IntPtr BeginPtr;
+            public int Count;
+            public List<RamEntitySearchHit> Entries;
+        }
+
+        private readonly object _extNameIndexLock = new object();
+        private readonly Dictionary<ExtendedRamEntityKind, RamEntityNameIndex> _extNameIndices =
+            new Dictionary<ExtendedRamEntityKind, RamEntityNameIndex>();
+
+        internal static bool TryReadSiCoreString(ILiveRamAccessor mem, IntPtr strFieldAddr, byte[] scratchBuf, out string text)
+        {
+            text = "";
+            if (mem == null || strFieldAddr == IntPtr.Zero || scratchBuf == null || scratchBuf.Length < 4) return false;
+            if (!mem.IsReadable(strFieldAddr, 8)) return false;
+            IntPtr strPtr = mem.ReadPtr(strFieldAddr);
+            if (strPtr == IntPtr.Zero) return false;
+
+            long ptrVal = strPtr.ToInt64();
+            if (ptrVal < 0x10000L) return false;
+            IntPtr headerPtr = new IntPtr(ptrVal - 4L);
+            if (!mem.IsReadable(headerPtr, 8)) return false;
+
+            int refCount = mem.ReadInt32(headerPtr);
+            if (refCount < 1 || refCount > 50_000_000) return false;
+
+            int byteLen = mem.ReadInt32(strPtr);
+            if (byteLen < 1 || byteLen > scratchBuf.Length) return false;
+
+            IntPtr dataPtr = new IntPtr(ptrVal + 4L);
+            if (!mem.IsReadable(dataPtr, byteLen + 1)) return false;
+            if (mem.ReadByte(new IntPtr(ptrVal + 4L + byteLen)) != 0) return false;
+
+            for (int i = 0; i < byteLen; i++)
+                scratchBuf[i] = mem.ReadByte(new IntPtr(ptrVal + 4L + i));
+
+            text = Encoding.UTF8.GetString(scratchBuf, 0, byteLen).Trim();
+            return text.Length > 0;
+        }
+
+        private static string FoldSearchText(string input)
+        {
+            if (string.IsNullOrEmpty(input)) return "";
+            var sb = new StringBuilder(input.Length);
+            for (int i = 0; i < input.Length; i++)
+            {
+                char c = char.ToLowerInvariant(input[i]);
+                switch (c)
+                {
+                    case 'á': case 'à': case 'ả': case 'ã': case 'ạ':
+                    case 'ă': case 'ắ': case 'ằ': case 'ẳ': case 'ẵ': case 'ặ':
+                    case 'â': case 'ấ': case 'ầ': case 'ẩ': case 'ẫ': case 'ậ':
+                    case 'ä': case 'å': sb.Append('a'); break;
+                    case 'đ': sb.Append('d'); break;
+                    case 'é': case 'è': case 'ẻ': case 'ẽ': case 'ẹ':
+                    case 'ê': case 'ế': case 'ề': case 'ể': case 'ễ': case 'ệ':
+                    case 'ë': sb.Append('e'); break;
+                    case 'í': case 'ì': case 'ỉ': case 'ĩ': case 'ị':
+                    case 'î': case 'ï': sb.Append('i'); break;
+                    case 'ó': case 'ò': case 'ỏ': case 'õ': case 'ọ':
+                    case 'ô': case 'ố': case 'ồ': case 'ổ': case 'ỗ': case 'ộ':
+                    case 'ơ': case 'ớ': case 'ờ': case 'ở': case 'ỡ': case 'ợ':
+                    case 'ö': case 'ø': sb.Append('o'); break;
+                    case 'ú': case 'ù': case 'ủ': case 'ũ': case 'ụ':
+                    case 'ư': case 'ứ': case 'ừ': case 'ử': case 'ữ': case 'ự':
+                    case 'û': case 'ü': sb.Append('u'); break;
+                    case 'ý': case 'ỳ': case 'ỷ': case 'ỹ': case 'ỵ':
+                    case 'ÿ': sb.Append('y'); break;
+                    case 'ñ': sb.Append('n'); break;
+                    case 'ç': case 'ć': case 'č': sb.Append('c'); break;
+                    case 'ş': case 'š': sb.Append('s'); break;
+                    case 'ž': sb.Append('z'); break;
+                    case 'ł': sb.Append('l'); break;
+                    default: sb.Append(c); break;
+                }
+            }
+            return sb.ToString();
+        }
+
+        internal bool TrySearchEntitiesInRam(
+            ExtendedRamEntityKind kind,
+            string query,
+            int limit,
+            out List<RamEntitySearchHit> hits,
+            out long elapsedMs,
+            out string error)
+        {
+            var sw = Stopwatch.StartNew();
+            hits = new List<RamEntitySearchHit>();
+            error = "";
+            elapsedMs = 0;
+
+            if (kind != ExtendedRamEntityKind.Stadium && kind != ExtendedRamEntityKind.Competition)
+            {
+                error = $"ram_name_search_unsupported({ExtendedRamFieldRegistry.KindToString(kind)})";
+                elapsedMs = sw.ElapsedMilliseconds;
+                return false;
+            }
+
+            if (!_initCompleted) InitializeSync();
+            if (!TryGetEntityVector(kind, out IntPtr beginPtr, out int count, out error))
+            {
+                elapsedMs = sw.ElapsedMilliseconds;
+                return false;
+            }
+
+            List<RamEntitySearchHit> entries = null;
+            lock (_extNameIndexLock)
+            {
+                if (_extNameIndices.TryGetValue(kind, out var existing)
+                    && existing.Entries != null
+                    && existing.BeginPtr == beginPtr
+                    && existing.Count == count)
+                {
+                    entries = existing.Entries;
+                }
+            }
+
+            if (entries == null)
+            {
+                var fastMem = new RamReadRegionCache(_mem);
+                entries = new List<RamEntitySearchHit>(Math.Min(count, 32768));
+                byte[] strBuf = new byte[256];
+                long baseAddr = beginPtr.ToInt64();
+                int metricOff = kind == ExtendedRamEntityKind.Stadium ? 0x7C : 0x188;
+                bool metricInt32 = kind == ExtendedRamEntityKind.Stadium;
+
+                for (int i = 0; i < count; i++)
+                {
+                    IntPtr slot = new IntPtr(baseAddr + (long)i * 8L);
+                    if (!fastMem.IsReadable(slot, 8)) continue;
+                    IntPtr recPtr = fastMem.ReadPtr(slot);
+                    if (recPtr == IntPtr.Zero || !fastMem.IsReadable(recPtr, 0x190)) continue;
+                    int recDbIdx = fastMem.ReadInt32(new IntPtr(recPtr.ToInt64() + ExtendedRamFieldRegistry.RecordDbIndexOffset));
+                    if (recDbIdx != i) continue;
+                    long recUid = fastMem.ReadUInt32(new IntPtr(recPtr.ToInt64() + ExtendedRamFieldRegistry.RecordUniqueIdOffset));
+                    if (recUid <= 0) continue;
+
+                    if (!TryReadSiCoreString(fastMem, new IntPtr(recPtr.ToInt64() + ExtendedRamFieldRegistry.EntityNameStringPtrOffset), strBuf, out string name))
+                        continue;
+
+                    int metric = metricInt32
+                        ? fastMem.ReadInt32(new IntPtr(recPtr.ToInt64() + metricOff))
+                        : fastMem.ReadInt16(new IntPtr(recPtr.ToInt64() + metricOff));
+                    if (metric < 0) metric = 0;
+
+                    entries.Add(new RamEntitySearchHit
+                    {
+                        Uid = recUid,
+                        DbIndex = i,
+                        Name = name,
+                        FoldedName = FoldSearchText(name),
+                        Metric = metric
+                    });
+                }
+
+                // Sort descending by primary metric (Stadium capacity / Comp reputation) so top matches surface first!
+                entries.Sort((a, b) =>
+                {
+                    int cmp = b.Metric.CompareTo(a.Metric);
+                    return cmp != 0 ? cmp : a.DbIndex.CompareTo(b.DbIndex);
+                });
+
+                lock (_extNameIndexLock)
+                {
+                    _extNameIndices[kind] = new RamEntityNameIndex
+                    {
+                        BeginPtr = beginPtr,
+                        Count = count,
+                        Entries = entries
+                    };
+                }
+            }
+
+            limit = Math.Max(1, Math.Min(limit, 100));
+            string qTrim = (query ?? "").Trim();
+            if (string.IsNullOrEmpty(qTrim))
+            {
+                int take = Math.Min(limit, entries.Count);
+                for (int i = 0; i < take; i++) hits.Add(entries[i]);
+            }
+            else
+            {
+                string qFold = FoldSearchText(qTrim);
+                bool hasExactNum = long.TryParse(qTrim, NumberStyles.Integer, CultureInfo.InvariantCulture, out long numQuery);
+                var exactOrPrefix = new List<RamEntitySearchHit>(limit);
+                var contains = new List<RamEntitySearchHit>(limit);
+
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    var e = entries[i];
+                    if (hasExactNum && (e.Uid == numQuery || e.DbIndex == numQuery))
+                    {
+                        exactOrPrefix.Add(e);
+                        if (exactOrPrefix.Count >= limit) break;
+                        continue;
+                    }
+                    int pos = e.FoldedName.IndexOf(qFold, StringComparison.Ordinal);
+                    if (pos == 0)
+                    {
+                        if (exactOrPrefix.Count < limit) exactOrPrefix.Add(e);
+                    }
+                    else if (pos > 0)
+                    {
+                        if (contains.Count < limit) contains.Add(e);
+                    }
+                    if (exactOrPrefix.Count >= limit) break;
+                }
+
+                for (int i = 0; i < exactOrPrefix.Count && hits.Count < limit; i++) hits.Add(exactOrPrefix[i]);
+                for (int i = 0; i < contains.Count && hits.Count < limit; i++) hits.Add(contains[i]);
+            }
+
+            sw.Stop();
+            elapsedMs = sw.ElapsedMilliseconds;
+            return true;
+        }
     }
 
     internal sealed partial class BridgeController
     {
+        private void HandleRamEntitySearch(string kindStr, string query, int limit, Action<string> onDone)
+        {
+            if (onDone == null) return;
+            if (!ExtendedRamFieldRegistry.TryParseEntityKind(kindStr, out var kind)
+                || (kind != ExtendedRamEntityKind.Stadium && kind != ExtendedRamEntityKind.Competition))
+            {
+                onDone($"{{\"ok\":false,\"engine\":\"ram\",\"error\":{MiniJson.Esc($"RAM search supports stadium|competition (got '{kindStr}')")},\"count\":0,\"results\":[]}}");
+                return;
+            }
+
+            EnsureRamEngineReady();
+            if (_ramEngine == null)
+            {
+                onDone("{\"ok\":false,\"engine\":\"ram\",\"error\":\"ram_engine_unavailable\",\"count\":0,\"results\":[]}");
+                return;
+            }
+
+            if (!_ramEngine.TrySearchEntitiesInRam(kind, query, limit, out var hits, out long elapsedMs, out string err))
+            {
+                onDone($"{{\"ok\":false,\"engine\":\"ram\",\"entityKind\":{MiniJson.Esc(ExtendedRamFieldRegistry.KindToString(kind))},\"error\":{MiniJson.Esc(err)},\"elapsedMs\":{MiniJson.Num(elapsedMs)},\"count\":0,\"results\":[]}}");
+                return;
+            }
+
+            int tableType = kind == ExtendedRamEntityKind.Stadium
+                ? (int)DatabaseTableType.Stadium
+                : (int)DatabaseTableType.Comp;
+            var sb = new StringBuilder(256 + hits.Count * 140);
+            sb.Append("{");
+            sb.Append("\"ok\":true,\"engine\":\"ram\",");
+            sb.Append($"\"entityKind\":{MiniJson.Esc(ExtendedRamFieldRegistry.KindToString(kind))},");
+            sb.Append($"\"tableType\":{MiniJson.Num(tableType)},");
+            sb.Append($"\"query\":{MiniJson.Esc(query ?? "")},");
+            sb.Append($"\"elapsedMs\":{MiniJson.Num(elapsedMs)},");
+            sb.Append($"\"count\":{MiniJson.Num(hits.Count)},");
+            sb.Append("\"results\":[");
+            for (int i = 0; i < hits.Count; i++)
+            {
+                if (i > 0) sb.Append(",");
+                var h = hits[i];
+                string refKey = DbTableTypeHelper.BuildDbRecordRefKey(tableType, h.Uid, h.DbIndex);
+                try
+                {
+                    var dbRef = CreateDbRecordRef(tableType, h.DbIndex);
+                    if (dbRef != null) CacheEntity(refKey, dbRef);
+                }
+                catch { }
+                sb.Append("{");
+                sb.Append($"\"refKey\":{MiniJson.Esc(refKey)},");
+                sb.Append($"\"uid\":{MiniJson.Num(h.Uid)},");
+                sb.Append($"\"dbIndex\":{MiniJson.Num(h.DbIndex)},");
+                sb.Append($"\"tableType\":{MiniJson.Num(tableType)},");
+                sb.Append($"\"name\":{MiniJson.Esc(h.Name)},");
+                sb.Append($"\"metric\":{MiniJson.Num(h.Metric)},");
+                sb.Append("\"isFemale\":false");
+                sb.Append("}");
+            }
+            sb.Append("]}");
+            onDone(sb.ToString());
+        }
+
+        private bool TryServeDbSearchFromRam(int tableType, string q, int limit, Action<string> onDone)
+        {
+            ExtendedRamEntityKind kind;
+            if (tableType == (int)DatabaseTableType.Stadium)
+                kind = ExtendedRamEntityKind.Stadium;
+            else if (tableType == (int)DatabaseTableType.Comp)
+                kind = ExtendedRamEntityKind.Competition;
+            else
+                return false;
+
+            EnsureRamEngineReady();
+            if (_ramEngine == null || !_ramEngine.IsReady) return false;
+            if (!_ramEngine.TrySearchEntitiesInRam(kind, q, limit, out var hits, out long elapsedMs, out _))
+                return false;
+
+            var sb = new StringBuilder(256 + hits.Count * 140);
+            sb.Append($"{{\"ok\":true,\"engine\":\"ram\",\"tableType\":{MiniJson.Num(tableType)},\"query\":{MiniJson.Esc(q ?? "")},\"elapsedMs\":{MiniJson.Num(elapsedMs)},\"count\":{MiniJson.Num(hits.Count)},\"results\":[");
+            for (int i = 0; i < hits.Count; i++)
+            {
+                if (i > 0) sb.Append(",");
+                var h = hits[i];
+                string refKey = DbTableTypeHelper.BuildDbRecordRefKey(tableType, h.Uid, h.DbIndex);
+                try
+                {
+                    var dbRef = CreateDbRecordRef(tableType, h.DbIndex);
+                    if (dbRef != null) CacheEntity(refKey, dbRef);
+                }
+                catch { }
+                sb.Append($"{{\"refKey\":{MiniJson.Esc(refKey)},\"uid\":{MiniJson.Num(h.Uid)},\"name\":{MiniJson.Esc(h.Name)},\"tableType\":{MiniJson.Num(tableType)},\"dbIndex\":{MiniJson.Num(h.DbIndex)},\"isFemale\":false}}");
+            }
+            sb.Append("]}");
+            onDone(sb.ToString());
+            return true;
+        }
         private void HandleRamTablesStatus(Action<string> onDone)
         {
             if (onDone == null) return;

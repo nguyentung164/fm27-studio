@@ -717,6 +717,7 @@ namespace FM27StudioBridge
         public int NationTableVecOffset;
         public uint NationDbTableVtableRva;
         public uint NationTypeDescRva;
+        public uint NationalTeamContainerTypeDescRva;
 
         public int StadiumTableOffset;
         public int StadiumTableVecOffset;
@@ -747,6 +748,7 @@ namespace FM27StudioBridge
         private const string RttiClubFinance = ".?AVCLUB_FINANCE@db@@";
         private const string RttiComp = ".?AVCOMP@db@@";
         private const string RttiNation = ".?AVNATION@db@@";
+        private const string RttiNationalTeamContainer = ".?AVNATIONAL_TEAM_CONTAINER@db@@";
         private const string RttiStadium = ".?AVSTADIUM@db@@";
 
         public static ResolvedGamePluginLayout Resolve(IRamImageSource source)
@@ -891,6 +893,7 @@ namespace FM27StudioBridge
                     RttiClubFinance,
                     RttiComp,
                     RttiNation,
+                    RttiNationalTeamContainer,
                     RttiStadium
                 };
                 var tdRvas = FindTypeDescriptors(source, smallDataSecs, wantedRtti);
@@ -914,6 +917,7 @@ namespace FM27StudioBridge
                 tdRvas.TryGetValue(RttiClubFinance, out layout.ClubFinanceTypeDescRva);
                 tdRvas.TryGetValue(RttiComp, out layout.CompTypeDescRva);
                 tdRvas.TryGetValue(RttiNation, out layout.NationTypeDescRva);
+                tdRvas.TryGetValue(RttiNationalTeamContainer, out layout.NationalTeamContainerTypeDescRva);
                 tdRvas.TryGetValue(RttiStadium, out layout.StadiumTypeDescRva);
 
                 // Step 2: Locate CompleteObjectLocators (offset==0) & vtable RVAs for DATABASE_TABLE<PERSON> and PLAYING_DATA
