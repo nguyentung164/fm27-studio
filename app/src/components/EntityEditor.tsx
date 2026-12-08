@@ -83,6 +83,19 @@ import {
 } from "../utils/fieldMeta";
 import { BUILT_IN_PRESETS } from "../utils/presets";
 import {
+  buildAttrDeltaChanges,
+  classifyFieldForRole,
+  computeRoleHighlightFit,
+  detectPlayerNaturalPositions,
+  EDITOR_POSITIONS,
+  findRoleProfileForHeroLabel,
+  getRoleProfileById,
+  getRolesForPosition,
+  pickBestRoleForPosition,
+  type AttrHighlightTier,
+  type EditorPositionCode,
+} from "../utils/roleAttributes";
+import {
   cleanPathLabel,
   formatMoney,
   matchesQuery,
@@ -1001,6 +1014,11 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   // Player Profile Visual Switcher: 6-axis Radar vs 12-slice FBref Pizza Chart
   const [profileChartMode, setProfileChartMode] = useState<"radar" | "pizza">("radar");
 
+  // Position & Role Attribute Highlighting (FM / FMRTE Key & Preferable color coding)
+  const [highlightPos, setHighlightPos] = useState<EditorPositionCode | null>(null);
+  const [highlightRoleId, setHighlightRoleId] = useState<string | null>(null);
+  const [highlightMuted, setHighlightMuted] = useState(false);
+
   const refYear = useMemo(() => {
     const trimmed = (gameDate ?? "").trim();
     if (isValidIsoDate(trimmed)) {
@@ -1151,6 +1169,8 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     setNicknameInput("");
     setNicknameError(null);
     setSimilarModalOpen(false);
+    setHighlightPos(null);
+    setHighlightRoleId(null);
 
     const matched = initialSubTab
       ? tabsRef.current.find((t) => t.id === initialSubTab || t.key === initialSubTab)
@@ -1820,6 +1840,28 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   const attrLoad = isPlayer ? estimateAttributeLoad(entity.fields, getValue) : null;
   const paBadge = formatPotentialBadge(livePa);
 
+  // Position & Role Highlight computation for Player Attributes 3-column matrix
+  const playerNaturalPositions = isPlayer
+    ? detectPlayerNaturalPositions(entity.fields, getValue, isGk)
+    : [];
+  const naturalPosMap = new Map(playerNaturalPositions.map((p) => [p.code, p]));
+  const defaultHighlightPos: EditorPositionCode =
+    playerNaturalPositions[0]?.code ?? (isGk ? "GK" : "ST");
+  const effectiveHighlightPos: EditorPositionCode | null =
+    isPlayer && !highlightMuted ? highlightPos ?? defaultHighlightPos : null;
+  const availableRolesForPos = effectiveHighlightPos
+    ? getRolesForPosition(effectiveHighlightPos)
+    : [];
+  const requestedRoleProfile = getRoleProfileById(highlightRoleId);
+  const activeRoleProfile = effectiveHighlightPos
+    ? requestedRoleProfile && requestedRoleProfile.position === effectiveHighlightPos
+      ? requestedRoleProfile
+      : pickBestRoleForPosition(effectiveHighlightPos, entity.fields, getValue)
+    : null;
+  const activeRoleFit = activeRoleProfile
+    ? computeRoleHighlightFit(entity.fields, getValue, activeRoleProfile)
+    : null;
+
   const entityKindLabel = isClub
     ? "Câu lạc bộ"
     : isCompetition
@@ -1966,6 +2008,11 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     );
   };
 
+  const applyPlayerDeltaVisible = (delta: number) => {
+    const changes = buildAttrDeltaChanges(visibleCorePlayerAttrs, getValue, delta);
+    if (changes.length > 0) commitBatchChanges(changes);
+  };
+
   // Club: +100M Ngân sách (ONLY Balance & Transfer Budget, capped at 2B!)
   const clubBudgetTargetFields = isClub
     ? entity.fields.filter((f) => {
@@ -2031,6 +2078,11 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     commitBatchChanges(
       visibleStaffAttrs.map((field) => ({ field, value: "20" }))
     );
+  };
+
+  const applyStaffDeltaVisible = (delta: number) => {
+    const changes = buildAttrDeltaChanges(visibleStaffAttrs, getValue, delta);
+    if (changes.length > 0) commitBatchChanges(changes);
   };
 
   // Competition / Nation / National Team: Max Reputation (10,000 or field max) + Nation Youth Rating (200)
@@ -3047,7 +3099,11 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   // =========================================================================
   // Compact Attribute Scrub Row (3-Column Inspector — Pure Tonal Depth)
   // =========================================================================
-  const renderCompactAttrRow = (f: FieldItem, invertedTone = false) => {
+  const renderCompactAttrRow = (
+    f: FieldItem,
+    invertedTone = false,
+    roleTier: AttrHighlightTier | null = null
+  ) => {
     const val = getValue(f);
     const isDirty = drafts[f.id] !== undefined && drafts[f.id] !== f.value;
     const vaultRec = getVaultRecord(f);
@@ -3075,24 +3131,69 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       return Math.max(minVal, Math.min(maxVal, snapped));
     };
 
+    const roleToneClass =
+      roleTier === "key"
+        ? "attr-role-key"
+        : roleTier === "preferable"
+        ? "attr-role-pref"
+        : "";
+    const roleHintText =
+      roleTier && activeRoleProfile
+        ? roleTier === "key"
+          ? `Chỉ số CHÍNH cho vai trò ${activeRoleProfile.code} · ${activeRoleProfile.nameVi}`
+          : `Chỉ số PHỤ (khuyên dùng) cho vai trò ${activeRoleProfile.code} · ${activeRoleProfile.nameVi}`
+        : "";
+
     return (
       <div
         key={f.id}
-        title={f.isReadOnly ? "Trường này bị FM27 khóa (chỉ đọc)" : undefined}
-        className={`group row-zebra row-interactive rounded-lg flex items-center gap-2 px-1.5 py-1 min-h-[26px] transition-colors ${
+        title={
+          f.isReadOnly
+            ? "Trường này bị FM27 khóa (chỉ đọc)"
+            : roleHintText || undefined
+        }
+        className={`group row-zebra row-interactive rounded-lg flex items-center gap-2 px-1.5 py-1 min-h-[26px] transition-colors ${roleToneClass} ${
           isDirty ? "field-dirty" : vaultRec ? "field-vault-modified" : ""
         } ${f.isReadOnly ? "opacity-70" : ""}`}
       >
-        {/* Name + Vault Original + Freeze Conflict / Subtle Hover Freeze */}
+        {/* Name + Role Tier Dot + Vault Original + Freeze Conflict / Subtle Hover Freeze */}
         <div className="flex items-center gap-1 w-[108px] xl:w-[134px] shrink-0 min-w-0">
+          {roleTier && (
+            <span
+              title={roleHintText}
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                roleTier === "key"
+                  ? dark
+                    ? "bg-emerald-400"
+                    : "bg-emerald-500"
+                  : dark
+                  ? "bg-sky-400"
+                  : "bg-sky-500"
+              }`}
+            />
+          )}
           <span
-            className={`text-[12px] font-medium truncate ${
-              f.isReadOnly ? "ink-secondary" : "ink-primary"
+            className={`text-[12px] truncate ${
+              roleTier === "key" ? "font-semibold" : "font-medium"
+            } ${
+              f.isReadOnly
+                ? "ink-secondary"
+                : roleTier === "key"
+                ? dark
+                  ? "text-emerald-200"
+                  : "text-emerald-900"
+                : roleTier === "preferable"
+                ? dark
+                  ? "text-sky-200"
+                  : "text-sky-900"
+                : "ink-primary"
             }`}
             title={
               f.isReadOnly
                 ? `${f.name} — Trường này bị FM27 khóa (chỉ đọc)`
-                : `${f.name}${f.path ? ` — ${cleanPathLabel(f.path)}` : ""}`
+                : `${f.name}${roleHintText ? ` — ${roleHintText}` : ""}${
+                    f.path ? ` (${cleanPathLabel(f.path)})` : ""
+                  }`
             }
           >
             {f.name}
@@ -5498,18 +5599,37 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                   attrLoad &&
                   (attrLoad.topRoles.length > 0 || attrLoad.overCaWarning) && (
                     <div className="flex flex-wrap items-center gap-1">
-                      {attrLoad.topRoles.map((r) => (
-                        <span
-                          key={r.role}
-                          className="surface-elevated inline-flex items-center gap-1 py-0.5 px-2 rounded-full text-[10.5px] font-semibold ink-secondary"
-                          title={`Độ phù hợp vai trò ${r.role}: ${r.score}% (TB chỉ số cốt lõi ${attrLoad.avgCore})`}
-                        >
-                          <span className="truncate max-w-[125px]">{r.role}</span>
-                          <span className="text-accent font-bold tabular-nums">
-                            {r.score}%
-                          </span>
-                        </span>
-                      ))}
+                      {attrLoad.topRoles.map((r) => {
+                        const matchedRole = findRoleProfileForHeroLabel(r.role);
+                        const isRoleActive = Boolean(
+                          matchedRole && activeRoleProfile?.id === matchedRole.id
+                        );
+                        return (
+                          <button
+                            key={r.role}
+                            type="button"
+                            onClick={() => {
+                              if (!matchedRole) return;
+                              setHighlightMuted(false);
+                              setHighlightPos(matchedRole.position);
+                              setHighlightRoleId(matchedRole.id);
+                              if (isSearching) setFilter("");
+                              setSubTab("primary");
+                            }}
+                            className={`inline-flex items-center gap-1 py-0.5 px-2 rounded-full text-[10.5px] font-semibold transition cursor-pointer ${
+                              isRoleActive
+                                ? "bg-accent-soft text-accent"
+                                : "surface-elevated ink-secondary hover:text-[var(--ink-primary)] hover:bg-[var(--bg-elevated-hover)]"
+                            }`}
+                            title={`Độ phù hợp vai trò ${r.role}: ${r.score}% (TB chỉ số cốt lõi ${attrLoad.avgCore}) — bấm để tô màu bộ chỉ số`}
+                          >
+                            <span className="truncate max-w-[125px]">{r.role}</span>
+                            <span className="text-accent font-bold tabular-nums">
+                              {r.score}%
+                            </span>
+                          </button>
+                        );
+                      })}
 
                       {attrLoad.overCaWarning && (
                         <div
@@ -5652,6 +5772,27 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                                   : "Mở tab Chỉ số để áp dụng Max 20 nhanh"}
                               </div>
                             </button>
+
+                            {visibleCorePlayerAttrs.length > 0 && (
+                              <div className="grid grid-cols-2 gap-1 px-1 py-1">
+                                <button
+                                  type="button"
+                                  onClick={() => applyPlayerDeltaVisible(-1)}
+                                  title="Giảm -1 toàn bộ chỉ số cốt lõi đang xem"
+                                  className="btn-tonal h-7 rounded-lg text-[11.5px] font-bold tabular-nums inline-flex items-center justify-center gap-1 cursor-pointer"
+                                >
+                                  <Minus className="w-3 h-3" />1 tất cả
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => applyPlayerDeltaVisible(1)}
+                                  title="Tăng +1 toàn bộ chỉ số cốt lõi đang xem"
+                                  className="btn-tonal h-7 rounded-lg text-[11.5px] font-bold tabular-nums text-accent inline-flex items-center justify-center gap-1 cursor-pointer"
+                                >
+                                  <Plus className="w-3 h-3" />1 tất cả
+                                </button>
+                              </div>
+                            )}
 
                             <button
                               type="button"
@@ -5980,6 +6121,27 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                                   : "Mở tab Huấn luyện để áp dụng Max 20 nhanh"}
                               </div>
                             </button>
+
+                            {visibleStaffAttrs.length > 0 && (
+                              <div className="grid grid-cols-2 gap-1 px-1 py-1">
+                                <button
+                                  type="button"
+                                  onClick={() => applyStaffDeltaVisible(-1)}
+                                  title="Giảm -1 toàn bộ chỉ số huấn luyện đang xem"
+                                  className="btn-tonal h-7 rounded-lg text-[11.5px] font-bold tabular-nums inline-flex items-center justify-center gap-1 cursor-pointer"
+                                >
+                                  <Minus className="w-3 h-3" />1 tất cả
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => applyStaffDeltaVisible(1)}
+                                  title="Tăng +1 toàn bộ chỉ số huấn luyện đang xem"
+                                  className="btn-tonal h-7 rounded-lg text-[11.5px] font-bold tabular-nums text-accent inline-flex items-center justify-center gap-1 cursor-pointer"
+                                >
+                                  <Plus className="w-3 h-3" />1 tất cả
+                                </button>
+                              </div>
+                            )}
 
                             <button
                               type="button"
@@ -6380,6 +6542,232 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
             </div>
           )}
 
+          {/* FM / FMRTE Position & Role Attribute Highlight Toolbar (Player Attributes Tab) */}
+          {isPlayer && (
+            <div className="surface-card rounded-xl px-3 py-2 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1 min-w-0">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider ink-secondary mr-1 shrink-0">
+                    <Palette className="w-3.5 h-3.5 text-accent" />
+                    Tô màu vị trí
+                  </span>
+
+                  <button
+                    type="button"
+                    onClick={() => setHighlightMuted(true)}
+                    className={`h-6 px-2 rounded-md text-[10.5px] font-semibold transition cursor-pointer shrink-0 ${
+                      highlightMuted
+                        ? "bg-accent-soft text-accent font-bold"
+                        : "surface-well ink-muted hover:text-[var(--ink-primary)]"
+                    }`}
+                    title="Tắt tô màu chỉ số theo vị trí"
+                  >
+                    Tắt
+                  </button>
+
+                  {EDITOR_POSITIONS.map((pos) => {
+                    const isSelected = !highlightMuted && effectiveHighlightPos === pos.code;
+                    const nat = naturalPosMap.get(pos.code);
+                    const natLabel =
+                      nat?.tier === "natural"
+                        ? `Sở trường ${nat.rating}/20`
+                        : nat?.tier === "accomplished"
+                        ? `Đá tốt ${nat.rating}/20`
+                        : nat
+                        ? `Đá được ${nat.rating}/20`
+                        : null;
+                    return (
+                      <button
+                        key={pos.code}
+                        type="button"
+                        onClick={() => {
+                          if (isSelected) {
+                            setHighlightMuted(true);
+                          } else {
+                            setHighlightMuted(false);
+                            setHighlightPos(pos.code);
+                            setHighlightRoleId(null);
+                          }
+                        }}
+                        title={`${pos.shortLabel} · ${pos.nameVi} (${pos.fmLabel})${
+                          natLabel ? ` — ${natLabel}` : ""
+                        }`}
+                        className={`h-6 px-2 rounded-md text-[10.5px] font-semibold inline-flex items-center gap-1 transition cursor-pointer shrink-0 ${
+                          isSelected
+                            ? "bg-accent-soft text-accent font-bold"
+                            : nat
+                            ? "surface-elevated ink-primary hover:bg-[var(--bg-elevated-hover)]"
+                            : "surface-well ink-secondary hover:text-[var(--ink-primary)]"
+                        }`}
+                      >
+                        {nat && (
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                              nat.tier === "natural"
+                                ? dark
+                                  ? "bg-emerald-400"
+                                  : "bg-emerald-500"
+                                : dark
+                                ? "bg-sky-400"
+                                : "bg-sky-500"
+                            }`}
+                          />
+                        )}
+                        <span>{pos.shortLabel}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {!highlightMuted && activeRoleProfile && activeRoleFit && (
+                  <div className="flex flex-wrap items-center gap-2 text-[10.5px] shrink-0">
+                    <span className="inline-flex items-center gap-1 font-semibold ink-secondary">
+                      <span
+                        className={`w-2 h-2 rounded-full ${
+                          dark ? "bg-emerald-400" : "bg-emerald-500"
+                        }`}
+                      />
+                      <span>Chính</span>
+                      <span className="tabular-nums ink-muted">
+                        ({activeRoleFit.matchedKey})
+                      </span>
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-semibold ink-secondary">
+                      <span
+                        className={`w-2 h-2 rounded-full ${
+                          dark ? "bg-sky-400" : "bg-sky-500"
+                        }`}
+                      />
+                      <span>Phụ</span>
+                      <span className="tabular-nums ink-muted">
+                        ({activeRoleFit.matchedPref})
+                      </span>
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {!highlightMuted && activeRoleProfile && activeRoleFit && (() => {
+                const displayedMatrixFields = inspectorColumns.flatMap((c) => [
+                  ...c.primary,
+                  ...c.secondary,
+                ]);
+                const displayedEditableAttrs = displayedMatrixFields.filter((f) => {
+                  if (f.isReadOnly || f.semanticType !== "attr20") return false;
+                  const normName = normalizeSearch(f.name);
+                  if (
+                    NEGATIVE_HIDDEN_ATTR_RX.test(normName) ||
+                    SKIP_SUPERSTAR_ATTR_RX.test(normName)
+                  ) {
+                    return false;
+                  }
+                  return true;
+                });
+                const roleAllEditable = displayedEditableAttrs.filter(
+                  (f) => classifyFieldForRole(f, activeRoleProfile) !== null
+                );
+                const roleKeyEditable = displayedEditableAttrs.filter(
+                  (f) => classifyFieldForRole(f, activeRoleProfile) === "key"
+                );
+                return (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <label className="text-[10.5px] font-semibold uppercase tracking-wider ink-muted shrink-0">
+                        Vai trò
+                      </label>
+                      <select
+                        aria-label="Chọn vai trò để tô màu chỉ số"
+                        value={activeRoleProfile.id}
+                        onChange={(e) => setHighlightRoleId(e.target.value)}
+                        className="surface-well h-7 px-2.5 rounded-lg text-[11.5px] font-semibold ink-primary outline-none cursor-pointer max-w-[280px]"
+                      >
+                        {availableRolesForPos.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.code} · {r.nameVi} ({r.nameEn})
+                          </option>
+                        ))}
+                      </select>
+
+                      <span
+                        className="surface-elevated h-6 px-2 rounded-full inline-flex items-center gap-1.5 text-[10.5px] font-semibold ink-secondary tabular-nums"
+                        title={`Trung bình Chính: ${activeRoleFit.keyAvg}/20 · Trung bình Phụ: ${activeRoleFit.prefAvg}/20`}
+                      >
+                        <span>Phù hợp</span>
+                        <span className="text-accent font-bold">
+                          {activeRoleFit.score}%
+                        </span>
+                        {activeRoleFit.keyAvg > 0 && (
+                          <span className="ink-muted">
+                            · TB Chính {activeRoleFit.keyAvg}
+                          </span>
+                        )}
+                      </span>
+                    </div>
+
+                    {roleAllEditable.length > 0 && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider ink-muted mr-0.5">
+                          Bộ chỉ số vai trò:
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const changes = buildAttrDeltaChanges(
+                              roleAllEditable,
+                              getValue,
+                              -1
+                            );
+                            if (changes.length > 0) commitBatchChanges(changes);
+                          }}
+                          title={`Giảm -1 cho ${roleAllEditable.length} chỉ số Chính & Phụ của ${activeRoleProfile.code} (${activeRoleProfile.nameVi})`}
+                          className="surface-well h-[22px] px-1.5 rounded-md text-[10.5px] font-bold tabular-nums ink-secondary hover:text-[var(--ink-primary)] hover:bg-[var(--bg-elevated-hover)] transition cursor-pointer"
+                        >
+                          -1
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const changes = buildAttrDeltaChanges(
+                              roleAllEditable,
+                              getValue,
+                              1
+                            );
+                            if (changes.length > 0) commitBatchChanges(changes);
+                          }}
+                          title={`Tăng +1 cho ${roleAllEditable.length} chỉ số Chính & Phụ của ${activeRoleProfile.code} (${activeRoleProfile.nameVi})`}
+                          className="surface-well h-[22px] px-1.5 rounded-md text-[10.5px] font-bold tabular-nums ink-secondary hover:text-[var(--accent)] hover:bg-[var(--bg-elevated-hover)] transition cursor-pointer"
+                        >
+                          +1
+                        </button>
+                        {roleKeyEditable.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              commitBatchChanges(
+                                roleKeyEditable.map((field) => ({
+                                  field,
+                                  value: "20",
+                                }))
+                              )
+                            }
+                            title={`Đặt ${roleKeyEditable.length} chỉ số CHÍNH của vai trò ${activeRoleProfile.code} lên 20`}
+                            className={`h-[22px] px-2 rounded-md text-[10.5px] font-semibold transition cursor-pointer ${
+                              dark
+                                ? "bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
+                                : "bg-emerald-500/14 text-emerald-800 hover:bg-emerald-500/24"
+                            }`}
+                          >
+                            Max 20 Chính
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+
           {/* Denser 3-Column FM Attribute Matrix (All 3 Columns Side-by-Side at 1060px!) */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
             {inspectorColumns.map((col) => {
@@ -6413,22 +6801,56 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                       </span>
                     </div>
                     {editableAttr20.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          commitBatchChanges(
-                            editableAttr20.map((field) => ({ field, value: "20" }))
-                          )
-                        }
-                        title={
-                          isPlayer
-                            ? "Đặt các chỉ số tích cực trong cột này lên 20 (bỏ qua Độ lập dị & chỉ số ẩn tiêu cực)"
-                            : "Đặt tất cả chỉ số trong cột này lên 20"
-                        }
-                        className="text-[10.5px] font-semibold ink-secondary hover:text-[var(--accent)] transition cursor-pointer shrink-0"
-                      >
-                        Max 20
-                      </button>
+                      <div className="inline-flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const changes = buildAttrDeltaChanges(
+                              editableAttr20,
+                              getValue,
+                              -1
+                            );
+                            if (changes.length > 0) commitBatchChanges(changes);
+                          }}
+                          title={`Giảm -1 cho các chỉ số trong cột ${col.title}`}
+                          aria-label={`Giảm -1 cột ${col.title}`}
+                          className="surface-well h-[21px] px-1.5 rounded-md text-[10.5px] font-bold tabular-nums ink-secondary hover:text-[var(--ink-primary)] hover:bg-[var(--bg-elevated-hover)] transition cursor-pointer"
+                        >
+                          -1
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const changes = buildAttrDeltaChanges(
+                              editableAttr20,
+                              getValue,
+                              1
+                            );
+                            if (changes.length > 0) commitBatchChanges(changes);
+                          }}
+                          title={`Tăng +1 cho các chỉ số trong cột ${col.title}`}
+                          aria-label={`Tăng +1 cột ${col.title}`}
+                          className="surface-well h-[21px] px-1.5 rounded-md text-[10.5px] font-bold tabular-nums ink-secondary hover:text-[var(--accent)] hover:bg-[var(--bg-elevated-hover)] transition cursor-pointer"
+                        >
+                          +1
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            commitBatchChanges(
+                              editableAttr20.map((field) => ({ field, value: "20" }))
+                            )
+                          }
+                          title={
+                            isPlayer
+                              ? "Đặt các chỉ số tích cực trong cột này lên 20 (bỏ qua Độ lập dị & chỉ số ẩn tiêu cực)"
+                              : "Đặt tất cả chỉ số trong cột này lên 20"
+                          }
+                          className="px-1.5 h-[21px] rounded-md text-[10.5px] font-semibold ink-secondary hover:text-[var(--accent)] hover:bg-[var(--bg-row-hover)] transition cursor-pointer"
+                        >
+                          Max 20
+                        </button>
+                      </div>
                     )}
                   </div>
 
@@ -6438,7 +6860,13 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                     </div>
                   ) : (
                     <div className="p-1">
-                      {col.primary.map((f) => renderCompactAttrRow(f))}
+                      {col.primary.map((f) =>
+                        renderCompactAttrRow(
+                          f,
+                          false,
+                          isPlayer ? classifyFieldForRole(f, activeRoleProfile) : null
+                        )
+                      )}
                       {col.secondary.length > 0 && (
                         <>
                           {col.secondaryTitle && (
@@ -6446,7 +6874,13 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                               {col.secondaryTitle}
                             </div>
                           )}
-                          {col.secondary.map((f) => renderCompactAttrRow(f))}
+                          {col.secondary.map((f) =>
+                            renderCompactAttrRow(
+                              f,
+                              false,
+                              isPlayer ? classifyFieldForRole(f, activeRoleProfile) : null
+                            )
+                          )}
                         </>
                       )}
                     </div>
@@ -6525,33 +6959,67 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                     </div>
 
                     {editableFields.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          commitBatchChanges(
-                            editableFields.map((field) => ({
-                              field,
-                              value: bucket.inverted
-                                ? String(Math.max(field.min ?? 1, 1))
-                                : String(field.max ?? 20),
-                            }))
-                          )
-                        }
-                        title={bucket.actionTitle}
-                        className={
-                          bucket.inverted
-                            ? `px-2 py-0.5 rounded-full text-[10.5px] font-semibold transition cursor-pointer shrink-0 ${
-                                dark
-                                  ? "bg-emerald-500/15 text-[#30d158] hover:bg-emerald-500/25"
-                                  : "bg-emerald-500/14 text-[#15803d] hover:bg-emerald-500/22"
-                              }`
-                            : bucket.key === "personality"
-                            ? "px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10.5px] font-semibold hover:brightness-110 transition cursor-pointer shrink-0"
-                            : "px-2 py-0.5 rounded-full surface-well ink-secondary hover:text-[var(--accent)] text-[10.5px] font-semibold transition cursor-pointer shrink-0"
-                        }
-                      >
-                        {bucket.actionLabel}
-                      </button>
+                      <div className="inline-flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const changes = buildAttrDeltaChanges(
+                              editableFields,
+                              getValue,
+                              -1
+                            );
+                            if (changes.length > 0) commitBatchChanges(changes);
+                          }}
+                          title={`Giảm -1 cho nhóm ${bucket.title}`}
+                          aria-label={`Giảm -1 nhóm ${bucket.title}`}
+                          className="surface-well h-[21px] px-1.5 rounded-md text-[10.5px] font-bold tabular-nums ink-secondary hover:text-[var(--ink-primary)] hover:bg-[var(--bg-elevated-hover)] transition cursor-pointer"
+                        >
+                          -1
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const changes = buildAttrDeltaChanges(
+                              editableFields,
+                              getValue,
+                              1
+                            );
+                            if (changes.length > 0) commitBatchChanges(changes);
+                          }}
+                          title={`Tăng +1 cho nhóm ${bucket.title}`}
+                          aria-label={`Tăng +1 nhóm ${bucket.title}`}
+                          className="surface-well h-[21px] px-1.5 rounded-md text-[10.5px] font-bold tabular-nums ink-secondary hover:text-[var(--accent)] hover:bg-[var(--bg-elevated-hover)] transition cursor-pointer"
+                        >
+                          +1
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            commitBatchChanges(
+                              editableFields.map((field) => ({
+                                field,
+                                value: bucket.inverted
+                                  ? String(Math.max(field.min ?? 1, 1))
+                                  : String(field.max ?? 20),
+                              }))
+                            )
+                          }
+                          title={bucket.actionTitle}
+                          className={
+                            bucket.inverted
+                              ? `px-2 py-0.5 rounded-full text-[10.5px] font-semibold transition cursor-pointer shrink-0 ${
+                                  dark
+                                    ? "bg-emerald-500/15 text-[#30d158] hover:bg-emerald-500/25"
+                                    : "bg-emerald-500/14 text-[#15803d] hover:bg-emerald-500/22"
+                                }`
+                              : bucket.key === "personality"
+                              ? "px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10.5px] font-semibold hover:brightness-110 transition cursor-pointer shrink-0"
+                              : "px-2 py-0.5 rounded-full surface-well ink-secondary hover:text-[var(--accent)] text-[10.5px] font-semibold transition cursor-pointer shrink-0"
+                          }
+                        >
+                          {bucket.actionLabel}
+                        </button>
+                      </div>
                     )}
                   </div>
 

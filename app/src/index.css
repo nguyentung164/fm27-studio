@@ -311,6 +311,51 @@
   background-color: rgba(var(--accent-rgb), 0.06);
 }
 
+/* Position & Role Attribute Highlighting (FM / FMRTE style — Pure Tonal Depth, Zero Borders) */
+.row-zebra.attr-role-key,
+.attr-role-key {
+  background-color: rgba(16, 185, 129, 0.13);
+}
+.row-interactive.attr-role-key:hover,
+.attr-role-key:hover {
+  background-color: rgba(16, 185, 129, 0.21);
+}
+html.dark .row-zebra.attr-role-key,
+html.dark .attr-role-key {
+  background-color: rgba(34, 211, 107, 0.14);
+}
+html.dark .row-interactive.attr-role-key:hover,
+html.dark .attr-role-key:hover {
+  background-color: rgba(34, 211, 107, 0.22);
+}
+
+.row-zebra.attr-role-pref,
+.attr-role-pref {
+  background-color: rgba(14, 165, 233, 0.11);
+}
+.row-interactive.attr-role-pref:hover,
+.attr-role-pref:hover {
+  background-color: rgba(14, 165, 233, 0.19);
+}
+html.dark .row-zebra.attr-role-pref,
+html.dark .attr-role-pref {
+  background-color: rgba(56, 189, 248, 0.12);
+}
+html.dark .row-interactive.attr-role-pref:hover,
+html.dark .attr-role-pref:hover {
+  background-color: rgba(56, 189, 248, 0.20);
+}
+
+/* Keep unsaved edits unmistakable even when a role highlight is active */
+.row-zebra.attr-role-key.field-dirty,
+.row-zebra.attr-role-pref.field-dirty {
+  background-color: rgba(245, 158, 11, 0.18);
+}
+html.dark .row-zebra.attr-role-key.field-dirty,
+html.dark .row-zebra.attr-role-pref.field-dirty {
+  background-color: rgba(251, 191, 36, 0.17);
+}
+
 /* Animations */
 @keyframes fadeUp {
   from {
