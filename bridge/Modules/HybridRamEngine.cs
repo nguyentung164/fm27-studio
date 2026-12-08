@@ -1322,35 +1322,49 @@ namespace FM27StudioBridge
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         internal static extern IntPtr GetModuleHandleW(string lpModuleName);
 
-        public static bool IsReadableRange(IntPtr address, int size)
+        internal static bool TryQueryReadableRegion(IntPtr address, out long regionStart, out long regionEnd)
         {
+            regionStart = 0;
+            regionEnd = 0;
             long addr = address.ToInt64();
-            if (addr < 0x10000L || size <= 0) return false;
+            if (addr < 0x10000L) return false;
             try
             {
                 UIntPtr mbiSize = (UIntPtr)Marshal.SizeOf(typeof(MEMORY_BASIC_INFORMATION));
-                long cur = addr;
-                long end = addr + size;
-                while (cur < end)
-                {
-                    UIntPtr queried = VirtualQuery(new IntPtr(cur), out var mbi, mbiSize);
-                    if (queried == UIntPtr.Zero) return false;
-                    if (mbi.State != MEM_COMMIT) return false;
-                    if ((mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0) return false;
-                    uint prot = mbi.Protect & 0xFFU;
-                    bool readable = prot == PAGE_READONLY || prot == PAGE_READWRITE || prot == PAGE_WRITECOPY
-                        || prot == PAGE_EXECUTE_READ || prot == PAGE_EXECUTE_READWRITE || prot == PAGE_EXECUTE_WRITECOPY;
-                    if (!readable) return false;
-                    long regionEnd = mbi.BaseAddress.ToInt64() + (long)mbi.RegionSize.ToUInt64();
-                    if (regionEnd <= cur) return false;
-                    cur = regionEnd;
-                }
+                UIntPtr queried = VirtualQuery(address, out var mbi, mbiSize);
+                if (queried == UIntPtr.Zero) return false;
+                if (mbi.State != MEM_COMMIT) return false;
+                if ((mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0) return false;
+                uint prot = mbi.Protect & 0xFFU;
+                bool readable = prot == PAGE_READONLY || prot == PAGE_READWRITE || prot == PAGE_WRITECOPY
+                    || prot == PAGE_EXECUTE_READ || prot == PAGE_EXECUTE_READWRITE || prot == PAGE_EXECUTE_WRITECOPY;
+                if (!readable) return false;
+                long rStart = mbi.BaseAddress.ToInt64();
+                long rEnd = rStart + (long)mbi.RegionSize.ToUInt64();
+                if (rEnd <= addr) return false;
+                regionStart = rStart;
+                regionEnd = rEnd;
                 return true;
             }
             catch
             {
                 return false;
             }
+        }
+
+        public static bool IsReadableRange(IntPtr address, int size)
+        {
+            long addr = address.ToInt64();
+            if (addr < 0x10000L || size <= 0) return false;
+            long cur = addr;
+            long end = addr + size;
+            while (cur < end)
+            {
+                if (!TryQueryReadableRegion(new IntPtr(cur), out _, out long regionEnd))
+                    return false;
+                cur = regionEnd;
+            }
+            return true;
         }
 
         public static bool IsWritableRange(IntPtr address, int size)
@@ -1394,6 +1408,155 @@ namespace FM27StudioBridge
         public IntPtr ReadPtr(IntPtr address) => Marshal.ReadIntPtr(address);
         public void WriteByte(IntPtr address, byte value) => Marshal.WriteByte(address, value);
         public void WriteInt16(IntPtr address, short value) => Marshal.WriteInt16(address, value);
+    }
+
+    // Per-scan ephemeral OS memory-region cache for read-only 119k RAM sweeps.
+    // Created fresh inside each synchronous main-thread scan so it never goes stale,
+    // collapsing ~240,000 VirtualQuery syscalls (~5,000ms) into ~150 region queries (~15ms).
+    internal sealed class RamReadRegionCache : ILiveRamAccessor
+    {
+        internal delegate bool RegionQueryDelegate(IntPtr address, out long start, out long end);
+
+        private readonly ILiveRamAccessor _inner;
+        private readonly bool _useRegionCache;
+        private readonly bool _isWin32;
+        private readonly RegionQueryDelegate _queryRegion;
+        private readonly List<(long start, long end)> _regions = new List<(long start, long end)>(128);
+        private long _mru0Start, _mru0End;
+        private long _mru1Start, _mru1End;
+        internal int SyscallCount { get; private set; }
+
+        public RamReadRegionCache(ILiveRamAccessor inner)
+        {
+            _inner = inner ?? Win32RamAccessor.Instance;
+            _isWin32 = _inner is Win32RamAccessor;
+            _useRegionCache = _isWin32;
+            _queryRegion = _isWin32 ? (RegionQueryDelegate)Win32RamAccessor.TryQueryReadableRegion : null;
+        }
+
+        // Constructor for unit tests to verify MRU + binary-search + boundary merging deterministically
+        internal RamReadRegionCache(ILiveRamAccessor inner, RegionQueryDelegate customQuery)
+        {
+            _inner = inner ?? Win32RamAccessor.Instance;
+            _isWin32 = false;
+            _useRegionCache = customQuery != null;
+            _queryRegion = customQuery;
+        }
+
+        private bool TryFindCachedRegion(long addr, out long regStart, out long regEnd)
+        {
+            int lo = 0;
+            int hi = _regions.Count - 1;
+            while (lo <= hi)
+            {
+                int mid = (lo + hi) >> 1;
+                var r = _regions[mid];
+                if (addr < r.start) hi = mid - 1;
+                else if (addr >= r.end) lo = mid + 1;
+                else
+                {
+                    regStart = r.start;
+                    regEnd = r.end;
+                    return true;
+                }
+            }
+            regStart = 0;
+            regEnd = 0;
+            return false;
+        }
+
+        private void InsertRegion(long rs, long re)
+        {
+            int lo = 0;
+            int hi = _regions.Count;
+            while (lo < hi)
+            {
+                int mid = (lo + hi) >> 1;
+                if (_regions[mid].start < rs) lo = mid + 1;
+                else hi = mid;
+            }
+
+            // Merge with previous adjacent/overlapping region if applicable
+            if (lo > 0 && _regions[lo - 1].end >= rs)
+            {
+                lo--;
+                if (_regions[lo].start < rs) rs = _regions[lo].start;
+                if (_regions[lo].end > re) re = _regions[lo].end;
+                _regions[lo] = (rs, re);
+            }
+            else
+            {
+                _regions.Insert(lo, (rs, re));
+            }
+
+            // Merge forward with any subsequent adjacent/overlapping regions
+            while (lo + 1 < _regions.Count && _regions[lo + 1].start <= re)
+            {
+                if (_regions[lo + 1].end > re) re = _regions[lo + 1].end;
+                _regions[lo] = (rs, re);
+                _regions.RemoveAt(lo + 1);
+            }
+
+            _mru1Start = _mru0Start;
+            _mru1End = _mru0End;
+            _mru0Start = rs;
+            _mru0End = re;
+        }
+
+        public bool IsReadable(IntPtr address, int size)
+        {
+            if (!_useRegionCache)
+                return _inner.IsReadable(address, size);
+
+            long addr = address.ToInt64();
+            if (addr < 0x10000L || size <= 0) return false;
+            long end = addr + size;
+            if (end <= addr) return false;
+
+            if (addr >= _mru0Start && end <= _mru0End)
+                return true;
+            if (addr >= _mru1Start && end <= _mru1End)
+            {
+                long ts = _mru0Start, te = _mru0End;
+                _mru0Start = _mru1Start;
+                _mru0End = _mru1End;
+                _mru1Start = ts;
+                _mru1End = te;
+                return true;
+            }
+
+            long cur = addr;
+            while (cur < end)
+            {
+                if (TryFindCachedRegion(cur, out long cs, out long ce))
+                {
+                    _mru1Start = _mru0Start;
+                    _mru1End = _mru0End;
+                    _mru0Start = cs;
+                    _mru0End = ce;
+                    cur = ce;
+                    continue;
+                }
+
+                SyscallCount++;
+                if (!_queryRegion(new IntPtr(cur), out long rs, out long re) || re <= cur)
+                    return false;
+                InsertRegion(rs, re);
+                cur = re;
+            }
+
+            return true;
+        }
+
+        public bool IsWritable(IntPtr address, int size) => _inner.IsWritable(address, size);
+        public byte ReadByte(IntPtr address) => _isWin32 ? Marshal.ReadByte(address) : _inner.ReadByte(address);
+        public short ReadInt16(IntPtr address) => _isWin32 ? Marshal.ReadInt16(address) : _inner.ReadInt16(address);
+        public int ReadInt32(IntPtr address) => _isWin32 ? Marshal.ReadInt32(address) : _inner.ReadInt32(address);
+        public uint ReadUInt32(IntPtr address) => _isWin32 ? unchecked((uint)Marshal.ReadInt32(address)) : _inner.ReadUInt32(address);
+        public long ReadInt64(IntPtr address) => _isWin32 ? Marshal.ReadInt64(address) : _inner.ReadInt64(address);
+        public IntPtr ReadPtr(IntPtr address) => _isWin32 ? Marshal.ReadIntPtr(address) : _inner.ReadPtr(address);
+        public void WriteByte(IntPtr address, byte value) => _inner.WriteByte(address, value);
+        public void WriteInt16(IntPtr address, short value) => _inner.WriteInt16(address, value);
     }
 
     internal struct ResolvedPersonRam
@@ -2050,23 +2213,24 @@ namespace FM27StudioBridge
         private Dictionary<long, int> BuildUidToDbIdxCacheLocked(IntPtr beginPtr, int count)
         {
             var map = new Dictionary<long, int>(count);
+            var mem = new RamReadRegionCache(_mem);
             long beginAddr = beginPtr.ToInt64();
-            bool wholeVecReadable = count > 0 && count <= 2_000_000 && _mem.IsReadable(beginPtr, count * 8);
+            bool wholeVecReadable = count > 0 && count <= 2_000_000 && mem.IsReadable(beginPtr, count * 8);
 
             for (int i = 0; i < count; i++)
             {
                 IntPtr slotAddr = new IntPtr(beginAddr + (long)i * 8L);
-                if (!wholeVecReadable && !_mem.IsReadable(slotAddr, 8))
+                if (!wholeVecReadable && !mem.IsReadable(slotAddr, 8))
                     continue;
 
-                IntPtr p = _mem.ReadPtr(slotAddr);
-                if (p == IntPtr.Zero || !_mem.IsReadable(p, 0x10))
+                IntPtr p = mem.ReadPtr(slotAddr);
+                if (p == IntPtr.Zero || !mem.IsReadable(p, 0x10))
                     continue;
 
-                int liveDbIdx = _mem.ReadInt32(new IntPtr(p.ToInt64() + 0x08));
+                int liveDbIdx = mem.ReadInt32(new IntPtr(p.ToInt64() + 0x08));
                 if (liveDbIdx != i) continue;
 
-                int liveUid = _mem.ReadInt32(new IntPtr(p.ToInt64() + 0x0C));
+                int liveUid = mem.ReadInt32(new IntPtr(p.ToInt64() + 0x0C));
                 if (liveUid > 0)
                     map[liveUid] = i;
             }

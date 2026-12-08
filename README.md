@@ -45,7 +45,7 @@ Real-time In-Game Editor, Pro Tactical Intelligence Suite, Advanced Genie Scout 
 | **Node.js & npm** | Node.js `>= 20` (đã test trên `v24.19`) | Build frontend React 19 / Vite 6 & chạy `Vitest`. |
 | **Rust Toolchain** | `rustup` + `cargo` (Edition 2021) | Build backend Tauri v2 & engine giải mã ảnh `UnityFS` (`LZ4HC`/`BC7`/`DXT5Crunched`). |
 | **Visual Studio 2022 Build Tools** | Workload **Desktop development with C++** + **Roslyn `csc.exe`** | Linker MSVC cho Tauri Rust và biên dịch `FM27StudioBridge.dll` (`/warn:4 /warnaserror+`). |
-| **.NET Runtime / SDK** | `.NET 6.0+` | Chạy bộ kiểm thử C# `BridgeTests` (`733` tests). |
+| **.NET Runtime / SDK** | `.NET 6.0+` | Chạy bộ kiểm thử C# `BridgeTests` (`794` tests). |
 | **Bộ cài FM27 đã cài BepInEx 6** | Có sẵn `dotnet\`, `BepInEx\core\`, `BepInEx\interop\` | Reference DLL cho `bridge\build.ps1` (truyền `-FmRoot "<đường dẫn>"` nếu cài ở thư mục khác). |
 
 ---
@@ -87,7 +87,7 @@ fm27-studio/
 │   │   ├── DynamicsModule.cs    # Hidden personality attrs, promises, dressing room dynamics
 │   │   ├── FixturesModule.cs    # Upcoming fixtures, opponent resolver & squad readiness
 │   │   └── ImageModule.cs       # Safe pure-.NET graphics pack reader
-│   ├── tests/                   # Standalone C# regression test suite (733 tests)
+│   ├── tests/                   # Standalone C# regression test suite (794 tests)
 │   └── build.ps1                # Compile (/warn:4 /warnaserror+) & atomic -Deploy
 ├── font-switcher/               # BepInEx 6 In-Game UI & Font Customizer (v3.2.0)
 │   ├── FM27FontSwitcher.cs      # Runtime font/theme/card/background switcher (hotkey F8)
@@ -161,7 +161,7 @@ powershell -ExecutionPolicy Bypass -File .\font-switcher\build.ps1 -Deploy
 # powershell -ExecutionPolicy Bypass -File .\font-switcher\build.ps1 -Deploy -FmRoot "D:\Games\Football Manager 27"
 ```
 
-### 2. Run Automated Regression Tests (`858 tests total`)
+### 2. Run Automated Regression Tests (`919 tests total`)
 ```powershell
 # Frontend TypeScript & Vitest suite (95 tests across 10 suites)
 cd app
@@ -171,7 +171,7 @@ npm test
 # Rust / Tauri backend & UnityFS image engine tests (30 tests)
 cargo test --manifest-path app\src-tauri\Cargo.toml
 ```
-*(Bridge C# `bridge/tests/BridgeTests.cs` contains **733 tests** compiled with Roslyn `/warn:4 /warnaserror+` and executed via `dotnet`.)*
+*(Bridge C# `bridge/tests/BridgeTests.cs` contains **794 tests** compiled with Roslyn `/warn:4 /warnaserror+` and executed via `dotnet`.)*
 
 ### 3. Build Desktop Executable (`FM27 Studio.exe`)
 > **Important:** Always build with **`npx tauri build --no-bundle`** (never bare `cargo build --release`). Bare Cargo builds omit Tauri's `custom-protocol` feature, causing the executable to look for `http://localhost:1420` (`ERR_CONNECTION_REFUSED`) instead of serving the embedded `dist/` bundle.

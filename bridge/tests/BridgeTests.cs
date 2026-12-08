@@ -2187,6 +2187,29 @@ namespace BridgeTests
             Check(bargScan.Ok && bargScan.TotalPeopleScanned == 4, "Bargains scanned all 4");
             Equal(2, bargScan.Candidates.Count, "Bargains minPa=175 matched 2 players (excluded GK 172 & Coach)");
             Equal(5001L, bargScan.Candidates[0].Uid, "Bargains ranks Wonderkid ST (PA 185, gap 60) #1");
+
+            // 8. RamReadRegionCache: MRU + sorted binary search + cross-region boundary merging + non-readable rejection
+            var rCache = new RamReadRegionCache(mem, (IntPtr a, out long rs, out long re) =>
+            {
+                long v = a.ToInt64();
+                if (v >= 0x100000L && v < 0x200000L) { rs = 0x100000L; re = 0x200000L; return true; }
+                if (v >= 0x200000L && v < 0x300000L) { rs = 0x200000L; re = 0x300000L; return true; }
+                if (v >= 0x500000L && v < 0x600000L) { rs = 0x500000L; re = 0x600000L; return true; }
+                rs = 0; re = 0; return false;
+            });
+            Check(rCache.IsReadable(new IntPtr(0x100010L), 0x80), "RegionCache hit region 1");
+            Equal(1, rCache.SyscallCount, "RegionCache 1st query triggers 1 syscall");
+            for (int k = 0; k < 50; k++)
+                Check(rCache.IsReadable(new IntPtr(0x100000L + k * 0x100), 0x80), $"RegionCache MRU hit #{k}");
+            Equal(1, rCache.SyscallCount, "RegionCache 50 intra-region reads triggered 0 additional syscalls");
+            Check(rCache.IsReadable(new IntPtr(0x1FFFC0L), 0x80), "RegionCache handles cross-boundary adjacent regions");
+            Equal(2, rCache.SyscallCount, "RegionCache merged adjacent region with only 1 new syscall");
+            Check(rCache.IsReadable(new IntPtr(0x500020L), 0x40), "RegionCache hit non-adjacent region 3");
+            Equal(3, rCache.SyscallCount, "RegionCache queried region 3 once");
+            Check(rCache.IsReadable(new IntPtr(0x1FFFC0L), 0x80), "RegionCache merged span stays cached after region 3");
+            Equal(3, rCache.SyscallCount, "RegionCache binary search hit with 0 extra syscalls");
+            Check(!rCache.IsReadable(new IntPtr(0x380000L), 0x40), "RegionCache rejects unmapped hole");
+            Check(!rCache.IsReadable(new IntPtr(0x2FFFC0L), 0x80), "RegionCache rejects span crossing into unmapped hole");
         }
 
         private static void TestGamePluginRealPeSelfResolution()

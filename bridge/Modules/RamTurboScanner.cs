@@ -660,7 +660,7 @@ namespace FM27StudioBridge
                 if (list.Count > 0) compiledAttrs = list.ToArray();
             }
 
-            var mem = engine.MemAccessor;
+            var mem = new RamReadRegionCache(engine.MemAccessor);
             var layout = engine.Layout;
             IntPtr expectedPdVt = new IntPtr(engine.ModuleBase.ToInt64() + layout.PlayingDataVtableRva);
             long beginAddr = beginPtr.ToInt64();
@@ -930,7 +930,7 @@ namespace FM27StudioBridge
                 return result;
             }
 
-            var mem = engine.MemAccessor;
+            var mem = new RamReadRegionCache(engine.MemAccessor);
             var layout = engine.Layout;
             long srcAttrBase = srcPerson.FullObjPtr.ToInt64() + RamFieldRegistry.ActualPlayerAttrBaseOffset;
             bool sourceIsGk = mem.ReadByte(new IntPtr(srcAttrBase + PosIdxGk)) >= 15;
@@ -1120,7 +1120,7 @@ namespace FM27StudioBridge
             int effMinPa = minPa > 0 ? minPa : 0;
             int cap = maxCandidates > 0 ? Math.Min(maxCandidates, 4000) : 360;
 
-            var mem = engine.MemAccessor;
+            var mem = new RamReadRegionCache(engine.MemAccessor);
             var layout = engine.Layout;
             IntPtr expectedPdVt = new IntPtr(engine.ModuleBase.ToInt64() + layout.PlayingDataVtableRva);
             long beginAddr = beginPtr.ToInt64();
