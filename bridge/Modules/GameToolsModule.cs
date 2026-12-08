@@ -575,6 +575,12 @@ namespace FM27StudioBridge
             });
         }
 
+        private void DispatchCanonicalAction(ActionID actionId, string target, string refKey, Action<string> onDone)
+        {
+            string body = $"{{\"action\":{MiniJson.Esc(actionId.ToString())},\"target\":{MiniJson.Esc(target ?? "")},\"refKey\":{MiniJson.Esc(refKey ?? "")},\"canonical\":true}}";
+            HandleAction(body, onDone);
+        }
+
         // ==================== GET /api/store & POST /api/store/unlock ====================
         private void HandleGetStoreItems(Action<string> onDone)
         {
@@ -586,75 +592,105 @@ namespace FM27StudioBridge
 
             EnsureContextRefsThen(() =>
             {
+                InteropReference storeRef = null;
+                try { storeRef = StoreReference.Instance; } catch { }
                 InteropReference gameRef = null;
                 try { gameRef = GameReference.Instance; } catch { }
-                if (gameRef == null)
+                InteropReference primaryRef = storeRef ?? gameRef;
+                if (primaryRef == null)
                 {
                     onDone("{\"ok\":true,\"items\":[]}");
                     return;
                 }
 
-                BindObjPropsWithContext(gameRef, new List<string> { "UnlockablesItems", "StoreItems" }, 400, false, _cachedMgrRef, _cachedTeamRef, _cachedClubRef, (gVals, _) =>
+                Action<Il2CppSystem.Collections.Generic.List<TypedValue>> emitList = list =>
+                {
+                    if (list == null || list.Count == 0)
+                    {
+                        onDone("{\"ok\":true,\"items\":[]}");
+                        return;
+                    }
+
+                    int count = Math.Min(list.Count, 40);
+                    var itemJsons = new string[count];
+                    int rem = count;
+
+                    Action finishOne = () =>
+                    {
+                        if (Interlocked.Decrement(ref rem) == 0)
+                        {
+                            var sb = new StringBuilder(1024);
+                            sb.Append("{\"ok\":true,\"items\":[");
+                            bool first = true;
+                            for (int i = 0; i < count; i++)
+                            {
+                                if (string.IsNullOrEmpty(itemJsons[i])) continue;
+                                if (!first) sb.Append(',');
+                                sb.Append(itemJsons[i]);
+                                first = false;
+                            }
+                            sb.Append("]}");
+                            onDone(sb.ToString());
+                        }
+                    };
+
+                    for (int i = 0; i < count; i++)
+                    {
+                        int idx = i;
+                        var iref = list[i]?.Get()?.TryCast<InteropReference>();
+                        if (iref == null) { finishOne(); continue; }
+
+                        BindObjPropsWithContext(iref, new List<string>(StoreItemProbeProps), 300, false, _cachedMgrRef, _cachedTeamRef, _cachedClubRef, (sv, __) =>
+                        {
+                            try
+                            {
+                                long itemId = TvToLong(sv.GetValueOrDefault("StoreItemId")) ?? TvToLong(sv.GetValueOrDefault("UniqueId")) ?? TvToLong(sv.GetValueOrDefault("Id")) ?? idx;
+                                string name = FirstNonEmpty(TvToStrOrDyn(sv.GetValueOrDefault("Name")), TvToStrOrDyn(sv.GetValueOrDefault("Title")), $"Store Item #{itemId}");
+                                string desc = TvToStrOrDyn(sv.GetValueOrDefault("Description"));
+                                string status = TvToStrOrDyn(sv.GetValueOrDefault("UnlockableItemStatus"));
+                                bool unlocked = TvToBool(sv.GetValueOrDefault("IsUnlocked")) || status.IndexOf("unlock", StringComparison.OrdinalIgnoreCase) >= 0;
+                                bool applied = TvToBool(sv.GetValueOrDefault("IsApplied")) || TvToBool(sv.GetValueOrDefault("StoreItemApplyFlag"));
+                                string rk = $"store_{MiniJson.Num(itemId)}_{MiniJson.Num(idx)}";
+                                CacheEntity(rk, iref);
+
+                                itemJsons[idx] = $"{{\"id\":{MiniJson.Num(itemId)},\"refKey\":{MiniJson.Esc(rk)},\"name\":{MiniJson.Esc(name)},\"description\":{MiniJson.Esc(desc)},\"status\":{MiniJson.Esc(status)},\"unlocked\":{(unlocked ? "true" : "false")},\"applied\":{(applied ? "true" : "false")}}}";
+                            }
+                            catch { }
+                            finally { finishOne(); }
+                        });
+                    }
+                };
+
+                var storeProps = new List<string> { "UnlockablesItems", "StoreItems", "Items", "Unlockables" };
+                BindObjPropsWithContext(primaryRef, storeProps, 400, false, _cachedMgrRef, _cachedTeamRef, _cachedClubRef, (gVals, _) =>
                 {
                     try
                     {
                         var list = TryGetTypedList(gVals.GetValueOrDefault("UnlockablesItems"))
-                            ?? TryGetTypedList(gVals.GetValueOrDefault("StoreItems"));
+                            ?? TryGetTypedList(gVals.GetValueOrDefault("StoreItems"))
+                            ?? TryGetTypedList(gVals.GetValueOrDefault("Items"))
+                            ?? TryGetTypedList(gVals.GetValueOrDefault("Unlockables"));
 
-                        if (list == null || list.Count == 0)
+                        if ((list == null || list.Count == 0) && storeRef != null && gameRef != null && !ReferenceEquals(primaryRef, gameRef))
                         {
-                            onDone("{\"ok\":true,\"items\":[]}");
-                            return;
-                        }
-
-                        int count = Math.Min(list.Count, 40);
-                        var itemJsons = new string[count];
-                        int rem = count;
-
-                        Action finishOne = () =>
-                        {
-                            if (Interlocked.Decrement(ref rem) == 0)
-                            {
-                                var sb = new StringBuilder(1024);
-                                sb.Append("{\"ok\":true,\"items\":[");
-                                bool first = true;
-                                for (int i = 0; i < count; i++)
-                                {
-                                    if (string.IsNullOrEmpty(itemJsons[i])) continue;
-                                    if (!first) sb.Append(',');
-                                    sb.Append(itemJsons[i]);
-                                    first = false;
-                                }
-                                sb.Append("]}");
-                                onDone(sb.ToString());
-                            }
-                        };
-
-                        for (int i = 0; i < count; i++)
-                        {
-                            int idx = i;
-                            var iref = list[i]?.Get()?.TryCast<InteropReference>();
-                            if (iref == null) { finishOne(); continue; }
-
-                            BindObjPropsWithContext(iref, new List<string>(StoreItemProbeProps), 300, false, _cachedMgrRef, _cachedTeamRef, _cachedClubRef, (sv, __) =>
+                            BindObjPropsWithContext(gameRef, storeProps, 350, false, _cachedMgrRef, _cachedTeamRef, _cachedClubRef, (gVals2, __) =>
                             {
                                 try
                                 {
-                                    long itemId = TvToLong(sv.GetValueOrDefault("StoreItemId")) ?? TvToLong(sv.GetValueOrDefault("UniqueId")) ?? TvToLong(sv.GetValueOrDefault("Id")) ?? idx;
-                                    string name = FirstNonEmpty(TvToStrOrDyn(sv.GetValueOrDefault("Name")), TvToStrOrDyn(sv.GetValueOrDefault("Title")), $"Store Item #{itemId}");
-                                    string desc = TvToStrOrDyn(sv.GetValueOrDefault("Description"));
-                                    string status = TvToStrOrDyn(sv.GetValueOrDefault("UnlockableItemStatus"));
-                                    bool unlocked = TvToBool(sv.GetValueOrDefault("IsUnlocked")) || status.IndexOf("unlock", StringComparison.OrdinalIgnoreCase) >= 0;
-                                    bool applied = TvToBool(sv.GetValueOrDefault("IsApplied")) || TvToBool(sv.GetValueOrDefault("StoreItemApplyFlag"));
-                                    string rk = $"store_{MiniJson.Num(itemId)}_{MiniJson.Num(idx)}";
-                                    CacheEntity(rk, iref);
-
-                                    itemJsons[idx] = $"{{\"id\":{MiniJson.Num(itemId)},\"refKey\":{MiniJson.Esc(rk)},\"name\":{MiniJson.Esc(name)},\"description\":{MiniJson.Esc(desc)},\"status\":{MiniJson.Esc(status)},\"unlocked\":{(unlocked ? "true" : "false")},\"applied\":{(applied ? "true" : "false")}}}";
+                                    var fallbackList = TryGetTypedList(gVals2.GetValueOrDefault("UnlockablesItems"))
+                                        ?? TryGetTypedList(gVals2.GetValueOrDefault("StoreItems"))
+                                        ?? TryGetTypedList(gVals2.GetValueOrDefault("Unlockables"));
+                                    emitList(fallbackList);
                                 }
-                                catch { }
-                                finally { finishOne(); }
+                                catch (Exception ex2)
+                                {
+                                    onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex2.Message)},\"items\":[]}}");
+                                }
                             });
+                            return;
                         }
+
+                        emitList(list);
                     }
                     catch (Exception ex)
                     {
@@ -687,13 +723,17 @@ namespace FM27StudioBridge
                 InteropReference targetRef = null;
                 if (!string.IsNullOrEmpty(refKey) && _entityCache.TryGetValue(refKey, out var cached) && cached != null)
                     targetRef = cached;
+                if (targetRef == null && (op == "unlock_item" || op == "apply_item" || op == "reset_unlocks"))
+                {
+                    try { targetRef = StoreReference.Instance; } catch { }
+                }
                 if (targetRef == null)
                 {
                     try { targetRef = GameReference.Instance; } catch { }
                 }
                 if (targetRef == null)
                 {
-                    onDone("{\"ok\":false,\"error\":\"GameReference not available\"}");
+                    onDone("{\"ok\":false,\"error\":\"StoreReference / GameReference not available\"}");
                     return;
                 }
 
@@ -776,23 +816,7 @@ namespace FM27StudioBridge
                                 ? ActionID.PersonAddPlayersAsTransferTargets
                                 : ActionID.PersonRemovePlayersAsTransferTargets;
 
-                    ResolveEntity("", personRefKey, (pRef, rErr) =>
-                    {
-                        if (pRef == null)
-                        {
-                            onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(rErr ?? "Could not resolve person")}}}");
-                            return;
-                        }
-                        try
-                        {
-                            _interop.SendEvent((uint)actId, pRef, TypedValue.Null);
-                            onDone($"{{\"ok\":true,\"op\":{MiniJson.Esc(op)},\"action\":{MiniJson.Esc(actId.ToString())}}}");
-                        }
-                        catch (Exception ex)
-                        {
-                            onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)}}}");
-                        }
-                    });
+                    DispatchCanonicalAction(actId, "", personRefKey, onDone);
                     return;
                 }
 
@@ -943,14 +967,12 @@ namespace FM27StudioBridge
                 {
                     if (op == "maximise_familiarity")
                     {
-                        _interop.SendEvent((uint)ActionID.TeamMaximiseTacticalUnderstanding, teamRef, TypedValue.Null);
-                        onDone("{\"ok\":true,\"op\":\"maximise_familiarity\",\"action\":\"TeamMaximiseTacticalUnderstanding\"}");
+                        DispatchCanonicalAction(ActionID.TeamMaximiseTacticalUnderstanding, "team", "", onDone);
                         return;
                     }
                     if (op == "improve_cohesion")
                     {
-                        _interop.SendEvent((uint)ActionID.TeamImproveTeamCohesion, teamRef, TypedValue.Null);
-                        onDone("{\"ok\":true,\"op\":\"improve_cohesion\",\"action\":\"TeamImproveTeamCohesion\"}");
+                        DispatchCanonicalAction(ActionID.TeamImproveTeamCohesion, "team", "", onDone);
                         return;
                     }
 
@@ -1041,24 +1063,19 @@ namespace FM27StudioBridge
                     switch (op)
                     {
                         case "auto_mentoring":
-                            _interop.SendEvent((uint)ActionID.TeamSetRecommendedMentoringGroups, teamRef, TypedValue.Null);
-                            onDone("{\"ok\":true,\"op\":\"auto_mentoring\",\"action\":\"TeamSetRecommendedMentoringGroups\"}");
+                            DispatchCanonicalAction(ActionID.TeamSetRecommendedMentoringGroups, "team", "", onDone);
                             return;
                         case "resolve_group_unhappiness":
-                            _interop.SendEvent((uint)ActionID.TeamResolveGroupUnhappiness, teamRef, TypedValue.Null);
-                            onDone("{\"ok\":true,\"op\":\"resolve_group_unhappiness\",\"action\":\"TeamResolveGroupUnhappiness\"}");
+                            DispatchCanonicalAction(ActionID.TeamResolveGroupUnhappiness, "team", "", onDone);
                             return;
                         case "resolve_concerns":
-                            _interop.SendEvent((uint)ActionID.TeamResolvePlayerConcerns, teamRef, TypedValue.Null);
-                            onDone("{\"ok\":true,\"op\":\"resolve_concerns\",\"action\":\"TeamResolvePlayerConcerns\"}");
+                            DispatchCanonicalAction(ActionID.TeamResolvePlayerConcerns, "team", "", onDone);
                             return;
                         case "remove_all_unhappiness":
-                            _interop.SendEvent((uint)ActionID.TeamRemoveAllUnhappiness, teamRef, TypedValue.Null);
-                            onDone("{\"ok\":true,\"op\":\"remove_all_unhappiness\",\"action\":\"TeamRemoveAllUnhappiness\"}");
+                            DispatchCanonicalAction(ActionID.TeamRemoveAllUnhappiness, "team", "", onDone);
                             return;
                         case "max_morale":
-                            _interop.SendEvent((uint)ActionID.TeamChangeAllMorale, teamRef, TypedValue.Null);
-                            onDone("{\"ok\":true,\"op\":\"max_morale\",\"action\":\"TeamChangeAllMorale\"}");
+                            DispatchCanonicalAction(ActionID.TeamChangeAllMorale, "team", "", onDone);
                             return;
                         case "add_mentoring_group":
                             _interop.SendEvent((uint)InteropEventIDs.EventFmxAddMentoringGroup, teamRef, !string.IsNullOrEmpty(groupName) ? TypedValue.Create(groupName) : TypedValue.Null);
@@ -1297,14 +1314,12 @@ namespace FM27StudioBridge
                     {
                         if (op == "remove_board_objective")
                         {
-                            _interop.SendEvent((uint)ActionID.ClubRemoveBoardObjective, clubRef, TypedValue.Null);
-                            onDone("{\"ok\":true,\"op\":\"remove_board_objective\",\"action\":\"ClubRemoveBoardObjective\"}");
+                            DispatchCanonicalAction(ActionID.ClubRemoveBoardObjective, "club", clubRefKey, onDone);
                             return;
                         }
                         if (op == "remove_supporter_objective")
                         {
-                            _interop.SendEvent((uint)ActionID.ClubRemoveSupporterObjective, clubRef, TypedValue.Null);
-                            onDone("{\"ok\":true,\"op\":\"remove_supporter_objective\",\"action\":\"ClubRemoveSupporterObjective\"}");
+                            DispatchCanonicalAction(ActionID.ClubRemoveSupporterObjective, "club", clubRefKey, onDone);
                             return;
                         }
                         if (op == "regenerate_vision")
@@ -1423,6 +1438,12 @@ namespace FM27StudioBridge
                         {
                             try
                             {
+                                if (string.IsNullOrEmpty(loadJson) || loadJson.IndexOf("\"error\":", StringComparison.OrdinalIgnoreCase) >= 0)
+                                {
+                                    onDone(string.IsNullOrEmpty(loadJson) ? "{\"ok\":false,\"error\":\"Failed to load Club Editor session\"}" : loadJson);
+                                    return;
+                                }
+
                                 EntitySession clubSess = null;
                                 lock (_sessionLock)
                                 {
@@ -1527,8 +1548,7 @@ namespace FM27StudioBridge
                 {
                     if (op == "recommended_intensity")
                     {
-                        _interop.SendEvent((uint)ActionID.TeamSetRecommendedTrainingIntensity, teamRef, TypedValue.Null);
-                        onDone("{\"ok\":true,\"op\":\"recommended_intensity\",\"action\":\"TeamSetRecommendedTrainingIntensity\"}");
+                        DispatchCanonicalAction(ActionID.TeamSetRecommendedTrainingIntensity, "team", "", onDone);
                         return;
                     }
 
@@ -1577,10 +1597,27 @@ namespace FM27StudioBridge
                 return;
             }
 
-            HandleLoadEntity("", personRefKey, "details", () => false, _ =>
+            HandleLoadEntity("", personRefKey, "details", () => false, loadJson =>
             {
                 try
                 {
+                    if (string.IsNullOrEmpty(loadJson) || loadJson.IndexOf("\"error\":", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        onDone(string.IsNullOrEmpty(loadJson) ? "{\"ok\":false,\"error\":\"Failed to load Player Editor session\"}" : loadJson);
+                        return;
+                    }
+
+                    long? loadedUid = null;
+                    int uidPos = loadJson.IndexOf("\"uid\":", StringComparison.Ordinal);
+                    if (uidPos >= 0)
+                    {
+                        int start = uidPos + 6;
+                        int end = start;
+                        while (end < loadJson.Length && (char.IsDigit(loadJson[end]) || loadJson[end] == '-')) end++;
+                        if (end > start && long.TryParse(loadJson.Substring(start, end - start), NumberStyles.Integer, CultureInfo.InvariantCulture, out long u))
+                            loadedUid = u;
+                    }
+
                     EntitySession pSess = null;
                     lock (_sessionLock)
                     {
@@ -1588,8 +1625,11 @@ namespace FM27StudioBridge
                         {
                             if (node.Value != null && !node.Value.IsDisposed && node.Value.Category == EntityCategory.Person)
                             {
-                                pSess = node.Value;
-                                break;
+                                if (!loadedUid.HasValue || loadedUid.Value <= 0 || node.Value.Uid == loadedUid.Value)
+                                {
+                                    pSess = node.Value;
+                                    break;
+                                }
                             }
                         }
                     }
