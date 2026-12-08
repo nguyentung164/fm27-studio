@@ -83,6 +83,7 @@ const fieldMetaByBridgeId = new Map<
 const liveFieldIdRemap = new Map<string, string>();
 const writtenRefKeysSinceLoad = new Set<string>();
 const BATCH_WAVE_SIZE = 5;
+const BATCH_TURBO_WAVE_SIZE = 50;
 
 export function sanitizeFieldMetaOptions(
   rawOptions: FieldOption[] | undefined | null
@@ -164,6 +165,14 @@ function registerLoadedEntityFieldMap(
 
 function bridgeHasMultiWriteRefresh(): boolean {
   return cachedBridgeCapabilities.has("multi_write_refresh");
+}
+
+export function resolveBatchWaveSize(
+  capabilities: ReadonlySet<string> = cachedBridgeCapabilities
+): number {
+  return capabilities.has("hybrid_ram_turbo")
+    ? BATCH_TURBO_WAVE_SIZE
+    : BATCH_WAVE_SIZE;
 }
 
 function runSerializedEntityFetch<T>(task: () => Promise<T>): Promise<T> {
@@ -1095,8 +1104,9 @@ export const bridgeApi = {
     }
 
     // Bridge v6.0.5+ background bulk path (no per-item progress listener):
-    // Chunk into waves of 5 so 30+ field 1-click presets stay well below HTTP timeout limits.
-    const waves = chunkBatchEdits(edits, BATCH_WAVE_SIZE);
+    // On Bridge v6.1.0+ Hybrid RAM Turbo, send up to 50 fields per wave (<5ms total);
+    // on Native-only Bridge v6.0.5+, chunk into waves of 5 to stay well below HTTP timeout limits.
+    const waves = chunkBatchEdits(edits, resolveBatchWaveSize());
     const allResults: BatchSetFieldResultItem[] = [];
     let totalApplied = 0;
     let firstCode: string | undefined;

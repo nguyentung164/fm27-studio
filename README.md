@@ -1,6 +1,6 @@
 # FM27 Studio
 
-Real-time In-Game Editor, Pro Tactical Intelligence Suite, Advanced Genie Scout & Universal Mass Editor for **Football Manager 27**, built with **Tauri v2 (Rust)**, **React 19 + TypeScript + Tailwind CSS v4**, and a **BepInEx 6 IL2CPP C# Bridge** (`v6.0.6`, `127.0.0.1:27027`).
+Real-time In-Game Editor, Pro Tactical Intelligence Suite, Advanced Genie Scout & Universal Mass Editor for **Football Manager 27**, built with **Tauri v2 (Rust)**, **React 19 + TypeScript + Tailwind CSS v4**, and a **BepInEx 6 IL2CPP C# Bridge** (`v6.1.0` with **Hybrid Native-RAM Turbo Engine**, `127.0.0.1:27027`).
 
 ![FM27 Studio — Compact Save Health & Club Audit Dashboard (Obsidian Dark)](docs/screenshots/club-audit-dashboard.png)
 
@@ -15,7 +15,7 @@ Real-time In-Game Editor, Pro Tactical Intelligence Suite, Advanced Genie Scout 
 | **Hệ điều hành** | Windows 10 / Windows 11 (**64-bit**) | Cần **Microsoft Edge WebView2 Runtime** (cài sẵn trên Windows 11; tự cài miễn phí trên Windows 10). |
 | **Game** | **Football Manager 27** (`fm.exe` 64-bit) | Cần nạp sẵn một save trong game để app chuyển sang trạng thái `Ready`. |
 | **Mod Loader** | **BepInEx 6 (`Unity.IL2CPP` x64)** | Đã kiểm thử ổn định trên `BepInEx 6.0.0-be.791` (Unity `6000.3.18f1`). Chạy game ít nhất 1 lần sau khi cài BepInEx để sinh thư mục `BepInEx\interop`. |
-| **Bridge Plugin** | `FM27StudioBridge.dll` (**v6.0.6**) | Đặt vào `<Thư mục FM27>\BepInEx\plugins\FM27StudioBridge\FM27StudioBridge.dll`. |
+| **Bridge Plugin** | `FM27StudioBridge.dll` (**v6.1.0**) | Đặt vào `<Thư mục FM27>\BepInEx\plugins\FM27StudioBridge\FM27StudioBridge.dll`. Tích hợp **Hybrid Native-RAM Turbo** (tự định vị PE/RTTI không hardcode offset, ghi hàng loạt <5ms, tự động fallback về Native Bridge). |
 | **Plugin đổi Font & UI In-Game** *(Đi kèm tùy chọn)* | `FM27FontSwitcher.dll` (**v3.2.0**) | Đặt tại `<Thư mục FM27>\BepInEx\plugins\FM27FontSwitcher\` cùng `fonts\` & `backgrounds\`. Bấm **`F8`** trong game để đổi 7 bộ font tiếng Việt Semi-Condensed, màu nhấn, nền & thẻ kính mờ ([hướng dẫn chi tiết](font-switcher/README.md)). |
 | **Cổng nội bộ** | `127.0.0.1:27027` & `127.0.0.1:27028` | Chỉ lắng nghe cục bộ (`localhost`), không cần mở firewall ra internet. `27027` là Bridge C#; `27028` là máy chủ ảnh phụ (Desktop App ưu tiên giao thức nội bộ `fmimg://`). |
 | **Kho ảnh FM27 & Facepack** *(Tùy chọn)* | Bộ cài FM27 (`fm_Data\StreamingAssets\AddrData`) hoặc thư mục `graphics` | App **tự động đọc 19,569+ ảnh bản quyền** trực tiếp từ bộ cài FM27 ngoài tiến trình game (không cần cài thêm Facepack). Nếu có Facepack/Logopack/Kitpack (`config.xml`) tại `Documents\Sports Interactive\Football Manager 27\graphics`, app tự ưu tiên hiển thị theo `UID` và cho phép chọn đường dẫn tùy chỉnh + **Quét lại ảnh ngay** trên giao diện. |
@@ -45,7 +45,7 @@ Real-time In-Game Editor, Pro Tactical Intelligence Suite, Advanced Genie Scout 
 | **Node.js & npm** | Node.js `>= 20` (đã test trên `v24.19`) | Build frontend React 19 / Vite 6 & chạy `Vitest`. |
 | **Rust Toolchain** | `rustup` + `cargo` (Edition 2021) | Build backend Tauri v2 & engine giải mã ảnh `UnityFS` (`LZ4HC`/`BC7`/`DXT5Crunched`). |
 | **Visual Studio 2022 Build Tools** | Workload **Desktop development with C++** + **Roslyn `csc.exe`** | Linker MSVC cho Tauri Rust và biên dịch `FM27StudioBridge.dll` (`/warn:4 /warnaserror+`). |
-| **.NET Runtime / SDK** | `.NET 6.0+` | Chạy bộ kiểm thử C# `BridgeTests` (`537` tests). |
+| **.NET Runtime / SDK** | `.NET 6.0+` | Chạy bộ kiểm thử C# `BridgeTests` (`680` tests). |
 | **Bộ cài FM27 đã cài BepInEx 6** | Có sẵn `dotnet\`, `BepInEx\core\`, `BepInEx\interop\` | Reference DLL cho `bridge\build.ps1` (truyền `-FmRoot "<đường dẫn>"` nếu cài ở thư mục khác). |
 
 ---
@@ -74,9 +74,10 @@ Real-time In-Game Editor, Pro Tactical Intelligence Suite, Advanced Genie Scout 
 
 ```text
 fm27-studio/
-├── bridge/                      # BepInEx 6 IL2CPP plugin (FM27StudioBridge v6.0.6)
+├── bridge/                      # BepInEx 6 IL2CPP plugin (FM27StudioBridge v6.1.0)
 │   ├── Plugin.cs                # Core IL2CPP bindings, HTTP API on 127.0.0.1:27027
-│   ├── Modules/                 # 8 v6.0 intelligence & live telemetry modules
+│   ├── Modules/                 # 9 v6.x intelligence, live telemetry & RAM Turbo modules
+│   │   ├── HybridRamEngine.cs   # Self-resolving PE/RTTI Hybrid Native-RAM Turbo Engine (<5ms batch writes)
 │   │   ├── BargainsModule.cs    # Release Clause & Bargain Hunter + 16 extended DB tables
 │   │   ├── TacticsModule.cs     # 47 real FM27 attributes & squad tactical export
 │   │   ├── DataHubModule.cs     # xG table, shot/heat/pass map telemetry
@@ -85,7 +86,7 @@ fm27-studio/
 │   │   ├── DynamicsModule.cs    # Hidden personality attrs, promises, dressing room dynamics
 │   │   ├── FixturesModule.cs    # Upcoming fixtures, opponent resolver & squad readiness
 │   │   └── ImageModule.cs       # Safe pure-.NET graphics pack reader
-│   ├── tests/                   # Standalone C# regression test suite (537 tests)
+│   ├── tests/                   # Standalone C# regression test suite (680 tests)
 │   └── build.ps1                # Compile (/warn:4 /warnaserror+) & atomic -Deploy
 ├── font-switcher/               # BepInEx 6 In-Game UI & Font Customizer (v3.2.0)
 │   ├── FM27FontSwitcher.cs      # Runtime font/theme/card/background switcher (hotkey F8)

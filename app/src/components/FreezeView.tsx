@@ -31,6 +31,7 @@ export interface FreezeViewProps {
   rules: FreezeRule[];
   connected: boolean;
   saveGuid?: number;
+  saveLabel?: string;
   autoEnabled: boolean;
   intervalSec: number;
   enforcing: boolean;
@@ -213,6 +214,7 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
   rules,
   connected,
   saveGuid,
+  saveLabel,
   autoEnabled,
   intervalSec,
   enforcing,
@@ -342,8 +344,11 @@ export const FreezeView: React.FC<FreezeViewProps> = ({
                 Đóng Băng Chỉ Số
               </h1>
               {saveGuid !== undefined && (
-                <span className="surface-well px-2 py-0.5 rounded-full font-mono-code text-[10.5px] font-medium ink-secondary tabular-nums whitespace-nowrap">
-                  Save #{saveGuid}
+                <span
+                  className="surface-well px-2 py-0.5 rounded-full font-mono-code text-[10.5px] font-medium ink-secondary tabular-nums whitespace-nowrap"
+                  title={`ID sự nghiệp ổn định #${saveGuid} — tự giữ nguyên khi đóng/mở lại FM27 và qua mọi file autosave của cùng sự nghiệp`}
+                >
+                  {saveLabel ? `Save · ${saveLabel}` : `Save #${saveGuid}`}
                 </span>
               )}
               <span

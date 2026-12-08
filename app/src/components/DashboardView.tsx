@@ -1297,11 +1297,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </h1>
 
                 {isReady ? (
-                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10.5px] font-semibold shrink-0 leading-none">
+                  <span
+                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10.5px] font-semibold shrink-0 leading-none"
+                    title={
+                      status?.ramTurbo?.ready
+                        ? `Hybrid Native-RAM Turbo sẵn sàng (${status.ramTurbo.peopleCount.toLocaleString("en-US")} nhân sự · ${status.ramTurbo.writes} lượt ghi RAM)`
+                        : undefined
+                    }
+                  >
                     <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
                     Live C++
                     {status?.version ? (
                       <span className="opacity-75 font-medium">v{status.version}</span>
+                    ) : null}
+                    {status?.ramTurbo?.ready ? (
+                      <span className="opacity-90 font-semibold">· RAM Turbo</span>
                     ) : null}
                   </span>
                 ) : isConnected ? (

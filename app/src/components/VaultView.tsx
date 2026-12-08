@@ -41,6 +41,7 @@ export interface VaultViewProps {
   actionLog: ActionLogEntry[];
   connected?: boolean;
   saveGuid?: number;
+  saveLabel?: string;
   restoringIds: Set<string>;
   restoreProgress: {
     active: boolean;
@@ -222,6 +223,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
   actionLog,
   connected = true,
   saveGuid,
+  saveLabel,
   restoringIds,
   restoreProgress,
   onRestoreRecords,
@@ -618,8 +620,11 @@ export const VaultView: React.FC<VaultViewProps> = ({
                   Kho Lưu Giá Trị Gốc
                 </h1>
                 {saveGuid !== undefined && (
-                  <span className="surface-well px-2 py-0.5 rounded-full font-mono-code text-[10.5px] font-medium ink-secondary tabular-nums whitespace-nowrap">
-                    Save #{saveGuid}
+                  <span
+                    className="surface-well px-2 py-0.5 rounded-full font-mono-code text-[10.5px] font-medium ink-secondary tabular-nums whitespace-nowrap"
+                    title={`ID sự nghiệp ổn định #${saveGuid} — tự giữ nguyên khi đóng/mở lại FM27 và qua mọi file autosave của cùng sự nghiệp`}
+                  >
+                    {saveLabel ? `Save · ${saveLabel}` : `Save #${saveGuid}`}
                   </span>
                 )}
               </div>

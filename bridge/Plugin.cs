@@ -25,10 +25,10 @@ using UnityEngine;
 
 namespace FM27StudioBridge
 {
-    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "6.0.7")]
+    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "6.1.0")]
     public class Plugin : BasePlugin
     {
-        internal const string BridgeVersion = "6.0.7";
+        internal const string BridgeVersion = "6.1.0";
         internal static readonly string[] BridgeCapabilities = new[]
         {
             "date", "color", "dynamic_ref", "batch_set", "reactive_readback",
@@ -39,7 +39,7 @@ namespace FM27StudioBridge
             "coaching_stars", "club_audit", "similar_players", "opposition_scout",
             "smart_scout", "bargains", "extended_db_tables", "tactics",
             "datahub", "live_match", "finances", "dynamics", "fixtures", "game_images",
-            "multi_write_refresh", "turbo_write_refresh"
+            "multi_write_refresh", "turbo_write_refresh", "hybrid_ram_turbo"
         };
         private const long MaxLogFileBytes = 2L * 1024L * 1024L;
         internal static ManualLogSource Logger;
@@ -3771,6 +3771,10 @@ namespace FM27StudioBridge
         public BindingScope Scope { get { lock (_lock) return _activeScope; } }
         public InteropReference OwnerRef { get; internal set; }
         public EditorReference EditorRef { get; internal set; }
+        public EntityCategory Category { get; internal set; } = EntityCategory.Other;
+        public long Uid { get; internal set; }
+        public int DbIndex { get; internal set; } = -1;
+        public IReadOnlyList<FieldRecord> SnapshotFields { get; internal set; }
         public volatile bool NeedsWriteRefresh;
         public bool IsDisposed => _disposed;
 
@@ -5178,6 +5182,8 @@ namespace FM27StudioBridge
         private int _nationsCacheSaveGuid = 0;
         private List<Action<string>> _nationsInFlight = null;
         private int _clubTeamsCacheSaveGuid = 0;
+        private readonly HybridRamEngine _ramEngine = new HybridRamEngine();
+        private readonly Dictionary<long, DelayedTask> _ramUiRefreshTimers = new Dictionary<long, DelayedTask>();
 
         public void OnStart()
         {
@@ -5186,8 +5192,44 @@ namespace FM27StudioBridge
             {
                 _ownerToken = new Il2CppSystem.Object();
                 StartHttpServer();
+                _ramEngine.WarmupInBackground();
             }
             catch (Exception ex) { Plugin.WriteLog("OnStart error: " + ex); }
+        }
+
+        private void ScheduleDebouncedRamUiRefresh(EntitySession session)
+        {
+            if (session == null || session.IsDisposed || session.EditorRef == null || _interop == null)
+                return;
+            long sid = session.SessionId;
+            if (_ramUiRefreshTimers.TryGetValue(sid, out var prev) && prev != null)
+            {
+                prev.Cancelled = true;
+            }
+            _ramUiRefreshTimers[sid] = RunDelayed(140, () =>
+            {
+                _ramUiRefreshTimers.Remove(sid);
+                if (session.IsDisposed || session.EditorRef == null || _interop == null) return;
+                try
+                {
+                    _interop.SendEvent((uint)InteropEventIDs.EventFmxRefreshIgeProperties, session.EditorRef, TypedValue.Create((uint)EditorMode.AllSections));
+                }
+                catch (Exception ex)
+                {
+                    Plugin.WriteLog("Debounced RAM UI refresh warning: " + ex.Message);
+                }
+            });
+        }
+
+        private void HandleRamDiag(Action<string> onDone)
+        {
+            EntitySession latest = null;
+            lock (_sessionLock)
+            {
+                if (_sessionLru.First != null)
+                    latest = _sessionLru.First.Value;
+            }
+            onDone(_ramEngine.BuildDiagnosticsJson(latest));
         }
 
         public void OnDestroy()
@@ -5208,6 +5250,7 @@ namespace FM27StudioBridge
             ClearCachedGameDateIso();
             _nationsCacheJson = null;
             _nationsCacheSaveGuid = 0;
+            _ramUiRefreshTimers.Clear();
             lock (_delayedLock) { _delayed.Clear(); }
         }
 
@@ -7369,6 +7412,11 @@ namespace FM27StudioBridge
             sb.Append($"\"gameStartDate\":{MiniJson.Esc(FormatDateOrStr(res.GetValueOrDefault("gameStart")))},");
             sb.Append($"\"gameDate\":{MiniJson.Esc(finalGameDate)},");
             sb.Append($"\"squadCount\":{MiniJson.Num(squadCount)},");
+            if (inSave && !_ramEngine.IsReady)
+            {
+                _ramEngine.WarmupInBackground();
+            }
+
             sb.Append("\"capabilities\":[");
             for (int ci = 0; ci < Plugin.BridgeCapabilities.Length; ci++)
             {
@@ -7376,6 +7424,7 @@ namespace FM27StudioBridge
                 sb.Append(MiniJson.Esc(Plugin.BridgeCapabilities[ci]));
             }
             sb.Append("],");
+            sb.Append($"\"ramTurbo\":{_ramEngine.BuildStatusFragmentJson()},");
             sb.Append("\"club\":{");
             sb.Append($"\"name\":{MiniJson.Esc(TvToStr(res.GetValueOrDefault("clubName")))},");
             sb.Append($"\"uid\":{MiniJson.Num(clubUid)},");
@@ -12424,6 +12473,10 @@ namespace FM27StudioBridge
                 .ToList();
 
             var deduped = FieldDedupeHelper.Deduplicate(ordered, multiGroup, out _);
+            session.Category = cat;
+            session.Uid = uid;
+            session.DbIndex = dbIdx;
+            session.SnapshotFields = deduped;
             var occCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < deduped.Count; i++)
             {
@@ -14212,12 +14265,31 @@ namespace FM27StudioBridge
             }
         }
 
-        // [v6.0.6] Shared single-field commit with automatic handle refresh & silent-drop self-healing retry
+        // [v6.0.6 + v6.1.0] Shared single-field commit:
+        // 1) Hybrid Native-RAM Turbo Fast Path (<0.1ms) for verified flat numeric Person fields (zero hardcoded RVAs, triple safety gate)
+        // 2) Automatic Native Bridge fallback with handle refresh & silent-drop self-healing retry
         private void ExecuteFieldWriteWithAutoHeal(
             FieldRecord rec,
             string val,
             Action<bool, string, string, string, string> onDone)
         {
+            if (IsFieldSessionEvicted(rec))
+            {
+                onDone(false, "", "", "Entity session expired; reload the entity", "session_evicted");
+                return;
+            }
+
+            if (_ramEngine.TryWriteField(rec, val, out var ramRes))
+            {
+                if (rec.OwnerSession != null)
+                {
+                    rec.OwnerSession.NeedsWriteRefresh = true;
+                    ScheduleDebouncedRamUiRefresh(rec.OwnerSession);
+                }
+                onDone(true, ramRes.WrittenValue, ramRes.DisplayValue, null, null);
+                return;
+            }
+
             string preVal = rec.Value ?? "";
 
             Action<int> runAttempt = null;
@@ -14444,62 +14516,82 @@ namespace FM27StudioBridge
                     onDone(sb.ToString());
                 };
 
-                // [v6.0.6] Execute edits sequentially with turbo O(depth) handle refresh + silent-drop auto-heal
+                // [v6.0.6 + v6.1.0] Execute edits sequentially with O(1) trampoline stack depth
+                // (prevents stack overflow when Hybrid RAM Turbo completes 50+ edits synchronously in <2ms!)
                 Action<int> processNext = null;
-                processNext = idx =>
+                processNext = startIdx =>
                 {
-                    if (idx >= total)
+                    int idx = startIdx;
+                    while (idx < total)
                     {
-                        emitBatch();
-                        return;
-                    }
-
-                    var e = edits[idx];
-                    string id = e.GetValueOrDefault("id") ?? e.GetValueOrDefault("fieldId");
-                    resIds[idx] = id ?? "";
-                    if (string.IsNullOrEmpty(id))
-                    {
-                        resErrs[idx] = "Missing 'id'";
-                        processNext(idx + 1);
-                        return;
-                    }
-                    if (!e.TryGetValue("value", out string val) || val == null)
-                    {
-                        resErrs[idx] = "Missing 'value'";
-                        processNext(idx + 1);
-                        return;
-                    }
-                    if (!_fieldMap.TryGetValue(id, out var rec))
-                    {
-                        if (IsEvictedFieldId(id))
+                        var e = edits[idx];
+                        string id = e.GetValueOrDefault("id") ?? e.GetValueOrDefault("fieldId");
+                        resIds[idx] = id ?? "";
+                        if (string.IsNullOrEmpty(id))
+                        {
+                            resErrs[idx] = "Missing 'id'";
+                            idx++;
+                            continue;
+                        }
+                        if (!e.TryGetValue("value", out string val) || val == null)
+                        {
+                            resErrs[idx] = "Missing 'value'";
+                            idx++;
+                            continue;
+                        }
+                        if (!_fieldMap.TryGetValue(id, out var rec))
+                        {
+                            if (IsEvictedFieldId(id))
+                            {
+                                resErrs[idx] = "Entity session expired; reload the entity";
+                                resCodes[idx] = "session_evicted";
+                            }
+                            else
+                            {
+                                resErrs[idx] = "Unknown field";
+                            }
+                            idx++;
+                            continue;
+                        }
+                        if (IsFieldSessionEvicted(rec))
                         {
                             resErrs[idx] = "Entity session expired; reload the entity";
                             resCodes[idx] = "session_evicted";
+                            idx++;
+                            continue;
                         }
-                        else
+
+                        int curIdx = idx;
+                        bool completedSync = false;
+                        bool asyncContinuationArmed = false;
+                        ExecuteFieldWriteWithAutoHeal(rec, val, (ok, curVal, curDisp, err, code) =>
                         {
-                            resErrs[idx] = "Unknown field";
+                            resOk[curIdx] = ok;
+                            resVals[curIdx] = curVal;
+                            resDisps[curIdx] = curDisp;
+                            resErrs[curIdx] = err;
+                            resCodes[curIdx] = code;
+                            if (asyncContinuationArmed)
+                            {
+                                processNext(curIdx + 1);
+                            }
+                            else
+                            {
+                                completedSync = true;
+                            }
+                        });
+
+                        if (completedSync)
+                        {
+                            idx++;
+                            continue;
                         }
-                        processNext(idx + 1);
-                        return;
-                    }
-                    if (IsFieldSessionEvicted(rec))
-                    {
-                        resErrs[idx] = "Entity session expired; reload the entity";
-                        resCodes[idx] = "session_evicted";
-                        processNext(idx + 1);
+
+                        asyncContinuationArmed = true;
                         return;
                     }
 
-                    ExecuteFieldWriteWithAutoHeal(rec, val, (ok, curVal, curDisp, err, code) =>
-                    {
-                        resOk[idx] = ok;
-                        resVals[idx] = curVal;
-                        resDisps[idx] = curDisp;
-                        resErrs[idx] = err;
-                        resCodes[idx] = code;
-                        processNext(idx + 1);
-                    });
+                    emitBatch();
                 };
 
                 processNext(0);
@@ -18618,6 +18710,9 @@ namespace FM27StudioBridge
                                 break;
                             case "/api/image/status":
                                 HandleImageStatus(res => tcs.TrySetResult(res));
+                                break;
+                            case "/api/ram/diag":
+                                HandleRamDiag(res => tcs.TrySetResult(res));
                                 break;
                             default:
                                 tcs.TrySetResult("{\"ok\":false,\"error\":\"Unknown endpoint\"}");

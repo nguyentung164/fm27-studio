@@ -108,6 +108,16 @@ export interface ManagerSummary {
   pa: number;
 }
 
+export interface RamTurboStatus {
+  ready: boolean;
+  peopleCount: number;
+  writes: number;
+  fallbacks: number;
+  resolutionMs?: number;
+  error?: string;
+  lastFallback?: string;
+}
+
 export interface StatusResponse {
   connected: boolean;
   ready: boolean;
@@ -125,6 +135,7 @@ export interface StatusResponse {
   captain?: { name: string; uid: number };
   viewed?: { type: string; id: string };
   capabilities?: string[];
+  ramTurbo?: RamTurboStatus;
   error?: string;
 }
 

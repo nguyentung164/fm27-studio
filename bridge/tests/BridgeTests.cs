@@ -100,6 +100,9 @@ namespace BridgeTests
             TestVietnameseLiveFm27FinanceAndFixtureFixes();
             TestWriteRefreshAndFieldMetaOptionHelpers();
             TestSilentDropRejectionLockedZeroAndCanonicalActions();
+            TestHybridRamCodecAndRegistry();
+            TestHybridRamEngineSyntheticEndToEndAndSafetyGates();
+            TestGamePluginRealPeSelfResolution();
 
             Console.WriteLine($"BridgeTests summary: {_passed} passed, {_failed} failed (total {_passed + _failed})");
             if (_failed > 0)
@@ -114,9 +117,10 @@ namespace BridgeTests
 
         private static void TestPluginVersionAndCapabilities()
         {
-            Equal("6.0.7", Plugin.BridgeVersion, "Plugin.BridgeVersion is 6.0.7");
+            Equal("6.1.0", Plugin.BridgeVersion, "Plugin.BridgeVersion is 6.1.0");
             Check(Plugin.BridgeCapabilities.Contains("multi_write_refresh"), "Capabilities include multi_write_refresh");
             Check(Plugin.BridgeCapabilities.Contains("turbo_write_refresh"), "Capabilities include turbo_write_refresh");
+            Check(Plugin.BridgeCapabilities.Contains("hybrid_ram_turbo"), "Capabilities include hybrid_ram_turbo");
             Check(Plugin.BridgeCapabilities.Contains("similar_players"), "Capabilities include similar_players");
             Check(Plugin.BridgeCapabilities.Contains("opposition_scout"), "Capabilities include opposition_scout");
             Check(Plugin.BridgeCapabilities.Contains("club_audit"), "Capabilities include club_audit");
@@ -1494,6 +1498,394 @@ namespace BridgeTests
             Equal(false, CanonicalActionHelper.ShouldUseCanonicalExecution(ActionID.PlayerRemoveAllInjuries, false), "Explicit canonical=false override is respected");
             Equal(true, CanonicalActionHelper.ShouldUseCanonicalExecution(ActionID.PlayerRemoveAllInjuries, true), "Explicit canonical=true override is respected");
             Equal(false, CanonicalActionHelper.ShouldUseCanonicalExecution(ActionID.None, true), "ActionID.None always returns false even with explicit canonical=true");
+        }
+
+        private sealed class SyntheticRamAccessor : ILiveRamAccessor
+        {
+            private readonly Dictionary<long, byte[]> _regions = new Dictionary<long, byte[]>();
+            private readonly HashSet<long> _readOnlyRegions = new HashSet<long>();
+            public int WriteOps { get; private set; }
+
+            public IntPtr Allocate(long baseAddr, int size, bool readOnly = false)
+            {
+                _regions[baseAddr] = new byte[size];
+                if (readOnly) _readOnlyRegions.Add(baseAddr);
+                return new IntPtr(baseAddr);
+            }
+
+            public void SetReadOnly(long baseAddr, bool readOnly)
+            {
+                if (readOnly) _readOnlyRegions.Add(baseAddr);
+                else _readOnlyRegions.Remove(baseAddr);
+            }
+
+            public void ResetWriteCount() => WriteOps = 0;
+
+            private bool TryLocate(IntPtr address, int size, out long regionBase, out byte[] buf, out int offset)
+            {
+                long a = address.ToInt64();
+                foreach (var kv in _regions)
+                {
+                    if (a >= kv.Key && a + size <= kv.Key + kv.Value.Length)
+                    {
+                        regionBase = kv.Key;
+                        buf = kv.Value;
+                        offset = (int)(a - kv.Key);
+                        return true;
+                    }
+                }
+                regionBase = 0;
+                buf = null;
+                offset = 0;
+                return false;
+            }
+
+            public bool IsReadable(IntPtr address, int size) => TryLocate(address, size, out _, out _, out _);
+
+            public bool IsWritable(IntPtr address, int size)
+            {
+                return TryLocate(address, size, out long b, out _, out _) && !_readOnlyRegions.Contains(b);
+            }
+
+            public byte ReadByte(IntPtr address)
+            {
+                if (!TryLocate(address, 1, out _, out var buf, out int off)) throw new InvalidOperationException();
+                return buf[off];
+            }
+
+            public short ReadInt16(IntPtr address)
+            {
+                if (!TryLocate(address, 2, out _, out var buf, out int off)) throw new InvalidOperationException();
+                return BitConverter.ToInt16(buf, off);
+            }
+
+            public int ReadInt32(IntPtr address)
+            {
+                if (!TryLocate(address, 4, out _, out var buf, out int off)) throw new InvalidOperationException();
+                return BitConverter.ToInt32(buf, off);
+            }
+
+            public uint ReadUInt32(IntPtr address) => unchecked((uint)ReadInt32(address));
+
+            public long ReadInt64(IntPtr address)
+            {
+                if (!TryLocate(address, 8, out _, out var buf, out int off)) throw new InvalidOperationException();
+                return BitConverter.ToInt64(buf, off);
+            }
+
+            public IntPtr ReadPtr(IntPtr address) => new IntPtr(ReadInt64(address));
+
+            public void WriteByte(IntPtr address, byte value)
+            {
+                if (!TryLocate(address, 1, out _, out var buf, out int off)) throw new InvalidOperationException();
+                buf[off] = value;
+                WriteOps++;
+            }
+
+            public void WriteInt16(IntPtr address, short value)
+            {
+                if (!TryLocate(address, 2, out _, out var buf, out int off)) throw new InvalidOperationException();
+                var b = BitConverter.GetBytes(value);
+                buf[off] = b[0];
+                buf[off + 1] = b[1];
+                WriteOps++;
+            }
+
+            public void PutInt32(IntPtr address, int value)
+            {
+                if (!TryLocate(address, 4, out _, out var buf, out int off)) throw new InvalidOperationException();
+                Buffer.BlockCopy(BitConverter.GetBytes(value), 0, buf, off, 4);
+            }
+
+            public void PutInt64(IntPtr address, long value)
+            {
+                if (!TryLocate(address, 8, out _, out var buf, out int off)) throw new InvalidOperationException();
+                Buffer.BlockCopy(BitConverter.GetBytes(value), 0, buf, off, 8);
+            }
+
+            public void PutByteRaw(IntPtr address, byte value)
+            {
+                if (!TryLocate(address, 1, out _, out var buf, out int off)) throw new InvalidOperationException();
+                buf[off] = value;
+            }
+
+            public void PutInt16Raw(IntPtr address, short value)
+            {
+                if (!TryLocate(address, 2, out _, out var buf, out int off)) throw new InvalidOperationException();
+                Buffer.BlockCopy(BitConverter.GetBytes(value), 0, buf, off, 2);
+            }
+        }
+
+        private static void TestHybridRamCodecAndRegistry()
+        {
+            // Exhaustive scaled byte round-trip for 1..20 matching FM27's exact (raw + 2) / 5 formula
+            for (int v = 1; v <= 20; v++)
+            {
+                byte enc = RamFieldCodec.EncodeScaledByte(v);
+                Equal((byte)(v * 5), enc, $"EncodeScaledByte({v})");
+                Equal(v, RamFieldCodec.DecodeScaledByte(enc), $"DecodeScaledByte({enc}) == {v}");
+            }
+            Equal(1, RamFieldCodec.DecodeScaledByte(0), "DecodeScaledByte(0) clamps to 1");
+            Equal(1, RamFieldCodec.DecodeScaledByte(7), "DecodeScaledByte(7) == 1");
+            Equal(2, RamFieldCodec.DecodeScaledByte(8), "DecodeScaledByte(8) == 2");
+            Equal(20, RamFieldCodec.DecodeScaledByte(100), "DecodeScaledByte(100) == 20");
+            Equal((byte)100, RamFieldCodec.EncodeScaledByte(99), "EncodeScaledByte(99) clamps to 100");
+            Equal((byte)5, RamFieldCodec.EncodeScaledByte(-5), "EncodeScaledByte(-5) clamps to 5");
+
+            // Strict Vietnamese & English collision-free disambiguation tests
+            var stamina = RamFieldRegistry.Resolve("PlayerAttributeSections", "Chỉ số > Chỉ số chính > Chỉ số chính > Thể chất", "Thể lực", PersonRamClass.ActualPlayer);
+            Check(stamina != null && stamina.CanonicalKey == "stamina" && stamina.Offset == 0x150 + 52, "Player Physical 'Thể lực' -> PLAYING_DATA[52]");
+
+            var fitNoMatch = RamFieldRegistry.Resolve("PlayerAttributeSections", "Chỉ số > Thể lực", "Thể lực", PersonRamClass.ActualPlayer);
+            Check(fitNoMatch == null, "'Thể lực' inside Fitness section must NOT map to Stamina");
+
+            var cond = RamFieldRegistry.Resolve("PlayerAttributeSections", "Chỉ số > Thể lực", "Thể trạng chung", PersonRamClass.ActualPlayer);
+            Check(cond != null && cond.CanonicalKey == "condition" && cond.Offset == 0x25C && cond.Encoding == RamFieldEncoding.Int16Direct, "Player 'Thể trạng chung' -> ap+0x25C");
+
+            var sharp = RamFieldRegistry.Resolve("PlayerAttributeSections", "Chỉ số > Thể lực", "Độ bén trận đấu", PersonRamClass.ActualPlayer);
+            Check(sharp != null && sharp.CanonicalKey == "sharpness" && sharp.Offset == 0x258, "Player 'Độ bén trận đấu' -> ap+0x258");
+
+            var fatigue = RamFieldRegistry.Resolve("PlayerAttributeSections", "Chỉ số > Thể lực", "Mệt mỏi", PersonRamClass.ActualPlayer);
+            Check(fatigue != null && fatigue.CanonicalKey == "fatigue" && fatigue.Offset == 0x25A && fatigue.MinValue == -500, "Player 'Mệt mỏi' -> ap+0x25A (-500..1000)");
+
+            var gkPos = RamFieldRegistry.Resolve("PlayerAttributeSections", "Chỉ số > Vị trí", "Goalkeeper", PersonRamClass.ActualPlayer);
+            Check(gkPos != null && gkPos.CanonicalKey == "pos_gk" && gkPos.Offset == 0x150 + 0 && gkPos.Encoding == RamFieldEncoding.ByteDirect, "Player Position 'Goalkeeper' -> PLAYING_DATA[0] direct");
+
+            var staffGk = RamFieldRegistry.Resolve("StaffDetailsSections", "Chỉ số > Chỉ số chính > Chỉ số chính > Huấn luyện", "Thủ môn", PersonRamClass.HumanNonPlayer);
+            Check(staffGk != null && staffGk.CanonicalKey == "staff_goalkeepers" && staffGk.Offset == 0x2B && staffGk.Encoding == RamFieldEncoding.ByteScaledNonPlayer, "Staff Coaching 'Thủ môn' -> np+0x2B scaled");
+
+            var staffFit = RamFieldRegistry.Resolve("StaffDetailsSections", "Chỉ số > Chỉ số chính > Chỉ số chính > Huấn luyện", "Thể lực", PersonRamClass.ActualNonPlayer);
+            Check(staffFit != null && staffFit.CanonicalKey == "staff_fitness" && staffFit.Offset == 0x34, "Staff Coaching 'Thể lực' -> np+0x34");
+
+            var staffAtk = RamFieldRegistry.Resolve("StaffDetailsSections", "Chỉ số > Chỉ số chính > Chỉ số chính > Huấn luyện", "Tấn công", PersonRamClass.HumanNonPlayer);
+            Check(staffAtk != null && staffAtk.CanonicalKey == "staff_attacking" && staffAtk.Offset == 0x32 && staffAtk.Encoding == RamFieldEncoding.ByteScaledNonPlayer, "Staff Coaching 'Tấn công' -> np+0x32 scaled");
+
+            var tendAtk = RamFieldRegistry.Resolve("StaffDetailsSections", "Chỉ số > Chỉ số ẩn > Chỉ số ẩn > Xu hướng", "Tấn công", PersonRamClass.HumanNonPlayer);
+            Check(tendAtk != null && tendAtk.CanonicalKey == "tend_attacking" && tendAtk.Offset == 0x10 && tendAtk.Encoding == RamFieldEncoding.ByteDirect, "Staff Tendency 'Tấn công' -> np+0x10 direct");
+
+            var playerDet = RamFieldRegistry.Resolve("PlayerAttributeSections", "Chỉ số > Chỉ số chính > Chỉ số chính > Tinh thần", "Quyết tâm", PersonRamClass.ActualPlayer);
+            Check(playerDet != null && playerDet.CanonicalKey == "determination" && playerDet.Offset == 0x150 + 66, "Player 'Quyết tâm' -> PLAYING_DATA[66]");
+
+            var staffDet = RamFieldRegistry.Resolve("StaffDetailsSections", "Chỉ số > Chỉ số chính > Chỉ số chính > Huấn luyện tinh thần", "Quyết tâm", PersonRamClass.HumanNonPlayer);
+            Check(staffDet != null && staffDet.CanonicalKey == "staff_determination" && staffDet.Offset == 0x1D && staffDet.Encoding == RamFieldEncoding.ByteScaledNonPlayer, "Staff 'Quyết tâm' -> np+0x1D scaled");
+
+            var playerAdap = RamFieldRegistry.Resolve("PlayerAttributeSections", "Chỉ số > Chỉ số ẩn > Chỉ số ẩn > Chung", "Khả năng thích nghi", PersonRamClass.ActualPlayer);
+            var mgrAdap = RamFieldRegistry.Resolve("StaffDetailsSections", "Chỉ số > Chỉ số chính > Chỉ số chính > Huấn luyện tinh thần", "Khả năng thích nghi", PersonRamClass.HumanNonPlayer);
+            Check(playerAdap != null && playerAdap.TargetBase == RamFieldTargetBase.PersonBase && playerAdap.Offset == 0x70, "Player Adaptability -> personPtr+0x70");
+            Check(mgrAdap != null && mgrAdap.TargetBase == RamFieldTargetBase.PersonBase && mgrAdap.Offset == 0x70, "Manager Adaptability -> personPtr+0x70");
+
+            // Exclusions: recommended CA, contracts, staff roles, player traits, national team
+            Check(RamFieldRegistry.Resolve("PlayerAttributeSections", "Chỉ số > Chỉ số chính > Năng lực", "Khả năng hiện tại được đề xuất", PersonRamClass.ActualPlayer) == null, "Recommended CA excluded");
+            Check(RamFieldRegistry.Resolve("ClubContractSections", "Hợp đồng câu lạc bộ > Chi tiết", "Lương", PersonRamClass.ActualPlayer) == null, "Contract Wage excluded");
+            Check(RamFieldRegistry.Resolve("StaffDetailsSections", "Chỉ số > Vai trò nhân viên", "HLV trưởng", PersonRamClass.HumanNonPlayer) == null, "Staff Roles excluded");
+            Check(RamFieldRegistry.Resolve("PlayerAttributeSections", "Chỉ số > Đặc điểm cầu thủ", "Thích chuyền dài", PersonRamClass.ActualPlayer) == null, "Player Traits excluded");
+        }
+
+        private static void TestHybridRamEngineSyntheticEndToEndAndSafetyGates()
+        {
+            var mem = new SyntheticRamAccessor();
+            const long ModBase = 0x180000000L;
+            const uint DbRva = 0x10000U;
+            const int PersonTblOff = 0x68;
+            const int VecOff = 0x80;
+            const uint PersonTblVtRva = 0x2000U;
+            const uint PlayingDataVtRva = 0x3000U;
+            const uint ActualPlayerTdRva = 0x4000U;
+            const uint ActualNonPlayerTdRva = 0x4100U;
+            const uint HumanNonPlayerTdRva = 0x4200U;
+            const uint PlayerAndNonPlayerTdRva = 0x4300U;
+
+            // Allocate module static DATABASE region + RTTI vtables/COLs
+            mem.Allocate(ModBase, 0x20000);
+            var personTablePtr = mem.Allocate(0x20000000L, 0x100);
+            var vecPtr = mem.Allocate(0x20010000L, 0x20);
+            var arrPtr = mem.Allocate(0x20020000L, 16 * 8); // 16 slots
+
+            mem.PutInt64(new IntPtr(ModBase + DbRva + PersonTblOff), personTablePtr.ToInt64());
+            mem.PutInt64(personTablePtr, ModBase + PersonTblVtRva);
+            mem.PutInt64(new IntPtr(personTablePtr.ToInt64() + VecOff), vecPtr.ToInt64());
+            mem.PutInt64(vecPtr, arrPtr.ToInt64());
+            mem.PutInt64(new IntPtr(vecPtr.ToInt64() + 8), arrPtr.ToInt64() + 16 * 8);
+
+            // Build ACTUAL_PLAYER (dbIdx=5, uid=43124203, subObjOffset=0x288)
+            var apFull = mem.Allocate(0x30000000L, 0x320);
+            var apPerson = new IntPtr(apFull.ToInt64() + 0x288);
+            var apCol = mem.Allocate(0x21000000L, 32);
+            var apVtMeta = mem.Allocate(0x21001000L, 32);
+            mem.PutInt32(apCol, 1); // sig
+            mem.PutInt32(new IntPtr(apCol.ToInt64() + 4), 0x288); // subObjOffset
+            mem.PutInt32(new IntPtr(apCol.ToInt64() + 12), (int)ActualPlayerTdRva);
+            mem.PutInt64(apVtMeta, apCol.ToInt64());
+            mem.PutInt64(apPerson, apVtMeta.ToInt64() + 8); // vtable ptr (vtable[-1] == col)
+            mem.PutInt32(new IntPtr(apPerson.ToInt64() + 0x08), 5);
+            mem.PutInt32(new IntPtr(apPerson.ToInt64() + 0x0C), 43124203);
+            mem.PutInt64(new IntPtr(apFull.ToInt64() + 0x148), ModBase + PlayingDataVtRva);
+            mem.PutByteRaw(new IntPtr(apFull.ToInt64() + 0x278), 0x80); // ScaleFlag < 0 (1..100 scaled!)
+            // Populate realistic Bruno Fernandes values
+            mem.PutByteRaw(new IntPtr(apFull.ToInt64() + 0x150 + 10), 20); // AMC = 20 (direct)
+            mem.PutByteRaw(new IntPtr(apFull.ToInt64() + 0x150 + 22), 90); // Passing = 18 * 5 = 90
+            mem.PutByteRaw(new IntPtr(apFull.ToInt64() + 0x150 + 17), 75); // Finishing = 15 * 5 = 75
+            mem.PutByteRaw(new IntPtr(apFull.ToInt64() + 0x150 + 52), 100); // Stamina = 20 * 5 = 100
+            mem.PutInt16Raw(new IntPtr(apFull.ToInt64() + 0x22E), 179); // Height
+            mem.PutInt16Raw(new IntPtr(apFull.ToInt64() + 0x258), 6550); // Sharpness
+            mem.PutInt16Raw(new IntPtr(apFull.ToInt64() + 0x25A), -183); // Fatigue
+            mem.PutInt16Raw(new IntPtr(apFull.ToInt64() + 0x25C), 9500); // Condition
+            mem.PutInt16Raw(new IntPtr(apFull.ToInt64() + 0x264), 178); // CA
+            mem.PutInt16Raw(new IntPtr(apFull.ToInt64() + 0x266), 178); // PA
+            mem.PutByteRaw(new IntPtr(apPerson.ToInt64() + 0x74), 19); // Professionalism = 19 (direct)
+            mem.PutInt64(new IntPtr(arrPtr.ToInt64() + 5 * 8), apPerson.ToInt64());
+
+            // Build HUMAN_NON_PLAYER (dbIdx=9, uid=2002087937, subObjOffset=0x440)
+            var mgrFull = mem.Allocate(0x31000000L, 0x500);
+            var mgrPerson = new IntPtr(mgrFull.ToInt64() + 0x440);
+            var mgrCol = mem.Allocate(0x21002000L, 32);
+            var mgrVtMeta = mem.Allocate(0x21003000L, 32);
+            mem.PutInt32(mgrCol, 1);
+            mem.PutInt32(new IntPtr(mgrCol.ToInt64() + 4), 0x440);
+            mem.PutInt32(new IntPtr(mgrCol.ToInt64() + 12), (int)HumanNonPlayerTdRva);
+            mem.PutInt64(mgrVtMeta, mgrCol.ToInt64());
+            mem.PutInt64(mgrPerson, mgrVtMeta.ToInt64() + 8);
+            mem.PutInt32(new IntPtr(mgrPerson.ToInt64() + 0x08), 9);
+            mem.PutInt32(new IntPtr(mgrPerson.ToInt64() + 0x0C), 2002087937);
+            mem.PutByteRaw(new IntPtr(mgrFull.ToInt64() + 0xEB), 1); // NonPlayer scaled bit 0 = 1
+            mem.PutByteRaw(new IntPtr(mgrFull.ToInt64() + 0x32), 80); // Attacking = 16*5
+            mem.PutByteRaw(new IntPtr(mgrFull.ToInt64() + 0x1D), 85); // Determination = 17*5
+            mem.PutByteRaw(new IntPtr(mgrFull.ToInt64() + 0x41), 0); // Locked-zero Negotiating
+            mem.PutInt16Raw(new IntPtr(mgrFull.ToInt64() + 0xDA), 180); // Staff CA
+            mem.PutInt16Raw(new IntPtr(mgrFull.ToInt64() + 0xDC), 200); // Staff PA
+            mem.PutInt64(new IntPtr(arrPtr.ToInt64() + 9 * 8), mgrPerson.ToInt64());
+
+            var engine = new HybridRamEngine(mem);
+            engine.InjectResolvedLayoutForTests(new IntPtr(ModBase), new ResolvedGamePluginLayout
+            {
+                IsValid = true,
+                ImageBase = (ulong)ModBase,
+                DatabaseInstanceRva = DbRva,
+                PersonTableOffset = PersonTblOff,
+                PersonTableVecOffset = VecOff,
+                PersonDbTableVtableRva = PersonTblVtRva,
+                PlayingDataVtableRva = PlayingDataVtRva,
+                ActualPlayerTypeDescRva = ActualPlayerTdRva,
+                ActualNonPlayerTypeDescRva = ActualNonPlayerTdRva,
+                HumanNonPlayerTypeDescRva = HumanNonPlayerTdRva,
+                PlayerAndNonPlayerTypeDescRva = PlayerAndNonPlayerTdRva
+            });
+
+            // Build player session
+            var pSession = new EntitySession(1, "person:43124203", null) { Category = EntityCategory.Person, Uid = 43124203, DbIndex = 5 };
+            var fPassing = new FieldRecord { OwnerSession = pSession, SectionGroup = "PlayerAttributeSections", PathLabel = "Chỉ số > Chỉ số chính > Chỉ số chính > Kỹ thuật", Name = "Chuyền bóng", Kind = "number", Value = "18" };
+            var fFinishing = new FieldRecord { OwnerSession = pSession, SectionGroup = "PlayerAttributeSections", PathLabel = "Chỉ số > Chỉ số chính > Chỉ số chính > Kỹ thuật", Name = "Dứt điểm", Kind = "number", Value = "15" };
+            var fAmc = new FieldRecord { OwnerSession = pSession, SectionGroup = "PlayerAttributeSections", PathLabel = "Chỉ số > Vị trí", Name = "Tiền vệ tấn công trung tâm", Kind = "number", Value = "20" };
+            var fCond = new FieldRecord { OwnerSession = pSession, SectionGroup = "PlayerAttributeSections", PathLabel = "Chỉ số > Thể lực", Name = "Thể trạng chung", Kind = "number", Value = "9500" };
+            var fFatigue = new FieldRecord { OwnerSession = pSession, SectionGroup = "PlayerAttributeSections", PathLabel = "Chỉ số > Thể lực", Name = "Mệt mỏi", Kind = "number", Value = "-183" };
+            var fCa = new FieldRecord { OwnerSession = pSession, SectionGroup = "PlayerAttributeSections", PathLabel = "Chỉ số > Chỉ số chính > Năng lực", Name = "Năng lực hiện tại", Kind = "number", Value = "178" };
+            var fPa = new FieldRecord { OwnerSession = pSession, SectionGroup = "PlayerAttributeSections", PathLabel = "Chỉ số > Chỉ số chính > Năng lực", Name = "Tiềm năng", Kind = "number", Value = "178" };
+            var fPro = new FieldRecord { OwnerSession = pSession, SectionGroup = "PlayerAttributeSections", PathLabel = "Chỉ số > Chỉ số ẩn > Chỉ số ẩn > Chung", Name = "Sự chuyên nghiệp", Kind = "number", Value = "19" };
+            pSession.SnapshotFields = new[] { fPassing, fFinishing, fAmc, fCond, fFatigue, fCa, fPa, fPro };
+
+            // Happy path writes!
+            mem.ResetWriteCount();
+            Check(engine.TryWriteField(fPassing, "20", out var r1) && r1.Written && r1.WrittenValue == "20", "RAM write Passing 18->20 succeeds");
+            Equal((byte)100, mem.ReadByte(new IntPtr(apFull.ToInt64() + 0x150 + 22)), "Passing raw RAM byte == 100 (scaled)");
+            Equal("20", fPassing.Value, "FieldRecord.Value updated immediately to 20");
+
+            Check(engine.TryWriteField(fFinishing, "19", out var r2) && r2.Written && r2.WrittenValue == "19", "RAM write Finishing 15->19 succeeds (after prior RAM write)");
+            Equal((byte)95, mem.ReadByte(new IntPtr(apFull.ToInt64() + 0x150 + 17)), "Finishing raw RAM byte == 95");
+
+            Check(engine.TryWriteField(fCond, "10000", out var r3) && r3.Written && r3.WrittenValue == "10000", "RAM write Condition 9500->10000 succeeds");
+            Equal((short)10000, mem.ReadInt16(new IntPtr(apFull.ToInt64() + 0x25C)), "Condition raw int16 == 10000");
+
+            Check(engine.TryWriteField(fFatigue, "-400", out var r4) && r4.Written && r4.WrittenValue == "-400", "RAM write negative Fatigue -183->-400 succeeds");
+            Equal((short)-400, mem.ReadInt16(new IntPtr(apFull.ToInt64() + 0x25A)), "Fatigue raw int16 == -400");
+
+            Check(engine.TryWriteField(fPro, "20", out var r5) && r5.Written && r5.WrittenValue == "20", "RAM write Personality Professionalism 19->20 succeeds");
+            Equal((byte)20, mem.ReadByte(new IntPtr(apPerson.ToInt64() + 0x74)), "Professionalism raw byte at personPtr+0x74 == 20 (direct)");
+
+            // Human Manager happy path & locked-zero ReadOnly gate!
+            var mSession = new EntitySession(2, "person:2002087937", null) { Category = EntityCategory.Person, Uid = 2002087937, DbIndex = 9 };
+            var fMgrAtk = new FieldRecord { OwnerSession = mSession, SectionGroup = "StaffDetailsSections", PathLabel = "Chỉ số > Chỉ số chính > Chỉ số chính > Huấn luyện", Name = "Tấn công", Kind = "number", Value = "16" };
+            var fMgrDet = new FieldRecord { OwnerSession = mSession, SectionGroup = "StaffDetailsSections", PathLabel = "Chỉ số > Chỉ số chính > Chỉ số chính > Huấn luyện tinh thần", Name = "Quyết tâm", Kind = "number", Value = "17" };
+            var fMgrNeg = new FieldRecord { OwnerSession = mSession, SectionGroup = "StaffDetailsSections", PathLabel = "Chỉ số > Chỉ số chính > Chỉ số chính > Kiến thức", Name = "Đàm phán", Kind = "number", Value = "0", IsReadOnly = true };
+            var fMgrCa = new FieldRecord { OwnerSession = mSession, SectionGroup = "StaffDetailsSections", PathLabel = "Chỉ số > Chỉ số chính > Năng lực", Name = "Năng lực hiện tại", Kind = "number", Value = "180" };
+            var fMgrPa = new FieldRecord { OwnerSession = mSession, SectionGroup = "StaffDetailsSections", PathLabel = "Chỉ số > Chỉ số chính > Năng lực", Name = "Tiềm năng", Kind = "number", Value = "200" };
+            mSession.SnapshotFields = new[] { fMgrAtk, fMgrDet, fMgrNeg, fMgrCa, fMgrPa };
+
+            Check(engine.TryWriteField(fMgrAtk, "20", out var rm1) && rm1.Written && rm1.WrittenValue == "20", "Human Manager Attacking 16->20 via subObjOffset=0x440 succeeds");
+            Equal((byte)100, mem.ReadByte(new IntPtr(mgrFull.ToInt64() + 0x32)), "Human Manager Attacking raw byte == 100");
+            Check(engine.TryWriteField(fMgrDet, "20", out var rm2) && rm2.Written && rm2.WrittenValue == "20", "Human Manager Determination 17->20 succeeds");
+            Equal((byte)100, mem.ReadByte(new IntPtr(mgrFull.ToInt64() + 0x1D)), "Human Manager Determination raw byte == 100");
+
+            // ---- SAFETY GATE REFUSAL TESTS (MUST WRITE 0 BYTES!) ----
+            mem.ResetWriteCount();
+
+            // Gate 0: ReadOnly locked-zero field refused
+            Check(!engine.TryWriteField(fMgrNeg, "20", out var g0) && !g0.Written, "Safety Gate 0 refuses IsReadOnly Human Manager field");
+            Equal(0, mem.WriteOps, "Gate 0 wrote 0 bytes");
+
+            // Gate 3: Target pre-value mismatch refused (fFinishing is 19 in RAM, pretend IGE thinks 12)
+            fFinishing.Value = "12";
+            Check(!engine.TryWriteField(fFinishing, "20", out var g3) && !g3.Written && g3.FallbackReason.StartsWith("pre_value_mismatch", StringComparison.Ordinal), "Safety Gate 3 refuses pre-value mismatch");
+            Equal(0, mem.WriteOps, "Gate 3 wrote 0 bytes");
+            fFinishing.Value = "19";
+
+            // Gate 2: Multi-field fingerprint mismatch refused (corrupt CA in RAM from 178 -> 150)
+            mem.PutInt16Raw(new IntPtr(apFull.ToInt64() + 0x264), 150);
+            Check(!engine.TryWriteField(fFinishing, "20", out var g2) && !g2.Written && g2.FallbackReason.StartsWith("fingerprint_mismatch", StringComparison.Ordinal), "Safety Gate 2 refuses fingerprint mismatch");
+            Equal(0, mem.WriteOps, "Gate 2 wrote 0 bytes");
+            mem.PutInt16Raw(new IntPtr(apFull.ToInt64() + 0x264), 178);
+
+            // Gate 1C: PLAYING_DATA vtable mismatch refused
+            mem.PutInt64(new IntPtr(apFull.ToInt64() + 0x148), ModBase + 0x9999U);
+            Check(!engine.TryWriteField(fFinishing, "20", out var g1c) && !g1c.Written && g1c.FallbackReason.StartsWith("playing_data_vtable_mismatch", StringComparison.Ordinal), "Safety Gate 1C refuses PLAYING_DATA vtable mismatch");
+            Equal(0, mem.WriteOps, "Gate 1C wrote 0 bytes");
+            mem.PutInt64(new IntPtr(apFull.ToInt64() + 0x148), ModBase + PlayingDataVtRva);
+
+            // Gate 1A: UID mismatch refused
+            mem.PutInt32(new IntPtr(apPerson.ToInt64() + 0x0C), 99999999);
+            Check(!engine.TryWriteField(fFinishing, "20", out var g1a) && !g1a.Written && g1a.FallbackReason.StartsWith("identity_mismatch", StringComparison.Ordinal), "Safety Gate 1A refuses UID mismatch");
+            Equal(0, mem.WriteOps, "Gate 1A wrote 0 bytes");
+            mem.PutInt32(new IntPtr(apPerson.ToInt64() + 0x0C), 43124203);
+
+            // Gate 4: Read-only page refused
+            mem.SetReadOnly(0x30000000L, true);
+            Check(!engine.TryWriteField(fFinishing, "20", out var g4) && !g4.Written && g4.FallbackReason == "target_page_not_writable", "Safety Gate 4 refuses non-writable page");
+            Equal(0, mem.WriteOps, "Gate 4 wrote 0 bytes");
+            mem.SetReadOnly(0x30000000L, false);
+
+            // Non-person entity refused
+            var clubSession = new EntitySession(3, "club:680", null) { Category = EntityCategory.Club, Uid = 680, DbIndex = 5 };
+            var fClubRep = new FieldRecord { OwnerSession = clubSession, SectionGroup = "Sections", PathLabel = "Chung", Name = "Danh tiếng hiện tại", Kind = "number", Value = "8150" };
+            Check(!engine.TryWriteField(fClubRep, "9000", out var gClub) && !gClub.Written, "Club entity safely falls back to Native Bridge");
+            Equal(0, mem.WriteOps, "Club fallback wrote 0 bytes");
+        }
+
+        private static void TestGamePluginRealPeSelfResolution()
+        {
+            string fmRoot = Environment.GetEnvironmentVariable("FM27_ROOT");
+            if (string.IsNullOrWhiteSpace(fmRoot))
+                fmRoot = @"B:\_AntiDenuvo\Football Manager 27";
+            string gamePluginPath = Path.Combine(fmRoot, "fm_Data", "Plugins", "x86_64", "game_plugin.dll");
+            if (!File.Exists(gamePluginPath))
+            {
+                Console.WriteLine("SKIP TestGamePluginRealPeSelfResolution: game_plugin.dll not found at " + gamePluginPath);
+                return;
+            }
+
+            using (var src = new FilePeImageSource(gamePluginPath))
+            {
+                var layout = GamePluginPeResolver.Resolve(src);
+                Console.WriteLine($"[PE Self-Resolve] valid={layout.IsValid} ms={layout.ResolutionMs} db=0x{layout.DatabaseInstanceRva:X} personTbl=+0x{layout.PersonTableOffset:X} vec=+0x{layout.PersonTableVecOffset:X} personVt=0x{layout.PersonDbTableVtableRva:X} pdVt=0x{layout.PlayingDataVtableRva:X} err='{layout.Error}'");
+                Check(layout.IsValid, "Real game_plugin.dll PE+RTTI self-resolution succeeds", layout.Error);
+                Equal(0x587B7B8U, layout.DatabaseInstanceRva, "Dynamically resolved DATABASE RVA == 0x587B7B8");
+                Equal(0x68, layout.PersonTableOffset, "Dynamically resolved PersonTableOffset == 0x68");
+                Equal(0x80, layout.PersonTableVecOffset, "Dynamically resolved PersonTableVecOffset == 0x80");
+                Equal(0x4DE8D28U, layout.PersonDbTableVtableRva, "Dynamically resolved DATABASE_TABLE<PERSON> vtable == 0x4DE8D28");
+                Equal(0x4C9A2F8U, layout.PlayingDataVtableRva, "Dynamically resolved PLAYING_DATA vtable == 0x4C9A2F8");
+                Check(layout.ActualPlayerTypeDescRva > 0, "Resolved ACTUAL_PLAYER RTTI TD");
+                Check(layout.ActualNonPlayerTypeDescRva > 0, "Resolved ACTUAL_NON_PLAYER RTTI TD");
+                Check(layout.HumanNonPlayerTypeDescRva > 0, "Resolved HUMAN_NON_PLAYER RTTI TD");
+                Check(layout.PlayerAndNonPlayerTypeDescRva > 0, "Resolved ACTUAL_PLAYER_AND_NON_PLAYER RTTI TD");
+            }
         }
     }
 }

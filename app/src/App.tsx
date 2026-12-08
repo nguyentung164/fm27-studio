@@ -109,8 +109,10 @@ import {
   buildFieldChangeConfirmItem,
   buildLoadActionKey,
   classifySquadLine,
+  computePersistentCareerId,
   findMatchingLiveField,
   findRemappedTableCell,
+  formatCareerSaveLabel,
   getConfirmEntityBadge,
   inferUidFromRefKey,
   isBooleanField,
@@ -123,6 +125,7 @@ import {
   isNumericFieldKind,
   isPotentialAbilityField,
   isSessionEvictedError,
+  migrateLegacyCareerRecords,
   parseAndClampNumericField,
   sanitizeOutgoingFieldValue,
   syncEntitySummary,
@@ -554,7 +557,12 @@ export default function App() {
   }, []);
 
   const getActiveSaveGuid = useCallback((): number => {
-    return statusRef.current?.saveGuid || lastSaveGuidRef.current || 0;
+    return (
+      computePersistentCareerId(statusRef.current) ||
+      statusRef.current?.saveGuid ||
+      lastSaveGuidRef.current ||
+      0
+    );
   }, []);
 
   const getActiveCurrencySymbol = useCallback((): string => {
@@ -6992,8 +7000,13 @@ export default function App() {
   // Derived Save-Scoped Maps & Counts
   // =========================================================================
 
-  const currentSaveGuid =
+  const sessionSaveGuid =
     status?.saveGuid || lastSaveGuid || lastSaveGuidRef.current || 0;
+  const currentSaveGuid = computePersistentCareerId(status) || sessionSaveGuid;
+  const careerSaveLabel = useMemo(
+    () => formatCareerSaveLabel(status),
+    [status?.manager?.name, status?.gameStartDate, status?.club?.name]
+  );
   const currencySymbol =
     status?.currencySymbol ||
     extractCurrencySymbol(status?.club?.remainingWageText);
@@ -7011,6 +7024,66 @@ export default function App() {
     for (const p of squad) map.set(p.uid, p);
     return Array.from(map.values());
   }, [firstTeamSquad, squad]);
+
+  // One-time transparent migration: consolidate legacy ephemeral FM27 session
+  // saveGuids (< 100M) belonging to this career into the stable careerSaveId.
+  const legacyMigrationSigRef = useRef<string>("");
+  useEffect(() => {
+    if (!isReady || currentSaveGuid < 100_000_000) return;
+    const mgrUid = status?.manager?.uid ?? 0;
+    const clubUid = status?.club?.uid ?? 0;
+    if (mgrUid <= 0 && clubUid <= 0) return;
+    const squadUids = compareSquadPool.map((p) => p.uid);
+    const sig = `${currentSaveGuid}:${mgrUid}:${clubUid}:${squadUids.length}`;
+    if (legacyMigrationSigRef.current === sig) return;
+    legacyMigrationSigRef.current = sig;
+
+    let cancelled = false;
+    void (async () => {
+      await hydrationPromiseRef.current;
+      if (cancelled) return;
+      const res = migrateLegacyCareerRecords({
+        careerId: currentSaveGuid,
+        managerUid: mgrUid,
+        clubUid,
+        squadUids,
+        vault: vaultRef.current,
+        actionLog: actionLogRef.current,
+        freezes: freezesRef.current,
+        devSnapshots: devSnapshotsRef.current,
+      });
+      if (!res.changed || cancelled) return;
+      if (res.vaultChanged) {
+        vaultRef.current = res.vault;
+        setVault(res.vault);
+        await desktopApi.saveVault(res.vault).catch(() => {});
+      }
+      if (res.actionLogChanged) {
+        actionLogRef.current = res.actionLog;
+        setActionLog(res.actionLog);
+        await desktopApi.saveActionLog(res.actionLog).catch(() => {});
+      }
+      if (res.freezesChanged) {
+        freezesRef.current = res.freezes;
+        setFreezes(res.freezes);
+        await desktopApi.saveFreezes(res.freezes).catch(() => {});
+      }
+      if (res.devSnapshotsChanged) {
+        await persistDevSnapshots(res.devSnapshots);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isReady,
+    currentSaveGuid,
+    status?.manager?.uid,
+    status?.club?.uid,
+    compareSquadPool,
+    persistDevSnapshots,
+  ]);
 
   const activeFreezeCount = useMemo(
     () =>
@@ -10106,7 +10179,7 @@ export default function App() {
                 </div>
                 <div className="text-[10px] ink-muted truncate font-mono-code leading-tight mt-0.5">
                   {isReady
-                    ? `Live C++ · v${status?.version || "1.0"}`
+                    ? `Live C++ · v${status?.version || "1.0"}${status?.ramTurbo?.ready ? " · Turbo" : ""}`
                     : "127.0.0.1:27027"}
                 </div>
               </div>
@@ -10429,7 +10502,7 @@ export default function App() {
                 squad={squad}
                 loading={loadingSquad}
                 connected={isReady}
-                saveGuid={currentSaveGuid || undefined}
+                saveGuid={sessionSaveGuid || undefined}
                 currencySymbol={currencySymbol}
                 presets={presets}
                 search={squadSearch}
@@ -10592,7 +10665,7 @@ export default function App() {
               <DatabaseView
                 bridgeVersion={status?.connected ? status.version || "1.0" : ""}
                 connected={isReady}
-                saveGuid={currentSaveGuid || undefined}
+                saveGuid={sessionSaveGuid || undefined}
                 currencySymbol={currencySymbol}
                 presets={presets}
                 scanKind={scanKind}
@@ -10623,7 +10696,7 @@ export default function App() {
               <CompareView
                 squad={compareSquadPool}
                 connected={isReady}
-                saveGuid={currentSaveGuid || undefined}
+                saveGuid={sessionSaveGuid || undefined}
                 initialPlayers={compareInitialPlayers}
                 onLoadEntity={handleLoadCompareEntity}
                 onGlobalSearch={handleSearchComparePlayers}
@@ -10763,6 +10836,7 @@ export default function App() {
                 actionLog={actionLog}
                 connected={isReady}
                 saveGuid={currentSaveGuid || undefined}
+                saveLabel={careerSaveLabel}
                 restoringIds={restoringIds}
                 restoreProgress={restoreProgress}
                 onRestoreRecords={handleRestoreVaultRecords}
@@ -10779,6 +10853,7 @@ export default function App() {
                 rules={freezes}
                 connected={isReady}
                 saveGuid={currentSaveGuid || undefined}
+                saveLabel={careerSaveLabel}
                 autoEnabled={freezeAutoEnabled}
                 intervalSec={freezeIntervalSec}
                 enforcing={enforcingFreezes}

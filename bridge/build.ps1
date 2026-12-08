@@ -50,6 +50,7 @@ New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 $refs = @(
     "$dotnet\System.Private.CoreLib.dll",
     "$dotnet\System.Runtime.dll",
+    "$dotnet\System.Runtime.InteropServices.dll",
     "$dotnet\System.Collections.dll",
     "$dotnet\System.Collections.Concurrent.dll",
     "$dotnet\System.Linq.dll",

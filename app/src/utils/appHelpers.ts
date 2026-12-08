@@ -1,6 +1,8 @@
 import type { ChangeConfirmItem } from "../components/ChangeConfirmModal";
 import type {
+  ActionLogEntry,
   BatchSetFieldsResponse,
+  DevSnapshot,
   EditorTableDetail,
   EntityResponse,
   FieldItem,
@@ -10,7 +12,9 @@ import type {
   PresetItem,
   SimilarPlayerMatch,
   SquadPlayer,
+  StatusResponse,
   ThemeAccent,
+  VaultRecord,
 } from "../types";
 import {
   COACHING_CATEGORIES,
@@ -1007,5 +1011,258 @@ export function summarizeConfirmProgress(
     writingId,
     failedIds,
     percent,
+  };
+}
+
+/**
+ * FM27's raw `1198877028` (`saveGuid`) property on Interop references is a
+ * per-load ephemeral session ID (~6–7 digits) that changes EVERY time FM27
+ * restarts or reloads a save/autosave — even for the exact same career!
+ *
+ * Derive a deterministic, language-independent persistent Career Save ID in
+ * `[100_000_000 .. 999_999_999]` from the human manager's permanent `uid`
+ * plus the numeric start date extracted from `gameStartDate` (ignoring
+ * localized nation names such as "Anh" vs "England").
+ */
+export const PERSISTENT_CAREER_ID_MIN = 100_000_000;
+
+export function extractStartDateSignature(raw?: string | null): string {
+  const s = (raw ?? "").trim();
+  if (!s) return "";
+  const m = s.match(/(\d{1,4}[\/.\-]\d{1,2}[\/.\-]\d{1,4})/);
+  return m ? m[1] : s.toLowerCase();
+}
+
+export function computePersistentCareerId(
+  status?: Pick<StatusResponse, "manager" | "gameStartDate" | "saveGuid"> | null
+): number {
+  const mgrUid = status?.manager?.uid ?? 0;
+  if (mgrUid > 0) {
+    const startSig = extractStartDateSignature(status?.gameStartDate);
+    const seed = `fm27_career::${mgrUid}::${startSig}`;
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < seed.length; i += 1) {
+      hash ^= seed.charCodeAt(i);
+      hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+    return PERSISTENT_CAREER_ID_MIN + (hash % 899_999_999);
+  }
+  const fallback = status?.saveGuid ?? 0;
+  return fallback > 0 ? fallback : 0;
+}
+
+export function formatCareerSaveLabel(
+  status?: Pick<StatusResponse, "manager" | "gameStartDate" | "club"> | null
+): string | undefined {
+  const mgrName = (status?.manager?.name ?? "").trim();
+  const startDate = extractStartDateSignature(status?.gameStartDate);
+  if (mgrName && startDate) return `${mgrName} · ${startDate}`;
+  if (mgrName) return mgrName;
+  const clubName = (status?.club?.name ?? "").trim();
+  if (clubName && startDate) return `${clubName} · ${startDate}`;
+  return clubName || undefined;
+}
+
+export function isLegacyEphemeralSaveGuid(saveGuid?: number): boolean {
+  return (
+    typeof saveGuid === "number" &&
+    Number.isFinite(saveGuid) &&
+    saveGuid > 0 &&
+    saveGuid < PERSISTENT_CAREER_ID_MIN
+  );
+}
+
+export interface LegacyCareerMigrationInput {
+  careerId: number;
+  managerUid: number;
+  clubUid: number;
+  squadUids?: Iterable<number>;
+  vault: VaultRecord[];
+  actionLog: ActionLogEntry[];
+  freezes: FreezeRule[];
+  devSnapshots: DevSnapshot[];
+}
+
+export interface LegacyCareerMigrationResult {
+  changed: boolean;
+  vaultChanged: boolean;
+  actionLogChanged: boolean;
+  freezesChanged: boolean;
+  devSnapshotsChanged: boolean;
+  migratedGuids: number[];
+  vault: VaultRecord[];
+  actionLog: ActionLogEntry[];
+  freezes: FreezeRule[];
+  devSnapshots: DevSnapshot[];
+}
+
+export function migrateLegacyCareerRecords(
+  input: LegacyCareerMigrationInput
+): LegacyCareerMigrationResult {
+  const { careerId, managerUid, clubUid, vault, actionLog, freezes, devSnapshots } =
+    input;
+  const noop: LegacyCareerMigrationResult = {
+    changed: false,
+    vaultChanged: false,
+    actionLogChanged: false,
+    freezesChanged: false,
+    devSnapshotsChanged: false,
+    migratedGuids: [],
+    vault,
+    actionLog,
+    freezes,
+    devSnapshots,
+  };
+  if (careerId < PERSISTENT_CAREER_ID_MIN) return noop;
+
+  const knownUids = new Set<number>();
+  if (managerUid > 0) knownUids.add(managerUid);
+  if (clubUid > 0) knownUids.add(clubUid);
+  if (input.squadUids) {
+    for (const uid of input.squadUids) {
+      if (uid > 0) knownUids.add(uid);
+    }
+  }
+  if (knownUids.size === 0) return noop;
+
+  // Step 1: Identify legacy ephemeral saveGuids (< 100M) belonging to this career
+  const matchedLegacyGuids = new Set<number>();
+  for (const r of vault) {
+    if (isLegacyEphemeralSaveGuid(r.saveGuid) && knownUids.has(r.entityUid)) {
+      matchedLegacyGuids.add(r.saveGuid);
+    }
+  }
+  for (const a of actionLog) {
+    if (
+      isLegacyEphemeralSaveGuid(a.saveGuid) &&
+      typeof a.entityUid === "number" &&
+      knownUids.has(a.entityUid)
+    ) {
+      matchedLegacyGuids.add(a.saveGuid);
+    }
+  }
+  for (const f of freezes) {
+    if (isLegacyEphemeralSaveGuid(f.saveGuid) && knownUids.has(f.entityUid)) {
+      matchedLegacyGuids.add(f.saveGuid);
+    }
+  }
+  for (const s of devSnapshots) {
+    if (isLegacyEphemeralSaveGuid(s.saveGuid) && knownUids.has(s.uid)) {
+      matchedLegacyGuids.add(s.saveGuid);
+    }
+  }
+
+  if (matchedLegacyGuids.size === 0) return noop;
+
+  // Step 2: Re-key & merge Vault records cleanly (preserving earliest originalValue & latest currentValue)
+  let vaultChanged = false;
+  const vaultMap = new Map<string, VaultRecord>();
+  const nextVaultOrder: string[] = [];
+  for (const rec of vault) {
+    const shouldMigrate = matchedLegacyGuids.has(rec.saveGuid);
+    const nextGuid = shouldMigrate ? careerId : rec.saveGuid;
+    const nextId = shouldMigrate
+      ? `${nextGuid}::${rec.entityCategory}::${rec.entityUid}::${rec.fieldPath}::${rec.fieldName}`
+      : rec.id;
+    if (shouldMigrate) vaultChanged = true;
+    const candidate: VaultRecord = shouldMigrate
+      ? { ...rec, id: nextId, saveGuid: nextGuid }
+      : rec;
+    const existing = vaultMap.get(nextId);
+    if (!existing) {
+      vaultMap.set(nextId, candidate);
+      nextVaultOrder.push(nextId);
+    } else {
+      vaultChanged = true;
+      const existingFirst = existing.firstEditedAt || "";
+      const candFirst = candidate.firstEditedAt || "";
+      const earlier =
+        candFirst && (!existingFirst || candFirst < existingFirst)
+          ? candidate
+          : existing;
+      const existingLast = existing.lastEditedAt || "";
+      const candLast = candidate.lastEditedAt || "";
+      const later =
+        candLast && (!existingLast || candLast >= existingLast)
+          ? candidate
+          : existing;
+      vaultMap.set(nextId, {
+        ...later,
+        id: nextId,
+        saveGuid: nextGuid,
+        originalValue: earlier.originalValue,
+        originalDisplay: earlier.originalDisplay,
+        firstEditedAt: earlier.firstEditedAt,
+        editCount: Math.max(1, (existing.editCount || 1) + (candidate.editCount || 1)),
+        restored: later.restored,
+      });
+    }
+  }
+  const nextVault = vaultChanged
+    ? nextVaultOrder
+        .map((id) => vaultMap.get(id)!)
+        .sort((a, b) => (b.lastEditedAt || "").localeCompare(a.lastEditedAt || ""))
+    : vault;
+
+  // Step 3: Re-key ActionLog entries
+  let actionLogChanged = false;
+  const nextActionLog = actionLog.map((a) => {
+    if (!matchedLegacyGuids.has(a.saveGuid)) return a;
+    actionLogChanged = true;
+    return { ...a, saveGuid: careerId };
+  });
+
+  // Step 4: Re-key & deduplicate FreezeRules
+  let freezesChanged = false;
+  const freezeById = new Map<string, FreezeRule>();
+  for (const f of freezes) {
+    const shouldMigrate = matchedLegacyGuids.has(f.saveGuid);
+    const nextGuid = shouldMigrate ? careerId : f.saveGuid;
+    const nextId = shouldMigrate
+      ? `${nextGuid}::${f.entityCategory}::${f.entityUid}::${f.fieldPath}::${f.fieldName}`
+      : f.id;
+    if (shouldMigrate) freezesChanged = true;
+    const cand: FreezeRule = shouldMigrate
+      ? { ...f, id: nextId, saveGuid: nextGuid }
+      : f;
+    const prev = freezeById.get(nextId);
+    if (!prev || (cand.createdAt || "") >= (prev.createdAt || "")) {
+      if (prev) freezesChanged = true;
+      freezeById.set(nextId, cand);
+    }
+  }
+  const nextFreezes = freezesChanged ? Array.from(freezeById.values()) : freezes;
+
+  // Step 5: Re-key & deduplicate DevSnapshots by (saveGuid, uid, gameDate)
+  let devSnapshotsChanged = false;
+  const snapMap = new Map<string, DevSnapshot>();
+  for (const s of devSnapshots) {
+    const shouldMigrate = matchedLegacyGuids.has(s.saveGuid);
+    const nextGuid = shouldMigrate ? careerId : s.saveGuid;
+    if (shouldMigrate) devSnapshotsChanged = true;
+    const cand: DevSnapshot = shouldMigrate ? { ...s, saveGuid: nextGuid } : s;
+    const key = `${cand.saveGuid}::${cand.uid}::${(cand.gameDate || "").trim()}`;
+    const prev = snapMap.get(key);
+    if (!prev || (cand.capturedAt || 0) >= (prev.capturedAt || 0)) {
+      if (prev) devSnapshotsChanged = true;
+      snapMap.set(key, cand);
+    }
+  }
+  const nextDevSnapshots = devSnapshotsChanged
+    ? Array.from(snapMap.values())
+    : devSnapshots;
+
+  return {
+    changed:
+      vaultChanged || actionLogChanged || freezesChanged || devSnapshotsChanged,
+    vaultChanged,
+    actionLogChanged,
+    freezesChanged,
+    devSnapshotsChanged,
+    migratedGuids: Array.from(matchedLegacyGuids),
+    vault: nextVault,
+    actionLog: nextActionLog,
+    freezes: nextFreezes,
+    devSnapshots: nextDevSnapshots,
   };
 }
