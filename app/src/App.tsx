@@ -63,6 +63,7 @@ import type {
   ChangeConfirmRequest,
 } from "./components/ChangeConfirmModal";
 import { DashboardView } from "./components/DashboardView";
+import { TitlebarQuickSearch } from "./components/TitlebarQuickSearch";
 import { ClubCrest, GameAvatar } from "./components/GameAvatar";
 import { ViewErrorBoundary } from "./components/ViewErrorBoundary";
 import { useAnalyticsCache } from "./hooks/useAnalyticsCache";
@@ -12164,12 +12165,12 @@ export default function App() {
         {/* Unified Slim 40px Titlebar (Tonal + Native Windows Controls on Win/Linux) */}
         <header
           data-tauri-drag-region
-          className="h-10 pl-4 pr-0 flex items-center justify-between shrink-0"
+          className="h-10 pl-4 pr-0 flex items-center justify-between gap-2 shrink-0"
         >
           {/* Left Breadcrumb (pointer-events-none so dragging works seamlessly everywhere) */}
           <div
             data-tauri-drag-region
-            className="flex items-center gap-1.5 min-w-0 pointer-events-none"
+            className="flex items-center gap-1.5 min-w-0 shrink pointer-events-none"
           >
             <span className="text-[12.5px] font-semibold ink-primary pointer-events-none truncate">
               {allNav.find((n) => n.id === tab)?.label}
@@ -12178,15 +12179,33 @@ export default function App() {
               (tab === "editor" || tab === "club" || tab === "manager") && (
                 <>
                   <ChevronRight className="w-3.5 h-3.5 ink-muted shrink-0 pointer-events-none" />
-                  <span className="text-[12.5px] font-medium ink-secondary truncate max-w-[240px] pointer-events-none">
+                  <span className="text-[12.5px] font-medium ink-secondary truncate max-w-[180px] xl:max-w-[240px] pointer-events-none">
                     {entity.name}
                   </span>
                 </>
               )}
           </div>
 
+          {/* Center Inline Quick Search (Instant Squad Switch + Live FM27 Global Search) */}
+          <div
+            data-tauri-drag-region
+            className="flex-1 flex items-center justify-center min-w-0 px-2"
+          >
+            <TitlebarQuickSearch
+              connected={isReady}
+              saveGuid={currentSaveGuid || undefined}
+              squad={compareSquadPool}
+              currentRefKey={entity?.refKey}
+              currentUid={entity?.uid}
+              dark={dark}
+              onGlobalSearch={handleGlobalSearch}
+              onOpenPlayer={handleOpenPlayer}
+              onOpenEntity={handleOpenRef}
+            />
+          </div>
+
           {/* Right Toolbar + Native Window Controls */}
-          <div className="flex items-center h-full">
+          <div className="flex items-center h-full shrink-0">
             <div
               className={`flex items-center gap-1 ${
                 isMac ? "pr-4" : "pr-2.5"
