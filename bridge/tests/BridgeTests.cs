@@ -2897,6 +2897,42 @@ namespace BridgeTests
             BoundedAsyncWindow.Run(500, 12, (idx, done) => { syncCount++; done(); }, () => syncAllDone = true);
             Equal(500, syncCount, "BoundedAsyncWindow iterative pump handles 500 sync completions without stack overflow");
             Check(syncAllDone, "Sync onAllDone fired");
+
+            // 4. TransientBindSlotPool: global cap <= 16 across 150 simultaneous BindObjPropsWithContext calls!
+            var poolDeferred = new Queue<Action>();
+            var poolReleases = new Queue<Action>();
+            var bindPool = new TransientBindSlotPool(16, act => poolDeferred.Enqueue(act));
+            int poolStarted = 0;
+            for (int i = 0; i < 150; i++)
+            {
+                bindPool.AcquireAndRun(rel =>
+                {
+                    poolStarted++;
+                    poolReleases.Enqueue(rel);
+                });
+            }
+            Equal(16, poolStarted, "TransientBindSlotPool starts exactly 16 roots initially out of 150");
+            Equal(16, bindPool.ActiveCount, "TransientBindSlotPool active == 16");
+            Equal(16, bindPool.PeakActive, "TransientBindSlotPool peak == 16");
+            Equal(134, bindPool.QueuedCount, "TransientBindSlotPool queued == 134");
+            Equal(134L, bindPool.TotalThrottled, "TransientBindSlotPool throttled == 134");
+
+            // Drain all 150 slots, verifying peak NEVER exceeds 16 even with double-release!
+            while (poolReleases.Count > 0 || poolDeferred.Count > 0)
+            {
+                while (poolReleases.Count > 0)
+                {
+                    var rel = poolReleases.Dequeue();
+                    rel();
+                    rel(); // idempotent double-release
+                }
+                while (poolDeferred.Count > 0)
+                    poolDeferred.Dequeue()();
+            }
+            Equal(150, poolStarted, "All 150 transient binds completed");
+            Equal(16, bindPool.PeakActive, "Global transient bind peak NEVER exceeded 16");
+            Equal(0, bindPool.ActiveCount, "TransientBindSlotPool active == 0 after drain");
+            Equal(0, bindPool.QueuedCount, "TransientBindSlotPool queued == 0 after drain");
         }
 
         private static void TestGamePluginRealPeSelfResolution()

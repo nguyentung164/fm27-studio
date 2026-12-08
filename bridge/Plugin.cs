@@ -3971,6 +3971,101 @@ namespace FM27StudioBridge
         }
     }
 
+    // [v6.3.3] Global transient SI.Bindable root throttle (<= 16 concurrent fm27s_ctx_* roots across ALL 10 modules).
+    internal sealed class TransientBindSlotPool
+    {
+        public const int DefaultMaxConcurrent = 16;
+
+        private readonly object _lock = new object();
+        private readonly Queue<Action<Action>> _waitQueue = new Queue<Action<Action>>();
+        private readonly int _maxConcurrent;
+        private readonly Action<Action> _dispatchQueued;
+        private int _active;
+        private int _peakActive;
+        private long _totalThrottled;
+
+        public TransientBindSlotPool(int maxConcurrent = DefaultMaxConcurrent, Action<Action> dispatchQueued = null)
+        {
+            _maxConcurrent = Math.Max(1, maxConcurrent);
+            _dispatchQueued = dispatchQueued;
+        }
+
+        public int ActiveCount { get { lock (_lock) return _active; } }
+        public int PeakActive { get { lock (_lock) return _peakActive; } }
+        public int QueuedCount { get { lock (_lock) return _waitQueue.Count; } }
+        public long TotalThrottled => Interlocked.Read(ref _totalThrottled);
+
+        public void AcquireAndRun(Action<Action> runWithRelease)
+        {
+            if (runWithRelease == null) return;
+
+            bool runNow = false;
+            lock (_lock)
+            {
+                if (_active < _maxConcurrent)
+                {
+                    _active++;
+                    if (_active > _peakActive) _peakActive = _active;
+                    runNow = true;
+                }
+                else
+                {
+                    _waitQueue.Enqueue(runWithRelease);
+                }
+            }
+
+            if (!runNow)
+            {
+                Interlocked.Increment(ref _totalThrottled);
+                return;
+            }
+
+            StartSlot(runWithRelease);
+        }
+
+        private void StartSlot(Action<Action> runWithRelease)
+        {
+            int released = 0;
+            Action release = () =>
+            {
+                if (Interlocked.Exchange(ref released, 1) != 0) return;
+
+                Action<Action> next = null;
+                lock (_lock)
+                {
+                    if (_waitQueue.Count > 0)
+                    {
+                        // Transfer the active slot directly to next so _active never exceeds _maxConcurrent
+                        next = _waitQueue.Dequeue();
+                    }
+                    else if (_active > 0)
+                    {
+                        _active--;
+                    }
+                }
+
+                if (next != null)
+                {
+                    var captured = next;
+                    if (_dispatchQueued != null)
+                        _dispatchQueued(() => StartSlot(captured));
+                    else
+                        StartSlot(captured);
+                }
+            };
+
+            try
+            {
+                runWithRelease(release);
+            }
+            catch
+            {
+                release();
+                throw;
+            }
+        }
+    }
+
     internal sealed class BindingScope
     {
         private readonly object _lock = new object();
@@ -5613,6 +5708,7 @@ namespace FM27StudioBridge
         private readonly ConcurrentDictionary<string, long> _cancelledReqIds = new ConcurrentDictionary<string, long>(StringComparer.Ordinal);
         private volatile bool _readOnlyMode;
         private NativeReadConcurrencyGate _nativeReadGate;
+        private TransientBindSlotPool _transientBindPool;
         private List<Action<string>> _statusInFlightWaiters = null;
         private long _statusCoalescedCount = 0;
 
@@ -5745,6 +5841,9 @@ namespace FM27StudioBridge
                         return () => { dt.Cancelled = true; };
                     },
                     Plugin.WriteLog);
+                _transientBindPool = new TransientBindSlotPool(
+                    TransientBindSlotPool.DefaultMaxConcurrent,
+                    next => _mainQueue.Enqueue(next));
                 _ownerToken = new Il2CppSystem.Object();
                 StartHttpServer();
                 _ramEngine.WarmupInBackground();
@@ -5836,8 +5935,11 @@ namespace FM27StudioBridge
             string baseJson = _ramEngine.BuildDiagnosticsJson(latest);
             if (_nativeReadGate != null && !string.IsNullOrEmpty(baseJson) && baseJson.EndsWith("}", StringComparison.Ordinal))
             {
+                string bindPoolJson = _transientBindPool != null
+                    ? $",\"bindPool\":{{\"active\":{MiniJson.Num(_transientBindPool.ActiveCount)},\"peak\":{MiniJson.Num(_transientBindPool.PeakActive)},\"queued\":{MiniJson.Num(_transientBindPool.QueuedCount)},\"throttled\":{MiniJson.Num(_transientBindPool.TotalThrottled)}}}"
+                    : "";
                 string gateJson = $"{{\"busy\":{(_nativeReadGate.IsBusy ? "true" : "false")},\"queued\":{MiniJson.Num(_nativeReadGate.QueuedCount)},\"totalExecuted\":{MiniJson.Num(_nativeReadGate.TotalExecuted)},\"droppedCancelled\":{MiniJson.Num(_nativeReadGate.DroppedCancelled)},\"rejectedBusy\":{MiniJson.Num(_nativeReadGate.RejectedBusy)},\"watchdogReleases\":{MiniJson.Num(_nativeReadGate.WatchdogReleases)},\"statusCoalesced\":{MiniJson.Num(Interlocked.Read(ref _statusCoalescedCount))}}}";
-                baseJson = baseJson.Substring(0, baseJson.Length - 1) + $",\"nativeReadGate\":{gateJson}}}";
+                baseJson = baseJson.Substring(0, baseJson.Length - 1) + $",\"nativeReadGate\":{gateJson}{bindPoolJson}}}";
             }
             onDone(baseJson);
         }
@@ -7632,8 +7734,36 @@ namespace FM27StudioBridge
             int settleDebounceMs,
             Action<Dictionary<string, TypedValue>, Dictionary<string, Bindings.Key>, BindingScope> onDone)
         {
+            if (!pin && _transientBindPool != null)
+            {
+                _transientBindPool.AcquireAndRun(releaseSlot =>
+                    ExecuteBindObjPropsWithContextCore(
+                        obj, props, maxMs, false, humanCtx, teamCtx, clubCtx,
+                        extraContexts, existingScope, settleDebounceMs, onDone, releaseSlot));
+                return;
+            }
+            ExecuteBindObjPropsWithContextCore(
+                obj, props, maxMs, pin, humanCtx, teamCtx, clubCtx,
+                extraContexts, existingScope, settleDebounceMs, onDone, null);
+        }
+
+        private void ExecuteBindObjPropsWithContextCore(
+            Il2CppSystem.Object obj,
+            List<string> props,
+            int maxMs,
+            bool pin,
+            InteropReference humanCtx,
+            InteropReference teamCtx,
+            InteropReference clubCtx,
+            Dictionary<string, TypedValue> extraContexts,
+            BindingScope existingScope,
+            int settleDebounceMs,
+            Action<Dictionary<string, TypedValue>, Dictionary<string, Bindings.Key>, BindingScope> onDone,
+            Action releaseTransientSlot)
+        {
             if (obj == null || props == null || props.Count == 0 || !EnsureSubsystems(out _))
             {
+                releaseTransientSlot?.Invoke();
                 onDone?.Invoke(new Dictionary<string, TypedValue>(), new Dictionary<string, Bindings.Key>(), existingScope);
                 return;
             }
@@ -7641,6 +7771,7 @@ namespace FM27StudioBridge
             BindingScope targetScope = pin ? (existingScope ?? new BindingScope()) : null;
             if (pin && targetScope.IsDisposed)
             {
+                releaseTransientSlot?.Invoke();
                 onDone?.Invoke(new Dictionary<string, TypedValue>(), new Dictionary<string, Bindings.Key>(), targetScope);
                 return;
             }
@@ -7654,6 +7785,7 @@ namespace FM27StudioBridge
             }
             if (distinctProps.Count == 0)
             {
+                releaseTransientSlot?.Invoke();
                 onDone?.Invoke(new Dictionary<string, TypedValue>(), new Dictionary<string, Bindings.Key>(), targetScope);
                 return;
             }
@@ -7712,6 +7844,7 @@ namespace FM27StudioBridge
             {
                 Plugin.WriteLog($"BindObjPropsWithContext.Setup('{rootName}') error: {ex.Message}");
                 removeCreatedNodes();
+                releaseTransientSlot?.Invoke();
                 onDone?.Invoke(new Dictionary<string, TypedValue>(), new Dictionary<string, Bindings.Key>(), targetScope);
                 return;
             }
@@ -7723,6 +7856,7 @@ namespace FM27StudioBridge
                     if (!targetScope.AddRoot(createdNodes[i]))
                     {
                         removeCreatedNodes();
+                        releaseTransientSlot?.Invoke();
                         onDone?.Invoke(new Dictionary<string, TypedValue>(), new Dictionary<string, Bindings.Key>(), targetScope);
                         return;
                     }
@@ -7784,6 +7918,9 @@ namespace FM27StudioBridge
                     removeCreatedNodes();
                 }
                 cbs.Clear();
+
+                // Release global transient SI.Bindable slot BEFORE invoking callback so nested child binds can NEVER deadlock!
+                releaseTransientSlot?.Invoke();
 
                 var cbToInvoke = Interlocked.Exchange(ref doneCb, null);
                 cbToInvoke?.Invoke(snapshot, keySnapshot, targetScope);
