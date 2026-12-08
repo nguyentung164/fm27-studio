@@ -37,6 +37,12 @@ import {
   isGoalkeeperEntity,
 } from "../utils/fieldMeta";
 import { cleanPathLabel, matchesQuery, normalizeSearch } from "../utils/text";
+import {
+  getWomenBadgeClass,
+  inferIsWomenEntity,
+  matchesGenderFilter,
+  type GenderFilter,
+} from "../utils/gender";
 import { AttributeRadar } from "./AttributeRadar";
 import {
   AttributePizzaChart,
@@ -357,7 +363,9 @@ function inferEntityPosition(entity: EntityResponse | null, fallbackPos?: string
     .join(", ");
 }
 
-function scanItemToComparePlayer(item: ScanItem): SquadPlayer & { clubName?: string } {
+function scanItemToComparePlayer(
+  item: ScanItem
+): SquadPlayer & { clubName?: string; isFemale?: boolean } {
   return {
     refKey: item.refKey,
     uid: item.uid,
@@ -371,12 +379,13 @@ function scanItemToComparePlayer(item: ScanItem): SquadPlayer & { clubName?: str
     age: item.age,
     nationality: item.nationality,
     clubName: item.clubName,
+    isFemale: item.isFemale,
   };
 }
 
 function globalResultToComparePlayer(
   r: GlobalSearchResult
-): SquadPlayer & { clubName?: string; isGlobalStub?: boolean } {
+): SquadPlayer & { clubName?: string; isGlobalStub?: boolean; isFemale?: boolean } {
   return {
     refKey: r.refKey,
     uid: r.uid,
@@ -389,25 +398,30 @@ function globalResultToComparePlayer(
     position: "",
     clubName: r.category && !/^person$/i.test(r.category) ? r.category : undefined,
     isGlobalStub: true,
+    isFemale: r.isFemale,
   };
 }
 
 type PickerOptionItem = {
-  player: SquadPlayer & { clubName?: string; isGlobalStub?: boolean };
+  player: SquadPlayer & {
+    clubName?: string;
+    isGlobalStub?: boolean;
+    isFemale?: boolean;
+  };
   source: "squad" | "scout" | "global";
 };
 
 interface PlayerPickerProps {
   label: string;
   slotTone: "accent" | "sky";
-  selected: (SquadPlayer & { clubName?: string }) | null;
+  selected: (SquadPlayer & { clubName?: string; isFemale?: boolean }) | null;
   otherRefKey: string;
   squadPlayers: SquadPlayer[];
-  scoutPlayers: Array<SquadPlayer & { clubName?: string }>;
+  scoutPlayers: Array<SquadPlayer & { clubName?: string; isFemale?: boolean }>;
   connected?: boolean;
   onGlobalSearch?: (query: string) => Promise<GlobalSearchResult[]>;
   disabled?: boolean;
-  onSelect: (p: SquadPlayer & { clubName?: string }) => void;
+  onSelect: (p: SquadPlayer & { clubName?: string; isFemale?: boolean }) => void;
   onSwap: () => void;
   dark: boolean;
 }
@@ -428,6 +442,7 @@ const PlayerPicker: React.FC<PlayerPickerProps> = ({
 }) => {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [genderFilter, setGenderFilter] = useState<GenderFilter>("all");
   const [highlightIdx, setHighlightIdx] = useState(0);
   const [globalResults, setGlobalResults] = useState<GlobalSearchResult[]>([]);
   const [globalLoading, setGlobalLoading] = useState(false);
@@ -555,21 +570,39 @@ const PlayerPicker: React.FC<PlayerPickerProps> = ({
 
     const sMatches: PickerOptionItem[] = [];
     for (const p of squadPlayers) {
-      if (!matchLocal(p) || isSeen(p)) continue;
+      if (
+        !matchLocal(p) ||
+        !matchesGenderFilter(
+          { name: p.name, kind: "person", isFemale: (p as { isFemale?: boolean }).isFemale },
+          genderFilter
+        ) ||
+        isSeen(p)
+      ) {
+        continue;
+      }
       register(p);
       sMatches.push({ player: p, source: "squad" });
     }
 
     const scMatches: PickerOptionItem[] = [];
     for (const p of scoutPlayers) {
-      if (!matchLocal(p) || isSeen(p)) continue;
+      if (
+        !matchLocal(p) ||
+        !matchesGenderFilter(
+          { name: p.name, kind: "person", isFemale: p.isFemale },
+          genderFilter
+        ) ||
+        isSeen(p)
+      ) {
+        continue;
+      }
       register(p);
       scMatches.push({ player: p, source: "scout" });
     }
 
     const gMatches: PickerOptionItem[] = [];
     for (const r of globalResults) {
-      if (isSeen(r)) continue;
+      if (!matchesGenderFilter(r, genderFilter) || isSeen(r)) continue;
       register(r);
       gMatches.push({
         player: globalResultToComparePlayer(r),
@@ -583,11 +616,11 @@ const PlayerPicker: React.FC<PlayerPickerProps> = ({
       globalMatches: gMatches,
       flatOptions: [...sMatches, ...scMatches, ...gMatches],
     };
-  }, [squadPlayers, scoutPlayers, globalResults, query]);
+  }, [squadPlayers, scoutPlayers, globalResults, query, genderFilter]);
 
   useEffect(() => {
     setHighlightIdx(0);
-  }, [query, globalResults.length]);
+  }, [query, genderFilter, globalResults.length]);
 
   const safeHighlight = flatOptions.length
     ? Math.min(highlightIdx, flatOptions.length - 1)
@@ -691,6 +724,20 @@ const PlayerPicker: React.FC<PlayerPickerProps> = ({
             >
               {p.name}
             </span>
+            {inferIsWomenEntity({
+              name: p.name,
+              kind: "person",
+              isFemale: p.isFemale,
+            }) && (
+              <span
+                title="Cầu thủ nữ (Women's Football)"
+                className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold leading-none shrink-0 whitespace-nowrap ${getWomenBadgeClass(
+                  dark
+                )}`}
+              >
+                Nữ
+              </span>
+            )}
             {isOther && (
               <span className="surface-well px-1.5 py-0.5 rounded-md text-[9.5px] ink-muted shrink-0">
                 Hoán đổi
@@ -772,10 +819,24 @@ const PlayerPicker: React.FC<PlayerPickerProps> = ({
           </span>
 
           {selected ? (
-            <div className="flex items-baseline gap-2 min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 min-w-0 flex-1">
               <span className="text-[12.5px] font-bold ink-primary truncate min-w-0">
                 {selected.name}
               </span>
+              {inferIsWomenEntity({
+                name: selected.name,
+                kind: "person",
+                isFemale: selected.isFemale,
+              }) && (
+                <span
+                  title="Cầu thủ nữ (Women's Football)"
+                  className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold leading-none shrink-0 whitespace-nowrap ${getWomenBadgeClass(
+                    dark
+                  )}`}
+                >
+                  Nữ
+                </span>
+              )}
               {hasStats ? (
                 <span className="text-[10.5px] ink-muted tabular-nums shrink-0 hidden md:inline">
                   CA {selected.ca} · PA {formatPotentialBadge(selected.pa).label}
@@ -830,6 +891,42 @@ const PlayerPicker: React.FC<PlayerPickerProps> = ({
                 <X className="w-3 h-3" />
               </button>
             )}
+          </div>
+
+          <div className="px-0.5 pb-1.5 flex items-center justify-between gap-2">
+            <div
+              role="group"
+              aria-label="Lọc giới tính cầu thủ"
+              className="surface-well inline-flex p-0.5 rounded-lg items-center gap-0.5"
+            >
+              {(
+                [
+                  { id: "all", label: "Nam & Nữ" },
+                  { id: "male", label: "Nam" },
+                  { id: "female", label: "Nữ (Women)" },
+                ] as Array<{ id: GenderFilter; label: string }>
+              ).map((g) => {
+                const active = genderFilter === g.id;
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    onClick={() => setGenderFilter(g.id)}
+                    className={`h-6 px-2 rounded-[6px] text-[10.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center ${
+                      active
+                        ? g.id === "female"
+                          ? getWomenBadgeClass(dark)
+                          : dark
+                          ? "surface-elevated ink-primary"
+                          : "surface-card ink-primary"
+                        : "ink-secondary hover:ink-primary"
+                    }`}
+                  >
+                    {g.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {onGlobalSearch && query.trim().length < 2 && (

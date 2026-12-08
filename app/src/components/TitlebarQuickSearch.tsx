@@ -22,6 +22,13 @@ import {
   type QuickSearchOptions,
   type QuickSearchScope,
 } from "../utils/quickSearch";
+import {
+  getWomenBadgeClass,
+  getWomenBadgeLabel,
+  inferIsWomenEntity,
+  matchesGenderFilter,
+  type GenderFilter,
+} from "../utils/gender";
 import { matchesQuery, normalizeSearch } from "../utils/text";
 import { GameAvatar } from "./GameAvatar";
 
@@ -53,6 +60,7 @@ interface QuickItem {
   badge?: string;
   badge2?: string;
   kindTag?: string;
+  womenTag?: string;
   isCurrent: boolean;
   avatar: {
     uid?: number;
@@ -118,6 +126,7 @@ export const TitlebarQuickSearch: React.FC<TitlebarQuickSearchProps> = ({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<QuickSearchScope>("all");
+  const [genderFilter, setGenderFilter] = useState<GenderFilter>("all");
   const [cursor, setCursor] = useState(0);
   const [globalLoading, setGlobalLoading] = useState(false);
   const [globalResults, setGlobalResults] = useState<GlobalSearchResult[]>([]);
@@ -305,6 +314,8 @@ export const TitlebarQuickSearch: React.FC<TitlebarQuickSearchProps> = ({
         squad,
         trimmed,
         trimmed ? 8 : 12
+      ).filter((p) =>
+        matchesGenderFilter({ name: p.name, kind: "person" }, genderFilter)
       );
       for (const p of matchedSquad) {
         if (p.uid > 0) seenUids.add(p.uid);
@@ -349,7 +360,7 @@ export const TitlebarQuickSearch: React.FC<TitlebarQuickSearchProps> = ({
             matchesQuery(`${r.name} ${r.uid || ""}`, trimmed)
           );
       const rankedGlobal = rankAndFilterGlobalSearchResults(
-        sourceResults,
+        sourceResults.filter((r) => matchesGenderFilter(r, genderFilter)),
         trimmed,
         scope,
         20,
@@ -360,6 +371,7 @@ export const TitlebarQuickSearch: React.FC<TitlebarQuickSearchProps> = ({
           (currentRefKey && r.refKey === currentRefKey) ||
             (currentUid && currentUid > 0 && r.uid === currentUid)
         );
+        const isWomen = inferIsWomenEntity(r);
         out.push({
           id: `gl_${r.kind}_${r.refKey || r.uid}`,
           section: "global",
@@ -368,6 +380,7 @@ export const TitlebarQuickSearch: React.FC<TitlebarQuickSearchProps> = ({
             r.uid > 0 ? ` · UID #${r.uid}` : ""
           }`,
           kindTag: getKindTag(r.kind, r.category),
+          womenTag: isWomen ? getWomenBadgeLabel(r.kind) : undefined,
           isCurrent,
           avatar: {
             uid: r.uid > 0 ? r.uid : undefined,
@@ -385,6 +398,7 @@ export const TitlebarQuickSearch: React.FC<TitlebarQuickSearchProps> = ({
     trimmed,
     normalizedTrimmed,
     scope,
+    genderFilter,
     squad,
     globalResults,
     searchedTerm,
@@ -546,47 +560,93 @@ export const TitlebarQuickSearch: React.FC<TitlebarQuickSearchProps> = ({
           aria-label="Kết quả tìm kiếm nhanh"
           className="surface-modal absolute left-1/2 -translate-x-1/2 top-8.5 z-50 w-[420px] max-w-[calc(100vw-2rem)] rounded-2xl p-2 animate-enter"
         >
-          {/* Compact Scope Filter Strip */}
-          <div className="px-1 pb-1.5 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1">
-              {(
-                [
-                  { id: "all", label: "Tất cả", icon: Globe },
-                  { id: "person", label: "Cầu thủ / HLV", icon: User },
-                  { id: "club", label: "CLB", icon: Building2 },
-                ] as const
-              ).map((s) => {
-                const Icon = s.icon;
-                const active = scope === s.id;
-                return (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => {
-                      setScope(s.id);
-                      setRetryNonce(0);
-                      setCursor(0);
-                    }}
-                    className={`h-6 px-2 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 transition cursor-pointer ${
-                      active
-                        ? "bg-accent-soft text-accent"
-                        : "surface-well ink-secondary hover:text-[var(--ink-primary)]"
-                    }`}
-                  >
-                    <Icon className="w-3 h-3" />
-                    <span>{s.label}</span>
-                  </button>
-                );
-              })}
+          {/* Compact Scope & Gender Filter Strip */}
+          <div className="px-1 pb-1.5 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1">
+                {(
+                  [
+                    { id: "all", label: "Tất cả", icon: Globe },
+                    { id: "person", label: "Cầu thủ / HLV", icon: User },
+                    { id: "club", label: "CLB", icon: Building2 },
+                  ] as const
+                ).map((s) => {
+                  const Icon = s.icon;
+                  const active = scope === s.id;
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => {
+                        setScope(s.id);
+                        setRetryNonce(0);
+                        setCursor(0);
+                      }}
+                      className={`h-6 px-2 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 transition cursor-pointer ${
+                        active
+                          ? "bg-accent-soft text-accent"
+                          : "surface-well ink-secondary hover:text-[var(--ink-primary)]"
+                      }`}
+                    >
+                      <Icon className="w-3 h-3" />
+                      <span>{s.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <span className="text-[10px] ink-muted tabular-nums shrink-0">
+                {globalLoading || panelState === "loading"
+                  ? "Đang tìm FM27..."
+                  : trimmed.length >= 2 && isSettled
+                  ? `${items.length} kết quả`
+                  : "Chọn để mở ngay"}
+              </span>
             </div>
 
-            <span className="text-[10px] ink-muted tabular-nums shrink-0">
-              {globalLoading || panelState === "loading"
-                ? "Đang tìm FM27..."
-                : trimmed.length >= 2 && isSettled
-                ? `${items.length} kết quả`
-                : "Chọn để mở ngay"}
-            </span>
+            {trimmed.length >= 2 && (
+              <div className="flex items-center justify-between gap-2">
+                <div className="surface-well inline-flex p-0.5 rounded-lg items-center gap-0.5">
+                  {(
+                    [
+                      { id: "all", label: "Nam & Nữ" },
+                      { id: "male", label: "Nam" },
+                      { id: "female", label: "Nữ (Women)" },
+                    ] as const
+                  ).map((g) => {
+                    const active = genderFilter === g.id;
+                    return (
+                      <button
+                        key={g.id}
+                        type="button"
+                        onClick={() => {
+                          setGenderFilter(g.id);
+                          setCursor(0);
+                        }}
+                        className={`h-5 px-2 rounded-md text-[10px] font-semibold transition cursor-pointer ${
+                          active
+                            ? g.id === "female"
+                              ? getWomenBadgeClass(dark)
+                              : "bg-accent-soft text-accent"
+                            : "ink-muted hover:text-[var(--ink-primary)]"
+                        }`}
+                      >
+                        {g.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {genderFilter !== "all" && (
+                  <button
+                    type="button"
+                    onClick={() => setGenderFilter("all")}
+                    className="text-[10px] ink-muted hover:ink-primary cursor-pointer"
+                  >
+                    Bỏ lọc giới tính
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Results List */}
@@ -636,6 +696,15 @@ export const TitlebarQuickSearch: React.FC<TitlebarQuickSearchProps> = ({
                           >
                             {item.title}
                           </span>
+                          {item.womenTag && (
+                            <span
+                              className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold leading-none shrink-0 ${getWomenBadgeClass(
+                                dark
+                              )}`}
+                            >
+                              {item.womenTag}
+                            </span>
+                          )}
                           {item.isCurrent && (
                             <span className="px-1.5 py-0.5 rounded-full bg-accent-soft text-accent text-[9px] font-bold leading-none shrink-0">
                               Đang mở
@@ -718,6 +787,15 @@ export const TitlebarQuickSearch: React.FC<TitlebarQuickSearchProps> = ({
                           >
                             {item.title}
                           </span>
+                          {item.womenTag && (
+                            <span
+                              className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold leading-none shrink-0 ${getWomenBadgeClass(
+                                dark
+                              )}`}
+                            >
+                              {item.womenTag}
+                            </span>
+                          )}
                           {item.isCurrent && (
                             <span className="px-1.5 py-0.5 rounded-full bg-accent-soft text-accent text-[9px] font-bold leading-none shrink-0">
                               Đang mở

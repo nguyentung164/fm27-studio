@@ -4234,6 +4234,57 @@ namespace FM27StudioBridge
         }
     }
 
+    internal static class GenderFlagHelper
+    {
+        public static bool IsFemaleValue(
+            bool? isPersonFemale,
+            bool? isWomenFootballRelated,
+            bool? genderBool,
+            long? genderNum,
+            string genderStr,
+            bool isPersonCategory)
+        {
+            if (isPersonCategory && isPersonFemale.HasValue)
+                return isPersonFemale.Value;
+            if (isPersonFemale == true)
+                return true;
+            if (isWomenFootballRelated == true)
+                return true;
+            if (genderBool.HasValue)
+                return genderBool.Value;
+            if (genderNum.HasValue)
+                return genderNum.Value == 1L;
+            if (!string.IsNullOrWhiteSpace(genderStr))
+            {
+                string g = genderStr.Trim().ToLowerInvariant();
+                if (g == "female" || g == "women" || g == "woman" || g == "womens" || g == "f" || g == "nu" || g == "nữ" || g == "1" || g == "true")
+                    return true;
+            }
+            return false;
+        }
+
+        public static bool MatchesGenderFilter(bool isFemale, string genderFilter)
+        {
+            if (string.IsNullOrWhiteSpace(genderFilter)) return true;
+            string g = genderFilter.Trim().ToLowerInvariant();
+            if (g == "all") return true;
+            if (g == "female" || g == "f" || g == "women" || g == "woman" || g == "womens" || g == "nu" || g == "nữ")
+                return isFemale;
+            if (g == "male" || g == "m" || g == "men" || g == "man" || g == "mens" || g == "nam")
+                return !isFemale;
+            return true;
+        }
+
+        public static bool MatchesSimilarGender(bool candIsFemale, bool srcIsFemale, string genderFilter)
+        {
+            if (string.IsNullOrWhiteSpace(genderFilter))
+                return candIsFemale == srcIsFemale;
+            string g = genderFilter.Trim().ToLowerInvariant();
+            if (g == "same") return candIsFemale == srcIsFemale;
+            return MatchesGenderFilter(candIsFemale, g);
+        }
+    }
+
     internal sealed class BindingScope
     {
         private readonly object _lock = new object();
@@ -10171,11 +10222,11 @@ namespace FM27StudioBridge
             switch (cat)
             {
                 case EntityCategory.Club:
-                    props = new List<string> { "UniqueId", "Name", "Reputation", "OverallBalance", "TransferBudget" };
+                    props = new List<string> { "UniqueId", "Name", "Reputation", "OverallBalance", "TransferBudget", "IsWomenFootballRelated", "Gender" };
                     break;
                 case EntityCategory.Competition:
                 case EntityCategory.NationalTeam:
-                    props = new List<string> { "UniqueId", "Name", "Reputation" };
+                    props = new List<string> { "UniqueId", "Name", "Reputation", "IsWomenFootballRelated", "Gender" };
                     break;
                 case EntityCategory.Nation:
                     // [HIGH-5] NationReference does NOT accept "Reputation"
@@ -10244,29 +10295,33 @@ namespace FM27StudioBridge
 
                             if (cat == EntityCategory.Club)
                             {
-                                bool match = string.IsNullOrEmpty(q)
+                                bool isFemale = ResolveIsFemaleFromProps(vals, cat);
+                                bool match = GenderFlagHelper.MatchesGenderFilter(isFemale, filter?.Gender)
+                                    && (string.IsNullOrEmpty(q)
                                     || name.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0
                                     || uid.ToString(CultureInfo.InvariantCulture).Contains(q)
-                                    || dbIdx.ToString(CultureInfo.InvariantCulture) == q;
+                                    || dbIdx.ToString(CultureInfo.InvariantCulture) == q);
                                 if (match)
                                 {
                                     long rep = TvToLongOrDyn(vals.GetValueOrDefault("Reputation")) ?? 0;
                                     long bal = TvToLongOrDyn(vals.GetValueOrDefault("OverallBalance")) ?? 0;
                                     long tb = TvToLongOrDyn(vals.GetValueOrDefault("TransferBudget")) ?? 0;
-                                    results[slot] = $"{{\"index\":{MiniJson.Num(dbIdx)},\"kind\":\"club\",\"refKey\":{MiniJson.Esc(refKey)},\"uid\":{MiniJson.Num(uid)},\"name\":{MiniJson.Esc(name)},\"reputation\":{MiniJson.Num(rep)},\"balance\":{MiniJson.Num(bal)},\"transferBudget\":{MiniJson.Num(tb)}}}";
+                                    results[slot] = $"{{\"index\":{MiniJson.Num(dbIdx)},\"kind\":\"club\",\"refKey\":{MiniJson.Esc(refKey)},\"uid\":{MiniJson.Num(uid)},\"name\":{MiniJson.Esc(name)},\"reputation\":{MiniJson.Num(rep)},\"balance\":{MiniJson.Num(bal)},\"transferBudget\":{MiniJson.Num(tb)},\"isFemale\":{(isFemale ? "true" : "false")}}}";
                                 }
                             }
                             else if (cat == EntityCategory.Competition || cat == EntityCategory.Nation || cat == EntityCategory.NationalTeam)
                             {
-                                bool match = string.IsNullOrEmpty(q)
+                                bool isFemale = cat != EntityCategory.Nation && ResolveIsFemaleFromProps(vals, cat);
+                                bool match = (cat == EntityCategory.Nation || GenderFlagHelper.MatchesGenderFilter(isFemale, filter?.Gender))
+                                    && (string.IsNullOrEmpty(q)
                                     || name.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0
                                     || uid.ToString(CultureInfo.InvariantCulture).Contains(q)
-                                    || dbIdx.ToString(CultureInfo.InvariantCulture) == q;
+                                    || dbIdx.ToString(CultureInfo.InvariantCulture) == q);
                                 if (match)
                                 {
                                     long rep = cat == EntityCategory.Nation ? 0 : (TvToLongOrDyn(vals.GetValueOrDefault("Reputation")) ?? 0);
                                     string kindStr = RefKeyHelper.CategoryKindString(cat);
-                                    results[slot] = $"{{\"index\":{MiniJson.Num(dbIdx)},\"kind\":{MiniJson.Esc(kindStr)},\"refKey\":{MiniJson.Esc(refKey)},\"uid\":{MiniJson.Num(uid)},\"name\":{MiniJson.Esc(name)},\"reputation\":{MiniJson.Num(rep)}}}";
+                                    results[slot] = $"{{\"index\":{MiniJson.Num(dbIdx)},\"kind\":{MiniJson.Esc(kindStr)},\"refKey\":{MiniJson.Esc(refKey)},\"uid\":{MiniJson.Num(uid)},\"name\":{MiniJson.Esc(name)},\"reputation\":{MiniJson.Num(rep)},\"isFemale\":{(isFemale ? "true" : "false")}}}";
                                 }
                             }
                         }
@@ -10996,6 +11051,60 @@ namespace FM27StudioBridge
             }
         }
 
+        private static bool? TvToNullableBool(TypedValue tv)
+        {
+            if (tv == null || tv.IsNull) return null;
+            try
+            {
+                var obj = tv.Get();
+                if (obj == null) return null;
+                string s = obj.ToString();
+                if (string.IsNullOrWhiteSpace(s)) return null;
+                if (bool.TryParse(s.Trim(), out bool b)) return b;
+            }
+            catch { }
+            return null;
+        }
+
+        private bool ResolveIsFemaleFromProps(Dictionary<string, TypedValue> vals, EntityCategory cat)
+        {
+            if (vals == null || vals.Count == 0) return false;
+            bool? isPersonFemale = TvToNullableBool(vals.GetValueOrDefault("IsPersonFemale"));
+            bool? isWomenRelated = TvToNullableBool(vals.GetValueOrDefault("IsWomenFootballRelated"));
+            var gTv = vals.GetValueOrDefault("Gender");
+            bool? genderBool = TvToNullableBool(gTv);
+            long? genderNum = genderBool.HasValue ? null : TvToLongOrDyn(gTv);
+            string genderStr = (genderBool.HasValue || genderNum.HasValue) ? null : TvToStr(gTv);
+            return GenderFlagHelper.IsFemaleValue(
+                isPersonFemale,
+                isWomenRelated,
+                genderBool,
+                genderNum,
+                genderStr,
+                cat == EntityCategory.Person);
+        }
+
+        private static List<string> BuildSearchRowProps(EntityCategory cat)
+        {
+            if (cat == EntityCategory.Person)
+                return new List<string> { "UniqueId", "Name", "IsPersonFemale", "Gender" };
+            if (cat == EntityCategory.Club || cat == EntityCategory.Competition || cat == EntityCategory.NationalTeam)
+                return new List<string> { "UniqueId", "Name", "IsWomenFootballRelated", "Gender" };
+            return new List<string> { "UniqueId", "Name" };
+        }
+
+        private static List<string> BuildDbTableSearchRowProps(int tableType)
+        {
+            if (tableType == (int)DatabaseTableType.Person)
+                return new List<string> { "UniqueId", "Name", "IsPersonFemale", "Gender" };
+            if (tableType == (int)DatabaseTableType.Club
+                || tableType == (int)DatabaseTableType.Comp
+                || tableType == (int)DatabaseTableType.Team
+                || tableType == (int)DatabaseTableType.NationalTeamContainer)
+                return new List<string> { "UniqueId", "Name", "IsWomenFootballRelated", "Gender" };
+            return new List<string> { "UniqueId", "Name" };
+        }
+
         private void ResolveSearchRefAsync(Action<InteropReference> onDone)
         {
             var cached = _cachedSearchRef;
@@ -11087,19 +11196,20 @@ namespace FM27StudioBridge
                                     int dbIdx = ExtractCategoryDbIndex(rowRef, cat);
 
                                     delegatedUid = true;
-                                    BindObjProps(rowRef, new List<string> { "UniqueId", "Name" }, 250, false, (rv, ____) =>
+                                    BindObjProps(rowRef, BuildSearchRowProps(cat), 250, false, (rv, ____) =>
                                     {
                                         try
                                         {
                                             long uid = TvToLong(rv.GetValueOrDefault("UniqueId")) ?? 0;
                                             string finalName = !string.IsNullOrEmpty(srName) ? srName : TvToStr(rv.GetValueOrDefault("Name"));
+                                            bool isFemale = cat != EntityCategory.Nation && ResolveIsFemaleFromProps(rv, cat);
                                             string refKey = RefKeyHelper.BuildRefKey(cat, uid, dbIdx, $"sr_{MiniJson.Num(Interlocked.Increment(ref _tempCounter))}");
                                             CacheEntity(refKey, rowRef);
                                             if (uid > 0) CacheEntity($"{RefKeyHelper.CategoryPrefix(cat)}_{MiniJson.Num(uid)}", rowRef);
 
                                             string kindStr = RefKeyHelper.CategoryKindString(cat);
                                             if (string.IsNullOrEmpty(dbTypeStr)) dbTypeStr = kindStr;
-                                            resultJsons[idx] = $"{{\"refKey\":{MiniJson.Esc(refKey)},\"uid\":{MiniJson.Num(uid)},\"name\":{MiniJson.Esc(finalName)},\"kind\":{MiniJson.Esc(kindStr)},\"category\":{MiniJson.Esc(kindStr)},\"dbType\":{MiniJson.Esc(dbTypeStr)}}}";
+                                            resultJsons[idx] = $"{{\"refKey\":{MiniJson.Esc(refKey)},\"uid\":{MiniJson.Num(uid)},\"name\":{MiniJson.Esc(finalName)},\"kind\":{MiniJson.Esc(kindStr)},\"category\":{MiniJson.Esc(kindStr)},\"dbType\":{MiniJson.Esc(dbTypeStr)},\"isFemale\":{(isFemale ? "true" : "false")}}}";
                                         }
                                         catch (Exception ex)
                                         {
@@ -11519,15 +11629,17 @@ namespace FM27StudioBridge
                                                 int effectiveTt = (gotIdx && extractedTt >= 0 && extractedTt != KitTableExclusionHelper.DbTableTypeCount) ? extractedTt : tableType;
 
                                                 delegatedUid = true;
-                                                BindObjProps(rowRef, new List<string> { "UniqueId", "Name" }, 250, false, (rv, _____) =>
+                                                BindObjProps(rowRef, BuildDbTableSearchRowProps(effectiveTt), 250, false, (rv, _____) =>
                                                 {
                                                     try
                                                     {
                                                         long uid = TvToLong(rv.GetValueOrDefault("UniqueId")) ?? 0;
                                                         string finalName = !string.IsNullOrEmpty(srName) ? srName : TvToStr(rv.GetValueOrDefault("Name"));
+                                                        var rowCat = effectiveTt == (int)DatabaseTableType.Person ? EntityCategory.Person : EntityCategory.Club;
+                                                        bool isFemale = ResolveIsFemaleFromProps(rv, rowCat);
                                                         string refKey = DbTableTypeHelper.BuildDbRecordRefKey(effectiveTt, uid, dbIdx, MiniJson.Num(Interlocked.Increment(ref _tempCounter)));
                                                         CacheEntity(refKey, rowRef);
-                                                        resultJsons[idx] = $"{{\"refKey\":{MiniJson.Esc(refKey)},\"uid\":{MiniJson.Num(uid)},\"name\":{MiniJson.Esc(finalName)},\"tableType\":{MiniJson.Num(effectiveTt)},\"dbIndex\":{MiniJson.Num(dbIdx)}}}";
+                                                        resultJsons[idx] = $"{{\"refKey\":{MiniJson.Esc(refKey)},\"uid\":{MiniJson.Num(uid)},\"name\":{MiniJson.Esc(finalName)},\"tableType\":{MiniJson.Num(effectiveTt)},\"dbIndex\":{MiniJson.Num(dbIdx)},\"isFemale\":{(isFemale ? "true" : "false")}}}";
                                                     }
                                                     catch (Exception ex) { Plugin.WriteLog($"HandleDbSearch row[{idx}] error: {ex.Message}"); }
                                                     finally { emitIfDone(); }
@@ -11761,23 +11873,25 @@ namespace FM27StudioBridge
                                     string srName = TvToStr(srVals.GetValueOrDefault("Name"));
                                     if (clubRef == null) { emitIfDone(); return; }
 
-                                    BindObjProps(clubRef, new List<string> { "MainTeam", "Name" }, 300, false, (cVals, ____) =>
+                                    BindObjProps(clubRef, new List<string> { "MainTeam", "Name", "IsWomenFootballRelated", "Gender" }, 300, false, (cVals, ____) =>
                                     {
                                         var teamRef = cVals.GetValueOrDefault("MainTeam")?.Get()?.TryCast<InteropReference>();
                                         if (teamRef == null) { emitIfDone(); return; }
+                                        bool clubIsFemale = ResolveIsFemaleFromProps(cVals, EntityCategory.Club);
 
                                         CaptureSaveGuid(teamRef);
                                         int dbIdx = TryExtractDbIndex(teamRef, out int _, out int extractedIdx) ? extractedIdx : -1;
-                                        BindObjProps(teamRef, new List<string> { "UniqueId", "Name" }, 250, false, (tVals, _____) =>
+                                        BindObjProps(teamRef, new List<string> { "UniqueId", "Name", "IsWomenFootballRelated", "Gender" }, 250, false, (tVals, _____) =>
                                         {
                                             try
                                             {
                                                 long uid = TvToLong(tVals.GetValueOrDefault("UniqueId")) ?? 0;
                                                 string tName = TvToStr(tVals.GetValueOrDefault("Name"));
                                                 if (string.IsNullOrEmpty(tName)) tName = !string.IsNullOrEmpty(srName) ? srName : TvToStr(cVals.GetValueOrDefault("Name"));
+                                                bool isFemale = ResolveIsFemaleFromProps(tVals, EntityCategory.Club) || clubIsFemale;
                                                 string refKey = DbTableTypeHelper.BuildDbRecordRefKey((int)DatabaseTableType.Team, uid, dbIdx, MiniJson.Num(Interlocked.Increment(ref _tempCounter)));
                                                 CacheEntity(refKey, teamRef);
-                                                resultJsons[idx] = $"{{\"refKey\":{MiniJson.Esc(refKey)},\"uid\":{MiniJson.Num(uid)},\"name\":{MiniJson.Esc(tName)},\"tableType\":24,\"dbIndex\":{MiniJson.Num(dbIdx)}}}";
+                                                resultJsons[idx] = $"{{\"refKey\":{MiniJson.Esc(refKey)},\"uid\":{MiniJson.Num(uid)},\"name\":{MiniJson.Esc(tName)},\"tableType\":24,\"dbIndex\":{MiniJson.Num(dbIdx)},\"isFemale\":{(isFemale ? "true" : "false")}}}";
                                             }
                                             catch { }
                                             finally { emitIfDone(); }
@@ -11892,7 +12006,8 @@ namespace FM27StudioBridge
             int targetSaveGen = Volatile.Read(ref _saveGeneration);
             var matched = new List<string>(limit);
             int emptyWavesInARow = 0;
-            var props = new List<string> { "UniqueId", "Name" };
+            var props = BuildDbTableSearchRowProps(tableType);
+            var waveCat = tableType == (int)DatabaseTableType.Person ? EntityCategory.Person : EntityCategory.Club;
 
             Action finish = () =>
             {
@@ -11914,7 +12029,7 @@ namespace FM27StudioBridge
 
                 int waveEnd = Math.Min(maxScan, waveStart + WaveSize);
                 int waveCount = waveEnd - waveStart;
-                var waveEntries = new (int dbIdx, long uid, string name, InteropReference iref)[waveCount];
+                var waveEntries = new (int dbIdx, long uid, string name, bool isFemale, InteropReference iref)[waveCount];
                 int waveRem = waveCount;
                 int validInWave = 0;
 
@@ -11939,7 +12054,7 @@ namespace FM27StudioBridge
 
                             string refKey = DbTableTypeHelper.BuildDbRecordRefKey(tableType, e.uid, e.dbIdx);
                             CacheEntity(refKey, e.iref);
-                            matched.Add($"{{\"refKey\":{MiniJson.Esc(refKey)},\"uid\":{MiniJson.Num(e.uid)},\"name\":{MiniJson.Esc(e.name)},\"tableType\":{MiniJson.Num(tableType)},\"dbIndex\":{MiniJson.Num(e.dbIdx)}}}");
+                            matched.Add($"{{\"refKey\":{MiniJson.Esc(refKey)},\"uid\":{MiniJson.Num(e.uid)},\"name\":{MiniJson.Esc(e.name)},\"tableType\":{MiniJson.Num(tableType)},\"dbIndex\":{MiniJson.Num(e.dbIdx)},\"isFemale\":{(e.isFemale ? "true" : "false")}}}");
                         }
 
                         runWave(waveEnd);
@@ -11962,8 +12077,9 @@ namespace FM27StudioBridge
                             string name = TvToStr(vals.GetValueOrDefault("Name"));
                             if (!string.IsNullOrEmpty(name))
                             {
+                                bool isFemale = ResolveIsFemaleFromProps(vals, waveCat);
                                 Interlocked.Increment(ref validInWave);
-                                waveEntries[slot] = (dbIdx, uid, name, r);
+                                waveEntries[slot] = (dbIdx, uid, name, isFemale, r);
                             }
                         }
                         catch { }
@@ -12378,18 +12494,18 @@ namespace FM27StudioBridge
                     switch (cat)
                     {
                         case EntityCategory.Club:
-                            metaProps = new List<string> { "UniqueId", "Name", "Reputation", "OverallBalance", "TransferBudget", "WageBudget", "Editor" };
+                            metaProps = new List<string> { "UniqueId", "Name", "Reputation", "OverallBalance", "TransferBudget", "WageBudget", "IsWomenFootballRelated", "Gender", "Editor" };
                             break;
                         case EntityCategory.Competition:
                         case EntityCategory.NationalTeam:
-                            metaProps = new List<string> { "UniqueId", "Name", "Reputation", "Editor" };
+                            metaProps = new List<string> { "UniqueId", "Name", "Reputation", "IsWomenFootballRelated", "Gender", "Editor" };
                             break;
                         case EntityCategory.Nation:
                             // [HIGH-5] NationReference does NOT accept "Reputation"
                             metaProps = new List<string> { "UniqueId", "Name", "Editor" };
                             break;
                         case EntityCategory.Person:
-                            metaProps = new List<string> { "UniqueId", "Name", "NameSortOrder", "PlayerCurrentAbility", "PlayerPotentialAbility", "NonPlayerCurrentAbility", "NonPlayerPotentialAbility", "Height", "SquadNumber", "Editor" };
+                            metaProps = new List<string> { "UniqueId", "Name", "NameSortOrder", "PlayerCurrentAbility", "PlayerPotentialAbility", "NonPlayerCurrentAbility", "NonPlayerPotentialAbility", "Height", "SquadNumber", "IsPersonFemale", "Gender", "Editor" };
                             break;
                         default:
                             metaProps = new List<string> { "UniqueId", "Name", "Editor" };
@@ -13896,11 +14012,13 @@ namespace FM27StudioBridge
             }
 
             var sb = new StringBuilder(16384);
+            bool entityIsFemale = cat != EntityCategory.Nation && ResolveIsFemaleFromProps(meta, cat);
             sb.Append("{");
             sb.Append($"\"kind\":{MiniJson.Esc(RefKeyHelper.CategoryKindString(cat))},");
             sb.Append($"\"refKey\":{MiniJson.Esc(refKey)},");
             sb.Append($"\"uid\":{MiniJson.Num(uid)},");
             sb.Append($"\"name\":{MiniJson.Esc(name)},");
+            sb.Append($"\"isFemale\":{(entityIsFemale ? "true" : "false")},");
 
             if (cat == EntityCategory.Club)
             {
@@ -18507,6 +18625,7 @@ namespace FM27StudioBridge
             public long Uid;
             public string Name;
             public long Age;
+            public bool IsFemale;
             public string Position;
             public string Nationality;
             public long Ca;
@@ -18537,6 +18656,7 @@ namespace FM27StudioBridge
             int? limitRaw,
             int? scanLimitRaw,
             int? startIdxRaw,
+            string genderFilter,
             Func<bool> isCancelled,
             Action<string> onDone)
         {
@@ -18575,7 +18695,7 @@ namespace FM27StudioBridge
                             var srcMetaProps = new List<string>
                             {
                                 "UniqueId", "Name", "NameSortOrder", "Age",
-                                "IsGoalkeeper", "PositionCombinedString", "NaturalPositionShortString",
+                                "IsGoalkeeper", "IsPersonFemale", "PositionCombinedString", "NaturalPositionShortString",
                                 "PlayerCurrentAbility", "PlayerPotentialAbility", "ContractClub"
                             };
 
@@ -18593,6 +18713,7 @@ namespace FM27StudioBridge
                                     if (string.IsNullOrEmpty(srcName)) srcName = TvToStr(srcMeta.GetValueOrDefault("NameSortOrder"));
                                     long srcAge = TvToLong(srcMeta.GetValueOrDefault("Age")) ?? 0;
                                     bool srcIsGk = TvToBool(srcMeta.GetValueOrDefault("IsGoalkeeper"));
+                                    bool srcIsFemale = TvToBool(srcMeta.GetValueOrDefault("IsPersonFemale"));
                                     string srcPos = TvToStr(srcMeta.GetValueOrDefault("PositionCombinedString"));
                                     if (string.IsNullOrEmpty(srcPos)) srcPos = TvToStr(srcMeta.GetValueOrDefault("NaturalPositionShortString"));
                                     long srcCa = TvToLong(srcMeta.GetValueOrDefault("PlayerCurrentAbility")) ?? 0;
@@ -18603,7 +18724,7 @@ namespace FM27StudioBridge
                                     string[] attrKeys = srcIsGk ? SimilarityHelper.GkAttrKeys : SimilarityHelper.OutfieldAttrKeys;
                                     var attrProps = new List<string>(attrKeys);
 
-                                    string sourceJson = $"{{\"refKey\":{MiniJson.Esc(srcRefKey)},\"uid\":{MiniJson.Num(srcUid)},\"name\":{MiniJson.Esc(srcName)},\"age\":{MiniJson.Num(srcAge)},\"position\":{MiniJson.Esc(srcPos)},\"isGoalkeeper\":{(srcIsGk ? "true" : "false")},\"ca\":{MiniJson.Num(srcCa)},\"pa\":{MiniJson.Num(srcPa)}}}";
+                                    string sourceJson = $"{{\"refKey\":{MiniJson.Esc(srcRefKey)},\"uid\":{MiniJson.Num(srcUid)},\"name\":{MiniJson.Esc(srcName)},\"age\":{MiniJson.Num(srcAge)},\"position\":{MiniJson.Esc(srcPos)},\"isGoalkeeper\":{(srcIsGk ? "true" : "false")},\"isFemale\":{(srcIsFemale ? "true" : "false")},\"ca\":{MiniJson.Num(srcCa)},\"pa\":{MiniJson.Num(srcPa)}}}";
 
                                     // Step 2: Read source's 16 archetype attributes (ctx=[human])
                                     BindObjPropsWithContext(sourceRef, attrProps, 450, false, _cachedMgrRef, _cachedTeamRef, _cachedClubRef, (srcAttrVals, __) =>
@@ -18622,7 +18743,7 @@ namespace FM27StudioBridge
                                             var phase1Props = new List<string>
                                             {
                                                 "UniqueId", "Name", "NameSortOrder", "Age",
-                                                "IsPlayer", "IsGoalkeeper", "IsUnemployed",
+                                                "IsPlayer", "IsGoalkeeper", "IsPersonFemale", "IsUnemployed",
                                                 "PositionCombinedString", "NaturalPositionShortString",
                                                 "PlayerCurrentAbility", "PlayerPotentialAbility",
                                                 "NationalityText", "ContextContractWeeklyWage",
@@ -18707,6 +18828,7 @@ namespace FM27StudioBridge
                                                         msb.Append($"\"uid\":{MiniJson.Num(m.Uid)},");
                                                         msb.Append($"\"name\":{MiniJson.Esc(m.Name)},");
                                                         msb.Append($"\"age\":{MiniJson.Num(m.Age)},");
+                                                        msb.Append($"\"isFemale\":{(m.IsFemale ? "true" : "false")},");
                                                         msb.Append($"\"position\":{MiniJson.Esc(m.Position)},");
                                                         msb.Append($"\"nationality\":{MiniJson.Esc(m.Nationality)},");
                                                         msb.Append($"\"clubName\":{MiniJson.Esc(m.ClubName ?? "")},");
@@ -18972,12 +19094,14 @@ namespace FM27StudioBridge
                                                             bool hasIsPlayer = vals.TryGetValue("IsPlayer", out var ipTv) && ipTv != null && !ipTv.IsNull;
                                                             bool isPlayer = hasIsPlayer ? TvToBool(ipTv) : IsPlayerAbilities(ca, pa);
                                                             bool isGk = TvToBool(vals.GetValueOrDefault("IsGoalkeeper"));
+                                                            bool candIsFemale = TvToBool(vals.GetValueOrDefault("IsPersonFemale"));
                                                             long age = TvToLong(vals.GetValueOrDefault("Age")) ?? 0;
                                                             long effPa = ScoutFilterHelper.EffectivePotential(pa);
 
                                                             if (isPlayer
                                                                 && (ca > 0 || effPa > 0)
                                                                 && isGk == srcIsGk
+                                                                && GenderFlagHelper.MatchesSimilarGender(candIsFemale, srcIsFemale, genderFilter)
                                                                 && age >= SimilarityHelper.MinMaxAge
                                                                 && age <= effectiveMaxAge
                                                                 && effPa >= minPa)
@@ -19012,6 +19136,7 @@ namespace FM27StudioBridge
                                                                                 Uid = uid,
                                                                                 Name = name,
                                                                                 Age = age,
+                                                                                IsFemale = candIsFemale,
                                                                                 Position = pos,
                                                                                 Nationality = nat,
                                                                                 Ca = ca,
@@ -20375,7 +20500,7 @@ namespace FM27StudioBridge
                                     int? simLimit = int.TryParse(qs["limit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int slm) ? slm : (int?)null;
                                     int? simScanLimit = int.TryParse(qs["scanLimit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int ssl) ? ssl : (int?)null;
                                     int? simStart = int.TryParse(qs["start"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int sst) ? sst : (int?)null;
-                                    HandleSimilar(qs["refKey"], simMaxAge, simMinPa, simFree, simContractMonths, simLimit, simScanLimit, simStart, isCancelled, done);
+                                    HandleSimilar(qs["refKey"], simMaxAge, simMinPa, simFree, simContractMonths, simLimit, simScanLimit, simStart, qs["gender"], isCancelled, done);
                                     break;
                                 case "/api/opposition":
                                     HandleOpposition(qs["clubRefKey"] ?? qs["refKey"], done);
@@ -20386,7 +20511,7 @@ namespace FM27StudioBridge
                                     long bMaxFee = long.TryParse(qs["maxFee"], NumberStyles.Integer, CultureInfo.InvariantCulture, out long bmf) ? bmf : 0L;
                                     int bMonths = int.TryParse(qs["contractMonths"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int bcm) ? bcm : 12;
                                     int bLim = int.TryParse(qs["limit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int blm) ? blm : 60;
-                                    HandleBargains(qs["mode"] ?? "all", bMaxAge, bMinPa, bMaxFee, bMonths, bLim, isCancelled, done);
+                                    HandleBargains(qs["mode"] ?? "all", bMaxAge, bMinPa, bMaxFee, bMonths, bLim, qs["gender"] ?? "", isCancelled, done);
                                     break;
                                 case "/api/db-tables":
                                     HandleExtendedDbTables(done);

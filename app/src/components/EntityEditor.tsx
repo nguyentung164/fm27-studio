@@ -100,6 +100,12 @@ import {
   type EditorPositionCode,
 } from "../utils/roleAttributes";
 import {
+  dbTableTypeToKind,
+  getWomenBadgeClass,
+  getWomenBadgeLabel,
+  inferIsWomenEntity,
+} from "../utils/gender";
+import {
   cleanPathLabel,
   formatMoney,
   matchesQuery,
@@ -227,6 +233,7 @@ export interface EntityEditorProps {
       freeAgent?: boolean;
       contractMonths?: number;
       limit?: number;
+      gender?: "same" | "all" | "male" | "female";
     }
   ) => Promise<SimilarPlayersResponse>;
   onCompareSimilarPlayer?: (
@@ -5481,6 +5488,20 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                   <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent font-semibold">
                     {entityKindLabel}
                   </span>
+                  {inferIsWomenEntity({
+                    isFemale: entity.isFemale,
+                    name: entity.name,
+                    kind: entity.kind,
+                  }) && (
+                    <span
+                      className={`px-2 py-0.5 rounded-full font-bold ${getWomenBadgeClass(
+                        dark
+                      )}`}
+                      title="Bóng đá Nữ (Women's Football)"
+                    >
+                      {getWomenBadgeLabel(entity.kind)}
+                    </span>
+                  )}
 
                   {/* Compact CA/PA or Reputation Stat Pill */}
                   <span
@@ -7835,7 +7856,11 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                     {isManager && transferTargetKind === "national_team"
                       ? "ĐTQG đã chọn:"
                       : "CLB đã chọn:"}{" "}
-                    {selectedTransferClub.name} (#{selectedTransferClub.uid})
+                    {selectedTransferClub.name}
+                    {inferIsWomenEntity(selectedTransferClub)
+                      ? ` (${getWomenBadgeLabel(selectedTransferClub.kind)})`
+                      : ""}{" "}
+                    (#{selectedTransferClub.uid})
                   </span>
                   <button
                     type="button"
@@ -7881,7 +7906,18 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                                 : "row-interactive ink-primary"
                             }`}
                           >
-                            <span className="truncate">{club.name}</span>
+                            <span className="inline-flex items-center gap-1.5 min-w-0">
+                              <span className="truncate">{club.name}</span>
+                              {inferIsWomenEntity(club) && (
+                                <span
+                                  className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold leading-none shrink-0 ${getWomenBadgeClass(
+                                    dark
+                                  )}`}
+                                >
+                                  {getWomenBadgeLabel(club.kind)}
+                                </span>
+                              )}
+                            </span>
                             <span className="inline-flex items-center gap-1.5 shrink-0 text-[10.5px] font-mono-code tabular-nums ink-muted">
                               <span>#{club.uid}</span>
                               {isSelected && <Check className="w-3.5 h-3.5 text-accent" />}
@@ -8403,7 +8439,18 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                                 : "row-interactive ink-primary"
                             }`}
                           >
-                            <span className="truncate">{p.name}</span>
+                            <span className="inline-flex items-center gap-1.5 min-w-0">
+                              <span className="truncate">{p.name}</span>
+                              {inferIsWomenEntity(p) && (
+                                <span
+                                  className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold leading-none shrink-0 ${getWomenBadgeClass(
+                                    dark
+                                  )}`}
+                                >
+                                  {getWomenBadgeLabel(p.kind)}
+                                </span>
+                              )}
+                            </span>
                             <span className="inline-flex items-center gap-1.5 shrink-0 text-[10.5px] font-mono-code tabular-nums ink-muted">
                               <span>#{p.uid}</span>
                               {isSelected && <Check className="w-3.5 h-3.5 text-accent" />}
@@ -8579,29 +8626,50 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                     : "Nhập từ khóa để tìm kiếm bản ghi trong cơ sở dữ liệu FM27."}
                 </div>
               ) : (
-                dbPickerResults.map((item) => (
-                  <button
-                    key={`${item.refKey}_${item.dbIndex ?? item.uid}`}
-                    type="button"
-                    disabled={dbPickerSubmitting}
-                    onClick={() => void handleSelectDbRecord(item)}
-                    className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-[9px] text-left text-[12.5px] row-interactive ink-primary transition cursor-pointer disabled:opacity-50"
-                  >
-                    <span className="truncate font-medium">{item.name}</span>
-                    <span className="inline-flex items-center gap-1.5 shrink-0 text-[10.5px] font-mono-code tabular-nums ink-muted">
-                      {item.uid > 0 ? (
-                        <span>#{item.uid}</span>
-                      ) : item.dbIndex !== undefined ? (
-                        <span>idx {item.dbIndex}</span>
-                      ) : null}
-                      {dbPickerSubmitting ? (
-                        <Loader2 className="w-3 h-3 animate-spin text-accent" />
-                      ) : (
-                        <Check className="w-3.5 h-3.5 text-accent opacity-75" />
-                      )}
-                    </span>
-                  </button>
-                ))
+                dbPickerResults.map((item) => {
+                  const itemKind = dbTableTypeToKind(
+                    item.tableType ?? dbPickerField?.dbTableType
+                  );
+                  return (
+                    <button
+                      key={`${item.refKey}_${item.dbIndex ?? item.uid}`}
+                      type="button"
+                      disabled={dbPickerSubmitting}
+                      onClick={() => void handleSelectDbRecord(item)}
+                      className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-[9px] text-left text-[12.5px] row-interactive ink-primary transition cursor-pointer disabled:opacity-50"
+                    >
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <span className="truncate font-medium">{item.name}</span>
+                        {inferIsWomenEntity({
+                          name: item.name,
+                          kind: itemKind,
+                          isFemale: item.isFemale,
+                        }) && (
+                          <span
+                            title="Bóng đá nữ (Women's Football)"
+                            className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold leading-none shrink-0 whitespace-nowrap ${getWomenBadgeClass(
+                              dark
+                            )}`}
+                          >
+                            {getWomenBadgeLabel(itemKind)}
+                          </span>
+                        )}
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 shrink-0 text-[10.5px] font-mono-code tabular-nums ink-muted">
+                        {item.uid > 0 ? (
+                          <span>#{item.uid}</span>
+                        ) : item.dbIndex !== undefined ? (
+                          <span>idx {item.dbIndex}</span>
+                        ) : null}
+                        {dbPickerSubmitting ? (
+                          <Loader2 className="w-3 h-3 animate-spin text-accent" />
+                        ) : (
+                          <Check className="w-3.5 h-3.5 text-accent opacity-75" />
+                        )}
+                      </span>
+                    </button>
+                  );
+                })
               )}
             </div>
 

@@ -32,6 +32,11 @@ import type {
 } from "../types";
 import { formatPotentialBadge } from "../utils/fieldMeta";
 import type { GameImageKind } from "../utils/gameImages";
+import {
+  getWomenBadgeClass,
+  getWomenBadgeLabel,
+  inferIsWomenEntity,
+} from "../utils/gender";
 import { matchesQuery } from "../utils/text";
 import { GameAvatar } from "./GameAvatar";
 
@@ -353,6 +358,7 @@ export const SpotlightModal: React.FC<SpotlightModalProps> = ({
         } else {
           for (const item of globalResults.slice(0, 10)) {
             const kindLabel = getGlobalKindLabel(item.kind);
+            const isWomen = inferIsWomenEntity(item);
             globalRows.push({
               id: `g_${item.kind}_${item.uid}_${item.refKey}`,
               group: "global",
@@ -366,6 +372,7 @@ export const SpotlightModal: React.FC<SpotlightModalProps> = ({
               subtitle: `${item.category ? `${item.category} · ` : ""}UID #${item.uid}`,
               searchText: `${item.name} ${item.uid}`,
               badge: kindLabel,
+              badge2: isWomen ? getWomenBadgeLabel(item.kind) : undefined,
               run: () => {
                 if (!connected) return;
                 if (
@@ -949,7 +956,11 @@ export const SpotlightModal: React.FC<SpotlightModalProps> = ({
                           {r.badge2 && (
                             <span
                               className={`px-2 py-0.5 rounded-full leading-none ${
-                                dark
+                                r.badge2 === "Nữ" ||
+                                r.badge2 === "Đội nữ" ||
+                                r.badge2 === "Giải nữ"
+                                  ? getWomenBadgeClass(dark)
+                                  : dark
                                   ? "bg-sky-500/15 text-sky-300"
                                   : "bg-sky-500/12 text-sky-700"
                               }`}

@@ -41,6 +41,13 @@ import {
 import type { ScanItem } from "../types";
 import { formatIsoDateDisplay, formatWeeklyWage } from "../utils/fieldMeta";
 import {
+  dbTableTypeToKind,
+  getWomenBadgeClass,
+  getWomenBadgeLabel,
+  inferIsWomenEntity,
+  type GenderFilter,
+} from "../utils/gender";
+import {
   buildFallbackBargainsFromScan,
   computeBargainSummary,
   EXTENDED_DB_TABLES,
@@ -72,6 +79,7 @@ export interface BargainHunterViewProps {
     maxFee: number;
     contractMonths: number;
     limit: number;
+    gender?: GenderFilter;
   }) => Promise<BargainsResponse | null>;
   onSearchExtendedDb?: (
     tableType: number,
@@ -83,6 +91,7 @@ export interface BargainHunterViewProps {
       uid: number;
       name: string;
       tableType: number;
+      isFemale?: boolean;
     }>;
   }>;
   onOpenEntity: (
@@ -264,6 +273,7 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
     minPa: 135,
     maxFee: 0,
     contractMonths: 12,
+    gender: "all",
     sortBy: "bargainScore",
     sortDir: "desc",
   });
@@ -277,7 +287,13 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
   const [dbSearching, setDbSearching] = useState(false);
   const [dbError, setDbError] = useState<string | null>(null);
   const [dbResults, setDbResults] = useState<
-    Array<{ refKey: string; uid: number; name: string; tableType: number }>
+    Array<{
+      refKey: string;
+      uid: number;
+      name: string;
+      tableType: number;
+      isFemale?: boolean;
+    }>
   >([]);
   const [dbHasSearched, setDbHasSearched] = useState(false);
 
@@ -333,6 +349,7 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
           maxFee: filter.maxFee,
           contractMonths: filter.contractMonths,
           limit: 100,
+          gender: filter.gender ?? "all",
         });
         if (res && res.ok) {
           setLiveResponse({ ...res, isFallback: Boolean(res.isFallback) });
@@ -369,6 +386,7 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
       filter.minPa,
       filter.maxFee,
       filter.contractMonths,
+      filter.gender,
       onFetchBargains,
     ]
   );
@@ -779,28 +797,66 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
 
           {/* Mode Pills + Compact Filter Bar */}
           <div className="surface-card rounded-2xl p-4 space-y-3.5">
-            {/* Bargain Mode Switcher Pills */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              {MODE_OPTIONS.map((opt) => {
-                const active = filter.mode === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    title={opt.hint}
-                    onClick={() =>
-                      setFilter((prev) => ({ ...prev, mode: opt.id }))
-                    }
-                    className={`h-8 px-3 rounded-xl text-xs font-semibold leading-none inline-flex items-center justify-center whitespace-nowrap transition-all cursor-pointer ${
-                      active
-                        ? "bg-accent"
-                        : "surface-elevated ink-secondary hover:ink-primary"
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
+            {/* Bargain Mode Switcher Pills + Men/Women Filter */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {MODE_OPTIONS.map((opt) => {
+                  const active = filter.mode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      title={opt.hint}
+                      onClick={() =>
+                        setFilter((prev) => ({ ...prev, mode: opt.id }))
+                      }
+                      className={`h-8 px-3 rounded-xl text-xs font-semibold leading-none inline-flex items-center justify-center whitespace-nowrap transition-all cursor-pointer ${
+                        active
+                          ? "bg-accent"
+                          : "surface-elevated ink-secondary hover:ink-primary"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div
+                role="group"
+                aria-label="Lọc bóng đá Nam / Nữ"
+                className="surface-well inline-flex p-0.5 rounded-xl items-center gap-0.5 shrink-0"
+              >
+                {(
+                  [
+                    { id: "all", label: "Nam & Nữ" },
+                    { id: "male", label: "Nam" },
+                    { id: "female", label: "Nữ (Women)" },
+                  ] as Array<{ id: GenderFilter; label: string }>
+                ).map((g) => {
+                  const active = (filter.gender ?? "all") === g.id;
+                  return (
+                    <button
+                      key={g.id}
+                      type="button"
+                      onClick={() =>
+                        setFilter((prev) => ({ ...prev, gender: g.id }))
+                      }
+                      className={`h-7 px-2.5 rounded-[10px] text-[11px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center ${
+                        active
+                          ? g.id === "female"
+                            ? getWomenBadgeClass(dark)
+                            : dark
+                            ? "surface-elevated ink-primary"
+                            : "surface-card ink-primary"
+                          : "ink-secondary hover:ink-primary"
+                      }`}
+                    >
+                      {g.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {/* Compact Filter Controls — strictly uniform h-9 (36px) across all inputs, selects & button */}
@@ -1179,16 +1235,32 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                                 </div>
                               )}
                               <div className="min-w-0 space-y-0.5">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    onOpenEntity(item.refKey, item.name, "person")
-                                  }
-                                  className="font-semibold ink-primary hover:text-accent transition-colors truncate block max-w-[190px] text-left cursor-pointer"
-                                  title={item.name}
-                                >
-                                  {item.name}
-                                </button>
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onOpenEntity(item.refKey, item.name, "person")
+                                    }
+                                    className="font-semibold ink-primary hover:text-accent transition-colors truncate block max-w-[190px] text-left cursor-pointer"
+                                    title={item.name}
+                                  >
+                                    {item.name}
+                                  </button>
+                                  {inferIsWomenEntity({
+                                    name: item.name,
+                                    kind: "person",
+                                    isFemale: item.isFemale,
+                                  }) && (
+                                    <span
+                                      title="Cầu thủ nữ (Women's Football)"
+                                      className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold leading-none shrink-0 whitespace-nowrap ${getWomenBadgeClass(
+                                        dark
+                                      )}`}
+                                    >
+                                      Nữ
+                                    </span>
+                                  )}
+                                </div>
                                 <div className="flex flex-wrap items-center gap-1">
                                   {item.nationality && (
                                     <span className="text-[10px] ink-muted mr-0.5">
@@ -1735,8 +1807,26 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                         className="row-zebra row-interactive px-3.5 py-2.5 flex items-center justify-between gap-3"
                       >
                         <div className="min-w-0">
-                          <div className="text-xs font-semibold ink-primary truncate">
-                            {rec.name || rec.refKey}
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-xs font-semibold ink-primary truncate">
+                              {rec.name || rec.refKey}
+                            </span>
+                            {inferIsWomenEntity({
+                              name: rec.name,
+                              kind: dbTableTypeToKind(rec.tableType),
+                              isFemale: rec.isFemale,
+                            }) && (
+                              <span
+                                title="Bóng đá nữ (Women's Football)"
+                                className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold leading-none shrink-0 whitespace-nowrap ${getWomenBadgeClass(
+                                  dark
+                                )}`}
+                              >
+                                {getWomenBadgeLabel(
+                                  dbTableTypeToKind(rec.tableType)
+                                )}
+                              </span>
+                            )}
                           </div>
                           <div className="text-[10px] font-mono-code ink-muted flex items-center gap-2">
                             <span>UID: {rec.uid}</span>

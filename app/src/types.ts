@@ -268,6 +268,7 @@ export interface GlobalSearchResult {
   kind: EntityKind;
   category?: string;
   dbType?: number;
+  isFemale?: boolean;
 }
 
 export interface GlobalSearchResponse {
@@ -433,6 +434,7 @@ export interface EntityResponse {
   uid: number;
   name: string;
   isPlayer?: boolean;
+  isFemale?: boolean;
   ca?: number;
   pa?: number;
   height?: number;
@@ -647,6 +649,7 @@ export interface DbSearchResult {
   name: string;
   tableType: number;
   dbIndex?: number;
+  isFemale?: boolean;
 }
 
 export interface DbSearchResponse {
@@ -822,6 +825,7 @@ export interface SimilarPlayerMatch {
   uid: number;
   name: string;
   age: number;
+  isFemale?: boolean;
   position: string;
   nationality: string;
   clubName: string;
@@ -846,6 +850,7 @@ export interface SimilarPlayersResponse {
     age: number;
     position: string;
     isGoalkeeper: boolean;
+    isFemale?: boolean;
     ca: number;
     pa: number;
   };

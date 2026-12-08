@@ -1,4 +1,5 @@
 import type { ScanItem } from "../types";
+import { matchesGenderFilter, type GenderFilter } from "./gender";
 import { matchesQuery } from "./text";
 
 export type BargainMode =
@@ -27,6 +28,7 @@ export interface BargainItem {
   dbIdx: number;
   name: string;
   age: number;
+  isFemale?: boolean;
   position: string;
   club: string;
   nationality: string;
@@ -80,6 +82,7 @@ export interface ExtendedDbTableMeta {
 export interface BargainFilterState {
   mode: BargainMode;
   query: string;
+  gender?: GenderFilter;
   maxAge: number;
   minPa: number;
   maxFee: number;
@@ -665,6 +668,7 @@ export function buildFallbackBargainsFromScan(
       dbIdx: p.index,
       name: p.name,
       age,
+      isFemale: Boolean(p.isFemale),
       position: p.position ?? "",
       club,
       nationality: p.nationality ?? "",
@@ -717,6 +721,12 @@ export function filterAndSortBargains(
   filter: BargainFilterState
 ): BargainItem[] {
   const filtered = (items ?? []).filter((item) => {
+    if (filter.gender && filter.gender !== "all") {
+      if (!matchesGenderFilter({ isFemale: item.isFemale, name: item.name, kind: "person" }, filter.gender)) {
+        return false;
+      }
+    }
+
     if (filter.maxAge > 0 && item.age > 0 && item.age > filter.maxAge) {
       return false;
     }

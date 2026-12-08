@@ -508,4 +508,66 @@ describe("bargains — bridge capability & banner state (isBridgeV6OrNewer / res
     expect(explicit404UnknownVersion.showLegacyFallbackWarning).toBe(true);
     expect(explicit404UnknownVersion.bannerKind).toBe("legacy_v5");
   });
+
+  it("preserves isFemale in fallback bargains and filters by Men / Women gender", () => {
+    const scanItems: ScanItem[] = [
+      {
+        index: 1,
+        kind: "player",
+        isPlayer: true,
+        refKey: "p_male",
+        uid: 101,
+        name: "Pedri",
+        age: 23,
+        position: "MC",
+        clubName: "Barcelona",
+        ca: 165,
+        pa: 180,
+        isFemale: false,
+        isUnemployed: true,
+      },
+      {
+        index: 2,
+        kind: "player",
+        isPlayer: true,
+        refKey: "p_female",
+        uid: 102,
+        name: "Aitana Bonmatí",
+        age: 26,
+        position: "MC",
+        clubName: "Barcelona",
+        ca: 168,
+        pa: 175,
+        isFemale: true,
+        isUnemployed: true,
+      },
+    ];
+
+    const fallback = buildFallbackBargainsFromScan(scanItems, "2026-12-30");
+    expect(fallback.items).toHaveLength(2);
+    expect(fallback.items.find((i) => i.refKey === "p_female")?.isFemale).toBe(
+      true
+    );
+    expect(fallback.items.find((i) => i.refKey === "p_male")?.isFemale).toBe(
+      false
+    );
+
+    const onlyWomen = filterAndSortBargains(
+      fallback.items,
+      makeFilter({ gender: "female" })
+    );
+    expect(onlyWomen.map((i) => i.refKey)).toEqual(["p_female"]);
+
+    const onlyMen = filterAndSortBargains(
+      fallback.items,
+      makeFilter({ gender: "male" })
+    );
+    expect(onlyMen.map((i) => i.refKey)).toEqual(["p_male"]);
+
+    const all = filterAndSortBargains(
+      fallback.items,
+      makeFilter({ gender: "all" })
+    );
+    expect(all).toHaveLength(2);
+  });
 });

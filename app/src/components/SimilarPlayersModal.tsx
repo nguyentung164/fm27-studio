@@ -27,6 +27,7 @@ import {
   formatPotentialBadge,
   formatWeeklyWage,
 } from "../utils/fieldMeta";
+import { getWomenBadgeClass, inferIsWomenEntity } from "../utils/gender";
 
 export interface SimilarPlayersModalProps {
   open: boolean;
@@ -42,6 +43,7 @@ export interface SimilarPlayersModalProps {
       freeAgent?: boolean;
       contractMonths?: number;
       limit?: number;
+      gender?: "same" | "all" | "male" | "female";
     }
   ) => Promise<SimilarPlayersResponse>;
   onOpenMatch: (match: SimilarPlayerMatch) => void;
@@ -49,7 +51,18 @@ export interface SimilarPlayersModalProps {
 }
 
 type ContractFilter = "all" | "free" | "expiring12";
-type OpenFilterMenu = "age" | "pa" | "contract" | null;
+type SimilarGenderFilter = "same" | "all" | "male" | "female";
+type OpenFilterMenu = "age" | "pa" | "contract" | "gender" | null;
+
+const SIMILAR_GENDER_OPTIONS: ReadonlyArray<{
+  label: string;
+  value: SimilarGenderFilter;
+}> = [
+  { label: "Cùng giới", value: "same" },
+  { label: "Chỉ Nam", value: "male" },
+  { label: "Chỉ Nữ (Women)", value: "female" },
+  { label: "Nam & Nữ", value: "all" },
+];
 
 const AGE_FILTER_OPTIONS: ReadonlyArray<{
   label: string;
@@ -205,6 +218,7 @@ export function SimilarPlayersModal({
   const [maxAge, setMaxAge] = useState<number | undefined>(undefined);
   const [minPa, setMinPa] = useState<number | undefined>(undefined);
   const [contractFilter, setContractFilter] = useState<ContractFilter>("all");
+  const [genderFilter, setGenderFilter] = useState<SimilarGenderFilter>("same");
   const [openMenu, setOpenMenu] = useState<OpenFilterMenu>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
 
@@ -289,12 +303,14 @@ export function SimilarPlayersModal({
       freeAgent?: boolean;
       contractMonths?: number;
       limit?: number;
+      gender?: SimilarGenderFilter;
     } = {
       // Passing 0 for "Mọi tuổi" ensures Bridge uses UnlimitedAge (99) instead of its 23yo default
       maxAge: maxAge ?? 0,
       ...(minPa !== undefined ? { minPa } : {}),
       ...(contractFilter === "free" ? { freeAgent: true } : {}),
       ...(contractFilter === "expiring12" ? { contractMonths: 12 } : {}),
+      gender: genderFilter,
       limit: 20,
     };
 
@@ -331,7 +347,7 @@ export function SimilarPlayersModal({
       active = false;
       reqIdRef.current += 1;
     };
-  }, [open, entity.refKey, maxAge, minPa, contractFilter, reloadNonce]);
+  }, [open, entity.refKey, maxAge, minPa, contractFilter, genderFilter, reloadNonce]);
 
   if (!open) return null;
 
@@ -344,7 +360,10 @@ export function SimilarPlayersModal({
   const sourcePaText =
     sourcePa !== undefined ? formatPotentialBadge(sourcePa).label : "—";
   const hasActiveFilter =
-    maxAge !== undefined || minPa !== undefined || contractFilter !== "all";
+    maxAge !== undefined ||
+    minPa !== undefined ||
+    contractFilter !== "all" ||
+    genderFilter !== "same";
 
   const activeAgeLabel =
     AGE_FILTER_OPTIONS.find((opt) => opt.value === maxAge)?.label ?? "Mọi tuổi";
@@ -353,11 +372,20 @@ export function SimilarPlayersModal({
   const activeContractLabel =
     CONTRACT_OPTIONS.find((opt) => opt.value === contractFilter)?.label ??
     "Tất cả";
+  const activeGenderLabel =
+    SIMILAR_GENDER_OPTIONS.find((opt) => opt.value === genderFilter)?.label ??
+    "Cùng giới";
+  const sourceIsWomen = inferIsWomenEntity({
+    name: entity.name,
+    kind: entity.kind,
+    isFemale: result?.source?.isFemale ?? entity.isFemale,
+  });
 
   const handleResetFilters = () => {
     setMaxAge(undefined);
     setMinPa(undefined);
     setContractFilter("all");
+    setGenderFilter("same");
     setOpenMenu(null);
   };
 
@@ -459,6 +487,16 @@ export function SimilarPlayersModal({
               <span className="surface-elevated px-2 py-0.5 rounded-full font-bold ink-primary max-w-[240px] truncate">
                 {entity.name}
               </span>
+              {sourceIsWomen && (
+                <span
+                  title="Cầu thủ nữ (Women's Football)"
+                  className={`px-2 py-0.5 rounded-full font-bold whitespace-nowrap ${getWomenBadgeClass(
+                    dark
+                  )}`}
+                >
+                  Nữ
+                </span>
+              )}
               {result?.source?.position && (
                 <span className="bg-accent-soft text-accent px-2 py-0.5 rounded-full font-bold">
                   {result.source.position}
@@ -685,6 +723,64 @@ export function SimilarPlayersModal({
                 )}
               </div>
 
+              {/* Gender Filter Dropdown */}
+              <div className="relative">
+                <button
+                  type="button"
+                  aria-haspopup="listbox"
+                  aria-expanded={openMenu === "gender"}
+                  onClick={() =>
+                    setOpenMenu((prev) => (prev === "gender" ? null : "gender"))
+                  }
+                  className={triggerClass(genderFilter !== "same")}
+                >
+                  <span
+                    className={
+                      genderFilter !== "same"
+                        ? "opacity-80 font-medium"
+                        : "ink-muted"
+                    }
+                  >
+                    Giới tính:
+                  </span>
+                  <span>{activeGenderLabel}</span>
+                  <ChevronDown
+                    className={`w-3 h-3 shrink-0 opacity-75 transition-transform ${
+                      openMenu === "gender" ? "rotate-180" : ""
+                    }`}
+                  />
+                </button>
+                {openMenu === "gender" && (
+                  <div
+                    role="listbox"
+                    aria-label="Lọc theo giới tính bóng đá Nam / Nữ"
+                    className="surface-modal absolute left-0 top-[calc(100%+5px)] z-30 min-w-[168px] rounded-xl p-1 space-y-0.5 animate-enter"
+                  >
+                    {SIMILAR_GENDER_OPTIONS.map((opt) => {
+                      const selected = genderFilter === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          role="option"
+                          aria-selected={selected}
+                          onClick={() => {
+                            setGenderFilter(opt.value);
+                            setOpenMenu(null);
+                          }}
+                          className={optionClass(selected)}
+                        >
+                          <span>{opt.label}</span>
+                          {selected && (
+                            <Check className="w-3.5 h-3.5 text-accent shrink-0" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
               {hasActiveFilter && (
                 <button
                   type="button"
@@ -888,6 +984,20 @@ export function SimilarPlayersModal({
                         <span className="text-[13.5px] font-bold ink-primary truncate max-w-full leading-tight">
                           {match.name}
                         </span>
+                        {inferIsWomenEntity({
+                          name: match.name,
+                          kind: "person",
+                          isFemale: match.isFemale,
+                        }) && (
+                          <span
+                            title="Cầu thủ nữ (Women's Football)"
+                            className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-none whitespace-nowrap ${getWomenBadgeClass(
+                              dark
+                            )}`}
+                          >
+                            Nữ
+                          </span>
+                        )}
                         <span className="surface-elevated px-1.5 py-0.5 rounded-full text-[10.5px] font-semibold ink-secondary tabular-nums leading-none">
                           {match.age}t
                         </span>

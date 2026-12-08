@@ -2721,6 +2721,7 @@ export const bridgeApi = {
       contractMonths?: number;
       limit?: number;
       scanLimit?: number;
+      gender?: "same" | "all" | "male" | "female";
     }
   ): Promise<SimilarPlayersResponse> => {
     const qs = new URLSearchParams({ refKey });
@@ -2738,6 +2739,9 @@ export const bridgeApi = {
       Number.isFinite(opts.contractMonths)
     ) {
       qs.set("contractMonths", String(opts.contractMonths));
+    }
+    if (opts?.gender) {
+      qs.set("gender", opts.gender);
     }
     if (opts?.limit !== undefined && Number.isFinite(opts.limit)) {
       qs.set("limit", String(opts.limit));
@@ -2831,6 +2835,7 @@ export const bridgeApi = {
     maxFee?: number;
     contractMonths?: number;
     limit?: number;
+    gender?: "all" | "male" | "female";
   }): Promise<BargainsResponse | null> => {
     try {
       const qs = new URLSearchParams();
@@ -2842,6 +2847,8 @@ export const bridgeApi = {
       if (params.contractMonths !== undefined)
         qs.set("contractMonths", String(params.contractMonths));
       if (params.limit !== undefined) qs.set("limit", String(params.limit));
+      if (params.gender && params.gender !== "all")
+        qs.set("gender", params.gender);
       const res = await fetchJson<Partial<BargainsResponse>>(
         `/api/bargains?${qs.toString()}`
       );

@@ -43,6 +43,12 @@ import {
   matchesQuery,
   normalizeBoolString,
 } from "../utils/text";
+import {
+  dbTableTypeToKind,
+  getWomenBadgeClass,
+  getWomenBadgeLabel,
+  inferIsWomenEntity,
+} from "../utils/gender";
 
 export interface DynamicTablesPanelProps {
   tables: EditorTableSummary[];
@@ -2112,29 +2118,50 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                     : "Nhập từ khóa để tìm bản ghi trong cơ sở dữ liệu FM27."}
                 </div>
               ) : (
-                pickerResults.map((item) => (
-                  <button
-                    key={`${item.refKey}_${item.dbIndex ?? item.uid}`}
-                    type="button"
-                    disabled={pickerSubmitting}
-                    onClick={() => void handleSelectPickerRecord(item)}
-                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left text-[12px] row-interactive ink-primary transition cursor-pointer disabled:opacity-50"
-                  >
-                    <span className="truncate font-medium">{item.name}</span>
-                    <span className="inline-flex items-center gap-1.5 shrink-0 text-[10.5px] font-mono-code tabular-nums ink-muted">
-                      {item.uid > 0 ? (
-                        <span>#{item.uid}</span>
-                      ) : item.dbIndex !== undefined ? (
-                        <span>idx {item.dbIndex}</span>
-                      ) : null}
-                      {pickerSubmitting ? (
-                        <Loader2 className="w-3 h-3 animate-spin text-accent" />
-                      ) : (
-                        <Check className="w-3.5 h-3.5 text-accent opacity-70" />
-                      )}
-                    </span>
-                  </button>
-                ))
+                pickerResults.map((item) => {
+                  const itemKind = dbTableTypeToKind(
+                    item.tableType ?? pickerTarget?.dbTableType
+                  );
+                  return (
+                    <button
+                      key={`${item.refKey}_${item.dbIndex ?? item.uid}`}
+                      type="button"
+                      disabled={pickerSubmitting}
+                      onClick={() => void handleSelectPickerRecord(item)}
+                      className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left text-[12px] row-interactive ink-primary transition cursor-pointer disabled:opacity-50"
+                    >
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <span className="truncate font-medium">{item.name}</span>
+                        {inferIsWomenEntity({
+                          name: item.name,
+                          kind: itemKind,
+                          isFemale: item.isFemale,
+                        }) && (
+                          <span
+                            title="Bóng đá nữ (Women's Football)"
+                            className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold leading-none shrink-0 whitespace-nowrap ${getWomenBadgeClass(
+                              dark
+                            )}`}
+                          >
+                            {getWomenBadgeLabel(itemKind)}
+                          </span>
+                        )}
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 shrink-0 text-[10.5px] font-mono-code tabular-nums ink-muted">
+                        {item.uid > 0 ? (
+                          <span>#{item.uid}</span>
+                        ) : item.dbIndex !== undefined ? (
+                          <span>idx {item.dbIndex}</span>
+                        ) : null}
+                        {pickerSubmitting ? (
+                          <Loader2 className="w-3 h-3 animate-spin text-accent" />
+                        ) : (
+                          <Check className="w-3.5 h-3.5 text-accent opacity-70" />
+                        )}
+                      </span>
+                    </button>
+                  );
+                })
               )}
             </div>
 

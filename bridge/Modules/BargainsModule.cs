@@ -418,6 +418,7 @@ namespace FM27StudioBridge
             long maxFee,
             int contractMonths,
             int limit,
+            string genderFilter,
             Func<bool> isCancelled,
             Action<string> onDone)
         {
@@ -653,7 +654,7 @@ namespace FM27StudioBridge
 
                                         InspectPersonForBargain(
                                             pref, dbIdx, "", normMode, effMaxAge, effMinPa, effMaxFee,
-                                            effContractMonths, safeGameDate, claimUid, hit =>
+                                            effContractMonths, safeGameDate, genderFilter, claimUid, hit =>
                                             {
                                                 recordHit(hit);
                                                 finishSlot();
@@ -809,7 +810,7 @@ namespace FM27StudioBridge
 
                                         InspectPersonForBargain(
                                             pref, dbIdx, "", normMode, effMaxAge, effMinPa, effMaxFee,
-                                            effContractMonths, safeGameDate, claimUid, hit =>
+                                            effContractMonths, safeGameDate, genderFilter, claimUid, hit =>
                                             {
                                                 recordHit(hit);
                                                 finishRamSlot();
@@ -928,7 +929,7 @@ namespace FM27StudioBridge
                                         var ep = elitePlayers[waveOffset + ei];
                                         InspectPersonForBargain(
                                             ep.pref, ep.dbIdx, ep.clubName, normMode, effMaxAge, effMinPa, effMaxFee,
-                                            effContractMonths, safeGameDate, claimUid, hit =>
+                                            effContractMonths, safeGameDate, genderFilter, claimUid, hit =>
                                             {
                                                 recordHit(hit);
                                                 finishEliteSlot();
@@ -1063,6 +1064,7 @@ namespace FM27StudioBridge
             long maxFee,
             int contractMonths,
             string gameDateIso,
+            string genderFilter,
             Func<long, bool> claimUid,
             Action<BargainHit> onDone)
         {
@@ -1093,6 +1095,9 @@ namespace FM27StudioBridge
                         bool isPlayerProp = TvToBool(vals.GetValueOrDefault("IsPlayer"));
                         bool isPlayer = isPlayerProp || IsPlayerAbilities(pca, ppa);
                         if (!isPlayer || (pca <= 0 && ppa == 0)) return;
+
+                        bool isFemale = TvToBool(vals.GetValueOrDefault("IsPersonFemale"));
+                        if (!GenderFlagHelper.MatchesGenderFilter(isFemale, genderFilter)) return;
 
                         long age = TvToLong(vals.GetValueOrDefault("Age")) ?? 0;
                         if (age < SimilarityHelper.MinMaxAge || age > maxAge) return;
@@ -1168,6 +1173,7 @@ namespace FM27StudioBridge
                             sb.Append($"\"dbIdx\":{MiniJson.Num(dbIdx)},");
                             sb.Append($"\"name\":{MiniJson.Esc(name)},");
                             sb.Append($"\"age\":{MiniJson.Num(age)},");
+                            sb.Append($"\"isFemale\":{(isFemale ? "true" : "false")},");
                             sb.Append($"\"position\":{MiniJson.Esc(pos ?? "")},");
                             sb.Append($"\"club\":{MiniJson.Esc(clubName ?? "")},");
                             sb.Append($"\"nationality\":{MiniJson.Esc(nat ?? "")},");

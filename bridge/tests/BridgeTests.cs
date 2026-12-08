@@ -110,6 +110,7 @@ namespace BridgeTests
             TestV633NativeReadGateAndBoundedWindow();
             TestHttpBindRetryCoordinator();
             TestSearchBucketQuotaHelper();
+            TestGenderFlagHelper();
             TestGamePluginRealPeSelfResolution();
 
             Console.WriteLine($"BridgeTests summary: {_passed} passed, {_failed} failed (total {_passed + _failed})");
@@ -3106,6 +3107,36 @@ namespace BridgeTests
             var neg = SearchBucketQuotaHelper.AllocateCounts(new[] { -5, 4 }, 10);
             Equal(0, neg[0], "Negative available clamped to 0");
             Equal(4, neg[1], "Positive bucket unaffected by negative sibling");
+        }
+
+        private static void TestGenderFlagHelper()
+        {
+            // Person: IsPersonFemale is authoritative
+            Check(GenderFlagHelper.IsFemaleValue(true, false, false, 0, "male", true), "Person IsPersonFemale=true -> female");
+            Check(!GenderFlagHelper.IsFemaleValue(false, true, true, 1, "female", true), "Person IsPersonFemale=false -> male (even if managing women's team)");
+            Check(GenderFlagHelper.IsFemaleValue(null, null, true, null, null, true), "Person Gender bool=true -> female");
+
+            // Club / Team / Competition: IsWomenFootballRelated or Gender flag
+            Check(GenderFlagHelper.IsFemaleValue(null, true, null, null, null, false), "Club IsWomenFootballRelated=true -> women");
+            Check(GenderFlagHelper.IsFemaleValue(null, null, true, null, null, false), "Club Gender bool=true -> women");
+            Check(GenderFlagHelper.IsFemaleValue(null, null, null, 1L, null, false), "Club Gender int=1 -> women");
+            Check(!GenderFlagHelper.IsFemaleValue(null, false, false, 0L, null, false), "Club Gender=0/false -> men");
+            Check(GenderFlagHelper.IsFemaleValue(null, null, null, null, "Women", false), "Club Gender string=Women -> women");
+            Check(GenderFlagHelper.IsFemaleValue(null, null, null, null, "Nữ", false), "Club Gender string=Nữ -> women");
+
+            // Filter matching
+            Check(GenderFlagHelper.MatchesGenderFilter(true, ""), "Empty gender filter passes female");
+            Check(GenderFlagHelper.MatchesGenderFilter(false, "all"), "'all' passes male");
+            Check(GenderFlagHelper.MatchesGenderFilter(true, "female"), "'female' passes female");
+            Check(!GenderFlagHelper.MatchesGenderFilter(false, "female"), "'female' rejects male");
+            Check(GenderFlagHelper.MatchesGenderFilter(false, "male"), "'male' passes male");
+            Check(!GenderFlagHelper.MatchesGenderFilter(true, "male"), "'male' rejects female");
+
+            // Similar player gender default ('same') vs override
+            Check(GenderFlagHelper.MatchesSimilarGender(false, false, null), "Similar default matches male->male");
+            Check(!GenderFlagHelper.MatchesSimilarGender(true, false, null), "Similar default rejects female for male source");
+            Check(GenderFlagHelper.MatchesSimilarGender(true, true, "same"), "Similar 'same' matches female->female");
+            Check(GenderFlagHelper.MatchesSimilarGender(true, false, "all"), "Similar 'all' allows cross-gender when requested");
         }
 
         private static void TestGamePluginRealPeSelfResolution()

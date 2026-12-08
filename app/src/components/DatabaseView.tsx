@@ -69,6 +69,13 @@ import {
 } from "../utils/scoutQuery";
 import { matchesQuery, normalizeSearch } from "../utils/text";
 import {
+  getWomenBadgeClass,
+  getWomenBadgeLabel,
+  inferIsWomenEntity,
+  matchesGenderFilter,
+  type GenderFilter,
+} from "../utils/gender";
+import {
   parseContractExpirySortValue,
   parseMoneyRangeSortValue,
   parseWageSortValue,
@@ -220,6 +227,7 @@ interface PersistedDatabaseUiState {
   globalResults: GlobalSearchResult[];
   globalLastQuery: string;
   globalCat: GlobalCategoryFilter;
+  globalGender: GenderFilter;
   scoutFilters: ScoutFilters;
   nlQuery: string;
   advancedOpen: boolean;
@@ -640,7 +648,6 @@ function countAdvancedScoutFilters(f: ScoutFilters): number {
   if (parseOptionalBound(f.contractExpiringMonths, 1, 60) !== undefined) count += 1;
   if (parseOptionalBound(f.maxWage, 1, 50_000_000) !== undefined) count += 1;
   if (f.nationality.trim() !== "") count += 1;
-  if (f.gender !== "all") count += 1;
   if (parseOptionalBound(f.minConsistency, 1, 20) !== undefined) count += 1;
   if (parseOptionalBound(f.minImportantMatches, 1, 20) !== undefined) count += 1;
   if (parseOptionalBound(f.minProfessionalism, 1, 20) !== undefined) count += 1;
@@ -679,7 +686,11 @@ function buildSearchSignature(
   filters: ScoutFilters
 ): string {
   const norm =
-    kind === "person" ? normalizeScoutFilters(filters) : EMPTY_SCOUT_FILTERS;
+    kind === "person"
+      ? normalizeScoutFilters(filters)
+      : kind === "nation"
+      ? EMPTY_SCOUT_FILTERS
+      : { ...EMPTY_SCOUT_FILTERS, gender: filters.gender };
   return JSON.stringify({
     kind,
     q: rawQuery.trim(),
@@ -1342,6 +1353,9 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   const [globalCat, setGlobalCat] = useState<GlobalCategoryFilter>(
     () => initialCached?.globalCat ?? "all"
   );
+  const [globalGender, setGlobalGender] = useState<GenderFilter>(
+    () => initialCached?.globalGender ?? "all"
+  );
   const globalSeqRef = useRef(0);
 
   // Scan & Advanced Genie Scout state
@@ -1543,6 +1557,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
       globalResults,
       globalLastQuery,
       globalCat,
+      globalGender,
       scoutFilters: cloneScoutFilters(scoutFilters),
       nlQuery,
       advancedOpen,
@@ -1562,6 +1577,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
     globalResults,
     globalLastQuery,
     globalCat,
+    globalGender,
     scoutFilters,
     nlQuery,
     advancedOpen,
@@ -1599,6 +1615,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
       setGlobalResults([]);
       setGlobalLastQuery("");
       setGlobalCat("all");
+      setGlobalGender("all");
       setShortlistKind("player");
       setShortlistList([]);
       setShortlistSelectedIndex(0);
@@ -1768,8 +1785,11 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   const hasQuery = query.trim().length > 0;
   const hasUnifiedInput =
     scanKind === "person" ? nlQuery.trim().length > 0 || hasQuery : hasQuery;
+  const hasEntityGenderFilter =
+    scanKind !== "nation" && scoutFilters.gender !== "all";
   const scoutFiltersActive =
-    scanKind === "person" && hasActiveScoutFilters(scoutFilters);
+    (scanKind === "person" && hasActiveScoutFilters(scoutFilters)) ||
+    (scanKind !== "person" && hasEntityGenderFilter);
   const advancedFilterCount = useMemo(
     () => (scanKind === "person" ? countAdvancedScoutFilters(scoutFilters) : 0),
     [scanKind, scoutFilters]
@@ -1832,27 +1852,32 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
     }
   };
 
+  const globalGenderFiltered = useMemo(() => {
+    if (globalGender === "all") return globalResults;
+    return globalResults.filter((r) => matchesGenderFilter(r, globalGender));
+  }, [globalResults, globalGender]);
+
   const globalCategoryCounts = useMemo(() => {
     const counts: Record<GlobalCategoryFilter, number> = {
-      all: globalResults.length,
+      all: globalGenderFiltered.length,
       person: 0,
       club: 0,
       competition: 0,
       nation: 0,
       national_team: 0,
     };
-    for (const r of globalResults) {
+    for (const r of globalGenderFiltered) {
       if (r.kind in counts) {
         counts[r.kind] += 1;
       }
     }
     return counts;
-  }, [globalResults]);
+  }, [globalGenderFiltered]);
 
   const filteredGlobalResults = useMemo(() => {
-    if (globalCat === "all") return globalResults;
-    return globalResults.filter((r) => r.kind === globalCat);
-  }, [globalResults, globalCat]);
+    if (globalCat === "all") return globalGenderFiltered;
+    return globalGenderFiltered.filter((r) => r.kind === globalCat);
+  }, [globalGenderFiltered, globalCat]);
 
   // ---------------- In-Game Shortlists ----------------
 
@@ -2065,7 +2090,9 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
     const normalizedFilters =
       nextKind === "person"
         ? normalizeScoutFilters(nextFilters)
-        : EMPTY_SCOUT_FILTERS;
+        : nextKind === "nation"
+        ? EMPTY_SCOUT_FILTERS
+        : { ...EMPTY_SCOUT_FILTERS, gender: nextFilters.gender };
     if (
       nextKind === "person" &&
       !scoutFiltersEqual(nextFilters, normalizedFilters)
@@ -2074,6 +2101,10 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
     }
     const usePersonFilters =
       nextKind === "person" && hasActiveScoutFilters(normalizedFilters);
+    const useEntityGenderFilter =
+      nextKind !== "person" &&
+      nextKind !== "nation" &&
+      normalizedFilters.gender !== "all";
     const serializedAttrs = serializeAttrRules(normalizedFilters.attrRules);
     const filterParams = usePersonFilters
       ? {
@@ -2120,6 +2151,8 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
           ),
           attrs: serializedAttrs || undefined,
         }
+      : useEntityGenderFilter
+      ? { gender: normalizedFilters.gender }
       : {};
 
     updateLastSearchedQuery(trimmed);
@@ -2401,7 +2434,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
       setSmartScanning(false);
       setSmartMeta(null);
 
-      if (!trimmed && !usePersonFilters) {
+      if (!trimmed && !usePersonFilters && !useEntityGenderFilter) {
         setProgress(null);
         updateLastScannedEnd(null);
         const remaining = maxIndexForNextKind - safeStart + 1;
@@ -2483,7 +2516,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
 
         const batch = res.items ?? [];
         if (batch.length === 0) {
-          if (!usePersonFilters) {
+          if (!usePersonFilters && !useEntityGenderFilter) {
             consecutiveEmpty += 1;
             if (consecutiveEmpty >= 2) break;
           }
@@ -2491,6 +2524,12 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
           consecutiveEmpty = 0;
           let addedThisPage = false;
           for (const it of batch) {
+            if (
+              useEntityGenderFilter &&
+              !matchesGenderFilter(it, normalizedFilters.gender)
+            ) {
+              continue;
+            }
             if (trimmed) {
               const haystack = `${it.name} ${it.uid} ${it.index} #${it.index} ${
                 it.nationality ?? ""
@@ -2651,6 +2690,11 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
       nextQuery = resolved.nextQuery;
       normalizedFilters = resolved.nextFilters;
       appliedNl = resolved.appliedNl;
+    } else if (scanKind !== "nation") {
+      normalizedFilters = {
+        ...EMPTY_SCOUT_FILTERS,
+        gender: scoutFilters.gender,
+      };
     }
 
     const nextSig = buildSearchSignature(
@@ -2663,6 +2707,9 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
       (nextSig !== lastSearchedSigRef.current &&
         (nextQuery.trim().length > 0 ||
           (scanKind === "person" && hasActiveScoutFilters(normalizedFilters)) ||
+          (scanKind !== "person" &&
+            scanKind !== "nation" &&
+            normalizedFilters.gender !== "all") ||
           lastSearchedSigRef.current !== ""));
     // Reset index to 0 when query or any Scout filter changed (unless user manually edited indexDraft)
     const parsed =
@@ -2755,6 +2802,11 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
       nextQuery = resolved.nextQuery;
       normalizedFilters = resolved.nextFilters;
       appliedNl = resolved.appliedNl;
+    } else if (scanKind !== "nation") {
+      normalizedFilters = {
+        ...EMPTY_SCOUT_FILTERS,
+        gender: scoutFilters.gender,
+      };
     }
     const nextSig = buildSearchSignature(
       scanKind,
@@ -2766,6 +2818,9 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
       (nextSig !== lastSearchedSigRef.current &&
         (nextQuery.trim().length > 0 ||
           (scanKind === "person" && hasActiveScoutFilters(normalizedFilters)) ||
+          (scanKind !== "person" &&
+            scanKind !== "nation" &&
+            normalizedFilters.gender !== "all") ||
           lastSearchedSigRef.current !== ""));
 
     // When query or Scout filters changed, scan from 0 (or explicit indexDraft) instead of advancing from old page
@@ -2860,17 +2915,21 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   }, [items, scanKind]);
 
   const filteredItems = useMemo(() => {
-    if (chipFilter === "all") return items;
-    if (chipFilter === "player") return items.filter((i) => i.kind === "player");
-    if (chipFilter === "staff") return items.filter((i) => i.kind === "staff");
+    const genderFiltered =
+      scanKind !== "nation" && scoutFilters.gender !== "all"
+        ? items.filter((i) => matchesGenderFilter(i, scoutFilters.gender))
+        : items;
+    if (chipFilter === "all") return genderFiltered;
+    if (chipFilter === "player") return genderFiltered.filter((i) => i.kind === "player");
+    if (chipFilter === "staff") return genderFiltered.filter((i) => i.kind === "staff");
     if (chipFilter === "pa160") {
-      return items.filter((i) => effectivePotential(i.pa ?? 0) >= 160);
+      return genderFiltered.filter((i) => effectivePotential(i.pa ?? 0) >= 160);
     }
     if (chipFilter === "rep7000") {
-      return items.filter((i) => (i.reputation ?? 0) >= 7000);
+      return genderFiltered.filter((i) => (i.reputation ?? 0) >= 7000);
     }
-    return items;
-  }, [items, chipFilter]);
+    return genderFiltered;
+  }, [items, chipFilter, scanKind, scoutFilters.gender]);
 
   // ---------------- Universal Mass Edit Selection & Presets ----------------
 
@@ -3595,13 +3654,12 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                             Chấn thương
                           </span>
                         )}
-                        {it.isFemale && (
+                        {inferIsWomenEntity(it) && (
                           <span
-                            className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-semibold leading-none shrink-0 whitespace-nowrap ${
+                            title="Bóng đá nữ (Women's Football)"
+                            className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-semibold leading-none shrink-0 whitespace-nowrap ${getWomenBadgeClass(
                               dark
-                                ? "bg-pink-500/16 text-pink-300"
-                                : "bg-pink-600/12 text-pink-700"
-                            }`}
+                            )}`}
                           >
                             Nữ
                           </span>
@@ -4097,6 +4155,16 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                         >
                           {it.name}
                         </span>
+                        {inferIsWomenEntity(it) && (
+                          <span
+                            title="Đội bóng đá nữ (Women's Football)"
+                            className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-semibold leading-none shrink-0 whitespace-nowrap ${getWomenBadgeClass(
+                              dark
+                            )}`}
+                          >
+                            Đội nữ
+                          </span>
+                        )}
                       </div>
                       {(showSubIndex || showSubUid) && (
                         <div className="flex items-center gap-1 text-[10px] font-mono-code ink-muted tabular-nums mt-0.5 leading-tight whitespace-nowrap">
@@ -4265,6 +4333,16 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                         >
                           {it.name}
                         </span>
+                        {inferIsWomenEntity(it) && (
+                          <span
+                            title="Bóng đá nữ (Women's Football)"
+                            className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-semibold leading-none shrink-0 whitespace-nowrap ${getWomenBadgeClass(
+                              dark
+                            )}`}
+                          >
+                            {getWomenBadgeLabel(it.kind)}
+                          </span>
+                        )}
                         <span
                           className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-semibold leading-none shrink-0 whitespace-nowrap ${badge.cls}`}
                         >
@@ -4435,6 +4513,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                       setGlobalResults([]);
                       setGlobalLastQuery("");
                       setGlobalCat("all");
+                      setGlobalGender("all");
                     }}
                     className="p-0.5 rounded-md btn-ghost cursor-pointer disabled:opacity-40"
                     title="Xóa từ khóa"
@@ -4462,27 +4541,63 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
 
             {globalResults.length > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1">
-                  {GLOBAL_CATEGORIES.map((cat) => {
-                    const count = globalCategoryCounts[cat.id];
-                    if (cat.id !== "all" && count === 0) return null;
-                    const active = globalCat === cat.id;
-                    return (
-                      <button
-                        key={cat.id}
-                        type="button"
-                        onClick={() => setGlobalCat(cat.id)}
-                        className={`inline-flex items-center gap-1 h-6 px-2.5 rounded-full text-[11px] font-semibold transition cursor-pointer ${
-                          active
-                            ? "bg-accent-soft text-accent"
-                            : "btn-tonal ink-secondary"
-                        }`}
-                      >
-                        <span>{cat.label}</span>
-                        <span className="tabular-nums opacity-75">{count}</span>
-                      </button>
-                    );
-                  })}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1">
+                    {GLOBAL_CATEGORIES.map((cat) => {
+                      const count = globalCategoryCounts[cat.id];
+                      if (cat.id !== "all" && count === 0) return null;
+                      const active = globalCat === cat.id;
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => setGlobalCat(cat.id)}
+                          className={`inline-flex items-center gap-1 h-6 px-2.5 rounded-full text-[11px] font-semibold transition cursor-pointer ${
+                            active
+                              ? "bg-accent-soft text-accent"
+                              : "btn-tonal ink-secondary"
+                          }`}
+                        >
+                          <span>{cat.label}</span>
+                          <span className="tabular-nums opacity-75">{count}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div
+                    role="group"
+                    aria-label="Lọc bóng đá Nam / Nữ"
+                    className="surface-well inline-flex p-0.5 rounded-lg items-center gap-0.5"
+                  >
+                    {(
+                      [
+                        { id: "all", label: "Nam & Nữ" },
+                        { id: "male", label: "Nam" },
+                        { id: "female", label: "Nữ (Women)" },
+                      ] as Array<{ id: GenderFilter; label: string }>
+                    ).map((g) => {
+                      const active = globalGender === g.id;
+                      return (
+                        <button
+                          key={g.id}
+                          type="button"
+                          onClick={() => setGlobalGender(g.id)}
+                          className={`h-6 px-2 rounded-[6px] text-[10.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center ${
+                            active
+                              ? g.id === "female"
+                                ? getWomenBadgeClass(dark)
+                                : dark
+                                ? "surface-elevated ink-primary"
+                                : "surface-card ink-primary"
+                              : "ink-secondary hover:ink-primary"
+                          }`}
+                        >
+                          {g.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
                 <div className="text-[11px] ink-muted tabular-nums">
                   {filteredGlobalResults.length} / {globalResults.length} kết quả cho &ldquo;{globalLastQuery}&rdquo;
@@ -4668,6 +4783,48 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                 </div>
               )}
 
+              {scanKind !== "person" && scanKind !== "nation" && (
+                <div
+                  role="group"
+                  aria-label="Lọc bóng đá Nam / Nữ"
+                  className="surface-well inline-flex p-0.5 rounded-lg items-center gap-0.5 shrink-0"
+                >
+                  {(
+                    [
+                      { id: "all", label: "Nam & Nữ" },
+                      { id: "male", label: "Nam" },
+                      { id: "female", label: "Nữ" },
+                    ] as Array<{ id: ScoutGender; label: string }>
+                  ).map((g) => {
+                    const active = scoutFilters.gender === g.id;
+                    return (
+                      <button
+                        key={g.id}
+                        type="button"
+                        disabled={loading}
+                        onClick={() =>
+                          setScoutFilters((prev) => ({
+                            ...prev,
+                            gender: g.id,
+                          }))
+                        }
+                        className={`h-7 px-2 rounded-[6px] text-[10.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center ${
+                          active
+                            ? g.id === "female"
+                              ? getWomenBadgeClass(dark)
+                              : dark
+                              ? "surface-elevated ink-primary"
+                              : "surface-card ink-primary"
+                            : "ink-secondary hover:ink-primary"
+                        }`}
+                      >
+                        {g.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
               <div className="flex items-center gap-1.5 shrink-0 ml-auto">
                 <div
                   className="surface-well flex items-center gap-1.5 h-8 px-2.5 rounded-lg"
@@ -4839,7 +4996,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setAdvancedOpen((o) => !o)}
-                      title="Hạn HĐ, lương tối đa, quốc tịch, giới tính, chỉ số ẩn & chỉ số lẻ"
+                      title="Hạn HĐ, lương tối đa, quốc tịch, chỉ số ẩn & chỉ số lẻ"
                       className={`inline-flex items-center gap-1.5 h-9 px-2.5 rounded-lg text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
                         advancedOpen || advancedFilterCount > 0
                           ? "bg-accent-soft text-accent"
@@ -5180,6 +5337,44 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                     />
                   </div>
 
+                  <div
+                    role="group"
+                    aria-label="Lọc giới tính cầu thủ"
+                    className="surface-well inline-flex p-0.5 rounded-lg items-center gap-0.5 h-8"
+                  >
+                    {(
+                      [
+                        { id: "all", label: "Nam & Nữ" },
+                        { id: "male", label: "Nam" },
+                        { id: "female", label: "Nữ (Women)" },
+                      ] as Array<{ id: ScoutGender; label: string }>
+                    ).map((g) => {
+                      const active = scoutFilters.gender === g.id;
+                      return (
+                        <button
+                          key={g.id}
+                          type="button"
+                          disabled={loading}
+                          onClick={() =>
+                            setScoutFilters((prev) => ({
+                              ...prev,
+                              gender: g.id,
+                            }))
+                          }
+                          className={`h-7 px-2 rounded-[6px] text-[10.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center ${
+                            active
+                              ? g.id === "female"
+                                ? getWomenBadgeClass(dark)
+                                : "surface-card ink-primary"
+                              : "ink-secondary hover:ink-primary"
+                          }`}
+                        >
+                          {g.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
                   {/* Range bounds populated via NL query (dismissible) */}
                   {scoutFilters.minAge && (
                     <button
@@ -5386,43 +5581,6 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                           placeholder="Brazil, Anh..."
                           className="w-24 bg-transparent outline-none text-[11.5px] font-semibold ink-primary placeholder:text-[var(--ink-muted)] placeholder:opacity-55"
                         />
-                      </div>
-
-                      <div className="flex items-center gap-1">
-                        <span className="text-[10.5px] font-semibold ink-muted">
-                          Giới tính:
-                        </span>
-                        <div className="surface-well inline-flex p-0.5 rounded-lg items-center gap-0.5">
-                          {(
-                            [
-                              { id: "all", label: "Tất cả" },
-                              { id: "male", label: "Nam" },
-                              { id: "female", label: "Nữ" },
-                            ] as Array<{ id: ScoutGender; label: string }>
-                          ).map((g) => {
-                            const active = scoutFilters.gender === g.id;
-                            return (
-                              <button
-                                key={g.id}
-                                type="button"
-                                disabled={loading}
-                                onClick={() =>
-                                  setScoutFilters((prev) => ({
-                                    ...prev,
-                                    gender: g.id,
-                                  }))
-                                }
-                                className={`h-7 px-2 rounded-[6px] text-[10.5px] font-semibold transition cursor-pointer inline-flex items-center ${
-                                  active
-                                    ? "surface-card ink-primary"
-                                    : "ink-secondary hover:ink-primary"
-                                }`}
-                              >
-                                {g.label}
-                              </button>
-                            );
-                          })}
-                        </div>
                       </div>
                     </div>
 
@@ -5848,11 +6006,23 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                           {item.name}
                         </span>
                       </div>
-                      <span
-                        className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold shrink-0 ${badge.cls}`}
-                      >
-                        {badge.label}
-                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {inferIsWomenEntity(item) && (
+                          <span
+                            title="Bóng đá nữ (Women's Football)"
+                            className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold shrink-0 whitespace-nowrap ${getWomenBadgeClass(
+                              dark
+                            )}`}
+                          >
+                            {getWomenBadgeLabel(item.kind)}
+                          </span>
+                        )}
+                        <span
+                          className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold shrink-0 ${badge.cls}`}
+                        >
+                          {badge.label}
+                        </span>
+                      </div>
                     </div>
 
                     {/* Row 2: UID + Category/Meta + Open CTA */}

@@ -5690,6 +5690,7 @@ export default function App() {
                   kind,
                   category: kind,
                   dbType: r.tableType,
+                  isFemale: r.isFemale,
                 }));
               return rankAndFilterGlobalSearchResults(
                 mapped,
@@ -5743,6 +5744,7 @@ export default function App() {
                   kind: "person",
                   category: "person",
                   dbType: p.tableType,
+                  isFemale: p.isFemale,
                 });
               }
               if (extraPeople.length > 0) {
@@ -11452,6 +11454,7 @@ export default function App() {
               kind: "club" as const,
               category: "club",
               dbType: c.tableType,
+              isFemale: c.isFemale,
             }));
         }
       } catch {
@@ -11490,6 +11493,7 @@ export default function App() {
         freeAgent?: boolean;
         contractMonths?: number;
         limit?: number;
+        gender?: "same" | "all" | "male" | "female";
       }
     ): Promise<SimilarPlayersResponse> => {
       if (!statusRef.current?.ready) {
@@ -11861,6 +11865,7 @@ export default function App() {
       maxFee: number;
       contractMonths: number;
       limit: number;
+      gender?: "all" | "male" | "female";
     }) => {
       if (!statusRef.current?.ready) return null;
       const v6Res = await bridgeApi.getBargains(params);
@@ -11872,6 +11877,7 @@ export default function App() {
         const scoutRes = await bridgeApi.scoutSmart({
           maxAge: params.maxAge > 0 ? params.maxAge : undefined,
           minPa: params.minPa > 0 ? params.minPa : undefined,
+          gender: params.gender && params.gender !== "all" ? params.gender : undefined,
           freeAgent: params.mode === "free" ? true : undefined,
           contractExpiringMonths:
             params.mode === "expiring"
@@ -11910,6 +11916,7 @@ export default function App() {
           uid: r.uid,
           name: r.name,
           tableType: r.tableType,
+          isFemale: r.isFemale,
         })),
       };
     },
