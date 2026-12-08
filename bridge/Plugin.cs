@@ -25,10 +25,10 @@ using UnityEngine;
 
 namespace FM27StudioBridge
 {
-    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "6.3.2")]
+    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "6.3.3")]
     public class Plugin : BasePlugin
     {
-        internal const string BridgeVersion = "6.3.2";
+        internal const string BridgeVersion = "6.3.3";
         internal static readonly string[] BridgeCapabilities = new[]
         {
             "date", "color", "dynamic_ref", "batch_set", "reactive_readback",
@@ -44,7 +44,8 @@ namespace FM27StudioBridge
             "ram_tactics_read", "ram_dynamics_read", "ram_staff_read", "ram_opposition_read",
             "ram_circuit_breaker", "cooperative_cancel", "bridge_logs",
             "fortress_safety", "read_only_lock", "ram_write_killswitch",
-            "save_guid_write_guard", "csrf_origin_guard"
+            "save_guid_write_guard", "csrf_origin_guard",
+            "native_read_gate", "bindable_window_throttle"
         };
         private const long MaxLogFileBytes = 2L * 1024L * 1024L;
         internal static ManualLogSource Logger;
@@ -3666,6 +3667,310 @@ namespace FM27StudioBridge
         }
     }
 
+    // [v6.3.3] Single-flight FIFO concurrency gate for Native SI.Bindable read endpoints.
+    // Prevents FM27's C++ game_plugin.dll binding dispatcher from being flooded/deadlocked
+    // when multiple heavy HTTP read requests arrive in the same Unity frame.
+    internal sealed class NativeReadConcurrencyGate
+    {
+        public const int DefaultMaxQueued = 48;
+        public const int DefaultWatchdogMs = 28000;
+        public const string BusyErrorJson =
+            "{\"ok\":false,\"code\":\"bridge_busy\",\"error\":\"FM27 Bridge đang bận xử lý nhiều yêu cầu đọc cùng lúc — vui lòng thử lại sau giây lát.\"}";
+        public const string CancelledErrorJson =
+            "{\"ok\":false,\"code\":\"cancelled\",\"error\":\"Request cancelled\"}";
+
+        private sealed class PendingRead
+        {
+            public Func<bool> IsCancelled;
+            public Action<Action> Work;
+            public Action<string> OnAborted;
+        }
+
+        private readonly object _lock = new object();
+        private readonly Queue<PendingRead> _queue = new Queue<PendingRead>();
+        private readonly int _maxQueued;
+        private readonly int _watchdogMs;
+        private readonly Action<Action> _dispatchNext;
+        private readonly Func<int, Action, Action> _scheduleWatchdog;
+        private readonly Action<string> _log;
+
+        private bool _busy;
+        private long _totalExecuted;
+        private long _droppedCancelled;
+        private long _rejectedBusy;
+        private long _watchdogReleases;
+
+        public NativeReadConcurrencyGate(
+            int maxQueued = DefaultMaxQueued,
+            int watchdogMs = DefaultWatchdogMs,
+            Action<Action> dispatchNext = null,
+            Func<int, Action, Action> scheduleWatchdog = null,
+            Action<string> log = null)
+        {
+            _maxQueued = Math.Max(1, maxQueued);
+            _watchdogMs = Math.Max(100, watchdogMs);
+            _dispatchNext = dispatchNext;
+            _scheduleWatchdog = scheduleWatchdog;
+            _log = log;
+        }
+
+        public bool IsBusy { get { lock (_lock) return _busy; } }
+        public int QueuedCount { get { lock (_lock) return _queue.Count; } }
+        public long TotalExecuted => Interlocked.Read(ref _totalExecuted);
+        public long DroppedCancelled => Interlocked.Read(ref _droppedCancelled);
+        public long RejectedBusy => Interlocked.Read(ref _rejectedBusy);
+        public long WatchdogReleases => Interlocked.Read(ref _watchdogReleases);
+
+        public void Enqueue(Func<bool> isCancelled, Action<Action> work, Action<string> onAborted)
+        {
+            if (work == null)
+            {
+                onAborted?.Invoke(CancelledErrorJson);
+                return;
+            }
+            if (isCancelled != null && isCancelled())
+            {
+                Interlocked.Increment(ref _droppedCancelled);
+                onAborted?.Invoke(CancelledErrorJson);
+                return;
+            }
+
+            PendingRead immediate = null;
+            bool rejected = false;
+            lock (_lock)
+            {
+                if (!_busy)
+                {
+                    _busy = true;
+                    immediate = new PendingRead
+                    {
+                        IsCancelled = isCancelled,
+                        Work = work,
+                        OnAborted = onAborted
+                    };
+                }
+                else if (_queue.Count >= _maxQueued)
+                {
+                    rejected = true;
+                }
+                else
+                {
+                    _queue.Enqueue(new PendingRead
+                    {
+                        IsCancelled = isCancelled,
+                        Work = work,
+                        OnAborted = onAborted
+                    });
+                }
+            }
+
+            if (rejected)
+            {
+                Interlocked.Increment(ref _rejectedBusy);
+                onAborted?.Invoke(BusyErrorJson);
+                return;
+            }
+
+            if (immediate != null)
+            {
+                RunItem(immediate);
+            }
+        }
+
+        private void RunItem(PendingRead item)
+        {
+            if (item.IsCancelled != null && item.IsCancelled())
+            {
+                Interlocked.Increment(ref _droppedCancelled);
+                try { item.OnAborted?.Invoke(CancelledErrorJson); } catch { }
+                AdvanceQueue();
+                return;
+            }
+
+            Interlocked.Increment(ref _totalExecuted);
+            int released = 0;
+            Action cancelWatchdog = null;
+
+            Action release = () =>
+            {
+                if (Interlocked.Exchange(ref released, 1) != 0) return;
+                var cancelWd = Interlocked.Exchange(ref cancelWatchdog, null);
+                try { cancelWd?.Invoke(); } catch { }
+                AdvanceQueue();
+            };
+
+            if (_scheduleWatchdog != null)
+            {
+                try
+                {
+                    cancelWatchdog = _scheduleWatchdog(_watchdogMs, () =>
+                    {
+                        if (Volatile.Read(ref released) != 0) return;
+                        Interlocked.Increment(ref _watchdogReleases);
+                        _log?.Invoke($"[NativeReadGate] Watchdog released stalled read slot after {_watchdogMs}ms");
+                        release();
+                    });
+                }
+                catch { }
+            }
+
+            try
+            {
+                item.Work(release);
+            }
+            catch (Exception ex)
+            {
+                _log?.Invoke("[NativeReadGate] Handler exception: " + ex.Message);
+                try { item.OnAborted?.Invoke($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)}}}"); } catch { }
+                release();
+            }
+        }
+
+        private void AdvanceQueue()
+        {
+            while (true)
+            {
+                PendingRead next = null;
+                lock (_lock)
+                {
+                    if (_queue.Count == 0)
+                    {
+                        _busy = false;
+                        return;
+                    }
+                    next = _queue.Dequeue();
+                }
+
+                if (next.IsCancelled != null && next.IsCancelled())
+                {
+                    Interlocked.Increment(ref _droppedCancelled);
+                    try { next.OnAborted?.Invoke(CancelledErrorJson); } catch { }
+                    continue;
+                }
+
+                var captured = next;
+                if (_dispatchNext != null)
+                {
+                    _dispatchNext(() => RunItem(captured));
+                }
+                else
+                {
+                    RunItem(captured);
+                }
+                return;
+            }
+        }
+    }
+
+    // [v6.3.3] Iterative sliding-window throttle capping concurrent BindObjPropsWithContext
+    // roots inside large per-person loops (/api/staff, /api/opposition, /api/squad).
+    internal static class BoundedAsyncWindow
+    {
+        public const int DefaultBindWindow = 12;
+
+        public static void Run(
+            int totalCount,
+            int maxConcurrency,
+            Action<int, Action> startItem,
+            Action onAllDone)
+        {
+            if (totalCount <= 0 || startItem == null)
+            {
+                onAllDone?.Invoke();
+                return;
+            }
+
+            int limit = Math.Max(1, Math.Min(maxConcurrency, totalCount));
+            var gate = new object();
+            int nextIndex = 0;
+            int active = 0;
+            int completed = 0;
+            bool pumping = false;
+            int allDoneFired = 0;
+
+            Action pump = null;
+            pump = () =>
+            {
+                lock (gate)
+                {
+                    if (pumping) return;
+                    pumping = true;
+                }
+
+                while (true)
+                {
+                    int idxToStart = -1;
+                    bool shouldFireDone = false;
+
+                    lock (gate)
+                    {
+                        if (completed >= totalCount)
+                        {
+                            pumping = false;
+                            shouldFireDone = true;
+                        }
+                        else if (active < limit && nextIndex < totalCount)
+                        {
+                            idxToStart = nextIndex++;
+                            active++;
+                        }
+                        else
+                        {
+                            pumping = false;
+                        }
+                    }
+
+                    if (shouldFireDone)
+                    {
+                        if (Interlocked.Exchange(ref allDoneFired, 1) == 0)
+                            onAllDone?.Invoke();
+                        return;
+                    }
+
+                    if (idxToStart < 0)
+                        return;
+
+                    int itemDoneFlag = 0;
+                    Action markItemDone = () =>
+                    {
+                        if (Interlocked.Exchange(ref itemDoneFlag, 1) != 0) return;
+                        bool triggerAllDone = false;
+                        bool needPump = false;
+                        lock (gate)
+                        {
+                            active--;
+                            completed++;
+                            if (completed >= totalCount)
+                                triggerAllDone = true;
+                            else if (!pumping)
+                                needPump = true;
+                        }
+                        if (triggerAllDone)
+                        {
+                            if (Interlocked.Exchange(ref allDoneFired, 1) == 0)
+                                onAllDone?.Invoke();
+                        }
+                        else if (needPump)
+                        {
+                            pump();
+                        }
+                    };
+
+                    try
+                    {
+                        startItem(idxToStart, markItemDone);
+                    }
+                    catch
+                    {
+                        markItemDone();
+                    }
+                }
+            };
+
+            pump();
+        }
+    }
+
     internal sealed class BindingScope
     {
         private readonly object _lock = new object();
@@ -5307,11 +5612,53 @@ namespace FM27StudioBridge
         private readonly Dictionary<long, DelayedTask> _ramUiRefreshTimers = new Dictionary<long, DelayedTask>();
         private readonly ConcurrentDictionary<string, long> _cancelledReqIds = new ConcurrentDictionary<string, long>(StringComparer.Ordinal);
         private volatile bool _readOnlyMode;
+        private NativeReadConcurrencyGate _nativeReadGate;
+        private List<Action<string>> _statusInFlightWaiters = null;
+        private long _statusCoalescedCount = 0;
 
         private const string ReadOnlyModeErrorJson =
             "{\"ok\":false,\"code\":\"read_only_mode\",\"error\":\"Chế độ Chỉ Đọc đang bật — mọi thao tác ghi đã bị khóa an toàn.\"}";
         private const string SaveChangedErrorJson =
             "{\"ok\":false,\"code\":\"save_changed\",\"error\":\"File save FM27 vừa thay đổi hoặc chưa nạp xong — đã hủy ghi an toàn (0 byte).\"}";
+
+        internal static bool IsNativeReadEndpointPath(string path)
+        {
+            switch (path)
+            {
+                case "/":
+                case "/status":
+                case "/api/status":
+                case "/api/teams":
+                case "/api/squad":
+                case "/api/staff":
+                case "/api/nations":
+                case "/api/viewed":
+                case "/api/entity":
+                case "/api/scan":
+                case "/api/scout":
+                case "/api/search":
+                case "/api/db-search":
+                case "/api/db-tables":
+                case "/api/table":
+                case "/api/field/meta":
+                case "/api/person/stats":
+                case "/api/youth-intake":
+                case "/api/shortlists":
+                case "/api/club/audit":
+                case "/api/similar":
+                case "/api/opposition":
+                case "/api/bargains":
+                case "/api/tactics":
+                case "/api/datahub":
+                case "/api/match/live":
+                case "/api/finances":
+                case "/api/dynamics":
+                case "/api/fixtures":
+                    return true;
+                default:
+                    return false;
+            }
+        }
 
         private static bool IsMutatingEndpointPath(string path)
         {
@@ -5388,11 +5735,64 @@ namespace FM27StudioBridge
             Plugin.WriteLog($"BridgeController.OnStart() v{Plugin.BridgeVersion}");
             try
             {
+                _nativeReadGate = new NativeReadConcurrencyGate(
+                    NativeReadConcurrencyGate.DefaultMaxQueued,
+                    NativeReadConcurrencyGate.DefaultWatchdogMs,
+                    next => _mainQueue.Enqueue(next),
+                    (ms, cb) =>
+                    {
+                        var dt = RunDelayed(ms, cb);
+                        return () => { dt.Cancelled = true; };
+                    },
+                    Plugin.WriteLog);
                 _ownerToken = new Il2CppSystem.Object();
                 StartHttpServer();
                 _ramEngine.WarmupInBackground();
             }
             catch (Exception ex) { Plugin.WriteLog("OnStart error: " + ex); }
+        }
+
+        private void HandleStatusCoalesced(Func<bool> isCancelled, Action<string> onDone)
+        {
+            if (_statusInFlightWaiters != null)
+            {
+                Interlocked.Increment(ref _statusCoalescedCount);
+                _statusInFlightWaiters.Add(onDone);
+                return;
+            }
+
+            var waiters = new List<Action<string>>(4) { onDone };
+            _statusInFlightWaiters = waiters;
+
+            Action<string> deliverAll = json =>
+            {
+                var targets = _statusInFlightWaiters;
+                _statusInFlightWaiters = null;
+                if (targets == null) return;
+                for (int i = 0; i < targets.Count; i++)
+                {
+                    try { targets[i]?.Invoke(json); } catch { }
+                }
+            };
+
+            if (_nativeReadGate != null)
+            {
+                _nativeReadGate.Enqueue(
+                    isCancelled,
+                    releaseRead =>
+                    {
+                        HandleStatus(res =>
+                        {
+                            releaseRead();
+                            deliverAll(res);
+                        });
+                    },
+                    abortedJson => deliverAll(abortedJson));
+            }
+            else
+            {
+                HandleStatus(deliverAll);
+            }
         }
 
         private void ScheduleDebouncedRamUiRefresh(EntitySession session)
@@ -5433,7 +5833,13 @@ namespace FM27StudioBridge
                 if (_sessionLru.First != null)
                     latest = _sessionLru.First.Value;
             }
-            onDone(_ramEngine.BuildDiagnosticsJson(latest));
+            string baseJson = _ramEngine.BuildDiagnosticsJson(latest);
+            if (_nativeReadGate != null && !string.IsNullOrEmpty(baseJson) && baseJson.EndsWith("}", StringComparison.Ordinal))
+            {
+                string gateJson = $"{{\"busy\":{(_nativeReadGate.IsBusy ? "true" : "false")},\"queued\":{MiniJson.Num(_nativeReadGate.QueuedCount)},\"totalExecuted\":{MiniJson.Num(_nativeReadGate.TotalExecuted)},\"droppedCancelled\":{MiniJson.Num(_nativeReadGate.DroppedCancelled)},\"rejectedBusy\":{MiniJson.Num(_nativeReadGate.RejectedBusy)},\"watchdogReleases\":{MiniJson.Num(_nativeReadGate.WatchdogReleases)},\"statusCoalesced\":{MiniJson.Num(Interlocked.Read(ref _statusCoalescedCount))}}}";
+                baseJson = baseJson.Substring(0, baseJson.Length - 1) + $",\"nativeReadGate\":{gateJson}}}";
+            }
+            onDone(baseJson);
         }
 
         // ==================== POST /api/ram/reset (v6.3.0 Circuit Breaker & Quarantine Reset) ====================
@@ -8129,7 +8535,6 @@ namespace FM27StudioBridge
 
             int count = list.Count;
             var items = new string[count];
-            int rem = count;
             var props = new List<string>
             {
                 "UniqueId", "Name", "NameSortOrder",
@@ -8145,29 +8550,22 @@ namespace FM27StudioBridge
                 "FullContract", "CurrentInjury"
             };
 
-            Action finishIfDone = () =>
-            {
-                if (Interlocked.Decrement(ref rem) == 0)
+            BoundedAsyncWindow.Run(
+                count,
+                BoundedAsyncWindow.DefaultBindWindow,
+                (idx, finishIfDone) =>
                 {
-                    var valid = items.Where(x => x != null).ToList();
-                    onDone($"{{\"ok\":true,\"count\":{MiniJson.Num(valid.Count)},\"players\":[{string.Join(",", valid)}]}}");
-                }
-            };
+                    InteropReference pref = null;
+                    try { pref = list[idx]?.Get()?.TryCast<InteropReference>(); } catch { }
+                    if (pref == null)
+                    {
+                        finishIfDone();
+                        return;
+                    }
+                    CaptureSaveGuid(pref);
 
-            for (int i = 0; i < count; i++)
-            {
-                int idx = i;
-                InteropReference pref = null;
-                try { pref = list[i]?.Get()?.TryCast<InteropReference>(); } catch { }
-                if (pref == null)
-                {
-                    finishIfDone();
-                    continue;
-                }
-                CaptureSaveGuid(pref);
-
-                // [CRITICAL-3] Mount [human, team, club] so Morale/MoraleString, IsLoanIn, TransferValueRange, FullContract all open channels!
-                BindObjPropsWithContext(pref, props, 550, false, humanCtx, teamCtx, clubCtx, (vals, __) =>
+                    // [CRITICAL-3] Mount [human, team, club] so Morale/MoraleString, IsLoanIn, TransferValueRange, FullContract all open channels!
+                    BindObjPropsWithContext(pref, props, 550, false, humanCtx, teamCtx, clubCtx, (vals, __) =>
                 {
                     try
                     {
@@ -8313,7 +8711,12 @@ namespace FM27StudioBridge
                         finishIfDone();
                     }
                 });
-            }
+                },
+                () =>
+                {
+                    var valid = items.Where(x => x != null).ToList();
+                    onDone($"{{\"ok\":true,\"count\":{MiniJson.Num(valid.Count)},\"players\":[{string.Join(",", valid)}]}}");
+                });
         }
 
         // [v6.3.2] 8 Native metadata props when RAM Turbo reads CA/PA/Rep + all 13 coaching attributes (16/24 props cut)
@@ -8455,11 +8858,83 @@ namespace FM27StudioBridge
                         List<string> fullProps = useRamTurbo ? null : BuildStaffFullPropList();
 
                         var parsed = new (long uid, string json, bool isBoard, bool usedRam)[snapshot.Count];
-                        int rem = snapshot.Count;
 
-                        Action finishStaffItem = () =>
-                        {
-                            if (Interlocked.Decrement(ref rem) == 0)
+                        BoundedAsyncWindow.Run(
+                            snapshot.Count,
+                            BoundedAsyncWindow.DefaultBindWindow,
+                            (idx, completeItem) =>
+                            {
+                                var item = snapshot[idx];
+                                CaptureSaveGuid(item.pref);
+                                if (useRamTurbo)
+                                {
+                                    // [CRITICAL-3] JobString requires [team, human] sibling contexts!
+                                    BindObjPropsWithContext(item.pref, liteProps, 550, false, _cachedMgrRef, effTeamCtx, effClubCtx, (vals, _) =>
+                                    {
+                                        bool handedOffToFallback = false;
+                                        try
+                                        {
+                                            long uid = TvToLong(vals.GetValueOrDefault("UniqueId")) ?? 0;
+                                            int dbIdx = ExtractCategoryDbIndex(item.pref, EntityCategory.Person);
+                                            if (_ramEngine != null && _ramEngine.IsReady && uid > 0
+                                                && _ramEngine.TryReadStaffCoachingRam(dbIdx, uid, out var ramSnap))
+                                            {
+                                                parsed[idx] = BuildStaffParsedEntry(idx, item.pref, item.isBoard, vals, ramSnap);
+                                            }
+                                            else
+                                            {
+                                                var fallbackProps = fullProps ?? (fullProps = BuildStaffFullPropList());
+                                                handedOffToFallback = true;
+                                                BindObjPropsWithContext(item.pref, fallbackProps, 550, false, _cachedMgrRef, effTeamCtx, effClubCtx, (fVals, __) =>
+                                                {
+                                                    try
+                                                    {
+                                                        parsed[idx] = BuildStaffParsedEntry(idx, item.pref, item.isBoard, fVals, null);
+                                                    }
+                                                    catch (Exception ex)
+                                                    {
+                                                        Plugin.WriteLog($"HandleStaff fallback person[{idx}] error: {ex.Message}");
+                                                    }
+                                                    finally
+                                                    {
+                                                        completeItem();
+                                                    }
+                                                });
+                                            }
+                                        }
+                                        catch (Exception ex)
+                                        {
+                                            handedOffToFallback = false;
+                                            Plugin.WriteLog($"HandleStaff person[{idx}] error: {ex.Message}");
+                                        }
+                                        finally
+                                        {
+                                            if (!handedOffToFallback)
+                                                completeItem();
+                                        }
+                                    });
+                                }
+                                else
+                                {
+                                    // [CRITICAL-3] JobString requires [team, human] sibling contexts!
+                                    BindObjPropsWithContext(item.pref, fullProps, 550, false, _cachedMgrRef, effTeamCtx, effClubCtx, (vals, _) =>
+                                    {
+                                        try
+                                        {
+                                            parsed[idx] = BuildStaffParsedEntry(idx, item.pref, item.isBoard, vals, null);
+                                        }
+                                        catch (Exception ex)
+                                        {
+                                            Plugin.WriteLog($"HandleStaff person[{idx}] error: {ex.Message}");
+                                        }
+                                        finally
+                                        {
+                                            completeItem();
+                                        }
+                                    });
+                                }
+                            },
+                            () =>
                             {
                                 sw.Stop();
                                 var seenUids = new HashSet<long>();
@@ -8486,89 +8961,7 @@ namespace FM27StudioBridge
                                 }
                                 string ramJson = $"{{\"used\":{(finalRamHits > 0 ? "true" : "false")},\"ramHits\":{MiniJson.Num(finalRamHits)},\"total\":{MiniJson.Num(deduped.Count)},\"elapsedMs\":{MiniJson.Num(sw.ElapsedMilliseconds)}}}";
                                 onDone($"{{\"ok\":true,\"count\":{MiniJson.Num(deduped.Count)},\"ramTurbo\":{ramJson},\"staff\":[{string.Join(",", deduped)}]}}");
-                            }
-                        };
-
-                        for (int i = 0; i < snapshot.Count; i++)
-                        {
-                            int idx = i;
-                            var item = snapshot[i];
-                            int itemDone = 0;
-                            Action completeItem = () =>
-                            {
-                                if (Interlocked.Exchange(ref itemDone, 1) == 0)
-                                    finishStaffItem();
-                            };
-
-                            CaptureSaveGuid(item.pref);
-                            if (useRamTurbo)
-                            {
-                                // [CRITICAL-3] JobString requires [team, human] sibling contexts!
-                                BindObjPropsWithContext(item.pref, liteProps, 550, false, _cachedMgrRef, effTeamCtx, effClubCtx, (vals, _) =>
-                                {
-                                    bool handedOffToFallback = false;
-                                    try
-                                    {
-                                        long uid = TvToLong(vals.GetValueOrDefault("UniqueId")) ?? 0;
-                                        int dbIdx = ExtractCategoryDbIndex(item.pref, EntityCategory.Person);
-                                        if (_ramEngine != null && _ramEngine.IsReady && uid > 0
-                                            && _ramEngine.TryReadStaffCoachingRam(dbIdx, uid, out var ramSnap))
-                                        {
-                                            parsed[idx] = BuildStaffParsedEntry(idx, item.pref, item.isBoard, vals, ramSnap);
-                                        }
-                                        else
-                                        {
-                                            var fallbackProps = fullProps ?? (fullProps = BuildStaffFullPropList());
-                                            handedOffToFallback = true;
-                                            BindObjPropsWithContext(item.pref, fallbackProps, 550, false, _cachedMgrRef, effTeamCtx, effClubCtx, (fVals, __) =>
-                                            {
-                                                try
-                                                {
-                                                    parsed[idx] = BuildStaffParsedEntry(idx, item.pref, item.isBoard, fVals, null);
-                                                }
-                                                catch (Exception ex)
-                                                {
-                                                    Plugin.WriteLog($"HandleStaff fallback person[{idx}] error: {ex.Message}");
-                                                }
-                                                finally
-                                                {
-                                                    completeItem();
-                                                }
-                                            });
-                                        }
-                                    }
-                                    catch (Exception ex)
-                                    {
-                                        handedOffToFallback = false;
-                                        Plugin.WriteLog($"HandleStaff person[{idx}] error: {ex.Message}");
-                                    }
-                                    finally
-                                    {
-                                        if (!handedOffToFallback)
-                                            completeItem();
-                                    }
-                                });
-                            }
-                            else
-                            {
-                                // [CRITICAL-3] JobString requires [team, human] sibling contexts!
-                                BindObjPropsWithContext(item.pref, fullProps, 550, false, _cachedMgrRef, effTeamCtx, effClubCtx, (vals, _) =>
-                                {
-                                    try
-                                    {
-                                        parsed[idx] = BuildStaffParsedEntry(idx, item.pref, item.isBoard, vals, null);
-                                    }
-                                    catch (Exception ex)
-                                    {
-                                        Plugin.WriteLog($"HandleStaff person[{idx}] error: {ex.Message}");
-                                    }
-                                    finally
-                                    {
-                                        completeItem();
-                                    }
-                                });
-                            }
-                        }
+                            });
                     };
 
                     if (teamRef != null)
@@ -19147,72 +19540,79 @@ namespace FM27StudioBridge
                                     var liteProps = useRamTurbo ? new List<string>(OppositionHelper.OppositionPlayerLiteMetaProps) : null;
                                     List<string> fullProps = useRamTurbo ? null : new List<string>(OppositionHelper.OppositionPlayerProps);
 
-                                    for (int i = 0; i < count; i++)
-                                    {
-                                        int idx = i;
-                                        InteropReference pref = null;
-                                        try { pref = list[i]?.Get()?.TryCast<InteropReference>(); } catch { }
-                                        if (pref == null)
+                                    BoundedAsyncWindow.Run(
+                                        count,
+                                        BoundedAsyncWindow.DefaultBindWindow,
+                                        (idx, winDone) =>
                                         {
-                                            partDone();
-                                            continue;
-                                        }
-
-                                        int itemDone = 0;
-                                        Action completeItem = () =>
-                                        {
-                                            if (Interlocked.Exchange(ref itemDone, 1) == 0)
+                                            InteropReference pref = null;
+                                            try { pref = list[idx]?.Get()?.TryCast<InteropReference>(); } catch { }
+                                            if (pref == null)
+                                            {
                                                 partDone();
-                                        };
+                                                winDone();
+                                                return;
+                                            }
 
-                                        CaptureSaveGuid(pref);
-                                        if (useRamTurbo)
-                                        {
-                                            BindObjPropsWithContext(pref, liteProps, 550, false, _cachedMgrRef, oppMainTeam, oppClubRef, (vals, ___) =>
+                                            int itemDone = 0;
+                                            Action completeItem = () =>
                                             {
-                                                bool handedOff = false;
-                                                try
+                                                if (Interlocked.Exchange(ref itemDone, 1) == 0)
                                                 {
-                                                    long uid = TvToLong(vals.GetValueOrDefault("UniqueId")) ?? 0;
-                                                    int dbIdx = ExtractCategoryDbIndex(pref, EntityCategory.Person);
-                                                    if (_ramEngine != null && _ramEngine.IsReady && uid > 0
-                                                        && _ramEngine.TryReadOppositionPlayerRam(dbIdx, uid, out var ramSnap))
+                                                    partDone();
+                                                    winDone();
+                                                }
+                                            };
+
+                                            CaptureSaveGuid(pref);
+                                            if (useRamTurbo)
+                                            {
+                                                BindObjPropsWithContext(pref, liteProps, 550, false, _cachedMgrRef, oppMainTeam, oppClubRef, (vals, ___) =>
+                                                {
+                                                    bool handedOff = false;
+                                                    try
                                                     {
-                                                        Interlocked.Increment(ref ramHits);
-                                                        handedOff = true;
-                                                        finishOppositionPlayer(idx, pref, vals, ramSnap, completeItem);
-                                                    }
-                                                    else
-                                                    {
-                                                        var fallbackProps = fullProps ?? (fullProps = new List<string>(OppositionHelper.OppositionPlayerProps));
-                                                        handedOff = true;
-                                                        BindObjPropsWithContext(pref, fallbackProps, 550, false, _cachedMgrRef, oppMainTeam, oppClubRef, (fVals, ____) =>
+                                                        long uid = TvToLong(vals.GetValueOrDefault("UniqueId")) ?? 0;
+                                                        int dbIdx = ExtractCategoryDbIndex(pref, EntityCategory.Person);
+                                                        if (_ramEngine != null && _ramEngine.IsReady && uid > 0
+                                                            && _ramEngine.TryReadOppositionPlayerRam(dbIdx, uid, out var ramSnap))
                                                         {
-                                                            finishOppositionPlayer(idx, pref, fVals, null, completeItem);
-                                                        });
+                                                            Interlocked.Increment(ref ramHits);
+                                                            handedOff = true;
+                                                            finishOppositionPlayer(idx, pref, vals, ramSnap, completeItem);
+                                                        }
+                                                        else
+                                                        {
+                                                            var fallbackProps = fullProps ?? (fullProps = new List<string>(OppositionHelper.OppositionPlayerProps));
+                                                            handedOff = true;
+                                                            BindObjPropsWithContext(pref, fallbackProps, 550, false, _cachedMgrRef, oppMainTeam, oppClubRef, (fVals, ____) =>
+                                                            {
+                                                                finishOppositionPlayer(idx, pref, fVals, null, completeItem);
+                                                            });
+                                                        }
                                                     }
-                                                }
-                                                catch (Exception ex)
-                                                {
-                                                    handedOff = false;
-                                                    Plugin.WriteLog($"HandleOpposition RAM player[{idx}] error: {ex.Message}");
-                                                    playerJsons[idx] = null;
-                                                }
-                                                finally
-                                                {
-                                                    if (!handedOff)
-                                                        completeItem();
-                                                }
-                                            });
-                                        }
-                                        else
-                                        {
-                                            BindObjPropsWithContext(pref, fullProps, 550, false, _cachedMgrRef, oppMainTeam, oppClubRef, (vals, ___) =>
+                                                    catch (Exception ex)
+                                                    {
+                                                        handedOff = false;
+                                                        Plugin.WriteLog($"HandleOpposition RAM player[{idx}] error: {ex.Message}");
+                                                        playerJsons[idx] = null;
+                                                    }
+                                                    finally
+                                                    {
+                                                        if (!handedOff)
+                                                            completeItem();
+                                                    }
+                                                });
+                                            }
+                                            else
                                             {
-                                                finishOppositionPlayer(idx, pref, vals, null, completeItem);
-                                            });
-                                        }
-                                    }
+                                                BindObjPropsWithContext(pref, fullProps, 550, false, _cachedMgrRef, oppMainTeam, oppClubRef, (vals, ___) =>
+                                                {
+                                                    finishOppositionPlayer(idx, pref, vals, null, completeItem);
+                                                });
+                                            }
+                                        },
+                                        null);
                                 }
                                 catch (Exception ex)
                                 {
@@ -19450,188 +19850,215 @@ namespace FM27StudioBridge
                         tcs.TrySetResult("{\"ok\":false,\"error\":\"Request timed out\"}");
                         return;
                     }
-                    try
+
+                    // [v6.3.3] Single-flight coalescing for /api/status (avoids duplicate 24-prop SI.Bindable waves)
+                    if (path == "/" || path == "/status" || path == "/api/status")
                     {
-                        if (IsMutatingEndpointPath(path))
+                        HandleStatusCoalesced(isCancelled, res => tcs.TrySetResult(res));
+                        return;
+                    }
+
+                    Action<Action> executeRoute = releaseRead =>
+                    {
+                        Action<string> done = res =>
                         {
-                            if (_readOnlyMode)
-                            {
-                                tcs.TrySetResult(ReadOnlyModeErrorJson);
-                                return;
-                            }
-                            if (!TryCheckWriteSaveGuid(body, out string saveGuidErr))
-                            {
-                                tcs.TrySetResult(saveGuidErr);
-                                return;
-                            }
+                            releaseRead?.Invoke();
+                            tcs.TrySetResult(res);
+                        };
+
+                        if (isCancelled())
+                        {
+                            done("{\"ok\":false,\"code\":\"cancelled\",\"error\":\"Request cancelled\"}");
+                            return;
                         }
 
-                        switch (path)
+                        try
                         {
-                            case "/":
-                            case "/status":
-                            case "/api/status":
-                                HandleStatus(res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/teams":
-                                HandleTeams(qs["refKey"] ?? qs["clubRefKey"], res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/squad":
-                                int? teamIdx = int.TryParse(qs["teamIndex"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int ti) ? ti : (int?)null;
-                                HandleSquad(teamIdx, qs["scope"] ?? "first", qs["clubRefKey"], res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/staff":
-                                HandleStaff(qs["clubRefKey"] ?? qs["refKey"], res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/nations":
-                                HandleNations(res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/viewed":
-                                HandleViewed(res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/entity":
-                                HandleLoadEntity(qs["target"] ?? "club", qs["refKey"], qs["sections"] ?? "all", isCancelled, res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/scan":
-                                int start = int.TryParse(qs["start"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int s) ? s : 0;
-                                int cnt = int.TryParse(qs["count"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int c) ? c : 40;
-                                if (!ParseScoutFilterCriteria(qs, out var scanFilter, out string scanAttrsErr))
+                            if (IsMutatingEndpointPath(path))
+                            {
+                                if (_readOnlyMode)
                                 {
-                                    tcs.TrySetResult($"{{\"ok\":false,\"error\":{MiniJson.Esc(scanAttrsErr)},\"items\":[]}}");
-                                    break;
+                                    done(ReadOnlyModeErrorJson);
+                                    return;
                                 }
-                                HandleScan(qs["type"] ?? "person", start, cnt, scanFilter, res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/scout":
-                                if (!ParseScoutFilterCriteria(qs, out var scoutFilter, out string scoutAttrsErr))
+                                if (!TryCheckWriteSaveGuid(body, out string saveGuidErr))
                                 {
-                                    tcs.TrySetResult($"{{\"ok\":false,\"error\":{MiniJson.Esc(scoutAttrsErr)},\"type\":\"person\",\"smart\":true,\"scanned\":0,\"eliteClubsScanned\":0,\"bandsScanned\":0,\"start\":0,\"count\":0,\"items\":[]}}");
-                                    break;
+                                    done(saveGuidErr);
+                                    return;
                                 }
-                                int? scoutLimitRaw = int.TryParse(qs["limit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int scl) ? scl : (int?)null;
-                                int scoutLimit = SmartScoutHelper.ClampLimit(scoutLimitRaw);
-                                HandleSmartScout(scoutFilter, scoutLimit, isCancelled, res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/search":
-                                int lim = int.TryParse(qs["limit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int l) ? l : 60;
-                                HandleSearch(qs["q"] ?? qs["query"] ?? "", lim, isCancelled, res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/db-search":
-                                if (!int.TryParse(qs["tableType"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int dbTt))
-                                {
-                                    tcs.TrySetResult("{\"ok\":false,\"error\":\"Missing or invalid 'tableType' query parameter\",\"count\":0,\"results\":[]}");
+                            }
+
+                            switch (path)
+                            {
+                                case "/api/teams":
+                                    HandleTeams(qs["refKey"] ?? qs["clubRefKey"], done);
                                     break;
-                                }
-                                int dbLim = int.TryParse(qs["limit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int dl) ? dl : 40;
-                                HandleDbSearch(dbTt, qs["q"] ?? qs["query"] ?? "", dbLim, isCancelled, res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/table":
-                                HandleTable(qs["id"] ?? qs["tableId"], isCancelled, res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/table/row":
-                                HandleTableRow(body, res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/field/meta":
-                                HandleFieldMeta(qs["id"] ?? qs["fieldId"], res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/field/optional":
-                                HandleFieldOptional(body, res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/field/set":
-                                HandleSetField(body, res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/field/set-record":
-                                HandleSetFieldRecord(body, res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/fields/batch":
-                                HandleBatchFields(body, res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/action":
-                                HandleAction(body, res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/event":
-                                HandleEvent(body, res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/move":
-                                HandleMove(body, res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/swap":
-                                HandleSwap(body, res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/person/stats":
-                                HandlePersonStats(qs["refKey"], qs["target"], res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/youth-intake":
-                                HandleYouthIntake(qs["refKey"] ?? qs["clubRefKey"], res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/shortlists":
-                                int? slIdx = int.TryParse(qs["index"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int sli) ? sli : (int?)null;
-                                HandleShortlists(qs["kind"] ?? "player", slIdx, isCancelled, res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/club/audit":
-                                HandleClubAudit(qs["clubRefKey"] ?? qs["refKey"], res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/similar":
-                                int? simMaxAge = int.TryParse(qs["maxAge"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int sma) ? sma : (int?)null;
-                                int? simMinPa = int.TryParse(qs["minPa"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int smpa) ? smpa : (int?)null;
-                                bool simFree = ScoutFilterHelper.ParseBoolFlag(qs["freeAgent"]);
-                                int? simContractMonths = int.TryParse(qs["contractMonths"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int scm) ? scm : (int?)null;
-                                int? simLimit = int.TryParse(qs["limit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int slm) ? slm : (int?)null;
-                                int? simScanLimit = int.TryParse(qs["scanLimit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int ssl) ? ssl : (int?)null;
-                                int? simStart = int.TryParse(qs["start"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int sst) ? sst : (int?)null;
-                                HandleSimilar(qs["refKey"], simMaxAge, simMinPa, simFree, simContractMonths, simLimit, simScanLimit, simStart, isCancelled, res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/opposition":
-                                HandleOpposition(qs["clubRefKey"] ?? qs["refKey"], res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/bargains":
-                                int bMaxAge = int.TryParse(qs["maxAge"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int bma) ? bma : 32;
-                                int bMinPa = int.TryParse(qs["minPa"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int bmp) ? bmp : 135;
-                                long bMaxFee = long.TryParse(qs["maxFee"], NumberStyles.Integer, CultureInfo.InvariantCulture, out long bmf) ? bmf : 0L;
-                                int bMonths = int.TryParse(qs["contractMonths"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int bcm) ? bcm : 12;
-                                int bLim = int.TryParse(qs["limit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int blm) ? blm : 60;
-                                HandleBargains(qs["mode"] ?? "all", bMaxAge, bMinPa, bMaxFee, bMonths, bLim, isCancelled, res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/db-tables":
-                                HandleExtendedDbTables(res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/tactics":
-                                HandleTactics(qs["clubRefKey"] ?? qs["refKey"], res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/datahub":
-                                HandleDataHub(qs["clubRefKey"] ?? qs["refKey"], res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/match/live":
-                                HandleLiveMatch(res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/finances":
-                                HandleFinances(qs["clubRefKey"] ?? qs["refKey"], res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/dynamics":
-                                HandleDynamics(qs["clubRefKey"] ?? qs["refKey"], res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/fixtures":
-                                int fixLim = int.TryParse(qs["limit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int fl) ? fl : 15;
-                                HandleFixtures(qs["clubRefKey"] ?? qs["refKey"], fixLim, res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/image/status":
-                                HandleImageStatus(res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/ram/diag":
-                                HandleRamDiag(res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/ram/reset":
-                                HandleRamReset(res => tcs.TrySetResult(res));
-                                break;
-                            case "/api/ram/batch":
-                                HandleRamBatch(body, res => tcs.TrySetResult(res));
-                                break;
-                            default:
-                                tcs.TrySetResult("{\"ok\":false,\"error\":\"Unknown endpoint\"}");
-                                break;
+                                case "/api/squad":
+                                    int? teamIdx = int.TryParse(qs["teamIndex"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int ti) ? ti : (int?)null;
+                                    HandleSquad(teamIdx, qs["scope"] ?? "first", qs["clubRefKey"], done);
+                                    break;
+                                case "/api/staff":
+                                    HandleStaff(qs["clubRefKey"] ?? qs["refKey"], done);
+                                    break;
+                                case "/api/nations":
+                                    HandleNations(done);
+                                    break;
+                                case "/api/viewed":
+                                    HandleViewed(done);
+                                    break;
+                                case "/api/entity":
+                                    HandleLoadEntity(qs["target"] ?? "club", qs["refKey"], qs["sections"] ?? "all", isCancelled, done);
+                                    break;
+                                case "/api/scan":
+                                    int start = int.TryParse(qs["start"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int s) ? s : 0;
+                                    int cnt = int.TryParse(qs["count"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int c) ? c : 40;
+                                    if (!ParseScoutFilterCriteria(qs, out var scanFilter, out string scanAttrsErr))
+                                    {
+                                        done($"{{\"ok\":false,\"error\":{MiniJson.Esc(scanAttrsErr)},\"items\":[]}}");
+                                        break;
+                                    }
+                                    HandleScan(qs["type"] ?? "person", start, cnt, scanFilter, done);
+                                    break;
+                                case "/api/scout":
+                                    if (!ParseScoutFilterCriteria(qs, out var scoutFilter, out string scoutAttrsErr))
+                                    {
+                                        done($"{{\"ok\":false,\"error\":{MiniJson.Esc(scoutAttrsErr)},\"type\":\"person\",\"smart\":true,\"scanned\":0,\"eliteClubsScanned\":0,\"bandsScanned\":0,\"start\":0,\"count\":0,\"items\":[]}}");
+                                        break;
+                                    }
+                                    int? scoutLimitRaw = int.TryParse(qs["limit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int scl) ? scl : (int?)null;
+                                    int scoutLimit = SmartScoutHelper.ClampLimit(scoutLimitRaw);
+                                    HandleSmartScout(scoutFilter, scoutLimit, isCancelled, done);
+                                    break;
+                                case "/api/search":
+                                    int lim = int.TryParse(qs["limit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int l) ? l : 60;
+                                    HandleSearch(qs["q"] ?? qs["query"] ?? "", lim, isCancelled, done);
+                                    break;
+                                case "/api/db-search":
+                                    if (!int.TryParse(qs["tableType"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int dbTt))
+                                    {
+                                        done("{\"ok\":false,\"error\":\"Missing or invalid 'tableType' query parameter\",\"count\":0,\"results\":[]}");
+                                        break;
+                                    }
+                                    int dbLim = int.TryParse(qs["limit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int dl) ? dl : 40;
+                                    HandleDbSearch(dbTt, qs["q"] ?? qs["query"] ?? "", dbLim, isCancelled, done);
+                                    break;
+                                case "/api/table":
+                                    HandleTable(qs["id"] ?? qs["tableId"], isCancelled, done);
+                                    break;
+                                case "/api/table/row":
+                                    HandleTableRow(body, done);
+                                    break;
+                                case "/api/field/meta":
+                                    HandleFieldMeta(qs["id"] ?? qs["fieldId"], done);
+                                    break;
+                                case "/api/field/optional":
+                                    HandleFieldOptional(body, done);
+                                    break;
+                                case "/api/field/set":
+                                    HandleSetField(body, done);
+                                    break;
+                                case "/api/field/set-record":
+                                    HandleSetFieldRecord(body, done);
+                                    break;
+                                case "/api/fields/batch":
+                                    HandleBatchFields(body, done);
+                                    break;
+                                case "/api/action":
+                                    HandleAction(body, done);
+                                    break;
+                                case "/api/event":
+                                    HandleEvent(body, done);
+                                    break;
+                                case "/api/move":
+                                    HandleMove(body, done);
+                                    break;
+                                case "/api/swap":
+                                    HandleSwap(body, done);
+                                    break;
+                                case "/api/person/stats":
+                                    HandlePersonStats(qs["refKey"], qs["target"], done);
+                                    break;
+                                case "/api/youth-intake":
+                                    HandleYouthIntake(qs["refKey"] ?? qs["clubRefKey"], done);
+                                    break;
+                                case "/api/shortlists":
+                                    int? slIdx = int.TryParse(qs["index"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int sli) ? sli : (int?)null;
+                                    HandleShortlists(qs["kind"] ?? "player", slIdx, isCancelled, done);
+                                    break;
+                                case "/api/club/audit":
+                                    HandleClubAudit(qs["clubRefKey"] ?? qs["refKey"], done);
+                                    break;
+                                case "/api/similar":
+                                    int? simMaxAge = int.TryParse(qs["maxAge"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int sma) ? sma : (int?)null;
+                                    int? simMinPa = int.TryParse(qs["minPa"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int smpa) ? smpa : (int?)null;
+                                    bool simFree = ScoutFilterHelper.ParseBoolFlag(qs["freeAgent"]);
+                                    int? simContractMonths = int.TryParse(qs["contractMonths"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int scm) ? scm : (int?)null;
+                                    int? simLimit = int.TryParse(qs["limit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int slm) ? slm : (int?)null;
+                                    int? simScanLimit = int.TryParse(qs["scanLimit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int ssl) ? ssl : (int?)null;
+                                    int? simStart = int.TryParse(qs["start"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int sst) ? sst : (int?)null;
+                                    HandleSimilar(qs["refKey"], simMaxAge, simMinPa, simFree, simContractMonths, simLimit, simScanLimit, simStart, isCancelled, done);
+                                    break;
+                                case "/api/opposition":
+                                    HandleOpposition(qs["clubRefKey"] ?? qs["refKey"], done);
+                                    break;
+                                case "/api/bargains":
+                                    int bMaxAge = int.TryParse(qs["maxAge"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int bma) ? bma : 32;
+                                    int bMinPa = int.TryParse(qs["minPa"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int bmp) ? bmp : 135;
+                                    long bMaxFee = long.TryParse(qs["maxFee"], NumberStyles.Integer, CultureInfo.InvariantCulture, out long bmf) ? bmf : 0L;
+                                    int bMonths = int.TryParse(qs["contractMonths"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int bcm) ? bcm : 12;
+                                    int bLim = int.TryParse(qs["limit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int blm) ? blm : 60;
+                                    HandleBargains(qs["mode"] ?? "all", bMaxAge, bMinPa, bMaxFee, bMonths, bLim, isCancelled, done);
+                                    break;
+                                case "/api/db-tables":
+                                    HandleExtendedDbTables(done);
+                                    break;
+                                case "/api/tactics":
+                                    HandleTactics(qs["clubRefKey"] ?? qs["refKey"], done);
+                                    break;
+                                case "/api/datahub":
+                                    HandleDataHub(qs["clubRefKey"] ?? qs["refKey"], done);
+                                    break;
+                                case "/api/match/live":
+                                    HandleLiveMatch(done);
+                                    break;
+                                case "/api/finances":
+                                    HandleFinances(qs["clubRefKey"] ?? qs["refKey"], done);
+                                    break;
+                                case "/api/dynamics":
+                                    HandleDynamics(qs["clubRefKey"] ?? qs["refKey"], done);
+                                    break;
+                                case "/api/fixtures":
+                                    int fixLim = int.TryParse(qs["limit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int fl) ? fl : 15;
+                                    HandleFixtures(qs["clubRefKey"] ?? qs["refKey"], fixLim, done);
+                                    break;
+                                case "/api/image/status":
+                                    HandleImageStatus(done);
+                                    break;
+                                case "/api/ram/diag":
+                                    HandleRamDiag(done);
+                                    break;
+                                case "/api/ram/reset":
+                                    HandleRamReset(done);
+                                    break;
+                                case "/api/ram/batch":
+                                    HandleRamBatch(body, done);
+                                    break;
+                                default:
+                                    done("{\"ok\":false,\"error\":\"Unknown endpoint\"}");
+                                    break;
+                            }
                         }
+                        catch (Exception ex) { done($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)}}}"); }
+                    };
+
+                    if (IsNativeReadEndpointPath(path) && _nativeReadGate != null)
+                    {
+                        _nativeReadGate.Enqueue(isCancelled, executeRoute, abortedJson => tcs.TrySetResult(abortedJson));
                     }
-                    catch (Exception ex) { tcs.TrySetResult($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)}}}"); }
+                    else
+                    {
+                        executeRoute(null);
+                    }
                 });
 
                 string resp;

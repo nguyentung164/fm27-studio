@@ -107,6 +107,7 @@ namespace BridgeTests
             TestV630CircuitBreakerQuarantineAndRamReaders();
             TestV631FortressSafetyGuards();
             TestV632StaffAndOppositionRamReaders();
+            TestV633NativeReadGateAndBoundedWindow();
             TestGamePluginRealPeSelfResolution();
 
             Console.WriteLine($"BridgeTests summary: {_passed} passed, {_failed} failed (total {_passed + _failed})");
@@ -122,7 +123,7 @@ namespace BridgeTests
 
         private static void TestPluginVersionAndCapabilities()
         {
-            Equal("6.3.2", Plugin.BridgeVersion, "Plugin.BridgeVersion is 6.3.2");
+            Equal("6.3.3", Plugin.BridgeVersion, "Plugin.BridgeVersion is 6.3.3");
             Check(Plugin.BridgeCapabilities.Contains("multi_write_refresh"), "Capabilities include multi_write_refresh");
             Check(Plugin.BridgeCapabilities.Contains("turbo_write_refresh"), "Capabilities include turbo_write_refresh");
             Check(Plugin.BridgeCapabilities.Contains("hybrid_ram_turbo"), "Capabilities include hybrid_ram_turbo");
@@ -132,6 +133,8 @@ namespace BridgeTests
             Check(Plugin.BridgeCapabilities.Contains("ram_dynamics_read"), "Capabilities include ram_dynamics_read");
             Check(Plugin.BridgeCapabilities.Contains("ram_staff_read"), "Capabilities include ram_staff_read");
             Check(Plugin.BridgeCapabilities.Contains("ram_opposition_read"), "Capabilities include ram_opposition_read");
+            Check(Plugin.BridgeCapabilities.Contains("native_read_gate"), "Capabilities include native_read_gate");
+            Check(Plugin.BridgeCapabilities.Contains("bindable_window_throttle"), "Capabilities include bindable_window_throttle");
             Check(Plugin.BridgeCapabilities.Contains("ram_circuit_breaker"), "Capabilities include ram_circuit_breaker");
             Check(Plugin.BridgeCapabilities.Contains("cooperative_cancel"), "Capabilities include cooperative_cancel");
             Check(Plugin.BridgeCapabilities.Contains("bridge_logs"), "Capabilities include bridge_logs");
@@ -2746,6 +2749,154 @@ namespace BridgeTests
             Equal(14, mgrSnap.WorkingWithYoungsters, "Human Manager RAM Youngsters");
 
             Check(!engine.TryReadStaffCoachingRam(1, 910001, out _), "TryReadStaffCoachingRam rejects ActualPlayer (clean Native fallback)");
+        }
+
+        private static void TestV633NativeReadGateAndBoundedWindow()
+        {
+            // 1. Route classification: Native Bindable reads are gated; RAM-only & mutating routes are NOT gated
+            Check(BridgeController.IsNativeReadEndpointPath("/api/staff"), "/api/staff is Native read gated");
+            Check(BridgeController.IsNativeReadEndpointPath("/api/opposition"), "/api/opposition is Native read gated");
+            Check(BridgeController.IsNativeReadEndpointPath("/api/squad"), "/api/squad is Native read gated");
+            Check(BridgeController.IsNativeReadEndpointPath("/api/scout"), "/api/scout is Native read gated");
+            Check(BridgeController.IsNativeReadEndpointPath("/api/entity"), "/api/entity is Native read gated");
+            Check(!BridgeController.IsNativeReadEndpointPath("/api/ram/batch"), "/api/ram/batch bypasses Native read gate");
+            Check(!BridgeController.IsNativeReadEndpointPath("/api/ram/diag"), "/api/ram/diag bypasses Native read gate");
+            Check(!BridgeController.IsNativeReadEndpointPath("/api/safety"), "/api/safety bypasses Native read gate");
+            Check(!BridgeController.IsNativeReadEndpointPath("/api/field/set"), "/api/field/set bypasses Native read gate");
+
+            // 2. Strict single-flight FIFO, cancel drop, queue cap, idempotent double-release, exception recovery & watchdog
+            var deferredDispatches = new Queue<Action>();
+            var pendingWatchdogs = new List<(Action fire, bool cancelled)>();
+            var gate = new NativeReadConcurrencyGate(
+                maxQueued: 3,
+                watchdogMs: 5000,
+                dispatchNext: act => deferredDispatches.Enqueue(act),
+                scheduleWatchdog: (_, cb) =>
+                {
+                    int idx = pendingWatchdogs.Count;
+                    pendingWatchdogs.Add((cb, false));
+                    return () =>
+                    {
+                        var entry = pendingWatchdogs[idx];
+                        pendingWatchdogs[idx] = (entry.fire, true);
+                    };
+                });
+
+            var order = new List<string>();
+            Action activeRelease = null;
+            int activeNow = 0;
+            int maxActive = 0;
+
+            Action<string, Func<bool>, Action<string>> submit = (label, isCan, onAb) =>
+            {
+                gate.Enqueue(
+                    isCan,
+                    rel =>
+                    {
+                        activeNow++;
+                        if (activeNow > maxActive) maxActive = activeNow;
+                        order.Add("start:" + label);
+                        activeRelease = () =>
+                        {
+                            activeNow--;
+                            rel();
+                        };
+                    },
+                    onAb);
+            };
+
+            bool cancelled2 = false;
+            string aborted2 = null;
+            string aborted5 = null;
+
+            // Item 1 starts immediately
+            submit("r1", () => false, null);
+            Check(gate.IsBusy && gate.QueuedCount == 0, "r1 active, queue empty");
+            Equal(1, maxActive, "maxActive == 1 after r1");
+
+            // Items 2, 3, 4 fill queue (maxQueued = 3)
+            submit("r2", () => cancelled2, s => aborted2 = s);
+            submit("r3", () => false, null);
+            submit("r4", () => false, null);
+            Equal(3, gate.QueuedCount, "3 items queued behind r1");
+
+            // Item 5 exceeds maxQueued -> rejected with bridge_busy immediately!
+            submit("r5", () => false, s => aborted5 = s);
+            Check(aborted5 != null && aborted5.Contains("bridge_busy"), "5th item rejected with bridge_busy");
+            Equal(1L, gate.RejectedBusy, "RejectedBusy == 1");
+
+            // Cancel r2 while queued -> must be skipped in 0ms without starting when r1 finishes!
+            cancelled2 = true;
+            var r1Rel = activeRelease;
+            r1Rel();
+            // Idempotent double-release must NOT dispatch a second concurrent item!
+            r1Rel();
+            Check(aborted2 != null && aborted2.Contains("cancelled"), "Cancelled r2 aborted without starting");
+            Equal(1L, gate.DroppedCancelled, "DroppedCancelled == 1");
+            Equal(1, deferredDispatches.Count, "Exactly 1 next item (r3) dispatched to next frame despite double-release");
+
+            // Run r3 -> finishes cleanly -> dispatches r4
+            deferredDispatches.Dequeue()();
+            Equal("start:r3", order[order.Count - 1], "r3 started next in FIFO order");
+            activeRelease();
+            Equal(1, deferredDispatches.Count, "r4 dispatched after r3");
+
+            // Run r4 -> simulate stalled handler released by watchdog!
+            deferredDispatches.Dequeue()();
+            Equal("start:r4", order[order.Count - 1], "r4 started");
+            var lastWd = pendingWatchdogs[pendingWatchdogs.Count - 1];
+            Check(!lastWd.cancelled, "r4 watchdog is active");
+            lastWd.fire();
+            Equal(1L, gate.WatchdogReleases, "Watchdog released stalled r4");
+            Check(!gate.IsBusy && gate.QueuedCount == 0, "Gate idle after r4 watchdog release");
+            Equal(1, maxActive, "Concurrency NEVER exceeded 1 across entire lifecycle");
+
+            // Exception inside handler must NOT jam the gate
+            string exResp = null;
+            gate.Enqueue(() => false, _ => throw new InvalidOperationException("boom"), s => exResp = s);
+            Check(exResp != null && exResp.Contains("boom"), "Exception reported via onAborted");
+            Check(!gate.IsBusy, "Gate released cleanly after handler exception");
+
+            // 3. BoundedAsyncWindow: 120 items with window=12 -> peak concurrency strictly <= 12 & all 120 finish!
+            int winActive = 0;
+            int winPeak = 0;
+            int winDoneCount = 0;
+            bool allFinished = false;
+            var pendingDoneCbs = new Queue<Action>();
+
+            BoundedAsyncWindow.Run(
+                120,
+                12,
+                (idx, done) =>
+                {
+                    winActive++;
+                    if (winActive > winPeak) winPeak = winActive;
+                    pendingDoneCbs.Enqueue(() =>
+                    {
+                        winActive--;
+                        winDoneCount++;
+                        done();
+                    });
+                },
+                () => allFinished = true);
+
+            Equal(12, winPeak, "BoundedAsyncWindow starts exactly 12 items initially");
+            Equal(12, pendingDoneCbs.Count, "12 callbacks pending");
+            Check(!allFinished, "Not finished while items pending");
+
+            while (pendingDoneCbs.Count > 0)
+                pendingDoneCbs.Dequeue()();
+
+            Equal(12, winPeak, "BoundedAsyncWindow peak concurrency NEVER exceeded 12 across 120 items");
+            Equal(120, winDoneCount, "All 120 items completed");
+            Check(allFinished, "onAllDone fired once all 120 completed");
+
+            // Synchronous completion inside startItem (stack-overflow safety check across 500 items!)
+            int syncCount = 0;
+            bool syncAllDone = false;
+            BoundedAsyncWindow.Run(500, 12, (idx, done) => { syncCount++; done(); }, () => syncAllDone = true);
+            Equal(500, syncCount, "BoundedAsyncWindow iterative pump handles 500 sync completions without stack overflow");
+            Check(syncAllDone, "Sync onAllDone fired");
         }
 
         private static void TestGamePluginRealPeSelfResolution()

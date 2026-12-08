@@ -267,7 +267,7 @@ const VaultView = lazy(() =>
 const APP_VERSION =
   typeof __APP_VERSION__ === "string" && __APP_VERSION__.trim()
     ? __APP_VERSION__.trim()
-    : "6.3.2";
+    : "6.3.3";
 
 const RAM_FITNESS_NAME_RX =
   /^(the trang chung|condition|overall condition|do ben tran dau|match sharpness|sharpness|met moi|fatigue|tinh than|morale)$/i;
