@@ -57,6 +57,12 @@ import type {
 } from "./types";
 import { enrichEntity, enrichField } from "./utils/fieldMeta";
 import { validateSafeMoneyValue } from "./utils/appHelpers";
+import {
+  applyRamReadOverlay,
+  assembleRamFastPlayerEntity,
+  buildRamPlayerReadRequests,
+  isRamFastFieldId,
+} from "./utils/ramEntityHydrator";
 import type { BargainMode, BargainsResponse } from "./utils/bargains";
 import type { TacticsResponse } from "./utils/tacticalFit";
 import type { DataHubResponse } from "./utils/dataHub";
@@ -77,12 +83,39 @@ interface FieldNameTemplateEntry {
 }
 
 const FIELD_SCHEMA_STORAGE_KEY = "fm27_field_schema_v2";
-const LIVE_ENTITY_COOLDOWN_MS = 4500;
+// FM27 C++ IGE requires ~4.0s between EventFmxRefreshIgeProperties invocations (measured from request start!)
+const LIVE_ENTITY_COOLDOWN_FROM_START_MS = 4150;
 const entityFieldTemplateCache = new Map<string, FieldNameTemplateEntry[]>();
 let fieldSchemaLoadedFromStorage = false;
+let lastEntityFetchStartedAt = 0;
 let lastEntityFetchFinishedAt = 0;
 let lastEntityFetchDurationMs = 0;
 let entityFetchChain: Promise<void> = Promise.resolve();
+
+export class EntityLoadAbortedError extends Error {
+  constructor() {
+    super("Entity load superseded");
+    this.name = "EntityLoadAbortedError";
+  }
+}
+
+export function isEntityLoadAbortedError(err: unknown): boolean {
+  return err instanceof EntityLoadAbortedError || (err instanceof Error && err.name === "EntityLoadAbortedError");
+}
+
+async function waitCooldownCancellable(
+  waitMs: number,
+  shouldAbort?: () => boolean
+): Promise<boolean> {
+  if (waitMs <= 0) return !(shouldAbort?.() ?? false);
+  const deadline = Date.now() + waitMs;
+  while (true) {
+    if (shouldAbort?.()) return false;
+    const rem = deadline - Date.now();
+    if (rem <= 0) return true;
+    await new Promise((resolve) => setTimeout(resolve, Math.min(80, rem)));
+  }
+}
 
 // [v6.0.5] Bridge multi-write capability tracking & legacy v6.0.4 automatic handle refresh
 let cachedBridgeCapabilities = new Set<string>();
@@ -1009,13 +1042,82 @@ export const bridgeApi = {
     return res;
   },
 
+  loadRamFastPlayer: async (params: {
+    uid: number;
+    refKey: string;
+    name: string;
+  }): Promise<EntityResponse | null> => {
+    if (!bridgeHasRamDirectBatch() || !Number.isFinite(params.uid) || params.uid <= 0) {
+      return null;
+    }
+    try {
+      const requests = buildRamPlayerReadRequests(params.uid, params.refKey);
+      const res = await bridgeApi.ramDirectBatch(requests);
+      const entity = assembleRamFastPlayerEntity({
+        uid: params.uid,
+        refKey: params.refKey,
+        name: params.name,
+        results: res.results,
+      });
+      if (!entity) return null;
+      registerLoadedEntityFieldMap(entity, "details");
+      return entity;
+    } catch {
+      return null;
+    }
+  },
+
+  syncEntityRamFields: async (
+    entity: EntityResponse
+  ): Promise<EntityResponse> => {
+    if (
+      !bridgeHasRamDirectBatch() ||
+      entity.kind !== "person" ||
+      !Number.isFinite(entity.uid) ||
+      entity.uid <= 0 ||
+      !Array.isArray(entity.fields) ||
+      entity.fields.length === 0
+    ) {
+      return entity;
+    }
+    const readEdits: RamDirectBatchEdit[] = [];
+    for (const f of entity.fields) {
+      if (f.kind !== "number" || !f.name) continue;
+      readEdits.push({
+        key: f.id,
+        refKey: entity.refKey,
+        uid: Math.trunc(entity.uid),
+        sectionGroup: normalizeRamSectionGroupForMeta({
+          refKey: entity.refKey,
+          group: f.group,
+          path: f.path,
+        }),
+        path: f.path ?? "",
+        name: f.name,
+        value: "",
+        mode: "read",
+      });
+    }
+    if (readEdits.length === 0) return entity;
+    try {
+      const res = await bridgeApi.ramDirectBatch(readEdits);
+      return applyRamReadOverlay(entity, res.results);
+    } catch {
+      return entity;
+    }
+  },
+
   loadEntity: async (params: {
     target?: string;
     refKey?: string;
     sections?: string;
     skipCooldown?: boolean;
+    shouldAbort?: () => boolean;
   }): Promise<EntityResponse> => {
     return runSerializedEntityFetch(async () => {
+      if (params.shouldAbort?.()) {
+        throw new EntityLoadAbortedError();
+      }
       const usedSections = params.sections ?? "details";
       const qs = new URLSearchParams();
       if (params.target) qs.set("target", params.target);
@@ -1023,25 +1125,33 @@ export const bridgeApi = {
       // Default to "details" (Sections) — avoids Bridge v1.0.0's duplicate walks & dropped GK attrs and doubles speed
       qs.set("sections", usedSections);
 
-      // FM27 C++ IGE teardown guard: consecutive live /api/entity calls within ~3.8s
-      // return empty field names across all sections (including dynamically-ordered
-      // Vị trí / Thể lực / Chi tiết). Wait out only the remaining cooldown window
-      // before issuing the next live request so FM27 returns 100% genuine labels on
-      // the first call without ever resetting its cooldown timer.
+      // FM27 C++ IGE teardown guard: consecutive EventFmxRefreshIgeProperties calls within ~4.0s
+      // from the start of the previous IGE load return blank field names or null EditorReference.
+      // Measure from start time (not finish!) and poll shouldAbort every 80ms so switching players
+      // cancels queued waits in <80ms without ever holding the queue hostage.
       if (
         !params.skipCooldown &&
-        lastEntityFetchFinishedAt > 0 &&
+        lastEntityFetchStartedAt > 0 &&
         lastEntityFetchDurationMs >= 100
       ) {
-        const elapsed = Date.now() - lastEntityFetchFinishedAt;
-        if (elapsed < LIVE_ENTITY_COOLDOWN_MS) {
-          await new Promise((resolve) =>
-            setTimeout(resolve, LIVE_ENTITY_COOLDOWN_MS - elapsed)
+        const elapsedSinceStart = Date.now() - lastEntityFetchStartedAt;
+        if (elapsedSinceStart < LIVE_ENTITY_COOLDOWN_FROM_START_MS) {
+          const okToContinue = await waitCooldownCancellable(
+            LIVE_ENTITY_COOLDOWN_FROM_START_MS - elapsedSinceStart,
+            params.shouldAbort
           );
+          if (!okToContinue) {
+            throw new EntityLoadAbortedError();
+          }
         }
       }
 
+      if (params.shouldAbort?.()) {
+        throw new EntityLoadAbortedError();
+      }
+
       const fetchStart = Date.now();
+      lastEntityFetchStartedAt = fetchStart;
       const raw = await fetchJson<RawEntityResponse>(
         `/api/entity?${qs.toString()}`
       );
@@ -1050,7 +1160,7 @@ export const bridgeApi = {
       if (raw.error) throw new Error(raw.error);
 
       let hydrated = hydrateUnnamedEntityFields(raw);
-      const retryDelays = [4600, 5600];
+      const retryDelays = [4200, 5200];
       for (const delayMs of retryDelays) {
         const totalFields = Array.isArray(hydrated.raw.fields)
           ? hydrated.raw.fields.length
@@ -1062,8 +1172,12 @@ export const bridgeApi = {
         ) {
           break;
         }
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        const okToRetry = await waitCooldownCancellable(delayMs, params.shouldAbort);
+        if (!okToRetry) {
+          throw new EntityLoadAbortedError();
+        }
         const retryStart = Date.now();
+        lastEntityFetchStartedAt = retryStart;
         const retryRaw = await fetchJson<RawEntityResponse>(
           `/api/entity?${qs.toString()}`
         );
@@ -1365,6 +1479,55 @@ export const bridgeApi = {
           error: moneyCheck.error,
         };
       }
+    }
+
+    // [v6.3.4] Instant RAM-Fast field direct write (1ms!) while background IGE sync is still running
+    if (isRamFastFieldId(liveId) && meta) {
+      const trimmedValue = String(value).trim();
+      if (
+        bridgeHasRamDirectBatch() &&
+        meta.refKey?.startsWith("p_") &&
+        meta.name &&
+        /^[+-]?\d+$/.test(trimmedValue)
+      ) {
+        const ramRes = await bridgeApi.ramDirectBatch([
+          {
+            key: id,
+            refKey: meta.refKey,
+            uid: inferPersonUidFromRefKey(meta.refKey, meta.uid),
+            sectionGroup: normalizeRamSectionGroupForMeta(meta),
+            path: meta.path,
+            name: meta.name,
+            value: trimmedValue,
+            mode: "set",
+          },
+        ]);
+        const item =
+          ramRes.results.find((r) => r.key === id) ?? ramRes.results[0];
+        if (item?.ok && (item.written || item.skipped)) {
+          writtenRefKeysSinceLoad.add(meta.refKey);
+          return {
+            ok: true,
+            id,
+            value: item.value || trimmedValue,
+            displayValue: item.displayValue || item.value || trimmedValue,
+          };
+        }
+        return {
+          ok: false,
+          id,
+          code: item?.code || "ram_write_failed",
+          error:
+            item?.error ||
+            "Không thể ghi nhanh RAM — đợi đồng bộ xong Hồ sơ FM27 rồi thử lại.",
+        };
+      }
+      return {
+        ok: false,
+        id,
+        code: "syncing_details",
+        error: "Đang hoàn tất đồng bộ hồ sơ từ FM27 — thử lại sau 1–2 giây.",
+      };
     }
 
     // [v6.0.5] Legacy Bridge (< v6.0.5) guard: FM27 C++ invalidates EditorFieldReference

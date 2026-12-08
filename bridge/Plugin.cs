@@ -12325,7 +12325,8 @@ namespace FM27StudioBridge
                     var scope = new BindingScope();
                     var session = new EntitySession(sessionId, initialCanonicalId, scope)
                     {
-                        OwnerRef = ownerRef
+                        OwnerRef = ownerRef,
+                        Category = cat
                     };
                     onSessionCreated(session);
 
@@ -12646,7 +12647,10 @@ namespace FM27StudioBridge
                         OwnerSession = session
                     };
 
-                    if (colRefs.Count == 0)
+                    // For Person entities (players & staff), table columns are loaded on-demand by /api/table;
+                    // skipping eager ~80 transient colRefs[ci].Name binds trims ~250-350ms from every player load
+                    // while preserving Club table column classification for FinancesModule!
+                    if (colRefs.Count == 0 || session.Category == EntityCategory.Person)
                     {
                         tablesBag.Add(rec);
                         return;

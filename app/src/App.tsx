@@ -53,10 +53,15 @@ import {
   bridgeHasRamDirectBatch,
   DEFAULT_SETTINGS,
   desktopApi,
+  isEntityLoadAbortedError,
   partitionRamBatchResults,
   resolveFreezeRamBatchMode,
   setClientReadOnlyMode,
 } from "./api";
+import {
+  isRamFastFieldId,
+  remapDraftsByStableKey,
+} from "./utils/ramEntityHydrator";
 import type {
   ChangeConfirmItem,
   ChangeConfirmProgressReporter,
@@ -647,6 +652,7 @@ export default function App() {
     string | undefined
   >(undefined);
   const [loadingEntity, setLoadingEntity] = useState(false);
+  const [syncingEntityDetails, setSyncingEntityDetails] = useState(false);
   const [applying, setApplying] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [draftUndoStack, setDraftUndoStack] = useState<
@@ -706,6 +712,9 @@ export default function App() {
 
   // Guards & Live Refs (zero stale closures, zero race conditions)
   const entityRequestSeq = useRef(0);
+  // 8-slot LRU client entity cache (matches Bridge's MaxActiveSessions = 8 for 0ms revisits)
+  const entityLruCacheRef = useRef<Map<string, EntityResponse>>(new Map());
+  const entityLruScopeRef = useRef<string>("");
   const squadRequestSeqRef = useRef(0);
   const firstTeamRequestSeqRef = useRef(0);
   const teamsRequestSeqRef = useRef(0);
@@ -813,6 +822,7 @@ export default function App() {
   } = useAnalyticsCache(statusRef);
 
   const bumpCompareCache = useCallback(() => {
+    entityLruCacheRef.current.clear();
     setCompareCacheVersion((v) => v + 1);
   }, []);
 
@@ -1529,6 +1539,9 @@ export default function App() {
 
           // Clean slate when switching to a different FM27 save
           entityRequestSeq.current += 1;
+          entityLruCacheRef.current.clear();
+          entityLruScopeRef.current = "";
+          setSyncingEntityDetails(false);
           squadRequestSeqRef.current += 1;
           firstTeamRequestSeqRef.current += 1;
           teamsRequestSeqRef.current += 1;
@@ -3186,12 +3199,72 @@ export default function App() {
   // Entity Loader (Monotonic Request Sequence Guard + Exclusive Bridge Job)
   // =========================================================================
 
+  const getEntityCacheScope = useCallback((): string => {
+    const st = statusRef.current;
+    return `${st?.saveGuid ?? 0}::${st?.gameDate ?? ""}`;
+  }, []);
+
+  const getCachedFullEntity = useCallback(
+    (refKey?: string): EntityResponse | null => {
+      if (!refKey) return null;
+      const scope = getEntityCacheScope();
+      if (entityLruScopeRef.current !== scope) {
+        entityLruCacheRef.current.clear();
+        entityLruScopeRef.current = scope;
+        return null;
+      }
+      const hit = entityLruCacheRef.current.get(refKey);
+      if (!hit) return null;
+      // Refresh LRU recency
+      entityLruCacheRef.current.delete(refKey);
+      entityLruCacheRef.current.set(refKey, hit);
+      return hit;
+    },
+    [getEntityCacheScope]
+  );
+
+  const putCachedFullEntity = useCallback(
+    (ent: EntityResponse | null | undefined): void => {
+      if (!ent || !ent.refKey || !Array.isArray(ent.fields) || ent.fields.length === 0) {
+        return;
+      }
+      // Never cache synthetic RAM-only previews as full IGE entities
+      if (ent.fields.some((f) => isRamFastFieldId(f.id))) return;
+      const scope = getEntityCacheScope();
+      if (entityLruScopeRef.current !== scope) {
+        entityLruCacheRef.current.clear();
+        entityLruScopeRef.current = scope;
+      }
+      entityLruCacheRef.current.delete(ent.refKey);
+      entityLruCacheRef.current.set(ent.refKey, ent);
+      while (entityLruCacheRef.current.size > 8) {
+        const oldestKey = entityLruCacheRef.current.keys().next().value;
+        if (oldestKey === undefined) break;
+        entityLruCacheRef.current.delete(oldestKey);
+      }
+    },
+    [getEntityCacheScope]
+  );
+
+  // Keep the 8-slot LRU cache synced whenever local edits update the open full entity
+  useEffect(() => {
+    if (entity && !entity.fields.some((f) => isRamFastFieldId(f.id))) {
+      putCachedFullEntity(entity);
+    }
+  }, [entity, putCachedFullEntity]);
+
   const loadEntityIntoEditor = useCallback(
     async (
       params: { target?: string; refKey?: string },
       nextTab: NavTab,
       initialSubTab?: string,
-      options?: { bypassDraftGuard?: boolean }
+      options?: {
+        bypassDraftGuard?: boolean;
+        forceReload?: boolean;
+        hintUid?: number;
+        hintName?: string;
+        hintKind?: EntityKind;
+      }
     ) => {
       // Fix [C2]: Centralized unsaved-drafts guard across ALL entry points
       if (!options?.bypassDraftGuard) {
@@ -3213,45 +3286,155 @@ export default function App() {
       setDrafts({});
       draftUndoStackRef.current = [];
       setDraftUndoStack([]);
-      setLoadingEntity(true);
 
-      // Fix [C3]: Route loadEntityIntoEditor through runExclusiveBridgeJob
+      const refKey = params.refKey?.trim();
+      const forceReload = Boolean(options?.forceReload);
+
+      if (forceReload && refKey) {
+        entityLruCacheRef.current.delete(refKey);
+      }
+
+      // Layer 1 (0ms Instant Open): 8-slot LRU Cache hit + silent ~15ms live RAM sync
+      if (!forceReload && refKey) {
+        const cached = getCachedFullEntity(refKey);
+        if (cached) {
+          entityRef.current = cached;
+          setEntity(cached);
+          setLoadingEntity(false);
+          setSyncingEntityDetails(false);
+          activeBridgeEntityUidRef.current = cached.uid;
+          activeBridgeEntityKeyRef.current = `${cached.kind}::${cached.uid}`;
+          editorScopeDirtyRef.current = false;
+          otherEntitiesLoadedSinceEditorRef.current = 0;
+
+          if (cached.kind === "person" && cached.uid > 0 && statusRef.current?.ramTurbo?.ready) {
+            void bridgeApi.syncEntityRamFields(cached).then((ramFresh) => {
+              if (entityRequestSeq.current !== seq) return;
+              if (ramFresh !== cached) {
+                const synced = syncEntitySummary(ramFresh, ramFresh.fields);
+                entityRef.current = synced;
+                setEntity(synced);
+                putCachedFullEntity(synced);
+              }
+            });
+          }
+          return;
+        }
+      }
+
+      // Layer 2 (~20ms Instant RAM-First Player Open): bypasses skeleton & FM27's 4.1s IGE cooldown!
+      const inferredUid =
+        typeof options?.hintUid === "number" && options.hintUid > 0
+          ? Math.trunc(options.hintUid)
+          : refKey
+          ? inferUidFromRefKey(refKey) ?? 0
+          : 0;
+      const isPlayerFastCandidate =
+        !forceReload &&
+        nextTab === "editor" &&
+        Boolean(refKey && /^p_/i.test(refKey)) &&
+        inferredUid > 0 &&
+        (options?.hintKind === undefined || options.hintKind === "person") &&
+        Boolean(statusRef.current?.ramTurbo?.ready) &&
+        bridgeHasRamDirectBatch();
+
+      let ramFastShown = false;
+      if (isPlayerFastCandidate && refKey) {
+        setLoadingEntity(false);
+        setSyncingEntityDetails(true);
+        const hintName = options?.hintName?.trim() || "";
+        const ramFast = await bridgeApi.loadRamFastPlayer({
+          uid: inferredUid,
+          refKey,
+          name: hintName,
+        });
+        if (entityRequestSeq.current !== seq) return;
+        if (ramFast) {
+          const syncedFast = syncEntitySummary(ramFast, ramFast.fields);
+          entityRef.current = syncedFast;
+          setEntity(syncedFast);
+          activeBridgeEntityUidRef.current = syncedFast.uid;
+          activeBridgeEntityKeyRef.current = `${syncedFast.kind}::${syncedFast.uid}`;
+          editorScopeDirtyRef.current = false;
+          otherEntitiesLoadedSinceEditorRef.current = 0;
+          ramFastShown = true;
+        } else {
+          setSyncingEntityDetails(false);
+          setLoadingEntity(true);
+        }
+      } else {
+        setSyncingEntityDetails(false);
+        setLoadingEntity(true);
+      }
+
+      // Layer 3: Full IGE load (background seamless upgrade if ramFastShown, else primary load)
+      // Uses cancellable cooldown sleep so switching players aborts queued waits in <80ms!
       await runExclusiveBridgeJob(async () => {
-        // Skip immediately without firing HTTP call if superseded while queued
         if (entityRequestSeq.current !== seq) return;
         try {
           const res = await bridgeApi.loadEntity({
             ...params,
             sections: "details",
+            shouldAbort: () => entityRequestSeq.current !== seq,
           });
           if (entityRequestSeq.current !== seq) {
             markBackgroundBridgeEntityLoad(res);
             return;
           }
-          const synced = syncEntitySummary(res, res.fields);
+
+          // If RAM-fast preview was shown and user may have written RAM edits while IGE was loading,
+          // overlay fresh live RAM values onto the full IGE response so live edits are never reverted!
+          let finalRes = res;
+          if (ramFastShown && res.kind === "person" && res.uid > 0 && statusRef.current?.ramTurbo?.ready) {
+            finalRes = await bridgeApi.syncEntityRamFields(res);
+            if (entityRequestSeq.current !== seq) {
+              markBackgroundBridgeEntityLoad(res);
+              return;
+            }
+          }
+
+          const synced = syncEntitySummary(finalRes, finalRes.fields);
+
+          // Seamlessly preserve any unsaved drafts the user already started editing on RAM-fast!
+          if (ramFastShown && Object.keys(draftsRef.current).length > 0) {
+            const remapped = remapDraftsByStableKey(
+              entityRef.current,
+              synced,
+              draftsRef.current
+            );
+            draftsRef.current = remapped;
+            setDrafts(remapped);
+          }
+
           entityRef.current = synced;
           setEntity(synced);
+          putCachedFullEntity(synced);
           activeBridgeEntityUidRef.current = synced.uid;
           activeBridgeEntityKeyRef.current = `${synced.kind}::${synced.uid}`;
           editorScopeDirtyRef.current = false;
           otherEntitiesLoadedSinceEditorRef.current = 0;
           void autoCapturePlayerSnapshotIfNeeded(synced);
         } catch (e) {
-          if (entityRequestSeq.current !== seq) return;
-          entityRef.current = null;
-          setEntity(null);
-          activeBridgeEntityUidRef.current = null;
-          activeBridgeEntityKeyRef.current = null;
-          editorScopeDirtyRef.current = false;
-          otherEntitiesLoadedSinceEditorRef.current = 0;
-          pushToast(
-            "Không tải được dữ liệu Editor",
-            e instanceof Error ? e.message : String(e),
-            "error"
-          );
+          if (entityRequestSeq.current !== seq || isEntityLoadAbortedError(e)) {
+            return;
+          }
+          if (!ramFastShown) {
+            entityRef.current = null;
+            setEntity(null);
+            activeBridgeEntityUidRef.current = null;
+            activeBridgeEntityKeyRef.current = null;
+            editorScopeDirtyRef.current = false;
+            otherEntitiesLoadedSinceEditorRef.current = 0;
+            pushToast(
+              "Không tải được dữ liệu Editor",
+              e instanceof Error ? e.message : String(e),
+              "error"
+            );
+          }
         } finally {
           if (entityRequestSeq.current === seq) {
             setLoadingEntity(false);
+            setSyncingEntityDetails(false);
           }
         }
       });
@@ -3260,8 +3443,10 @@ export default function App() {
       autoCapturePlayerSnapshotIfNeeded,
       clearAllInstantTimers,
       confirmDiscardPendingDrafts,
+      getCachedFullEntity,
       markBackgroundBridgeEntityLoad,
       pushToast,
+      putCachedFullEntity,
       runExclusiveBridgeJob,
     ]
   );
@@ -3274,6 +3459,9 @@ export default function App() {
       }
       void loadEntityIntoEditor(params, "editor", undefined, {
         bypassDraftGuard: true,
+        hintUid: p.uid,
+        hintName: p.name,
+        hintKind: "person",
       });
       return true;
     },
@@ -3342,6 +3530,9 @@ export default function App() {
 
       void loadEntityIntoEditor(params, nextTab, undefined, {
         bypassDraftGuard: true,
+        hintUid: effectiveUid,
+        hintName: name,
+        hintKind: kind,
       });
       return true;
     },
@@ -3411,6 +3602,9 @@ export default function App() {
 
       void loadEntityIntoEditor(params, nextTab, undefined, {
         bypassDraftGuard: true,
+        hintUid: viewedUid,
+        hintName: v.name,
+        hintKind: viewedKind,
       });
     } catch (e) {
       pushToast(
@@ -12551,6 +12745,7 @@ export default function App() {
                 connected={isReady}
                 gameDate={status?.gameDate}
                 loading={loadingEntity}
+                syncingDetails={syncingEntityDetails}
                 applying={applying}
                 instantMode={instantMode}
                 drafts={drafts}
@@ -12565,7 +12760,9 @@ export default function App() {
                 onApplyBatch={handleApplyBatch}
                 onDiscardDrafts={handleDiscardDrafts}
                 onReload={() =>
-                  loadEntityIntoEditor(entityParams, tab, editorInitialSubTab)
+                  loadEntityIntoEditor(entityParams, tab, editorInitialSubTab, {
+                    forceReload: true,
+                  })
                 }
                 onRunEntityAction={(
                   action: string,

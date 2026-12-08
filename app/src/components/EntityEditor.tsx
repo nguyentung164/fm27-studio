@@ -114,6 +114,7 @@ import { SimilarPlayersModal } from "./SimilarPlayersModal";
 export interface EntityEditorProps {
   entity: EntityResponse | null;
   loading: boolean;
+  syncingDetails?: boolean;
   applying: boolean;
   instantMode: boolean;
   drafts: Record<string, string>;
@@ -739,6 +740,7 @@ function EditorSkeleton() {
 export const EntityEditor: React.FC<EntityEditorProps> = ({
   entity,
   loading,
+  syncingDetails = false,
   applying,
   instantMode,
   drafts,
@@ -5524,6 +5526,16 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
 
                   <span className="ink-muted tabular-nums">· {entity.fields.length} thuộc tính</span>
 
+                  {syncingDetails && (
+                    <span
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10.5px] font-semibold"
+                      title="Chỉ số, Vị trí và Chỉ số ẩn đã sẵn sàng để sửa ngay qua RAM Turbo — Hồ sơ chi tiết & Bảng đang tự đồng bộ nền"
+                    >
+                      <Loader2 className="w-2.5 h-2.5 animate-spin shrink-0" />
+                      <span>RAM tức thì · Đang nạp Hồ sơ &amp; Bảng...</span>
+                    </span>
+                  )}
+
                   {/* Vault Status Pill & Restore Entity Button */}
                   {activeVaultCount > 0 && (
                     <>
@@ -7443,9 +7455,16 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
           ) : (
             <div className="surface-card rounded-xl py-8 text-center">
               <div className="text-[13px] font-semibold ink-primary">
-                {isSearching
-                  ? `Không tìm thấy trường nào khớp "${filter}"`
-                  : "Không có trường dữ liệu nào trong mục này."}
+                {isSearching ? (
+                  `Không tìm thấy trường nào khớp "${filter}"`
+                ) : syncingDetails ? (
+                  <span className="inline-flex items-center gap-2 ink-secondary">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-accent" />
+                    <span>Đang đồng bộ Hồ sơ &amp; Bảng từ FM27...</span>
+                  </span>
+                ) : (
+                  "Không có trường dữ liệu nào trong mục này."
+                )}
               </div>
               {isSearching && (
                 <button
