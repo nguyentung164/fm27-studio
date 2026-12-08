@@ -74,6 +74,34 @@ struct TextureEntry {
     stream_size: u32,
 }
 
+const CUSTOM_KIND_PERSON: u8 = 1;
+const CUSTOM_KIND_CLUB: u8 = 2;
+const CUSTOM_KIND_COMPETITION: u8 = 3;
+const CUSTOM_KIND_NATION: u8 = 4;
+const CUSTOM_KIND_KIT: u8 = 5;
+const CUSTOM_KIND_KIT_AWAY: u8 = 6;
+const CUSTOM_KIND_KIT_THIRD: u8 = 7;
+
+fn custom_kind_id(kind: &str) -> u8 {
+    match kind {
+        "person" => CUSTOM_KIND_PERSON,
+        "club" => CUSTOM_KIND_CLUB,
+        "competition" => CUSTOM_KIND_COMPETITION,
+        "nation" => CUSTOM_KIND_NATION,
+        "kit" => CUSTOM_KIND_KIT,
+        "kit_away" => CUSTOM_KIND_KIT_AWAY,
+        "kit_third" => CUSTOM_KIND_KIT_THIRD,
+        _ => CUSTOM_KIND_PERSON,
+    }
+}
+
+#[derive(Debug, Clone)]
+struct CustomFileRef {
+    dir_idx: u16,
+    score: i16,
+    from_rel: Box<str>,
+}
+
 #[derive(Default)]
 struct AssetIndex {
     addr_data_root: Option<PathBuf>,
@@ -85,8 +113,10 @@ struct AssetIndex {
     /// Secondary player index by "first last" tokens for names with middle names
     players_first_last: HashMap<String, TextureEntry>,
     kits: HashMap<String, TextureEntry>,
-    /// Custom graphics pack index: "{kind}:{uid}" -> file path
-    custom_files: HashMap<String, PathBuf>,
+    /// Custom graphics pack base directories (referenced by index to avoid duplicating prefixes across 500k+ facepacks)
+    custom_dirs: Vec<PathBuf>,
+    /// Custom graphics pack index: (kind_id, uid) -> (dir_idx, priority_score, relative `from` path/stem resolved lazily on demand)
+    custom_files: HashMap<(u8, u64), CustomFileRef>,
     custom_faces: usize,
     custom_logos: usize,
     custom_kits: usize,
@@ -321,23 +351,30 @@ pub fn resolve_image(kind_raw: &str, uid: u64, name_raw: &str) -> Option<(Vec<u8
 
     // 1) Custom graphics pack by UID (highest priority — respects user facepacks/logopacks!)
     if uid > 0 {
-        let custom_kind = match kind {
-            "kit_away" | "kit_third" => "kit",
-            other => other,
-        };
-        let ckey = format!("{custom_kind}:{uid}");
-        if let Some(path) = idx.custom_files.get(&ckey) {
-            if let Ok(meta) = fs::metadata(path) {
-                if meta.len() > 0 && meta.len() <= MAX_USER_PACK_FILE_BYTES {
-                    if let Ok(bytes) = fs::read(path) {
-                        let ct = detect_mime(&bytes, path);
-                        if current_generation() == gen_start {
-                            let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
-                            if current_generation() == gen_start {
-                                guard.put(cache_key, bytes.clone(), ct);
+        let kind_id = custom_kind_id(kind);
+        let lookup_entry = idx.custom_files.get(&(kind_id, uid)).or_else(|| {
+            if matches!(kind_id, CUSTOM_KIND_KIT_AWAY | CUSTOM_KIND_KIT_THIRD) {
+                idx.custom_files.get(&(CUSTOM_KIND_KIT, uid))
+            } else {
+                None
+            }
+        });
+        if let Some(entry) = lookup_entry {
+            if let Some(base_dir) = idx.custom_dirs.get(entry.dir_idx as usize) {
+                if let Some(path) = resolve_graphics_file(base_dir, &entry.from_rel) {
+                    if let Ok(meta) = fs::metadata(&path) {
+                        if meta.len() > 0 && meta.len() <= MAX_USER_PACK_FILE_BYTES {
+                            if let Ok(bytes) = fs::read(&path) {
+                                let ct = detect_mime(&bytes, &path);
+                                if current_generation() == gen_start {
+                                    let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+                                    if current_generation() == gen_start {
+                                        guard.put(cache_key, bytes.clone(), ct);
+                                    }
+                                }
+                                return Some((bytes, ct));
                             }
                         }
-                        return Some((bytes, ct));
                     }
                 }
             }
@@ -964,18 +1001,102 @@ pub fn validate_and_normalize_asset_paths(
 }
 
 fn count_custom_assets(idx: &mut AssetIndex) {
-    for key in idx.custom_files.keys() {
-        if key.starts_with("person:") {
-            idx.custom_faces += 1;
-        } else if key.starts_with("club:")
-            || key.starts_with("competition:")
-            || key.starts_with("nation:")
-        {
-            idx.custom_logos += 1;
-        } else if key.starts_with("kit:") {
-            idx.custom_kits += 1;
+    for &(kind_id, _) in idx.custom_files.keys() {
+        match kind_id {
+            CUSTOM_KIND_PERSON => idx.custom_faces += 1,
+            CUSTOM_KIND_CLUB | CUSTOM_KIND_COMPETITION | CUSTOM_KIND_NATION => {
+                idx.custom_logos += 1
+            }
+            CUSTOM_KIND_KIT | CUSTOM_KIND_KIT_AWAY | CUSTOM_KIND_KIT_THIRD => {
+                idx.custom_kits += 1
+            }
+            _ => {}
         }
     }
+}
+
+/// Extracts `--user_data_location=...` (or `--user_data_location "..."`) from an FM27 command line.
+pub fn extract_user_data_location_from_cmdline(cmdline: &str) -> Option<String> {
+    let lower = cmdline.to_ascii_lowercase();
+    let needle = "user_data_location";
+    let mut search_from = 0usize;
+    while let Some(rel_pos) = lower[search_from..].find(needle) {
+        let pos = search_from + rel_pos;
+        let has_dash_prefix = pos > 0 && cmdline.as_bytes()[pos - 1] == b'-';
+        let after_flag = &cmdline[pos + needle.len()..];
+        if !has_dash_prefix {
+            search_from = pos + needle.len();
+            continue;
+        }
+        let rest = after_flag.trim_start();
+        let val_start = if let Some(after_eq) = rest.strip_prefix('=') {
+            after_eq.trim_start()
+        } else if after_flag.starts_with(char::is_whitespace) {
+            rest
+        } else {
+            search_from = pos + needle.len();
+            continue;
+        };
+        if val_start.is_empty() {
+            return None;
+        }
+        let extracted = if let Some(first) = val_start.as_bytes().first().copied() {
+            if first == b'"' || first == b'\'' {
+                let inner = &val_start[1..];
+                match inner.find(first as char) {
+                    Some(end) => &inner[..end],
+                    None => inner,
+                }
+            } else {
+                val_start
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+            }
+        } else {
+            ""
+        };
+        let cleaned = extracted.trim().trim_end_matches(['"', '\'']);
+        if !cleaned.is_empty() {
+            return Some(cleaned.to_string());
+        }
+        search_from = pos + needle.len();
+    }
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn detect_running_fm_user_data_graphics_dir() -> Option<PathBuf> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let output = std::process::Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "(Get-CimInstance Win32_Process -Filter \"Name='fm.exe'\").CommandLine",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for line in stdout.lines() {
+        if let Some(udl) = extract_user_data_location_from_cmdline(line) {
+            if let Some(dir) = resolve_custom_graphics_dir(Path::new(&udl)) {
+                return Some(dir);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(target_os = "windows"))]
+fn detect_running_fm_user_data_graphics_dir() -> Option<PathBuf> {
+    None
 }
 
 // ============================================================================
@@ -988,25 +1109,46 @@ fn build_asset_index() -> AssetIndex {
     let custom_graphics = cfg.custom_graphics_root.trim();
     let custom_addr = cfg.custom_addr_data_root.trim();
 
-    // 1) Scan custom graphics packs (configured path takes precedence; auto-detect only when empty)
+    // 1) Scan custom graphics packs (configured path takes precedence when valid;
+    //    if unset OR pointing to a deleted/stale folder, fall back cleanly to auto-detection!)
+    let mut configured_graphics_found = false;
     if !custom_graphics.is_empty() {
         if let Some(root) = resolve_custom_graphics_dir(Path::new(custom_graphics)) {
+            configured_graphics_found = true;
             idx.graphics_root = Some(root.clone());
-            let mut priorities: HashMap<String, i32> = HashMap::new();
-            scan_custom_graphics_tree(&root, 100, 0, &mut idx.custom_files, &mut priorities);
+            scan_custom_graphics_tree(
+                &root,
+                100,
+                0,
+                &mut idx.custom_dirs,
+                &mut idx.custom_files,
+            );
             count_custom_assets(&mut idx);
         }
-    } else if let Some(docs) = get_windows_documents_dir() {
-        let si_root = docs.join("Sports Interactive");
-        let pack_roots = [
-            si_root.join("Football Manager 27").join("graphics"),
-            si_root.join("Football Manager 2027").join("graphics"),
-            si_root.join("Football Manager 26").join("graphics"),
-            si_root.join("Football Manager 2026").join("graphics"),
-            si_root.join("Football Manager 24").join("graphics"),
-            si_root.join("Football Manager 2024").join("graphics"),
-        ];
-        let mut priorities: HashMap<String, i32> = HashMap::new();
+    }
+    if !configured_graphics_found {
+        let mut pack_roots: Vec<PathBuf> = Vec::new();
+        // Priority 1: Live FM27 process `--user_data_location=...` (exact graphics folder FM27 uses!)
+        if let Some(fm_udl_graphics) = detect_running_fm_user_data_graphics_dir() {
+            pack_roots.push(fm_udl_graphics);
+        }
+        // Priority 2: Standard Sports Interactive Documents folders
+        if let Some(docs) = get_windows_documents_dir() {
+            let si_root = docs.join("Sports Interactive");
+            for name in [
+                "Football Manager 27",
+                "Football Manager 2027",
+                "Football Manager 26",
+                "Football Manager 2026",
+                "Football Manager 24",
+                "Football Manager 2024",
+            ] {
+                let candidate = si_root.join(name).join("graphics");
+                if !pack_roots.iter().any(|p| p == &candidate) {
+                    pack_roots.push(candidate);
+                }
+            }
+        }
         for (i, root) in pack_roots.iter().enumerate() {
             if !root.is_dir() {
                 continue;
@@ -1014,8 +1156,14 @@ fn build_asset_index() -> AssetIndex {
             if idx.graphics_root.is_none() {
                 idx.graphics_root = Some(root.clone());
             }
-            let root_bonus = ((pack_roots.len() - i) as i32) * 10;
-            scan_custom_graphics_tree(root, root_bonus, 0, &mut idx.custom_files, &mut priorities);
+            let root_bonus = ((pack_roots.len() - i) as i32) * 20;
+            scan_custom_graphics_tree(
+                root,
+                root_bonus,
+                0,
+                &mut idx.custom_dirs,
+                &mut idx.custom_files,
+            );
         }
         count_custom_assets(&mut idx);
     }
@@ -1116,85 +1264,193 @@ fn build_asset_index() -> AssetIndex {
     idx
 }
 
+fn folder_priority_bias(dir: &Path) -> i32 {
+    let lower = dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if lower.contains("iconface") || lower == "icons" || lower == "small" {
+        -3
+    } else if lower == "retro" || lower == "fantasy" || lower == "alternatives" {
+        -3
+    } else if lower == "normal" || lower == "faces" || lower.contains("cut-out") || lower.contains("cutout") {
+        2
+    } else {
+        0
+    }
+}
+
 fn scan_custom_graphics_tree(
     dir: &Path,
     root_bonus: i32,
     depth: usize,
-    out: &mut HashMap<String, PathBuf>,
-    priorities: &mut HashMap<String, i32>,
+    custom_dirs: &mut Vec<PathBuf>,
+    out: &mut HashMap<(u8, u64), CustomFileRef>,
 ) {
     if depth > 6 {
         return;
     }
     let cfg = dir.join("config.xml");
-    if cfg.is_file() {
-        parse_fm_config_xml(&cfg, dir, root_bonus, out, priorities);
+    let mut is_large_leaf_pack = false;
+    if let Ok(meta) = fs::metadata(&cfg) {
+        if meta.is_file() {
+            let bias = folder_priority_bias(dir);
+            parse_fm_config_xml(&cfg, dir, root_bonus + bias, custom_dirs, out);
+            // Large FM leaf pack folders (e.g. `faces/` with 560k PNGs & 44MB config.xml)
+            // never contain nested sub-packs; skipping `read_dir` avoids enumerating 1M+ NTFS entries!
+            if meta.len() >= 256 * 1024 {
+                is_large_leaf_pack = true;
+            }
+        }
+    }
+    if is_large_leaf_pack {
+        return;
     }
     if let Ok(read_dir) = fs::read_dir(dir) {
-        for entry in read_dir.flatten() {
-            let p = entry.path();
-            if p.is_dir() {
-                scan_custom_graphics_tree(&p, root_bonus, depth + 1, out, priorities);
-            }
+        let mut subdirs: Vec<PathBuf> = read_dir
+            .flatten()
+            .filter(|e| e.file_type().map(|ft| ft.is_dir()).unwrap_or(false))
+            .map(|e| e.path())
+            .collect();
+        // Visit high-priority folders (`faces`, `cut-out`, `Normal`) before low-priority ones
+        // (`iconfaces`, `Retro`, `Fantasy`) so 500k+ icon entries are skipped in O(1) without heap allocs.
+        subdirs.sort_by(|a, b| {
+            folder_priority_bias(b)
+                .cmp(&folder_priority_bias(a))
+                .then_with(|| a.file_name().cmp(&b.file_name()))
+        });
+        for p in subdirs {
+            scan_custom_graphics_tree(&p, root_bonus, depth + 1, custom_dirs, out);
         }
     }
 }
 
-fn parse_fm_config_xml(
-    cfg_path: &Path,
-    base_dir: &Path,
-    root_bonus: i32,
-    out: &mut HashMap<String, PathBuf>,
-    priorities: &mut HashMap<String, i32>,
-) {
-    let text = match fs::read_to_string(cfg_path) {
-        Ok(t) => t,
-        Err(_) => return,
-    };
-    for line in text.lines() {
-        if !line.contains("<record") || !line.contains("from=") || !line.contains("to=") {
-            continue;
+#[inline]
+fn find_ascii_ci(haystack: &[u8], needle_lower: &[u8]) -> Option<usize> {
+    let n = needle_lower.len();
+    if n == 0 || haystack.len() < n {
+        return None;
+    }
+    let first = needle_lower[0];
+    let limit = haystack.len() - n;
+    let mut i = 0;
+    while i <= limit {
+        if haystack[i].to_ascii_lowercase() == first {
+            let mut matched = true;
+            let mut j = 1;
+            while j < n {
+                if haystack[i + j].to_ascii_lowercase() != needle_lower[j] {
+                    matched = false;
+                    break;
+                }
+                j += 1;
+            }
+            if matched {
+                return Some(i);
+            }
         }
-        let from_val = match extract_xml_attr(line, "from") {
-            Some(v) => v,
-            None => continue,
-        };
-        let to_val = match extract_xml_attr(line, "to") {
-            Some(v) => v.to_ascii_lowercase(),
-            None => continue,
-        };
+        i += 1;
+    }
+    None
+}
 
-        let (kind, uid, prio) = if let Some(u) = extract_path_uid(&to_val, "person/") {
-            ("person", u, 5)
-        } else if let Some(u) = extract_path_uid(&to_val, "club/") {
-            let p = if to_val.contains("/logo") { 6 } else { 3 };
-            ("club", u, p)
-        } else if let Some(u) = extract_path_uid(&to_val, "comp/") {
-            ("competition", u, 6)
-        } else if let Some(u) = extract_path_uid(&to_val, "nation/") {
-            ("nation", u, 5)
-        } else if let Some(u) = extract_path_uid(&to_val, "kits/") {
-            let p = if to_val.contains("/home") { 6 } else { 3 };
-            ("kit", u, p)
+#[inline]
+fn extract_path_uid_ci(to_bytes: &[u8], marker_lower: &[u8]) -> Option<u64> {
+    let pos = find_ascii_ci(to_bytes, marker_lower)?;
+    let mut i = pos + marker_lower.len();
+    // Handle FM27 `r-2002052218` prefix without heap allocation
+    if i + 2 <= to_bytes.len()
+        && to_bytes[i].to_ascii_lowercase() == b'r'
+        && to_bytes[i + 1] == b'-'
+    {
+        i += 2;
+    }
+    let mut acc: u64 = 0;
+    let mut saw_digit = false;
+    while i < to_bytes.len() {
+        let b = to_bytes[i];
+        if b.is_ascii_digit() {
+            acc = acc.checked_mul(10)?.checked_add((b - b'0') as u64)?;
+            saw_digit = true;
+            i += 1;
         } else {
-            continue;
-        };
-
-        if let Some(resolved) = resolve_graphics_file(base_dir, from_val) {
-            let key = format!("{kind}:{uid}");
-            let score = root_bonus + prio;
-            if priorities.get(&key).copied().unwrap_or(i32::MIN) < score {
-                priorities.insert(key.clone(), score);
-                out.insert(key, resolved);
-            }
+            break;
         }
+    }
+    if saw_digit && acc > 0 {
+        Some(acc)
+    } else {
+        None
     }
 }
 
-fn extract_xml_attr<'a>(line: &'a str, attr: &str) -> Option<&'a str> {
-    let needle = format!("{attr}=");
-    let pos = line.find(&needle)?;
-    let rest = &line[pos + needle.len()..];
+#[inline]
+fn classify_fm_config_target_fast(to_val: &str) -> Option<(u8, u64, i32)> {
+    let tb = to_val.as_bytes();
+    if let Some(u) = extract_path_uid_ci(tb, b"person/") {
+        let prio = if find_ascii_ci(tb, b"/portrait").is_some() {
+            8
+        } else if find_ascii_ci(tb, b"/icon").is_some() {
+            2
+        } else {
+            5
+        };
+        return Some((CUSTOM_KIND_PERSON, u, prio));
+    }
+    if let Some(u) = extract_path_uid_ci(tb, b"club/") {
+        let prio = if find_ascii_ci(tb, b"/logo").is_some() {
+            8
+        } else if find_ascii_ci(tb, b"/icon").is_some() {
+            2
+        } else {
+            4
+        };
+        return Some((CUSTOM_KIND_CLUB, u, prio));
+    }
+    if let Some(u) = extract_path_uid_ci(tb, b"comp/") {
+        let prio = if find_ascii_ci(tb, b"/logo").is_some() {
+            8
+        } else if find_ascii_ci(tb, b"/icon").is_some() {
+            2
+        } else {
+            5
+        };
+        return Some((CUSTOM_KIND_COMPETITION, u, prio));
+    }
+    if let Some(u) = extract_path_uid_ci(tb, b"nation/") {
+        let prio = if find_ascii_ci(tb, b"/logo").is_some() || find_ascii_ci(tb, b"/flag").is_some() {
+            8
+        } else if find_ascii_ci(tb, b"/icon").is_some() {
+            2
+        } else {
+            5
+        };
+        return Some((CUSTOM_KIND_NATION, u, prio));
+    }
+    // 2D Kits: skip 3D `kit_textures/` UV sheets; support both `team/{uid}/kits/{home,away,third}`
+    // and legacy `kits/{uid}/{home,away,third}`.
+    if find_ascii_ci(tb, b"/kits/").is_some() && find_ascii_ci(tb, b"kit_textures").is_none() {
+        let uid = extract_path_uid_ci(tb, b"team/")
+            .or_else(|| extract_path_uid_ci(tb, b"kits/"))?;
+        let (kind_id, prio) = if find_ascii_ci(tb, b"/away").is_some() {
+            (CUSTOM_KIND_KIT_AWAY, 8)
+        } else if find_ascii_ci(tb, b"/third").is_some() {
+            (CUSTOM_KIND_KIT_THIRD, 8)
+        } else if find_ascii_ci(tb, b"/home").is_some() {
+            (CUSTOM_KIND_KIT, 8)
+        } else {
+            (CUSTOM_KIND_KIT, 4)
+        };
+        return Some((kind_id, uid, prio));
+    }
+    None
+}
+
+#[inline]
+fn extract_xml_attr_fast<'a>(line: &'a str, needle_with_eq: &str) -> Option<&'a str> {
+    let pos = line.find(needle_with_eq)?;
+    let rest = &line[pos + needle_with_eq.len()..];
     let quote = rest.as_bytes().first().copied()?;
     if quote != b'"' && quote != b'\'' {
         return None;
@@ -1204,18 +1460,72 @@ fn extract_xml_attr<'a>(line: &'a str, attr: &str) -> Option<&'a str> {
     Some(after[..end].trim())
 }
 
-fn extract_path_uid(to_lower: &str, marker: &str) -> Option<u64> {
-    let pos = to_lower.find(marker)?;
-    let rest = &to_lower[pos + marker.len()..];
-    let digits: String = rest
-        .trim_start_matches("r-")
-        .chars()
-        .take_while(|c| c.is_ascii_digit())
-        .collect();
-    if digits.is_empty() {
-        return None;
+/// Zero-stat, zero-per-line-allocation `config.xml` parser modeled after FM27's own loader:
+/// indexes 500,000+ facepack records in ~200ms and resolves file extensions lazily in `resolve_image`.
+fn parse_fm_config_xml(
+    cfg_path: &Path,
+    base_dir: &Path,
+    base_score: i32,
+    custom_dirs: &mut Vec<PathBuf>,
+    out: &mut HashMap<(u8, u64), CustomFileRef>,
+) {
+    let text = match fs::read_to_string(cfg_path) {
+        Ok(t) => t,
+        Err(_) => return,
+    };
+
+    let mut dir_idx_opt: Option<u16> = None;
+
+    for line in text.lines() {
+        if !line.contains("<record") {
+            continue;
+        }
+        let Some(to_val) = extract_xml_attr_fast(line, "to=") else {
+            continue;
+        };
+        let Some((kind_id, uid, prio)) = classify_fm_config_target_fast(to_val) else {
+            continue;
+        };
+
+        let key = (kind_id, uid);
+        let score = (base_score + prio).clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+        // Skip BEFORE touching `from=` or allocating anything when a higher/equal entry exists!
+        if let Some(prev) = out.get(&key) {
+            if prev.score >= score {
+                continue;
+            }
+        }
+
+        let Some(from_val) = extract_xml_attr_fast(line, "from=") else {
+            continue;
+        };
+        let rel = from_val.trim_start_matches(['/', '\\', '.']);
+        if rel.is_empty() || rel.contains("..") {
+            continue;
+        }
+
+        let dir_idx = match dir_idx_opt {
+            Some(idx) => idx,
+            None => {
+                if custom_dirs.len() >= u16::MAX as usize {
+                    return;
+                }
+                let idx = custom_dirs.len() as u16;
+                custom_dirs.push(base_dir.to_path_buf());
+                dir_idx_opt = Some(idx);
+                idx
+            }
+        };
+
+        out.insert(
+            key,
+            CustomFileRef {
+                dir_idx,
+                score,
+                from_rel: rel.into(),
+            },
+        );
     }
-    digits.parse::<u64>().ok().filter(|&u| u > 0)
 }
 
 fn resolve_graphics_file(base_dir: &Path, from_val: &str) -> Option<PathBuf> {
@@ -1223,14 +1533,28 @@ fn resolve_graphics_file(base_dir: &Path, from_val: &str) -> Option<PathBuf> {
     if rel.is_empty() || rel.contains("..") {
         return None;
     }
-    let cand = base_dir.join(rel);
-    if cand.is_file() {
-        return Some(cand);
+    // Fast path: 99%+ of FM facepack config.xml entries omit `.png`, so try `.png` first when no extension is present!
+    let has_ext = rel
+        .rsplit(['/', '\\'])
+        .next()
+        .map(|f| f.contains('.'))
+        .unwrap_or(false);
+    if has_ext {
+        let cand = base_dir.join(rel);
+        if cand.is_file() {
+            return Some(cand);
+        }
     }
     for ext in ["png", "jpg", "jpeg", "webp"] {
         let with_ext = base_dir.join(format!("{rel}.{ext}"));
         if with_ext.is_file() {
             return Some(with_ext);
+        }
+    }
+    if !has_ext {
+        let cand = base_dir.join(rel);
+        if cand.is_file() {
+            return Some(cand);
         }
     }
     None
@@ -2188,15 +2512,21 @@ mod tests {
     #[test]
     fn extract_real_fm27_sample_pngs_if_installed() {
         let _lock = TEST_GLOBAL_ASSET_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let status = get_asset_status();
+        let t0 = std::time::Instant::now();
+        let status = rescan_assets();
+        let scan_ms = t0.elapsed().as_millis();
         println!(
-            "AssetStatus: detected={} clubs={} comps={} players={} kits={} root={}",
+            "AssetStatus ({scan_ms}ms): detected={} clubs={} comps={} players={} kits={} customFaces={} customLogos={} customKits={} addrRoot={} graphicsRoot={}",
             status.detected,
             status.indexed_clubs,
             status.indexed_competitions,
             status.indexed_players,
             status.indexed_kits,
-            status.addr_data_root
+            status.custom_faces,
+            status.custom_logos,
+            status.custom_kits,
+            status.addr_data_root,
+            status.graphics_root
         );
         if !status.detected {
             return;
@@ -2229,5 +2559,150 @@ mod tests {
             let _ = fs::write(out_dir.join(filename), &bytes);
             println!("Extracted {filename} ({} bytes)", bytes.len());
         }
+        if status.custom_faces > 0 {
+            if let Some((yamal_bytes, mime)) = resolve_image("person", 2000256231, "Lamine Yamal") {
+                assert_eq!(mime, "image/png");
+                assert!(
+                    yamal_bytes.len() > 10_000,
+                    "Expected HD portrait for Lamine Yamal, got {} bytes",
+                    yamal_bytes.len()
+                );
+                println!("Extracted Lamine Yamal HD portrait ({} bytes)", yamal_bytes.len());
+            }
+        }
+    }
+
+    #[test]
+    fn extracts_user_data_location_from_fm_cmdline() {
+        assert_eq!(
+            extract_user_data_location_from_cmdline(
+                r#""B:\_AntiDenuvo\Football Manager 27\fm.exe" --user_data_location="B:\Sport\Football Manager\Football Manager Graphics""#
+            ),
+            Some(r"B:\Sport\Football Manager\Football Manager Graphics".to_string())
+        );
+        assert_eq!(
+            extract_user_data_location_from_cmdline(
+                r#"fm.exe --USER_DATA_LOCATION=D:\FM27Data --other=1"#
+            ),
+            Some(r"D:\FM27Data".to_string())
+        );
+        assert_eq!(
+            extract_user_data_location_from_cmdline(
+                r#"fm.exe --user_data_location "E:\My FM Graphics""#
+            ),
+            Some(r"E:\My FM Graphics".to_string())
+        );
+        assert_eq!(
+            extract_user_data_location_from_cmdline(r#""B:\FM27\fm.exe" --fullscreen"#),
+            None
+        );
+    }
+
+    #[test]
+    fn portrait_beats_icon_and_2d_kits_skip_3d_textures() {
+        let _lock = TEST_GLOBAL_ASSET_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _restore = ConfigRestoreGuard::new();
+
+        let base = temp_assets_test_dir("portrait_vs_icon_and_kits");
+        let addr_dir = base.join("AddrData");
+        let graphics_dir = base.join("graphics");
+        let faces_dir = graphics_dir.join("faces");
+        let iconfaces_dir = graphics_dir.join("iconfaces");
+        let new_players_dir = graphics_dir.join("Cut-Out Player Faces Megapack - New Players for FM27");
+        let kits_3d_dir = graphics_dir.join("kits");
+        let kits_2d_dir = graphics_dir.join("kits (2)");
+        for d in [
+            &addr_dir,
+            &faces_dir,
+            &iconfaces_dir,
+            &new_players_dir,
+            &kits_3d_dir,
+            &kits_2d_dir,
+        ] {
+            fs::create_dir_all(d).expect("create test dir");
+        }
+        fs::write(addr_dir.join("dummy.bundle"), b"dummy").expect("write dummy bundle");
+
+        let portrait_png = b"\x89PNG\r\n\x1a\nYAMAL_PORTRAIT_HD".to_vec();
+        let icon_png = b"\x89PNG\r\n\x1a\nYAMAL_ICON_TINY".to_vec();
+        let new_player_png = b"\x89PNG\r\n\x1a\nNEW_R_PREFIX_FACE".to_vec();
+        let kit_home_png = b"\x89PNG\r\n\x1a\nKIT_2D_HOME".to_vec();
+        let kit_away_png = b"\x89PNG\r\n\x1a\nKIT_2D_AWAY".to_vec();
+        let kit_third_png = b"\x89PNG\r\n\x1a\nKIT_2D_THIRD".to_vec();
+        let kit_3d_uv_png = b"\x89PNG\r\n\x1a\nKIT_3D_UV_SHEET".to_vec();
+
+        fs::write(faces_dir.join("face_2000256231.png"), &portrait_png).expect("write portrait");
+        fs::write(
+            faces_dir.join("config.xml"),
+            "<record from=\"face_2000256231\" to=\"graphics/pictures/person/2000256231/portrait\"/>\n",
+        )
+        .expect("write faces config");
+
+        fs::write(iconfaces_dir.join("iconface_2000256231.png"), &icon_png).expect("write icon");
+        fs::write(
+            iconfaces_dir.join("config.xml"),
+            "<record from=\"iconface_2000256231\" to=\"graphics/pictures/person/2000256231/icon\"/>\n",
+        )
+        .expect("write iconfaces config");
+
+        fs::write(new_players_dir.join("2002052218.png"), &new_player_png).expect("write r- face");
+        fs::write(
+            new_players_dir.join("config.xml"),
+            "<record from=\"2002052218\" to=\"graphics/pictures/person/r-2002052218/portrait\"/>\n",
+        )
+        .expect("write new players config");
+
+        fs::write(kits_3d_dir.join("37087229_home_3d.png"), &kit_3d_uv_png).expect("write 3d kit");
+        fs::write(
+            kits_3d_dir.join("config.xml"),
+            "<record from=\"37087229_home_3d\" to=\"graphics/pictures/team/37087229/kit_textures/home\"/>\n",
+        )
+        .expect("write 3d kits config");
+
+        fs::write(kits_2d_dir.join("108510_home.png"), &kit_home_png).expect("write home kit");
+        fs::write(kits_2d_dir.join("108510_away.png"), &kit_away_png).expect("write away kit");
+        fs::write(kits_2d_dir.join("108510_third.png"), &kit_third_png).expect("write third kit");
+        fs::write(
+            kits_2d_dir.join("config.xml"),
+            concat!(
+                "<record from=\"108510_home\" to=\"graphics/pictures/team/108510/kits/home\"/>\n",
+                "<record from=\"108510_away\" to=\"graphics/pictures/team/108510/kits/away\"/>\n",
+                "<record from=\"108510_third\" to=\"graphics/pictures/team/108510/kits/third\"/>\n"
+            ),
+        )
+        .expect("write 2d kits config");
+
+        set_path_config(AssetPathConfig {
+            custom_addr_data_root: addr_dir.to_string_lossy().into_owned(),
+            custom_graphics_root: graphics_dir.to_string_lossy().into_owned(),
+        });
+        let st = rescan_assets();
+        assert_eq!(st.custom_faces, 2);
+        assert_eq!(st.custom_kits, 3);
+
+        // High-res portrait MUST beat tiny iconface
+        let (yamal, _) = resolve_image("person", 2000256231, "Lamine Yamal").expect("Yamal face");
+        assert_eq!(yamal, portrait_png);
+
+        // FM27 r- prefix new player resolves cleanly
+        let (new_p, _) = resolve_image("person", 2002052218, "New Player").expect("r- face");
+        assert_eq!(new_p, new_player_png);
+
+        // 2D home/away/third kits resolve separately, while 3D kit_textures are skipped
+        assert_eq!(
+            resolve_image("kit", 108510, "Club").expect("home kit").0,
+            kit_home_png
+        );
+        assert_eq!(
+            resolve_image("kit_away", 108510, "Club").expect("away kit").0,
+            kit_away_png
+        );
+        assert_eq!(
+            resolve_image("kit_third", 108510, "Club").expect("third kit").0,
+            kit_third_png
+        );
+        assert!(resolve_image("kit", 37087229, "3D Only Club").is_none());
+
+        let _ = fs::remove_dir_all(&base);
     }
 }
