@@ -2281,17 +2281,36 @@ export default function App() {
               });
 
               const ramEdits: RamDirectBatchEdit[] = ramEligibleRecords.map(
-                (r) => ({
-                  key: r.id,
-                  refKey: r.entityRefKey || "",
-                  uid: r.entityUid || inferUidFromRefKey(r.entityRefKey),
-                  sectionGroup: r.fieldGroup || "",
-                  path: r.fieldPath || "",
-                  name: r.fieldName || "",
-                  value: r.originalValue,
-                  mode: "set",
-                  expectedPrev: "",
-                })
+                (r) => {
+                  const rawGrp = (r.fieldGroup || "").trim();
+                  const normPath = normalizeSearch(r.fieldPath || "");
+                  const isDetailsPath =
+                    normPath === "chi tiet" ||
+                    normPath === "details" ||
+                    normPath === "general";
+                  let sectionGroup = rawGrp;
+                  if (
+                    !rawGrp ||
+                    rawGrp.toLowerCase() === "sections"
+                  ) {
+                    if (r.entityCategory === "staff") {
+                      sectionGroup = "StaffDetailsSections";
+                    } else if (r.entityCategory === "player" && !isDetailsPath) {
+                      sectionGroup = "PlayerAttributeSections";
+                    }
+                  }
+                  return {
+                    key: r.id,
+                    refKey: r.entityRefKey || "",
+                    uid: r.entityUid || inferUidFromRefKey(r.entityRefKey),
+                    sectionGroup,
+                    path: r.fieldPath || "",
+                    name: r.fieldName || "",
+                    value: r.originalValue,
+                    mode: "set",
+                    expectedPrev: "",
+                  };
+                }
               );
 
               try {

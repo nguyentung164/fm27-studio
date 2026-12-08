@@ -480,8 +480,9 @@ namespace FM27StudioBridge
 
             bool isStaffGroup = string.Equals(group, "StaffDetailsSections", StringComparison.OrdinalIgnoreCase);
             bool isPlayerGroup = string.Equals(group, "PlayerAttributeSections", StringComparison.OrdinalIgnoreCase);
-            bool isGeneralDetails = string.Equals(group, "Sections", StringComparison.OrdinalIgnoreCase)
-                || path == "chi tiết" || path == "details" || path == "general";
+            bool isGeneralDetails = path == "chi tiết" || path == "details" || path == "general"
+                || (string.Equals(group, "Sections", StringComparison.OrdinalIgnoreCase)
+                    && (string.IsNullOrEmpty(path) || PathContains(path, "chi tiết") || PathContains(path, "details")));
 
             bool hasPlayerStruct = ramClass == PersonRamClass.ActualPlayer || ramClass == PersonRamClass.PlayerAndNonPlayer;
             bool hasNonPlayerStruct = ramClass == PersonRamClass.ActualNonPlayer || ramClass == PersonRamClass.HumanNonPlayer;

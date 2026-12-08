@@ -1683,6 +1683,13 @@ namespace BridgeTests
             Check(RamFieldRegistry.Resolve("ClubContractSections", "Hợp đồng câu lạc bộ > Chi tiết", "Lương", PersonRamClass.ActualPlayer) == null, "Contract Wage excluded");
             Check(RamFieldRegistry.Resolve("StaffDetailsSections", "Chỉ số > Vai trò nhân viên", "HLV trưởng", PersonRamClass.HumanNonPlayer) == null, "Staff Roles excluded");
             Check(RamFieldRegistry.Resolve("PlayerAttributeSections", "Chỉ số > Đặc điểm cầu thủ", "Thích chuyền dài", PersonRamClass.ActualPlayer) == null, "Player Traits excluded");
+
+            // Vault / Freeze regression: sectionGroup="Sections" with real attribute path must still resolve to RAM spec
+            var vaultFin = RamFieldRegistry.Resolve("Sections", "Chỉ số > Chỉ số chính > Chỉ số chính > Kỹ thuật", "Dứt điểm", PersonRamClass.ActualPlayer);
+            Check(vaultFin != null && vaultFin.CanonicalKey == "finishing" && vaultFin.Offset == 0x150 + 17, "Vault sectionGroup='Sections' + Technical path resolves Dứt điểm -> finishing");
+            var detailsHeight = RamFieldRegistry.Resolve("Sections", "Chi tiết", "Chiều cao", PersonRamClass.ActualPlayer);
+            Check(detailsHeight != null && detailsHeight.CanonicalKey == "height" && detailsHeight.Offset == 0x22E, "sectionGroup='Sections' + Chi tiết resolves Chiều cao -> height");
+            Check(RamFieldRegistry.Resolve("Sections", "Chi tiết", "Dứt điểm", PersonRamClass.ActualPlayer) == null, "sectionGroup='Sections' + Chi tiết excludes non-height fields");
         }
 
         private static void TestHybridRamEngineSyntheticEndToEndAndSafetyGates()
