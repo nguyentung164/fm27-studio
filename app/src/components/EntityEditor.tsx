@@ -7097,7 +7097,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                       Không có chỉ số trong nhóm này
                     </div>
                   ) : (
-                    <div className="p-1">
+                    <div className="p-1 flex flex-col gap-0.5">
                       {col.primary.map((f) =>
                         renderCompactAttrRow(
                           f,
@@ -7261,7 +7261,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                     )}
                   </div>
 
-                  <div className="p-1 flex-1">
+                  <div className="p-1 flex-1 flex flex-col gap-0.5">
                     {bucket.fields.map((f) =>
                       renderCompactAttrRow(f, bucket.inverted)
                     )}
