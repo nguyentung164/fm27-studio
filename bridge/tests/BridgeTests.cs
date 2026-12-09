@@ -3958,6 +3958,66 @@ namespace BridgeTests
             Check(nullStad.Ok && !nullStad.HasStandsData && nullStad.Stands.Count == 8 && !nullStad.Stands[0].Editable, "NULL sideList stadium returns read-only fallback stands");
             Check(!engine.WriteStadiumStands(901, 1, new List<StadiumStandUpdate> { new StadiumStandUpdate { Index = 0, Capacity = 5000 } }, false, false, out _, out _, out string nullErr)
                 && nullErr == "stadium_stands_not_allocated", "WriteStadiumStands refuses NULL sideList without allocating");
+
+            // MSVC x64 virtual-base resolution for TEAM.m_players (ACTUAL_PLAYER +0x2B0 & ACTUAL_PLAYER_AND_NON_PLAYER +0x3A8)
+            long teamHeap = 0x300000000L;
+            mem.Allocate(teamHeap, 0x40000, readOnly: false);
+            long pVecArr = teamHeap + 0x0000;
+            long fullAp = teamHeap + 0x10000;
+            long personAp = fullAp + 0x2B0;
+            long vbAp = teamHeap + 0x15000;
+            long fullPnp = teamHeap + 0x20000;
+            long personPnp = fullPnp + 0x3A8;
+            long vbPnp = teamHeap + 0x25000;
+            long directPerson = teamHeap + 0x30000;
+
+            mem.PutInt64(new IntPtr(pVecArr + 0), personAp);
+            mem.PutInt64(new IntPtr(pVecArr + 8), personPnp);
+            mem.PutInt64(new IntPtr(pVecArr + 16), directPerson);
+
+            // ACTUAL_PLAYER fullObj: vbtable at +0x08, vDelta = 0x2A8 -> 0x08 + 0x2A8 = 0x2B0
+            mem.PutInt64(new IntPtr(fullAp + 0), 0x7FFA11112222L);
+            mem.PutInt64(new IntPtr(fullAp + 8), vbAp);
+            mem.PutInt32(new IntPtr(vbAp + 0), -8);
+            mem.PutInt32(new IntPtr(vbAp + 4), 0x2A8);
+            mem.PutInt32(new IntPtr(vbAp + 8), 0x280);
+            mem.PutInt32(new IntPtr(personAp + 0x08), 0);
+            mem.PutInt32(new IntPtr(personAp + 0x0C), 43124203);
+            mem.WriteByte(new IntPtr(personAp + 0x1F), 0);
+
+            // ACTUAL_PLAYER_AND_NON_PLAYER fullObj: vbtable at +0x08, vDelta = 0x3A0 -> 0x08 + 0x3A0 = 0x3A8
+            mem.PutInt64(new IntPtr(fullPnp + 0), 0x7FFA33334444L);
+            mem.PutInt64(new IntPtr(fullPnp + 8), vbPnp);
+            mem.PutInt32(new IntPtr(vbPnp + 0), -8);
+            mem.PutInt32(new IntPtr(vbPnp + 4), 0x3A0);
+            mem.PutInt32(new IntPtr(vbPnp + 8), 0x378);
+            mem.PutInt32(new IntPtr(personPnp + 0x08), 1);
+            mem.PutInt32(new IntPtr(personPnp + 0x0C), 2002087937);
+            mem.WriteByte(new IntPtr(personPnp + 0x1F), 0);
+
+            // Direct PERSON* entry
+            mem.PutInt32(new IntPtr(directPerson + 0x08), 2);
+            mem.PutInt32(new IntPtr(directPerson + 0x0C), 777001);
+            mem.WriteByte(new IntPtr(directPerson + 0x1F), 0);
+
+            Check(engine.TryResolveTeamPlayerPointer(new IntPtr(fullAp), new IntPtr(pVecArr), 3, out IntPtr rP1, out int rDb1, out long rUid1)
+                && rP1 == new IntPtr(personAp) && rDb1 == 0 && rUid1 == 43124203,
+                "TryResolveTeamPlayerPointer resolves ACTUAL_PLAYER virtual base (+0x2B0)");
+            Check(engine.TryResolveTeamPlayerPointer(new IntPtr(fullPnp), new IntPtr(pVecArr), 3, out IntPtr rP2, out int rDb2, out long rUid2)
+                && rP2 == new IntPtr(personPnp) && rDb2 == 1 && rUid2 == 2002087937,
+                "TryResolveTeamPlayerPointer resolves ACTUAL_PLAYER_AND_NON_PLAYER virtual base (+0x3A8)");
+            Check(engine.TryResolveTeamPlayerPointer(new IntPtr(directPerson), new IntPtr(pVecArr), 3, out IntPtr rP3, out int rDb3, out long rUid3)
+                && rP3 == new IntPtr(directPerson) && rDb3 == 2 && rUid3 == 777001,
+                "TryResolveTeamPlayerPointer resolves direct PERSON* fast path");
+            Check(!engine.TryResolveTeamPlayerPointer(new IntPtr(0x599000), new IntPtr(pVecArr), 3, out _, out _, out _),
+                "TryResolveTeamPlayerPointer rejects unreadable/garbage pointer safely");
+
+            // Verified FM27 teamType categories & Vietnamese team name refinement
+            Equal("u21", ClubTeamRamHelper.TeamTypeToCategory(10, false), "FM27 teamType 10 -> u21");
+            Equal("u19", ClubTeamRamHelper.TeamTypeToCategory(12, false), "FM27 teamType 12 -> u19");
+            Equal("u21", ClubTeamRamHelper.RefineCategoryFromTeamName("other", "Đội hình U21", false), "RefineCategory maps 'Đội hình U21' -> u21");
+            Equal("u19", ClubTeamRamHelper.RefineCategoryFromTeamName("other", "Đội hình U18", false), "RefineCategory maps 'Đội hình U18' -> u19");
+            Equal("women", ClubTeamRamHelper.RefineCategoryFromTeamName("u21", "Đội hình U21", true), "Women's club always stays 'women'");
         }
     }
 }

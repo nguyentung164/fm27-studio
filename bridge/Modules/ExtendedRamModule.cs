@@ -271,17 +271,41 @@ namespace FM27StudioBridge
                 case 14: return "reserves";
                 case 3:
                 case 8:
-                case 11:
-                case 12: return "u21";
+                case 10:
+                case 11: return "u21";
                 case 4:
                 case 5:
                 case 6:
                 case 7:
                 case 9:
-                case 10:
+                case 12:
                 case 13: return "u19";
                 default: return teamType == 0 ? "senior" : "other";
             }
+        }
+
+        public static string RefineCategoryFromTeamName(string currentCategory, string teamName, bool isWomenClub)
+        {
+            if (isWomenClub) return "women";
+            if (string.IsNullOrWhiteSpace(teamName)) return currentCategory ?? "other";
+            string s = teamName.Trim().ToLowerInvariant();
+            if (s.Contains("u23") || s.Contains("u21") || s.Contains("u-21") || s.Contains("under 21") || s.Contains("under 23"))
+                return "u21";
+            if (s.Contains("u19") || s.Contains("u18") || s.Contains("u17") || s.Contains("u20") || s.Contains("under 19") || s.Contains("under 18") || s.Contains("youth") || s.Contains("trẻ"))
+                return "u19";
+            if (s.Contains("reserve") || s.Contains("dự bị") || s.EndsWith(" b") || s.EndsWith(" ii"))
+                return "reserves";
+            return currentCategory ?? "other";
+        }
+
+        public static bool TryComputeVirtualBaseTarget(long rawPtr, int vDelta, out long targetPtr)
+        {
+            targetPtr = 0L;
+            // MSVC x64 virtual base layout for db::ACTUAL_PLAYER / db::ACTUAL_PLAYER_AND_NON_PLAYER:
+            //   pdisp = 8, vdisp = 4, mdisp = 0 => db::PERSON* = rawPtr + 8 + *(int*)(vbtable + 4)
+            if (rawPtr <= 0 || vDelta < 0x10 || vDelta > 0x2000) return false;
+            targetPtr = rawPtr + 8L + vDelta;
+            return true;
         }
 
         public static string TeamTypeToFallbackLabel(byte teamType, int idx, bool isWomenClub)
@@ -2591,6 +2615,77 @@ namespace FM27StudioBridge
             return Math.Max(0, Math.Min(100, (maxRaw + 50) / 100));
         }
 
+        private bool TryVerifyPersonTablePointer(
+            IntPtr candPtr,
+            IntPtr personVecBegin,
+            int personVecCount,
+            out int dbIdx,
+            out long uid)
+        {
+            dbIdx = -1;
+            uid = 0;
+            if (candPtr == IntPtr.Zero || personVecBegin == IntPtr.Zero || personVecCount <= 0)
+                return false;
+            if (!_mem.IsReadable(candPtr, 0x20))
+                return false;
+
+            int d = _mem.ReadInt32(new IntPtr(candPtr.ToInt64() + ExtendedRamFieldRegistry.RecordDbIndexOffset));
+            long u = _mem.ReadUInt32(new IntPtr(candPtr.ToInt64() + ExtendedRamFieldRegistry.RecordUniqueIdOffset));
+            if (d < 0 || d >= personVecCount || u <= 0 || u > int.MaxValue)
+                return false;
+
+            IntPtr tableSlot = new IntPtr(personVecBegin.ToInt64() + (long)d * 8L);
+            if (!_mem.IsReadable(tableSlot, 8))
+                return false;
+            if (_mem.ReadPtr(tableSlot) != candPtr)
+                return false;
+
+            dbIdx = d;
+            uid = u;
+            return true;
+        }
+
+        internal bool TryResolveTeamPlayerPointer(
+            IntPtr rawPtr,
+            IntPtr personVecBegin,
+            int personVecCount,
+            out IntPtr personPtr,
+            out int dbIdx,
+            out long uid)
+        {
+            personPtr = IntPtr.Zero;
+            dbIdx = -1;
+            uid = 0;
+            if (rawPtr == IntPtr.Zero) return false;
+
+            // Fast path: rawPtr is already a db::PERSON* entry in the PERSON table
+            if (TryVerifyPersonTablePointer(rawPtr, personVecBegin, personVecCount, out dbIdx, out uid))
+            {
+                personPtr = rawPtr;
+                return true;
+            }
+
+            // MSVC x64 virtual-base path: TEAM.m_players / captain / viceCaptain hold db::PLAYER*
+            // (ACTUAL_PLAYER / ACTUAL_PLAYER_AND_NON_PLAYER) where db::PERSON is a virtual base
+            // with pdisp=8, vdisp=4, mdisp=0 (verified via PE RTTI BaseClassArray).
+            if (!_mem.IsReadable(rawPtr, 0x10)) return false;
+            IntPtr vbtable = _mem.ReadPtr(new IntPtr(rawPtr.ToInt64() + 8L));
+            if (vbtable == IntPtr.Zero || !_mem.IsReadable(vbtable, 12)) return false;
+
+            int vDelta = _mem.ReadInt32(new IntPtr(vbtable.ToInt64() + 4L));
+            if (ClubTeamRamHelper.TryComputeVirtualBaseTarget(rawPtr.ToInt64(), vDelta, out long candAddr))
+            {
+                IntPtr candPtr = new IntPtr(candAddr);
+                if (TryVerifyPersonTablePointer(candPtr, personVecBegin, personVecCount, out dbIdx, out uid))
+                {
+                    personPtr = candPtr;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         private void CollectTeamsFromClubPtr(IntPtr clubPtr, bool isWomenClub, List<RamClubTeamRaw> target)
         {
             if (clubPtr == IntPtr.Zero || !_mem.IsReadable(clubPtr, 0x28)) return;
@@ -2598,6 +2693,8 @@ namespace FM27StudioBridge
             IntPtr vecEnd = _mem.ReadPtr(new IntPtr(clubPtr.ToInt64() + ExtendedRamFieldRegistry.EntityTeamsVecEndOffset));
             long span = vecEnd.ToInt64() - vecBegin.ToInt64();
             if (vecBegin == IntPtr.Zero || span < 8 || (span & 7L) != 0 || span > 32 * 8) return;
+
+            TryGetPersonVectorCore(false, out IntPtr personVecBegin, out int personVecCount, out _);
 
             int teamCount = Math.Min(16, (int)(span / 8L));
             byte[] posBuf = new byte[15];
@@ -2617,11 +2714,11 @@ namespace FM27StudioBridge
                 IntPtr capPtr = _mem.ReadPtr(new IntPtr(tAddr + ExtendedRamFieldRegistry.TeamCaptainPtrOffset));
                 IntPtr vcPtr = _mem.ReadPtr(new IntPtr(tAddr + ExtendedRamFieldRegistry.TeamViceCaptainPtrOffset));
 
-                long capUid = (capPtr != IntPtr.Zero && _mem.IsReadable(capPtr, 0x10))
-                    ? _mem.ReadUInt32(new IntPtr(capPtr.ToInt64() + ExtendedRamFieldRegistry.RecordUniqueIdOffset))
+                long capUid = TryResolveTeamPlayerPointer(capPtr, personVecBegin, personVecCount, out _, out _, out long resolvedCapUid)
+                    ? resolvedCapUid
                     : 0;
-                long vcUid = (vcPtr != IntPtr.Zero && _mem.IsReadable(vcPtr, 0x10))
-                    ? _mem.ReadUInt32(new IntPtr(vcPtr.ToInt64() + ExtendedRamFieldRegistry.RecordUniqueIdOffset))
+                long vcUid = TryResolveTeamPlayerPointer(vcPtr, personVecBegin, personVecCount, out _, out _, out long resolvedVcUid)
+                    ? resolvedVcUid
                     : 0;
 
                 var teamInfo = new RamClubTeamRaw
@@ -2650,14 +2747,11 @@ namespace FM27StudioBridge
                     {
                         IntPtr pSlot = new IntPtr(pVecBegin.ToInt64() + (long)pi * 8L);
                         if (!_mem.IsReadable(pSlot, 8)) continue;
-                        IntPtr pPtr = _mem.ReadPtr(pSlot);
-                        if (pPtr == IntPtr.Zero || !_mem.IsReadable(pPtr, 0x20)) continue;
+                        IntPtr rawPlayerPtr = _mem.ReadPtr(pSlot);
+                        if (!TryResolveTeamPlayerPointer(rawPlayerPtr, personVecBegin, personVecCount, out IntPtr personPtr, out int pDbIdx, out long pUid))
+                            continue;
 
-                        int pDbIdx = _mem.ReadInt32(new IntPtr(pPtr.ToInt64() + ExtendedRamFieldRegistry.RecordDbIndexOffset));
-                        long pUid = _mem.ReadUInt32(new IntPtr(pPtr.ToInt64() + ExtendedRamFieldRegistry.RecordUniqueIdOffset));
-                        if (pUid <= 0 || pDbIdx < 0) continue;
-
-                        byte pFlags = _mem.ReadByte(new IntPtr(pPtr.ToInt64() + ExtendedRamFieldRegistry.PersonFlagsOffset));
+                        byte pFlags = _mem.ReadByte(new IntPtr(personPtr.ToInt64() + ExtendedRamFieldRegistry.PersonFlagsOffset));
                         bool isNewgen = ClubTeamRamHelper.IsPersonNewgenFlags(pFlags);
 
                         var pr = new RamClubTeamPlayerRaw
@@ -3453,6 +3547,7 @@ namespace FM27StudioBridge
                             : resolvedName)
                         : t.FallbackName;
 
+                    string tCat = ClubTeamRamHelper.RefineCategoryFromTeamName(t.Category, tName, t.IsWomenClub);
                     sb.Append("{");
                     sb.Append($"\"id\":{MiniJson.Esc(t.Id)},");
                     sb.Append($"\"index\":{MiniJson.Num(t.Index)},");
@@ -3460,7 +3555,7 @@ namespace FM27StudioBridge
                     sb.Append($"\"uid\":{MiniJson.Num(t.TeamUid)},");
                     sb.Append($"\"teamType\":{MiniJson.Num(t.TeamType)},");
                     sb.Append($"\"name\":{MiniJson.Esc(tName)},");
-                    sb.Append($"\"category\":{MiniJson.Esc(t.Category)},");
+                    sb.Append($"\"category\":{MiniJson.Esc(tCat)},");
                     sb.Append($"\"isFemale\":{(t.IsWomenClub ? "true" : "false")},");
                     sb.Append($"\"reputation\":{MiniJson.Num(t.Reputation)},");
                     if (t.FamiliarityPct.HasValue)
@@ -3534,7 +3629,7 @@ namespace FM27StudioBridge
 
             if (uniqueTeamDbIds.Count > 0)
             {
-                var tProps = new List<string> { "TeamTypeStringDefault", "MatchCohesionFeedback" };
+                var tProps = new List<string> { "TeamTypeStringDefault", "TeamCohesion", "MatchCohesionFeedback" };
                 var tLock = new object();
                 BoundedAsyncWindow.Run(
                     uniqueTeamDbIds.Count,
@@ -3550,8 +3645,18 @@ namespace FM27StudioBridge
                             try
                             {
                                 string lbl = TvToStr(vals.GetValueOrDefault("TeamTypeStringDefault"));
-                                string cohStr = TvToStrOrDyn(vals.GetValueOrDefault("MatchCohesionFeedback"));
-                                int? cohPct = ParseCohesionFeedbackPercent(cohStr);
+                                int? cohPct = null;
+                                long? rawCoh = TvToLongOrDyn(vals.GetValueOrDefault("TeamCohesion"));
+                                if (rawCoh.HasValue && rawCoh.Value >= 0)
+                                {
+                                    if (rawCoh.Value <= 100) cohPct = (int)rawCoh.Value;
+                                    else if (rawCoh.Value <= 10000) cohPct = (int)((rawCoh.Value + 50) / 100);
+                                }
+                                if (!cohPct.HasValue)
+                                {
+                                    string cohStr = TvToStrOrDyn(vals.GetValueOrDefault("MatchCohesionFeedback"));
+                                    cohPct = ParseCohesionFeedbackPercent(cohStr);
+                                }
                                 lock (tLock)
                                 {
                                     if (!string.IsNullOrEmpty(lbl)) teamNameMap[tDb] = lbl;
