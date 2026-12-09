@@ -89,6 +89,9 @@ export interface BulkEditStudioModalProps {
     targets: BulkEditTargetPlayer[],
     traits: Array<{ name: string; value: string }>
   ) => Promise<{ applied?: number; ok?: boolean; error?: string } | number | void>;
+  /** Optional persistent basket callbacks (used when opened from Selected Basket) */
+  onRemoveTarget?: (refKey: string) => void;
+  onClearTargets?: () => void;
 }
 
 type OperationMode = "selective" | "clone" | "template";
@@ -139,6 +142,8 @@ export const BulkEditStudioModal: React.FC<BulkEditStudioModalProps> = ({
   onLoadPlayerEntity,
   onApplyRamEdits,
   onApplyTraits,
+  onRemoveTarget,
+  onClearTargets,
 }) => {
   const [mode, setMode] = useState<OperationMode>("selective");
   const [activeTargets, setActiveTargets] = useState<BulkEditTargetPlayer[]>([]);
@@ -501,6 +506,12 @@ export const BulkEditStudioModal: React.FC<BulkEditStudioModalProps> = ({
     setActiveTargets((prev) =>
       prev.filter((t) => !(t.refKey === refKey && t.uid === uid))
     );
+    onRemoveTarget?.(refKey);
+  };
+
+  const handleClearAllTargets = () => {
+    setActiveTargets([]);
+    onClearTargets?.();
   };
 
   const handleRestoreTargets = () => {
@@ -820,11 +831,16 @@ export const BulkEditStudioModal: React.FC<BulkEditStudioModalProps> = ({
   };
 
   const removedCount = Math.max(0, targets.length - activeTargets.length);
+  const accent =
+    typeof document !== "undefined"
+      ? document.querySelector("[data-accent]")?.getAttribute("data-accent") ?? "emerald"
+      : "emerald";
 
   return (
     <>
       {createPortal(
         <div
+          data-accent={accent}
           className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget && !applying) {
@@ -862,7 +878,7 @@ export const BulkEditStudioModal: React.FC<BulkEditStudioModalProps> = ({
                           <ChevronDown className="w-3 h-3" />
                         )}
                       </button>
-                      {removedCount > 0 && (
+                      {removedCount > 0 && !onRemoveTarget && (
                         <button
                           type="button"
                           onClick={handleRestoreTargets}
@@ -870,6 +886,18 @@ export const BulkEditStudioModal: React.FC<BulkEditStudioModalProps> = ({
                         >
                           <RotateCcw className="w-3 h-3" />
                           Khôi phục ({removedCount})
+                        </button>
+                      )}
+                      {onClearTargets && activeTargets.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={applying}
+                          onClick={handleClearAllTargets}
+                          title="Xóa sạch toàn bộ cầu thủ trong Giỏ đã chọn"
+                          className="btn-ghost h-6 px-2 rounded-full text-[11px] font-semibold text-rose-400 hover:text-rose-300 inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          Xóa giỏ
                         </button>
                       )}
                     </div>

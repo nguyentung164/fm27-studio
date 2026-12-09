@@ -535,9 +535,14 @@ export const TemplateEditorModal: React.FC<TemplateEditorModalProps> = ({
   };
 
   const canSearchRealPlayers = Boolean(onSearchPlayers && onLoadPlayerEntity);
+  const accent =
+    typeof document !== "undefined"
+      ? document.querySelector("[data-accent]")?.getAttribute("data-accent") ?? "emerald"
+      : "emerald";
 
   return createPortal(
     <div
+      data-accent={accent}
       className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) {

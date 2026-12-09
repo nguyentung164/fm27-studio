@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Building2,
   Check,
@@ -265,68 +265,71 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
       setBusy(true);
       try {
         if (kind === "stadium") {
-          const detail = await bridgeApi.ramStadiumDetail(uidNum, dbIdx);
-          if (tabSeqRef.current !== reqSeq) return;
-          if (detail.ok && detail.metrics) {
-            const m = detail.metrics;
-            const dmToM = (v: number) => (v > 0 ? Math.round((v / 10) * 10) / 10 : undefined);
-            const nextMetrics: StadiumMetrics = {
-              capacity: m.capacity,
-              seatingCapacity: m.seatingCapacity,
-              usedCapacity: m.usedCapacity,
-              expansionCapacity: m.expansionCapacity,
-              covered: m.covered,
-              undersoilHeating: m.undersoilHeating,
-              pitchLength: dmToM(m.pitchLengthDm),
-              pitchWidth: dmToM(m.pitchWidthDm),
-              intlLength: dmToM(m.intlLengthDm),
-              intlWidth: dmToM(m.intlWidthDm),
-              minLength: dmToM(m.minLengthDm),
-              decay: m.decay,
-            };
-            setStadiumMetrics(nextMetrics);
-            setOrigStadiumMetrics(nextMetrics);
-            setStadiumHasStandsData(detail.hasStandsData);
-            setStadiumStands(
-              detail.stands.map((s) => ({
-                id: s.id,
-                label: s.label,
-                capacity: s.capacity,
-                hasRoof: s.hasRoof,
-                isSeated: s.isSeated,
-                hasTunnel: s.hasTunnel,
-                editable: s.editable,
-              }))
-            );
-            setDirtyStandIds(new Set());
-            const nextVals: Record<string, string> = {
-              capacity: String(m.capacity),
-              seating_capacity: String(m.seatingCapacity),
-              used_capacity: String(m.usedCapacity),
-              expansion_capacity: String(m.expansionCapacity),
-              covered: m.covered ? "1" : "0",
-              undersoil_heating: m.undersoilHeating ? "1" : "0",
-              pitch_condition: String(m.pitchCondition),
-              decay: String(m.decay),
-            };
-            setFieldValues(nextVals);
-            setOrigValues(nextVals);
-            if (label || detail.name) setEntityLabel(label || detail.name);
-            onToast(
-              `⚡ Đọc RAM Sân vận động thành công`,
-              `${label || detail.name || `UID #${uidNum}`} · ${
-                detail.hasStandsData ? "8 khán đài R/S/T sẵn sàng" : "Chỉ số sân + kích thước"
-              }`,
-              "success"
-            );
-          } else {
-            onToast(
-              "Không thể đọc chi tiết sân vận động",
-              detail.error || "Kiểm tra lại UID hoặc kết nối save.",
-              "error"
-            );
+          try {
+            const detail = await bridgeApi.ramStadiumDetail(uidNum, dbIdx);
+            if (tabSeqRef.current !== reqSeq) return;
+            if (detail.ok && detail.metrics) {
+              const m = detail.metrics;
+              const dmToM = (v: number) => (v > 0 ? Math.round((v / 10) * 10) / 10 : undefined);
+              const nextMetrics: StadiumMetrics = {
+                capacity: m.capacity,
+                seatingCapacity: m.seatingCapacity,
+                usedCapacity: m.usedCapacity,
+                expansionCapacity: m.expansionCapacity,
+                covered: m.covered,
+                undersoilHeating: m.undersoilHeating,
+                pitchLength: dmToM(m.pitchLengthDm),
+                pitchWidth: dmToM(m.pitchWidthDm),
+                intlLength: dmToM(m.intlLengthDm),
+                intlWidth: dmToM(m.intlWidthDm),
+                minLength: dmToM(m.minLengthDm),
+                decay: m.decay,
+              };
+              setStadiumMetrics(nextMetrics);
+              setOrigStadiumMetrics(nextMetrics);
+              setStadiumHasStandsData(detail.hasStandsData);
+              setStadiumStands(
+                detail.stands.map((s) => ({
+                  id: s.id,
+                  label: s.label,
+                  capacity: s.capacity,
+                  hasRoof: s.hasRoof,
+                  isSeated: s.isSeated,
+                  hasTunnel: s.hasTunnel,
+                  editable: s.editable,
+                }))
+              );
+              setDirtyStandIds(new Set());
+              const nextVals: Record<string, string> = {
+                capacity: String(m.capacity),
+                seating_capacity: String(m.seatingCapacity),
+                used_capacity: String(m.usedCapacity),
+                expansion_capacity: String(m.expansionCapacity),
+                covered: m.covered ? "1" : "0",
+                undersoil_heating: m.undersoilHeating ? "1" : "0",
+                pitch_condition: String(m.pitchCondition),
+                decay: String(m.decay),
+              };
+              setFieldValues(nextVals);
+              setOrigValues(nextVals);
+              if (label || detail.name) setEntityLabel(label || detail.name);
+              onToast(
+                `⚡ Đọc RAM Sân vận động thành công`,
+                `${label || detail.name || `UID #${uidNum}`} · ${
+                  detail.hasStandsData ? "8 khán đài R/S/T sẵn sàng" : "Chỉ số sân + kích thước"
+                }`,
+                "success"
+              );
+              return;
+            }
+          } catch {
+            // Gracefully fall back to generic ramEntityBatch (e.g. older Bridge DLL without /api/ram/stadium/detail)
+            if (tabSeqRef.current !== reqSeq) return;
           }
-          return;
+          setStadiumMetrics(null);
+          setOrigStadiumMetrics(null);
+          setStadiumStands([]);
+          setStadiumHasStandsData(false);
         }
 
         const fieldKeys =
@@ -358,7 +361,7 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
           if (label) setEntityLabel(label);
           onToast(
             `⚡ Đọc RAM thành công (${res.elapsedMs}ms)`,
-            `${label || `UID #${uidNum}`} · ${res.readCount} trường C++`,
+            `${label || `UID #${uidNum}`} · ${res.readCount ?? Object.keys(nextVals).length} trường C++`,
             "success"
           );
         } else {
@@ -523,10 +526,11 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
         }
         setFieldValues(updated);
         setOrigValues(updatedOrig);
+        const fbCount = res.fallbackNeeded ?? 0;
         onToast(
-          `⚡ ${presetTitle} (${res.elapsedMs}ms RAM)`,
-          `Đã ghi ${res.applied} trường · Bỏ qua ${res.skipped} · Fallback ${res.fallbackNeeded}`,
-          res.fallbackNeeded > 0 && res.applied === 0 ? "info" : "success"
+          `⚡ ${presetTitle} (${res.elapsedMs ?? 0}ms RAM)`,
+          `Đã ghi ${res.applied ?? 0} trường · Bỏ qua ${res.skipped ?? 0} · Fallback ${fbCount}`,
+          fbCount > 0 && (res.applied ?? 0) === 0 ? "info" : "success"
         );
       } else {
         onToast(
@@ -570,6 +574,14 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
   const uidNum = Number(uidInput.trim());
   const hasValidUid = Number.isFinite(uidNum) && uidNum > 0;
   const writeDisabled = !connected || readOnlyMode || busy || !hasValidUid;
+
+  const memoNationDual = useMemo(
+    () =>
+      activeTab === "nation" && hasValidUid && Object.keys(fieldValues).length > 0
+        ? buildNationDualDataFromRam(uidNum, entityLabel, fieldValues)
+        : null,
+    [activeTab, hasValidUid, uidNum, entityLabel, fieldValues]
+  );
 
   const tabs: Array<{
     id: ExtendedRamEntityKind;
@@ -951,23 +963,27 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
             )}
           </div>
 
-          <button
-            type="button"
-            disabled={writeDisabled}
-            onClick={() => void handleWriteChangedFields()}
-            className="btn-primary h-7.5 px-3.5 rounded-lg text-[11.5px] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
-          >
-            {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-            <span>Ghi thay đổi RAM ~1ms</span>
-          </button>
+          {!(activeTab === "nation" && memoNationDual) &&
+            !(activeTab === "stadium" && hasValidUid && stadiumMetrics) && (
+              <button
+                type="button"
+                disabled={writeDisabled}
+                onClick={() => void handleWriteChangedFields()}
+                className="btn-primary h-7.5 px-3.5 rounded-lg text-[11.5px] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
+              >
+                {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                <span>Ghi thay đổi RAM ~1ms</span>
+              </button>
+            )}
         </div>
 
         {/* Visual Specialized Editors for Nation (Dual Men/Women) & Stadium (8-Stand Builder) */}
-        {activeTab === "nation" && hasValidUid && Object.keys(fieldValues).length > 0 ? (
+        {activeTab === "nation" && memoNationDual ? (
           <NationDualFootballPanel
             dark={dark}
-            nation={buildNationDualDataFromRam(uidNum, entityLabel, fieldValues)}
+            nation={memoNationDual}
             readOnly={readOnlyMode || !connected}
+            readOnlyMeta
             busy={busy}
             developmentOptions={NATION_DEVELOPMENT_OPTIONS}
             importanceOptions={NATION_IMPORTANCE_OPTIONS}
@@ -1029,6 +1045,7 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
               if (stadiumMetrics.covered !== origStadiumMetrics.covered) {
                 scalarItems.push({
                   uid: uidNum,
+                  ...(selectedDbIndex !== undefined && selectedDbIndex >= 0 ? { dbIndex: selectedDbIndex } : {}),
                   field: "covered",
                   mode: "set",
                   value: stadiumMetrics.covered ? 1 : 0,
@@ -1037,6 +1054,7 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
               if (stadiumMetrics.undersoilHeating !== origStadiumMetrics.undersoilHeating) {
                 scalarItems.push({
                   uid: uidNum,
+                  ...(selectedDbIndex !== undefined && selectedDbIndex >= 0 ? { dbIndex: selectedDbIndex } : {}),
                   field: "undersoil_heating",
                   mode: "set",
                   value: stadiumMetrics.undersoilHeating ? 1 : 0,

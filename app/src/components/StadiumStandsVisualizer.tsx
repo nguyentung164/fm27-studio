@@ -388,15 +388,18 @@ export const StadiumStandsVisualizer: React.FC<StadiumStandsVisualizerProps> = (
 
   const decayVal =
     typeof metrics.decay === "number" && Number.isFinite(metrics.decay)
-      ? Math.max(0, Math.min(100, metrics.decay))
+      ? Math.max(0, Math.min(20, metrics.decay))
       : undefined;
+
+  const decayPct =
+    decayVal !== undefined ? Math.round((decayVal / 20) * 100) : 0;
 
   const decayTone =
     decayVal === undefined
       ? "bg-accent"
-      : decayVal <= 20
+      : decayVal <= 5
       ? "bg-emerald-500"
-      : decayVal <= 50
+      : decayVal <= 12
       ? "bg-amber-400"
       : "bg-rose-500";
 
@@ -775,10 +778,10 @@ export const StadiumStandsVisualizer: React.FC<StadiumStandsVisualizerProps> = (
               onChange={(v) => onUpdateMetric("minLength", v)}
             />
             <MetricNumberRow
-              label="Độ xuống cấp mặt sân (Decay)"
+              label="Độ xuống cấp sân (Decay 0–20)"
               value={metrics.decay}
-              unit="%"
-              max={100}
+              unit="/20"
+              max={20}
               readOnly={readOnly}
               onChange={(v) => onUpdateMetric("decay", v)}
             />
@@ -790,19 +793,19 @@ export const StadiumStandsVisualizer: React.FC<StadiumStandsVisualizerProps> = (
               <div className="flex items-center justify-between text-[10.5px]">
                 <span className="inline-flex items-center gap-1 ink-muted">
                   <ShieldCheck className="w-3.5 h-3.5" />
-                  Độ hao mòn mặt cỏ
+                  Độ xuống cấp sân vận động
                 </span>
                 <span className="font-bold ink-primary tabular-nums">
-                  {decayVal}%{" "}
+                  {decayVal}/20{" "}
                   <span className="font-normal ink-muted">
-                    ({decayVal <= 20 ? "Rất tốt" : decayVal <= 50 ? "Trung bình" : "Xuống cấp"})
+                    ({decayVal <= 5 ? "Rất tốt" : decayVal <= 12 ? "Trung bình" : "Xuống cấp"})
                   </span>
                 </span>
               </div>
               <div className="h-2 w-full rounded-full surface-well overflow-hidden">
                 <div
                   className={`h-full rounded-full transition-all duration-300 ${decayTone}`}
-                  style={{ width: `${decayVal}%` }}
+                  style={{ width: `${decayPct}%` }}
                 />
               </div>
             </div>

@@ -69,6 +69,7 @@ export interface ClubTeamsInspectorPanelProps {
   activeTeamId?: string;
   onSelectTeam?: (teamId: string) => void;
   loading?: boolean;
+  error?: string | null;
   busyAction?: ClubTeamQuickAction | null;
   readOnly?: boolean;
   currencySymbol?: string;
@@ -189,6 +190,7 @@ export const ClubTeamsInspectorPanel: React.FC<ClubTeamsInspectorPanelProps> = (
   activeTeamId,
   onSelectTeam,
   loading = false,
+  error = null,
   busyAction = null,
   readOnly = false,
   currencySymbol = "£",
@@ -685,7 +687,7 @@ export const ClubTeamsInspectorPanel: React.FC<ClubTeamsInspectorPanelProps> = (
                     ) : null}
                   </button>
                 </th>
-                <th className="py-2.5 px-1.5 w-8 text-center text-[10.5px] font-bold ink-muted">
+                <th className="py-2.5 px-1.5 w-11 text-center text-[10.5px] font-bold ink-muted whitespace-nowrap">
                   ♂/♀
                 </th>
                 {renderSortTh("name", "Cầu thủ", "left")}
@@ -711,10 +713,25 @@ export const ClubTeamsInspectorPanel: React.FC<ClubTeamsInspectorPanelProps> = (
                 </tr>
               ) : filteredAndSortedPlayers.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="py-10 text-center text-[12.5px] ink-muted">
-                    {teams.length === 0
-                      ? "Câu lạc bộ chưa có dữ liệu đội bóng."
-                      : "Không tìm thấy cầu thủ nào khớp bộ lọc."}
+                  <td colSpan={10} className="py-10 text-center text-[12.5px] ink-muted px-4">
+                    {error ? (
+                      <div className="inline-flex flex-col items-center gap-2 max-w-lg mx-auto">
+                        <span className="text-amber-400 font-medium">{error}</span>
+                        {onRefresh && (
+                          <button
+                            type="button"
+                            onClick={() => void onRefresh()}
+                            className="btn-tonal h-7 px-3 rounded-lg text-[11.5px] font-semibold cursor-pointer"
+                          >
+                            Thử tải lại
+                          </button>
+                        )}
+                      </div>
+                    ) : teams.length === 0 ? (
+                      "Câu lạc bộ chưa có dữ liệu đội bóng."
+                    ) : (
+                      "Không tìm thấy cầu thủ nào khớp bộ lọc."
+                    )}
                   </td>
                 </tr>
               ) : (
@@ -803,6 +820,18 @@ export const ClubTeamsInspectorPanel: React.FC<ClubTeamsInspectorPanelProps> = (
                           <span className="font-semibold ink-primary truncate">
                             {player.name}
                           </span>
+                          {player.isNewgen && (
+                            <span
+                              title="Cầu thủ tái sinh (Newgen / Regenerated)"
+                              className={`px-1.5 py-0.5 rounded text-[9.5px] font-extrabold leading-none shrink-0 ${
+                                dark
+                                  ? "bg-indigo-500/20 text-indigo-300"
+                                  : "bg-indigo-500/14 text-indigo-700"
+                              }`}
+                            >
+                              NG
+                            </span>
+                          )}
                           {player.isCaptain && (
                             <span
                               title="Đội trưởng (Captain)"

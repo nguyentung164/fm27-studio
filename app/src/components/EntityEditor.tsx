@@ -1405,15 +1405,21 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   const [undoingHistoryId, setUndoingHistoryId] = useState<string | null>(null);
   const [clubTeams, setClubTeams] = useState<ClubInspectorTeam[]>([]);
   const [loadingClubTeams, setLoadingClubTeams] = useState(false);
+  const [clubTeamsError, setClubTeamsError] = useState<string | null>(null);
   const [clubTeamBusyAction, setClubTeamBusyAction] = useState<ClubTeamQuickAction | null>(null);
+  const clubTeamsLoadedRefKeyRef = useRef<string | null>(null);
   const [nationRamValues, setNationRamValues] = useState<Record<string, string> | null>(null);
   const [loadingNationRam, setLoadingNationRam] = useState(false);
+  const [nationRamError, setNationRamError] = useState<string | null>(null);
   const [savingNationRam, setSavingNationRam] = useState(false);
+  const nationRamLoadedRefKeyRef = useRef<string | null>(null);
   const [quickContractBusy, setQuickContractBusy] = useState<"move_my_club" | "release_free" | null>(null);
 
   const loadClubTeamsData = useCallback(async () => {
     if (!entity || entity.kind !== "club" || !connected) return;
+    clubTeamsLoadedRefKeyRef.current = entity.refKey;
     setLoadingClubTeams(true);
+    setClubTeamsError(null);
     try {
       const res = await bridgeApi.ramClubTeams({
         uid: entity.uid,
@@ -1457,9 +1463,22 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         );
       } else {
         setClubTeams([]);
+        const errText = (res.error || "").trim();
+        setClubTeamsError(
+          /404|not found|unknown/i.test(errText)
+            ? "Tính năng Đội bóng CLB cần bản FM27StudioBridge.dll mới nhất (tắt FM27, chạy deploy rồi mở lại game)."
+            : errText ||
+              "Bridge hiện tại chưa hỗ trợ đọc danh sách đội hình CLB (cần nạp FM27StudioBridge.dll mới nhất)."
+        );
       }
-    } catch {
+    } catch (err) {
       setClubTeams([]);
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      setClubTeamsError(
+        /404|not found|unknown/i.test(rawMsg)
+          ? "Tính năng Đội bóng CLB cần bản FM27StudioBridge.dll mới nhất (tắt FM27, chạy deploy rồi mở lại game)."
+          : rawMsg || "Không thể đọc danh sách đội hình CLB từ RAM."
+      );
     } finally {
       setLoadingClubTeams(false);
     }
@@ -1467,7 +1486,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
 
   const loadNationRamData = useCallback(async () => {
     if (!entity || entity.kind !== "nation" || !connected || entity.uid <= 0) return;
+    nationRamLoadedRefKeyRef.current = entity.refKey;
     setLoadingNationRam(true);
+    setNationRamError(null);
     try {
       const res = await bridgeApi.ramEntityBatch({
         entityKind: "nation",
@@ -1483,30 +1504,58 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
           if (r.ok) next[r.field] = r.value;
         }
         setNationRamValues(next);
+      } else {
+        setNationRamValues({});
+        setNationRamError(res.error || "Không thể đọc dữ liệu Quốc gia từ RAM.");
       }
-    } catch {
-      // ignore offline
+    } catch (err) {
+      setNationRamValues({});
+      setNationRamError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoadingNationRam(false);
     }
   }, [entity, connected]);
 
+  const memoNationDualData = useMemo(
+    () =>
+      entity && entity.kind === "nation"
+        ? buildNationDualDataFromRam(entity.uid, entity.name, nationRamValues ?? {})
+        : null,
+    [entity?.kind, entity?.uid, entity?.name, nationRamValues]
+  );
+
   useEffect(() => {
     setClubTeams([]);
+    setClubTeamsError(null);
+    clubTeamsLoadedRefKeyRef.current = null;
     setNationRamValues(null);
+    setNationRamError(null);
+    nationRamLoadedRefKeyRef.current = null;
   }, [entity?.refKey]);
 
   useEffect(() => {
-    if (subTab === "club_teams" && entity?.kind === "club" && connected && clubTeams.length === 0 && !loadingClubTeams) {
+    if (
+      subTab === "club_teams" &&
+      entity?.kind === "club" &&
+      connected &&
+      clubTeamsLoadedRefKeyRef.current !== entity.refKey &&
+      !loadingClubTeams
+    ) {
       void loadClubTeamsData();
     }
-  }, [subTab, entity?.kind, entity?.refKey, connected, clubTeams.length, loadingClubTeams, loadClubTeamsData]);
+  }, [subTab, entity?.kind, entity?.refKey, connected, loadingClubTeams, loadClubTeamsData]);
 
   useEffect(() => {
-    if (subTab === "nation_dual" && entity?.kind === "nation" && connected && nationRamValues === null && !loadingNationRam) {
+    if (
+      subTab === "nation_dual" &&
+      entity?.kind === "nation" &&
+      connected &&
+      nationRamLoadedRefKeyRef.current !== entity.refKey &&
+      !loadingNationRam
+    ) {
       void loadNationRamData();
     }
-  }, [subTab, entity?.kind, entity?.refKey, connected, nationRamValues, loadingNationRam, loadNationRamData]);
+  }, [subTab, entity?.kind, entity?.refKey, connected, loadingNationRam, loadNationRamData]);
   const [copiedUid, setCopiedUid] = useState(false);
   const [runningAction, setRunningAction] = useState<string | null>(null);
   const [restoringAll, setRestoringAll] = useState(false);
@@ -7564,6 +7613,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
           clubUid={entity.uid}
           teams={clubTeams}
           loading={loadingClubTeams}
+          error={clubTeamsError}
           busyAction={clubTeamBusyAction}
           readOnly={readOnlyMode || !connected}
           currencySymbol={currencySymbol}
@@ -7650,56 +7700,70 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
             <span>Đang đọc dữ liệu Bóng đá Nam &amp; Nữ từ C++ RAM...</span>
           </div>
         ) : (
-          <NationDualFootballPanel
-            dark={dark}
-            nation={buildNationDualDataFromRam(
-              entity.uid,
-              entity.name,
-              nationRamValues ?? {}
+          <div className="space-y-2.5">
+            {nationRamError && (
+              <div className="surface-card rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-[12px] text-amber-400">
+                <span>{nationRamError}</span>
+                <button
+                  type="button"
+                  onClick={() => void loadNationRamData()}
+                  className="btn-tonal h-7 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer shrink-0"
+                >
+                  Thử lại
+                </button>
+              </div>
             )}
-            readOnly={readOnlyMode || !connected}
-            busy={savingNationRam}
-            developmentOptions={NATION_DEVELOPMENT_OPTIONS}
-            importanceOptions={NATION_IMPORTANCE_OPTIONS}
-            nationalityGainTypeOptions={NATION_GAIN_TYPE_OPTIONS}
-            onSave={async (updated: NationDualData, changedPaths: string[]) => {
-              const items = buildRamItemsFromNationDualChanges(
-                entity.uid,
-                updated,
-                changedPaths
-              );
-              if (items.length === 0) return;
-              setSavingNationRam(true);
-              try {
-                const res = await bridgeApi.ramEntityBatch({
-                  entityKind: "nation",
-                  items,
-                });
-                if (res.ok) {
+            <NationDualFootballPanel
+              dark={dark}
+              nation={
+                memoNationDualData ??
+                buildNationDualDataFromRam(entity.uid, entity.name, {})
+              }
+              readOnly={readOnlyMode || !connected}
+              readOnlyMeta
+              busy={savingNationRam}
+              developmentOptions={NATION_DEVELOPMENT_OPTIONS}
+              importanceOptions={NATION_IMPORTANCE_OPTIONS}
+              nationalityGainTypeOptions={NATION_GAIN_TYPE_OPTIONS}
+              onSave={async (updated: NationDualData, changedPaths: string[]) => {
+                const items = buildRamItemsFromNationDualChanges(
+                  entity.uid,
+                  updated,
+                  changedPaths
+                );
+                if (items.length === 0) return;
+                setSavingNationRam(true);
+                try {
+                  const res = await bridgeApi.ramEntityBatch({
+                    entityKind: "nation",
+                    items,
+                  });
+                  if (res.ok) {
+                    onToast?.(
+                      `⚡ Đã lưu Quốc gia Nam & Nữ (${res.elapsedMs}ms RAM)`,
+                      `Đã ghi ${res.applied} trường thành công`,
+                      "success"
+                    );
+                    await loadNationRamData();
+                  } else {
+                    onToast?.(
+                      "Không thể lưu Quốc gia qua RAM",
+                      res.error || "Bridge từ chối ghi",
+                      "error"
+                    );
+                  }
+                } catch (err) {
                   onToast?.(
-                    `⚡ Đã lưu Quốc gia Nam & Nữ (${res.elapsedMs}ms RAM)`,
-                    `Đã ghi ${res.applied} trường thành công`,
-                    "success"
-                  );
-                  await loadNationRamData();
-                } else {
-                  onToast?.(
-                    "Không thể lưu Quốc gia qua RAM",
-                    res.error || "Bridge từ chối ghi",
+                    "Lỗi lưu Quốc gia RAM",
+                    err instanceof Error ? err.message : String(err),
                     "error"
                   );
+                } finally {
+                  setSavingNationRam(false);
                 }
-              } catch (err) {
-                onToast?.(
-                  "Lỗi lưu Quốc gia RAM",
-                  err instanceof Error ? err.message : String(err),
-                  "error"
-                );
-              } finally {
-                setSavingNationRam(false);
-              }
-            }}
-          />
+              }}
+            />
+          </div>
         )
       ) : activeTabObj.key === "stats" && isPlayer && onLoadPersonStats && !isSearching ? (
         <SeasonStatsPanel

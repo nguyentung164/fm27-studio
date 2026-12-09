@@ -135,14 +135,17 @@ export const EntityTabBar: React.FC<EntityTabBarProps> = ({
         {tabs.map((tab) => {
           const isActive = !isResultsActive && activeRefKey === tab.refKey;
           const isDirty = Boolean(dirtyRefKeys?.has(tab.refKey));
-          const showGender = tab.kind !== "nation";
-          const isWomen = showGender
-            ? inferIsWomenEntity({
-                isFemale: tab.isFemale,
-                name: tab.name,
-                kind: tab.kind,
-              })
-            : false;
+          const isPersonTab = tab.kind === "person";
+          const isClubTab = tab.kind === "club";
+          const isWomen =
+            isPersonTab || isClubTab
+              ? inferIsWomenEntity({
+                  isFemale: tab.isFemale,
+                  name: tab.name,
+                  kind: tab.kind,
+                })
+              : false;
+          const showGender = isPersonTab || (isClubTab && isWomen);
 
           return (
             <div

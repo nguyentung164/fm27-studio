@@ -13846,8 +13846,21 @@ export default function App() {
               setBulkStudioOpen(false);
               setBulkStudioOverrideTargets(null);
             }}
+            onRemoveTarget={
+              !bulkStudioOverrideTargets
+                ? (refKey) => selectedBasket.removePlayer(refKey)
+                : undefined
+            }
+            onClearTargets={
+              !bulkStudioOverrideTargets
+                ? () => {
+                    selectedBasket.clearAll();
+                    pushToast("Đã xóa sạch Giỏ đã chọn", undefined, "info");
+                  }
+                : undefined
+            }
             onSearchPlayers={async (q) => {
-              const all = await handleGlobalSearch(q);
+              const all = await handleGlobalSearch(q, { scope: "person" });
               return all.filter((r) => r.kind === "person");
             }}
             onLoadPlayerEntity={async (refKey) => {
@@ -13916,7 +13929,7 @@ export default function App() {
               );
             }}
             onSearchPlayers={async (q) => {
-              const all = await handleGlobalSearch(q);
+              const all = await handleGlobalSearch(q, { scope: "person" });
               return all.filter((r) => r.kind === "person");
             }}
             onLoadPlayerEntity={async (refKey) => {

@@ -48,6 +48,8 @@ export interface NationDualFootballPanelProps {
   dark: boolean;
   nation: NationDualData;
   readOnly?: boolean;
+  /** Lock non-RAM metadata fields (fullName, code, continent, population) as read-only */
+  readOnlyMeta?: boolean;
   busy?: boolean;
   importanceOptions?: readonly NationSelectOption[];
   developmentOptions?: readonly NationSelectOption[];
@@ -505,6 +507,7 @@ export const NationDualFootballPanel: React.FC<NationDualFootballPanelProps> = (
   dark,
   nation,
   readOnly = false,
+  readOnlyMeta = false,
   busy = false,
   importanceOptions = DEFAULT_IMPORTANCE_OPTIONS,
   developmentOptions = DEFAULT_DEVELOPMENT_OPTIONS,
@@ -513,10 +516,14 @@ export const NationDualFootballPanel: React.FC<NationDualFootballPanelProps> = (
   onChange,
 }) => {
   const [draft, setDraft] = useState<NationDualData>(() => cloneNationData(nation));
+  const nationSignature = useMemo(() => JSON.stringify(nation), [nation]);
 
   useEffect(() => {
     setDraft(cloneNationData(nation));
-  }, [nation]);
+    // Only resync local draft when underlying nation payload actually changes,
+    // NOT when parent re-renders with a freshly allocated object reference.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nationSignature]);
 
   const changedPaths = useMemo(
     () => computeChangedPaths(nation, draft),
@@ -662,10 +669,14 @@ export const NationDualFootballPanel: React.FC<NationDualFootballPanelProps> = (
           </div>
 
           <div className="space-y-2">
-            <FieldShell label="Tên đầy đủ (Full Name)" dirty={dirtySet.has("fullName")}>
+            <FieldShell
+              label="Tên đầy đủ (Full Name)"
+              hint={readOnlyMeta ? "Chỉ đọc" : undefined}
+              dirty={dirtySet.has("fullName")}
+            >
               <input
                 type="text"
-                disabled={readOnly}
+                disabled={readOnly || readOnlyMeta}
                 value={draft.fullName}
                 onChange={(e) => patchTop("fullName", e.target.value)}
                 className="w-full h-7 px-2 rounded-lg surface-card text-[12px] font-semibold ink-primary outline-none disabled:opacity-65"
@@ -673,10 +684,14 @@ export const NationDualFootballPanel: React.FC<NationDualFootballPanelProps> = (
             </FieldShell>
 
             <div className="grid grid-cols-2 gap-2">
-              <FieldShell label="Mã quốc gia (Code)" dirty={dirtySet.has("code")}>
+              <FieldShell
+                label="Mã quốc gia (Code)"
+                hint={readOnlyMeta ? "Chỉ đọc" : undefined}
+                dirty={dirtySet.has("code")}
+              >
                 <input
                   type="text"
-                  disabled={readOnly}
+                  disabled={readOnly || readOnlyMeta}
                   maxLength={5}
                   value={draft.code}
                   onChange={(e) =>
@@ -686,10 +701,14 @@ export const NationDualFootballPanel: React.FC<NationDualFootballPanelProps> = (
                 />
               </FieldShell>
 
-              <FieldShell label="Châu lục (Continent)" dirty={dirtySet.has("continent")}>
+              <FieldShell
+                label="Châu lục (Continent)"
+                hint={readOnlyMeta ? "Chỉ đọc" : undefined}
+                dirty={dirtySet.has("continent")}
+              >
                 <input
                   type="text"
-                  disabled={readOnly}
+                  disabled={readOnly || readOnlyMeta}
                   value={draft.continent}
                   onChange={(e) => patchTop("continent", e.target.value)}
                   className="w-full h-7 px-2 rounded-lg surface-card text-[12px] font-medium ink-primary outline-none disabled:opacity-65"
@@ -697,11 +716,15 @@ export const NationDualFootballPanel: React.FC<NationDualFootballPanelProps> = (
               </FieldShell>
             </div>
 
-            <FieldShell label="Dân số (Population)" dirty={dirtySet.has("population")}>
+            <FieldShell
+              label="Dân số (Population)"
+              hint={readOnlyMeta ? "Chỉ đọc" : undefined}
+              dirty={dirtySet.has("population")}
+            >
               <input
                 type="text"
                 inputMode="numeric"
-                disabled={readOnly}
+                disabled={readOnly || readOnlyMeta}
                 value={draft.population.toLocaleString("en-US")}
                 onChange={(e) =>
                   patchTop(

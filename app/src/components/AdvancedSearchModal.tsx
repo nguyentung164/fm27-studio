@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Briefcase,
   Building2,
@@ -583,13 +584,19 @@ export const AdvancedSearchModal: React.FC<AdvancedSearchModalProps> = ({
     onClose();
   };
 
-  return (
+  const accent =
+    typeof document !== "undefined"
+      ? document.querySelector("[data-accent]")?.getAttribute("data-accent") ?? "emerald"
+      : "emerald";
+
+  return createPortal(
     <div
+      data-accent={accent}
       role="dialog"
       aria-modal="true"
       aria-label="Tìm kiếm nâng cao FM27"
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/60 backdrop-blur-sm"
+      className="fixed inset-0 z-[55] flex items-center justify-center p-3 sm:p-5 bg-black/60 backdrop-blur-sm"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -1582,6 +1589,7 @@ export const AdvancedSearchModal: React.FC<AdvancedSearchModalProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
