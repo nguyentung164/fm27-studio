@@ -1767,6 +1767,7 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
           readOnlyMode={Boolean(readOnlyMode)}
           activeClubUid={status?.club?.uid}
           activeClubName={status?.club?.name}
+          currencySymbol={currencySymbol}
           onToast={onToast}
         />
       )}

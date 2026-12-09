@@ -49,6 +49,7 @@ import {
   getWomenBadgeLabel,
   inferIsWomenEntity,
 } from "../utils/gender";
+import { MoneyInput } from "./MoneyInput";
 
 export interface DynamicTablesPanelProps {
   tables: EditorTableSummary[];
@@ -1255,29 +1256,50 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
               </span>
             ) : null}
           </div>
-          <input
-            type="text"
-            inputMode={isFloat ? "decimal" : "numeric"}
-            disabled={cellReadOnly}
-            value={draftVal}
-            onChange={(e) => {
-              const v = e.target.value;
-              const rx = isFloat ? /^-?\d*\.?\d*$/ : /^-?\d*$/;
-              if (rx.test(v)) {
-                setCellDrafts((prev) => ({ ...prev, [cell.id]: v }));
+          {isCashLike && !isFloat ? (
+            <MoneyInput
+              disabled={cellReadOnly}
+              value={draftVal}
+              allowNegative={(cell.min ?? -1) < 0 || draftVal.startsWith("-")}
+              onValueChange={(raw) =>
+                setCellDrafts((prev) => ({ ...prev, [cell.id]: raw }))
               }
-            }}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-              if (e.key === "Enter") {
-                e.preventDefault();
-                handleCommitNum();
-                e.currentTarget.blur();
-              }
-            }}
-            onBlur={handleCommitNum}
-            className="surface-card w-full h-6.5 px-2 rounded-md text-[12px] font-mono-code font-semibold tabular-nums ink-primary outline-none disabled:opacity-50"
-          />
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  handleCommitNum();
+                  e.currentTarget.blur();
+                }
+              }}
+              onBlur={handleCommitNum}
+              className="surface-card w-full h-6.5 px-2 rounded-md text-[12px] font-mono-code font-semibold ink-primary outline-none disabled:opacity-50"
+            />
+          ) : (
+            <input
+              type="text"
+              inputMode={isFloat ? "decimal" : "numeric"}
+              disabled={cellReadOnly}
+              value={draftVal}
+              onChange={(e) => {
+                const v = e.target.value;
+                const rx = isFloat ? /^-?\d*\.?\d*$/ : /^-?\d*$/;
+                if (rx.test(v)) {
+                  setCellDrafts((prev) => ({ ...prev, [cell.id]: v }));
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  handleCommitNum();
+                  e.currentTarget.blur();
+                }
+              }}
+              onBlur={handleCommitNum}
+              className="surface-card w-full h-6.5 px-2 rounded-md text-[12px] font-mono-code font-semibold tabular-nums ink-primary outline-none disabled:opacity-50"
+            />
+          )}
         </div>
       );
     }

@@ -15,6 +15,8 @@ import {
 } from "lucide-react";
 import { bridgeApi } from "../api";
 import type { ClubExtrasResponse, InteractionActionOp } from "../types";
+import { formatMoney } from "../utils/text";
+import { MoneyInput } from "./MoneyInput";
 
 export interface FinanceEditPanelProps {
   dark: boolean;
@@ -77,19 +79,26 @@ export const FinanceEditPanel: React.FC<FinanceEditPanelProps> = ({
     if (connected) void loadExtras();
   }, [connected, loadExtras]);
 
+  const parseOptionalAmount = (raw: string): number | undefined => {
+    const cleaned = raw.replace(/[^\d-]/g, "").trim();
+    if (!cleaned || cleaned === "-") return undefined;
+    const num = Number(cleaned);
+    return Number.isFinite(num) ? num : undefined;
+  };
+
   const handleSaveFinances = async () => {
     if (!connected || busyKey) return;
-    const bal = Number(balanceInput.replace(/[^\d-]/g, ""));
-    const tb = Number(transferInput.replace(/[^\d-]/g, ""));
-    const wb = Number(wageInput.replace(/[^\d-]/g, ""));
+    const bal = parseOptionalAmount(balanceInput);
+    const tb = parseOptionalAmount(transferInput);
+    const wb = parseOptionalAmount(wageInput);
     setBusyKey("save_fin");
     setFeedback(null);
     try {
       const res = await bridgeApi.editFinances({
         op: "set_club_finances",
-        ...(Number.isFinite(bal) ? { balance: bal } : {}),
-        ...(Number.isFinite(tb) ? { transferBudget: tb } : {}),
-        ...(Number.isFinite(wb) ? { wageBudget: wb } : {}),
+        ...(bal !== undefined ? { balance: bal } : {}),
+        ...(tb !== undefined ? { transferBudget: tb } : {}),
+        ...(wb !== undefined ? { wageBudget: wb } : {}),
       });
       if (res.ok) {
         setFeedback({
@@ -259,39 +268,52 @@ export const FinanceEditPanel: React.FC<FinanceEditPanelProps> = ({
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <label className="space-y-1">
-              <span className="text-[10.5px] font-medium ink-muted block">
-                Số dư tổng
+              <span className="flex items-center justify-between gap-1 text-[10.5px] font-medium ink-muted">
+                <span>Số dư tổng</span>
+                {parseOptionalAmount(balanceInput) !== undefined && (
+                  <span className="text-[10px] font-bold text-accent tabular-nums">
+                    {formatMoney(parseOptionalAmount(balanceInput), currencySymbol)}
+                  </span>
+                )}
               </span>
-              <input
-                type="number"
+              <MoneyInput
                 value={balanceInput}
+                allowNegative
                 disabled={disabled}
-                onChange={(e) => setBalanceInput(e.target.value)}
-                className="w-full h-8 surface-card rounded-lg px-2.5 text-[12px] font-bold ink-primary tabular-nums outline-none"
+                onValueChange={setBalanceInput}
+                className="w-full h-8 surface-card rounded-lg px-2.5 text-[12px] font-mono-code font-bold ink-primary outline-none"
               />
             </label>
             <label className="space-y-1">
-              <span className="text-[10.5px] font-medium ink-muted block">
-                Quỹ chuyển nhượng
+              <span className="flex items-center justify-between gap-1 text-[10.5px] font-medium ink-muted">
+                <span>Quỹ chuyển nhượng</span>
+                {parseOptionalAmount(transferInput) !== undefined && (
+                  <span className="text-[10px] font-bold text-accent tabular-nums">
+                    {formatMoney(parseOptionalAmount(transferInput), currencySymbol)}
+                  </span>
+                )}
               </span>
-              <input
-                type="number"
+              <MoneyInput
                 value={transferInput}
                 disabled={disabled}
-                onChange={(e) => setTransferInput(e.target.value)}
-                className="w-full h-8 surface-card rounded-lg px-2.5 text-[12px] font-bold ink-primary tabular-nums outline-none"
+                onValueChange={setTransferInput}
+                className="w-full h-8 surface-card rounded-lg px-2.5 text-[12px] font-mono-code font-bold ink-primary outline-none"
               />
             </label>
             <label className="space-y-1">
-              <span className="text-[10.5px] font-medium ink-muted block">
-                Quỹ lương (tuần)
+              <span className="flex items-center justify-between gap-1 text-[10.5px] font-medium ink-muted">
+                <span>Quỹ lương (tuần)</span>
+                {parseOptionalAmount(wageInput) !== undefined && (
+                  <span className="text-[10px] font-bold text-accent tabular-nums">
+                    {formatMoney(parseOptionalAmount(wageInput), currencySymbol)}/w
+                  </span>
+                )}
               </span>
-              <input
-                type="number"
+              <MoneyInput
                 value={wageInput}
                 disabled={disabled}
-                onChange={(e) => setWageInput(e.target.value)}
-                className="w-full h-8 surface-card rounded-lg px-2.5 text-[12px] font-bold ink-primary tabular-nums outline-none"
+                onValueChange={setWageInput}
+                className="w-full h-8 surface-card rounded-lg px-2.5 text-[12px] font-mono-code font-bold ink-primary outline-none"
               />
             </label>
           </div>
@@ -308,8 +330,8 @@ export const FinanceEditPanel: React.FC<FinanceEditPanelProps> = ({
                   disabled={disabled}
                   onClick={() => {
                     if ("add" in p && p.add) {
-                      setBalanceInput(String((Number(balanceInput) || 0) + p.add));
-                      setTransferInput(String((Number(transferInput) || 0) + p.add));
+                      setBalanceInput(String((parseOptionalAmount(balanceInput) ?? 0) + p.add));
+                      setTransferInput(String((parseOptionalAmount(transferInput) ?? 0) + p.add));
                     } else if (p.bal && p.tb) {
                       setBalanceInput(String(p.bal));
                       setTransferInput(String(p.tb));

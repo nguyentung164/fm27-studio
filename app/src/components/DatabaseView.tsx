@@ -84,6 +84,7 @@ import {
   usePersistedColumns,
   type TableColumnDef,
 } from "./TableColumnPicker";
+import { MoneyInput } from "./MoneyInput";
 
 export type DatabaseMassEditMode =
   | { type: "boost_ca_pa"; delta: number }
@@ -5700,16 +5701,13 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                         <span className="text-[11px] font-semibold ink-secondary">
                           {currencySymbol}
                         </span>
-                        <input
-                          type="number"
-                          min={1}
-                          max={50_000_000}
+                        <MoneyInput
                           disabled={loading}
                           value={scoutFilters.maxWage}
-                          onChange={(e) =>
+                          onValueChange={(raw) =>
                             setScoutFilters((prev) => ({
                               ...prev,
-                              maxWage: e.target.value,
+                              maxWage: raw,
                             }))
                           }
                           onBlur={() =>
@@ -5738,8 +5736,8 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                               commitIndexAndScan();
                             }
                           }}
-                          placeholder="100000"
-                          className="w-18 bg-transparent outline-none text-[11.5px] font-semibold tabular-nums ink-primary placeholder:text-[var(--ink-muted)] placeholder:opacity-55"
+                          placeholder="100,000"
+                          className="w-24 bg-transparent outline-none text-[11.5px] font-mono-code font-semibold ink-primary placeholder:text-[var(--ink-muted)] placeholder:opacity-55"
                         />
                       </div>
 

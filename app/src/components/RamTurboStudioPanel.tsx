@@ -21,6 +21,8 @@ import type {
   RamTablesStatusResponse,
   ToastMsg,
 } from "../types";
+import { formatMoney } from "../utils/text";
+import { MoneyInput } from "./MoneyInput";
 
 export interface RamTurboStudioPanelProps {
   dark: boolean;
@@ -28,6 +30,7 @@ export interface RamTurboStudioPanelProps {
   readOnlyMode?: boolean;
   activeClubUid?: number;
   activeClubName?: string;
+  currencySymbol?: string;
   onToast: (title: string, detail?: string, tone?: ToastMsg["tone"]) => void;
 }
 
@@ -36,7 +39,9 @@ interface FieldMeta {
   label: string;
   min: number;
   max: number;
-  kind?: "number" | "bool" | "select";
+  kind?: "number" | "money" | "bool" | "select";
+  allowNegative?: boolean;
+  isWage?: boolean;
   options?: Array<{ value: number; label: string }>;
   hint?: string;
 }
@@ -51,9 +56,29 @@ const ENTITY_TABLE_TYPE: Record<ExtendedRamEntityKind, number> = {
 
 const ENTITY_FIELDS: Record<ExtendedRamEntityKind, FieldMeta[]> = {
   club: [
-    { key: "balance", label: "Số dư ngân hàng", min: -2000000000, max: 2000000000 },
-    { key: "transfer_budget", label: "Quỹ chuyển nhượng", min: 0, max: 2000000000 },
-    { key: "wage_budget", label: "Quỹ lương (tuần)", min: 0, max: 500000000 },
+    {
+      key: "balance",
+      label: "Số dư ngân hàng",
+      min: -2000000000,
+      max: 2000000000,
+      kind: "money",
+      allowNegative: true,
+    },
+    {
+      key: "transfer_budget",
+      label: "Quỹ chuyển nhượng",
+      min: 0,
+      max: 2000000000,
+      kind: "money",
+    },
+    {
+      key: "wage_budget",
+      label: "Quỹ lương (tuần)",
+      min: 0,
+      max: 500000000,
+      kind: "money",
+      isWage: true,
+    },
     {
       key: "sugar_daddy",
       label: "Ông bầu (Sugar Daddy)",
@@ -140,6 +165,7 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
   readOnlyMode = false,
   activeClubUid,
   activeClubName,
+  currencySymbol = "£",
   onToast,
 }) => {
   const [tablesStatus, setTablesStatus] = useState<RamTablesStatusResponse | null>(null);
@@ -335,7 +361,8 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
     const items: ExtendedRamBatchItem[] = [];
     for (const sp of specs) {
       const cur = fieldValues[sp.key];
-      if (cur === undefined || cur === "") continue;
+      if (cur === undefined || cur === "" || cur === "-") continue;
+      if (!Number.isFinite(Number(cur))) continue;
       if (origValues[sp.key] !== undefined && origValues[sp.key] === cur) continue;
       items.push({
         uid: uidNum,
@@ -832,11 +859,22 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
                   <span className="text-[10.5px] font-semibold ink-secondary truncate">
                     {sp.label}
                   </span>
-                  {isDirty && (
-                    <span className="text-[9.5px] font-bold text-accent uppercase shrink-0">
-                      Đã sửa
-                    </span>
-                  )}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {sp.kind === "money" &&
+                      val !== "" &&
+                      val !== "-" &&
+                      Number.isFinite(Number(val)) && (
+                        <span className="text-[10px] font-bold text-accent tabular-nums">
+                          {formatMoney(Number(val), currencySymbol)}
+                          {sp.isWage ? "/w" : ""}
+                        </span>
+                      )}
+                    {isDirty && (
+                      <span className="text-[9.5px] font-bold text-accent uppercase shrink-0">
+                        Đã sửa
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 {sp.kind === "bool" ? (
@@ -875,6 +913,17 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
                       </option>
                     ))}
                   </select>
+                ) : sp.kind === "money" ? (
+                  <MoneyInput
+                    value={val}
+                    allowNegative={Boolean(sp.allowNegative) || val.startsWith("-")}
+                    disabled={writeDisabled}
+                    onValueChange={(raw) =>
+                      setFieldValues((prev) => ({ ...prev, [sp.key]: raw }))
+                    }
+                    placeholder={`${sp.min.toLocaleString("en-US")} .. ${sp.max.toLocaleString("en-US")}`}
+                    className="w-full h-7.5 surface-card rounded-lg px-2.5 text-[12px] font-mono-code font-bold ink-primary outline-none disabled:opacity-45"
+                  />
                 ) : (
                   <input
                     type="number"

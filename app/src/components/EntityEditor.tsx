@@ -117,6 +117,7 @@ import { AttributeRadar } from "./AttributeRadar";
 import { AttributePizzaChart } from "./charts/AttributePizzaChart";
 import { DevelopmentTrackerPanel } from "./DevelopmentTrackerPanel";
 import { DynamicTablesPanel } from "./DynamicTablesPanel";
+import { MoneyInput } from "./MoneyInput";
 import { canAllowIncreaseOnlyRule } from "./FreezeView";
 import { PitchVisualizer } from "./PitchVisualizer";
 import { SeasonStatsPanel } from "./SeasonStatsPanel";
@@ -4054,16 +4055,15 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              <input
-                type="text"
-                inputMode="numeric"
+              <MoneyInput
                 disabled={f.isReadOnly}
                 value={val}
+                allowNegative={minVal < 0 || val.startsWith("-")}
                 onFocus={() => handleNumericInputFocus(f)}
-                onChange={(e) => handleNumericInputChange(f, e.target.value)}
+                onValueChange={(raw) => handleNumericInputChange(f, raw)}
                 onKeyDown={handleNumericInputKeyDown}
                 onBlur={() => handleNumericInputBlur(f, val, minVal, maxVal)}
-                className="surface-well w-28 h-6.5 px-2 rounded-md text-[12px] font-mono-code font-semibold tabular-nums text-right ink-primary outline-none disabled:opacity-55"
+                className="surface-well w-36 h-6.5 px-2 rounded-md text-[12px] font-mono-code font-semibold ink-primary outline-none disabled:opacity-55"
               />
               {renderCardBadges(f, val, vaultRec, freezeRule)}
             </div>
@@ -4135,16 +4135,15 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              <input
-                type="text"
-                inputMode="numeric"
+              <MoneyInput
                 disabled={f.isReadOnly}
                 value={val}
+                allowNegative={minVal < 0 || val.startsWith("-")}
                 onFocus={() => handleNumericInputFocus(f)}
-                onChange={(e) => handleNumericInputChange(f, e.target.value)}
+                onValueChange={(raw) => handleNumericInputChange(f, raw)}
                 onKeyDown={handleNumericInputKeyDown}
                 onBlur={() => handleNumericInputBlur(f, val, minVal, maxVal)}
-                className="surface-well w-28 h-6.5 px-2 rounded-md text-[12px] font-mono-code font-semibold tabular-nums text-right ink-primary outline-none disabled:opacity-55"
+                className="surface-well w-36 h-6.5 px-2 rounded-md text-[12px] font-mono-code font-semibold ink-primary outline-none disabled:opacity-55"
               />
               {renderCardBadges(f, val, vaultRec, freezeRule)}
             </div>
@@ -8461,13 +8460,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                     <label className="block text-[11px] font-semibold uppercase tracking-wider ink-muted">
                       Phí chuyển nhượng ({currencySymbol}) · tùy chọn
                     </label>
-                    <input
-                      type="text"
-                      inputMode="numeric"
+                    <MoneyInput
                       value={transferFee}
-                      onChange={(e) => {
-                        if (/^\d*$/.test(e.target.value)) setTransferFee(e.target.value);
-                      }}
+                      onValueChange={(raw) => setTransferFee(raw)}
                       onKeyDown={(e) => {
                         if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                         if (e.key === "Enter" && selectedTransferClub) {
@@ -8476,7 +8471,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                         }
                       }}
                       placeholder="0 = Tự do"
-                      className="surface-well w-full h-9 px-3 rounded-[10px] text-[12.5px] font-mono-code font-semibold tabular-nums ink-primary outline-none placeholder:text-[var(--ink-muted)]"
+                      className="surface-well w-full h-9 px-3 rounded-[10px] text-[12.5px] font-mono-code font-semibold ink-primary outline-none placeholder:text-[var(--ink-muted)]"
                     />
                   </div>
 
@@ -8564,18 +8559,14 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                             <label className="block text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
                               Giá mua lại ({currencySymbol})
                             </label>
-                            <input
-                              type="text"
-                              inputMode="numeric"
+                            <MoneyInput
                               value={transferBuyBackPrice}
-                              onChange={(e) => {
-                                if (/^\d*$/.test(e.target.value)) {
-                                  setTransferBuyBackPrice(e.target.value);
-                                  setTransferFormError(null);
-                                }
+                              onValueChange={(raw) => {
+                                setTransferBuyBackPrice(raw);
+                                setTransferFormError(null);
                               }}
                               placeholder="Không đặt"
-                              className="surface-card w-full h-8 px-2.5 rounded-[8px] text-[12px] font-mono-code font-semibold tabular-nums ink-primary outline-none placeholder:text-[var(--ink-muted)]"
+                              className="surface-card w-full h-8 px-2.5 rounded-[8px] text-[12px] font-mono-code font-semibold ink-primary outline-none placeholder:text-[var(--ink-muted)]"
                             />
                           </div>
 
@@ -8631,18 +8622,14 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                     <label className="block text-[11px] font-semibold uppercase tracking-wider ink-muted">
                       Phí mượn tháng ({currencySymbol})
                     </label>
-                    <input
-                      type="text"
-                      inputMode="numeric"
+                    <MoneyInput
                       value={loanMonthlyFee}
-                      onChange={(e) => {
-                        if (/^\d*$/.test(e.target.value)) {
-                          setLoanMonthlyFee(e.target.value);
-                          setTransferFormError(null);
-                        }
+                      onValueChange={(raw) => {
+                        setLoanMonthlyFee(raw);
+                        setTransferFormError(null);
                       }}
                       placeholder="0"
-                      className="surface-well w-full h-9 px-3 rounded-[10px] text-[12.5px] font-mono-code font-semibold tabular-nums ink-primary outline-none placeholder:text-[var(--ink-muted)]"
+                      className="surface-well w-full h-9 px-3 rounded-[10px] text-[12.5px] font-mono-code font-semibold ink-primary outline-none placeholder:text-[var(--ink-muted)]"
                     />
                   </div>
                 </div>
@@ -8671,18 +8658,14 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                     <label className="block text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
                       Mua đứt ({currencySymbol})
                     </label>
-                    <input
-                      type="text"
-                      inputMode="numeric"
+                    <MoneyInput
                       value={loanFeeToBuy}
-                      onChange={(e) => {
-                        if (/^\d*$/.test(e.target.value)) {
-                          setLoanFeeToBuy(e.target.value);
-                          setTransferFormError(null);
-                        }
+                      onValueChange={(raw) => {
+                        setLoanFeeToBuy(raw);
+                        setTransferFormError(null);
                       }}
                       placeholder="Không đặt"
-                      className="surface-well w-full h-9 px-2.5 rounded-[10px] text-[12.5px] font-mono-code font-semibold tabular-nums ink-primary outline-none placeholder:text-[var(--ink-muted)]"
+                      className="surface-well w-full h-9 px-2.5 rounded-[10px] text-[12.5px] font-mono-code font-semibold ink-primary outline-none placeholder:text-[var(--ink-muted)]"
                     />
                   </div>
 
