@@ -2,10 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom";
 import {
   AlertTriangle,
-  ArrowDown,
   ArrowLeftRight,
-  ArrowUp,
-  ArrowUpDown,
   Ban,
   Briefcase,
   CalendarPlus,
@@ -34,7 +31,20 @@ import {
   Zap,
 } from "lucide-react";
 import { GameAvatar } from "./GameAvatar";
+import {
+  MultiSortChainBar,
+  MultiSortToggleButton,
+  SortHeaderIndicator,
+} from "./MultiSortBar";
 import { bridgeApi } from "../api";
+import {
+  compareBySortRules,
+  compareNullableNumber,
+  compareNullableString,
+  usePersistedMultiSort,
+  type SortDirection,
+  type SortRule,
+} from "../utils/tableSort";
 import type {
   PresetItem,
   SquadPlayer,
@@ -225,6 +235,34 @@ const STAFF_COLUMNS: readonly TableColumnDef<StaffColId>[] = [
   { id: "peopleMgmt", label: "Quản lý NS", group: "extra", defaultVisible: false },
   { id: "uid", label: "UID", group: "extra", defaultVisible: false },
 ];
+
+const PLAYER_SORT_KEYS: readonly SortKey[] = PLAYER_COLUMNS.map((c) => c.id);
+const PLAYER_DEFAULT_SORT_RULES: readonly SortRule<SortKey>[] = [{ key: "ca", dir: "desc" }];
+const PLAYER_DEFAULT_ASC_KEYS: readonly SortKey[] = [
+  "name",
+  "squadNumber",
+  "age",
+  "position",
+  "nationality",
+  "contractExpiry",
+  "uid",
+];
+const PLAYER_SORT_LABELS: Record<SortKey, string> = Object.fromEntries(
+  PLAYER_COLUMNS.map((c) => [c.id, c.shortLabel ?? c.label])
+) as Record<SortKey, string>;
+
+const STAFF_SORT_KEYS: readonly StaffSortKey[] = STAFF_COLUMNS.map((c) => c.id);
+const STAFF_DEFAULT_SORT_RULES: readonly SortRule<StaffSortKey>[] = [{ key: "ca", dir: "desc" }];
+const STAFF_DEFAULT_ASC_KEYS: readonly StaffSortKey[] = [
+  "name",
+  "job",
+  "nationality",
+  "age",
+  "uid",
+];
+const STAFF_SORT_LABELS: Record<StaffSortKey, string> = Object.fromEntries(
+  STAFF_COLUMNS.map((c) => [c.id, c.shortLabel ?? c.label])
+) as Record<StaffSortKey, string>;
 
 const POSITION_LINE_ORDER: Readonly<Record<PositionLine, number>> = {
   gk: 0,
@@ -1026,8 +1064,12 @@ export const SquadView: React.FC<SquadViewProps> = ({
   initialStaffMode,
   onStaffViewModeChange,
 }) => {
-  const [sortBy, setSortBy] = useState<SortKey>("ca");
-  const [desc, setDesc] = useState(true);
+  const playerSort = usePersistedMultiSort<SortKey>({
+    storageKey: "fm27.sort.squad.players.v1",
+    validKeys: PLAYER_SORT_KEYS,
+    defaultRules: PLAYER_DEFAULT_SORT_RULES,
+    defaultAscKeys: PLAYER_DEFAULT_ASC_KEYS,
+  });
   const [quickRoleFilter, setQuickRoleFilter] = useState<QuickRoleFilter>("none");
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
   const [runningActions, setRunningActions] = useState<Record<string, boolean>>({});
@@ -1057,8 +1099,12 @@ export const SquadView: React.FC<SquadViewProps> = ({
   const [optimizingAll, setOptimizingAll] = useState(false);
   const [staffSearch, setStaffSearch] = useState("");
   const [staffRoleFilter, setStaffRoleFilter] = useState<StaffRoleFilter>("all");
-  const [staffSortBy, setStaffSortBy] = useState<StaffSortKey>("ca");
-  const [staffSortDesc, setStaffSortDesc] = useState(true);
+  const staffSort = usePersistedMultiSort<StaffSortKey>({
+    storageKey: "fm27.sort.squad.staff.v1",
+    validKeys: STAFF_SORT_KEYS,
+    defaultRules: STAFF_DEFAULT_SORT_RULES,
+    defaultAscKeys: STAFF_DEFAULT_ASC_KEYS,
+  });
   const [selectedStaffKeys, setSelectedStaffKeys] = useState<Set<string>>(() => new Set());
   const [activeStaffDockMenu, setActiveStaffDockMenu] = useState<StaffDockMenu>(null);
   const [staffDockPopoverPos, setStaffDockPopoverPos] = useState<DockPopoverPos | null>(null);
@@ -1387,32 +1433,12 @@ export const SquadView: React.FC<SquadViewProps> = ({
     }
   }, [quickRoleFilter, injuredCount]);
 
-  const toggleSort = (k: SortKey) => {
-    if (sortBy === k) {
-      setDesc((prev) => !prev);
-    } else {
-      setSortBy(k);
-      const defaultAsc: SortKey[] = [
-        "name",
-        "squadNumber",
-        "age",
-        "position",
-        "nationality",
-        "contractExpiry",
-        "uid",
-      ];
-      setDesc(!defaultAsc.includes(k));
-    }
+  const toggleSort = (k: SortKey, e?: React.MouseEvent) => {
+    playerSort.onHeaderClick(k, e);
   };
 
-  const toggleStaffSort = (k: StaffSortKey) => {
-    if (staffSortBy === k) {
-      setStaffSortDesc((prev) => !prev);
-    } else {
-      setStaffSortBy(k);
-      const defaultAsc: StaffSortKey[] = ["name", "job", "nationality", "age", "uid"];
-      setStaffSortDesc(!defaultAsc.includes(k));
-    }
+  const toggleStaffSort = (k: StaffSortKey, e?: React.MouseEvent) => {
+    staffSort.onHeaderClick(k, e);
   };
 
   const avgCa = useMemo(
@@ -1469,60 +1495,37 @@ export const SquadView: React.FC<SquadViewProps> = ({
       return matchesQuery(haystack, search);
     });
 
-    return filtered.sort((a, b) => {
+    const comparePlayerField = (
+      a: SquadPlayer,
+      b: SquadPlayer,
+      key: SortKey,
+      dir: SortDirection
+    ): number => {
       const aEffPa = effectivePotential(a.pa);
       const bEffPa = effectivePotential(b.pa);
-      const fallback = () =>
-        bEffPa - aEffPa || b.ca - a.ca || a.name.localeCompare(b.name, "vi");
+      const sign = dir === "desc" ? -1 : 1;
 
-      const compareNullableNum = (
-        aVal: number | null,
-        bVal: number | null
-      ): number => {
-        if (aVal === null && bVal === null) return fallback();
-        if (aVal === null) return 1;
-        if (bVal === null) return -1;
-        const d = aVal - bVal;
-        return d !== 0 ? (desc ? -d : d) : fallback();
-      };
-
-      const compareNullableStr = (aRaw?: string, bRaw?: string): number => {
-        const aStr = (aRaw ?? "").trim();
-        const bStr = (bRaw ?? "").trim();
-        if (!aStr && !bStr) return fallback();
-        if (!aStr) return 1;
-        if (!bStr) return -1;
-        const d = aStr.localeCompare(bStr, "vi");
-        return d !== 0 ? (desc ? -d : d) : fallback();
-      };
-
-      switch (sortBy) {
+      switch (key) {
         case "squadNumber":
-          return compareNullableNum(
+          return compareNullableNumber(
             a.squadNumber > 0 ? a.squadNumber : null,
-            b.squadNumber > 0 ? b.squadNumber : null
+            b.squadNumber > 0 ? b.squadNumber : null,
+            dir
           );
-        case "name": {
-          const d = a.name.localeCompare(b.name, "vi");
-          return d !== 0 ? (desc ? -d : d) : fallback();
-        }
+        case "name":
+          return a.name.localeCompare(b.name, "vi") * sign;
         case "age":
-          return compareNullableNum(
+          return compareNullableNumber(
             typeof a.age === "number" && a.age > 0 ? a.age : null,
-            typeof b.age === "number" && b.age > 0 ? b.age : null
+            typeof b.age === "number" && b.age > 0 ? b.age : null,
+            dir
           );
-        case "ca": {
-          const d = a.ca - b.ca;
-          return d !== 0 ? (desc ? -d : d) : fallback();
-        }
-        case "pa": {
-          const d = aEffPa - bEffPa;
-          return d !== 0 ? (desc ? -d : d) : fallback();
-        }
-        case "gap": {
-          const d = Math.max(0, aEffPa - a.ca) - Math.max(0, bEffPa - b.ca);
-          return d !== 0 ? (desc ? -d : d) : fallback();
-        }
+        case "ca":
+          return (a.ca - b.ca) * sign;
+        case "pa":
+          return (aEffPa - bEffPa) * sign;
+        case "gap":
+          return (Math.max(0, aEffPa - a.ca) - Math.max(0, bEffPa - b.ca)) * sign;
         case "fitness": {
           const aZero =
             (a.condition ?? 0) <= 0 &&
@@ -1532,9 +1535,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
             (b.condition ?? 0) <= 0 &&
             (b.sharpness ?? 0) <= 0 &&
             !b.moraleText?.trim();
-          return compareNullableNum(
+          return compareNullableNumber(
             aZero ? null : normalizeFitnessPct(a.condition),
-            bZero ? null : normalizeFitnessPct(b.condition)
+            bZero ? null : normalizeFitnessPct(b.condition),
+            dir
           );
         }
         case "sharpness": {
@@ -1546,87 +1550,103 @@ export const SquadView: React.FC<SquadViewProps> = ({
             (b.condition ?? 0) <= 0 &&
             (b.sharpness ?? 0) <= 0 &&
             !b.moraleText?.trim();
-          return compareNullableNum(
+          return compareNullableNumber(
             aZero ? null : normalizeFitnessPct(a.sharpness),
-            bZero ? null : normalizeFitnessPct(b.sharpness)
+            bZero ? null : normalizeFitnessPct(b.sharpness),
+            dir
           );
         }
         case "fatigue":
-          return compareNullableNum(
+          return compareNullableNumber(
             typeof a.fatigue === "number" && Number.isFinite(a.fatigue)
               ? a.fatigue
               : null,
             typeof b.fatigue === "number" && Number.isFinite(b.fatigue)
               ? b.fatigue
-              : null
+              : null,
+            dir
           );
         case "morale": {
           const aScore = getMoraleSortScore(a);
           const bScore = getMoraleSortScore(b);
-          if (aScore === null && bScore === null) return fallback();
+          if (aScore === null && bScore === null) return 0;
           if (aScore === null) return 1;
           if (bScore === null) return -1;
           const d =
             aScore - bScore ||
             (a.moraleText || "").localeCompare(b.moraleText || "", "vi");
-          return d !== 0 ? (desc ? -d : d) : fallback();
+          return d * sign;
         }
-        case "status": {
-          const d = getPlayerStatusRank(a) - getPlayerStatusRank(b);
-          return d !== 0 ? (desc ? -d : d) : fallback();
-        }
+        case "status":
+          return (getPlayerStatusRank(a) - getPlayerStatusRank(b)) * sign;
         case "position": {
           const aPos = (a.position ?? "").trim();
           const bPos = (b.position ?? "").trim();
-          if (!aPos && !bPos) return fallback();
+          if (!aPos && !bPos) return 0;
           if (!aPos) return 1;
           if (!bPos) return -1;
           const aLine = POSITION_LINE_ORDER[getPositionLine(aPos, a.isGoalkeeper)];
           const bLine = POSITION_LINE_ORDER[getPositionLine(bPos, b.isGoalkeeper)];
           const d = aLine - bLine || aPos.localeCompare(bPos, "en");
-          return d !== 0 ? (desc ? -d : d) : fallback();
+          return d * sign;
         }
         case "nationality":
-          return compareNullableStr(a.nationality, b.nationality);
+          return compareNullableString(a.nationality, b.nationality, dir);
         case "height":
-          return compareNullableNum(
+          return compareNullableNumber(
             typeof a.height === "number" && a.height > 0 ? a.height : null,
-            typeof b.height === "number" && b.height > 0 ? b.height : null
+            typeof b.height === "number" && b.height > 0 ? b.height : null,
+            dir
           );
         case "value": {
           const aVal = parseMoneyRangeSortValue(a.value);
           const bVal = parseMoneyRangeSortValue(b.value);
-          return compareNullableNum(aVal > 0 ? aVal : null, bVal > 0 ? bVal : null);
+          return compareNullableNumber(
+            aVal > 0 ? aVal : null,
+            bVal > 0 ? bVal : null,
+            dir
+          );
         }
         case "reputation":
-          return compareNullableNum(
+          return compareNullableNumber(
             typeof a.reputation === "number" && a.reputation > 0
               ? a.reputation
               : null,
             typeof b.reputation === "number" && b.reputation > 0
               ? b.reputation
-              : null
+              : null,
+            dir
           );
         case "wageContract":
         case "wage": {
           const aW = parseWageSortValue(a.wage);
           const bW = parseWageSortValue(b.wage);
-          return compareNullableNum(aW > 0 ? aW : null, bW > 0 ? bW : null);
+          return compareNullableNumber(aW > 0 ? aW : null, bW > 0 ? bW : null, dir);
         }
         case "contractExpiry": {
           const aExp = parseContractExpirySortValue(a.contractExpiry);
           const bExp = parseContractExpirySortValue(b.contractExpiry);
-          return compareNullableNum(aExp > 0 ? aExp : null, bExp > 0 ? bExp : null);
+          return compareNullableNumber(
+            aExp > 0 ? aExp : null,
+            bExp > 0 ? bExp : null,
+            dir
+          );
         }
-        case "uid": {
-          const d = a.uid - b.uid;
-          return d !== 0 ? (desc ? -d : d) : fallback();
-        }
+        case "uid":
+          return (a.uid - b.uid) * sign;
         default:
-          return fallback();
+          return 0;
       }
-    });
-  }, [squad, search, tier, quickRoleFilter, sortBy, desc, currencySymbol]);
+    };
+
+    return filtered.sort((a, b) =>
+      compareBySortRules(a, b, playerSort.rules, comparePlayerField, (x, y) => {
+        const xEffPa = effectivePotential(x.pa);
+        const yEffPa = effectivePotential(y.pa);
+        return yEffPa - xEffPa || y.ca - x.ca || x.name.localeCompare(y.name, "vi");
+      })
+    );
+  }, [squad, search, tier, quickRoleFilter, playerSort.rules, currencySymbol]);
 
   // Staff directory calculations
   const staffList = useMemo(() => staff ?? [], [staff]);
@@ -1743,75 +1763,58 @@ export const SquadView: React.FC<SquadViewProps> = ({
       return matchesQuery(haystack, staffSearch);
     });
 
-    return filtered.sort((a, b) => {
+    const compareStaffField = (
+      a: StaffMember,
+      b: StaffMember,
+      key: StaffSortKey,
+      dir: SortDirection
+    ): number => {
       const aPa = effectivePotential(a.pa);
       const bPa = effectivePotential(b.pa);
-      const fallback = () =>
-        (b.ca ?? 0) - (a.ca ?? 0) ||
-        (b.reputation ?? 0) - (a.reputation ?? 0) ||
-        a.name.localeCompare(b.name, "vi");
+      const sign = dir === "desc" ? -1 : 1;
 
-      const compareNullableNum = (
-        aVal: number | null,
-        bVal: number | null
-      ): number => {
-        if (aVal === null && bVal === null) return fallback();
-        if (aVal === null) return 1;
-        if (bVal === null) return -1;
-        const d = aVal - bVal;
-        return d !== 0 ? (staffSortDesc ? -d : d) : fallback();
-      };
-
-      const compareNullableStr = (aRaw?: string, bRaw?: string): number => {
-        const aStr = (aRaw ?? "").trim();
-        const bStr = (bRaw ?? "").trim();
-        if (!aStr && !bStr) return fallback();
-        if (!aStr) return 1;
-        if (!bStr) return -1;
-        const d = aStr.localeCompare(bStr, "vi");
-        return d !== 0 ? (staffSortDesc ? -d : d) : fallback();
-      };
-
-      switch (staffSortBy) {
-        case "name": {
-          const d = a.name.localeCompare(b.name, "vi");
-          return d !== 0 ? (staffSortDesc ? -d : d) : fallback();
-        }
+      switch (key) {
+        case "name":
+          return a.name.localeCompare(b.name, "vi") * sign;
         case "job":
-          return compareNullableStr(a.job, b.job);
+          return compareNullableString(a.job, b.job, dir);
         case "nationality":
-          return compareNullableStr(a.nationality, b.nationality);
+          return compareNullableString(a.nationality, b.nationality, dir);
         case "age":
-          return compareNullableNum(
+          return compareNullableNumber(
             a.age > 0 ? a.age : null,
-            b.age > 0 ? b.age : null
+            b.age > 0 ? b.age : null,
+            dir
           );
         case "ca":
-          return compareNullableNum(
+          return compareNullableNumber(
             a.ca > 0 ? a.ca : null,
-            b.ca > 0 ? b.ca : null
+            b.ca > 0 ? b.ca : null,
+            dir
           );
         case "pa":
-          return compareNullableNum(aPa > 0 ? aPa : null, bPa > 0 ? bPa : null);
+          return compareNullableNumber(aPa > 0 ? aPa : null, bPa > 0 ? bPa : null, dir);
         case "gap":
-          return compareNullableNum(
+          return compareNullableNumber(
             a.ca > 0 && aPa > 0 ? Math.max(0, aPa - a.ca) : null,
-            b.ca > 0 && bPa > 0 ? Math.max(0, bPa - b.ca) : null
+            b.ca > 0 && bPa > 0 ? Math.max(0, bPa - b.ca) : null,
+            dir
           );
         case "reputation":
-          return compareNullableNum(
+          return compareNullableNumber(
             a.reputation > 0 ? a.reputation : null,
-            b.reputation > 0 ? b.reputation : null
+            b.reputation > 0 ? b.reputation : null,
+            dir
           );
         case "wage": {
           const aW = parseWageSortValue(a.wage);
           const bW = parseWageSortValue(b.wage);
-          return compareNullableNum(aW > 0 ? aW : null, bW > 0 ? bW : null);
+          return compareNullableNumber(aW > 0 ? aW : null, bW > 0 ? bW : null, dir);
         }
         case "ddm": {
           const aDdm = getStaffDdmStats(a);
           const bDdm = getStaffDdmStats(b);
-          return compareNullableNum(aDdm ? aDdm.avg : null, bDdm ? bDdm.avg : null);
+          return compareNullableNumber(aDdm ? aDdm.avg : null, bDdm ? bDdm.avg : null, dir);
         }
         case "attacking":
         case "defending":
@@ -1821,19 +1824,31 @@ export const SquadView: React.FC<SquadViewProps> = ({
         case "goalkeeping":
         case "youngsters":
         case "peopleMgmt":
-          return compareNullableNum(
-            getStaffCoachingAttrValue(a, staffSortBy),
-            getStaffCoachingAttrValue(b, staffSortBy)
+          return compareNullableNumber(
+            getStaffCoachingAttrValue(a, key),
+            getStaffCoachingAttrValue(b, key),
+            dir
           );
-        case "uid": {
-          const d = a.uid - b.uid;
-          return d !== 0 ? (staffSortDesc ? -d : d) : fallback();
-        }
+        case "uid":
+          return (a.uid - b.uid) * sign;
         default:
-          return fallback();
+          return 0;
       }
-    });
-  }, [staffList, staffRoleFilter, staffSearch, staffSortBy, staffSortDesc, currencySymbol]);
+    };
+
+    return filtered.sort((a, b) =>
+      compareBySortRules(
+        a,
+        b,
+        staffSort.rules,
+        compareStaffField,
+        (x, y) =>
+          (y.ca ?? 0) - (x.ca ?? 0) ||
+          (y.reputation ?? 0) - (x.reputation ?? 0) ||
+          x.name.localeCompare(y.name, "vi")
+      )
+    );
+  }, [staffList, staffRoleFilter, staffSearch, staffSort.rules, currencySymbol]);
 
   const { customPlayerPresets, builtInPlayerPresets } = useMemo(() => {
     const builtInIds = new Set(
@@ -2110,30 +2125,21 @@ export const SquadView: React.FC<SquadViewProps> = ({
   };
 
   const renderSortIcon = (key: SortKey) => {
-    if (sortBy === key) {
-      return desc ? (
-        <ArrowDown className="w-3.5 h-3.5 text-accent shrink-0" />
-      ) : (
-        <ArrowUp className="w-3.5 h-3.5 text-accent shrink-0" />
-      );
-    }
-    return (
-      <ArrowUpDown className="w-3 h-3 opacity-35 group-hover/sort:opacity-75 transition-opacity shrink-0" />
-    );
+    const idx = playerSort.getRuleIndex(key);
+    const rule = playerSort.getRule(key);
+    return <SortHeaderIndicator ruleIndex={idx} dir={rule?.dir} />;
   };
 
   const renderStaffSortIcon = (key: StaffSortKey) => {
-    if (staffSortBy === key) {
-      return staffSortDesc ? (
-        <ArrowDown className="w-3.5 h-3.5 text-accent shrink-0" />
-      ) : (
-        <ArrowUp className="w-3.5 h-3.5 text-accent shrink-0" />
-      );
-    }
-    return (
-      <ArrowUpDown className="w-3 h-3 opacity-35 group-hover/sort:opacity-75 transition-opacity shrink-0" />
-    );
+    const idx = staffSort.getRuleIndex(key);
+    const rule = staffSort.getRule(key);
+    return <SortHeaderIndicator ruleIndex={idx} dir={rule?.dir} />;
   };
+
+  const isPlayerColSorted = (key: SortKey) => playerSort.getRuleIndex(key) >= 0;
+  const isStaffColSorted = (key: StaffSortKey) => staffSort.getRuleIndex(key) >= 0;
+  const sortHeaderTooltip =
+    "Click để sắp xếp · Giữ Shift+Click (hoặc bật Đa cột) để sắp xếp nhiều cột theo thứ tự 1, 2, 3...";
 
   const teamMenuActions = [
     {
@@ -3002,16 +3008,19 @@ export const SquadView: React.FC<SquadViewProps> = ({
               </div>
             </div>
 
-            {/* Staff Quick Sort + Column Picker + Refresh */}
+            {/* Staff Quick Sort + Multi-Sort Toggle + Column Picker + Refresh */}
             <div className="flex flex-wrap items-center gap-1.5">
               <div className="surface-well p-0.5 rounded-lg inline-flex items-center gap-0.5">
                 {STAFF_SORT_OPTIONS.map((opt) => {
-                  const active = staffSortBy === opt.id;
+                  const idx = staffSort.getRuleIndex(opt.id);
+                  const rule = staffSort.getRule(opt.id);
+                  const active = idx >= 0;
                   return (
                     <button
                       key={opt.id}
                       type="button"
-                      onClick={() => toggleStaffSort(opt.id)}
+                      title={sortHeaderTooltip}
+                      onClick={(e) => toggleStaffSort(opt.id, e)}
                       className={`h-7 px-2 rounded-[7px] text-[11px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1 ${
                         active
                           ? dark
@@ -3021,16 +3030,13 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       }`}
                     >
                       <span>{opt.label}</span>
-                      {active &&
-                        (staffSortDesc ? (
-                          <ArrowDown className="w-3 h-3" />
-                        ) : (
-                          <ArrowUp className="w-3 h-3" />
-                        ))}
+                      {active && <SortHeaderIndicator ruleIndex={idx} dir={rule?.dir} />}
                     </button>
                   );
                 })}
               </div>
+
+              <MultiSortToggleButton sort={staffSort} compact />
 
               <TableColumnPicker
                 columns={STAFF_COLUMNS}
@@ -3086,6 +3092,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
 
           {/* Denser Clean Tonal Staff & Board Directory Table */}
           <section className="surface-card rounded-2xl overflow-hidden">
+            <MultiSortChainBar sort={staffSort} labels={STAFF_SORT_LABELS} />
             <div className="overflow-x-auto">
               <table className="w-full text-left">
                 <thead>
@@ -3121,9 +3128,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                     <th className={`py-2 min-w-[180px] whitespace-nowrap ${staffSelectable ? "px-2.5" : "pl-3.5 pr-2.5"}`}>
                       <button
                         type="button"
-                        onClick={() => toggleStaffSort("name")}
+                        title={sortHeaderTooltip}
+                        onClick={(e) => toggleStaffSort("name", e)}
                         className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
-                          staffSortBy === "name"
+                          isStaffColSorted("name")
                             ? "text-accent"
                             : "hover:text-[var(--ink-primary)]"
                         }`}
@@ -3137,9 +3145,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-2 min-w-[135px] whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleStaffSort("job")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleStaffSort("job", e)}
                           className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
-                            staffSortBy === "job"
+                            isStaffColSorted("job")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -3154,9 +3163,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-2 w-28 whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleStaffSort("nationality")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleStaffSort("nationality", e)}
                           className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
-                            staffSortBy === "nationality"
+                            isStaffColSorted("nationality")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -3171,9 +3181,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-2 w-14 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleStaffSort("age")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleStaffSort("age", e)}
                           className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
-                            staffSortBy === "age"
+                            isStaffColSorted("age")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -3188,9 +3199,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-2 w-14 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleStaffSort("ca")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleStaffSort("ca", e)}
                           className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
-                            staffSortBy === "ca"
+                            isStaffColSorted("ca")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -3205,9 +3217,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-2 w-14 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleStaffSort("pa")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleStaffSort("pa", e)}
                           className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
-                            staffSortBy === "pa"
+                            isStaffColSorted("pa")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -3222,9 +3235,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-2 w-16 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleStaffSort("gap")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleStaffSort("gap", e)}
                           className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
-                            staffSortBy === "gap"
+                            isStaffColSorted("gap")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -3239,9 +3253,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-2 w-24 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleStaffSort("reputation")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleStaffSort("reputation", e)}
                           className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
-                            staffSortBy === "reputation"
+                            isStaffColSorted("reputation")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -3256,9 +3271,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-2 w-28 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleStaffSort("wage")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleStaffSort("wage", e)}
                           className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
-                            staffSortBy === "wage"
+                            isStaffColSorted("wage")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -3276,9 +3292,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       >
                         <button
                           type="button"
-                          onClick={() => toggleStaffSort("ddm")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleStaffSort("ddm", e)}
                           className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
-                            staffSortBy === "ddm"
+                            isStaffColSorted("ddm")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -3293,9 +3310,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-2 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleStaffSort("attacking")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleStaffSort("attacking", e)}
                           className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
-                            staffSortBy === "attacking"
+                            isStaffColSorted("attacking")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -3310,9 +3328,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-2 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleStaffSort("defending")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleStaffSort("defending", e)}
                           className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
-                            staffSortBy === "defending"
+                            isStaffColSorted("defending")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -3327,9 +3346,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-2 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleStaffSort("tactical")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleStaffSort("tactical", e)}
                           className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
-                            staffSortBy === "tactical"
+                            isStaffColSorted("tactical")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -3344,9 +3364,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-2 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleStaffSort("technical")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleStaffSort("technical", e)}
                           className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
-                            staffSortBy === "technical"
+                            isStaffColSorted("technical")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -3361,9 +3382,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-2 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleStaffSort("fitness")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleStaffSort("fitness", e)}
                           className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
-                            staffSortBy === "fitness"
+                            isStaffColSorted("fitness")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -3378,9 +3400,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-2 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleStaffSort("goalkeeping")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleStaffSort("goalkeeping", e)}
                           className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
-                            staffSortBy === "goalkeeping"
+                            isStaffColSorted("goalkeeping")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -3395,9 +3418,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-2 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleStaffSort("youngsters")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleStaffSort("youngsters", e)}
                           className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
-                            staffSortBy === "youngsters"
+                            isStaffColSorted("youngsters")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -3412,9 +3436,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-2 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleStaffSort("peopleMgmt")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleStaffSort("peopleMgmt", e)}
                           className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
-                            staffSortBy === "peopleMgmt"
+                            isStaffColSorted("peopleMgmt")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -3429,9 +3454,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-2 w-24 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleStaffSort("uid")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleStaffSort("uid", e)}
                           className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
-                            staffSortBy === "uid"
+                            isStaffColSorted("uid")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -4475,6 +4501,9 @@ export const SquadView: React.FC<SquadViewProps> = ({
                   )}
                 </div>
 
+                {/* Multi-Sort Toggle */}
+                <MultiSortToggleButton sort={playerSort} />
+
                 {/* Column Picker */}
                 <TableColumnPicker
                   columns={PLAYER_COLUMNS}
@@ -4641,6 +4670,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
 
           {/* Denser Crisp Player Table */}
           <section className="surface-card rounded-2xl overflow-hidden">
+            <MultiSortChainBar sort={playerSort} labels={PLAYER_SORT_LABELS} />
             <div className="overflow-x-auto">
               <table className="w-full text-left">
                 <thead>
@@ -4675,9 +4705,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-1.5 w-10 whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleSort("squadNumber")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleSort("squadNumber", e)}
                           className={`group/sort inline-flex items-center gap-0.5 cursor-pointer transition ${
-                            sortBy === "squadNumber"
+                            isPlayerColSorted("squadNumber")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -4691,9 +4722,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                     <th className="py-2 px-2.5 min-w-[205px] whitespace-nowrap">
                       <button
                         type="button"
-                        onClick={() => toggleSort("name")}
+                        title={sortHeaderTooltip}
+                        onClick={(e) => toggleSort("name", e)}
                         className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
-                          sortBy === "name"
+                          isPlayerColSorted("name")
                             ? "text-accent"
                             : "hover:text-[var(--ink-primary)]"
                         }`}
@@ -4707,9 +4739,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-2 whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleSort("position")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleSort("position", e)}
                           className={`group/sort inline-flex items-center gap-0.5 cursor-pointer transition ${
-                            sortBy === "position"
+                            isPlayerColSorted("position")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -4724,9 +4757,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-2 whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleSort("nationality")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleSort("nationality", e)}
                           className={`group/sort inline-flex items-center gap-0.5 cursor-pointer transition ${
-                            sortBy === "nationality"
+                            isPlayerColSorted("nationality")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -4741,9 +4775,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-1.5 w-12 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleSort("age")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleSort("age", e)}
                           className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
-                            sortBy === "age"
+                            isPlayerColSorted("age")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -4758,9 +4793,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-2 w-20 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleSort("height")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleSort("height", e)}
                           className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
-                            sortBy === "height"
+                            isPlayerColSorted("height")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -4775,9 +4811,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-1.5 w-13 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleSort("ca")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleSort("ca", e)}
                           className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
-                            sortBy === "ca"
+                            isPlayerColSorted("ca")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -4792,9 +4829,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-1.5 w-14 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleSort("pa")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleSort("pa", e)}
                           className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
-                            sortBy === "pa"
+                            isPlayerColSorted("pa")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -4809,9 +4847,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-2 w-24 whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleSort("gap")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleSort("gap", e)}
                           className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
-                            sortBy === "gap"
+                            isPlayerColSorted("gap")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -4826,9 +4865,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-2 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleSort("reputation")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleSort("reputation", e)}
                           className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
-                            sortBy === "reputation"
+                            isPlayerColSorted("reputation")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -4843,9 +4883,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-2 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleSort("value")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleSort("value", e)}
                           className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
-                            sortBy === "value"
+                            isPlayerColSorted("value")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -4860,9 +4901,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-2 w-28 whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleSort("fitness")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleSort("fitness", e)}
                           className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
-                            sortBy === "fitness"
+                            isPlayerColSorted("fitness")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -4877,9 +4919,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-2 whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleSort("morale")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleSort("morale", e)}
                           className={`group/sort inline-flex items-center gap-0.5 cursor-pointer transition ${
-                            sortBy === "morale"
+                            isPlayerColSorted("morale")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -4894,9 +4937,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-2 whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleSort("sharpness")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleSort("sharpness", e)}
                           className={`group/sort inline-flex items-center gap-0.5 cursor-pointer transition ${
-                            sortBy === "sharpness"
+                            isPlayerColSorted("sharpness")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -4911,9 +4955,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-2 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleSort("fatigue")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleSort("fatigue", e)}
                           className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
-                            sortBy === "fatigue"
+                            isPlayerColSorted("fatigue")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -4928,9 +4973,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-2 whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleSort("status")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleSort("status", e)}
                           className={`group/sort inline-flex items-center gap-0.5 cursor-pointer transition ${
-                            sortBy === "status"
+                            isPlayerColSorted("status")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -4945,9 +4991,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-2 w-24 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleSort("wageContract")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleSort("wageContract", e)}
                           className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
-                            sortBy === "wageContract"
+                            isPlayerColSorted("wageContract")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -4962,9 +5009,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-2 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleSort("wage")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleSort("wage", e)}
                           className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
-                            sortBy === "wage"
+                            isPlayerColSorted("wage")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -4979,9 +5027,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-2 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleSort("contractExpiry")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleSort("contractExpiry", e)}
                           className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
-                            sortBy === "contractExpiry"
+                            isPlayerColSorted("contractExpiry")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}
@@ -4996,9 +5045,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       <th className="py-2 px-2 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => toggleSort("uid")}
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleSort("uid", e)}
                           className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
-                            sortBy === "uid"
+                            isPlayerColSorted("uid")
                               ? "text-accent"
                               : "hover:text-[var(--ink-primary)]"
                           }`}

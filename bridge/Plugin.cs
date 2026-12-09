@@ -4264,18 +4264,21 @@ namespace FM27StudioBridge
         {
             if (isPersonCategory && isPersonFemale.HasValue)
                 return isPersonFemale.Value;
+            if (!isPersonCategory && isWomenFootballRelated.HasValue)
+                return isWomenFootballRelated.Value;
             if (isPersonFemale == true)
                 return true;
             if (isWomenFootballRelated == true)
                 return true;
             if (genderBool.HasValue)
                 return genderBool.Value;
+            // NOTE: In FM27, numeric Gender enum uses 0=Unspecified, 1=Male, 2=Female (never treat 1 as Female!).
             if (genderNum.HasValue)
-                return genderNum.Value == 1L;
+                return genderNum.Value == 2L;
             if (!string.IsNullOrWhiteSpace(genderStr))
             {
                 string g = genderStr.Trim().ToLowerInvariant();
-                if (g == "female" || g == "women" || g == "woman" || g == "womens" || g == "f" || g == "nu" || g == "nữ" || g == "1" || g == "true")
+                if (g == "female" || g == "women" || g == "woman" || g == "womens" || g == "f" || g == "nu" || g == "nữ" || g == "true")
                     return true;
             }
             return false;
@@ -11096,11 +11099,17 @@ namespace FM27StudioBridge
             if (tv == null || tv.IsNull) return null;
             try
             {
-                var obj = tv.Get();
-                if (obj == null) return null;
-                string s = obj.ToString();
+                if (tv.DataType != null && tv.DataType.Name == "Boolean" && tv.TryGet<bool>(out bool bv))
+                    return bv;
+            }
+            catch { }
+            try
+            {
+                string s = TvToStr(tv);
                 if (string.IsNullOrWhiteSpace(s)) return null;
-                if (bool.TryParse(s.Trim(), out bool b)) return b;
+                string norm = s.Trim().ToLowerInvariant();
+                if (norm == "true") return true;
+                if (norm == "false") return false;
             }
             catch { }
             return null;

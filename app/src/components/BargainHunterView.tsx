@@ -1,9 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
-  ArrowDown,
-  ArrowUp,
-  ArrowUpDown,
   ArrowUpRight,
   Award,
   Building2,
@@ -47,6 +44,12 @@ import {
   inferIsWomenEntity,
   type GenderFilter,
 } from "../utils/gender";
+import {
+  MultiSortChainBar,
+  MultiSortToggleButton,
+  SortHeaderIndicator,
+} from "./MultiSortBar";
+import { usePersistedMultiSort, type SortRule } from "../utils/tableSort";
 import {
   buildFallbackBargainsFromScan,
   computeBargainSummary,
@@ -267,6 +270,52 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
   const autoScanTriggeredRef = useRef(false);
   const prevConnectedRef = useRef(connected);
 
+  const BARGAIN_SORT_KEYS: readonly BargainSortField[] = useMemo(
+    () => [
+      "bargainScore",
+      "pa",
+      "ca",
+      "gap",
+      "age",
+      "estimatedValueMax",
+      "releaseClause",
+      "valueDiscountPct",
+      "monthsLeft",
+      "wage",
+    ],
+    []
+  );
+  const BARGAIN_DEFAULT_RULES: readonly SortRule<BargainSortField>[] = useMemo(
+    () => [{ key: "bargainScore", dir: "desc" }],
+    []
+  );
+  const BARGAIN_ASC_KEYS: readonly BargainSortField[] = useMemo(
+    () => ["age", "releaseClause", "monthsLeft"],
+    []
+  );
+  const BARGAIN_SORT_LABELS: Record<BargainSortField, string> = useMemo(
+    () => ({
+      bargainScore: "Điểm Hời",
+      pa: "CA / PA",
+      ca: "CA",
+      gap: "Phát triển",
+      age: "Tuổi",
+      estimatedValueMax: "Giá thị trường",
+      releaseClause: "Điều khoản",
+      valueDiscountPct: "% Chiết khấu",
+      monthsLeft: "Hạn HĐ",
+      wage: "Lương tuần",
+    }),
+    []
+  );
+
+  const bargainSort = usePersistedMultiSort<BargainSortField>({
+    storageKey: "fm27.sort.bargains.v1",
+    validKeys: BARGAIN_SORT_KEYS,
+    defaultRules: BARGAIN_DEFAULT_RULES,
+    defaultAscKeys: BARGAIN_ASC_KEYS,
+  });
+
   const [filter, setFilter] = useState<BargainFilterState>({
     mode: "all",
     query: "",
@@ -322,8 +371,14 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
   );
 
   const displayItems = useMemo(
-    () => filterAndSortBargains(activeResponse.items, filter),
-    [activeResponse.items, filter]
+    () =>
+      filterAndSortBargains(activeResponse.items, {
+        ...filter,
+        sortBy: bargainSort.rules[0]?.key ?? "bargainScore",
+        sortDir: bargainSort.rules[0]?.dir ?? "desc",
+        sortRules: bargainSort.rules,
+      }),
+    [activeResponse.items, filter, bargainSort.rules]
   );
 
   const summary = useMemo(
@@ -418,14 +473,8 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
     }
   }, [connected, bridgeVersion, hasTriggeredLive, loading, handleRunScan]);
 
-  const handleToggleSort = (field: BargainSortField) => {
-    setFilter((prev) => {
-      if (prev.sortBy === field) {
-        return { ...prev, sortDir: prev.sortDir === "desc" ? "asc" : "desc" };
-      }
-      const defaultAsc = field === "age" || field === "releaseClause" || field === "monthsLeft";
-      return { ...prev, sortBy: field, sortDir: defaultAsc ? "asc" : "desc" };
-    });
+  const handleToggleSort = (field: BargainSortField, e?: React.MouseEvent) => {
+    bargainSort.onHeaderClick(field, e);
   };
 
   const handleSearchDb = async () => {
@@ -452,15 +501,12 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
   };
 
   const renderSortIcon = (field: BargainSortField) => {
-    if (filter.sortBy !== field) {
-      return <ArrowUpDown className="w-3 h-3 opacity-40" />;
-    }
-    return filter.sortDir === "desc" ? (
-      <ArrowDown className="w-3 h-3 text-accent" />
-    ) : (
-      <ArrowUp className="w-3 h-3 text-accent" />
-    );
+    const idx = bargainSort.getRuleIndex(field);
+    const rule = bargainSort.getRule(field);
+    return <SortHeaderIndicator ruleIndex={idx} dir={rule?.dir} />;
   };
+  const bargainSortTip =
+    "Click để sắp xếp · Giữ Shift+Click (hoặc bật Đa cột) để sắp xếp nhiều cột theo thứ tự 1, 2, 3...";
 
   const effectiveGameDate = activeResponse.gameDate || gameDate || "";
   const activeTurboMeta = activeResponse as BargainsResponse & {
@@ -1143,71 +1189,108 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                 </div>
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left min-w-[1040px]">
-                  <thead>
-                    <tr className="text-[11px] font-semibold uppercase tracking-wider ink-muted surface-well">
-                      <th className="py-2.5 pl-4 pr-3">Cầu thủ</th>
-                      <th className="py-2.5 px-2.5">Vị trí</th>
-                      <th className="py-2.5 px-2.5">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleSort("age")}
-                          className="inline-flex items-center gap-1 hover:ink-primary cursor-pointer"
-                        >
-                          Tuổi {renderSortIcon("age")}
-                        </button>
-                      </th>
-                      <th className="py-2.5 px-2.5">CLB</th>
-                      <th className="py-2.5 px-2.5">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleSort("pa")}
-                          className="inline-flex items-center gap-1 hover:ink-primary cursor-pointer"
-                        >
-                          CA / PA {renderSortIcon("pa")}
-                        </button>
-                      </th>
-                      <th className="py-2.5 px-2.5">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleSort("estimatedValueMax")}
-                          className="inline-flex items-center gap-1 hover:ink-primary cursor-pointer"
-                        >
-                          Giá thị trường {renderSortIcon("estimatedValueMax")}
-                        </button>
-                      </th>
-                      <th className="py-2.5 px-2.5">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleSort("releaseClause")}
-                          className="inline-flex items-center gap-1 hover:ink-primary cursor-pointer"
-                        >
-                          Điều khoản / Phá vỡ {renderSortIcon("releaseClause")}
-                        </button>
-                      </th>
-                      <th className="py-2.5 px-2.5">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleSort("monthsLeft")}
-                          className="inline-flex items-center gap-1 hover:ink-primary cursor-pointer"
-                        >
-                          Hạn HĐ {renderSortIcon("monthsLeft")}
-                        </button>
-                      </th>
-                      <th className="py-2.5 px-2.5">Chỉ số ẩn</th>
-                      <th className="py-2.5 px-2.5">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleSort("bargainScore")}
-                          className="inline-flex items-center gap-1 hover:ink-primary cursor-pointer"
-                        >
-                          Điểm Hời {renderSortIcon("bargainScore")}
-                        </button>
-                      </th>
-                      <th className="py-2.5 pl-2.5 pr-4 text-right">Thao tác</th>
-                    </tr>
-                  </thead>
+              <>
+                <div className="flex items-center justify-between gap-2 px-3 py-1.5 surface-elevated">
+                  <div className="flex-1 min-w-0">
+                    <MultiSortChainBar sort={bargainSort} labels={BARGAIN_SORT_LABELS} />
+                  </div>
+                  <MultiSortToggleButton sort={bargainSort} compact />
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left min-w-[1040px]">
+                    <thead>
+                      <tr className="text-[11px] font-semibold uppercase tracking-wider ink-muted surface-well">
+                        <th className="py-2.5 pl-4 pr-3">Cầu thủ</th>
+                        <th className="py-2.5 px-2.5">Vị trí</th>
+                        <th className="py-2.5 px-2.5">
+                          <button
+                            type="button"
+                            title={bargainSortTip}
+                            onClick={(e) => handleToggleSort("age", e)}
+                            className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                              bargainSort.getRuleIndex("age") >= 0
+                                ? "text-accent"
+                                : "hover:ink-primary"
+                            }`}
+                          >
+                            Tuổi {renderSortIcon("age")}
+                          </button>
+                        </th>
+                        <th className="py-2.5 px-2.5">CLB</th>
+                        <th className="py-2.5 px-2.5">
+                          <button
+                            type="button"
+                            title={bargainSortTip}
+                            onClick={(e) => handleToggleSort("pa", e)}
+                            className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                              bargainSort.getRuleIndex("pa") >= 0
+                                ? "text-accent"
+                                : "hover:ink-primary"
+                            }`}
+                          >
+                            CA / PA {renderSortIcon("pa")}
+                          </button>
+                        </th>
+                        <th className="py-2.5 px-2.5">
+                          <button
+                            type="button"
+                            title={bargainSortTip}
+                            onClick={(e) => handleToggleSort("estimatedValueMax", e)}
+                            className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                              bargainSort.getRuleIndex("estimatedValueMax") >= 0
+                                ? "text-accent"
+                                : "hover:ink-primary"
+                            }`}
+                          >
+                            Giá thị trường {renderSortIcon("estimatedValueMax")}
+                          </button>
+                        </th>
+                        <th className="py-2.5 px-2.5">
+                          <button
+                            type="button"
+                            title={bargainSortTip}
+                            onClick={(e) => handleToggleSort("releaseClause", e)}
+                            className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                              bargainSort.getRuleIndex("releaseClause") >= 0
+                                ? "text-accent"
+                                : "hover:ink-primary"
+                            }`}
+                          >
+                            Điều khoản / Phá vỡ {renderSortIcon("releaseClause")}
+                          </button>
+                        </th>
+                        <th className="py-2.5 px-2.5">
+                          <button
+                            type="button"
+                            title={bargainSortTip}
+                            onClick={(e) => handleToggleSort("monthsLeft", e)}
+                            className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                              bargainSort.getRuleIndex("monthsLeft") >= 0
+                                ? "text-accent"
+                                : "hover:ink-primary"
+                            }`}
+                          >
+                            Hạn HĐ {renderSortIcon("monthsLeft")}
+                          </button>
+                        </th>
+                        <th className="py-2.5 px-2.5">Chỉ số ẩn</th>
+                        <th className="py-2.5 px-2.5">
+                          <button
+                            type="button"
+                            title={bargainSortTip}
+                            onClick={(e) => handleToggleSort("bargainScore", e)}
+                            className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                              bargainSort.getRuleIndex("bargainScore") >= 0
+                                ? "text-accent"
+                                : "hover:ink-primary"
+                            }`}
+                          >
+                            Điểm Hời {renderSortIcon("bargainScore")}
+                          </button>
+                        </th>
+                        <th className="py-2.5 pl-2.5 pr-4 text-right">Thao tác</th>
+                      </tr>
+                    </thead>
                   <tbody>
                     {displayItems.map((item: BargainItem) => {
                       const effPa = resolveEffectivePa(item.pa);
@@ -1592,6 +1675,7 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                   </tbody>
                 </table>
               </div>
+              </>
             )}
           </div>
         </>

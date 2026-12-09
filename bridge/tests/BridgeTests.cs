@@ -3125,10 +3125,12 @@ namespace BridgeTests
             Check(!GenderFlagHelper.IsFemaleValue(false, true, true, 1, "female", true), "Person IsPersonFemale=false -> male (even if managing women's team)");
             Check(GenderFlagHelper.IsFemaleValue(null, null, true, null, null, true), "Person Gender bool=true -> female");
 
-            // Club / Team / Competition: IsWomenFootballRelated or Gender flag
+            // Club / Team / Competition: IsWomenFootballRelated is authoritative; numeric Gender 1=Male, 2=Female
             Check(GenderFlagHelper.IsFemaleValue(null, true, null, null, null, false), "Club IsWomenFootballRelated=true -> women");
+            Check(!GenderFlagHelper.IsFemaleValue(null, false, null, 2L, "female", false), "Club IsWomenFootballRelated=false -> men (authoritative)");
             Check(GenderFlagHelper.IsFemaleValue(null, null, true, null, null, false), "Club Gender bool=true -> women");
-            Check(GenderFlagHelper.IsFemaleValue(null, null, null, 1L, null, false), "Club Gender int=1 -> women");
+            Check(!GenderFlagHelper.IsFemaleValue(null, null, null, 1L, null, false), "FM27 Gender int=1 (Male) must NOT be treated as female");
+            Check(GenderFlagHelper.IsFemaleValue(null, null, null, 2L, null, false), "FM27 Gender int=2 (Female) -> women");
             Check(!GenderFlagHelper.IsFemaleValue(null, false, false, 0L, null, false), "Club Gender=0/false -> men");
             Check(GenderFlagHelper.IsFemaleValue(null, null, null, null, "Women", false), "Club Gender string=Women -> women");
             Check(GenderFlagHelper.IsFemaleValue(null, null, null, null, "Nữ", false), "Club Gender string=Nữ -> women");

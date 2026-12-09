@@ -1444,6 +1444,10 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   const [highlightMuted, setHighlightMuted] = useState(false);
   const [hideNonRoleAttrs, setHideNonRoleAttrs] = useState(false);
   const [showRolePicker, setShowRolePicker] = useState(false);
+  // Anchor auto-picked position & role per (entity.refKey, pos) so +1 / -1 / attribute edits
+  // never unexpectedly switch the active role & swap visible rows mid-edit (even in instantMode).
+  const anchoredAutoPosRef = useRef<{ refKey: string; pos: EditorPositionCode } | null>(null);
+  const anchoredAutoRoleRef = useRef<Map<string, string>>(new Map());
 
   const refYear = useMemo(() => {
     const trimmed = (gameDate ?? "").trim();
@@ -1601,6 +1605,8 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     setHighlightPos(null);
     setHighlightRoleId(null);
     setShowRolePicker(false);
+    anchoredAutoPosRef.current = null;
+    anchoredAutoRoleRef.current.clear();
 
     const matched = initialSubTab
       ? tabsRef.current.find((t) => t.id === initialSubTab || t.key === initialSubTab)
@@ -2284,22 +2290,66 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   const paBadge = formatPotentialBadge(livePa);
 
   // Position & Role Highlight computation for Player Attributes 3-column matrix
+  // Use live `getValue` for badge percentages & position ratings, while anchoring
+  // the default auto-picked position/role to base saved values per (refKey, position)
+  // so clicking +1 / -1 / Max 20 never flips the active role & swaps rows underneath the user.
+  const baseValueGetter = (f: FieldItem) => f.value;
   const playerNaturalPositions = isPlayer
     ? detectPlayerNaturalPositions(entity.fields, getValue, isGk)
     : [];
   const naturalPosMap = new Map(playerNaturalPositions.map((p) => [p.code, p]));
-  const defaultHighlightPos: EditorPositionCode =
-    playerNaturalPositions[0]?.code ?? (isGk ? "GK" : "ST");
+  let defaultHighlightPos: EditorPositionCode = isGk ? "GK" : "ST";
+  if (isPlayer) {
+    if (
+      anchoredAutoPosRef.current &&
+      anchoredAutoPosRef.current.refKey === entity.refKey
+    ) {
+      defaultHighlightPos = anchoredAutoPosRef.current.pos;
+    } else {
+      const baseNatural = detectPlayerNaturalPositions(
+        entity.fields,
+        baseValueGetter,
+        isGk
+      );
+      defaultHighlightPos = baseNatural[0]?.code ?? (isGk ? "GK" : "ST");
+      if (entity.fields.length > 0) {
+        anchoredAutoPosRef.current = {
+          refKey: entity.refKey,
+          pos: defaultHighlightPos,
+        };
+      }
+    }
+  }
   const effectiveHighlightPos: EditorPositionCode | null =
     isPlayer && !highlightMuted ? highlightPos ?? defaultHighlightPos : null;
   const rankedRolesForPos = effectiveHighlightPos
     ? rankRolesForPosition(effectiveHighlightPos, entity.fields, getValue)
     : [];
   const requestedRoleProfile = getRoleProfileById(highlightRoleId);
+  const autoRoleKey = effectiveHighlightPos
+    ? `${entity.refKey}::${effectiveHighlightPos}`
+    : null;
+  let anchoredAutoRole = autoRoleKey
+    ? getRoleProfileById(anchoredAutoRoleRef.current.get(autoRoleKey) ?? null)
+    : null;
+  if (
+    effectiveHighlightPos &&
+    autoRoleKey &&
+    (!anchoredAutoRole || anchoredAutoRole.position !== effectiveHighlightPos)
+  ) {
+    anchoredAutoRole = pickBestRoleForPosition(
+      effectiveHighlightPos,
+      entity.fields,
+      baseValueGetter
+    );
+    if (anchoredAutoRole && entity.fields.length > 0) {
+      anchoredAutoRoleRef.current.set(autoRoleKey, anchoredAutoRole.id);
+    }
+  }
   const activeRoleProfile = effectiveHighlightPos
     ? requestedRoleProfile && requestedRoleProfile.position === effectiveHighlightPos
       ? requestedRoleProfile
-      : pickBestRoleForPosition(effectiveHighlightPos, entity.fields, getValue)
+      : anchoredAutoRole
     : null;
   const activeRoleFit = activeRoleProfile
     ? computeRoleHighlightFit(entity.fields, getValue, activeRoleProfile)

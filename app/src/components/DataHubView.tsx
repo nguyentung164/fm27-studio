@@ -1,9 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity,
-  ArrowDown,
-  ArrowUp,
-  ArrowUpDown,
   ArrowUpRight,
   BarChart3,
   Crosshair,
@@ -25,13 +22,19 @@ import type { RamDirectBatchEdit, SquadPlayer } from "../types";
 import { bridgeApi } from "../api";
 import { ClubCrest, GameAvatar } from "./GameAvatar";
 import {
+  MultiSortChainBar,
+  MultiSortToggleButton,
+  SortHeaderIndicator,
+} from "./MultiSortBar";
+import { usePersistedMultiSort, type SortRule } from "../utils/tableSort";
+import {
   buildFallbackDataHubFromSquad,
   classifyPositionLine,
   computeChannelThreat,
   computeOverUnderPerformers,
   computePlayerFinishingDelta,
-  sortPlayerAnalytics,
-  sortXgTable,
+  sortPlayerAnalyticsMulti,
+  sortXgTableMulti,
   type DataHubResponse,
   type DataHubSubTab,
   type PassMapNode,
@@ -39,7 +42,6 @@ import {
   type PlayerXgMetric,
   type ShotMapOutcome,
   type ShotMapPoint,
-  type SortDirection,
   type TacticalLine,
   type XgLeagueRow,
   type XgTableSortKey,
@@ -199,15 +201,102 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [useProjectionWhenPreSeason, setUseProjectionWhenPreSeason] = useState(true);
 
-  // Sub-tab 1 sorting
-  const [xgSortKey, setXgSortKey] = useState<XgTableSortKey>("position");
-  const [xgSortDir, setXgSortDir] = useState<SortDirection>("asc");
+  // Sub-tab 1 persistent multi-sorting
+  const xgSortKeys = useMemo<readonly XgTableSortKey[]>(
+    () => [
+      "position",
+      "expectedPosition",
+      "name",
+      "played",
+      "goalsFor",
+      "xgFor",
+      "xgAgainst",
+      "xgDiff",
+      "points",
+      "expectedPoints",
+      "pointsDelta",
+    ],
+    []
+  );
+  const xgDefaultRules = useMemo<readonly SortRule<XgTableSortKey>[]>(
+    () => [{ key: "position", dir: "asc" }],
+    []
+  );
+  const xgAscKeys = useMemo<readonly XgTableSortKey[]>(
+    () => ["position", "expectedPosition", "name"],
+    []
+  );
+  const xgSortLabels = useMemo<Record<XgTableSortKey, string>>(
+    () => ({
+      position: "Hạng thật",
+      expectedPosition: "Hạng xG",
+      name: "CLB",
+      played: "Trận",
+      goalsFor: "Bàn thắng",
+      xgFor: "xG",
+      xgAgainst: "xGA",
+      xgDiff: "xGD",
+      points: "Điểm",
+      expectedPoints: "xPts",
+      pointsDelta: "Chênh lệch",
+    }),
+    []
+  );
+  const xgSort = usePersistedMultiSort<XgTableSortKey>({
+    storageKey: "fm27.sort.datahub.xg.v1",
+    validKeys: xgSortKeys,
+    defaultRules: xgDefaultRules,
+    defaultAscKeys: xgAscKeys,
+  });
 
-  // Sub-tab 2 filtering & sorting
+  // Sub-tab 2 filtering & persistent multi-sorting
   const [playerSearch, setPlayerSearch] = useState("");
   const [lineFilter, setLineFilter] = useState<LineFilterMode>("ALL");
-  const [pSortKey, setPSortKey] = useState<PlayerMetricSortKey>("xg");
-  const [pSortDir, setPSortDir] = useState<SortDirection>("desc");
+  const playerSortKeys = useMemo<readonly PlayerMetricSortKey[]>(
+    () => [
+      "name",
+      "ca",
+      "appearances",
+      "goals",
+      "xg",
+      "finishingDelta",
+      "assists",
+      "xa",
+      "shots",
+      "keyPasses",
+      "passCompletionPct",
+      "avgRating",
+    ],
+    []
+  );
+  const playerDefaultRules = useMemo<readonly SortRule<PlayerMetricSortKey>[]>(
+    () => [{ key: "xg", dir: "desc" }],
+    []
+  );
+  const playerAscKeys = useMemo<readonly PlayerMetricSortKey[]>(() => ["name"], []);
+  const playerSortLabels = useMemo<Record<PlayerMetricSortKey, string>>(
+    () => ({
+      name: "Cầu thủ",
+      ca: "CA",
+      appearances: "Trận",
+      goals: "Bàn",
+      xg: "xG",
+      finishingDelta: "G - xG",
+      assists: "Kiến tạo",
+      xa: "xA",
+      shots: "Sút",
+      keyPasses: "KP",
+      passCompletionPct: "Chuyền %",
+      avgRating: "Đánh giá TB",
+    }),
+    []
+  );
+  const playerMetricSort = usePersistedMultiSort<PlayerMetricSortKey>({
+    storageKey: "fm27.sort.datahub.players.v1",
+    validKeys: playerSortKeys,
+    defaultRules: playerDefaultRules,
+    defaultAscKeys: playerAscKeys,
+  });
   const [hoveredScatterPlayer, setHoveredScatterPlayer] =
     useState<PlayerXgMetric | null>(null);
 
@@ -343,8 +432,8 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
   );
 
   const sortedXgRows = useMemo(
-    () => sortXgTable(data.xgTable, xgSortKey, xgSortDir),
-    [data.xgTable, xgSortKey, xgSortDir]
+    () => sortXgTableMulti(data.xgTable, xgSort.rules),
+    [data.xgTable, xgSort.rules]
   );
 
   const playerFinishing = useMemo(
@@ -418,8 +507,8 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
       }
       return true;
     });
-    return sortPlayerAnalytics(filtered, pSortKey, pSortDir);
-  }, [data.playerAnalytics, lineFilter, playerSearch, pSortKey, pSortDir]);
+    return sortPlayerAnalyticsMulti(filtered, playerMetricSort.rules);
+  }, [data.playerAnalytics, lineFilter, playerSearch, playerMetricSort.rules]);
 
   const filteredShots = useMemo(() => {
     return data.shotMap.filter((s) => {
@@ -471,37 +560,29 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
     [selectedPassNodeId, passNodeMap]
   );
 
-  // Sort toggle helpers
-  const toggleXgSort = (key: XgTableSortKey) => {
-    if (xgSortKey === key) {
-      setXgSortDir((d) => (d === "asc" ? "desc" : "asc"));
-    } else {
-      setXgSortKey(key);
-      setXgSortDir(
-        key === "position" || key === "expectedPosition" || key === "name"
-          ? "asc"
-          : "desc"
-      );
-    }
+  // Sort toggle helpers (multi-sort + Shift+Click)
+  const toggleXgSort = (key: XgTableSortKey, e?: React.MouseEvent) => {
+    xgSort.onHeaderClick(key, e);
   };
 
-  const togglePlayerSort = (key: PlayerMetricSortKey) => {
-    if (pSortKey === key) {
-      setPSortDir((d) => (d === "asc" ? "desc" : "asc"));
-    } else {
-      setPSortKey(key);
-      setPSortDir(key === "name" ? "asc" : "desc");
-    }
+  const togglePlayerSort = (key: PlayerMetricSortKey, e?: React.MouseEvent) => {
+    playerMetricSort.onHeaderClick(key, e);
   };
 
-  const renderSortIcon = (active: boolean, dir: SortDirection) => {
-    if (!active) return <ArrowUpDown className="w-3 h-3 opacity-40 inline ml-1" />;
-    return dir === "asc" ? (
-      <ArrowUp className="w-3 h-3 text-accent inline ml-1" />
-    ) : (
-      <ArrowDown className="w-3 h-3 text-accent inline ml-1" />
-    );
+  const renderXgSortIcon = (key: XgTableSortKey) => {
+    const idx = xgSort.getRuleIndex(key);
+    const rule = xgSort.getRule(key);
+    return <SortHeaderIndicator ruleIndex={idx} dir={rule?.dir} />;
   };
+
+  const renderPlayerSortIcon = (key: PlayerMetricSortKey) => {
+    const idx = playerMetricSort.getRuleIndex(key);
+    const rule = playerMetricSort.getRule(key);
+    return <SortHeaderIndicator ruleIndex={idx} dir={rule?.dir} />;
+  };
+
+  const hubSortTip =
+    "Click để sắp xếp · Giữ Shift+Click (hoặc bật Đa cột) để sắp xếp nhiều cột theo thứ tự 1, 2, 3...";
 
   // Pitch palette (dark & light aware, tonal surfaces only)
   const pitchBg = dark ? "#10241b" : "#dff2e6";
@@ -870,114 +951,171 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
                 Chưa có bảng xếp hạng xG cho mùa giải hiện tại.
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="surface-elevated ink-secondary text-[11px] uppercase tracking-wider">
-                      <th className="py-2.5 px-3 font-semibold">
-                        <button
-                          type="button"
-                          onClick={() => toggleXgSort("position")}
-                          className="cursor-pointer hover:ink-primary"
-                        >
-                          Hạng thật
-                          {renderSortIcon(xgSortKey === "position", xgSortDir)}
-                        </button>
-                      </th>
-                      <th className="py-2.5 px-3 font-semibold">
-                        <button
-                          type="button"
-                          onClick={() => toggleXgSort("expectedPosition")}
-                          className="cursor-pointer hover:ink-primary"
-                        >
-                          Hạng xG
-                          {renderSortIcon(xgSortKey === "expectedPosition", xgSortDir)}
-                        </button>
-                      </th>
-                      <th className="py-2.5 px-3 font-semibold">
-                        <button
-                          type="button"
-                          onClick={() => toggleXgSort("name")}
-                          className="cursor-pointer hover:ink-primary"
-                        >
-                          Câu lạc bộ
-                          {renderSortIcon(xgSortKey === "name", xgSortDir)}
-                        </button>
-                      </th>
-                      <th className="py-2.5 px-2.5 text-center font-semibold">
-                        <button
-                          type="button"
-                          onClick={() => toggleXgSort("played")}
-                          className="cursor-pointer hover:ink-primary"
-                        >
-                          Trận
-                          {renderSortIcon(xgSortKey === "played", xgSortDir)}
-                        </button>
-                      </th>
-                      <th className="py-2.5 px-2.5 text-center font-semibold">T-H-B</th>
-                      <th className="py-2.5 px-2.5 text-center font-semibold">BT / BB</th>
-                      <th className="py-2.5 px-2.5 text-right font-semibold">
-                        <button
-                          type="button"
-                          onClick={() => toggleXgSort("xgFor")}
-                          className="cursor-pointer hover:ink-primary"
-                        >
-                          xG
-                          {renderSortIcon(xgSortKey === "xgFor", xgSortDir)}
-                        </button>
-                      </th>
-                      <th className="py-2.5 px-2.5 text-right font-semibold">
-                        <button
-                          type="button"
-                          onClick={() => toggleXgSort("xgAgainst")}
-                          className="cursor-pointer hover:ink-primary"
-                        >
-                          xGA
-                          {renderSortIcon(xgSortKey === "xgAgainst", xgSortDir)}
-                        </button>
-                      </th>
-                      <th className="py-2.5 px-2.5 text-right font-semibold">
-                        <button
-                          type="button"
-                          onClick={() => toggleXgSort("xgDiff")}
-                          className="cursor-pointer hover:ink-primary"
-                        >
-                          xGD
-                          {renderSortIcon(xgSortKey === "xgDiff", xgSortDir)}
-                        </button>
-                      </th>
-                      <th className="py-2.5 px-2.5 text-right font-semibold">
-                        <button
-                          type="button"
-                          onClick={() => toggleXgSort("points")}
-                          className="cursor-pointer hover:ink-primary"
-                        >
-                          Điểm
-                          {renderSortIcon(xgSortKey === "points", xgSortDir)}
-                        </button>
-                      </th>
-                      <th className="py-2.5 px-2.5 text-right font-semibold">
-                        <button
-                          type="button"
-                          onClick={() => toggleXgSort("expectedPoints")}
-                          className="cursor-pointer hover:ink-primary"
-                        >
-                          xPts
-                          {renderSortIcon(xgSortKey === "expectedPoints", xgSortDir)}
-                        </button>
-                      </th>
-                      <th className="py-2.5 px-3 text-right font-semibold">
-                        <button
-                          type="button"
-                          onClick={() => toggleXgSort("pointsDelta")}
-                          className="cursor-pointer hover:ink-primary"
-                        >
-                          Chênh lệch (+/-)
-                          {renderSortIcon(xgSortKey === "pointsDelta", xgSortDir)}
-                        </button>
-                      </th>
-                    </tr>
-                  </thead>
+              <>
+                <div className="flex items-center justify-between gap-2 px-3 py-1.5 surface-well">
+                  <div className="flex-1 min-w-0">
+                    <MultiSortChainBar sort={xgSort} labels={xgSortLabels} />
+                  </div>
+                  <MultiSortToggleButton sort={xgSort} compact />
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="surface-elevated ink-secondary text-[11px] uppercase tracking-wider">
+                        <th className="py-2.5 px-3 font-semibold">
+                          <button
+                            type="button"
+                            title={hubSortTip}
+                            onClick={(e) => toggleXgSort("position", e)}
+                            className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                              xgSort.getRuleIndex("position") >= 0
+                                ? "text-accent"
+                                : "hover:ink-primary"
+                            }`}
+                          >
+                            <span>Hạng thật</span>
+                            {renderXgSortIcon("position")}
+                          </button>
+                        </th>
+                        <th className="py-2.5 px-3 font-semibold">
+                          <button
+                            type="button"
+                            title={hubSortTip}
+                            onClick={(e) => toggleXgSort("expectedPosition", e)}
+                            className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                              xgSort.getRuleIndex("expectedPosition") >= 0
+                                ? "text-accent"
+                                : "hover:ink-primary"
+                            }`}
+                          >
+                            <span>Hạng xG</span>
+                            {renderXgSortIcon("expectedPosition")}
+                          </button>
+                        </th>
+                        <th className="py-2.5 px-3 font-semibold">
+                          <button
+                            type="button"
+                            title={hubSortTip}
+                            onClick={(e) => toggleXgSort("name", e)}
+                            className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                              xgSort.getRuleIndex("name") >= 0
+                                ? "text-accent"
+                                : "hover:ink-primary"
+                            }`}
+                          >
+                            <span>Câu lạc bộ</span>
+                            {renderXgSortIcon("name")}
+                          </button>
+                        </th>
+                        <th className="py-2.5 px-2.5 text-center font-semibold">
+                          <button
+                            type="button"
+                            title={hubSortTip}
+                            onClick={(e) => toggleXgSort("played", e)}
+                            className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                              xgSort.getRuleIndex("played") >= 0
+                                ? "text-accent"
+                                : "hover:ink-primary"
+                            }`}
+                          >
+                            <span>Trận</span>
+                            {renderXgSortIcon("played")}
+                          </button>
+                        </th>
+                        <th className="py-2.5 px-2.5 text-center font-semibold">T-H-B</th>
+                        <th className="py-2.5 px-2.5 text-center font-semibold">BT / BB</th>
+                        <th className="py-2.5 px-2.5 text-right font-semibold">
+                          <button
+                            type="button"
+                            title={hubSortTip}
+                            onClick={(e) => toggleXgSort("xgFor", e)}
+                            className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                              xgSort.getRuleIndex("xgFor") >= 0
+                                ? "text-accent"
+                                : "hover:ink-primary"
+                            }`}
+                          >
+                            <span>xG</span>
+                            {renderXgSortIcon("xgFor")}
+                          </button>
+                        </th>
+                        <th className="py-2.5 px-2.5 text-right font-semibold">
+                          <button
+                            type="button"
+                            title={hubSortTip}
+                            onClick={(e) => toggleXgSort("xgAgainst", e)}
+                            className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                              xgSort.getRuleIndex("xgAgainst") >= 0
+                                ? "text-accent"
+                                : "hover:ink-primary"
+                            }`}
+                          >
+                            <span>xGA</span>
+                            {renderXgSortIcon("xgAgainst")}
+                          </button>
+                        </th>
+                        <th className="py-2.5 px-2.5 text-right font-semibold">
+                          <button
+                            type="button"
+                            title={hubSortTip}
+                            onClick={(e) => toggleXgSort("xgDiff", e)}
+                            className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                              xgSort.getRuleIndex("xgDiff") >= 0
+                                ? "text-accent"
+                                : "hover:ink-primary"
+                            }`}
+                          >
+                            <span>xGD</span>
+                            {renderXgSortIcon("xgDiff")}
+                          </button>
+                        </th>
+                        <th className="py-2.5 px-2.5 text-right font-semibold">
+                          <button
+                            type="button"
+                            title={hubSortTip}
+                            onClick={(e) => toggleXgSort("points", e)}
+                            className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                              xgSort.getRuleIndex("points") >= 0
+                                ? "text-accent"
+                                : "hover:ink-primary"
+                            }`}
+                          >
+                            <span>Điểm</span>
+                            {renderXgSortIcon("points")}
+                          </button>
+                        </th>
+                        <th className="py-2.5 px-2.5 text-right font-semibold">
+                          <button
+                            type="button"
+                            title={hubSortTip}
+                            onClick={(e) => toggleXgSort("expectedPoints", e)}
+                            className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                              xgSort.getRuleIndex("expectedPoints") >= 0
+                                ? "text-accent"
+                                : "hover:ink-primary"
+                            }`}
+                          >
+                            <span>xPts</span>
+                            {renderXgSortIcon("expectedPoints")}
+                          </button>
+                        </th>
+                        <th className="py-2.5 px-3 text-right font-semibold">
+                          <button
+                            type="button"
+                            title={hubSortTip}
+                            onClick={(e) => toggleXgSort("pointsDelta", e)}
+                            className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                              xgSort.getRuleIndex("pointsDelta") >= 0
+                                ? "text-accent"
+                                : "hover:ink-primary"
+                            }`}
+                          >
+                            <span>Chênh lệch (+/-)</span>
+                            {renderXgSortIcon("pointsDelta")}
+                          </button>
+                        </th>
+                      </tr>
+                    </thead>
                   <tbody>
                     {sortedXgRows.map((row: XgLeagueRow) => {
                       const xgd = row.xgFor - row.xgAgainst;
@@ -1091,6 +1229,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
                   </tbody>
                 </table>
               </div>
+              </>
             )}
           </div>
         </div>
@@ -1566,112 +1705,169 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
                 Không tìm thấy cầu thủ phù hợp bộ lọc.
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="surface-elevated ink-secondary text-[11px] uppercase tracking-wider">
-                      <th className="py-2.5 px-3 font-semibold">
-                        <button
-                          type="button"
-                          onClick={() => togglePlayerSort("name")}
-                          className="cursor-pointer hover:ink-primary"
-                        >
-                          Cầu thủ
-                          {renderSortIcon(pSortKey === "name", pSortDir)}
-                        </button>
-                      </th>
-                      <th className="py-2.5 px-2.5 text-center font-semibold">
-                        <button
-                          type="button"
-                          onClick={() => togglePlayerSort("appearances")}
-                          className="cursor-pointer hover:ink-primary"
-                        >
-                          Trận (Phút)
-                          {renderSortIcon(pSortKey === "appearances", pSortDir)}
-                        </button>
-                      </th>
-                      <th className="py-2.5 px-2.5 text-right font-semibold">
-                        <button
-                          type="button"
-                          onClick={() => togglePlayerSort("goals")}
-                          className="cursor-pointer hover:ink-primary"
-                        >
-                          Bàn
-                          {renderSortIcon(pSortKey === "goals", pSortDir)}
-                        </button>
-                      </th>
-                      <th className="py-2.5 px-2.5 text-right font-semibold">
-                        <button
-                          type="button"
-                          onClick={() => togglePlayerSort("xg")}
-                          className="cursor-pointer hover:ink-primary"
-                        >
-                          xG
-                          {renderSortIcon(pSortKey === "xg", pSortDir)}
-                        </button>
-                      </th>
-                      <th className="py-2.5 px-2.5 text-right font-semibold">
-                        <button
-                          type="button"
-                          onClick={() => togglePlayerSort("finishingDelta")}
-                          className="cursor-pointer hover:ink-primary"
-                        >
-                          G - xG
-                          {renderSortIcon(pSortKey === "finishingDelta", pSortDir)}
-                        </button>
-                      </th>
-                      <th className="py-2.5 px-2.5 text-right font-semibold">
-                        <button
-                          type="button"
-                          onClick={() => togglePlayerSort("assists")}
-                          className="cursor-pointer hover:ink-primary"
-                        >
-                          KT / xA
-                          {renderSortIcon(pSortKey === "assists", pSortDir)}
-                        </button>
-                      </th>
-                      <th className="py-2.5 px-2.5 text-right font-semibold">
-                        <button
-                          type="button"
-                          onClick={() => togglePlayerSort("shots")}
-                          className="cursor-pointer hover:ink-primary"
-                        >
-                          Sút (Trúng)
-                          {renderSortIcon(pSortKey === "shots", pSortDir)}
-                        </button>
-                      </th>
-                      <th className="py-2.5 px-2.5 text-right font-semibold">
-                        <button
-                          type="button"
-                          onClick={() => togglePlayerSort("keyPasses")}
-                          className="cursor-pointer hover:ink-primary"
-                        >
-                          KP
-                          {renderSortIcon(pSortKey === "keyPasses", pSortDir)}
-                        </button>
-                      </th>
-                      <th className="py-2.5 px-2.5 text-right font-semibold">
-                        <button
-                          type="button"
-                          onClick={() => togglePlayerSort("passCompletionPct")}
-                          className="cursor-pointer hover:ink-primary"
-                        >
-                          Chuyền %
-                          {renderSortIcon(pSortKey === "passCompletionPct", pSortDir)}
-                        </button>
-                      </th>
-                      <th className="py-2.5 px-3 text-right font-semibold">
-                        <button
-                          type="button"
-                          onClick={() => togglePlayerSort("avgRating")}
-                          className="cursor-pointer hover:ink-primary"
-                        >
-                          Đánh giá TB
-                          {renderSortIcon(pSortKey === "avgRating", pSortDir)}
-                        </button>
-                      </th>
-                    </tr>
-                  </thead>
+              <>
+                <div className="flex items-center justify-between gap-2 px-3 py-1.5 surface-well">
+                  <div className="flex-1 min-w-0">
+                    <MultiSortChainBar sort={playerMetricSort} labels={playerSortLabels} />
+                  </div>
+                  <MultiSortToggleButton sort={playerMetricSort} compact />
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="surface-elevated ink-secondary text-[11px] uppercase tracking-wider">
+                        <th className="py-2.5 px-3 font-semibold">
+                          <button
+                            type="button"
+                            title={hubSortTip}
+                            onClick={(e) => togglePlayerSort("name", e)}
+                            className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                              playerMetricSort.getRuleIndex("name") >= 0
+                                ? "text-accent"
+                                : "hover:ink-primary"
+                            }`}
+                          >
+                            <span>Cầu thủ</span>
+                            {renderPlayerSortIcon("name")}
+                          </button>
+                        </th>
+                        <th className="py-2.5 px-2.5 text-center font-semibold">
+                          <button
+                            type="button"
+                            title={hubSortTip}
+                            onClick={(e) => togglePlayerSort("appearances", e)}
+                            className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                              playerMetricSort.getRuleIndex("appearances") >= 0
+                                ? "text-accent"
+                                : "hover:ink-primary"
+                            }`}
+                          >
+                            <span>Trận (Phút)</span>
+                            {renderPlayerSortIcon("appearances")}
+                          </button>
+                        </th>
+                        <th className="py-2.5 px-2.5 text-right font-semibold">
+                          <button
+                            type="button"
+                            title={hubSortTip}
+                            onClick={(e) => togglePlayerSort("goals", e)}
+                            className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                              playerMetricSort.getRuleIndex("goals") >= 0
+                                ? "text-accent"
+                                : "hover:ink-primary"
+                            }`}
+                          >
+                            <span>Bàn</span>
+                            {renderPlayerSortIcon("goals")}
+                          </button>
+                        </th>
+                        <th className="py-2.5 px-2.5 text-right font-semibold">
+                          <button
+                            type="button"
+                            title={hubSortTip}
+                            onClick={(e) => togglePlayerSort("xg", e)}
+                            className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                              playerMetricSort.getRuleIndex("xg") >= 0
+                                ? "text-accent"
+                                : "hover:ink-primary"
+                            }`}
+                          >
+                            <span>xG</span>
+                            {renderPlayerSortIcon("xg")}
+                          </button>
+                        </th>
+                        <th className="py-2.5 px-2.5 text-right font-semibold">
+                          <button
+                            type="button"
+                            title={hubSortTip}
+                            onClick={(e) => togglePlayerSort("finishingDelta", e)}
+                            className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                              playerMetricSort.getRuleIndex("finishingDelta") >= 0
+                                ? "text-accent"
+                                : "hover:ink-primary"
+                            }`}
+                          >
+                            <span>G - xG</span>
+                            {renderPlayerSortIcon("finishingDelta")}
+                          </button>
+                        </th>
+                        <th className="py-2.5 px-2.5 text-right font-semibold">
+                          <button
+                            type="button"
+                            title={hubSortTip}
+                            onClick={(e) => togglePlayerSort("assists", e)}
+                            className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                              playerMetricSort.getRuleIndex("assists") >= 0
+                                ? "text-accent"
+                                : "hover:ink-primary"
+                            }`}
+                          >
+                            <span>KT / xA</span>
+                            {renderPlayerSortIcon("assists")}
+                          </button>
+                        </th>
+                        <th className="py-2.5 px-2.5 text-right font-semibold">
+                          <button
+                            type="button"
+                            title={hubSortTip}
+                            onClick={(e) => togglePlayerSort("shots", e)}
+                            className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                              playerMetricSort.getRuleIndex("shots") >= 0
+                                ? "text-accent"
+                                : "hover:ink-primary"
+                            }`}
+                          >
+                            <span>Sút (Trúng)</span>
+                            {renderPlayerSortIcon("shots")}
+                          </button>
+                        </th>
+                        <th className="py-2.5 px-2.5 text-right font-semibold">
+                          <button
+                            type="button"
+                            title={hubSortTip}
+                            onClick={(e) => togglePlayerSort("keyPasses", e)}
+                            className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                              playerMetricSort.getRuleIndex("keyPasses") >= 0
+                                ? "text-accent"
+                                : "hover:ink-primary"
+                            }`}
+                          >
+                            <span>KP</span>
+                            {renderPlayerSortIcon("keyPasses")}
+                          </button>
+                        </th>
+                        <th className="py-2.5 px-2.5 text-right font-semibold">
+                          <button
+                            type="button"
+                            title={hubSortTip}
+                            onClick={(e) => togglePlayerSort("passCompletionPct", e)}
+                            className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                              playerMetricSort.getRuleIndex("passCompletionPct") >= 0
+                                ? "text-accent"
+                                : "hover:ink-primary"
+                            }`}
+                          >
+                            <span>Chuyền %</span>
+                            {renderPlayerSortIcon("passCompletionPct")}
+                          </button>
+                        </th>
+                        <th className="py-2.5 px-3 text-right font-semibold">
+                          <button
+                            type="button"
+                            title={hubSortTip}
+                            onClick={(e) => togglePlayerSort("avgRating", e)}
+                            className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                              playerMetricSort.getRuleIndex("avgRating") >= 0
+                                ? "text-accent"
+                                : "hover:ink-primary"
+                            }`}
+                          >
+                            <span>Đánh giá TB</span>
+                            {renderPlayerSortIcon("avgRating")}
+                          </button>
+                        </th>
+                      </tr>
+                    </thead>
                   <tbody>
                     {filteredSortedPlayers.map((p) => {
                       const delta = p.goals - p.xg;
@@ -1777,6 +1973,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
                   </tbody>
                 </table>
               </div>
+              </>
             )}
           </div>
         </div>

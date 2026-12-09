@@ -1,4 +1,5 @@
 import type { SquadPlayer } from "../types";
+import { compareBySortRules, type SortRule } from "./tableSort";
 
 export type ShotMapOutcome = "goal" | "saved" | "missed" | "blocked";
 export type DataHubDataSource = "live_v6" | "v5_projected";
@@ -334,44 +335,99 @@ export function computePlayerFinishingDelta(players: PlayerXgMetric[]): PlayerFi
   };
 }
 
+function compareXgField(
+  a: XgLeagueRow,
+  b: XgLeagueRow,
+  key: XgTableSortKey,
+  dir: SortDirection
+): number {
+  const mult = dir === "asc" ? 1 : -1;
+  if (key === "name") {
+    return a.name.localeCompare(b.name, "vi") * mult;
+  }
+  const val = (r: XgLeagueRow): number => {
+    switch (key) {
+      case "position":
+        return r.position;
+      case "expectedPosition":
+        return r.expectedPosition;
+      case "played":
+        return r.played;
+      case "goalsFor":
+        return r.goalsFor;
+      case "xgFor":
+        return r.xgFor;
+      case "xgAgainst":
+        return r.xgAgainst;
+      case "xgDiff":
+        return r.xgFor - r.xgAgainst;
+      case "points":
+        return r.points;
+      case "expectedPoints":
+        return r.expectedPoints;
+      case "pointsDelta":
+        return r.points - r.expectedPoints;
+    }
+  };
+  const diff = val(a) - val(b);
+  return Math.abs(diff) > 1e-6 ? diff * mult : 0;
+}
+
 export function sortXgTable(
   rows: XgLeagueRow[],
   key: XgTableSortKey,
   dir: SortDirection
 ): XgLeagueRow[] {
+  return sortXgTableMulti(rows, [{ key, dir }]);
+}
+
+export function sortXgTableMulti(
+  rows: XgLeagueRow[],
+  rules: readonly SortRule<XgTableSortKey>[]
+): XgLeagueRow[] {
+  return [...rows].sort((a, b) =>
+    compareBySortRules(a, b, rules, compareXgField, (x, y) => x.position - y.position)
+  );
+}
+
+function comparePlayerAnalyticsField(
+  a: PlayerXgMetric,
+  b: PlayerXgMetric,
+  key: PlayerMetricSortKey,
+  dir: SortDirection
+): number {
   const mult = dir === "asc" ? 1 : -1;
-  return [...rows].sort((a, b) => {
-    if (key === "name") {
-      return a.name.localeCompare(b.name, "vi") * mult;
+  if (key === "name") {
+    return a.name.localeCompare(b.name, "vi") * mult;
+  }
+  const val = (p: PlayerXgMetric): number => {
+    switch (key) {
+      case "ca":
+        return p.ca;
+      case "appearances":
+        return p.appearances;
+      case "goals":
+        return p.goals;
+      case "xg":
+        return p.xg;
+      case "finishingDelta":
+        return p.goals - p.xg;
+      case "assists":
+        return p.assists;
+      case "xa":
+        return p.xa;
+      case "shots":
+        return p.shots;
+      case "keyPasses":
+        return p.keyPasses;
+      case "passCompletionPct":
+        return p.passCompletionPct;
+      case "avgRating":
+        return p.avgRating;
     }
-    const val = (r: XgLeagueRow): number => {
-      switch (key) {
-        case "position":
-          return r.position;
-        case "expectedPosition":
-          return r.expectedPosition;
-        case "played":
-          return r.played;
-        case "goalsFor":
-          return r.goalsFor;
-        case "xgFor":
-          return r.xgFor;
-        case "xgAgainst":
-          return r.xgAgainst;
-        case "xgDiff":
-          return r.xgFor - r.xgAgainst;
-        case "points":
-          return r.points;
-        case "expectedPoints":
-          return r.expectedPoints;
-        case "pointsDelta":
-          return r.points - r.expectedPoints;
-      }
-    };
-    const diff = val(a) - val(b);
-    if (Math.abs(diff) > 1e-6) return diff * mult;
-    return a.position - b.position;
-  });
+  };
+  const diff = val(a) - val(b);
+  return Math.abs(diff) > 1e-6 ? diff * mult : 0;
 }
 
 export function sortPlayerAnalytics(
@@ -379,41 +435,16 @@ export function sortPlayerAnalytics(
   key: PlayerMetricSortKey,
   dir: SortDirection
 ): PlayerXgMetric[] {
-  const mult = dir === "asc" ? 1 : -1;
-  return [...rows].sort((a, b) => {
-    if (key === "name") {
-      return a.name.localeCompare(b.name, "vi") * mult;
-    }
-    const val = (p: PlayerXgMetric): number => {
-      switch (key) {
-        case "ca":
-          return p.ca;
-        case "appearances":
-          return p.appearances;
-        case "goals":
-          return p.goals;
-        case "xg":
-          return p.xg;
-        case "finishingDelta":
-          return p.goals - p.xg;
-        case "assists":
-          return p.assists;
-        case "xa":
-          return p.xa;
-        case "shots":
-          return p.shots;
-        case "keyPasses":
-          return p.keyPasses;
-        case "passCompletionPct":
-          return p.passCompletionPct;
-        case "avgRating":
-          return p.avgRating;
-      }
-    };
-    const diff = val(a) - val(b);
-    if (Math.abs(diff) > 1e-6) return diff * mult;
-    return b.ca - a.ca;
-  });
+  return sortPlayerAnalyticsMulti(rows, [{ key, dir }]);
+}
+
+export function sortPlayerAnalyticsMulti(
+  rows: PlayerXgMetric[],
+  rules: readonly SortRule<PlayerMetricSortKey>[]
+): PlayerXgMetric[] {
+  return [...rows].sort((a, b) =>
+    compareBySortRules(a, b, rules, comparePlayerAnalyticsField, (x, y) => y.ca - x.ca)
+  );
 }
 
 export function computeChannelThreat(heatZones: HeatZoneGrid): ChannelThreatBreakdown {

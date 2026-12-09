@@ -1,10 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
-  ArrowDown,
   ArrowDownLeft,
-  ArrowUp,
-  ArrowUpDown,
   ArrowUpRight,
   Award,
   BadgeDollarSign,
@@ -51,6 +48,17 @@ import {
 import { WageValueScatterChart } from "./charts/WageValueScatterChart";
 import { ContractCliffChart } from "./charts/ContractCliffChart";
 import { FinanceEditPanel } from "./FinanceEditPanel";
+import {
+  MultiSortChainBar,
+  MultiSortToggleButton,
+  SortHeaderIndicator,
+} from "./MultiSortBar";
+import {
+  compareBySortRules,
+  usePersistedMultiSort,
+  type SortDirection,
+  type SortRule,
+} from "../utils/tableSort";
 
 export interface FinanceRadarViewProps {
   dark: boolean;
@@ -263,8 +271,47 @@ export function FinanceRadarView({
   const [wageSearch, setWageSearch] = useState("");
   const [tierFilter, setTierFilter] = useState<WageTierKey | "all">("all");
   const [anomalyFilter, setAnomalyFilter] = useState<WageAnomalyKind | "all">("all");
-  const [sortKey, setSortKey] = useState<WageSortKey>("weeklyWage");
-  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+
+  const wageSortKeys = useMemo<readonly WageSortKey[]>(
+    () => [
+      "name",
+      "age",
+      "ca",
+      "weeklyWage",
+      "annualWage",
+      "sharePct",
+      "costPerCa",
+      "monthsLeft",
+    ],
+    []
+  );
+  const wageDefaultRules = useMemo<readonly SortRule<WageSortKey>[]>(
+    () => [{ key: "weeklyWage", dir: "desc" }],
+    []
+  );
+  const wageAscKeys = useMemo<readonly WageSortKey[]>(
+    () => ["name", "monthsLeft"],
+    []
+  );
+  const wageSortLabels = useMemo<Record<WageSortKey, string>>(
+    () => ({
+      name: "Cầu thủ",
+      age: "Tuổi",
+      ca: "CA / PA",
+      weeklyWage: "Lương tuần",
+      annualWage: "Lương năm",
+      sharePct: "% Quỹ lương",
+      costPerCa: "Chi phí / CA",
+      monthsLeft: "Hạn HĐ",
+    }),
+    []
+  );
+  const wageSort = usePersistedMultiSort<WageSortKey>({
+    storageKey: "fm27.sort.finance.wages.v1",
+    validKeys: wageSortKeys,
+    defaultRules: wageDefaultRules,
+    defaultAscKeys: wageAscKeys,
+  });
 
   // Tab 2 state
   const [clauseSearch, setClauseSearch] = useState("");
@@ -421,54 +468,63 @@ export function FinanceRadarView({
       return true;
     });
 
-    const dir = sortDir === "asc" ? 1 : -1;
-    return [...list].sort((a, b) => {
-      switch (sortKey) {
+    const compareWageField = (
+      a: WageRosterItem,
+      b: WageRosterItem,
+      key: WageSortKey,
+      dir: SortDirection
+    ): number => {
+      const sign = dir === "asc" ? 1 : -1;
+      switch (key) {
         case "name":
-          return a.name.localeCompare(b.name, "vi") * dir;
+          return a.name.localeCompare(b.name, "vi") * sign;
         case "age":
-          return (a.age - b.age) * dir;
+          return (a.age - b.age) * sign;
         case "ca":
-          return (a.ca - b.ca) * dir;
+          return (a.ca - b.ca) * sign;
         case "weeklyWage":
-          return (a.weeklyWage - b.weeklyWage) * dir;
+          return (a.weeklyWage - b.weeklyWage) * sign;
         case "annualWage":
-          return (a.annualWage - b.annualWage) * dir;
+          return (a.annualWage - b.annualWage) * sign;
         case "sharePct": {
           const sa = totalWeekly > 0 ? a.weeklyWage / totalWeekly : 0;
           const sb = totalWeekly > 0 ? b.weeklyWage / totalWeekly : 0;
-          return (sa - sb) * dir;
+          return (sa - sb) * sign;
         }
         case "costPerCa": {
           const caA = a.ca > 0 ? a.weeklyWage / a.ca : -1;
           const caB = b.ca > 0 ? b.weeklyWage / b.ca : -1;
-          return (caA - caB) * dir;
+          return (caA - caB) * sign;
         }
         case "monthsLeft": {
           const ma = a.monthsLeft >= 0 ? a.monthsLeft : 9999;
           const mb = b.monthsLeft >= 0 ? b.monthsLeft : 9999;
-          return (ma - mb) * dir;
+          return (ma - mb) * sign;
         }
       }
-    });
+    };
+
+    return [...list].sort((a, b) =>
+      compareBySortRules(
+        a,
+        b,
+        wageSort.rules,
+        compareWageField,
+        (x, y) => y.weeklyWage - x.weeklyWage || x.name.localeCompare(y.name, "vi")
+      )
+    );
   }, [
     financeData.wageRoster,
     wageSearch,
     tierFilter,
     anomalyFilter,
-    sortKey,
-    sortDir,
+    wageSort.rules,
     wageAnalysis.totalWeekly,
     wageAnalysis.anomalyByRefKey,
   ]);
 
-  const handleSortClick = (key: WageSortKey) => {
-    if (sortKey === key) {
-      setSortDir((d) => (d === "desc" ? "asc" : "desc"));
-    } else {
-      setSortKey(key);
-      setSortDir(key === "name" || key === "monthsLeft" ? "asc" : "desc");
-    }
+  const handleSortClick = (key: WageSortKey, e?: React.MouseEvent) => {
+    wageSort.onHeaderClick(key, e);
   };
 
   // Filtered clauses
@@ -565,15 +621,12 @@ export function FinanceRadarView({
   }
 
   const renderSortIcon = (key: WageSortKey) => {
-    if (sortKey !== key) {
-      return <ArrowUpDown className="w-3 h-3 opacity-40 shrink-0" />;
-    }
-    return sortDir === "desc" ? (
-      <ArrowDown className="w-3 h-3 text-accent shrink-0" />
-    ) : (
-      <ArrowUp className="w-3 h-3 text-accent shrink-0" />
-    );
+    const idx = wageSort.getRuleIndex(key);
+    const rule = wageSort.getRule(key);
+    return <SortHeaderIndicator ruleIndex={idx} dir={rule?.dir} />;
   };
+  const wageSortTip =
+    "Click để sắp xếp · Giữ Shift+Click (hoặc bật Đa cột) để sắp xếp nhiều cột theo thứ tự 1, 2, 3...";
 
   const renderClauseCard = (item: ClauseAdviceItem) => {
     const { clause } = item;
@@ -1296,26 +1349,31 @@ export function FinanceRadarView({
                 </button>
               </div>
 
-              <div className="surface-well rounded-xl h-9 px-3 flex items-center gap-2 w-full lg:w-72">
-                <Search className="w-4 h-4 ink-muted shrink-0" />
-                <input
-                  type="text"
-                  value={wageSearch}
-                  onChange={(e) => setWageSearch(e.target.value)}
-                  placeholder="Tìm cầu thủ, vị trí..."
-                  className="bg-transparent text-xs ink-primary placeholder:ink-muted w-full outline-none"
-                />
-                {wageSearch && (
-                  <button
-                    type="button"
-                    onClick={() => setWageSearch("")}
-                    className="ink-muted hover:ink-primary cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
+              <div className="flex items-center gap-2 w-full lg:w-auto">
+                <MultiSortToggleButton sort={wageSort} />
+                <div className="surface-well rounded-xl h-9 px-3 flex items-center gap-2 flex-1 lg:w-72">
+                  <Search className="w-4 h-4 ink-muted shrink-0" />
+                  <input
+                    type="text"
+                    value={wageSearch}
+                    onChange={(e) => setWageSearch(e.target.value)}
+                    placeholder="Tìm cầu thủ, vị trí..."
+                    className="bg-transparent text-xs ink-primary placeholder:ink-muted w-full outline-none"
+                  />
+                  {wageSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setWageSearch("")}
+                      className="ink-muted hover:ink-primary cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
+
+            <MultiSortChainBar sort={wageSort} labels={wageSortLabels} />
 
             {/* Table */}
             <div className="overflow-x-auto">
@@ -1325,8 +1383,13 @@ export function FinanceRadarView({
                     <th className="py-3 pl-5 pr-3">
                       <button
                         type="button"
-                        onClick={() => handleSortClick("name")}
-                        className="inline-flex items-center gap-1 hover:ink-primary cursor-pointer"
+                        title={wageSortTip}
+                        onClick={(e) => handleSortClick("name", e)}
+                        className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                          wageSort.getRuleIndex("name") >= 0
+                            ? "text-accent"
+                            : "hover:ink-primary"
+                        }`}
                       >
                         <span>Cầu thủ</span>
                         {renderSortIcon("name")}
@@ -1335,8 +1398,13 @@ export function FinanceRadarView({
                     <th className="py-3 px-3 text-center">
                       <button
                         type="button"
-                        onClick={() => handleSortClick("age")}
-                        className="inline-flex items-center gap-1 hover:ink-primary cursor-pointer"
+                        title={wageSortTip}
+                        onClick={(e) => handleSortClick("age", e)}
+                        className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                          wageSort.getRuleIndex("age") >= 0
+                            ? "text-accent"
+                            : "hover:ink-primary"
+                        }`}
                       >
                         <span>Tuổi</span>
                         {renderSortIcon("age")}
@@ -1345,8 +1413,13 @@ export function FinanceRadarView({
                     <th className="py-3 px-3 text-center">
                       <button
                         type="button"
-                        onClick={() => handleSortClick("ca")}
-                        className="inline-flex items-center gap-1 hover:ink-primary cursor-pointer"
+                        title={wageSortTip}
+                        onClick={(e) => handleSortClick("ca", e)}
+                        className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                          wageSort.getRuleIndex("ca") >= 0
+                            ? "text-accent"
+                            : "hover:ink-primary"
+                        }`}
                       >
                         <span>CA / PA</span>
                         {renderSortIcon("ca")}
@@ -1355,8 +1428,13 @@ export function FinanceRadarView({
                     <th className="py-3 px-3 text-right">
                       <button
                         type="button"
-                        onClick={() => handleSortClick("weeklyWage")}
-                        className="inline-flex items-center gap-1 hover:ink-primary cursor-pointer"
+                        title={wageSortTip}
+                        onClick={(e) => handleSortClick("weeklyWage", e)}
+                        className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                          wageSort.getRuleIndex("weeklyWage") >= 0
+                            ? "text-accent"
+                            : "hover:ink-primary"
+                        }`}
                       >
                         <span>Lương tuần</span>
                         {renderSortIcon("weeklyWage")}
@@ -1365,8 +1443,13 @@ export function FinanceRadarView({
                     <th className="py-3 px-3 text-right">
                       <button
                         type="button"
-                        onClick={() => handleSortClick("annualWage")}
-                        className="inline-flex items-center gap-1 hover:ink-primary cursor-pointer"
+                        title={wageSortTip}
+                        onClick={(e) => handleSortClick("annualWage", e)}
+                        className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                          wageSort.getRuleIndex("annualWage") >= 0
+                            ? "text-accent"
+                            : "hover:ink-primary"
+                        }`}
                       >
                         <span>Lương năm</span>
                         {renderSortIcon("annualWage")}
@@ -1375,8 +1458,13 @@ export function FinanceRadarView({
                     <th className="py-3 px-3 text-right">
                       <button
                         type="button"
-                        onClick={() => handleSortClick("sharePct")}
-                        className="inline-flex items-center gap-1 hover:ink-primary cursor-pointer"
+                        title={wageSortTip}
+                        onClick={(e) => handleSortClick("sharePct", e)}
+                        className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                          wageSort.getRuleIndex("sharePct") >= 0
+                            ? "text-accent"
+                            : "hover:ink-primary"
+                        }`}
                       >
                         <span>% Quỹ lương</span>
                         {renderSortIcon("sharePct")}
@@ -1385,8 +1473,13 @@ export function FinanceRadarView({
                     <th className="py-3 px-3 text-right">
                       <button
                         type="button"
-                        onClick={() => handleSortClick("costPerCa")}
-                        className="inline-flex items-center gap-1 hover:ink-primary cursor-pointer"
+                        title={wageSortTip}
+                        onClick={(e) => handleSortClick("costPerCa", e)}
+                        className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                          wageSort.getRuleIndex("costPerCa") >= 0
+                            ? "text-accent"
+                            : "hover:ink-primary"
+                        }`}
                       >
                         <span>Chi phí / 1 CA</span>
                         {renderSortIcon("costPerCa")}
@@ -1395,8 +1488,13 @@ export function FinanceRadarView({
                     <th className="py-3 px-3 text-right">
                       <button
                         type="button"
-                        onClick={() => handleSortClick("monthsLeft")}
-                        className="inline-flex items-center gap-1 hover:ink-primary cursor-pointer"
+                        title={wageSortTip}
+                        onClick={(e) => handleSortClick("monthsLeft", e)}
+                        className={`group/sort inline-flex items-center gap-1 cursor-pointer transition ${
+                          wageSort.getRuleIndex("monthsLeft") >= 0
+                            ? "text-accent"
+                            : "hover:ink-primary"
+                        }`}
                       >
                         <span>Hạn HĐ</span>
                         {renderSortIcon("monthsLeft")}

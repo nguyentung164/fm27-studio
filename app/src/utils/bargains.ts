@@ -1,5 +1,6 @@
 import type { ScanItem } from "../types";
 import { matchesGenderFilter, type GenderFilter } from "./gender";
+import { compareBySortRules, type SortDirection, type SortRule } from "./tableSort";
 import { matchesQuery } from "./text";
 
 export type BargainMode =
@@ -89,6 +90,7 @@ export interface BargainFilterState {
   contractMonths: number;
   sortBy: BargainSortField;
   sortDir: "asc" | "desc";
+  sortRules?: readonly SortRule<BargainSortField>[];
 }
 
 export interface BargainSummaryStats {
@@ -921,11 +923,20 @@ export function filterAndSortBargains(
     return true;
   });
 
-  const dir = filter.sortDir === "asc" ? 1 : -1;
+  const activeRules: readonly SortRule<BargainSortField>[] =
+    filter.sortRules && filter.sortRules.length > 0
+      ? filter.sortRules
+      : [{ key: filter.sortBy, dir: filter.sortDir }];
 
-  return filtered.sort((a, b) => {
+  const compareField = (
+    a: BargainItem,
+    b: BargainItem,
+    key: BargainSortField,
+    dir: SortDirection
+  ): number => {
+    const sign = dir === "asc" ? 1 : -1;
     let diff = 0;
-    switch (filter.sortBy) {
+    switch (key) {
       case "pa":
         diff = resolveEffectivePa(a.pa) - resolveEffectivePa(b.pa);
         break;
@@ -964,9 +975,18 @@ export function filterAndSortBargains(
         diff = a.bargainScore - b.bargainScore;
         break;
     }
-    if (diff !== 0) return diff * dir;
-    return b.bargainScore - a.bargainScore || a.uid - b.uid;
-  });
+    return diff !== 0 ? diff * sign : 0;
+  };
+
+  return filtered.sort((a, b) =>
+    compareBySortRules(
+      a,
+      b,
+      activeRules,
+      compareField,
+      (x, y) => y.bargainScore - x.bargainScore || x.uid - y.uid
+    )
+  );
 }
 
 export function computeBargainSummary(
