@@ -106,7 +106,11 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
   const [itemDurations, setItemDurations] = useState<Record<string, number>>({});
   const [elapsedMs, setElapsedMs] = useState(0);
   const [statusMessage, setStatusMessage] = useState("");
-  const [autoCloseMs, setAutoCloseMs] = useState<number | null>(null);
+  const [autoCloseTotalMs, setAutoCloseTotalMs] = useState<number | null>(null);
+  const [autoCloseRemainingMs, setAutoCloseRemainingMs] = useState<number | null>(
+    null
+  );
+  const [autoClosePaused, setAutoClosePaused] = useState(false);
   const [rollingBack, setRollingBack] = useState(false);
 
   const submittingRef = useRef(false);
@@ -117,19 +121,20 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
   const runStartAtRef = useRef<number>(0);
   const activeRunIdsRef = useRef<string[]>([]);
   const requestRef = useRef<ChangeConfirmRequest | null>(request);
-  const autoCloseTimerRef = useRef<number | null>(null);
+  const onCloseRef = useRef(onClose);
+  const autoClosePausedRef = useRef(false);
   const confirmBtnRef = useRef<HTMLButtonElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const rowRefs = useRef<Map<string, HTMLElement>>(new Map());
 
   requestRef.current = request;
+  onCloseRef.current = onClose;
+  autoClosePausedRef.current = autoClosePaused;
 
   const clearAutoCloseTimer = () => {
-    if (autoCloseTimerRef.current !== null) {
-      window.clearTimeout(autoCloseTimerRef.current);
-      autoCloseTimerRef.current = null;
-    }
-    setAutoCloseMs(null);
+    setAutoCloseTotalMs(null);
+    setAutoCloseRemainingMs(null);
+    setAutoClosePaused(false);
   };
 
   // Reset state whenever a new confirmation request opens
@@ -198,6 +203,37 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
     }, 100);
     return () => window.clearInterval(tick);
   }, [phase]);
+
+  // Smooth pauseable auto-close countdown after all items save cleanly
+  useEffect(() => {
+    if (phase !== "done" || autoCloseTotalMs === null) return;
+    const curReq = requestRef.current;
+    let remaining = autoCloseTotalMs;
+    let lastAt = performance.now();
+    setAutoCloseRemainingMs(remaining);
+
+    const interval = window.setInterval(() => {
+      const now = performance.now();
+      const dt = Math.max(0, now - lastAt);
+      lastAt = now;
+      if (autoClosePausedRef.current) return;
+
+      remaining = Math.max(0, remaining - dt);
+      setAutoCloseRemainingMs(remaining);
+
+      if (remaining <= 0) {
+        window.clearInterval(interval);
+        setAutoCloseTotalMs(null);
+        setAutoCloseRemainingMs(null);
+        setAutoClosePaused(false);
+        if (requestRef.current === curReq) {
+          onCloseRef.current();
+        }
+      }
+    }, 100);
+
+    return () => window.clearInterval(interval);
+  }, [phase, autoCloseTotalMs]);
 
   const submitting = phase === "running";
   const busy = submitting || rollingBack;
@@ -407,15 +443,10 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
           ? `Hoàn tất! Đã lưu ${finalSummary.saved}/${finalSummary.total} thay đổi vào FM27`
           : "Không có thay đổi nào cần ghi thêm"
       );
-      const delayMs = finalSummary.total <= 1 ? 850 : 1850;
-      setAutoCloseMs(delayMs);
-      autoCloseTimerRef.current = window.setTimeout(() => {
-        autoCloseTimerRef.current = null;
-        setAutoCloseMs(null);
-        if (requestRef.current === curReq) {
-          onClose();
-        }
-      }, delayMs);
+      const delayMs = finalSummary.total <= 1 ? 4000 : 5500;
+      setAutoClosePaused(false);
+      setAutoCloseTotalMs(delayMs);
+      setAutoCloseRemainingMs(delayMs);
     } else {
       setStatusMessage(
         `Hoàn tất một phần · ${finalSummary.saved}/${finalSummary.total} đã lưu, ${finalSummary.failed} mục lỗi`
@@ -917,8 +948,23 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
           </div>
         )}
 
-        {/* Diff Items List */}
-        <div className="px-5 pb-3.5 overflow-y-auto space-y-1.5 flex-1 min-h-0">
+        {/* Diff Items List (hover pauses auto-close; scrolling pins modal open) */}
+        <div
+          className="px-5 pb-3.5 overflow-y-auto space-y-1.5 flex-1 min-h-0"
+          onMouseEnter={() => {
+            if (phase === "done" && autoCloseTotalMs !== null) {
+              setAutoClosePaused(true);
+            }
+          }}
+          onMouseLeave={() => {
+            if (autoClosePaused) setAutoClosePaused(false);
+          }}
+          onWheel={() => {
+            if (phase === "done" && autoCloseTotalMs !== null) {
+              clearAutoCloseTimer();
+            }
+          }}
+        >
           {visibleItems.length === 0 ? (
             <div className="surface-well rounded-xl px-4 py-5 text-center text-[12px] ink-muted">
               {phase === "review"
@@ -1179,16 +1225,20 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
           )}
         </div>
 
-        {/* Footer with Optional Smooth Auto-Close Countdown Strip */}
+        {/* Footer with Pauseable Smooth Auto-Close Countdown Strip */}
         <div className="surface-well relative shrink-0 overflow-hidden rounded-b-[22px]">
-          {autoCloseMs !== null && (
+          {autoCloseTotalMs !== null && autoCloseRemainingMs !== null && (
             <div
-              className="absolute top-0 left-0 right-0 h-[2.5px] bg-emerald-400/90 confirm-countdown-bar pointer-events-none"
-              style={
-                {
-                  "--countdown-ms": `${autoCloseMs}ms`,
-                } as React.CSSProperties
-              }
+              className={`absolute top-0 left-0 h-[2.5px] pointer-events-none ${
+                autoClosePaused ? "bg-amber-400/90" : "bg-emerald-400/90"
+              }`}
+              style={{
+                width: `${Math.max(
+                  0,
+                  Math.min(100, (autoCloseRemainingMs / autoCloseTotalMs) * 100)
+                )}%`,
+                transition: autoClosePaused ? "none" : "width 100ms linear",
+              }}
             />
           )}
 
@@ -1202,18 +1252,28 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
                   : phase === "done"
                   ? progressSummary.failed > 0
                     ? "Các mục lỗi vẫn giữ nguyên để bạn thử ghi lại ngay."
-                    : autoCloseMs !== null
-                    ? "Tất cả đã lưu thành công · Tự đóng sau giây lát..."
+                    : autoCloseTotalMs !== null
+                    ? autoClosePaused
+                      ? `Đã tạm dừng tự đóng (${Math.max(
+                          1,
+                          Math.ceil((autoCloseRemainingMs ?? 0) / 1000)
+                        )}s)`
+                      : `Tất cả đã lưu thành công · Tự đóng sau ${Math.max(
+                          1,
+                          Math.ceil((autoCloseRemainingMs ?? 0) / 1000)
+                        )}s...`
                     : "Nhấn Enter hoặc Esc để đóng"
                   : selectedCount > 0
                   ? "Nhấn Enter để xác nhận · Esc để hủy"
                   : "Chọn ít nhất 1 thay đổi để ghi"}
               </span>
 
-              {phase === "done" && autoCloseMs !== null && (
+              {phase === "done" && autoCloseTotalMs !== null && (
                 <button
                   type="button"
                   onClick={clearAutoCloseTimer}
+                  onMouseEnter={() => setAutoClosePaused(true)}
+                  onMouseLeave={() => setAutoClosePaused(false)}
                   className="btn-ghost inline-flex items-center gap-1 h-8 px-2.5 rounded-lg text-[11px] font-semibold text-accent cursor-pointer shrink-0"
                   title="Hủy tự đóng để xem kỹ kết quả"
                 >
@@ -1273,6 +1333,12 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
                     <button
                       type="button"
                       disabled={rollingBack}
+                      onMouseEnter={() => {
+                        if (autoCloseTotalMs !== null) setAutoClosePaused(true);
+                      }}
+                      onMouseLeave={() => {
+                        if (autoClosePaused) setAutoClosePaused(false);
+                      }}
                       onClick={() => void handleRollbackSaved()}
                       className="btn-tonal inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-xl text-[12.5px] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-55 disabled:cursor-wait tabular-nums"
                     >
