@@ -1257,27 +1257,7 @@ export const AttributePizzaChart: React.FC<AttributePizzaChartProps> = React.mem
                     fill="transparent"
                   />
 
-                  {/* Crisp Flat White Percentile Numeral Inside Wedges (>= 42) */}
-                  {showInnerNum && (
-                    <text
-                      x={innerNumPt.x}
-                      y={innerNumPt.y + 3.5}
-                      textAnchor="middle"
-                      fontSize={isSliceFocused ? 11.4 : 10.4}
-                      fontWeight={800}
-                      fill="#ffffff"
-                      fillOpacity={0.96}
-                      style={{
-                        fontFamily: "var(--font-mono)",
-                        fontVariantNumeric: "tabular-nums",
-                        pointerEvents: "none",
-                      }}
-                    >
-                      {slice.percentile}
-                    </text>
-                  )}
-
-                  {/* Optional Opponent Comparison Flat Marker Arc */}
+                  {/* Optional Opponent Comparison Flat Marker Arc (under numeral so digits stay crisp) */}
                   {showCmpArc && slice.comparePercentile !== undefined && (
                     <g style={{ pointerEvents: "none" }}>
                       <path
@@ -1297,6 +1277,38 @@ export const AttributePizzaChart: React.FC<AttributePizzaChartProps> = React.mem
                         strokeDasharray={isSliceFocused ? undefined : "3 2.5"}
                       />
                     </g>
+                  )}
+
+                  {/* Crisp Flat White Percentile Numeral Inside Wedges (>= 42) */}
+                  {showInnerNum && (
+                    <text
+                      x={innerNumPt.x}
+                      y={innerNumPt.y + 3.5}
+                      textAnchor="middle"
+                      fontSize={isSliceFocused ? 11.4 : 10.4}
+                      fontWeight={800}
+                      fill="#ffffff"
+                      fillOpacity={0.96}
+                      stroke={
+                        showCmpArc
+                          ? sec
+                            ? dark
+                              ? sec.color
+                              : sec.colorLight
+                            : slice.color
+                          : "none"
+                      }
+                      strokeWidth={showCmpArc ? 3.4 : 0}
+                      strokeLinejoin="round"
+                      style={{
+                        fontFamily: "var(--font-mono)",
+                        fontVariantNumeric: "tabular-nums",
+                        paintOrder: "stroke",
+                        pointerEvents: "none",
+                      }}
+                    >
+                      {slice.percentile}
+                    </text>
                   )}
 
                   {/* Clean Flat Radial Tick Connecting Halo Arc to Label */}
