@@ -4,6 +4,7 @@ import {
   ArrowLeftRight,
   BarChart3,
   BookmarkPlus,
+  Briefcase,
   Calendar,
   Check,
   ChevronDown,
@@ -14,14 +15,18 @@ import {
   EyeOff,
   FileCode2,
   Flag,
+  Globe2,
+  GraduationCap,
   HeartPulse,
   History,
   ListFilter,
   Loader2,
   Lock,
+  MessageSquare,
   Minus,
   MoreHorizontal,
   Palette,
+  PieChart,
   Plus,
   RefreshCw,
   Repeat,
@@ -42,6 +47,7 @@ import {
   Users,
   Wand2,
   X,
+  Zap,
 } from "lucide-react";
 import { GameAvatar } from "./GameAvatar";
 import { bridgeApi } from "../api";
@@ -314,11 +320,108 @@ interface EditorTabDef {
   title?: string;
 }
 
+type ExtendedActionGroupKey =
+  | "Tăng lực & Trạng thái"
+  | "Chuyển nhượng & HĐ"
+  | "Tập luyện & Đào tạo"
+  | "Tuyển trạch & ĐTQG"
+  | "Người đại diện (Agent)"
+  | "Tương tác (Khen / Cảnh cáo)"
+  | "Tiện ích Save"
+  | "Nguy hiểm & Kỷ luật";
+
+interface ExtendedActionGroupMeta {
+  key: ExtendedActionGroupKey;
+  shortLabel: string;
+  icon: React.ComponentType<{ className?: string }>;
+  toneDark: string;
+  toneLight: string;
+  badgeDark: string;
+  badgeLight: string;
+  isDanger?: boolean;
+}
+
+const EXTENDED_ACTION_GROUPS: readonly ExtendedActionGroupMeta[] = [
+  {
+    key: "Tăng lực & Trạng thái",
+    shortLabel: "Trạng thái",
+    icon: Zap,
+    toneDark: "text-emerald-400",
+    toneLight: "text-emerald-600",
+    badgeDark: "bg-emerald-500/14 text-emerald-300",
+    badgeLight: "bg-emerald-500/12 text-emerald-700",
+  },
+  {
+    key: "Chuyển nhượng & HĐ",
+    shortLabel: "Chuyển nhượng",
+    icon: ArrowLeftRight,
+    toneDark: "text-sky-400",
+    toneLight: "text-sky-600",
+    badgeDark: "bg-sky-500/14 text-sky-300",
+    badgeLight: "bg-sky-500/12 text-sky-700",
+  },
+  {
+    key: "Tập luyện & Đào tạo",
+    shortLabel: "Tập luyện",
+    icon: GraduationCap,
+    toneDark: "text-violet-400",
+    toneLight: "text-violet-600",
+    badgeDark: "bg-violet-500/14 text-violet-300",
+    badgeLight: "bg-violet-500/12 text-violet-700",
+  },
+  {
+    key: "Tuyển trạch & ĐTQG",
+    shortLabel: "Scout & ĐTQG",
+    icon: Globe2,
+    toneDark: "text-cyan-400",
+    toneLight: "text-cyan-700",
+    badgeDark: "bg-cyan-500/14 text-cyan-300",
+    badgeLight: "bg-cyan-500/12 text-cyan-700",
+  },
+  {
+    key: "Người đại diện (Agent)",
+    shortLabel: "Agent",
+    icon: Briefcase,
+    toneDark: "text-amber-400",
+    toneLight: "text-amber-600",
+    badgeDark: "bg-amber-500/14 text-amber-300",
+    badgeLight: "bg-amber-500/12 text-amber-700",
+  },
+  {
+    key: "Tương tác (Khen / Cảnh cáo)",
+    shortLabel: "Tương tác",
+    icon: MessageSquare,
+    toneDark: "text-indigo-400",
+    toneLight: "text-indigo-600",
+    badgeDark: "bg-indigo-500/14 text-indigo-300",
+    badgeLight: "bg-indigo-500/12 text-indigo-700",
+  },
+  {
+    key: "Tiện ích Save",
+    shortLabel: "Tiện ích",
+    icon: Tag,
+    toneDark: "text-slate-300",
+    toneLight: "text-slate-600",
+    badgeDark: "bg-white/8 text-slate-300",
+    badgeLight: "bg-black/6 text-slate-700",
+  },
+  {
+    key: "Nguy hiểm & Kỷ luật",
+    shortLabel: "Nguy hiểm",
+    icon: AlertTriangle,
+    toneDark: "text-rose-400",
+    toneLight: "text-rose-600",
+    badgeDark: "bg-rose-500/16 text-rose-300",
+    badgeLight: "bg-rose-500/14 text-rose-700",
+    isDanger: true,
+  },
+];
+
 interface ExtendedActionDef {
   action: string;
   label: string;
   hint: string;
-  group?: string;
+  group: ExtendedActionGroupKey;
   danger?: boolean;
   canonical?: boolean;
   targetOverride?: "ref" | "manager";
@@ -331,162 +434,191 @@ const PLAYER_EXTENDED_ACTIONS: ExtendedActionDef[] = [
     action: "PersonFreezeAttributes",
     label: "Đóng băng chỉ số Native FM27",
     hint: "Đóng băng chỉ số trực tiếp bằng cơ chế C++ trong file save",
+    group: "Tăng lực & Trạng thái",
   },
   {
     action: "PlayerMakeCaptain",
     label: "Bổ nhiệm Đội trưởng",
     hint: "Trao băng Đội trưởng CLB cho cầu thủ này",
+    group: "Tăng lực & Trạng thái",
   },
   {
     action: "PlayerMakeViceCaptain",
     label: "Bổ nhiệm Đội phó",
     hint: "Trao băng Đội phó CLB cho cầu thủ này",
+    group: "Tăng lực & Trạng thái",
   },
   {
     action: "PersonMoveToMyTeam",
     label: "Chuyển ngay về CLB của tôi",
     hint: "Chuyển nhượng tức thì sang đội bóng bạn đang dẫn dắt",
+    group: "Chuyển nhượng & HĐ",
   },
   {
     action: "PersonMoveToMyTeamOnLoan",
     label: "Mượn ngay về CLB của tôi",
     hint: "Đưa cầu thủ về CLB dưới dạng cho mượn",
+    group: "Chuyển nhượng & HĐ",
   },
   {
     action: "PersonMoveToMyNationalTeam",
     label: "Gọi vào ĐTQG của tôi",
     hint: "Triệu tập cầu thủ vào đội tuyển quốc gia bạn đang dẫn dắt",
+    group: "Tuyển trạch & ĐTQG",
   },
   {
     action: "PersonAddPlayersToShortlist",
     label: "Thêm vào Shortlist",
     hint: "Đưa cầu thủ vào danh sách theo dõi (Shortlist)",
+    group: "Tuyển trạch & ĐTQG",
   },
   {
     action: "PlayerRemoveAllBans",
     label: "Gỡ án treo giò",
     hint: "Xóa toàn bộ án phạt thẻ & cấm thi đấu",
+    group: "Tăng lực & Trạng thái",
   },
   {
     action: "PlayerRemoveAllUnhappiness",
     label: "Xóa bất mãn",
     hint: "Làm dịu mọi lo lắng, bất mãn & yêu cầu chuyển nhượng",
+    group: "Tăng lực & Trạng thái",
   },
   {
     action: "PlayerMaximiseTacticalUnderstanding",
     label: "Max thông thạo chiến thuật",
     hint: "Đạt độ thuần thục chiến thuật tối đa ngay lập tức",
+    group: "Tăng lực & Trạng thái",
   },
   {
     action: "PlayerReduceWageDemands",
     label: "Giảm đòi hỏi lương",
     hint: "Hạ kỳ vọng tiền lương khi gia hạn hợp đồng",
+    group: "Tăng lực & Trạng thái",
   },
   {
     action: "PlayerCancelFutureTransfer",
     label: "Hủy chuyển nhượng tương lai",
     hint: "Hủy thỏa thuận chuyển nhượng tương lai đã ký trước đó",
+    group: "Chuyển nhượng & HĐ",
     canonical: true,
   },
   {
     action: "PersonRecallPlayerFromLoan",
     label: "Gọi về từ cho mượn",
     hint: "Kích hoạt gọi cầu thủ trở lại CLB chủ quản từ hợp đồng cho mượn",
+    group: "Chuyển nhượng & HĐ",
     canonical: true,
   },
   {
     action: "PersonAskNotToRetire",
     label: "Khuyên không giải nghệ",
     hint: "Thuyết phục cầu thủ tiếp tục thi đấu, hoãn kế hoạch giải nghệ",
+    group: "Tăng lực & Trạng thái",
     canonical: true,
   },
   {
     action: "PersonAskReconsiderInternationalRetirement",
     label: "Khuyên trở lại ĐTQG",
     hint: "Thuyết phục cầu thủ cân nhắc quay lại khoác áo đội tuyển QG",
+    group: "Tăng lực & Trạng thái",
     canonical: true,
   },
   {
     action: "PersonHasWorkPermit",
     label: "Cấp giấy phép lao động",
     hint: "Cấp ngay giấy phép lao động (Work Permit) hợp lệ để thi đấu",
+    group: "Tăng lực & Trạng thái",
   },
   {
     action: "PersonApplyForWorkPermit",
     label: "Xin giấy phép lao động",
     hint: "Nộp đơn xin cấp giấy phép lao động chính thức trong FM27",
+    group: "Tăng lực & Trạng thái",
     canonical: true,
   },
   {
     action: "PersonCoachingCourse",
     label: "Gửi học bằng HLV",
     hint: "Cử cầu thủ tham gia khóa đào tạo lấy chứng chỉ huấn luyện",
+    group: "Tập luyện & Đào tạo",
     canonical: true,
   },
   {
     action: "PersonLeadershipCourse",
     label: "Gửi học kỹ năng Lãnh đạo",
     hint: "Cử cầu thủ tham gia khóa đào tạo kỹ năng lãnh đạo",
+    group: "Tập luyện & Đào tạo",
     canonical: true,
   },
   {
     action: "PersonSendOnIntensiveLanguageCourse",
     label: "Gửi học ngôn ngữ",
     hint: "Cử cầu thủ học khóa ngôn ngữ cấp tốc để hòa nhập nhanh hơn",
+    group: "Tập luyện & Đào tạo",
     canonical: true,
   },
   {
     action: "PersonTrainingFocus",
     label: "Đổi Focus tập luyện cá nhân",
     hint: "Mở thiết lập bài tập bổ sung (Additional Focus) trong FM27",
+    group: "Tập luyện & Đào tạo",
     canonical: true,
   },
   {
     action: "PersonTrainingOOPRole",
     label: "Đổi Focus Không bóng (OOP)",
     hint: "Thiết lập vai trò tập luyện khi không có bóng (Out of Possession)",
+    group: "Tập luyện & Đào tạo",
     canonical: true,
   },
   {
     action: "PersonTrainingNewPosition",
     label: "Ép học vị trí mới",
     hint: "Kích hoạt đào tạo vị trí thi đấu mới cho cầu thủ",
+    group: "Tập luyện & Đào tạo",
     canonical: true,
   },
   {
     action: "PersonTrainingNewPreferredMove",
     label: "Ép học Trait / PPM mới",
     hint: "Kích hoạt huấn luyện kỹ năng đặc biệt (Player Trait / Preferred Move)",
+    group: "Tập luyện & Đào tạo",
     canonical: true,
   },
   {
     action: "PlayerFootednessTraitTraining",
     label: "Tập luyện chân không thuận",
     hint: "Rèn luyện cải thiện chân không thuận cho cầu thủ",
+    group: "Tập luyện & Đào tạo",
     canonical: true,
   },
   {
     action: "PlayerAskStaffToSuggestPlayerTraitTraining",
     label: "Hỏi BHL gợi ý Trait / PPM",
     hint: "Yêu cầu ban huấn luyện đề xuất kỹ năng đặc biệt phù hợp",
+    group: "Tập luyện & Đào tạo",
     canonical: true,
   },
   {
     action: "PersonTrainingIntensityRest",
     label: "Giảm cường độ tập / Nghỉ ngơi",
     hint: "Điều chỉnh cường độ tập cá nhân để tránh quá tải",
+    group: "Tập luyện & Đào tạo",
     canonical: true,
   },
   {
     action: "PersonRestTrainingSchedule",
     label: "Cho nghỉ tập 1 tuần",
     hint: "Tạm cho cầu thủ nghỉ tập phục hồi thể lực nhanh",
+    group: "Tập luyện & Đào tạo",
     canonical: true,
   },
   {
     action: "PersonCancelRestTrainingSchedule",
     label: "Hủy nghỉ tập",
     hint: "Đưa cầu thủ quay lại lịch tập luyện bình thường",
+    group: "Tập luyện & Đào tạo",
     canonical: true,
   },
   {
@@ -541,8 +673,9 @@ const PLAYER_EXTENDED_ACTIONS: ExtendedActionDef[] = [
   {
     action: "SetForReleasePlayer",
     label: "Đưa vào diện Thanh lý hết HĐ",
-    hint: "Đánh dấu Set For Release khi hết hạn hợp đồng",
-    group: "Chuyển nhượng & HĐ",
+    hint: "Đánh dấu Set For Release — cầu thủ sẽ rời CLB miễn phí khi hết hợp đồng",
+    group: "Nguy hiểm & Kỷ luật",
+    danger: true,
     canonical: true,
   },
   {
@@ -617,9 +750,10 @@ const PLAYER_EXTENDED_ACTIONS: ExtendedActionDef[] = [
   },
   {
     action: "PersonDisciplinePlayer",
-    label: "Kỷ luật cầu thủ",
-    hint: "Mở bảng cảnh cáo / phạt lương cầu thủ",
-    group: "Chuyển nhượng & HĐ",
+    label: "Kỷ luật / Phạt lương cầu thủ",
+    hint: "Cảnh cáo hoặc phạt lương — dễ gây bất mãn và tụt Morale trong phòng thay đồ",
+    group: "Nguy hiểm & Kỷ luật",
+    danger: true,
     canonical: true,
   },
   {
@@ -716,8 +850,9 @@ const PLAYER_EXTENDED_ACTIONS: ExtendedActionDef[] = [
   {
     action: "WarnPlayerRemoveCaptaincy",
     label: "Cảnh cáo Tước băng đội trưởng",
-    hint: "Cảnh báo khả năng tước băng thủ quân",
-    group: "Tương tác (Khen / Cảnh cáo)",
+    hint: "Cảnh báo tước băng thủ quân — nguy cơ cao gây chia rẽ phòng thay đồ",
+    group: "Nguy hiểm & Kỷ luật",
+    danger: true,
     canonical: true,
   },
   {
@@ -815,25 +950,29 @@ const PLAYER_EXTENDED_ACTIONS: ExtendedActionDef[] = [
     action: "EventFmxChangeNickname",
     label: "Đổi biệt danh",
     hint: "Đặt hoặc thay đổi biệt danh hiển thị trong FM27",
+    group: "Tiện ích Save",
     isNicknameModal: true,
   },
   {
     action: "PersonMutualTerminationContract",
     label: "Chấm dứt HĐ đôi bên",
     hint: "Đề nghị thanh lý hợp đồng theo thỏa thuận giữa hai bên",
+    group: "Nguy hiểm & Kỷ luật",
     danger: true,
     canonical: true,
   },
   {
     action: "PersonReleaseClubFreeTransfer",
     label: "Giải phóng tự do khỏi CLB",
-    hint: "Chấm dứt hợp đồng CLB hiện tại thành cầu thủ tự do",
+    hint: "Chấm dứt hợp đồng CLB hiện tại thành cầu thủ tự do ngay lập tức",
+    group: "Nguy hiểm & Kỷ luật",
     danger: true,
   },
   {
     action: "PersonTerminateNationContract",
     label: "Kết thúc HĐ ĐTQG",
     hint: "Kết thúc hợp đồng / đợt triệu tập với đội tuyển quốc gia",
+    group: "Nguy hiểm & Kỷ luật",
     danger: true,
   },
 ];
@@ -843,68 +982,80 @@ const STAFF_EXTENDED_ACTIONS: ExtendedActionDef[] = [
     action: "PersonFreezeAttributes",
     label: "Đóng băng chỉ số Native FM27",
     hint: "Đóng băng chỉ số trực tiếp bằng cơ chế C++ trong file save",
+    group: "Tăng lực & Trạng thái",
   },
   {
     action: "PersonMoveToMyTeam",
     label: "Chuyển ngay về CLB của tôi",
     hint: "Đưa nhân viên này sang CLB bạn đang dẫn dắt",
+    group: "Chuyển nhượng & HĐ",
   },
   {
     action: "PersonMoveToMyNationalTeam",
     label: "Gọi vào ĐTQG của tôi",
     hint: "Bổ nhiệm vào ban huấn luyện ĐTQG của bạn",
+    group: "Tuyển trạch & ĐTQG",
   },
   {
     action: "PersonAddNonPlayersToShortlist",
     label: "Thêm vào Shortlist",
     hint: "Đưa nhân viên vào danh sách theo dõi (Shortlist)",
+    group: "Tuyển trạch & ĐTQG",
   },
   {
     action: "PersonCoachingCourse",
     label: "Gửi học bằng HLV",
     hint: "Cử nhân viên tham gia khóa đào tạo lấy chứng chỉ HLV cao hơn",
+    group: "Tập luyện & Đào tạo",
     canonical: true,
   },
   {
     action: "PersonLeadershipCourse",
     label: "Gửi học kỹ năng Lãnh đạo",
     hint: "Cử nhân viên tham gia khóa học phát triển kỹ năng lãnh đạo",
+    group: "Tập luyện & Đào tạo",
     canonical: true,
   },
   {
     action: "PersonSendOnIntensiveLanguageCourse",
     label: "Gửi học ngôn ngữ",
     hint: "Cử nhân viên học khóa ngôn ngữ cấp tốc",
+    group: "Tập luyện & Đào tạo",
     canonical: true,
   },
   {
     action: "PersonAskNotToRetire",
     label: "Khuyên không giải nghệ",
     hint: "Thuyết phục nhân viên tiếp tục làm việc, hoãn giải nghệ",
+    group: "Tăng lực & Trạng thái",
     canonical: true,
   },
   {
     action: "PersonOfferStaffNationalJob",
     label: "Mời làm BHL ĐTQG",
     hint: "Gửi lời mời gia nhập ban huấn luyện đội tuyển quốc gia",
+    group: "Tuyển trạch & ĐTQG",
     canonical: true,
   },
   {
     action: "PersonKeepRetiredPersonData",
     label: "Giữ hồ sơ sau giải nghệ",
     hint: "Lưu vĩnh viễn hồ sơ HLV / nhân viên sau khi nghỉ hưu",
+    group: "Tiện ích Save",
     canonical: true,
   },
   {
     action: "EventFmxChangeNickname",
     label: "Đổi biệt danh",
     hint: "Đặt hoặc thay đổi biệt danh hiển thị trong FM27",
+    group: "Tiện ích Save",
     isNicknameModal: true,
   },
   {
     action: "PersonMutualTerminationContract",
     label: "Chấm dứt HĐ đôi bên",
     hint: "Đề nghị chấm dứt hợp đồng theo thỏa thuận đôi bên",
+    group: "Nguy hiểm & Kỷ luật",
     danger: true,
     canonical: true,
   },
@@ -912,12 +1063,14 @@ const STAFF_EXTENDED_ACTIONS: ExtendedActionDef[] = [
     action: "PersonReleaseClubFreeTransfer",
     label: "Giải phóng tự do khỏi CLB",
     hint: "Chấm dứt hợp đồng CLB hiện tại thành nhân viên tự do",
+    group: "Nguy hiểm & Kỷ luật",
     danger: true,
   },
   {
     action: "PersonTerminateNationContract",
     label: "Kết thúc HĐ ĐTQG",
     hint: "Kết thúc hợp đồng với đội tuyển quốc gia",
+    group: "Nguy hiểm & Kỷ luật",
     danger: true,
   },
 ];
@@ -927,35 +1080,41 @@ const MANAGER_EXTENDED_ACTIONS: ExtendedActionDef[] = [
     action: "PersonFreezeAttributes",
     label: "Đóng băng chỉ số Native FM27",
     hint: "Đóng băng chỉ số HLV của bạn trực tiếp trong file save",
+    group: "Tăng lực & Trạng thái",
   },
   {
     action: "PersonCoachingCourse",
     label: "Gửi học bằng HLV",
     hint: "Đăng ký khóa học nâng hạng bằng cấp HLV",
+    group: "Tập luyện & Đào tạo",
     canonical: true,
   },
   {
     action: "PersonLeadershipCourse",
     label: "Gửi học kỹ năng Lãnh đạo",
     hint: "Nâng cao kỹ năng lãnh đạo của HLV",
+    group: "Tập luyện & Đào tạo",
     canonical: true,
   },
   {
     action: "PersonSendOnIntensiveLanguageCourse",
     label: "Gửi học ngôn ngữ",
     hint: "Tham gia khóa học ngôn ngữ cấp tốc",
+    group: "Tập luyện & Đào tạo",
     canonical: true,
   },
   {
     action: "EventFmxChangeNickname",
     label: "Đổi biệt danh",
     hint: "Đặt hoặc thay đổi biệt danh hiển thị trong FM27",
+    group: "Tiện ích Save",
     isNicknameModal: true,
   },
   {
     action: "HumanClubResign",
     label: "Từ chức CLB",
     hint: "Nộp đơn từ chức vị trí HLV trưởng CLB hiện tại",
+    group: "Nguy hiểm & Kỷ luật",
     danger: true,
     canonical: true,
     targetOverride: "manager",
@@ -964,6 +1123,7 @@ const MANAGER_EXTENDED_ACTIONS: ExtendedActionDef[] = [
     action: "HumanNationResign",
     label: "Từ chức ĐTQG",
     hint: "Nộp đơn từ chức vị trí HLV trưởng Đội tuyển Quốc gia",
+    group: "Nguy hiểm & Kỷ luật",
     danger: true,
     canonical: true,
     targetOverride: "manager",
@@ -1399,6 +1559,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   const [showTransferMenu, setShowTransferMenu] = useState(false);
   const [showMoreActions, setShowMoreActions] = useState(false);
   const [moreActionsQuery, setMoreActionsQuery] = useState("");
+  const [moreActionsGroupFilter, setMoreActionsGroupFilter] = useState<
+    ExtendedActionGroupKey | "all"
+  >("all");
   const [confirmDangerAction, setConfirmDangerAction] = useState<string | null>(null);
   const [showDiffPreview, setShowDiffPreview] = useState(false);
   const [showEditHistoryModal, setShowEditHistoryModal] = useState(false);
@@ -1663,8 +1826,8 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   // Similar Players ("Tìm truyền nhân / Bản sao") Modal state
   const [similarModalOpen, setSimilarModalOpen] = useState(false);
 
-  // Player Profile Visual Switcher: 6-axis Radar vs 12-slice FBref Pizza Chart
-  const [profileChartMode, setProfileChartMode] = useState<"radar" | "pizza">("radar");
+  // Player 12-Slice Flat Pizza Drawer toggle (6-axis Radar always remains visible in Hero)
+  const [showPizzaPanel, setShowPizzaPanel] = useState(false);
 
   // Position & Role Attribute Highlighting (FM / FMRTE Key & Preferable color coding)
   const [highlightPos, setHighlightPos] = useState<EditorPositionCode | null>(null);
@@ -1762,6 +1925,8 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     setShowBoostMenu(false);
     setShowTransferMenu(false);
     setShowMoreActions(false);
+    setMoreActionsQuery("");
+    setMoreActionsGroupFilter("all");
     setConfirmDangerAction(null);
     setShowDiffPreview(false);
     setScrubPreview(null);
@@ -6144,10 +6309,36 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     setShowBoostMenu(false);
     setShowTransferMenu(false);
     setShowMoreActions(false);
+    setMoreActionsQuery("");
+    setMoreActionsGroupFilter("all");
     setConfirmDangerAction(null);
   };
 
-  const renderExtendedActionsMenu = () => (
+  const renderExtendedActionsMenu = () => {
+    const q = moreActionsQuery.trim().toLowerCase();
+    const availableGroups = EXTENDED_ACTION_GROUPS.filter((g) =>
+      activeExtendedActions.some((a) => a.group === g.key)
+    );
+    const filteredActions = activeExtendedActions.filter((item) => {
+      if (moreActionsGroupFilter !== "all" && item.group !== moreActionsGroupFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        item.label.toLowerCase().includes(q) ||
+        item.hint.toLowerCase().includes(q) ||
+        item.group.toLowerCase().includes(q) ||
+        item.action.toLowerCase().includes(q)
+      );
+    });
+    const groupedBuckets = availableGroups
+      .map((meta) => ({
+        meta,
+        items: filteredActions.filter((a) => a.group === meta.key),
+      }))
+      .filter((b) => b.items.length > 0);
+
+    return (
     <div ref={moreMenuRef} className="relative">
       <button
         type="button"
@@ -6161,7 +6352,12 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
           setShowBoostMenu(false);
           setShowTransferMenu(false);
           setShowPresetModal(false);
-          setShowMoreActions((o) => !o);
+          setShowMoreActions((o) => {
+            if (o) {
+              setMoreActionsGroupFilter("all");
+            }
+            return !o;
+          });
           setConfirmDangerAction(null);
         }}
         className={`w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer shrink-0 disabled:opacity-45 disabled:cursor-not-allowed ${
@@ -6174,138 +6370,305 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       </button>
 
       {showMoreActions && connected && (
-        <div className="surface-modal absolute right-0 top-8.5 z-40 w-[330px] max-w-[calc(100vw-2rem)] max-h-[460px] flex flex-col rounded-2xl p-1.5 animate-enter">
-          <div className="px-2 pt-1 pb-1.5 space-y-1.5 shrink-0">
+        <div className="surface-modal absolute right-0 top-8.5 z-40 w-[372px] max-w-[calc(100vw-2rem)] max-h-[510px] flex flex-col rounded-2xl p-2 animate-enter">
+          {/* Header + Search + Group Filter Chips */}
+          <div className="px-1.5 pt-0.5 pb-2 space-y-2 shrink-0">
             <div className="flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
               <span>Hành động Native FM27</span>
               <span className="tabular-nums opacity-75">
-                {activeExtendedActions.length}
+                {filteredActions.length}
+                {filteredActions.length !== activeExtendedActions.length
+                  ? `/${activeExtendedActions.length}`
+                  : ""}
               </span>
             </div>
-            <input
-              type="text"
-              value={moreActionsQuery}
-              onChange={(e) => setMoreActionsQuery(e.target.value)}
-              placeholder="Lọc nhanh (vd: khen, agent, scout, ĐTQG)..."
-              className="w-full h-7 surface-well rounded-lg px-2.5 text-[11px] ink-primary placeholder:opacity-55 outline-none"
-            />
-          </div>
-          <div className="space-y-0.5 overflow-y-auto flex-1 pr-0.5">
-            {activeExtendedActions
-              .filter((item) => {
-                const q = moreActionsQuery.trim().toLowerCase();
-                if (!q) return true;
-                return (
-                  item.label.toLowerCase().includes(q) ||
-                  item.hint.toLowerCase().includes(q) ||
-                  (item.group ?? "").toLowerCase().includes(q) ||
-                  item.action.toLowerCase().includes(q)
-                );
-              })
-              .map((item) => {
-              const isDangerConfirm =
-                Boolean(item.danger) && confirmDangerAction === item.action;
-              const isBusy = runningAction === item.action;
 
-              return (
+            <div className="relative flex items-center">
+              <Search className="w-3.5 h-3.5 ink-muted absolute left-2.5 pointer-events-none" />
+              <input
+                type="text"
+                value={moreActionsQuery}
+                onChange={(e) => setMoreActionsQuery(e.target.value)}
+                placeholder="Lọc nhanh (vd: khen, agent, scout, ĐTQG)..."
+                className="w-full h-7.5 surface-well rounded-lg pl-8 pr-7 text-[11.5px] ink-primary placeholder:opacity-55 outline-none"
+              />
+              {moreActionsQuery && (
                 <button
-                  key={item.action}
                   type="button"
-                  disabled={!connected || runningAction !== null}
-                  onClick={async () => {
-                    if (!connected) return;
-                    if (item.isNicknameModal) {
-                      setShowMoreActions(false);
-                      setConfirmDangerAction(null);
-                      setNicknameInput("");
-                      setNicknameError(null);
-                      setShowNicknameModal(true);
-                      return;
-                    }
-                    if (item.danger && confirmDangerAction !== item.action) {
-                      setConfirmDangerAction(item.action);
-                      return;
-                    }
-                    setShowMoreActions(false);
-                    setConfirmDangerAction(null);
-                    if (item.isInstantScout) {
-                      setRunningAction(item.action);
-                      try {
-                        if (onRunEvent) {
-                          await onRunEvent(
-                            "EventFmxDebugScoutPlayer",
-                            item.label,
-                            "ref",
-                            entity.refKey
-                          );
-                        } else {
-                          await bridgeApi.runScoutingAction({
-                            op: "debug_scout_player",
-                            refKey: entity.refKey,
-                          });
-                        }
-                      } finally {
-                        setRunningAction(null);
-                      }
-                      return;
-                    }
-                    await executeEntityAction(item.action, item.label, {
-                      canonical: item.canonical,
-                      targetOverride: item.targetOverride,
-                    });
-                  }}
-                  className={`w-full text-left px-2.5 py-2 rounded-[10px] transition cursor-pointer disabled:opacity-50 ${
-                    isDangerConfirm
-                      ? "bg-rose-500 text-white"
-                      : item.danger
-                      ? dark
-                        ? "text-rose-400 hover:bg-rose-500/14"
-                        : "text-rose-600 hover:bg-rose-500/12"
-                      : "row-interactive ink-primary"
+                  onClick={() => setMoreActionsQuery("")}
+                  aria-label="Xóa từ khóa lọc"
+                  className="absolute right-1.5 w-5 h-5 rounded-md btn-ghost flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+
+            {availableGroups.length > 1 && (
+              <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => setMoreActionsGroupFilter("all")}
+                  className={`h-5.5 px-2 rounded-md text-[10px] font-semibold whitespace-nowrap shrink-0 transition cursor-pointer ${
+                    moreActionsGroupFilter === "all"
+                      ? "bg-accent-soft text-accent"
+                      : "surface-well ink-secondary hover:ink-primary"
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2 text-[12px] font-semibold">
-                    <span className="inline-flex items-center gap-1.5 truncate">
-                      {item.danger && (
-                        <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-                      )}
-                      {item.isNicknameModal && (
-                        <Tag className="w-3.5 h-3.5 text-accent shrink-0" />
-                      )}
-                      {item.action === "PersonFreezeAttributes" && (
-                        <Snowflake
-                          className={`w-3.5 h-3.5 shrink-0 ${
-                            dark ? "text-sky-400" : "text-sky-600"
-                          }`}
-                        />
-                      )}
-                      {isDangerConfirm
-                        ? "Bấm lần nữa để xác nhận!"
-                        : item.label}
-                    </span>
-                    {isBusy && <Loader2 className="w-3 h-3 animate-spin shrink-0" />}
-                  </div>
+                  Tất cả
+                </button>
+                {availableGroups.map((g) => {
+                  const GIcon = g.icon;
+                  const active = moreActionsGroupFilter === g.key;
+                  const countInGroup = activeExtendedActions.filter(
+                    (a) => a.group === g.key
+                  ).length;
+                  return (
+                    <button
+                      key={g.key}
+                      type="button"
+                      onClick={() =>
+                        setMoreActionsGroupFilter(active ? "all" : g.key)
+                      }
+                      className={`h-5.5 px-1.5 rounded-md text-[10px] font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1 transition cursor-pointer ${
+                        active
+                          ? g.isDanger
+                            ? "bg-rose-500 text-white"
+                            : dark
+                            ? g.badgeDark
+                            : g.badgeLight
+                          : g.isDanger
+                          ? dark
+                            ? "bg-rose-500/12 text-rose-300 hover:bg-rose-500/20"
+                            : "bg-rose-500/10 text-rose-700 hover:bg-rose-500/16"
+                          : "surface-well ink-secondary hover:ink-primary"
+                      }`}
+                    >
+                      <GIcon className="w-2.5 h-2.5 shrink-0" />
+                      <span>{g.shortLabel}</span>
+                      <span className="text-[9px] opacity-75 tabular-nums">
+                        {countInGroup}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Grouped Action List */}
+          <div className="space-y-2.5 overflow-y-auto flex-1 pr-0.5">
+            {groupedBuckets.length === 0 ? (
+              <div className="py-8 text-center text-[11.5px] ink-muted">
+                Không tìm thấy hành động nào khớp từ khóa.
+              </div>
+            ) : (
+              groupedBuckets.map(({ meta, items }) => {
+                const GroupIcon = meta.icon;
+                const isDangerGroup = Boolean(meta.isDanger);
+                return (
                   <div
-                    className={`text-[10.5px] mt-0.5 leading-snug ${
-                      isDangerConfirm
-                        ? "text-white/85"
-                        : item.danger
+                    key={meta.key}
+                    className={`rounded-xl p-1 space-y-0.5 ${
+                      isDangerGroup
                         ? dark
-                          ? "text-rose-400/80"
-                          : "text-rose-600/85"
-                        : "ink-muted"
+                          ? "bg-rose-500/[0.06]"
+                          : "bg-rose-500/[0.05]"
+                        : ""
                     }`}
                   >
-                    {item.hint}
+                    {/* Group Section Header with Icon */}
+                    <div
+                      className={`px-2 py-1 rounded-lg flex items-center justify-between gap-2 ${
+                        isDangerGroup
+                          ? dark
+                            ? "bg-rose-500/14 text-rose-300"
+                            : "bg-rose-500/12 text-rose-700"
+                          : "surface-well"
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 ${
+                            isDangerGroup
+                              ? dark
+                                ? "bg-rose-500/20 text-rose-300"
+                                : "bg-rose-500/18 text-rose-700"
+                              : dark
+                              ? meta.badgeDark
+                              : meta.badgeLight
+                          }`}
+                        >
+                          <GroupIcon className="w-3 h-3" />
+                        </span>
+                        <span
+                          className={`text-[10.5px] font-bold uppercase tracking-wider truncate ${
+                            isDangerGroup
+                              ? dark
+                                ? "text-rose-300"
+                                : "text-rose-700"
+                              : "ink-secondary"
+                          }`}
+                        >
+                          {meta.key}
+                        </span>
+                      </div>
+                      <span
+                        className={`text-[10px] font-bold tabular-nums px-1.5 py-0.5 rounded-full ${
+                          isDangerGroup
+                            ? dark
+                              ? "bg-rose-500/22 text-rose-200"
+                              : "bg-rose-500/18 text-rose-800"
+                            : "ink-muted"
+                        }`}
+                      >
+                        {items.length}
+                      </span>
+                    </div>
+
+                    {/* Items inside Group */}
+                    {items.map((item) => {
+                      const isDangerConfirm =
+                        Boolean(item.danger) &&
+                        confirmDangerAction === item.action;
+                      const isBusy = runningAction === item.action;
+
+                      return (
+                        <button
+                          key={item.action}
+                          type="button"
+                          disabled={!connected || runningAction !== null}
+                          onClick={async () => {
+                            if (!connected) return;
+                            if (item.isNicknameModal) {
+                              setShowMoreActions(false);
+                              setConfirmDangerAction(null);
+                              setNicknameInput("");
+                              setNicknameError(null);
+                              setShowNicknameModal(true);
+                              return;
+                            }
+                            if (
+                              item.danger &&
+                              confirmDangerAction !== item.action
+                            ) {
+                              setConfirmDangerAction(item.action);
+                              return;
+                            }
+                            setShowMoreActions(false);
+                            setConfirmDangerAction(null);
+                            if (item.isInstantScout) {
+                              setRunningAction(item.action);
+                              try {
+                                if (onRunEvent) {
+                                  await onRunEvent(
+                                    "EventFmxDebugScoutPlayer",
+                                    item.label,
+                                    "ref",
+                                    entity.refKey
+                                  );
+                                } else {
+                                  await bridgeApi.runScoutingAction({
+                                    op: "debug_scout_player",
+                                    refKey: entity.refKey,
+                                  });
+                                }
+                              } finally {
+                                setRunningAction(null);
+                              }
+                              return;
+                            }
+                            await executeEntityAction(item.action, item.label, {
+                              canonical: item.canonical,
+                              targetOverride: item.targetOverride,
+                            });
+                          }}
+                          className={`w-full text-left px-2.5 py-2 rounded-[10px] transition cursor-pointer disabled:opacity-50 ${
+                            isDangerConfirm
+                              ? "bg-rose-500 text-white"
+                              : item.danger
+                              ? dark
+                                ? "bg-rose-500/[0.08] text-rose-300 hover:bg-rose-500/18"
+                                : "bg-rose-500/[0.07] text-rose-700 hover:bg-rose-500/15"
+                              : "row-interactive ink-primary"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[12px] font-semibold">
+                            <span className="inline-flex items-center gap-1.5 min-w-0">
+                              {item.danger ? (
+                                <ShieldAlert
+                                  className={`w-3.5 h-3.5 shrink-0 ${
+                                    isDangerConfirm
+                                      ? "text-white"
+                                      : dark
+                                      ? "text-rose-400"
+                                      : "text-rose-600"
+                                  }`}
+                                />
+                              ) : item.isNicknameModal ? (
+                                <Tag className="w-3.5 h-3.5 text-accent shrink-0" />
+                              ) : item.action === "PersonFreezeAttributes" ? (
+                                <Snowflake
+                                  className={`w-3.5 h-3.5 shrink-0 ${
+                                    dark ? "text-sky-400" : "text-sky-600"
+                                  }`}
+                                />
+                              ) : (
+                                <GroupIcon
+                                  className={`w-3.5 h-3.5 shrink-0 opacity-80 ${
+                                    dark ? meta.toneDark : meta.toneLight
+                                  }`}
+                                />
+                              )}
+                              <span className="truncate">
+                                {isDangerConfirm
+                                  ? "Bấm lần nữa để xác nhận!"
+                                  : item.label}
+                              </span>
+                            </span>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {item.danger && !isDangerConfirm && (
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase tracking-wide leading-none ${
+                                    dark
+                                      ? "bg-rose-500/22 text-rose-300"
+                                      : "bg-rose-500/16 text-rose-700"
+                                  }`}
+                                >
+                                  Nguy hiểm
+                                </span>
+                              )}
+                              {isBusy && (
+                                <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                              )}
+                            </div>
+                          </div>
+                          <div
+                            className={`text-[10.5px] mt-0.5 pl-5 leading-snug ${
+                              isDangerConfirm
+                                ? "text-white/90"
+                                : item.danger
+                                ? dark
+                                  ? "text-rose-300/75"
+                                  : "text-rose-700/80"
+                                : "ink-muted"
+                            }`}
+                          >
+                            {item.hint}
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
-                </button>
-              );
-            })}
+                );
+              })
+            )}
           </div>
         </div>
       )}
     </div>
-  );
+    );
+  };
 
   const showInlineSearch =
     isSearching ||
@@ -6502,8 +6865,32 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                   )}
                 </div>
 
-                {/* Universal Utility Controls: Edit History Split, Preset & Reload */}
+                {/* Universal Utility Controls: Pizza Toggle Icon, Edit History Split, Preset & Reload */}
                 <div className="flex items-center gap-1 shrink-0">
+                  {isPlayer && radarAxes.length >= 3 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        closeHeroPopovers();
+                        setShowPizzaPanel((o) => !o);
+                      }}
+                      title={
+                        showPizzaPanel
+                          ? "Ẩn biểu đồ Pizza 12 chỉ số phân vị"
+                          : "Hiện biểu đồ Pizza 12 chỉ số phân vị"
+                      }
+                      aria-label="Biểu đồ Pizza 12 chỉ số"
+                      aria-pressed={showPizzaPanel}
+                      className={`w-6 h-6 rounded-md flex items-center justify-center transition cursor-pointer shrink-0 ${
+                        showPizzaPanel
+                          ? "bg-accent-soft text-accent"
+                          : "btn-tonal ink-secondary hover:ink-primary"
+                      }`}
+                    >
+                      <PieChart className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => {
@@ -7318,58 +7705,32 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
             </div>
           </div>
 
-          {/* Crisp Compact Floating Live SVG Radar + Player Pizza Switcher */}
+          {/* Crisp Compact Floating Live SVG Radar (Always Visible) */}
           {radarAxes.length >= 3 && (
-            <div className="shrink-0 self-center flex flex-col items-center gap-1.5 pr-1">
-              {isPlayer && (
-                <div
-                  role="tablist"
-                  aria-label="Chế độ biểu đồ chỉ số cầu thủ"
-                  className="surface-well p-0.5 rounded-lg inline-flex items-center gap-0.5"
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={profileChartMode === "radar"}
-                    onClick={() => setProfileChartMode("radar")}
-                    className={`h-5.5 px-2 rounded-md text-[10px] font-semibold transition cursor-pointer whitespace-nowrap ${
-                      profileChartMode === "radar"
-                        ? dark
-                          ? "surface-elevated text-accent"
-                          : "surface-card text-accent"
-                        : "ink-secondary hover:ink-primary"
-                    }`}
-                  >
-                    Radar 6 cạnh
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={profileChartMode === "pizza"}
-                    onClick={() => setProfileChartMode("pizza")}
-                    className={`h-5.5 px-2 rounded-md text-[10px] font-semibold transition cursor-pointer whitespace-nowrap ${
-                      profileChartMode === "pizza"
-                        ? dark
-                          ? "surface-elevated text-accent"
-                          : "surface-card text-accent"
-                        : "ink-secondary hover:ink-primary"
-                    }`}
-                  >
-                    Pizza 12 chỉ số
-                  </button>
-                </div>
-              )}
-
-              {(!isPlayer || profileChartMode === "radar") && (
-                <AttributeRadar axes={radarAxes} size={116} dark={dark} />
-              )}
+            <div className="shrink-0 self-center flex flex-col items-center pr-1">
+              <AttributeRadar axes={radarAxes} size={116} dark={dark} />
             </div>
           )}
         </div>
 
-        {/* Expanded Live 12-Slice FBref Percentile Pizza Chart (Player Mode) */}
-        {isPlayer && profileChartMode === "pizza" && (
-          <div className="mt-3 surface-well rounded-xl p-3 animate-enter">
+        {/* Expanded Flat 12-Slice Percentile Pizza Chart (Toggled via Hero Toolbar Icon) */}
+        {isPlayer && showPizzaPanel && (
+          <div className="mt-3 surface-well rounded-xl p-3.5 animate-enter space-y-2">
+            <div className="flex items-center justify-between gap-2 px-0.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider ink-secondary">
+                <PieChart className="w-3.5 h-3.5 text-accent shrink-0" />
+                <span>Biểu đồ Pizza 12 chỉ số phân vị</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPizzaPanel(false)}
+                title="Đóng biểu đồ Pizza"
+                aria-label="Đóng biểu đồ Pizza"
+                className="btn-ghost w-6 h-6 rounded-md flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
             <AttributePizzaChart
               entity={entity}
               getValue={getValue}
