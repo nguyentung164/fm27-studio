@@ -113,6 +113,7 @@ namespace BridgeTests
             TestGenderFlagHelper();
             TestGameToolsAndExtendedDbTables();
             TestExtendedMultiTableRamAndNativeActions();
+            TestPhase2ExtendedOffsetsStandsDualNationAndClubTeams();
             TestGamePluginRealPeSelfResolution();
 
             Console.WriteLine($"BridgeTests summary: {_passed} passed, {_failed} failed (total {_passed + _failed})");
@@ -3611,7 +3612,7 @@ namespace BridgeTests
             // Shorthand uids[] + mode:"read" expands to ALL canonical fields!
             string wireShorthandRead = "{\"entityKind\":\"stadium\",\"uid\":900,\"mode\":\"read\"}";
             var parsedStadRead = BridgeController.ParseExtendedRamBatchItems(MiniJson.ParseFlatObject(wireShorthandRead), ExtendedRamEntityKind.Stadium);
-            Equal(6, parsedStadRead.Count, "Shorthand stadium read expands to all 6 verified fields");
+            Equal(17, parsedStadRead.Count, "Shorthand stadium read expands to all 17 verified fields");
             Check(parsedStadRead.All(x => x.Uid == 900 && x.Mode == "read"), "All expanded stadium items have uid=900, mode=read");
 
             // Shorthand uids[] bulk rejuvenate for person_ext
@@ -3725,6 +3726,238 @@ namespace BridgeTests
             Equal(2, cleanBatch.Applied, "ExecuteDirectBatch applied both valid raw writes cleanly");
             Equal(95, (int)mem.ReadByte(new IntPtr(apFullObj + RamFieldRegistry.ActualPlayerAttrBaseOffset + 17)), "Valid finishing updated to scaled 95 (19)");
             Equal(185, (int)mem.ReadInt16(new IntPtr(apFullObj + 0x264)), "Valid CA updated to 185");
+        }
+
+        private static void TestPhase2ExtendedOffsetsStandsDualNationAndClubTeams()
+        {
+            // 1. Verify critical bug fixes: Nation.state_of_development (+0x1EC EntityDirect, 1..3) & game_importance (1..4)
+            Check(ExtendedRamFieldRegistry.TryResolveField(ExtendedRamEntityKind.Nation, "state_of_development", out var fSod), "Resolve state_of_development");
+            Equal(ExtendedRamFieldTarget.EntityDirect, fSod.Target, "state_of_development lives directly on NATION (NOT NTC)");
+            Equal(0x1EC, fSod.Offset, "state_of_development offset == 0x1EC");
+            Equal(1, fSod.MinValue, "state_of_development min == 1");
+            Equal(3, fSod.MaxValue, "state_of_development max == 3");
+
+            Check(ExtendedRamFieldRegistry.TryResolveField(ExtendedRamEntityKind.Nation, "game_importance", out var fGi), "Resolve game_importance");
+            Equal(ExtendedRamFieldTarget.NationContainerPtr, fGi.Target, "game_importance lives on Men's NTC");
+            Equal(0x87D, fGi.Offset, "game_importance offset == 0x87D");
+            Equal(1, fGi.MinValue, "game_importance min == 1 (0 is invalid in FM27)");
+            Equal(4, fGi.MaxValue, "game_importance max == 4");
+
+            // 2. Verify Nation Direct + Women's NTC + Club Extended + Stadium Pitch specs
+            Check(ExtendedRamFieldRegistry.TryResolveField(ExtendedRamEntityKind.Nation, "population", out var fPop) && fPop.ReadOnly && fPop.Offset == 0x1E4, "Nation population is ReadOnly at +0x1E4");
+            Check(ExtendedRamFieldRegistry.TryResolveField(ExtendedRamEntityKind.Nation, "no_dual_nationality", out var fNdn) && fNdn.Offset == 0x1E9 && fNdn.BitMask == 0x02, "Nation no_dual_nationality at +0x1E9 bit 0x02");
+            Check(ExtendedRamFieldRegistry.TryResolveField(ExtendedRamEntityKind.Nation, "women_youth_rating", out var fWyr) && fWyr.Target == ExtendedRamFieldTarget.NationWomenContainerPtr && fWyr.Offset == 0x86C, "Women youth_rating on NationWomenContainerPtr +0x86C");
+            Check(ExtendedRamFieldRegistry.TryResolveField(ExtendedRamEntityKind.Nation, "women_fifa_ranking_points", out var fWfp) && fWfp.ValueType == ExtendedRamValueType.Float32 && fWfp.Offset == 0x274, "Women FIFA points Float32 at +0x274");
+            Check(ExtendedRamFieldRegistry.TryResolveField(ExtendedRamEntityKind.Nation, "women_avg_attendance", out var fWat) && fWat.Target == ExtendedRamFieldTarget.NationWomenAttendancePtr && fWat.Offset == 0x68, "Women avg_attendance on NationWomenAttendancePtr +0x68");
+            Check(ExtendedRamFieldRegistry.TryResolveField(ExtendedRamEntityKind.Club, "avg_ticket_price", out var fAtp) && fAtp.ValueType == ExtendedRamValueType.Float32 && fAtp.Offset == 0x10, "Club avg_ticket_price Float32 at +0x10");
+            Check(ExtendedRamFieldRegistry.TryResolveField(ExtendedRamEntityKind.Club, "youth_importance", out var fCyi) && fCyi.Target == ExtendedRamFieldTarget.ClubExtraPtr && fCyi.Offset == 0x126, "Club youth_importance at CLUB_EXTRA +0x126");
+            Check(ExtendedRamFieldRegistry.TryResolveField(ExtendedRamEntityKind.Club, "in_administration", out var fAdm) && fAdm.BitMask == 0x02 && fAdm.Offset == 0x33, "Club in_administration bit 0x02 at CLUB_FINANCE +0x33");
+            Check(ExtendedRamFieldRegistry.TryResolveField(ExtendedRamEntityKind.Stadium, "pitch_length", out var fPl) && fPl.Offset == 0x98 && fPl.MinValue == 900 && fPl.MaxValue == 1200, "Stadium pitch_length decimeters 900..1200");
+            Check(ExtendedRamFieldRegistry.IsLivePreValueSaneForWrite(fPl, -10), "Stadium pitch_length accepts -10 unset sentinel");
+            Check(!ExtendedRamFieldRegistry.IsLivePreValueSaneForWrite(fPl, 25000), "Stadium pitch_length rejects garbage 25000");
+
+            // 3. Float32CodecHelper tests
+            int bits = Float32CodecHelper.FloatToInt32Bits(1742.55f);
+            float roundtrip = Float32CodecHelper.Int32BitsToFloat(bits);
+            Check(Math.Abs(roundtrip - 1742.55f) < 0.001f, "Float32 Int32 bit roundtrip accurate");
+            Check(Float32CodecHelper.TryParseStrictFloat("1,742.55", out float parsedF) && Math.Abs(parsedF - 1742.55f) < 0.001f, "Float32 parser handles comma and decimal");
+            Check(!Float32CodecHelper.TryParseStrictFloat("NaN", out _), "Float32 parser rejects NaN");
+            Check(!Float32CodecHelper.IsLiveFloatPreValueSaneForWrite(fWfp, float.NaN), "Float32 sanity rejects NaN");
+            Check(!Float32CodecHelper.IsLiveFloatPreValueSaneForWrite(fWfp, float.PositiveInfinity), "Float32 sanity rejects Infinity");
+            Check(!Float32CodecHelper.IsLiveFloatPreValueSaneForWrite(fWfp, 999999f), "Float32 sanity rejects out-of-domain 999999");
+            Check(Float32CodecHelper.IsLiveFloatPreValueSaneForWrite(fWfp, 1825.4f), "Float32 sanity accepts valid FIFA points");
+
+            // 4. StadiumStandHelper bitmask preservation & inverted NotInUse semantics
+            Check(StadiumStandHelper.TryResolveStandIndex("north", out int idxN) && idxN == 0, "Stand 'north' -> 0");
+            Check(StadiumStandHelper.TryResolveStandIndex("nw", out int idxNw) && idxNw == 7, "Stand 'nw' -> 7");
+            Check(!StadiumStandHelper.TryResolveStandIndex("bogus", out _), "Stand 'bogus' rejected");
+            // Existing flags: RoofSupports(0x20) + NotInUse(0x04) + Exists(0x01) = 0x25; setting capacity=12000, Roof=true, Seats=true, Tunnel=true
+            byte patched = StadiumStandHelper.ApplyStandFlagPatch(0x25, hasRoof: true, isSeated: true, hasTunnel: true, newCapacity: 12000);
+            Equal((byte)0x3B, patched, "Stand flag patch sets Roof(0x10)|Seats(0x02)|Tunnel(0x08)|Exists(0x01), clears NotInUse(0x04), preserves RoofSupports(0x20)");
+            Check(StadiumStandHelper.IsStandPreValueSane(25000, 18), "Stand sanity accepts valid capacity/condition");
+            Check(!StadiumStandHelper.IsStandPreValueSane(-50, 18), "Stand sanity rejects negative capacity");
+            Check(!StadiumStandHelper.IsStandPreValueSane(999999, 18), "Stand sanity rejects garbage capacity");
+
+            // 5. ClubTeamRamHelper + IsNewgen + release_on_free + ScoutFilterHelper Newgen
+            Check(ClubTeamRamHelper.IsPersonNewgenFlags(0x08), "Person flags bit 3 (0x08) detects newgen");
+            Check(!ClubTeamRamHelper.IsPersonNewgenFlags(0x07), "Person flags without bit 3 is not newgen");
+            Check(ClubTeamRamHelper.TryValidateClubTeamAction("destroy_all", out var actD) && actD == "destroy_all", "Validate destroy_all action");
+            Check(ClubTeamRamHelper.TryValidateClubTeamAction("max_tactics", out var actMt) && actMt == "max_tactics", "Validate max_tactics action");
+            Check(ClubTeamRamHelper.TryValidateClubTeamAction("max_cohesion", out var actMc) && actMc == "max_cohesion", "Validate max_cohesion action");
+            Check(!ClubTeamRamHelper.TryValidateClubTeamAction("drop_table", out _), "Reject unknown club team action");
+            Check(NativeActionsHelper.TryValidateTransferOp("release_on_free", out var relOp) && relOp == "release_on_free", "NativeActionsHelper validates release_on_free");
+
+            var ngOnly = new ScoutFilterCriteria { Newgen = "only" };
+            var ngExcl = new ScoutFilterCriteria { Newgen = "exclude" };
+            Check(ScoutFilterHelper.MatchesPersonExtended(ngOnly, 0, 1, "Newgen Kid", 120, 175, 17, "ST", "England", "England", true, false, false, false, false, 1000, 12, 12, 14, 6, isNewgen: true), "Scout Newgen=only accepts newgen");
+            Check(!ScoutFilterHelper.MatchesPersonExtended(ngOnly, 0, 2, "Real Star", 170, 180, 25, "ST", "England", "England", true, false, false, false, false, 1000, 12, 12, 14, 6, isNewgen: false), "Scout Newgen=only rejects real player");
+            Check(ScoutFilterHelper.MatchesPersonExtended(ngExcl, 0, 2, "Real Star", 170, 180, 25, "ST", "England", "England", true, false, false, false, false, 1000, 12, 12, 14, 6, isNewgen: false), "Scout Newgen=exclude accepts real player");
+            Check(!ScoutFilterHelper.MatchesPersonExtended(ngExcl, 0, 1, "Newgen Kid", 120, 175, 17, "ST", "England", "England", true, false, false, false, false, 1000, 12, 12, 14, 6, isNewgen: true), "Scout Newgen=exclude rejects newgen");
+
+            // 6. Synthetic RAM end-to-end: Dual Nation (Men+Women), Float32, ReadOnly population, Stadium 8 Stands (populated + NULL guard)
+            var mem = new SyntheticRamAccessor();
+            long modBase = 0x180000000L;
+            mem.Allocate(modBase, 0x20000, readOnly: true);
+            long heap = 0x200000000L;
+            mem.Allocate(heap, 0x40000, readOnly: false);
+            var layout = new ResolvedGamePluginLayout
+            {
+                IsValid = true,
+                ImageBase = (ulong)modBase,
+                SizeOfImage = 0x20000,
+                DatabaseInstanceRva = 0x1000,
+                NationTableOffset = 0x20,
+                NationTableVecOffset = 0x10,
+                NationDbTableVtableRva = 0x2100,
+                NationTypeDescRva = 0x3100,
+                NationalTeamContainerTypeDescRva = 0x3150,
+                StadiumTableOffset = 0x28,
+                StadiumTableVecOffset = 0x10,
+                StadiumDbTableVtableRva = 0x2200,
+                StadiumTypeDescRva = 0x3200
+            };
+
+            long dbInst = modBase + layout.DatabaseInstanceRva;
+            long natTable = heap + 0x1000, natVec = heap + 0x1100, natArr = heap + 0x1200;
+            long natAddr = heap + 0x2000, menNtc = heap + 0x3000, womenNtc = heap + 0x4000, menAtt = heap + 0x4A00, womenAtt = heap + 0x4B00;
+            long stadTable = heap + 0x5000, stadVec = heap + 0x5100, stadArr = heap + 0x5200;
+            long stadAddr = heap + 0x6000, stadNoSides = heap + 0x6400, sideList = heap + 0x6800;
+
+            mem.PutInt64(new IntPtr(dbInst + layout.NationTableOffset), natTable);
+            mem.PutInt64(new IntPtr(natTable), modBase + layout.NationDbTableVtableRva);
+            mem.PutInt64(new IntPtr(natTable + layout.NationTableVecOffset), natVec);
+            mem.PutInt64(new IntPtr(natVec), natArr);
+            mem.PutInt64(new IntPtr(natVec + 8), natArr + 8);
+            mem.PutInt64(new IntPtr(natArr), natAddr);
+
+            // Nation RTTI + Direct fields
+            long natVt = modBase + 0x5000, natCol = modBase + 0x5100;
+            mem.PutInt32(new IntPtr(natCol + 0), 1);
+            mem.PutInt32(new IntPtr(natCol + 12), (int)layout.NationTypeDescRva);
+            mem.PutInt64(new IntPtr(natVt - 8), natCol);
+            mem.PutInt64(new IntPtr(natAddr), natVt);
+            mem.PutInt32(new IntPtr(natAddr + 0x08), 0);
+            mem.PutInt32(new IntPtr(natAddr + 0x0C), 765);
+            mem.PutInt32(new IntPtr(natAddr + 0x1E4), 56000000); // population RO
+            mem.WriteByte(new IntPtr(natAddr + 0x1E9), 0x01); // bit 0 set, bit 1 (no_dual) clear
+            mem.WriteByte(new IntPtr(natAddr + 0x1EB), 2); // Continuous
+            mem.WriteByte(new IntPtr(natAddr + 0x1EC), 1); // Developed
+            mem.WriteByte(new IntPtr(natAddr + 0x1ED), 5); // 5 years
+            mem.WriteByte(new IntPtr(natAddr + 0x1F0), 18); // economic factor
+            mem.PutInt64(new IntPtr(natAddr + 0x108), menNtc);
+            mem.PutInt64(new IntPtr(natAddr + 0x110), womenNtc);
+
+            // NTC RTTI shared by Men & Women
+            long ntcVt = modBase + 0x5200, ntcCol = modBase + 0x5300;
+            mem.PutInt32(new IntPtr(ntcCol + 0), 1);
+            mem.PutInt32(new IntPtr(ntcCol + 12), (int)layout.NationalTeamContainerTypeDescRva);
+            mem.PutInt64(new IntPtr(ntcVt - 8), ntcCol);
+            foreach (var ntc in new[] { menNtc, womenNtc })
+            {
+                mem.PutInt64(new IntPtr(ntc), ntcVt);
+                mem.PutInt32(new IntPtr(ntc + 0x274), Float32CodecHelper.FloatToInt32Bits(1810.25f));
+                mem.WriteInt16(new IntPtr(ntc + 0x86C), 140);
+                mem.WriteByte(new IntPtr(ntc + 0x87D), 1);
+                mem.WriteByte(new IntPtr(ntc + 0x883), 16);
+                mem.WriteByte(new IntPtr(ntc + 0x884), 21);
+                mem.WriteByte(new IntPtr(ntc + 0x885), 10);
+                mem.WriteByte(new IntPtr(ntc + 0x886), 8);
+                mem.WriteByte(new IntPtr(ntc + 0x89F), 0); // ensure 0x8A0 readable
+            }
+            mem.PutInt64(new IntPtr(menNtc + 0xB0), menAtt);
+            mem.PutInt64(new IntPtr(womenNtc + 0xB0), womenAtt);
+            mem.PutInt32(new IntPtr(menAtt + 0x68), 65000);
+            mem.PutInt32(new IntPtr(menAtt + 0x6C), 40000);
+            mem.PutInt32(new IntPtr(menAtt + 0x70), 90000);
+            mem.PutInt32(new IntPtr(womenAtt + 0x68), 32000);
+            mem.PutInt32(new IntPtr(womenAtt + 0x6C), 15000);
+            mem.PutInt32(new IntPtr(womenAtt + 0x70), 80000);
+
+            // Stadium table with 2 stadiums: idx 0 (populated sideList) & idx 1 (NULL sideList)
+            mem.PutInt64(new IntPtr(dbInst + layout.StadiumTableOffset), stadTable);
+            mem.PutInt64(new IntPtr(stadTable), modBase + layout.StadiumDbTableVtableRva);
+            mem.PutInt64(new IntPtr(stadTable + layout.StadiumTableVecOffset), stadVec);
+            mem.PutInt64(new IntPtr(stadVec), stadArr);
+            mem.PutInt64(new IntPtr(stadVec + 8), stadArr + 16);
+            mem.PutInt64(new IntPtr(stadArr), stadAddr);
+            mem.PutInt64(new IntPtr(stadArr + 8), stadNoSides);
+
+            long stadVt = modBase + 0x5400, stadCol = modBase + 0x5500;
+            mem.PutInt32(new IntPtr(stadCol + 0), 1);
+            mem.PutInt32(new IntPtr(stadCol + 12), (int)layout.StadiumTypeDescRva);
+            mem.PutInt64(new IntPtr(stadVt - 8), stadCol);
+
+            mem.PutInt64(new IntPtr(stadAddr), stadVt);
+            mem.PutInt32(new IntPtr(stadAddr + 0x08), 0);
+            mem.PutInt32(new IntPtr(stadAddr + 0x0C), 900);
+            mem.PutInt64(new IntPtr(stadAddr + 0x20), sideList);
+            mem.PutInt32(new IntPtr(stadAddr + 0x7C), 74000);
+            mem.PutInt32(new IntPtr(stadAddr + 0x80), 74000);
+            mem.WriteInt16(new IntPtr(stadAddr + 0x98), 1050);
+            mem.WriteInt16(new IntPtr(stadAddr + 0x9A), 680);
+            mem.WriteInt16(new IntPtr(stadAddr + 0x9C), -10); // unset intl_length sentinel
+            mem.WriteInt16(new IntPtr(stadAddr + 0xA8), 185);
+            mem.WriteByte(new IntPtr(stadAddr + 0xAA), 3);
+            mem.WriteByte(new IntPtr(stadAddr + 0xBF), 0);
+            for (int si = 0; si < 8; si++)
+            {
+                long e = sideList + si * 8L;
+                mem.PutInt32(new IntPtr(e + 0x00), si % 2 == 0 ? 15000 : 3500);
+                mem.WriteInt16(new IntPtr(e + 0x04), 1995);
+                mem.WriteByte(new IntPtr(e + 0x06), 18);
+                mem.WriteByte(new IntPtr(e + 0x07), (byte)(StadiumStandHelper.FlagExists | StadiumStandHelper.FlagSeats | StadiumStandHelper.FlagRoof));
+            }
+            mem.PutInt32(new IntPtr(sideList + 0x40), 1); // populated flag
+
+            mem.PutInt64(new IntPtr(stadNoSides), stadVt);
+            mem.PutInt32(new IntPtr(stadNoSides + 0x08), 1);
+            mem.PutInt32(new IntPtr(stadNoSides + 0x0C), 901);
+            mem.PutInt64(new IntPtr(stadNoSides + 0x20), 0L); // NULL sideList!
+            mem.WriteByte(new IntPtr(stadNoSides + 0xBF), 0);
+
+            var engine = new HybridRamEngine(mem);
+            engine.InjectResolvedLayoutForTests(new IntPtr(modBase), layout);
+
+            // Execute Nation dual write + ReadOnly population guard + Float32 write
+            var natDual = engine.ExecuteExtendedEntityBatch(ExtendedRamEntityKind.Nation, new List<ExtendedRamBatchRequestItem>
+            {
+                new ExtendedRamBatchRequestItem { Uid = 765, Field = "population", Value = "999", Mode = "set" },
+                new ExtendedRamBatchRequestItem { Uid = 765, Field = "state_of_development", Value = "2", Mode = "set" },
+                new ExtendedRamBatchRequestItem { Uid = 765, Field = "no_dual_nationality", Value = "1", Mode = "set" },
+                new ExtendedRamBatchRequestItem { Uid = 765, Field = "women_youth_rating", Value = "195", Mode = "set" },
+                new ExtendedRamBatchRequestItem { Uid = 765, Field = "women_fifa_ranking_points", Value = "2025.75", Mode = "set" },
+                new ExtendedRamBatchRequestItem { Uid = 765, Field = "women_avg_attendance", Value = "48000", Mode = "set" }
+            }, false);
+            Equal(5, natDual.Applied, "Nation dual RAM batch applied 5 writable fields");
+            Equal(1, natDual.FallbackNeeded, "Nation ReadOnly population write rejected cleanly");
+            Equal(56000000, mem.ReadInt32(new IntPtr(natAddr + 0x1E4)), "ReadOnly population left 100% untouched");
+            Equal(2, (int)mem.ReadByte(new IntPtr(natAddr + 0x1EC)), "state_of_development written to NATION + 0x1EC");
+            Equal((byte)0x03, mem.ReadByte(new IntPtr(natAddr + 0x1E9)), "no_dual_nationality set bit 1 preserving bit 0");
+            Equal(195, (int)mem.ReadInt16(new IntPtr(womenNtc + 0x86C)), "women_youth_rating written to *(NATION+0x110)+0x86C");
+            Equal(140, (int)mem.ReadInt16(new IntPtr(menNtc + 0x86C)), "Men's youth_rating left untouched by Women's write");
+            Check(Math.Abs(Float32CodecHelper.Int32BitsToFloat(mem.ReadInt32(new IntPtr(womenNtc + 0x274))) - 2025.75f) < 0.01f, "women_fifa_ranking_points Float32 written accurately");
+            Equal(48000, mem.ReadInt32(new IntPtr(womenAtt + 0x68)), "women_avg_attendance written to *(womenNtc+0xB0)+0x68");
+
+            // Stadium 8 Stands Detail + Write + NULL sideList safety
+            var stadDetail = engine.ReadStadiumDetail(900, 0);
+            Check(stadDetail.Ok && stadDetail.HasStandsData && stadDetail.Stands.Count == 8, "ReadStadiumDetail reads 8 populated stands");
+            Equal(15000, stadDetail.Stands[0].Capacity, "North stand capacity == 15000");
+            Check(stadDetail.Stands[0].HasRoof && stadDetail.Stands[0].IsSeated && stadDetail.Stands[0].InUse, "North stand R/S/InUse flags accurate");
+
+            Check(engine.WriteStadiumStands(900, 0, new List<StadiumStandUpdate>
+            {
+                new StadiumStandUpdate { Index = 0, Capacity = 25000, HasRoof = true, IsSeated = true, HasTunnel = true }
+            }, syncTotalCapacity: true, readOnlyMode: false, out int stApplied, out _, out string stErr) && stApplied == 1,
+                "WriteStadiumStands writes stand capacity & tunnel bit cleanly", stErr);
+            Equal(25000, mem.ReadInt32(new IntPtr(sideList + 0x00)), "Stand 0 capacity updated to 25000");
+            Check((mem.ReadByte(new IntPtr(sideList + 0x07)) & StadiumStandHelper.FlagTunnel) != 0, "Stand 0 tunnel flag set");
+            Equal(84000, mem.ReadInt32(new IntPtr(stadAddr + 0x7C)), "syncTotalCapacity updated stadium total capacity to 84000");
+
+            // NULL sideList stadium: ReadStadiumDetail gracefully returns HasStandsData=false, WriteStadiumStands REFUSES without crash!
+            var nullStad = engine.ReadStadiumDetail(901, 1);
+            Check(nullStad.Ok && !nullStad.HasStandsData && nullStad.Stands.Count == 8 && !nullStad.Stands[0].Editable, "NULL sideList stadium returns read-only fallback stands");
+            Check(!engine.WriteStadiumStands(901, 1, new List<StadiumStandUpdate> { new StadiumStandUpdate { Index = 0, Capacity = 5000 } }, false, false, out _, out _, out string nullErr)
+                && nullErr == "stadium_stands_not_allocated", "WriteStadiumStands refuses NULL sideList without allocating");
         }
     }
 }

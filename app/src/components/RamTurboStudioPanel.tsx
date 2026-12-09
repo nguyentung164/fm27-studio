@@ -23,6 +23,24 @@ import type {
 } from "../types";
 import { formatMoney } from "../utils/text";
 import { MoneyInput } from "./MoneyInput";
+import {
+  NationDualFootballPanel,
+  type NationDualData,
+} from "./NationDualFootballPanel";
+import {
+  StadiumStandsVisualizer,
+  type StadiumMetrics,
+  type StadiumStandData,
+  type StadiumStandId,
+} from "./StadiumStandsVisualizer";
+import {
+  buildNationDualDataFromRam,
+  buildRamItemsFromNationDualChanges,
+  NATION_DEVELOPMENT_OPTIONS,
+  NATION_GAIN_TYPE_OPTIONS,
+  NATION_IMPORTANCE_OPTIONS,
+  NATION_RAM_READ_FIELDS,
+} from "../utils/ramEntityMappers";
 
 export interface RamTurboStudioPanelProps {
   dark: boolean;
@@ -96,10 +114,31 @@ const ENTITY_FIELDS: Record<ExtendedRamEntityKind, FieldMeta[]> = {
     { key: "youth_facilities", label: "Cơ sở đào tạo trẻ (1–20)", min: 1, max: 20 },
     { key: "junior_coaching", label: "Huấn luyện trẻ (1–20)", min: 1, max: 20 },
     { key: "youth_recruitment", label: "Tuyển mộ trẻ (1–20)", min: 1, max: 20 },
+    { key: "youth_importance", label: "Tầm quan trọng đào tạo trẻ (1–20)", min: 1, max: 20 },
     { key: "corporate_facilities", label: "Cơ sở thương mại (1–20)", min: 1, max: 20 },
     { key: "club_morale", label: "Tinh thần CLB (1–20)", min: 1, max: 20 },
     { key: "reputation", label: "Danh tiếng CLB (0–10000)", min: 0, max: 10000 },
     { key: "world_reputation", label: "Danh tiếng Thế giới (0–10000)", min: 0, max: 10000 },
+    { key: "season_ticket_holders", label: "Số vé mùa (STH)", min: 0, max: 250000 },
+    { key: "social_media_followers", label: "Người theo dõi MXH", min: 0, max: 2000000000 },
+    { key: "avg_attendance", label: "Khán giả TB", min: 0, max: 250000 },
+    { key: "min_attendance", label: "Khán giả tối thiểu", min: 0, max: 250000 },
+    { key: "max_attendance", label: "Khán giả tối đa", min: 0, max: 250000 },
+    { key: "avg_ticket_price", label: "Giá vé trung bình", min: 0, max: 5000, kind: "money" },
+    { key: "avg_season_ticket_price", label: "Giá vé mùa TB", min: 0, max: 50000, kind: "money" },
+    {
+      key: "transfer_embargo_type",
+      label: "Cấm chuyển nhượng (Embargo)",
+      min: 0,
+      max: 10,
+      kind: "select",
+      options: [
+        { value: 0, label: "0 — Không bị cấm (Gỡ cấm)" },
+        { value: 1, label: "1 — Cấm chuyển nhượng (Active)" },
+        { value: 2, label: "2 — Đang tiếp quản CLB" },
+      ],
+    },
+    { key: "in_administration", label: "Đang phá sản / Kiểm soát tài chính", min: 0, max: 1, kind: "bool" },
   ],
   nation: [
     { key: "youth_rating", label: "Youth Rating — Lò trẻ (1–200)", min: 1, max: 200 },
@@ -107,31 +146,29 @@ const ENTITY_FIELDS: Record<ExtendedRamEntityKind, FieldMeta[]> = {
     {
       key: "game_importance",
       label: "Tầm quan trọng bóng đá",
-      min: 0,
+      min: 1,
       max: 4,
       kind: "select",
       options: [
-        { value: 0, label: "0 — Không đáng kể" },
-        { value: 1, label: "1 — Thấp" },
-        { value: 2, label: "2 — Trung bình" },
-        { value: 3, label: "3 — Quan trọng" },
-        { value: 4, label: "4 — Rất quan trọng" },
+        { value: 1, label: "1 — Rất quan trọng (Very Important)" },
+        { value: 2, label: "2 — Quan trọng (Important)" },
+        { value: 3, label: "3 — Ít quan trọng (Unimportant)" },
+        { value: 4, label: "4 — Không đáng kể (Completely Unimportant)" },
       ],
     },
     {
       key: "state_of_development",
       label: "Mức độ phát triển",
-      min: 0,
+      min: 1,
       max: 3,
       kind: "select",
       options: [
-        { value: 0, label: "0 — Chưa phát triển" },
-        { value: 1, label: "1 — Đang phát triển" },
-        { value: 2, label: "2 — Phát triển" },
-        { value: 3, label: "3 — Hàng đầu" },
+        { value: 1, label: "1 — Phát triển (Developed)" },
+        { value: 2, label: "2 — Đang phát triển (Developing)" },
+        { value: 3, label: "3 — Kém phát triển (Underdeveloped)" },
       ],
     },
-    { key: "fa_financial_power", label: "Tiềm lực LĐBĐ (0–20)", min: 0, max: 20 },
+    { key: "fa_financial_power", label: "Tiềm lực LĐBĐ (1–20)", min: 1, max: 20 },
     { key: "fifa_full_member", label: "Thành viên FIFA chính thức", min: 0, max: 1, kind: "bool" },
   ],
   stadium: [
@@ -141,6 +178,8 @@ const ENTITY_FIELDS: Record<ExtendedRamEntityKind, FieldMeta[]> = {
     { key: "expansion_capacity", label: "Sức chứa mở rộng tối đa", min: 0, max: 250000 },
     { key: "covered", label: "Có mái che (Covered)", min: 0, max: 1, kind: "bool" },
     { key: "undersoil_heating", label: "Sưởi mặt sân (Undersoil Heating)", min: 0, max: 1, kind: "bool" },
+    { key: "pitch_condition", label: "Tình trạng mặt sân (0–200)", min: 0, max: 200 },
+    { key: "decay", label: "Độ xuống cấp (0–20)", min: 0, max: 20 },
   ],
   competition: [
     { key: "reputation", label: "Danh tiếng giải đấu (0–200)", min: 0, max: 200 },
@@ -186,6 +225,11 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
   const [origValues, setOrigValues] = useState<Record<string, string>>({});
   const [lastElapsedMs, setLastElapsedMs] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  const [stadiumStands, setStadiumStands] = useState<StadiumStandData[]>([]);
+  const [stadiumHasStandsData, setStadiumHasStandsData] = useState(false);
+  const [stadiumMetrics, setStadiumMetrics] = useState<StadiumMetrics | null>(null);
+  const [origStadiumMetrics, setOrigStadiumMetrics] = useState<StadiumMetrics | null>(null);
+  const [dirtyStandIds, setDirtyStandIds] = useState<Set<StadiumStandId>>(new Set());
   const tabSeqRef = useRef(0);
 
   const fetchTablesStatus = useCallback(async () => {
@@ -220,10 +264,79 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
       const reqSeq = tabSeqRef.current;
       setBusy(true);
       try {
-        const items: ExtendedRamBatchItem[] = ENTITY_FIELDS[kind].map((f) => ({
+        if (kind === "stadium") {
+          const detail = await bridgeApi.ramStadiumDetail(uidNum, dbIdx);
+          if (tabSeqRef.current !== reqSeq) return;
+          if (detail.ok && detail.metrics) {
+            const m = detail.metrics;
+            const dmToM = (v: number) => (v > 0 ? Math.round((v / 10) * 10) / 10 : undefined);
+            const nextMetrics: StadiumMetrics = {
+              capacity: m.capacity,
+              seatingCapacity: m.seatingCapacity,
+              usedCapacity: m.usedCapacity,
+              expansionCapacity: m.expansionCapacity,
+              covered: m.covered,
+              undersoilHeating: m.undersoilHeating,
+              pitchLength: dmToM(m.pitchLengthDm),
+              pitchWidth: dmToM(m.pitchWidthDm),
+              intlLength: dmToM(m.intlLengthDm),
+              intlWidth: dmToM(m.intlWidthDm),
+              minLength: dmToM(m.minLengthDm),
+              decay: m.decay,
+            };
+            setStadiumMetrics(nextMetrics);
+            setOrigStadiumMetrics(nextMetrics);
+            setStadiumHasStandsData(detail.hasStandsData);
+            setStadiumStands(
+              detail.stands.map((s) => ({
+                id: s.id,
+                label: s.label,
+                capacity: s.capacity,
+                hasRoof: s.hasRoof,
+                isSeated: s.isSeated,
+                hasTunnel: s.hasTunnel,
+                editable: s.editable,
+              }))
+            );
+            setDirtyStandIds(new Set());
+            const nextVals: Record<string, string> = {
+              capacity: String(m.capacity),
+              seating_capacity: String(m.seatingCapacity),
+              used_capacity: String(m.usedCapacity),
+              expansion_capacity: String(m.expansionCapacity),
+              covered: m.covered ? "1" : "0",
+              undersoil_heating: m.undersoilHeating ? "1" : "0",
+              pitch_condition: String(m.pitchCondition),
+              decay: String(m.decay),
+            };
+            setFieldValues(nextVals);
+            setOrigValues(nextVals);
+            if (label || detail.name) setEntityLabel(label || detail.name);
+            onToast(
+              `⚡ Đọc RAM Sân vận động thành công`,
+              `${label || detail.name || `UID #${uidNum}`} · ${
+                detail.hasStandsData ? "8 khán đài R/S/T sẵn sàng" : "Chỉ số sân + kích thước"
+              }`,
+              "success"
+            );
+          } else {
+            onToast(
+              "Không thể đọc chi tiết sân vận động",
+              detail.error || "Kiểm tra lại UID hoặc kết nối save.",
+              "error"
+            );
+          }
+          return;
+        }
+
+        const fieldKeys =
+          kind === "nation"
+            ? NATION_RAM_READ_FIELDS
+            : ENTITY_FIELDS[kind].map((f) => f.key);
+        const items: ExtendedRamBatchItem[] = fieldKeys.map((fieldKey) => ({
           uid: uidNum,
           ...(dbIdx !== undefined && dbIdx >= 0 ? { dbIndex: dbIdx } : {}),
-          field: f.key,
+          field: fieldKey,
           mode: "read",
         }));
         const res =
@@ -438,6 +551,11 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
     setBusy(false);
     setFieldValues({});
     setOrigValues({});
+    setStadiumStands([]);
+    setStadiumMetrics(null);
+    setOrigStadiumMetrics(null);
+    setStadiumHasStandsData(false);
+    setDirtyStandIds(new Set());
     setLastElapsedMs(null);
     setSelectedDbIndex(undefined);
     if (next === "club" && activeClubUid && activeClubUid > 0) {
@@ -717,11 +835,12 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
                     uidNum,
                     [
                       { uid: uidNum, field: "youth_rating", mode: "set", value: 200 },
-                      { uid: uidNum, field: "game_importance", mode: "set", value: 4 },
-                      { uid: uidNum, field: "state_of_development", mode: "set", value: 3 },
+                      { uid: uidNum, field: "game_importance", mode: "set", value: 1 },
+                      { uid: uidNum, field: "state_of_development", mode: "set", value: 1 },
                       { uid: uidNum, field: "fa_financial_power", mode: "set", value: 20 },
+                      { uid: uidNum, field: "economic_factor", mode: "set", value: 20 },
                     ],
-                    "Lò Wonderkid Quốc gia (Youth Rating 200)"
+                    "Lò Wonderkid Quốc gia (Youth 200 · Quan trọng 1 · Phát triển 1)"
                   )
                 }
                 className="btn-tonal h-7 px-2.5 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
@@ -843,7 +962,149 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
           </button>
         </div>
 
-        {/* Editable Field Grid */}
+        {/* Visual Specialized Editors for Nation (Dual Men/Women) & Stadium (8-Stand Builder) */}
+        {activeTab === "nation" && hasValidUid && Object.keys(fieldValues).length > 0 ? (
+          <NationDualFootballPanel
+            dark={dark}
+            nation={buildNationDualDataFromRam(uidNum, entityLabel, fieldValues)}
+            readOnly={readOnlyMode || !connected}
+            busy={busy}
+            developmentOptions={NATION_DEVELOPMENT_OPTIONS}
+            importanceOptions={NATION_IMPORTANCE_OPTIONS}
+            nationalityGainTypeOptions={NATION_GAIN_TYPE_OPTIONS}
+            onSave={async (updated: NationDualData, changedPaths: string[]) => {
+              const items = buildRamItemsFromNationDualChanges(
+                uidNum,
+                updated,
+                changedPaths,
+                selectedDbIndex
+              );
+              if (items.length === 0) return;
+              await executeRamItems("nation", uidNum, items, "Cập nhật Quốc gia (Nam/Nữ)");
+            }}
+          />
+        ) : activeTab === "stadium" && hasValidUid && stadiumMetrics ? (
+          <StadiumStandsVisualizer
+            dark={dark}
+            stadiumName={entityLabel || `Sân vận động #${uidNum}`}
+            stadiumUid={uidNum}
+            stands={stadiumStands}
+            metrics={stadiumMetrics}
+            readOnly={readOnlyMode || !connected}
+            busy={busy}
+            onUpdateMetric={(key, value) => {
+              setStadiumMetrics((prev) => (prev ? { ...prev, [key]: value } : prev));
+            }}
+            onUpdateStand={
+              stadiumHasStandsData
+                ? (standId, patch) => {
+                    setStadiumStands((prev) =>
+                      prev.map((s) => (s.id === standId ? { ...s, ...patch } : s))
+                    );
+                    setDirtyStandIds((prev) => {
+                      const next = new Set(prev);
+                      next.add(standId);
+                      return next;
+                    });
+                  }
+                : undefined
+            }
+            onApply={async () => {
+              if (!stadiumMetrics || !origStadiumMetrics || writeDisabled) return;
+              const scalarItems: ExtendedRamBatchItem[] = [];
+              const pushNum = (field: string, cur: number | undefined, orig: number | undefined, mult = 1) => {
+                if (cur === undefined || cur === orig) return;
+                scalarItems.push({
+                  uid: uidNum,
+                  ...(selectedDbIndex !== undefined && selectedDbIndex >= 0 ? { dbIndex: selectedDbIndex } : {}),
+                  field,
+                  mode: "set",
+                  value: Math.round(cur * mult),
+                });
+              };
+              pushNum("capacity", stadiumMetrics.capacity, origStadiumMetrics.capacity);
+              pushNum("seating_capacity", stadiumMetrics.seatingCapacity, origStadiumMetrics.seatingCapacity);
+              pushNum("used_capacity", stadiumMetrics.usedCapacity, origStadiumMetrics.usedCapacity);
+              pushNum("expansion_capacity", stadiumMetrics.expansionCapacity, origStadiumMetrics.expansionCapacity);
+              if (stadiumMetrics.covered !== origStadiumMetrics.covered) {
+                scalarItems.push({
+                  uid: uidNum,
+                  field: "covered",
+                  mode: "set",
+                  value: stadiumMetrics.covered ? 1 : 0,
+                });
+              }
+              if (stadiumMetrics.undersoilHeating !== origStadiumMetrics.undersoilHeating) {
+                scalarItems.push({
+                  uid: uidNum,
+                  field: "undersoil_heating",
+                  mode: "set",
+                  value: stadiumMetrics.undersoilHeating ? 1 : 0,
+                });
+              }
+              pushNum("pitch_length", stadiumMetrics.pitchLength, origStadiumMetrics.pitchLength, 10);
+              pushNum("pitch_width", stadiumMetrics.pitchWidth, origStadiumMetrics.pitchWidth, 10);
+              pushNum("intl_length", stadiumMetrics.intlLength, origStadiumMetrics.intlLength, 10);
+              pushNum("intl_width", stadiumMetrics.intlWidth, origStadiumMetrics.intlWidth, 10);
+              pushNum("min_length", stadiumMetrics.minLength, origStadiumMetrics.minLength, 10);
+              pushNum("decay", stadiumMetrics.decay, origStadiumMetrics.decay);
+
+              const standUpdates =
+                stadiumHasStandsData && dirtyStandIds.size > 0
+                  ? stadiumStands
+                      .filter((s) => dirtyStandIds.has(s.id))
+                      .map((s) => ({
+                        id: s.id,
+                        capacity: s.capacity,
+                        hasRoof: s.hasRoof,
+                        isSeated: s.isSeated,
+                        hasTunnel: s.hasTunnel,
+                      }))
+                  : [];
+
+              if (scalarItems.length === 0 && standUpdates.length === 0) {
+                onToast("Không có thay đổi SVĐ", "Hãy chỉnh sửa khán đài hoặc kích thước sân trước.", "info");
+                return;
+              }
+
+              setBusy(true);
+              try {
+                let totalApplied = 0;
+                if (scalarItems.length > 0) {
+                  const sRes = await bridgeApi.ramEntityBatch({
+                    entityKind: "stadium",
+                    items: scalarItems,
+                  });
+                  if (sRes.ok) totalApplied += sRes.applied;
+                }
+                if (standUpdates.length > 0) {
+                  const stRes = await bridgeApi.ramStadiumWriteStands({
+                    uid: uidNum,
+                    dbIndex: selectedDbIndex,
+                    syncTotalCapacity: scalarItems.every((it) => it.field !== "capacity"),
+                    stands: standUpdates,
+                  });
+                  if (stRes.ok) {
+                    totalApplied += stRes.applied ?? 0;
+                  } else {
+                    onToast("Không thể ghi khán đài", stRes.error || "Lỗi ghi RAM khán đài", "error");
+                  }
+                }
+                onToast(
+                  "⚡ Đã cập nhật Sân vận động",
+                  `Đã ghi ${totalApplied} thông số RAM thành công`,
+                  "success"
+                );
+                await handleReadEntity("stadium", uidNum, entityLabel, selectedDbIndex);
+              } catch (err) {
+                onToast("Lỗi ghi RAM SVĐ", err instanceof Error ? err.message : String(err), "error");
+              } finally {
+                setBusy(false);
+              }
+            }}
+          />
+        ) : (
+        /* Editable Field Grid */
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
           {ENTITY_FIELDS[activeTab].map((sp) => {
             const val = fieldValues[sp.key] ?? "";
@@ -942,6 +1203,7 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
             );
           })}
         </div>
+        )}
       </div>
     </section>
   );

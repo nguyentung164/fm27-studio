@@ -15,6 +15,7 @@ namespace FM27StudioBridge
         public int HomeRep;
         public bool IsPlayer;
         public bool IsGk;
+        public bool IsNewgen;
         public double Score;
     }
 
@@ -632,6 +633,10 @@ namespace FM27StudioBridge
             bool hasMaxInj = !isStaffMode && filter?.MaxInjuryProneness.HasValue == true;
             long maxInj = hasMaxInj ? filter.MaxInjuryProneness.Value : 20;
 
+            string newgenFilter = (filter?.Newgen ?? "").Trim().ToLowerInvariant();
+            bool requireNewgen = newgenFilter == "only" || newgenFilter == "true" || newgenFilter == "1";
+            bool excludeNewgen = newgenFilter == "exclude" || newgenFilter == "false" || newgenFilter == "0" || newgenFilter == "real";
+
             // Pre-compile known RAM AttrFilters once (unknown properties are skipped in Stage 1 to avoid false negatives)
             CompiledAttrFilter[] compiledAttrs = null;
             if (filter?.AttrFilters != null && filter.AttrFilters.Count > 0)
@@ -706,6 +711,11 @@ namespace FM27StudioBridge
                 if (liveDbIdx != i) continue;
                 int liveUid = mem.ReadInt32(new IntPtr(personAddr + 0x0C));
                 if (liveUid <= 0) continue;
+
+                // Newgen / Regenerated bit at PERSON + 0x18 bit 3 (0x08)
+                bool isNewgen = (mem.ReadByte(new IntPtr(personAddr + ExtendedRamFieldRegistry.PersonFlagsOffset)) & ExtendedRamFieldRegistry.PersonNewgenBitMask) != 0;
+                if (requireNewgen && !isNewgen) continue;
+                if (excludeNewgen && isNewgen) continue;
 
                 // Professionalism lives on PERSON+0x74 (already validated by IsReadable(personPtr, 0x80))
                 if (hasMinProf)
@@ -813,6 +823,7 @@ namespace FM27StudioBridge
                         HomeRep = homeRep,
                         IsPlayer = true,
                         IsGk = isGk,
+                        IsNewgen = isNewgen,
                         Score = score
                     };
                     heap.Offer(cand);
@@ -874,6 +885,7 @@ namespace FM27StudioBridge
                         HomeRep = homeRep,
                         IsPlayer = false,
                         IsGk = false,
+                        IsNewgen = isNewgen,
                         Score = score
                     };
                     heap.Offer(cand);

@@ -12,6 +12,8 @@ import {
   Database,
   Eye,
   EyeOff,
+  FileCode2,
+  Flag,
   HeartPulse,
   History,
   ListFilter,
@@ -35,6 +37,9 @@ import {
   Tag,
   Trash2,
   TrendingUp,
+  UserMinus,
+  UserPlus,
+  Users,
   Wand2,
   X,
 } from "lucide-react";
@@ -75,6 +80,7 @@ import {
   isClubFacility20,
   isCorePlayerAttr20,
   isGoalkeeperEntity,
+  isRecommendedCaField,
   isValidIsoDate,
   isWritableGameDate,
   NEGATIVE_HIDDEN_ATTR_RX,
@@ -122,6 +128,28 @@ import { canAllowIncreaseOnlyRule } from "./FreezeView";
 import { PitchVisualizer } from "./PitchVisualizer";
 import { SeasonStatsPanel } from "./SeasonStatsPanel";
 import { SimilarPlayersModal } from "./SimilarPlayersModal";
+import {
+  ClubTeamsInspectorPanel,
+  type ClubInspectorTeam,
+  type ClubTeamQuickAction,
+} from "./ClubTeamsInspectorPanel";
+import {
+  EditHistorySplitPanel,
+  draftsToPendingEntries,
+  vaultRecordsToAppliedEntries,
+} from "./EditHistorySplitPanel";
+import {
+  NationDualFootballPanel,
+  type NationDualData,
+} from "./NationDualFootballPanel";
+import {
+  buildNationDualDataFromRam,
+  buildRamItemsFromNationDualChanges,
+  NATION_DEVELOPMENT_OPTIONS,
+  NATION_GAIN_TYPE_OPTIONS,
+  NATION_IMPORTANCE_OPTIONS,
+  NATION_RAM_READ_FIELDS,
+} from "../utils/ramEntityMappers";
 
 export interface EntityEditorProps {
   entity: EntityResponse | null;
@@ -241,6 +269,41 @@ export interface EntityEditorProps {
   onCompareSimilarPlayer?: (
     source: EntityResponse,
     match: SimilarPlayerMatch
+  ) => void;
+  myClubRefKey?: string;
+  myClubName?: string;
+  readOnlyMode?: boolean;
+  onToast?: (
+    title: string,
+    detail?: string,
+    tone?: "success" | "error" | "info"
+  ) => void;
+  onOpenTemplateFromEntity?: (entity: EntityResponse) => void;
+  selectedBasketRefKeys?: ReadonlySet<string>;
+  onToggleBasketPlayer?: (player: {
+    refKey: string;
+    uid: number;
+    name: string;
+    position?: string;
+    clubName?: string;
+    ca?: number;
+    pa?: number;
+    age?: number;
+    isFemale?: boolean;
+  }) => void;
+  onSelectAllBasketPlayers?: (
+    players: Array<{
+      refKey: string;
+      uid: number;
+      name: string;
+      position?: string;
+      clubName?: string;
+      ca?: number;
+      pa?: number;
+      age?: number;
+      isFemale?: boolean;
+    }>,
+    selected: boolean
   ) => void;
 }
 
@@ -1192,6 +1255,14 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   onExportDevSnapshots,
   onFindSimilarPlayers,
   onCompareSimilarPlayer,
+  myClubRefKey,
+  myClubName,
+  readOnlyMode = false,
+  onToast,
+  onOpenTemplateFromEntity,
+  selectedBasketRefKeys,
+  onToggleBasketPlayer,
+  onSelectAllBasketPlayers,
 }) => {
   const isClub = entity?.kind === "club";
   const isCompetition = entity?.kind === "competition";
@@ -1229,6 +1300,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     if (isClub) {
       return [
         { id: "primary", key: "finances", label: "Tài chính" },
+        { id: "club_teams", key: "club_teams", label: "Đội bóng", title: "Các đội hình CLB (Đội 1, U21, U19, Nữ) & Thao tác nhanh" },
         { id: "facilities", key: "facilities", label: "Cơ sở vật chất", title: "Cơ sở vật chất & Sân" },
         { id: "details", key: "details", label: "Chi tiết", title: "Chi tiết & Danh tiếng" },
         ...tablesTab,
@@ -1256,6 +1328,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     if (isNation) {
       return [
         { id: "primary", key: "details", label: "Chi tiết", title: "Chi tiết & Danh tiếng" },
+        { id: "nation_dual", key: "nation_dual", label: "Nam & Nữ (RAM)", title: "Bóng đá Nam & Nữ + Luật nhập tịch (C++ RAM ~1ms)" },
         { id: "youth", key: "youth", label: "Đào tạo trẻ", title: "Đào tạo trẻ & Xếp hạng" },
         { id: "finances", key: "finances", label: "Kinh tế", title: "Kinh tế & Tài chính" },
         ...tablesTab,
@@ -1328,6 +1401,112 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   const [moreActionsQuery, setMoreActionsQuery] = useState("");
   const [confirmDangerAction, setConfirmDangerAction] = useState<string | null>(null);
   const [showDiffPreview, setShowDiffPreview] = useState(false);
+  const [showEditHistoryModal, setShowEditHistoryModal] = useState(false);
+  const [undoingHistoryId, setUndoingHistoryId] = useState<string | null>(null);
+  const [clubTeams, setClubTeams] = useState<ClubInspectorTeam[]>([]);
+  const [loadingClubTeams, setLoadingClubTeams] = useState(false);
+  const [clubTeamBusyAction, setClubTeamBusyAction] = useState<ClubTeamQuickAction | null>(null);
+  const [nationRamValues, setNationRamValues] = useState<Record<string, string> | null>(null);
+  const [loadingNationRam, setLoadingNationRam] = useState(false);
+  const [savingNationRam, setSavingNationRam] = useState(false);
+  const [quickContractBusy, setQuickContractBusy] = useState<"move_my_club" | "release_free" | null>(null);
+
+  const loadClubTeamsData = useCallback(async () => {
+    if (!entity || entity.kind !== "club" || !connected) return;
+    setLoadingClubTeams(true);
+    try {
+      const res = await bridgeApi.ramClubTeams({
+        uid: entity.uid,
+        clubRefKey: entity.refKey,
+      });
+      if (res.ok && Array.isArray(res.teams)) {
+        setClubTeams(
+          res.teams.map((t) => ({
+            id: t.id,
+            index: t.index,
+            uid: t.teamDbIndex,
+            name: t.name,
+            category: t.category,
+            isFemale: t.isFemale,
+            familiarity: t.familiarity ?? undefined,
+            cohesion: t.cohesion ?? undefined,
+            players: t.players.map((p) => ({
+              refKey: p.refKey,
+              uid: p.uid,
+              name: p.name,
+              sortName: p.name,
+              ca: p.ca,
+              pa: p.pa,
+              height: 0,
+              squadNumber: 0,
+              position: p.position,
+              age: p.age,
+              morale: p.morale,
+              sharpness: p.sharpness,
+              condition: p.condition,
+              fatigue: p.fatigue,
+              value: p.value,
+              wage: p.wage,
+              isGoalkeeper: p.isGoalkeeper,
+              isFemale: p.isFemale,
+              isNewgen: p.isNewgen,
+              isCaptain: p.isCaptain,
+              isViceCaptain: p.isViceCaptain,
+            })),
+          }))
+        );
+      } else {
+        setClubTeams([]);
+      }
+    } catch {
+      setClubTeams([]);
+    } finally {
+      setLoadingClubTeams(false);
+    }
+  }, [entity, connected]);
+
+  const loadNationRamData = useCallback(async () => {
+    if (!entity || entity.kind !== "nation" || !connected || entity.uid <= 0) return;
+    setLoadingNationRam(true);
+    try {
+      const res = await bridgeApi.ramEntityBatch({
+        entityKind: "nation",
+        items: NATION_RAM_READ_FIELDS.map((field) => ({
+          uid: entity.uid,
+          field,
+          mode: "read" as const,
+        })),
+      });
+      if (res.ok) {
+        const next: Record<string, string> = {};
+        for (const r of res.results) {
+          if (r.ok) next[r.field] = r.value;
+        }
+        setNationRamValues(next);
+      }
+    } catch {
+      // ignore offline
+    } finally {
+      setLoadingNationRam(false);
+    }
+  }, [entity, connected]);
+
+  useEffect(() => {
+    setClubTeams([]);
+    setNationRamValues(null);
+  }, [entity?.refKey]);
+
+  useEffect(() => {
+    if (subTab === "club_teams" && entity?.kind === "club" && connected && clubTeams.length === 0 && !loadingClubTeams) {
+      void loadClubTeamsData();
+    }
+  }, [subTab, entity?.kind, entity?.refKey, connected, clubTeams.length, loadingClubTeams, loadClubTeamsData]);
+
+  useEffect(() => {
+    if (subTab === "nation_dual" && entity?.kind === "nation" && connected && nationRamValues === null && !loadingNationRam) {
+      void loadNationRamData();
+    }
+  }, [subTab, entity?.kind, entity?.refKey, connected, nationRamValues, loadingNationRam, loadNationRamData]);
   const [copiedUid, setCopiedUid] = useState(false);
   const [runningAction, setRunningAction] = useState<string | null>(null);
   const [restoringAll, setRestoringAll] = useState(false);
@@ -3149,6 +3328,50 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 <span>Chỉ đọc</span>
               </span>
             )}
+            {isPlayer &&
+              isRecommendedCaField(f) &&
+              caField &&
+              !caField.isReadOnly &&
+              safeNum > 0 && (() => {
+                const targetCa = Math.max(1, Math.min(200, safeNum));
+                const dynCeiling = getDynamicPaCeiling(livePa);
+                const needsPaBump = Boolean(
+                  paField &&
+                    !paField.isReadOnly &&
+                    ((livePa > 0 && livePa < targetCa) ||
+                      (dynCeiling !== null && targetCa > dynCeiling))
+                );
+                const alreadySynced = liveCa === targetCa;
+                return (
+                  <button
+                    type="button"
+                    disabled={alreadySynced}
+                    onClick={() => {
+                      const updates: Array<{ field: FieldItem; value: string }> = [
+                        { field: caField, value: String(targetCa) },
+                      ];
+                      if (needsPaBump && paField) {
+                        updates.push({ field: paField, value: String(targetCa) });
+                      }
+                      commitBatchChanges(updates);
+                    }}
+                    title={
+                      alreadySynced
+                        ? "CA đã khớp với RCA hiện tại"
+                        : needsPaBump
+                        ? `Đồng bộ CA = RCA (${targetCa}) và tự động nâng PA lên ${targetCa}`
+                        : `Đồng bộ 1-click CA = RCA (${targetCa})`
+                    }
+                    className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-bold tabular-nums transition cursor-pointer disabled:opacity-45 disabled:cursor-default ${
+                      alreadySynced
+                        ? "surface-well ink-muted"
+                        : "bg-accent-soft text-accent hover:brightness-110"
+                    }`}
+                  >
+                    <span>{alreadySynced ? "CA = RCA ✓" : `CA = RCA (${targetCa})`}</span>
+                  </button>
+                );
+              })()}
             {vaultRec && (
               <button
                 type="button"
@@ -3404,6 +3627,50 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 <span>Chỉ đọc</span>
               </span>
             )}
+            {isPlayer &&
+              isRecommendedCaField(f) &&
+              caField &&
+              !caField.isReadOnly &&
+              safeNum > 0 && (() => {
+                const targetCa = Math.max(1, Math.min(200, safeNum));
+                const dynCeiling = getDynamicPaCeiling(livePa);
+                const needsPaBump = Boolean(
+                  paField &&
+                    !paField.isReadOnly &&
+                    ((livePa > 0 && livePa < targetCa) ||
+                      (dynCeiling !== null && targetCa > dynCeiling))
+                );
+                const alreadySynced = liveCa === targetCa;
+                return (
+                  <button
+                    type="button"
+                    disabled={alreadySynced}
+                    onClick={() => {
+                      const updates: Array<{ field: FieldItem; value: string }> = [
+                        { field: caField, value: String(targetCa) },
+                      ];
+                      if (needsPaBump && paField) {
+                        updates.push({ field: paField, value: String(targetCa) });
+                      }
+                      commitBatchChanges(updates);
+                    }}
+                    title={
+                      alreadySynced
+                        ? "CA đã khớp với RCA hiện tại"
+                        : needsPaBump
+                        ? `Đồng bộ CA = RCA (${targetCa}) và tự động nâng PA lên ${targetCa}`
+                        : `Đồng bộ 1-click CA = RCA (${targetCa})`
+                    }
+                    className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-bold tabular-nums transition cursor-pointer disabled:opacity-45 disabled:cursor-default ${
+                      alreadySynced
+                        ? "surface-well ink-muted"
+                        : "bg-accent-soft text-accent hover:brightness-110"
+                    }`}
+                  >
+                    <span>{alreadySynced ? "CA = RCA ✓" : `CA = RCA (${targetCa})`}</span>
+                  </button>
+                );
+              })()}
             {vaultRec && (
               <button
                 type="button"
@@ -5416,6 +5683,50 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 <span>Chỉ đọc</span>
               </span>
             )}
+            {isPlayer &&
+              isRecommendedCaField(f) &&
+              caField &&
+              !caField.isReadOnly &&
+              safeNum > 0 && (() => {
+                const targetCa = Math.max(1, Math.min(200, safeNum));
+                const dynCeiling = getDynamicPaCeiling(livePa);
+                const needsPaBump = Boolean(
+                  paField &&
+                    !paField.isReadOnly &&
+                    ((livePa > 0 && livePa < targetCa) ||
+                      (dynCeiling !== null && targetCa > dynCeiling))
+                );
+                const alreadySynced = liveCa === targetCa;
+                return (
+                  <button
+                    type="button"
+                    disabled={alreadySynced}
+                    onClick={() => {
+                      const updates: Array<{ field: FieldItem; value: string }> = [
+                        { field: caField, value: String(targetCa) },
+                      ];
+                      if (needsPaBump && paField) {
+                        updates.push({ field: paField, value: String(targetCa) });
+                      }
+                      commitBatchChanges(updates);
+                    }}
+                    title={
+                      alreadySynced
+                        ? "CA đã khớp với RCA hiện tại"
+                        : needsPaBump
+                        ? `Đồng bộ CA = RCA (${targetCa}) và tự động nâng PA lên ${targetCa}`
+                        : `Đồng bộ 1-click CA = RCA (${targetCa})`
+                    }
+                    className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-bold tabular-nums transition cursor-pointer disabled:opacity-45 disabled:cursor-default ${
+                      alreadySynced
+                        ? "surface-well ink-muted"
+                        : "bg-accent-soft text-accent hover:brightness-110"
+                    }`}
+                  >
+                    <span>{alreadySynced ? "CA = RCA ✓" : `CA = RCA (${targetCa})`}</span>
+                  </button>
+                );
+              })()}
             {dynamicPaInfo?.rangeText && (
               <span className="px-1.5 py-0.5 rounded-md bg-sky-500/14 text-sky-400 text-[10px] font-semibold shrink-0">
                 {dynamicPaInfo.label}
@@ -6010,6 +6321,27 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                     </span>
                   )}
 
+                  {entity.isNewgen && (
+                    <span
+                      className={`px-2 py-0.5 rounded-full font-bold ${
+                        dark
+                          ? "bg-violet-500/18 text-violet-300"
+                          : "bg-violet-500/14 text-violet-700"
+                      }`}
+                      title="Cầu thủ/Nhân sự tái sinh (Regenerated / Newgen trong RAM FM27)"
+                    >
+                      Newgen
+                    </span>
+                  )}
+                  {entity.kind === "club" && typeof entity.maxEscSlots === "number" && (
+                    <span
+                      className="surface-elevated px-2 py-0.5 rounded-full font-semibold tabular-nums ink-secondary"
+                      title="Số suất ESC tối đa (Elite Significant Contribution · Chỉ đọc)"
+                    >
+                      ESC: <strong className="ink-primary">{entity.maxEscSlots}</strong>
+                    </span>
+                  )}
+
                   {/* Compact CA/PA or Reputation Stat Pill */}
                   <span
                     className="surface-elevated inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold tabular-nums"
@@ -6121,8 +6453,30 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                   )}
                 </div>
 
-                {/* Universal Utility Controls: Preset & Reload */}
+                {/* Universal Utility Controls: Edit History Split, Preset & Reload */}
                 <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      closeHeroPopovers();
+                      setShowEditHistoryModal(true);
+                    }}
+                    title="Lịch sử sửa 2 cột: Đã áp dụng (Hoàn tác ↩) vs Chờ ghi (Bỏ ×)"
+                    className={`inline-flex items-center gap-1 h-6 px-2 rounded-md text-[10.5px] font-medium whitespace-nowrap transition cursor-pointer ${
+                      pendingCount > 0 || activeVaultCount > 0
+                        ? "bg-accent-soft text-accent font-semibold"
+                        : "btn-tonal ink-secondary hover:ink-primary"
+                    }`}
+                  >
+                    <History className="w-3 h-3" />
+                    <span>Lịch sử</span>
+                    {(pendingCount > 0 || activeVaultCount > 0) && (
+                      <span className="tabular-nums font-bold">
+                        ({activeVaultCount}/{pendingCount})
+                      </span>
+                    )}
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => {
@@ -6153,10 +6507,26 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 </div>
               </div>
 
-              {/* Entity Name + Official FM27 Club Kits + Inline Best-Role Pills */}
+              {/* Entity Name + Compact ♂/♀ Icon + Official FM27 Club Kits + Inline Best-Role Pills */}
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 min-w-0">
-                <h1 className="text-xl md:text-2xl font-bold leading-tight tracking-[-0.02em] ink-primary truncate max-w-full">
-                  {entity.name}
+                <h1 className="text-xl md:text-2xl font-bold leading-tight tracking-[-0.02em] ink-primary truncate max-w-full inline-flex items-center gap-1.5">
+                  {isPerson && (
+                    <span
+                      className={`text-[15px] font-extrabold leading-none shrink-0 ${
+                        entity.isFemale
+                          ? dark
+                            ? "text-pink-400"
+                            : "text-pink-600"
+                          : dark
+                          ? "text-sky-400/80"
+                          : "text-sky-600/80"
+                      }`}
+                      title={entity.isFemale ? "Giới tính: Nữ (♀)" : "Giới tính: Nam (♂)"}
+                    >
+                      {entity.isFemale ? "♀" : "♂"}
+                    </span>
+                  )}
+                  <span className="truncate">{entity.name}</span>
                 </h1>
                 {entity.kind === "club" && (
                   <div className="flex items-center gap-1 shrink-0">
@@ -6502,6 +6872,80 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                                     Hoán đổi trực tiếp CLB với một cầu thủ khác
                                   </div>
                                 </button>
+
+                                {myClubRefKey && (
+                                  <button
+                                    type="button"
+                                    disabled={readOnlyMode || quickContractBusy !== null}
+                                    onClick={async () => {
+                                      setShowTransferMenu(false);
+                                      setQuickContractBusy("move_my_club");
+                                      try {
+                                        const ok = await onMovePerson({
+                                          personRefKey: entity.refKey,
+                                          clubRefKey: myClubRefKey,
+                                          mode: "permanent",
+                                          fee: 0,
+                                        });
+                                        if (ok) onReload();
+                                      } finally {
+                                        setQuickContractBusy(null);
+                                      }
+                                    }}
+                                    className="w-full text-left px-2.5 py-2 rounded-[10px] row-interactive ink-primary transition cursor-pointer disabled:opacity-45"
+                                  >
+                                    <div className="flex items-center gap-1.5 text-[12px] font-semibold">
+                                      <UserPlus className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                      Kéo về {myClubName || "CLB của tôi"} (Miễn phí)
+                                    </div>
+                                    <div className="text-[10.5px] ink-muted mt-0.5 leading-snug">
+                                      Chuyển nhượng tức thì 1-click về đội bóng bạn đang dẫn dắt
+                                    </div>
+                                  </button>
+                                )}
+
+                                <button
+                                  type="button"
+                                  disabled={readOnlyMode || quickContractBusy !== null}
+                                  onClick={async () => {
+                                    setShowTransferMenu(false);
+                                    setQuickContractBusy("release_free");
+                                    try {
+                                      const res = await bridgeApi.releaseOnFree(entity.refKey);
+                                      if (res.ok) {
+                                        onToast?.(
+                                          "Đã giải phóng hợp đồng tự do",
+                                          `${entity.name} đã thành cầu thủ tự do (PersonTerminateContract)`,
+                                          "success"
+                                        );
+                                        onReload();
+                                      } else {
+                                        onToast?.(
+                                          "Không thể giải phóng hợp đồng",
+                                          res.error || "FM27 từ chối thao tác này cho cầu thủ hiện tại.",
+                                          "error"
+                                        );
+                                      }
+                                    } catch (err) {
+                                      onToast?.(
+                                        "Lỗi giải phóng hợp đồng",
+                                        err instanceof Error ? err.message : String(err),
+                                        "error"
+                                      );
+                                    } finally {
+                                      setQuickContractBusy(null);
+                                    }
+                                  }}
+                                  className="w-full text-left px-2.5 py-2 rounded-[10px] row-interactive text-rose-400 transition cursor-pointer disabled:opacity-45"
+                                >
+                                  <div className="flex items-center gap-1.5 text-[12px] font-semibold">
+                                    <UserMinus className="w-3.5 h-3.5 shrink-0" />
+                                    Giải phóng tự do (Release on a Free)
+                                  </div>
+                                  <div className="text-[10.5px] ink-muted mt-0.5 leading-snug">
+                                    Chấm dứt hợp đồng ngay lập tức qua Native Action FM27
+                                  </div>
+                                </button>
                               </div>
                             </div>
                           )}
@@ -6541,6 +6985,22 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                           <span>Đổi cầu thủ</span>
                         </button>
                       )
+                    )}
+
+                    {/* 1-Click Save as Player Template */}
+                    {onOpenTemplateFromEntity && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeHeroPopovers();
+                          onOpenTemplateFromEntity(entity);
+                        }}
+                        title="Mở Trình tạo Mẫu (Template) khởi tạo từ chỉ số của cầu thủ này"
+                        className="btn-tonal inline-flex items-center gap-1 h-7 px-2 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer"
+                      >
+                        <FileCode2 className="w-3.5 h-3.5 text-accent" />
+                        <span>Mẫu (Template)</span>
+                      </button>
                     )}
 
                     {/* 1-Click Find Similar / Wonderkid Heir */}
@@ -6994,6 +7454,12 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                     : "font-medium ink-secondary hover:bg-[var(--bg-row-hover)] hover:text-[var(--ink-primary)]"
                 }`}
               >
+                {t.key === "club_teams" && (
+                  <Users className={`w-3 h-3 ${active ? "text-accent" : "opacity-70"}`} />
+                )}
+                {t.key === "nation_dual" && (
+                  <Flag className={`w-3 h-3 ${active ? "text-accent" : "opacity-70"}`} />
+                )}
                 {t.key === "stats" && (
                   <BarChart3 className={`w-3 h-3 ${active ? "text-accent" : "opacity-70"}`} />
                 )}
@@ -7015,7 +7481,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                     </span>
                   )
                 ) : (
-                  t.key !== "stats" && (
+                  t.key !== "stats" && t.key !== "club_teams" && t.key !== "nation_dual" && (
                     <span
                       className={`text-[10px] tabular-nums ${
                         active ? "text-accent font-bold" : "ink-muted"
@@ -7065,7 +7531,177 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       {/* =================================================================
           MAIN EDITOR STAGE
          ================================================================= */}
-      {activeTabObj.key === "stats" && isPlayer && onLoadPersonStats && !isSearching ? (
+      {isPerson && entity.interestedClubs && entity.interestedClubs.length > 0 && (
+        <div className="surface-card rounded-xl px-3.5 py-2 flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-bold uppercase tracking-wider ink-muted mr-1">
+            CLB đang theo dõi ({entity.interestedClubs.length}):
+          </span>
+          {entity.interestedClubs.map((club) => (
+            <button
+              key={`${club.refKey}_${club.uid}`}
+              type="button"
+              onClick={() => onOpenRelatedEntity?.(club.refKey, "club", club.name, club.uid)}
+              title={`Mở CLB ${club.name} (#${club.uid})`}
+              className="surface-elevated row-interactive h-6.5 px-2.5 rounded-full text-[11px] font-semibold ink-primary inline-flex items-center gap-1 cursor-pointer"
+            >
+              <span>{club.name}</span>
+            </button>
+          ))}
+          <span
+            className="ml-auto text-[10px] ink-muted inline-flex items-center gap-1"
+            title="FM27 lưu danh sách CLB quan tâm bằng 2 vector C++ đối xứng (Player + Club Shortlist) và không có Native Action xóa an toàn, nên chỉ hiển thị để tránh hỏng save."
+          >
+            <Lock className="w-2.5 h-2.5" />
+            Chỉ đọc (an toàn save)
+          </span>
+        </div>
+      )}
+
+      {activeTabObj.key === "club_teams" && isClub && !isSearching ? (
+        <ClubTeamsInspectorPanel
+          dark={dark}
+          clubName={entity.name}
+          clubUid={entity.uid}
+          teams={clubTeams}
+          loading={loadingClubTeams}
+          busyAction={clubTeamBusyAction}
+          readOnly={readOnlyMode || !connected}
+          currencySymbol={currencySymbol}
+          selectedRefKeys={selectedBasketRefKeys}
+          onToggleSelectPlayer={
+            onToggleBasketPlayer
+              ? (p) =>
+                  onToggleBasketPlayer({
+                    refKey: p.refKey,
+                    uid: p.uid,
+                    name: p.name,
+                    position: p.position,
+                    clubName: entity.name,
+                    ca: p.ca,
+                    pa: p.pa,
+                    age: p.age,
+                    isFemale: p.isFemale,
+                  })
+              : undefined
+          }
+          onSelectAllPlayers={
+            onSelectAllBasketPlayers
+              ? (players, selected) =>
+                  onSelectAllBasketPlayers(
+                    players.map((p) => ({
+                      refKey: p.refKey,
+                      uid: p.uid,
+                      name: p.name,
+                      position: p.position,
+                      clubName: entity.name,
+                      ca: p.ca,
+                      pa: p.pa,
+                      age: p.age,
+                      isFemale: p.isFemale,
+                    })),
+                    selected
+                  )
+              : undefined
+          }
+          onOpenPlayer={(p) =>
+            onOpenRelatedEntity?.(p.refKey, "person", p.name, p.uid)
+          }
+          onRefresh={loadClubTeamsData}
+          onRunTeamAction={async (action, team) => {
+            if (readOnlyMode || !connected) return;
+            setClubTeamBusyAction(action);
+            try {
+              const res = await bridgeApi.ramClubTeamAction({
+                clubUid: entity.uid,
+                teamIndex: team.index ?? 0,
+                teamDbIndex: team.uid,
+                isWomenClub: Boolean(team.isFemale),
+                action,
+              });
+              if (res.ok) {
+                onToast?.(
+                  `Đã chạy lệnh đội bóng (${action})`,
+                  `${team.name}${res.affected !== undefined ? ` · ${res.affected} cầu thủ` : ""}`,
+                  "success"
+                );
+                await loadClubTeamsData();
+              } else {
+                onToast?.(
+                  "Không thể chạy thao tác đội bóng",
+                  res.error || "FM27 không hỗ trợ lệnh này cho đội đã chọn.",
+                  "error"
+                );
+              }
+            } catch (err) {
+              onToast?.(
+                "Lỗi thao tác đội bóng",
+                err instanceof Error ? err.message : String(err),
+                "error"
+              );
+            } finally {
+              setClubTeamBusyAction(null);
+            }
+          }}
+        />
+      ) : activeTabObj.key === "nation_dual" && isNation && !isSearching ? (
+        loadingNationRam && !nationRamValues ? (
+          <div className="surface-card rounded-xl py-10 flex items-center justify-center gap-2 text-[12px] ink-muted">
+            <Loader2 className="w-4 h-4 animate-spin text-accent" />
+            <span>Đang đọc dữ liệu Bóng đá Nam &amp; Nữ từ C++ RAM...</span>
+          </div>
+        ) : (
+          <NationDualFootballPanel
+            dark={dark}
+            nation={buildNationDualDataFromRam(
+              entity.uid,
+              entity.name,
+              nationRamValues ?? {}
+            )}
+            readOnly={readOnlyMode || !connected}
+            busy={savingNationRam}
+            developmentOptions={NATION_DEVELOPMENT_OPTIONS}
+            importanceOptions={NATION_IMPORTANCE_OPTIONS}
+            nationalityGainTypeOptions={NATION_GAIN_TYPE_OPTIONS}
+            onSave={async (updated: NationDualData, changedPaths: string[]) => {
+              const items = buildRamItemsFromNationDualChanges(
+                entity.uid,
+                updated,
+                changedPaths
+              );
+              if (items.length === 0) return;
+              setSavingNationRam(true);
+              try {
+                const res = await bridgeApi.ramEntityBatch({
+                  entityKind: "nation",
+                  items,
+                });
+                if (res.ok) {
+                  onToast?.(
+                    `⚡ Đã lưu Quốc gia Nam & Nữ (${res.elapsedMs}ms RAM)`,
+                    `Đã ghi ${res.applied} trường thành công`,
+                    "success"
+                  );
+                  await loadNationRamData();
+                } else {
+                  onToast?.(
+                    "Không thể lưu Quốc gia qua RAM",
+                    res.error || "Bridge từ chối ghi",
+                    "error"
+                  );
+                }
+              } catch (err) {
+                onToast?.(
+                  "Lỗi lưu Quốc gia RAM",
+                  err instanceof Error ? err.message : String(err),
+                  "error"
+                );
+              } finally {
+                setSavingNationRam(false);
+              }
+            }}
+          />
+        )
+      ) : activeTabObj.key === "stats" && isPlayer && onLoadPersonStats && !isSearching ? (
         <SeasonStatsPanel
           entityRefKey={entity.refKey}
           entityName={entity.name}
@@ -8218,6 +8854,14 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
+                  onClick={() => setShowEditHistoryModal(true)}
+                  title="Mở bảng đối chiếu 2 cột: Đã áp dụng (Hoàn tác) vs Chờ ghi (Hủy)"
+                  className="btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-[12px] cursor-pointer"
+                >
+                  <History className="w-3 h-3" /> Lịch sử 2 cột
+                </button>
+                <button
+                  type="button"
                   disabled={applying}
                   onClick={onDiscardDrafts}
                   className="btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-[12px] cursor-pointer disabled:opacity-45"
@@ -9337,6 +9981,38 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
           </div>
         </div>
       )}
+
+      {/* =================================================================
+          EDIT HISTORY 2-COLUMN SPLIT MODAL (Applied Undo vs Pending Discard)
+         ================================================================= */}
+      <EditHistorySplitPanel
+        mode="modal"
+        open={showEditHistoryModal}
+        onClose={() => setShowEditHistoryModal(false)}
+        dark={dark}
+        entityName={entity.name}
+        appliedEntries={vaultRecordsToAppliedEntries(
+          Object.values(entityVaultMap)
+        )}
+        pendingEntries={draftsToPendingEntries(entity.fields, drafts, currencySymbol)}
+        undoingId={undoingHistoryId}
+        applying={applying}
+        onUndoApplied={async (entry) => {
+          const rec = Object.values(entityVaultMap).find((r) => r.id === entry.id);
+          if (!rec) return;
+          setUndoingHistoryId(entry.id);
+          try {
+            await onRestoreField(rec);
+          } finally {
+            setUndoingHistoryId(null);
+          }
+        }}
+        onDiscardPending={onDiscardSingleDraft}
+        onApplyAllPending={async () => {
+          await onApplyBatch();
+        }}
+        onDiscardAllPending={onDiscardDrafts}
+      />
 
       {/* =================================================================
           SIMILAR PLAYERS MODAL ("Tìm truyền nhân / Bản sao" — Portal)

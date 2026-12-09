@@ -135,6 +135,9 @@ export interface SquadViewProps {
   ) => Promise<void>;
   initialStaffMode?: "list" | "optimizer";
   onStaffViewModeChange?: (mode: "list" | "optimizer") => void;
+  onAddPlayersToBasket?: (players: SquadPlayer[]) => void;
+  onOpenBulkEditPlayers?: (players: SquadPlayer[]) => void;
+  onOpenTemplateEditor?: () => void;
 }
 
 type PlayerColId =
@@ -1063,6 +1066,8 @@ export const SquadView: React.FC<SquadViewProps> = ({
   onOptimizeAllWeakCoaches,
   initialStaffMode,
   onStaffViewModeChange,
+  onAddPlayersToBasket,
+  onOpenBulkEditPlayers,
 }) => {
   const playerSort = usePersistedMultiSort<SortKey>({
     storageKey: "fm27.sort.squad.players.v1",
@@ -5822,6 +5827,37 @@ export const SquadView: React.FC<SquadViewProps> = ({
                 )}
 
                 {/* Compare Button (exact 2 selected; tooltip on 3+) */}
+                {onOpenBulkEditPlayers && (
+                  <button
+                    type="button"
+                    disabled={massDisabled}
+                    onClick={() => {
+                      setActivePlayerDockMenu(null);
+                      onOpenBulkEditPlayers(selectedPlayers);
+                    }}
+                    title="Mở Bulk Edit Studio (Sửa chỉ số chọn lọc, Clone từ cầu thủ khác, Áp dụng Mẫu)"
+                    className="bg-accent-soft text-accent inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[9px] text-[12px] font-bold whitespace-nowrap cursor-pointer disabled:opacity-50"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                    <span>Sửa nâng cao</span>
+                  </button>
+                )}
+
+                {onAddPlayersToBasket && (
+                  <button
+                    type="button"
+                    disabled={massDisabled}
+                    onClick={() => {
+                      setActivePlayerDockMenu(null);
+                      onAddPlayersToBasket(selectedPlayers);
+                    }}
+                    title="Thêm các cầu thủ đang chọn vào Giỏ xuyên tìm kiếm (Selected Basket)"
+                    className="btn-tonal inline-flex items-center gap-1 h-8 px-2.5 rounded-[9px] text-[12px] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50"
+                  >
+                    <span>+ Giỏ</span>
+                  </button>
+                )}
+
                 {selectedPlayers.length >= 2 && (
                   <button
                     type="button"

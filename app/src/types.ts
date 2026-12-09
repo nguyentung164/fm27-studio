@@ -179,6 +179,8 @@ export interface SquadPlayer {
   isLoanIn?: boolean;
   reputation?: number;
   isGoalkeeper?: boolean;
+  isNewgen?: boolean;
+  isFemale?: boolean;
 }
 
 export interface TeamSummary {
@@ -375,6 +377,7 @@ export interface ScanItem {
   professionalism?: number;
   contractExpiry?: string;
   isFemale?: boolean;
+  isNewgen?: boolean;
   attrValues?: Record<string, number>;
 }
 
@@ -428,6 +431,12 @@ export type RawFieldItem = Omit<
 
 export type RawField = RawFieldItem;
 
+export interface InterestedClubEntry {
+  refKey: string;
+  uid: number;
+  name: string;
+}
+
 export interface EntityResponse {
   kind: EntityKind;
   refKey: string;
@@ -436,6 +445,7 @@ export interface EntityResponse {
   isPlayer?: boolean;
   isStaff?: boolean;
   isFemale?: boolean;
+  isNewgen?: boolean;
   ca?: number;
   pa?: number;
   staffCa?: number;
@@ -446,6 +456,8 @@ export interface EntityResponse {
   balance?: number;
   transferBudget?: number;
   wageBudget?: number;
+  maxEscSlots?: number;
+  interestedClubs?: InterestedClubEntry[];
   fields: FieldItem[];
   tables?: EditorTableSummary[];
   error?: string;
@@ -1258,6 +1270,7 @@ export type TransferActionOp =
   | "remove_transfer_list"
   | "remove_loan_list"
   | "set_for_release"
+  | "release_on_free"
   | "set_dof_renewal"
   | "move_club_squad"
   | "move_to_affiliate"
@@ -1406,4 +1419,138 @@ export interface NativeActionBatchResponse extends ActionResponse {
   scouted?: number;
   failed?: number;
   total?: number;
+}
+
+export interface RamStadiumStandInfo {
+  index: number;
+  id: "north" | "ne" | "east" | "se" | "south" | "sw" | "west" | "nw";
+  label: string;
+  capacity: number;
+  age: number;
+  condition: number;
+  exists: boolean;
+  isSeated: boolean;
+  inUse: boolean;
+  hasTunnel: boolean;
+  hasRoof: boolean;
+  rawFlags: number;
+  editable: boolean;
+}
+
+export interface RamStadiumDetailResponse {
+  ok: boolean;
+  engine?: string;
+  uid: number;
+  dbIndex?: number;
+  name: string;
+  hasStandsData: boolean;
+  metrics?: {
+    capacity: number;
+    seatingCapacity: number;
+    usedCapacity: number;
+    expansionCapacity: number;
+    covered: boolean;
+    undersoilHeating: boolean;
+    retractableRoof: boolean;
+    pitchLengthDm: number;
+    pitchWidthDm: number;
+    intlLengthDm: number;
+    intlWidthDm: number;
+    minLengthDm: number;
+    minWidthDm: number;
+    maxLengthDm: number;
+    maxWidthDm: number;
+    pitchCondition: number;
+    decay: number;
+  };
+  stands: RamStadiumStandInfo[];
+  error?: string;
+}
+
+export interface RamStadiumStandsWriteRequest {
+  uid: number;
+  dbIndex?: number;
+  syncTotalCapacity?: boolean;
+  stands: Array<{
+    id: string;
+    index?: number;
+    capacity?: number;
+    hasRoof?: boolean;
+    isSeated?: boolean;
+    hasTunnel?: boolean;
+  }>;
+}
+
+export interface RamStadiumStandsWriteResponse {
+  ok: boolean;
+  engine?: string;
+  uid?: number;
+  applied?: number;
+  skipped?: number;
+  error?: string;
+}
+
+export type RamClubTeamActionOp =
+  | "inspire_all"
+  | "heal_all"
+  | "unban_all"
+  | "destroy_all"
+  | "max_tactics"
+  | "max_cohesion";
+
+export interface RamClubTeamPlayer {
+  refKey: string;
+  uid: number;
+  name: string;
+  ca: number;
+  pa: number;
+  age: number;
+  position: string;
+  morale: number;
+  sharpness: number;
+  condition: number;
+  fatigue: number;
+  value?: string;
+  wage?: number;
+  isGoalkeeper: boolean;
+  isFemale: boolean;
+  isNewgen: boolean;
+  isCaptain: boolean;
+  isViceCaptain: boolean;
+}
+
+export interface RamClubTeam {
+  id: string;
+  index: number;
+  teamDbIndex: number;
+  uid: number;
+  teamType: number;
+  name: string;
+  category: "senior" | "u21" | "u19" | "women" | "reserves" | "other";
+  isFemale: boolean;
+  reputation: number;
+  familiarity: number | null;
+  cohesion: number | null;
+  players: RamClubTeamPlayer[];
+}
+
+export interface RamClubTeamsResponse {
+  ok: boolean;
+  engine?: string;
+  clubUid: number;
+  clubDbIndex?: number;
+  womenClubUid?: number;
+  elapsedMs?: number;
+  teams: RamClubTeam[];
+  error?: string;
+}
+
+export interface RamClubTeamActionResponse {
+  ok: boolean;
+  engine?: string;
+  action?: string;
+  affected?: number;
+  injuriesCleared?: boolean;
+  teamDbIndex?: number;
+  error?: string;
 }

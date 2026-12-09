@@ -45,7 +45,9 @@ namespace FM27StudioBridge
             "ram_circuit_breaker", "cooperative_cancel", "bridge_logs",
             "fortress_safety", "read_only_lock", "ram_write_killswitch",
             "save_guid_write_guard", "csrf_origin_guard",
-            "native_read_gate", "bindable_window_throttle"
+            "native_read_gate", "bindable_window_throttle",
+            "ram_stadium_stands", "ram_club_teams", "nation_dual_football",
+            "person_newgen", "person_interested_clubs", "release_on_free"
         };
         private const long MaxLogFileBytes = 2L * 1024L * 1024L;
         internal static ManualLogSource Logger;
@@ -1778,6 +1780,7 @@ namespace FM27StudioBridge
         public int? ContractExpiringMonths;
         public string Nationality = "";
         public string Gender = ""; // "" | "male" | "female"
+        public string Newgen = ""; // "" | "only" | "exclude"
         public long? MinConsistency;
         public long? MinImportantMatches;
         public long? MinProfessionalism;
@@ -1937,12 +1940,26 @@ namespace FM27StudioBridge
             long consistency,
             long importantMatches,
             long professionalism,
-            long injuryProneness)
+            long injuryProneness,
+            bool isNewgen = false)
         {
             if (!MatchesPerson(f, dbIdx, uid, name, ca, pa, age, position, nationality, isPlayer, isNonPlayer, isUnemployed, isGoalkeeper))
                 return false;
 
             if (f == null) return true;
+
+            if (!string.IsNullOrEmpty(f.Newgen))
+            {
+                string ng = f.Newgen.Trim().ToLowerInvariant();
+                if (ng == "only" || ng == "true" || ng == "1")
+                {
+                    if (!isNewgen) return false;
+                }
+                else if (ng == "exclude" || ng == "false" || ng == "0" || ng == "real")
+                {
+                    if (isNewgen) return false;
+                }
+            }
 
             long effPa = EffectivePotential(pa);
             if (f.MinGap.HasValue && (effPa - ca) < f.MinGap.Value) return false;
@@ -5997,6 +6014,8 @@ namespace FM27StudioBridge
                 case "/api/club/extras":
                 case "/api/ram/tables/status":
                 case "/api/ram/entity/search":
+                case "/api/ram/stadium/detail":
+                case "/api/ram/club/teams":
                     return true;
                 default:
                     return false;
@@ -6031,6 +6050,8 @@ namespace FM27StudioBridge
                 case "/api/interactions/action":
                 case "/api/scouting/action":
                 case "/api/world/action":
+                case "/api/ram/stadium/stands":
+                case "/api/ram/club/team/action":
                     return true;
                 default:
                     return false;
@@ -8959,6 +8980,7 @@ namespace FM27StudioBridge
                 "IsInjured", "SuspensionsCount",
                 "ContextContractWeeklyWage", "TransferValueRange",
                 "IsLoanIn", "PlayerWorldReputation", "IsGoalkeeper",
+                "Regenerated", "IsPersonFemale",
                 "FullContract", "CurrentInjury"
             };
 
@@ -9019,6 +9041,8 @@ namespace FM27StudioBridge
                         bool isLoanIn = TvToBool(vals.GetValueOrDefault("IsLoanIn"));
                         long reputation = TvToLongOrDyn(vals.GetValueOrDefault("PlayerWorldReputation")) ?? 0;
                         bool isGoalkeeper = TvToBool(vals.GetValueOrDefault("IsGoalkeeper"));
+                        bool isNewgen = TvToBool(vals.GetValueOrDefault("Regenerated"));
+                        bool isFemale = TvToBool(vals.GetValueOrDefault("IsPersonFemale"));
 
                         var contractRef = vals.GetValueOrDefault("FullContract")?.Get()?.TryCast<InteropReference>();
 
@@ -9078,7 +9102,9 @@ namespace FM27StudioBridge
                             sb.Append($"\"contractExpiry\":{MiniJson.Esc(contractExpiry ?? "")},");
                             sb.Append($"\"isLoanIn\":{(isLoanIn ? "true" : "false")},");
                             sb.Append($"\"reputation\":{MiniJson.Num(reputation)},");
-                            sb.Append($"\"isGoalkeeper\":{(isGoalkeeper ? "true" : "false")}");
+                            sb.Append($"\"isGoalkeeper\":{(isGoalkeeper ? "true" : "false")},");
+                            sb.Append($"\"isNewgen\":{(isNewgen ? "true" : "false")},");
+                            sb.Append($"\"isFemale\":{(isFemale ? "true" : "false")}");
                             sb.Append("}");
                             items[idx] = sb.ToString();
                             finishIfDone();
@@ -9942,7 +9968,7 @@ namespace FM27StudioBridge
             "NonPlayerCurrentAbility", "NonPlayerPotentialAbility",
             "Age", "PositionCombinedString", "NaturalPositionShortString",
             "NationalityText", "NationalitiesText",
-            "IsPlayer", "IsNonPlayer", "IsUnemployed", "IsInjured", "IsGoalkeeper", "IsPersonFemale",
+            "IsPlayer", "IsNonPlayer", "IsUnemployed", "IsInjured", "IsGoalkeeper", "IsPersonFemale", "Regenerated",
             "TransferValueRange", "ContextContractWeeklyWage",
             "PlayerWorldReputation", "NonPlayerWorldReputation",
             "Personality", "Consistency", "ImportantMatches",
@@ -10014,6 +10040,7 @@ namespace FM27StudioBridge
                         bool isInjured = TvToBool(vals.GetValueOrDefault("IsInjured"));
                         bool isGk = TvToBool(vals.GetValueOrDefault("IsGoalkeeper"));
                         bool isFemale = TvToBool(vals.GetValueOrDefault("IsPersonFemale"));
+                        bool isNewgen = TvToBool(vals.GetValueOrDefault("Regenerated"));
 
                         long wage = TvToLongOrDyn(vals.GetValueOrDefault("ContextContractWeeklyWage")) ?? 0;
                         // FM27 returns sentinel 108 (>20) on non-player Consistency/ImportantMatches/InjuryProneness.
@@ -10025,7 +10052,7 @@ namespace FM27StudioBridge
                         if (!ScoutFilterHelper.MatchesPersonExtended(
                             filter, dbIdx, uid, name, effCa, effPa, age, pos, nat, natsAll,
                             isPlayer, isNonPlayer, isUnemployed, isGk, isFemale,
-                            wage, consistency, impMatches, prof, injProne))
+                            wage, consistency, impMatches, prof, injProne, isNewgen))
                         {
                             return;
                         }
@@ -10063,6 +10090,7 @@ namespace FM27StudioBridge
                             sb.Append($"\"isInjured\":{(isInjured ? "true" : "false")},");
                             sb.Append($"\"isGoalkeeper\":{(isGk ? "true" : "false")},");
                             sb.Append($"\"isFemale\":{(isFemale ? "true" : "false")},");
+                            sb.Append($"\"isNewgen\":{(isNewgen ? "true" : "false")},");
                             sb.Append($"\"value\":{MiniJson.Esc(valRange)},");
                             sb.Append($"\"wage\":{MiniJson.Num(wage)},");
                             sb.Append($"\"contractExpiry\":{MiniJson.Esc(contractExpiry ?? "")},");
@@ -12553,7 +12581,7 @@ namespace FM27StudioBridge
                     switch (cat)
                     {
                         case EntityCategory.Club:
-                            metaProps = new List<string> { "UniqueId", "Name", "Reputation", "OverallBalance", "TransferBudget", "WageBudget", "IsWomenFootballRelated", "Gender", "Editor" };
+                            metaProps = new List<string> { "UniqueId", "Name", "Reputation", "OverallBalance", "TransferBudget", "WageBudget", "IsWomenFootballRelated", "Gender", "MaxEscSlots", "Editor" };
                             break;
                         case EntityCategory.Competition:
                         case EntityCategory.NationalTeam:
@@ -12564,7 +12592,7 @@ namespace FM27StudioBridge
                             metaProps = new List<string> { "UniqueId", "Name", "Editor" };
                             break;
                         case EntityCategory.Person:
-                            metaProps = new List<string> { "UniqueId", "Name", "NameSortOrder", "PlayerCurrentAbility", "PlayerPotentialAbility", "NonPlayerCurrentAbility", "NonPlayerPotentialAbility", "Height", "SquadNumber", "IsPersonFemale", "Gender", "Editor" };
+                            metaProps = new List<string> { "UniqueId", "Name", "NameSortOrder", "PlayerCurrentAbility", "PlayerPotentialAbility", "NonPlayerCurrentAbility", "NonPlayerPotentialAbility", "Height", "SquadNumber", "IsPersonFemale", "Gender", "Regenerated", "InterestedClubs", "Editor" };
                             break;
                         default:
                             metaProps = new List<string> { "UniqueId", "Name", "Editor" };
@@ -12718,9 +12746,72 @@ namespace FM27StudioBridge
                                             Action finalizeAndEmit = () =>
                                             {
                                                 if (isAborted()) { onDone("{\"error\":\"Entity load aborted\"}"); return; }
+
+                                                // Lightweight [NO CTX] InterestedClubs hydration for Person entities (0ms when empty!)
+                                                if (cat == EntityCategory.Person && metaVals.TryGetValue("InterestedClubs", out var icTv))
+                                                {
+                                                    var icList = TryGetTypedList(icTv);
+                                                    if (icList != null && icList.Count > 0)
+                                                    {
+                                                        int icCount = Math.Min(icList.Count, 12);
+                                                        var icRefs = new List<InteropReference>(icCount);
+                                                        for (int ci = 0; ci < icCount; ci++)
+                                                        {
+                                                            InteropReference cr = null;
+                                                            try { cr = icList[ci]?.Get()?.TryCast<InteropReference>(); } catch { }
+                                                            if (cr != null) icRefs.Add(cr);
+                                                        }
+                                                        if (icRefs.Count > 0)
+                                                        {
+                                                            var resolvedClubs = new List<(string refKey, long uid, string name)>(icRefs.Count);
+                                                            var icLock = new object();
+                                                            var icProps = new List<string> { "UniqueId", "Name" };
+                                                            BoundedAsyncWindow.Run(
+                                                                icRefs.Count,
+                                                                6,
+                                                                (idx, finishSlot) =>
+                                                                {
+                                                                    var cr = icRefs[idx];
+                                                                    BindObjProps(cr, icProps, 250, false, (cv, _) =>
+                                                                    {
+                                                                        try
+                                                                        {
+                                                                            long cUid = TvToLong(cv.GetValueOrDefault("UniqueId")) ?? 0;
+                                                                            string cName = TvToStr(cv.GetValueOrDefault("Name"));
+                                                                            int cDbIdx = ExtractCategoryDbIndex(cr, EntityCategory.Club);
+                                                                            if (!string.IsNullOrEmpty(cName))
+                                                                            {
+                                                                                string cRefKey = RefKeyHelper.BuildRefKey(EntityCategory.Club, cUid, cDbIdx);
+                                                                                CacheEntity(cRefKey, cr);
+                                                                                if (cUid > 0) CacheEntity($"c_{MiniJson.Num(cUid)}", cr);
+                                                                                lock (icLock) resolvedClubs.Add((cRefKey, cUid, cName));
+                                                                            }
+                                                                        }
+                                                                        catch { }
+                                                                        finishSlot();
+                                                                    });
+                                                                },
+                                                                () =>
+                                                                {
+                                                                    if (isAborted()) { onDone("{\"error\":\"Entity load aborted\"}"); return; }
+                                                                    try
+                                                                    {
+                                                                        EmitEntityJson(ownerRef, cat, target, refKey, metaVals, session, loadSaveGen, multiGroup, allRecords, allTables, isAborted, onSessionCommitted, onDone, resolvedClubs);
+                                                                    }
+                                                                    catch (Exception ex)
+                                                                    {
+                                                                        Plugin.WriteLog("EmitEntityJson error: " + ex);
+                                                                        onDone($"{{\"error\":{MiniJson.Esc(ex.Message)}}}");
+                                                                    }
+                                                                });
+                                                            return;
+                                                        }
+                                                    }
+                                                }
+
                                                 try
                                                 {
-                                                    EmitEntityJson(ownerRef, cat, target, refKey, metaVals, session, loadSaveGen, multiGroup, allRecords, allTables, isAborted, onSessionCommitted, onDone);
+                                                    EmitEntityJson(ownerRef, cat, target, refKey, metaVals, session, loadSaveGen, multiGroup, allRecords, allTables, isAborted, onSessionCommitted, onDone, null);
                                                 }
                                                 catch (Exception ex)
                                                 {
@@ -14022,7 +14113,8 @@ namespace FM27StudioBridge
             ConcurrentBag<TableRecord> tablesBag,
             Func<bool> isAborted,
             Action<EntitySession> onSessionCommitted,
-            Action<string> onDone)
+            Action<string> onDone,
+            List<(string refKey, long uid, string name)> interestedClubs = null)
         {
             if (session.IsDisposed || isAborted() || Volatile.Read(ref _saveGeneration) != loadSaveGen)
             {
@@ -14095,6 +14187,9 @@ namespace FM27StudioBridge
                 sb.Append($"\"balance\":{MiniJson.Num(TvToLongOrDyn(meta.GetValueOrDefault("OverallBalance")) ?? 0)},");
                 sb.Append($"\"transferBudget\":{MiniJson.Num(TvToLongOrDyn(meta.GetValueOrDefault("TransferBudget")) ?? 0)},");
                 sb.Append($"\"wageBudget\":{MiniJson.Num(TvToLongOrDyn(meta.GetValueOrDefault("WageBudget")) ?? 0)},");
+                long? maxEsc = TvToLongOrDyn(meta.GetValueOrDefault("MaxEscSlots"));
+                if (maxEsc.HasValue && maxEsc.Value >= 0)
+                    sb.Append($"\"maxEscSlots\":{MiniJson.Num(maxEsc.Value)},");
             }
             else if (cat == EntityCategory.Competition || cat == EntityCategory.Nation || cat == EntityCategory.NationalTeam)
             {
@@ -14108,14 +14203,27 @@ namespace FM27StudioBridge
                 long npa = TvToLong(meta.GetValueOrDefault("NonPlayerPotentialAbility")) ?? 0;
                 bool isPlayer = IsPlayerAbilities(pca, ppa);
                 bool isStaff = GameToolsHelper.HasStaffAbilities(nca, npa);
+                bool isNewgen = TvToBool(meta.GetValueOrDefault("Regenerated"));
                 sb.Append($"\"isPlayer\":{(isPlayer ? "true" : "false")},");
                 sb.Append($"\"isStaff\":{(isStaff ? "true" : "false")},");
+                sb.Append($"\"isNewgen\":{(isNewgen ? "true" : "false")},");
                 sb.Append($"\"ca\":{MiniJson.Num(isPlayer ? pca : nca)},");
                 sb.Append($"\"pa\":{MiniJson.Num(isPlayer ? ppa : npa)},");
                 sb.Append($"\"staffCa\":{MiniJson.Num(nca)},");
                 sb.Append($"\"staffPa\":{MiniJson.Num(npa)},");
                 sb.Append($"\"height\":{MiniJson.Num(TvToLongOrDyn(meta.GetValueOrDefault("Height")) ?? 0)},");
                 sb.Append($"\"squadNumber\":{MiniJson.Num(TvToLong(meta.GetValueOrDefault("SquadNumber")) ?? 0)},");
+                if (interestedClubs != null && interestedClubs.Count > 0)
+                {
+                    sb.Append("\"interestedClubs\":[");
+                    for (int ic = 0; ic < interestedClubs.Count; ic++)
+                    {
+                        if (ic > 0) sb.Append(",");
+                        var c = interestedClubs[ic];
+                        sb.Append($"{{\"refKey\":{MiniJson.Esc(c.refKey)},\"uid\":{MiniJson.Num(c.uid)},\"name\":{MiniJson.Esc(c.name)}}}");
+                    }
+                    sb.Append("],");
+                }
             }
 
             sb.Append("\"fields\":[");
@@ -20323,6 +20431,7 @@ namespace FM27StudioBridge
                 ContractExpiringMonths = ScoutFilterHelper.ParseOptionalPositiveInt(qs?["contractExpiringMonths"]),
                 Nationality = (qs?["nationality"] ?? "").Trim(),
                 Gender = (qs?["gender"] ?? "").Trim().ToLowerInvariant(),
+                Newgen = (qs?["newgen"] ?? "").Trim().ToLowerInvariant(),
                 MinConsistency = ScoutFilterHelper.ParseOptionalLong(qs?["minConsistency"]),
                 MinImportantMatches = ScoutFilterHelper.ParseOptionalLong(qs?["minImportantMatches"]),
                 MinProfessionalism = ScoutFilterHelper.ParseOptionalLong(qs?["minProfessionalism"]),
@@ -20638,6 +20747,22 @@ namespace FM27StudioBridge
                                     break;
                                 case "/api/ram/person/extended":
                                     HandleRamPersonExtended(body, done);
+                                    break;
+                                case "/api/ram/stadium/detail":
+                                    long stadUid = long.TryParse(qs["uid"], NumberStyles.Integer, CultureInfo.InvariantCulture, out long su) ? su : 0L;
+                                    int stadDbIdx = int.TryParse(qs["dbIndex"] ?? qs["dbIdx"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int sdi) ? sdi : -1;
+                                    HandleRamStadiumDetail(stadUid, stadDbIdx, done);
+                                    break;
+                                case "/api/ram/stadium/stands":
+                                    HandleRamStadiumStands(body, done);
+                                    break;
+                                case "/api/ram/club/teams":
+                                    long ctUid = long.TryParse(qs["uid"] ?? qs["clubUid"], NumberStyles.Integer, CultureInfo.InvariantCulture, out long ctu) ? ctu : 0L;
+                                    int ctDbIdx = int.TryParse(qs["dbIndex"] ?? qs["dbIdx"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int ctdi) ? ctdi : -1;
+                                    HandleRamClubTeams(ctUid, ctDbIdx, qs["clubRefKey"] ?? qs["refKey"], done);
+                                    break;
+                                case "/api/ram/club/team/action":
+                                    HandleRamClubTeamAction(body, done);
                                     break;
                                 case "/api/transfers/action":
                                     HandleTransferAction(body, done);

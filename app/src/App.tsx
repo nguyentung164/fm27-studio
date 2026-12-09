@@ -75,8 +75,19 @@ import type {
 } from "./components/ChangeConfirmModal";
 import { DashboardView } from "./components/DashboardView";
 import { TitlebarQuickSearch } from "./components/TitlebarQuickSearch";
-import { ClubCrest, GameAvatar } from "./components/GameAvatar";
+import { GameAvatar, ClubCrest } from "./components/GameAvatar";
+import { EntityTabBar } from "./components/EntityTabBar";
 import { ViewErrorBoundary } from "./components/ViewErrorBoundary";
+import {
+  useEntityTabs,
+  useSelectedPlayersBasket,
+} from "./utils/entityTabs";
+import {
+  extractTemplateFromEntity,
+  upsertPlayerTemplate,
+  type PlayerTemplate,
+} from "./utils/playerTemplates";
+import type { BulkEditTargetPlayer } from "./components/BulkEditStudioModal";
 import { useAnalyticsCache } from "./hooks/useAnalyticsCache";
 import { useToastQueue } from "./hooks/useToastQueue";
 import type { BargainMode } from "./utils/bargains";
@@ -275,6 +286,16 @@ const TacticalFitView = lazy(() =>
 );
 const VaultView = lazy(() =>
   import("./components/VaultView").then((m) => ({ default: m.VaultView }))
+);
+const BulkEditStudioModal = lazy(() =>
+  import("./components/BulkEditStudioModal").then((m) => ({
+    default: m.BulkEditStudioModal,
+  }))
+);
+const TemplateEditorModal = lazy(() =>
+  import("./components/TemplateEditorModal").then((m) => ({
+    default: m.TemplateEditorModal,
+  }))
 );
 
 const APP_VERSION =
@@ -668,6 +689,64 @@ export default function App() {
   >([]);
   const [changeConfirm, setChangeConfirm] =
     useState<ChangeConfirmRequest | null>(null);
+
+  // Multi-Tab Entity Workspace + Cross-Search Selected Basket + Bulk/Template Studio Modals
+  const entityTabs = useEntityTabs();
+  const selectedBasket = useSelectedPlayersBasket();
+  const [bulkStudioOpen, setBulkStudioOpen] = useState(false);
+  const [bulkStudioOverrideTargets, setBulkStudioOverrideTargets] = useState<
+    BulkEditTargetPlayer[] | null
+  >(null);
+  const [templateModalOpen, setTemplateModalOpen] = useState(false);
+  const [templateInitial, setTemplateInitial] = useState<PlayerTemplate | null>(
+    null
+  );
+
+  // Keep EntityTabBar synced whenever an entity finishes loading into the editor
+  useEffect(() => {
+    if (!entity || !entity.refKey) return;
+    entityTabs.openTab({
+      refKey: entity.refKey,
+      uid: entity.uid,
+      name: entity.name,
+      kind: entity.kind,
+      isFemale: entity.isFemale,
+      ca: entity.ca,
+      pa: entity.pa,
+    });
+  }, [
+    entity?.refKey,
+    entity?.uid,
+    entity?.name,
+    entity?.kind,
+    entity?.isFemale,
+    entity?.ca,
+    entity?.pa,
+    entityTabs.openTab,
+  ]);
+
+  const dirtyEntityTabRefKeys = useMemo(() => {
+    const s = new Set<string>();
+    if (entity?.refKey && Object.keys(drafts).length > 0) {
+      s.add(entity.refKey);
+    }
+    return s;
+  }, [entity?.refKey, drafts]);
+
+  const effectiveBulkTargets = useMemo<BulkEditTargetPlayer[]>(() => {
+    if (bulkStudioOverrideTargets && bulkStudioOverrideTargets.length > 0) {
+      return bulkStudioOverrideTargets;
+    }
+    return selectedBasket.items.map((p) => ({
+      refKey: p.refKey,
+      uid: p.uid,
+      name: p.name,
+      position: p.position,
+      ca: p.ca,
+      pa: p.pa,
+      isFemale: p.isFemale,
+    }));
+  }, [bulkStudioOverrideTargets, selectedBasket.items]);
 
   // Persistent Stores (Presets, Vault, Action Log, Freezes)
   const [presets, setPresets] = useState<PresetItem[]>([]);
@@ -13018,6 +13097,71 @@ export default function App() {
             resetKey={tab}
           >
           <div key={tab} className="animate-enter max-w-[1280px] mx-auto">
+            {(tab === "editor" ||
+              tab === "club" ||
+              tab === "manager" ||
+              tab === "database" ||
+              tab === "squad") &&
+              (entityTabs.tabs.length > 0 || selectedBasket.count > 0) && (
+                <EntityTabBar
+                  tabs={entityTabs.tabs}
+                  activeRefKey={
+                    tab === "editor" || tab === "club" || tab === "manager"
+                      ? entity?.refKey ?? entityTabs.activeRefKey
+                      : null
+                  }
+                  showResultsTab
+                  resultsLabel="Database"
+                  resultsActive={tab === "database"}
+                  onSelectResults={() => setTab("database")}
+                  dirtyRefKeys={dirtyEntityTabRefKeys}
+                  selectedCount={selectedBasket.count}
+                  onOpenSelectedBasket={() => {
+                    setBulkStudioOverrideTargets(null);
+                    setBulkStudioOpen(true);
+                  }}
+                  onSelectTab={(refKey) => {
+                    const targetTab = entityTabs.tabs.find((t) => t.refKey === refKey);
+                    entityTabs.selectTab(refKey);
+                    if (targetTab) {
+                      void handleOpenRef(
+                        targetTab.refKey,
+                        targetTab.kind,
+                        targetTab.name,
+                        targetTab.uid
+                      );
+                    }
+                  }}
+                  onCloseTab={(refKey) => {
+                    const nextKey = entityTabs.closeTab(refKey);
+                    if (entity?.refKey === refKey) {
+                      if (nextKey) {
+                        const nextTab = entityTabs.tabs.find((t) => t.refKey === nextKey);
+                        if (nextTab) {
+                          void handleOpenRef(
+                            nextTab.refKey,
+                            nextTab.kind,
+                            nextTab.name,
+                            nextTab.uid
+                          );
+                        }
+                      } else if (tab === "editor") {
+                        setTab("database");
+                      }
+                    }
+                  }}
+                  onCloseOthers={(keepRefKey) => {
+                    entityTabs.closeOthers(keepRefKey);
+                  }}
+                  onCloseAll={() => {
+                    entityTabs.closeAll();
+                    if (tab === "editor") setTab("database");
+                  }}
+                  dark={dark}
+                  className="mb-2.5"
+                />
+              )}
+
             {tab === "dashboard" && (
               <DashboardView
                 status={status}
@@ -13089,6 +13233,45 @@ export default function App() {
                 onComparePlayers={handleComparePlayers}
                 onMassEdit={handleMassEditSquad}
                 onMassEditStaff={handleMassEditStaff}
+                onAddPlayersToBasket={(players) => {
+                  selectedBasket.addMany(
+                    players.map((p) => ({
+                      refKey: p.refKey,
+                      uid: p.uid,
+                      name: p.name,
+                      position: p.position,
+                      club: status?.club?.name,
+                      age: p.age,
+                      ca: p.ca,
+                      pa: p.pa,
+                      isFemale: p.isFemale,
+                      isGoalkeeper: p.isGoalkeeper,
+                    }))
+                  );
+                  pushToast(
+                    "Đã thêm vào Giỏ đã chọn",
+                    `Đã gom ${players.length} cầu thủ từ đội hình vào Giỏ`,
+                    "success"
+                  );
+                }}
+                onOpenBulkEditPlayers={(players) => {
+                  setBulkStudioOverrideTargets(
+                    players.map((p) => ({
+                      refKey: p.refKey,
+                      uid: p.uid,
+                      name: p.name,
+                      position: p.position,
+                      ca: p.ca,
+                      pa: p.pa,
+                      isFemale: p.isFemale,
+                    }))
+                  );
+                  setBulkStudioOpen(true);
+                }}
+                onOpenTemplateEditor={() => {
+                  setTemplateInitial(null);
+                  setTemplateModalOpen(true);
+                }}
                 dark={dark}
               />
             )}
@@ -13213,6 +13396,49 @@ export default function App() {
                 onExportDevSnapshots={handleExportDevSnapshots}
                 onFindSimilarPlayers={handleFindSimilarPlayers}
                 onCompareSimilarPlayer={handleCompareSimilarPlayer}
+                myClubRefKey={status?.club?.uid ? "club" : undefined}
+                myClubName={status?.club?.name}
+                readOnlyMode={readOnlyMode}
+                onToast={pushToast}
+                onOpenTemplateFromEntity={(ent) => {
+                  setTemplateInitial(extractTemplateFromEntity(ent));
+                  setTemplateModalOpen(true);
+                }}
+                selectedBasketRefKeys={selectedBasket.refKeySet}
+                onToggleBasketPlayer={(p) => {
+                  selectedBasket.togglePlayer({
+                    refKey: p.refKey,
+                    uid: p.uid,
+                    name: p.name,
+                    position: p.position,
+                    club: p.clubName,
+                    age: p.age,
+                    ca: p.ca,
+                    pa: p.pa,
+                    isFemale: p.isFemale,
+                  });
+                }}
+                onSelectAllBasketPlayers={(players, selected) => {
+                  if (selected) {
+                    selectedBasket.addMany(
+                      players.map((p) => ({
+                        refKey: p.refKey,
+                        uid: p.uid,
+                        name: p.name,
+                        position: p.position,
+                        club: p.clubName,
+                        age: p.age,
+                        ca: p.ca,
+                        pa: p.pa,
+                        isFemale: p.isFemale,
+                      }))
+                    );
+                  } else {
+                    for (const p of players) {
+                      selectedBasket.removePlayer(p.refKey);
+                    }
+                  }
+                }}
                 dark={dark}
               />
             )}
@@ -13244,6 +13470,44 @@ export default function App() {
                 onOpenRef={handleOpenRef}
                 onLoadViewed={handleLoadViewed}
                 onToast={pushToast}
+                selectedBasketCount={selectedBasket.count}
+                onOpenBasketModal={() => {
+                  setBulkStudioOverrideTargets(null);
+                  setBulkStudioOpen(true);
+                }}
+                onOpenTemplateEditor={() => {
+                  setTemplateInitial(null);
+                  setTemplateModalOpen(true);
+                }}
+                onAddTargetsToBasket={(targets) => {
+                  selectedBasket.addMany(
+                    targets.map((t) => ({
+                      refKey: t.refKey,
+                      uid: t.uid,
+                      name: t.name,
+                      position: t.position,
+                      club: t.clubName,
+                      age: t.age,
+                      ca: t.ca,
+                      pa: t.pa,
+                      isFemale: t.isFemale,
+                    }))
+                  );
+                }}
+                onOpenBulkEditTargets={(targets) => {
+                  setBulkStudioOverrideTargets(
+                    targets.map((t) => ({
+                      refKey: t.refKey,
+                      uid: t.uid,
+                      name: t.name,
+                      position: t.position,
+                      ca: t.ca,
+                      pa: t.pa,
+                      isFemale: t.isFemale,
+                    }))
+                  );
+                  setBulkStudioOpen(true);
+                }}
                 dark={dark}
               />
             )}
@@ -13567,6 +13831,101 @@ export default function App() {
             dark={dark}
             accent={accent}
             onClose={() => setChangeConfirm(null)}
+          />
+        </Suspense>
+      )}
+
+      {/* Bulk Edit Studio Modal (Selective Attributes / Clone from Player / Apply Template) */}
+      {bulkStudioOpen && (
+        <Suspense fallback={null}>
+          <BulkEditStudioModal
+            open={bulkStudioOpen}
+            dark={dark}
+            targets={effectiveBulkTargets}
+            onClose={() => {
+              setBulkStudioOpen(false);
+              setBulkStudioOverrideTargets(null);
+            }}
+            onSearchPlayers={async (q) => {
+              const all = await handleGlobalSearch(q);
+              return all.filter((r) => r.kind === "person");
+            }}
+            onLoadPlayerEntity={async (refKey) => {
+              try {
+                return await bridgeApi.getEntity({ refKey, sections: "all" });
+              } catch {
+                return null;
+              }
+            }}
+            onApplyRamEdits={async (edits, summaryLabel) => {
+              if (readOnlyMode) {
+                pushToast(
+                  "Chế độ Chỉ Đọc đang bật",
+                  "Tắt khóa Chỉ Đọc trước khi ghi hàng loạt.",
+                  "error"
+                );
+                return { ok: false, error: "Chế độ Chỉ Đọc đang bật" };
+              }
+              const res = await bridgeApi.ramDirectBatch(edits);
+              if (res.ok) {
+                pushToast(
+                  `⚡ ${summaryLabel} (${res.elapsedMs ?? 0}ms RAM)`,
+                  `Đã ghi ${res.applied} chỉ số · Bỏ qua ${res.skipped} · Fallback ${res.fallbackNeeded}`,
+                  "success"
+                );
+                if (
+                  entity?.refKey &&
+                  effectiveBulkTargets.some((t) => t.refKey === entity.refKey)
+                ) {
+                  void loadEntityIntoEditor(entityParams, tab, editorInitialSubTab, {
+                    forceReload: true,
+                  });
+                }
+              } else {
+                pushToast(
+                  `Không thể áp dụng: ${summaryLabel}`,
+                  res.error || "Bridge từ chối ghi RAM",
+                  "error"
+                );
+              }
+              return res;
+            }}
+          />
+        </Suspense>
+      )}
+
+      {/* Standalone Player Template Editor Modal */}
+      {templateModalOpen && (
+        <Suspense fallback={null}>
+          <TemplateEditorModal
+            open={templateModalOpen}
+            dark={dark}
+            initialTemplate={templateInitial}
+            onClose={() => {
+              setTemplateModalOpen(false);
+              setTemplateInitial(null);
+            }}
+            onSave={(tpl) => {
+              upsertPlayerTemplate(tpl);
+              setTemplateModalOpen(false);
+              setTemplateInitial(null);
+              pushToast(
+                "Đã lưu Mẫu cầu thủ",
+                `"${tpl.name}" đã sẵn sàng trong Bulk Edit Studio`,
+                "success"
+              );
+            }}
+            onSearchPlayers={async (q) => {
+              const all = await handleGlobalSearch(q);
+              return all.filter((r) => r.kind === "person");
+            }}
+            onLoadPlayerEntity={async (refKey) => {
+              try {
+                return await bridgeApi.getEntity({ refKey, sections: "all" });
+              } catch {
+                return null;
+              }
+            }}
           />
         </Suspense>
       )}

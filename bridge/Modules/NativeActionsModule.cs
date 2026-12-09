@@ -25,6 +25,8 @@ namespace FM27StudioBridge
                 case "remove_transfer_list":
                 case "remove_loan_list":
                 case "set_for_release":
+                case "release_on_free":
+                case "terminate_contract":
                 case "set_dof_renewal":
                 case "move_club_squad":
                 case "move_to_affiliate":
@@ -409,6 +411,8 @@ namespace FM27StudioBridge
                 case "remove_transfer_list": canonicalAct = ActionID.PersonRemovePlayersFromTransferList; break;
                 case "remove_loan_list": canonicalAct = ActionID.PersonRemovePlayersFromLoanList; break;
                 case "set_for_release": canonicalAct = ActionID.SetForReleasePlayer; break;
+                case "release_on_free":
+                case "terminate_contract": canonicalAct = ActionID.PersonTerminateContract; break;
                 case "set_dof_renewal": canonicalAct = ActionID.SetForDofContractRenewalPlayer; break;
                 case "move_club_squad": canonicalAct = ActionID.PersonChangePlayersClubSquad; break;
                 case "move_to_affiliate": canonicalAct = ActionID.PersonMovePlayersToAffiliates; break;

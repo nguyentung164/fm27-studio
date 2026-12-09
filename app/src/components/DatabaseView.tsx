@@ -85,6 +85,20 @@ import {
   type TableColumnDef,
 } from "./TableColumnPicker";
 import { MoneyInput } from "./MoneyInput";
+import { AdvancedSearchModal } from "./AdvancedSearchModal";
+import { TriStateFilterChip } from "./TriStateFilterChip";
+import { matchesTriState, type TriStateValue } from "../utils/entityTabs";
+import {
+  buildScoutParamsFromAdvanced,
+  clearAdvancedSearchFilter,
+  countActiveAdvancedFilters,
+  DEFAULT_ADVANCED_SEARCH_FILTER,
+  isLikelyNewgen,
+  loadAdvancedSearchFilter,
+  matchesAdvancedPlayerFilter,
+  saveAdvancedSearchFilter,
+  type AdvancedSearchFilter,
+} from "../utils/advancedSearch";
 
 export type DatabaseMassEditMode =
   | { type: "boost_ca_pa"; delta: number }
@@ -136,6 +150,35 @@ export interface DatabaseViewProps {
     | { done: number; total: number; currentName: string }
     | { active: boolean; current: number; total: number; label: string }
     | null;
+  selectedBasketCount?: number;
+  onOpenBasketModal?: () => void;
+  onOpenTemplateEditor?: () => void;
+  onAddTargetsToBasket?: (
+    targets: Array<{
+      refKey: string;
+      uid: number;
+      name: string;
+      position?: string;
+      clubName?: string;
+      ca?: number;
+      pa?: number;
+      age?: number;
+      isFemale?: boolean;
+    }>
+  ) => void;
+  onOpenBulkEditTargets?: (
+    targets: Array<{
+      refKey: string;
+      uid: number;
+      name: string;
+      position?: string;
+      clubName?: string;
+      ca?: number;
+      pa?: number;
+      age?: number;
+      isFemale?: boolean;
+    }>
+  ) => void;
 }
 
 type ViewMode = "global" | "scan" | "shortlist";
@@ -1321,6 +1364,11 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   onMassEditTargets,
   massBusy = false,
   massProgress = null,
+  selectedBasketCount = 0,
+  onOpenBasketModal,
+  onOpenTemplateEditor,
+  onAddTargetsToBasket,
+  onOpenBulkEditTargets,
 }) => {
   const initialCached =
     persistedDbUiCache && persistedDbUiCache.saveGuid === saveGuid
@@ -1340,6 +1388,19 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
       ? "scan"
       : viewMode;
   const showModeSwitcher = Boolean(onGlobalSearch || onLoadShortlists);
+
+  // Advanced Search & Tri-State filter state (persisted)
+  const [advModalOpen, setAdvModalOpen] = useState(false);
+  const [advFilter, setAdvFilter] = useState<AdvancedSearchFilter>(() =>
+    loadAdvancedSearchFilter()
+  );
+  const [triFemale, setTriFemale] = useState<TriStateValue>(() => advFilter.female);
+  const [triStaff, setTriStaff] = useState<TriStateValue>(() => advFilter.staff);
+  const [triNewgen, setTriNewgen] = useState<TriStateValue>(() => advFilter.newgen);
+  const activeAdvCount = useMemo(
+    () => countActiveAdvancedFilters(advFilter),
+    [advFilter]
+  );
 
   // Global search state (restored from module cache per saveGuid)
   const [globalQuery, setGlobalQuery] = useState(
@@ -2919,21 +2980,53 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   }, [items, scanKind]);
 
   const filteredItems = useMemo(() => {
-    const genderFiltered =
+    let base =
       scanKind !== "nation" && scoutFilters.gender !== "all"
         ? items.filter((i) => matchesGenderFilter(i, scoutFilters.gender))
         : items;
-    if (chipFilter === "all") return genderFiltered;
-    if (chipFilter === "player") return genderFiltered.filter((i) => i.kind === "player");
-    if (chipFilter === "staff") return genderFiltered.filter((i) => i.kind === "staff");
+
+    if (scanKind === "person") {
+      if (triFemale !== "any") {
+        base = base.filter((i) => matchesTriState(inferIsWomenEntity(i), triFemale));
+      }
+      if (triStaff !== "any") {
+        base = base.filter((i) =>
+          matchesTriState(i.kind === "staff" || Boolean(i.isNonPlayer && !i.isPlayer), triStaff)
+        );
+      }
+      if (triNewgen !== "any") {
+        base = base.filter((i) =>
+          matchesTriState(isLikelyNewgen(i.uid, i.isNewgen), triNewgen)
+        );
+      }
+      if (activeAdvCount > 0 && advFilter.target !== "club") {
+        base = base.filter((i) =>
+          matchesAdvancedPlayerFilter(i as ScanItem & Record<string, unknown>, advFilter)
+        );
+      }
+    }
+
+    if (chipFilter === "all") return base;
+    if (chipFilter === "player") return base.filter((i) => i.kind === "player");
+    if (chipFilter === "staff") return base.filter((i) => i.kind === "staff");
     if (chipFilter === "pa160") {
-      return genderFiltered.filter((i) => effectivePotential(i.pa ?? 0) >= 160);
+      return base.filter((i) => effectivePotential(i.pa ?? 0) >= 160);
     }
     if (chipFilter === "rep7000") {
-      return genderFiltered.filter((i) => (i.reputation ?? 0) >= 7000);
+      return base.filter((i) => (i.reputation ?? 0) >= 7000);
     }
-    return genderFiltered;
-  }, [items, chipFilter, scanKind, scoutFilters.gender]);
+    return base;
+  }, [
+    items,
+    chipFilter,
+    scanKind,
+    scoutFilters.gender,
+    triFemale,
+    triStaff,
+    triNewgen,
+    activeAdvCount,
+    advFilter,
+  ]);
 
   // ---------------- Universal Mass Edit Selection & Presets ----------------
 
@@ -3629,11 +3722,37 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                           enabled={connected}
                         />
                         <span
-                          className="text-[12.5px] font-semibold ink-primary truncate leading-tight group-hover:text-accent transition-colors max-w-[215px]"
+                          className={`text-[11px] font-bold shrink-0 leading-none ${
+                            inferIsWomenEntity(it)
+                              ? dark
+                                ? "text-pink-400"
+                                : "text-pink-600"
+                              : dark
+                              ? "text-sky-400/80"
+                              : "text-sky-600/80"
+                          }`}
+                          title={inferIsWomenEntity(it) ? "Nữ (♀)" : "Nam (♂)"}
+                        >
+                          {inferIsWomenEntity(it) ? "♀" : "♂"}
+                        </span>
+                        <span
+                          className="text-[12.5px] font-semibold ink-primary truncate leading-tight group-hover:text-accent transition-colors max-w-[205px]"
                           title={it.name}
                         >
                           {it.name}
                         </span>
+                        {isLikelyNewgen(it.uid, it.isNewgen) && (
+                          <span
+                            title="Cầu thủ/Nhân sự Newgen (Regenerated)"
+                            className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-bold leading-none shrink-0 whitespace-nowrap ${
+                              dark
+                                ? "bg-indigo-500/18 text-indigo-300"
+                                : "bg-indigo-500/14 text-indigo-700"
+                            }`}
+                          >
+                            NG
+                          </span>
+                        )}
                         {isStaff && (
                           <span
                             className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-bold leading-none shrink-0 whitespace-nowrap ${
@@ -4471,19 +4590,99 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
           )}
         </div>
 
-        <span className="text-[11px] ink-muted hidden sm:inline tabular-nums whitespace-nowrap">
-          {effectiveMode === "global"
-            ? globalResults.length > 0
-              ? `${filteredGlobalResults.length} kết quả toàn cầu`
-              : "Tìm tức thì toàn bộ Database"
-            : effectiveMode === "shortlist"
-            ? shortlistItems.length > 0
-              ? `${filteredShortlistItems.length} bản ghi Shortlist`
-              : "Đồng bộ Shortlist từ FM27"
-            : items.length > 0
-            ? `${filteredItems.length} bản ghi đang hiển thị`
-            : "Quét & lọc Genie Scout Pro"}
-        </span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {effectiveMode === "scan" && scanKind === "person" && (
+            <div className="flex flex-wrap items-center gap-1">
+              <TriStateFilterChip
+                label="Nữ"
+                value={triFemale}
+                onChange={(next) => {
+                  setTriFemale(next);
+                  setAdvFilter((prev) => {
+                    const updated = { ...prev, female: next };
+                    saveAdvancedSearchFilter(updated);
+                    return updated;
+                  });
+                }}
+                dark={dark}
+              />
+              <TriStateFilterChip
+                label="Nhân sự"
+                value={triStaff}
+                onChange={(next) => {
+                  setTriStaff(next);
+                  setAdvFilter((prev) => {
+                    const updated = { ...prev, staff: next };
+                    saveAdvancedSearchFilter(updated);
+                    return updated;
+                  });
+                }}
+                dark={dark}
+              />
+              <TriStateFilterChip
+                label="Newgen"
+                value={triNewgen}
+                onChange={(next) => {
+                  setTriNewgen(next);
+                  setAdvFilter((prev) => {
+                    const updated = { ...prev, newgen: next };
+                    saveAdvancedSearchFilter(updated);
+                    return updated;
+                  });
+                }}
+                dark={dark}
+              />
+            </div>
+          )}
+
+          <button
+            type="button"
+            disabled={!connected}
+            onClick={() => setAdvModalOpen(true)}
+            title="Bộ lọc tìm kiếm nâng cao (14 vị trí sân mini, chân thuận, chiều cao, chỉ số chi tiết, Traits, Newgen...)"
+            className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-45 ${
+              activeAdvCount > 0
+                ? "bg-accent-soft text-accent"
+                : "btn-tonal ink-secondary hover:ink-primary"
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+            <span>Lọc nâng cao</span>
+            {activeAdvCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full bg-accent text-[var(--accent-fg)] text-[9.5px] font-extrabold leading-none tabular-nums">
+                {activeAdvCount}
+              </span>
+            )}
+          </button>
+
+          {onOpenBasketModal && (
+            <button
+              type="button"
+              onClick={onOpenBasketModal}
+              title="Mở Giỏ cầu thủ đã gom xuyên tìm kiếm để Sửa hàng loạt / Nhân bản / Áp dụng Mẫu"
+              className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                selectedBasketCount > 0
+                  ? "bg-accent-soft text-accent"
+                  : "btn-tonal ink-secondary hover:ink-primary"
+              }`}
+            >
+              <Check className="w-3.5 h-3.5 shrink-0" />
+              <span>Đã chọn ({selectedBasketCount})</span>
+            </button>
+          )}
+
+          {onOpenTemplateEditor && (
+            <button
+              type="button"
+              onClick={onOpenTemplateEditor}
+              title="Mở Trình biên tập Mẫu cầu thủ (Template Editor)"
+              className="btn-tonal inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] font-semibold ink-secondary hover:ink-primary cursor-pointer whitespace-nowrap"
+            >
+              <Wand2 className="w-3.5 h-3.5 shrink-0 text-accent" />
+              <span>Mẫu cầu thủ</span>
+            </button>
+          )}
+        </div>
       </header>
 
       {/* Compact Search & Category Strip */}
@@ -6550,6 +6749,55 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                   ) : (
                     /* -------- Person (Player / Staff) Grouped Mass Edit Dropdowns -------- */
                     <>
+                      {onAddTargetsToBasket && (
+                        <button
+                          type="button"
+                          disabled={massDisabled}
+                          title="Gom các cầu thủ đang chọn vào Giỏ xuyên tìm kiếm (Selected Basket)"
+                          onClick={() => {
+                            const mapped = selectedTargets.map((t) => ({
+                              refKey: t.refKey,
+                              uid: t.uid ?? 0,
+                              name: t.name,
+                              ca: t.ca,
+                              pa: t.pa,
+                            }));
+                            onAddTargetsToBasket(mapped);
+                            onToast(
+                              "Đã thêm vào Giỏ đã chọn",
+                              `Đã gom ${mapped.length} cầu thủ vào Giỏ xuyên tìm kiếm`,
+                              "success"
+                            );
+                          }}
+                          className="btn-tonal inline-flex items-center gap-1 h-8 px-2.5 rounded-[9px] text-[12px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50"
+                        >
+                          <Plus className="w-3.5 h-3.5 text-accent shrink-0" />
+                          <span>+ Giỏ</span>
+                        </button>
+                      )}
+
+                      {onOpenBulkEditTargets && (
+                        <button
+                          type="button"
+                          disabled={massDisabled}
+                          title="Mở Bulk Edit Studio (Sửa chỉ số chọn lọc, Clone từ cầu thủ khác, Áp dụng Mẫu)"
+                          onClick={() => {
+                            const mapped = selectedTargets.map((t) => ({
+                              refKey: t.refKey,
+                              uid: t.uid ?? 0,
+                              name: t.name,
+                              ca: t.ca,
+                              pa: t.pa,
+                            }));
+                            onOpenBulkEditTargets(mapped);
+                          }}
+                          className="bg-accent-soft text-accent inline-flex items-center gap-1 h-8 px-2.5 rounded-[9px] text-[12px] font-bold cursor-pointer whitespace-nowrap disabled:opacity-50"
+                        >
+                          <Wand2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>Sửa nâng cao</span>
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         disabled={massDisabled}
@@ -7015,6 +7263,80 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
             </div>
           </div>
         )}
+      {/* Advanced Search Modal (14-Position Mini-Pitch + Deep Attributes + Traits) */}
+      <AdvancedSearchModal
+        open={advModalOpen}
+        dark={dark}
+        filter={advFilter}
+        currencySymbol={currencySymbol}
+        onClose={() => setAdvModalOpen(false)}
+        onClear={() => {
+          const cleared: AdvancedSearchFilter = {
+            ...DEFAULT_ADVANCED_SEARCH_FILTER,
+            positions: [],
+            attrMin: {},
+            attrMax: {},
+            traits: [],
+          };
+          setAdvFilter(cleared);
+          setTriFemale("any");
+          setTriStaff("any");
+          setTriNewgen("any");
+          clearAdvancedSearchFilter();
+        }}
+        onApply={async (next) => {
+          setAdvFilter(next);
+          setTriFemale(next.female);
+          setTriStaff(next.staff);
+          setTriNewgen(next.newgen);
+          saveAdvancedSearchFilter(next);
+          setAdvModalOpen(false);
+          setViewMode("scan");
+          if (next.target === "club") {
+            onScanKindChange("club");
+            if (next.name.trim()) onQueryChange(next.name.trim());
+            onToast(
+              "Đã áp dụng bộ lọc CLB nâng cao",
+              "Chuyển sang chế độ quét CLB — bấm Quét để tìm.",
+              "info"
+            );
+            return;
+          }
+          onScanKindChange("person");
+          if (next.name.trim()) onQueryChange(next.name.trim());
+          const scoutParams = buildScoutParamsFromAdvanced(next);
+          setSmartScanning(true);
+          try {
+            const res = await bridgeApi.scoutSmart({
+              ...scoutParams,
+              limit: SMART_SCOUT_LIMIT,
+            });
+            if (res.ok !== false && !res.error) {
+              const deduped = dedupeScanItems(res.items ?? []);
+              onItemsChange(deduped);
+              setSmartMeta({
+                scanned: res.scanned ?? 0,
+                eliteClubsScanned: res.eliteClubsScanned ?? 0,
+                bandsScanned: res.bandsScanned ?? 0,
+                ramTurbo: Boolean(res.ramTurbo) || (res.scanned ?? 0) >= 50_000,
+                ramScanMs: res.ramScanMs,
+                elapsedMs: res.elapsedMs,
+              });
+              onToast(
+                "⚡ Lọc nâng cao hoàn tất",
+                `Tìm thấy ${deduped.length} hồ sơ từ ${(res.scanned ?? 0).toLocaleString("en-US")} nhân sự`,
+                "success"
+              );
+            } else {
+              onToast("Lỗi lọc nâng cao", res.error || "Không thể quét", "error");
+            }
+          } catch (err) {
+            onToast("Lỗi lọc nâng cao", err instanceof Error ? err.message : String(err), "error");
+          } finally {
+            setSmartScanning(false);
+          }
+        }}
+      />
     </div>
   );
 };

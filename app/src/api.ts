@@ -33,12 +33,18 @@ import type {
   OppositionScoutResponse,
   PersonSeasonStats,
   PresetItem,
+  RamClubTeamActionOp,
+  RamClubTeamActionResponse,
+  RamClubTeamsResponse,
   RamDiagnosticsResponse,
   RamDirectBatchEdit,
   RamDirectBatchItemResult,
   RamDirectBatchMode,
   RamDirectBatchResponse,
   RamEntitySearchResponse,
+  RamStadiumDetailResponse,
+  RamStadiumStandsWriteRequest,
+  RamStadiumStandsWriteResponse,
   RamTablesStatusResponse,
   RawEditorTableDetail,
   RawEntityResponse,
@@ -1259,6 +1265,7 @@ export const bridgeApi = {
     contractExpiringMonths?: number;
     nationality?: string;
     gender?: string;
+    newgen?: "only" | "exclude" | "";
     freeAgent?: boolean;
     role?: "player" | "staff" | "gk";
     position?: string;
@@ -1313,6 +1320,9 @@ export const bridgeApi = {
       params.gender.trim().toLowerCase() !== "all"
     ) {
       qs.set("gender", params.gender.trim().toLowerCase());
+    }
+    if (params.newgen && params.newgen.trim()) {
+      qs.set("newgen", params.newgen.trim().toLowerCase());
     }
     if (params.freeAgent) {
       qs.set("freeAgent", "true");
@@ -1377,6 +1387,7 @@ export const bridgeApi = {
     contractExpiringMonths?: number;
     nationality?: string;
     gender?: string;
+    newgen?: "only" | "exclude" | "";
     freeAgent?: boolean;
     role?: "player" | "staff" | "gk";
     position?: string;
@@ -1430,6 +1441,9 @@ export const bridgeApi = {
       params.gender.trim().toLowerCase() !== "all"
     ) {
       qs.set("gender", params.gender.trim().toLowerCase());
+    }
+    if (params.newgen && params.newgen.trim()) {
+      qs.set("newgen", params.newgen.trim().toLowerCase());
     }
     if (params.freeAgent) {
       qs.set("freeAgent", "true");
@@ -3623,6 +3637,69 @@ export const bridgeApi = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(withExpectedSaveGuid(payload)),
+    });
+  },
+
+  ramStadiumDetail: async (
+    uid: number,
+    dbIndex?: number
+  ): Promise<RamStadiumDetailResponse> => {
+    const qs = new URLSearchParams({ uid: String(uid) });
+    if (dbIndex !== undefined && dbIndex >= 0) {
+      qs.set("dbIndex", String(dbIndex));
+    }
+    return fetchJson<RamStadiumDetailResponse>(
+      `/api/ram/stadium/detail?${qs.toString()}`
+    );
+  },
+
+  ramStadiumWriteStands: async (
+    req: RamStadiumStandsWriteRequest
+  ): Promise<RamStadiumStandsWriteResponse> => {
+    return fetchJson<RamStadiumStandsWriteResponse>("/api/ram/stadium/stands", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(withExpectedSaveGuid(req)),
+    });
+  },
+
+  ramClubTeams: async (params: {
+    uid?: number;
+    dbIndex?: number;
+    clubRefKey?: string;
+  }): Promise<RamClubTeamsResponse> => {
+    const qs = new URLSearchParams();
+    if (params.uid !== undefined && params.uid > 0) qs.set("uid", String(params.uid));
+    if (params.dbIndex !== undefined && params.dbIndex >= 0) qs.set("dbIndex", String(params.dbIndex));
+    if (params.clubRefKey) qs.set("clubRefKey", params.clubRefKey);
+    return fetchJson<RamClubTeamsResponse>(`/api/ram/club/teams?${qs.toString()}`);
+  },
+
+  ramClubTeamAction: async (params: {
+    clubUid?: number;
+    clubDbIndex?: number;
+    teamIndex?: number;
+    teamDbIndex?: number;
+    isWomenClub?: boolean;
+    action: RamClubTeamActionOp;
+  }): Promise<RamClubTeamActionResponse> => {
+    return fetchJson<RamClubTeamActionResponse>("/api/ram/club/team/action", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(withExpectedSaveGuid(params)),
+    });
+  },
+
+  releaseOnFree: async (refKey: string): Promise<NativeActionBatchResponse> => {
+    return fetchJson<NativeActionBatchResponse>("/api/transfers/action", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(
+        withExpectedSaveGuid({
+          op: "release_on_free",
+          refKey,
+        })
+      ),
     });
   },
 

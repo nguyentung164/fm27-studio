@@ -4,7 +4,10 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Threading;
+using FM.GamePlugin;
 using FM.UI;
+using SI.Bindable;
+using SI.Interop;
 
 namespace FM27StudioBridge
 {
@@ -26,7 +29,12 @@ namespace FM27StudioBridge
         ActualPersonSubObj = 3,
         ClubExtraPtr = 4,
         NationContainerPtr = 5,
-        NationContainerMainTeamPtr = 6
+        NationContainerMainTeamPtr = 6,
+        NationWomenContainerPtr = 7,
+        NationWomenContainerMainTeamPtr = 8,
+        NationMenAttendancePtr = 9,
+        NationWomenAttendancePtr = 10,
+        ClubAttendancePtr = 11
     }
 
     internal enum ExtendedRamValueType
@@ -37,7 +45,8 @@ namespace FM27StudioBridge
         UInt16 = 3,
         Int32 = 4,
         BoolByte = 5,
-        BoolBit = 6
+        BoolBit = 6,
+        Float32 = 7
     }
 
     internal sealed class ExtendedRamFieldSpec
@@ -50,6 +59,7 @@ namespace FM27StudioBridge
         public readonly int MinValue;
         public readonly int MaxValue;
         public readonly byte BitMask;
+        public readonly bool ReadOnly;
 
         public ExtendedRamFieldSpec(
             ExtendedRamEntityKind entityKind,
@@ -59,7 +69,8 @@ namespace FM27StudioBridge
             ExtendedRamValueType valueType,
             int minValue,
             int maxValue,
-            byte bitMask = 0)
+            byte bitMask = 0,
+            bool readOnly = false)
         {
             EntityKind = entityKind;
             Key = key;
@@ -69,6 +80,7 @@ namespace FM27StudioBridge
             MinValue = minValue;
             MaxValue = maxValue;
             BitMask = bitMask;
+            ReadOnly = readOnly;
         }
 
         public int ByteWidth
@@ -77,13 +89,351 @@ namespace FM27StudioBridge
             {
                 switch (ValueType)
                 {
-                    case ExtendedRamValueType.Int32: return 4;
+                    case ExtendedRamValueType.Int32:
+                    case ExtendedRamValueType.Float32: return 4;
                     case ExtendedRamValueType.Int16:
                     case ExtendedRamValueType.UInt16: return 2;
                     default: return 1;
                 }
             }
         }
+    }
+
+    internal static class Float32CodecHelper
+    {
+        public static float Int32BitsToFloat(int bits)
+        {
+            byte[] buf = BitConverter.GetBytes(bits);
+            return BitConverter.ToSingle(buf, 0);
+        }
+
+        public static int FloatToInt32Bits(float value)
+        {
+            byte[] buf = BitConverter.GetBytes(value);
+            return BitConverter.ToInt32(buf, 0);
+        }
+
+        public static bool TryParseStrictFloat(string raw, out float value)
+        {
+            value = 0f;
+            if (string.IsNullOrWhiteSpace(raw)) return false;
+            string s = raw.Trim().Replace(",", "");
+            if (!float.TryParse(s, NumberStyles.Float | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out float parsed))
+                return false;
+            if (float.IsNaN(parsed) || float.IsInfinity(parsed))
+                return false;
+            value = parsed;
+            return true;
+        }
+
+        public static float ClampFloat(ExtendedRamFieldSpec spec, float requested)
+        {
+            if (spec == null) return requested;
+            if (requested < spec.MinValue) return spec.MinValue;
+            if (requested > spec.MaxValue) return spec.MaxValue;
+            return requested;
+        }
+
+        public static bool IsLiveFloatPreValueSaneForWrite(ExtendedRamFieldSpec spec, float livePre)
+        {
+            if (spec == null || float.IsNaN(livePre) || float.IsInfinity(livePre)) return false;
+            float slack = spec.MaxValue <= 5000 ? 250f : 5000f;
+            return livePre >= (spec.MinValue - 10f) && livePre <= (spec.MaxValue + slack);
+        }
+
+        public static string FormatFloat(float value)
+        {
+            if (float.IsNaN(value) || float.IsInfinity(value)) return "0";
+            return value.ToString("0.##", CultureInfo.InvariantCulture);
+        }
+    }
+
+    internal static class StadiumStandHelper
+    {
+        public const int SideListSizeBytes = 0x44;
+        public const int SideListPopulatedFlagOffset = 0x40;
+        public const int StandStrideBytes = 8;
+        public const int StandCount = 8;
+
+        public const byte FlagExists = 0x01;
+        public const byte FlagSeats = 0x02;
+        public const byte FlagNotInUse = 0x04; // INVERTED: 0 = in use, 1 = not in use
+        public const byte FlagTunnel = 0x08;
+        public const byte FlagRoof = 0x10;
+        public const byte FlagRoofSupports = 0x20;
+        public const byte FlagTempClosed = 0x40;
+        public const byte FlagRenovating = 0x80;
+
+        // Verified STADIUM_SIDE_LIST perimeter ring order: even indices = cardinal, odd = corners
+        private static readonly string[] StandIds = new[]
+        {
+            "north", "ne", "east", "se", "south", "sw", "west", "nw"
+        };
+
+        private static readonly string[] StandLabels = new[]
+        {
+            "Khán đài Bắc (North)",
+            "Góc Đông Bắc (NE)",
+            "Khán đài Đông (East)",
+            "Góc Đông Nam (SE)",
+            "Khán đài Nam (South)",
+            "Góc Tây Nam (SW)",
+            "Khán đài Tây (West)",
+            "Góc Tây Bắc (NW)"
+        };
+
+        public static string GetStandId(int index)
+        {
+            return (index >= 0 && index < StandIds.Length) ? StandIds[index] : "north";
+        }
+
+        public static string GetStandLabel(int index)
+        {
+            return (index >= 0 && index < StandLabels.Length) ? StandLabels[index] : $"Stand {index}";
+        }
+
+        public static bool TryResolveStandIndex(string idOrIndex, out int index)
+        {
+            index = -1;
+            if (string.IsNullOrWhiteSpace(idOrIndex)) return false;
+            string s = idOrIndex.Trim().ToLowerInvariant();
+            if (int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out int num) && num >= 0 && num < StandCount)
+            {
+                index = num;
+                return true;
+            }
+            for (int i = 0; i < StandIds.Length; i++)
+            {
+                if (StandIds[i] == s)
+                {
+                    index = i;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public static bool IsStandPreValueSane(int liveCapacity, sbyte liveCondition)
+        {
+            return liveCapacity >= 0 && liveCapacity <= 250_000 && liveCondition >= -1 && liveCondition <= 25;
+        }
+
+        public static byte ApplyStandFlagPatch(byte existingFlags, bool? hasRoof, bool? isSeated, bool? hasTunnel, int? newCapacity)
+        {
+            byte next = existingFlags;
+            if (hasRoof.HasValue)
+                next = hasRoof.Value ? (byte)(next | FlagRoof) : (byte)(next & ~FlagRoof);
+            if (isSeated.HasValue)
+                next = isSeated.Value ? (byte)(next | FlagSeats) : (byte)(next & ~FlagSeats);
+            if (hasTunnel.HasValue)
+                next = hasTunnel.Value ? (byte)(next | FlagTunnel) : (byte)(next & ~FlagTunnel);
+            if (newCapacity.HasValue && newCapacity.Value > 0)
+            {
+                next = (byte)((next | FlagExists) & ~FlagNotInUse);
+            }
+            return next;
+        }
+    }
+
+    internal static class ClubTeamRamHelper
+    {
+        public static bool IsPersonNewgenFlags(byte personFlagsByte)
+        {
+            return (personFlagsByte & ExtendedRamFieldRegistry.PersonNewgenBitMask) != 0;
+        }
+
+        public static bool TryValidateClubTeamAction(string raw, out string action)
+        {
+            action = (raw ?? "").Trim().ToLowerInvariant();
+            switch (action)
+            {
+                case "inspire_all":
+                case "heal_all":
+                case "unban_all":
+                case "destroy_all":
+                case "max_tactics":
+                case "max_cohesion":
+                    return true;
+                default:
+                    action = "";
+                    return false;
+            }
+        }
+
+        public static string TeamTypeToCategory(byte teamType, bool isWomenClub)
+        {
+            if (isWomenClub) return "women";
+            switch (teamType)
+            {
+                case 0: return "senior";
+                case 1:
+                case 2:
+                case 14: return "reserves";
+                case 3:
+                case 8:
+                case 11:
+                case 12: return "u21";
+                case 4:
+                case 5:
+                case 6:
+                case 7:
+                case 9:
+                case 10:
+                case 13: return "u19";
+                default: return teamType == 0 ? "senior" : "other";
+            }
+        }
+
+        public static string TeamTypeToFallbackLabel(byte teamType, int idx, bool isWomenClub)
+        {
+            string suffix;
+            switch (teamType)
+            {
+                case 0: suffix = isWomenClub ? "Đội Nữ 1 (Women)" : "Đội 1 (First Team)"; break;
+                case 1: suffix = "Đội Dự bị (Reserves)"; break;
+                case 2: suffix = "Đội B / II"; break;
+                case 3: suffix = "U23 / U21"; break;
+                case 4: suffix = "U19"; break;
+                case 5: suffix = "U18"; break;
+                case 6: suffix = "U20"; break;
+                case 7: suffix = "U17"; break;
+                case 8: suffix = "U21"; break;
+                case 9: suffix = "Đội trẻ (Youth)"; break;
+                default: suffix = idx == 0 ? (isWomenClub ? "Đội Nữ" : "Đội 1") : $"Đội #{idx + 1} (T{teamType})"; break;
+            }
+            return isWomenClub && teamType != 0 ? $"Nữ {suffix}" : suffix;
+        }
+
+        private static readonly string[] PosLabels = new[]
+        {
+            "GK", "SW", "DL", "DC", "DR", "DM", "ML", "MC", "MR", "AML", "AMC", "AMR", "ST", "WBL", "WBR"
+        };
+
+        public static string FormatNaturalPositions(byte[] posRatings15)
+        {
+            if (posRatings15 == null || posRatings15.Length < 15) return "";
+            var naturals = new List<string>(3);
+            int bestIdx = -1;
+            int bestVal = 0;
+            for (int i = 0; i < 15; i++)
+            {
+                byte v = posRatings15[i];
+                if (v >= 18) naturals.Add(PosLabels[i]);
+                if (v > bestVal) { bestVal = v; bestIdx = i; }
+            }
+            if (naturals.Count == 0)
+            {
+                for (int i = 0; i < 15; i++)
+                {
+                    if (posRatings15[i] >= 15) naturals.Add(PosLabels[i]);
+                }
+            }
+            if (naturals.Count == 0 && bestIdx >= 0 && bestVal >= 10)
+                naturals.Add(PosLabels[bestIdx]);
+            if (naturals.Count > 3)
+                naturals.RemoveRange(3, naturals.Count - 3);
+            return string.Join("/", naturals);
+        }
+    }
+
+    internal sealed class StadiumStandUpdate
+    {
+        public int Index = -1;
+        public int? Capacity;
+        public bool? HasRoof;
+        public bool? IsSeated;
+        public bool? HasTunnel;
+    }
+
+    internal sealed class RamStadiumStandInfo
+    {
+        public int Index;
+        public string Id = "";
+        public string Label = "";
+        public int Capacity;
+        public int Age;
+        public int Condition;
+        public bool Exists;
+        public bool IsSeated;
+        public bool InUse;
+        public bool HasTunnel;
+        public bool HasRoof;
+        public byte RawFlags;
+        public bool Editable;
+    }
+
+    internal sealed class RamStadiumDetailResult
+    {
+        public bool Ok;
+        public long Uid;
+        public int DbIndex = -1;
+        public string Name = "";
+        public int Capacity;
+        public int SeatingCapacity;
+        public int UsedCapacity;
+        public int ExpansionCapacity;
+        public bool Covered;
+        public bool UndersoilHeating;
+        public bool RetractableRoof;
+        public int PitchLengthDm;
+        public int PitchWidthDm;
+        public int IntlLengthDm;
+        public int IntlWidthDm;
+        public int MinLengthDm;
+        public int MinWidthDm;
+        public int MaxLengthDm;
+        public int MaxWidthDm;
+        public int PitchCondition;
+        public int Decay;
+        public bool HasStandsData;
+        public List<RamStadiumStandInfo> Stands = new List<RamStadiumStandInfo>();
+        public string Error = "";
+    }
+
+    internal sealed class RamClubTeamPlayerRaw
+    {
+        public int DbIndex;
+        public long Uid;
+        public string RefKey = "";
+        public int Ca;
+        public int Pa;
+        public int Age;
+        public string Position = "";
+        public int Morale;
+        public int Sharpness;
+        public int Condition;
+        public int Fatigue;
+        public bool IsGoalkeeper;
+        public bool IsNewgen;
+        public bool IsCaptain;
+        public bool IsViceCaptain;
+        public int? FamiliarityPct;
+    }
+
+    internal sealed class RamClubTeamRaw
+    {
+        public string Id = "";
+        public int Index;
+        public int TeamDbIndex;
+        public long TeamUid;
+        public byte TeamType;
+        public bool IsWomenClub;
+        public string Category = "senior";
+        public string FallbackName = "";
+        public int Reputation;
+        public int? FamiliarityPct;
+        public List<RamClubTeamPlayerRaw> Players = new List<RamClubTeamPlayerRaw>();
+    }
+
+    internal sealed class RamClubTeamsRawResult
+    {
+        public bool Ok;
+        public long ClubUid;
+        public int ClubDbIndex = -1;
+        public long WomenClubUid;
+        public int WomenClubDbIndex = -1;
+        public List<RamClubTeamRaw> Teams = new List<RamClubTeamRaw>();
+        public string Error = "";
     }
 
     internal sealed class ExtendedRamBatchRequestItem
@@ -139,12 +489,24 @@ namespace FM27StudioBridge
         // - STADIUM / COMP: +0x40 sicore::STRING* (ptr-4 = refCount, ptr+0 = int32 byteLen, ptr+4 = UTF-8 bytes)
         public const int RecordDbIndexOffset = 0x08;
         public const int RecordUniqueIdOffset = 0x0C;
+        public const int PersonFlagsOffset = 0x18;
+        public const byte PersonNewgenBitMask = 0x08;
         public const int EntityTeamsVecBeginOffset = 0x18;
         public const int EntityTeamsVecEndOffset = 0x20;
+        public const int StadiumSideListPtrOffset = 0x20;
+        public const int TeamTypeOffset = 0x28;
+        public const int TeamPlayersVecBeginOffset = 0x38;
+        public const int TeamPlayersVecEndOffset = 0x40;
         public const int EntityNameStringPtrOffset = 0x40;
+        public const int TeamCaptainPtrOffset = 0x88;
+        public const int TeamViceCaptainPtrOffset = 0x90;
         public const int TeamReputationOffset = 0xA8;
+        public const int TeamContainerAttendancePtrOffset = 0xB0;
         public const int ClubExtraPtrOffset = 0x100;
         public const int NationTeamContainerPtrOffset = 0x108;
+        public const int NationWomenTeamContainerPtrOffset = 0x110;
+        public const int ClubAffiliatesVecBeginOffset = 0x118;
+        public const int ClubAffiliatesVecEndOffset = 0x120;
         public const int ClubFinancePtrOffset = 0x150;
 
         // Verified ACTUAL_PERSON subobject field offsets (resolved via vbptr + vbtable[2]):
@@ -177,7 +539,7 @@ namespace FM27StudioBridge
                 _canonicalLists[k] = new List<ExtendedRamFieldSpec>();
             }
 
-            // ---- 1. CLUB + CLUB_FINANCE + MAIN TEAM (12 disassembly-verified fields) ----
+            // ---- 1. CLUB + CLUB_FINANCE + CLUB_EXTRA + ATTENDANCE + MAIN TEAM (22 disassembly-verified fields) ----
             Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Club, "balance", ExtendedRamFieldTarget.ClubFinancePtr, 0x0C, ExtendedRamValueType.Int32, -2000000000, 2000000000),
                 "bank_balance", "số dư", "số dư ngân hàng", "club balance", "overall balance");
             Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Club, "transfer_budget", ExtendedRamFieldTarget.ClubFinancePtr, 0x7C4, ExtendedRamValueType.Int32, 0, 2000000000),
@@ -188,36 +550,100 @@ namespace FM27StudioBridge
                 "sugardaddy", "ông bầu", "sugar daddy");
             Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Club, "corporate_facilities", ExtendedRamFieldTarget.ClubFinancePtr, 0x8AD, ExtendedRamValueType.SByte, 1, 20),
                 "corporatefacilities", "cơ sở thương mại", "corporate facilities");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Club, "avg_ticket_price", ExtendedRamFieldTarget.ClubFinancePtr, 0x10, ExtendedRamValueType.Float32, 0, 5000),
+                "match_ticket_price", "avgticketprice", "giá vé trung bình", "average ticket price");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Club, "avg_season_ticket_price", ExtendedRamFieldTarget.ClubFinancePtr, 0x14, ExtendedRamValueType.Float32, 0, 50000),
+                "season_ticket_price", "avgseasonticketprice", "giá vé mùa trung bình", "average season ticket price");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Club, "transfer_embargo_type", ExtendedRamFieldTarget.ClubFinancePtr, 0x30, ExtendedRamValueType.SByte, 0, 20),
+                "embargo_type", "transferembargo", "cấm chuyển nhượng", "transfer embargo");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Club, "in_administration", ExtendedRamFieldTarget.ClubFinancePtr, 0x33, ExtendedRamValueType.BoolBit, 0, 1, 0x02),
+                "inadministration", "phá sản", "kiểm soát tài chính", "in administration");
             Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Club, "training_facilities", ExtendedRamFieldTarget.ClubExtraPtr, 0x120, ExtendedRamValueType.SByte, 1, 20),
                 "training", "trainingfacilities", "cơ sở tập luyện", "training facilities");
             Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Club, "club_morale", ExtendedRamFieldTarget.ClubExtraPtr, 0x121, ExtendedRamValueType.SByte, 1, 20),
                 "morale", "clubmorale", "tinh thần câu lạc bộ", "club morale");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Club, "youth_importance", ExtendedRamFieldTarget.ClubExtraPtr, 0x126, ExtendedRamValueType.SByte, 1, 20),
+                "youthimportance", "tầm quan trọng đào tạo trẻ", "youth importance");
             Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Club, "youth_facilities", ExtendedRamFieldTarget.ClubExtraPtr, 0x12B, ExtendedRamValueType.SByte, 1, 20),
                 "youthfacilities", "cơ sở đào tạo trẻ", "youth facilities");
             Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Club, "junior_coaching", ExtendedRamFieldTarget.ClubExtraPtr, 0x12C, ExtendedRamValueType.SByte, 1, 20),
                 "youth_coaching", "juniorcoaching", "huấn luyện trẻ", "junior coaching");
             Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Club, "youth_recruitment", ExtendedRamFieldTarget.ClubExtraPtr, 0x12D, ExtendedRamValueType.SByte, 1, 20),
                 "youthrecruitment", "tuyển trạch trẻ", "tuyển mộ trẻ", "youth recruitment");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Club, "season_ticket_holders", ExtendedRamFieldTarget.ClubExtraPtr, 0xC0, ExtendedRamValueType.Int32, 0, 250000),
+                "seasonticketholders", "vé mùa", "người mua vé mùa", "season ticket holders");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Club, "social_media_followers", ExtendedRamFieldTarget.ClubExtraPtr, 0xF8, ExtendedRamValueType.Int32, 0, 2000000000),
+                "socialmediafollowers", "followers", "người theo dõi mxh", "social media followers");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Club, "avg_attendance", ExtendedRamFieldTarget.ClubAttendancePtr, 0x68, ExtendedRamValueType.Int32, 0, 250000),
+                "avgattendance", "khán giả trung bình", "average attendance");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Club, "min_attendance", ExtendedRamFieldTarget.ClubAttendancePtr, 0x6C, ExtendedRamValueType.Int32, 0, 250000),
+                "minattendance", "khán giả tối thiểu", "minimum attendance");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Club, "max_attendance", ExtendedRamFieldTarget.ClubAttendancePtr, 0x70, ExtendedRamValueType.Int32, 0, 250000),
+                "maxattendance", "khán giả tối đa", "maximum attendance");
             Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Club, "world_reputation", ExtendedRamFieldTarget.EntityDirect, 0x166, ExtendedRamValueType.Int16, 0, 10000),
                 "worldreputation", "danh tiếng thế giới", "world reputation");
             Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Club, "reputation", ExtendedRamFieldTarget.MainTeamPtr, TeamReputationOffset, ExtendedRamValueType.Int16, 0, 10000),
                 "club_reputation", "danh tiếng", "danh tiếng câu lạc bộ", "club reputation");
 
-            // ---- 2. NATION via NATIONAL_TEAM_CONTAINER* at *(NATION+0x108) (6 disassembly-verified fields) ----
+            // ---- 2. NATION: Direct + Men's NTC (*(NATION+0x108)) + Women's NTC (*(NATION+0x110)) (32 verified fields) ----
+            // Direct NATION fields
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "population", ExtendedRamFieldTarget.EntityDirect, 0x1E4, ExtendedRamValueType.Int32, 0, 2147483647, 0, readOnly: true),
+                "dân số", "nation population");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "no_dual_nationality", ExtendedRamFieldTarget.EntityDirect, 0x1E9, ExtendedRamValueType.BoolBit, 0, 1, 0x02),
+                "disallow_dual_nationality", "nodualnationality", "cấm song tịch", "no dual nationality");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "gain_nationality_type", ExtendedRamFieldTarget.EntityDirect, 0x1EB, ExtendedRamValueType.SByte, 0, 3),
+                "gainnationalitytype", "kiểu nhập tịch", "gain nationality type");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "state_of_development", ExtendedRamFieldTarget.EntityDirect, 0x1EC, ExtendedRamValueType.SByte, 1, 3),
+                "stateofdevelopment", "mức độ phát triển", "state of development");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "years_to_gain_nationality", ExtendedRamFieldTarget.EntityDirect, 0x1ED, ExtendedRamValueType.SByte, 0, 100),
+                "yearstogainnationality", "số năm nhập tịch", "years to gain nationality");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "economic_factor", ExtendedRamFieldTarget.EntityDirect, 0x1F0, ExtendedRamValueType.SByte, 1, 20),
+                "economicfactor", "yếu tố kinh tế", "economic factor");
+
+            // Men's NATIONAL_TEAM_CONTAINER (*(NATION + 0x108))
             Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "youth_rating", ExtendedRamFieldTarget.NationContainerPtr, 0x86C, ExtendedRamValueType.Int16, 1, 200),
                 "youthrating", "chỉ số đào tạo trẻ", "youth rating");
             Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "reputation", ExtendedRamFieldTarget.NationContainerMainTeamPtr, TeamReputationOffset, ExtendedRamValueType.Int16, 0, 10000),
                 "nation_reputation", "danh tiếng", "danh tiếng quốc gia", "nation reputation");
-            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "game_importance", ExtendedRamFieldTarget.NationContainerPtr, 0x87D, ExtendedRamValueType.Byte, 0, 4),
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "game_importance", ExtendedRamFieldTarget.NationContainerPtr, 0x87D, ExtendedRamValueType.SByte, 1, 4),
                 "gameimportance", "tầm quan trọng bóng đá", "game importance");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "allow_multi_asst_mgrs", ExtendedRamFieldTarget.NationContainerPtr, 0x87E, ExtendedRamValueType.BoolByte, 0, 1),
+                "allowmultiasstmgrs", "nhiều trợ lý", "allow multiple assistant managers");
             Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "fifa_full_member", ExtendedRamFieldTarget.NationContainerPtr, 0x87F, ExtendedRamValueType.BoolByte, 0, 1),
                 "fifafullmember", "thành viên fifa", "fifa full member");
-            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "fa_financial_power", ExtendedRamFieldTarget.NationContainerPtr, 0x883, ExtendedRamValueType.Byte, 0, 20),
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "fa_financial_power", ExtendedRamFieldTarget.NationContainerPtr, 0x883, ExtendedRamValueType.SByte, 1, 20),
                 "fafinancialpower", "tiềm lực tài chính liên đoàn", "fa financial power");
-            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "state_of_development", ExtendedRamFieldTarget.NationContainerPtr, 0x88A, ExtendedRamValueType.Byte, 0, 3),
-                "stateofdevelopment", "mức độ phát triển", "state of development");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "max_youth_age", ExtendedRamFieldTarget.NationContainerPtr, 0x884, ExtendedRamValueType.SByte, 15, 25),
+                "maxyouthage", "tuổi trẻ tối đa", "max youth age");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "fa_patience", ExtendedRamFieldTarget.NationContainerPtr, 0x885, ExtendedRamValueType.SByte, 1, 20),
+                "fapatience", "độ kiên nhẫn liên đoàn", "fa patience");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "foreign_mgr_likelihood", ExtendedRamFieldTarget.NationContainerPtr, 0x886, ExtendedRamValueType.SByte, 1, 20),
+                "foreignmgrlikelihood", "khả năng thuê hlv ngoại", "foreign manager likelihood");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "fifa_ranking_points", ExtendedRamFieldTarget.NationContainerPtr, 0x274, ExtendedRamValueType.Float32, 0, 5000),
+                "fifarankingpoints", "fifa_points", "điểm fifa", "fifa ranking points");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "avg_attendance", ExtendedRamFieldTarget.NationMenAttendancePtr, 0x68, ExtendedRamValueType.Int32, 0, 250000),
+                "men_avg_attendance");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "min_attendance", ExtendedRamFieldTarget.NationMenAttendancePtr, 0x6C, ExtendedRamValueType.Int32, 0, 250000),
+                "men_min_attendance");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "max_attendance", ExtendedRamFieldTarget.NationMenAttendancePtr, 0x70, ExtendedRamValueType.Int32, 0, 250000),
+                "men_max_attendance");
 
-            // ---- 3. STADIUM (6 disassembly-verified fields) ----
+            // Women's NATIONAL_TEAM_CONTAINER (*(NATION + 0x110))
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "women_youth_rating", ExtendedRamFieldTarget.NationWomenContainerPtr, 0x86C, ExtendedRamValueType.Int16, 1, 200));
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "women_reputation", ExtendedRamFieldTarget.NationWomenContainerMainTeamPtr, TeamReputationOffset, ExtendedRamValueType.Int16, 0, 10000));
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "women_game_importance", ExtendedRamFieldTarget.NationWomenContainerPtr, 0x87D, ExtendedRamValueType.SByte, 1, 4));
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "women_allow_multi_asst_mgrs", ExtendedRamFieldTarget.NationWomenContainerPtr, 0x87E, ExtendedRamValueType.BoolByte, 0, 1));
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "women_fifa_full_member", ExtendedRamFieldTarget.NationWomenContainerPtr, 0x87F, ExtendedRamValueType.BoolByte, 0, 1));
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "women_fa_financial_power", ExtendedRamFieldTarget.NationWomenContainerPtr, 0x883, ExtendedRamValueType.SByte, 1, 20));
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "women_max_youth_age", ExtendedRamFieldTarget.NationWomenContainerPtr, 0x884, ExtendedRamValueType.SByte, 15, 25));
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "women_fa_patience", ExtendedRamFieldTarget.NationWomenContainerPtr, 0x885, ExtendedRamValueType.SByte, 1, 20));
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "women_foreign_mgr_likelihood", ExtendedRamFieldTarget.NationWomenContainerPtr, 0x886, ExtendedRamValueType.SByte, 1, 20));
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "women_fifa_ranking_points", ExtendedRamFieldTarget.NationWomenContainerPtr, 0x274, ExtendedRamValueType.Float32, 0, 5000));
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "women_avg_attendance", ExtendedRamFieldTarget.NationWomenAttendancePtr, 0x68, ExtendedRamValueType.Int32, 0, 250000));
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "women_min_attendance", ExtendedRamFieldTarget.NationWomenAttendancePtr, 0x6C, ExtendedRamValueType.Int32, 0, 250000));
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Nation, "women_max_attendance", ExtendedRamFieldTarget.NationWomenAttendancePtr, 0x70, ExtendedRamValueType.Int32, 0, 250000));
+
+            // ---- 3. STADIUM (17 disassembly-verified fields; pitch dimensions stored in decimeters = meters * 10!) ----
             Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Stadium, "capacity", ExtendedRamFieldTarget.EntityDirect, 0x7C, ExtendedRamValueType.Int32, 0, 250000),
                 "sức chứa", "stadium capacity");
             Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Stadium, "seating_capacity", ExtendedRamFieldTarget.EntityDirect, 0x80, ExtendedRamValueType.Int32, 0, 250000),
@@ -230,6 +656,28 @@ namespace FM27StudioBridge
                 "roof", "mái che", "has roof");
             Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Stadium, "undersoil_heating", ExtendedRamFieldTarget.EntityDirect, 0xB6, ExtendedRamValueType.BoolBit, 0, 1, 0x02),
                 "undersoilheating", "sưởi mặt sân", "undersoil heating");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Stadium, "retractable_roof", ExtendedRamFieldTarget.EntityDirect, 0xB6, ExtendedRamValueType.BoolBit, 0, 1, 0x40),
+                "retractableroof", "mái che di động", "retractable roof");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Stadium, "pitch_length", ExtendedRamFieldTarget.EntityDirect, 0x98, ExtendedRamValueType.Int16, 900, 1200),
+                "pitchlength", "chiều dài sân");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Stadium, "pitch_width", ExtendedRamFieldTarget.EntityDirect, 0x9A, ExtendedRamValueType.Int16, 550, 900),
+                "pitchwidth", "chiều rộng sân");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Stadium, "intl_length", ExtendedRamFieldTarget.EntityDirect, 0x9C, ExtendedRamValueType.Int16, 900, 1200),
+                "intllength", "chiều dài quốc tế");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Stadium, "intl_width", ExtendedRamFieldTarget.EntityDirect, 0x9E, ExtendedRamValueType.Int16, 550, 900),
+                "intlwidth", "chiều rộng quốc tế");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Stadium, "min_length", ExtendedRamFieldTarget.EntityDirect, 0xA0, ExtendedRamValueType.Int16, 900, 1200),
+                "minlength");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Stadium, "min_width", ExtendedRamFieldTarget.EntityDirect, 0xA2, ExtendedRamValueType.Int16, 550, 900),
+                "minwidth");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Stadium, "max_length", ExtendedRamFieldTarget.EntityDirect, 0xA4, ExtendedRamValueType.Int16, 900, 1200),
+                "maxlength");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Stadium, "max_width", ExtendedRamFieldTarget.EntityDirect, 0xA6, ExtendedRamValueType.Int16, 550, 900),
+                "maxwidth");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Stadium, "pitch_condition", ExtendedRamFieldTarget.EntityDirect, 0xA8, ExtendedRamValueType.Int16, 0, 200),
+                "pitchcondition", "tình trạng mặt sân");
+            Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Stadium, "decay", ExtendedRamFieldTarget.EntityDirect, 0xAA, ExtendedRamValueType.SByte, 0, 20),
+                "stadium_decay", "độ xuống cấp");
 
             // ---- 4. COMPETITION (5 disassembly-verified fields; reputation scale is 0..200 in FM!) ----
             Add(new ExtendedRamFieldSpec(ExtendedRamEntityKind.Competition, "reputation", ExtendedRamFieldTarget.EntityDirect, 0x188, ExtendedRamValueType.Int16, 0, 200),
@@ -342,6 +790,24 @@ namespace FM27StudioBridge
             return requested;
         }
 
+        public static bool IsPitchDimensionKey(string key)
+        {
+            switch (key)
+            {
+                case "pitch_length":
+                case "pitch_width":
+                case "intl_length":
+                case "intl_width":
+                case "min_length":
+                case "min_width":
+                case "max_length":
+                case "max_width":
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
         // Hard pre-write domain sanity guard: refuses RAM mutation if the existing live value
         // sits wildly outside the field's sane domain (prevents ever overwriting a shifted pointer/field).
         public static bool IsLivePreValueSaneForWrite(ExtendedRamFieldSpec spec, int livePre)
@@ -354,11 +820,20 @@ namespace FM27StudioBridge
                     return livePre == 0 || livePre == 1;
                 case ExtendedRamValueType.SByte:
                 case ExtendedRamValueType.Byte:
+                    // Nation max_youth_age can hold 0 as default sentinel
+                    if ((spec.Key == "max_youth_age" || spec.Key == "women_max_youth_age") && livePre == 0)
+                        return true;
                     // Allow small game sentinel values like 0 or -1 for 1..20 ratings, never pointer garbage like -80 / 127
                     return livePre >= spec.MinValue - 2 && livePre <= spec.MaxValue + 2;
                 case ExtendedRamValueType.Int16:
                 case ExtendedRamValueType.UInt16:
                 {
+                    if (spec.EntityKind == ExtendedRamEntityKind.Stadium && IsPitchDimensionKey(spec.Key))
+                    {
+                        // FM27 uses -10 (-1.0m) or 0 as unset/dynamic pitch dimension sentinel
+                        if (livePre == -10 || livePre == 0) return true;
+                        return livePre >= spec.MinValue - 100 && livePre <= spec.MaxValue + 100;
+                    }
                     int slack = spec.MaxValue <= 500 ? 20 : 250;
                     int lo = Math.Max(short.MinValue, spec.MinValue - slack);
                     int hi = spec.MaxValue + slack;
@@ -369,8 +844,15 @@ namespace FM27StudioBridge
                 {
                     if (spec.EntityKind == ExtendedRamEntityKind.Stadium)
                         return livePre >= -1 && livePre <= 500_000;
+                    if (spec.Target == ExtendedRamFieldTarget.ClubAttendancePtr
+                        || spec.Target == ExtendedRamFieldTarget.NationMenAttendancePtr
+                        || spec.Target == ExtendedRamFieldTarget.NationWomenAttendancePtr
+                        || spec.Key == "season_ticket_holders")
+                        return livePre >= -1 && livePre <= 500_000;
                     return livePre >= -2_000_000_000 && livePre <= 2_000_000_000;
                 }
+                case ExtendedRamValueType.Float32:
+                    return Float32CodecHelper.IsLiveFloatPreValueSaneForWrite(spec, Float32CodecHelper.Int32BitsToFloat(livePre));
                 default:
                     return true;
             }
@@ -819,7 +1301,7 @@ namespace FM27StudioBridge
 
                 case ExtendedRamFieldTarget.NationContainerPtr:
                 {
-                    if (!TryResolveNationContainerPtr(baseEntityPtr, out IntPtr ntcPtr, out error))
+                    if (!TryResolveNationContainerPtr(baseEntityPtr, false, out IntPtr ntcPtr, out error))
                         return false;
                     fieldAddr = new IntPtr(ntcPtr.ToInt64() + spec.Offset);
                     return _mem.IsReadable(fieldAddr, spec.ByteWidth)
@@ -829,10 +1311,44 @@ namespace FM27StudioBridge
 
                 case ExtendedRamFieldTarget.NationContainerMainTeamPtr:
                 {
-                    if (!TryResolveNationContainerPtr(baseEntityPtr, out IntPtr ntcPtr, out error))
+                    if (!TryResolveNationContainerPtr(baseEntityPtr, false, out IntPtr ntcPtr, out error))
                         return false;
                     return TryResolveMainTeamFieldAddress(ntcPtr, spec, out fieldAddr, out error);
                 }
+
+                case ExtendedRamFieldTarget.NationWomenContainerPtr:
+                {
+                    if (!TryResolveNationContainerPtr(baseEntityPtr, true, out IntPtr wNtcPtr, out error))
+                        return false;
+                    fieldAddr = new IntPtr(wNtcPtr.ToInt64() + spec.Offset);
+                    return _mem.IsReadable(fieldAddr, spec.ByteWidth)
+                        ? true
+                        : FailAddr("nation_women_container_field_unreadable", out error);
+                }
+
+                case ExtendedRamFieldTarget.NationWomenContainerMainTeamPtr:
+                {
+                    if (!TryResolveNationContainerPtr(baseEntityPtr, true, out IntPtr wNtcPtr, out error))
+                        return false;
+                    return TryResolveMainTeamFieldAddress(wNtcPtr, spec, out fieldAddr, out error);
+                }
+
+                case ExtendedRamFieldTarget.NationMenAttendancePtr:
+                {
+                    if (!TryResolveNationContainerPtr(baseEntityPtr, false, out IntPtr ntcPtr, out error))
+                        return false;
+                    return TryResolveTeamContainerAttendanceAddress(ntcPtr, spec, out fieldAddr, out error);
+                }
+
+                case ExtendedRamFieldTarget.NationWomenAttendancePtr:
+                {
+                    if (!TryResolveNationContainerPtr(baseEntityPtr, true, out IntPtr wNtcPtr, out error))
+                        return false;
+                    return TryResolveTeamContainerAttendanceAddress(wNtcPtr, spec, out fieldAddr, out error);
+                }
+
+                case ExtendedRamFieldTarget.ClubAttendancePtr:
+                    return TryResolveTeamContainerAttendanceAddress(baseEntityPtr, spec, out fieldAddr, out error);
 
                 case ExtendedRamFieldTarget.MainTeamPtr:
                     return TryResolveMainTeamFieldAddress(baseEntityPtr, spec, out fieldAddr, out error);
@@ -852,20 +1368,44 @@ namespace FM27StudioBridge
             }
         }
 
-        private bool TryResolveNationContainerPtr(IntPtr nationPtr, out IntPtr ntcPtr, out string error)
+        private bool TryResolveNationContainerPtr(IntPtr nationPtr, bool women, out IntPtr ntcPtr, out string error)
         {
             ntcPtr = IntPtr.Zero;
             error = "";
-            IntPtr ptrSlot = new IntPtr(nationPtr.ToInt64() + ExtendedRamFieldRegistry.NationTeamContainerPtrOffset);
-            if (!_mem.IsReadable(ptrSlot, 8)) return FailAddr("nation_container_slot_unreadable", out error);
+            int ptrOff = women
+                ? ExtendedRamFieldRegistry.NationWomenTeamContainerPtrOffset
+                : ExtendedRamFieldRegistry.NationTeamContainerPtrOffset;
+            IntPtr ptrSlot = new IntPtr(nationPtr.ToInt64() + ptrOff);
+            if (!_mem.IsReadable(ptrSlot, 8)) return FailAddr(women ? "nation_women_container_slot_unreadable" : "nation_container_slot_unreadable", out error);
             IntPtr ptr = _mem.ReadPtr(ptrSlot);
             if (ptr == IntPtr.Zero || !_mem.IsReadable(ptr, 0x8A0))
-                return FailAddr("nation_container_ptr_null_or_unreadable", out error);
+                return FailAddr(women ? "nation_women_container_ptr_null" : "nation_container_ptr_null_or_unreadable", out error);
             if (_layout != null && _layout.NationalTeamContainerTypeDescRva != 0
                 && !TryVerifyObjectRtti(ptr, _layout.NationalTeamContainerTypeDescRva))
-                return FailAddr("nation_container_rtti_mismatch", out error);
+                return FailAddr(women ? "nation_women_container_rtti_mismatch" : "nation_container_rtti_mismatch", out error);
             ntcPtr = ptr;
             return true;
+        }
+
+        private bool TryResolveTeamContainerAttendanceAddress(IntPtr containerPtr, ExtendedRamFieldSpec spec, out IntPtr fieldAddr, out string error)
+        {
+            fieldAddr = IntPtr.Zero;
+            error = "";
+            IntPtr ptrSlot = new IntPtr(containerPtr.ToInt64() + ExtendedRamFieldRegistry.TeamContainerAttendancePtrOffset);
+            if (!_mem.IsReadable(ptrSlot, 8)) return FailAddr("attendance_slot_unreadable", out error);
+            IntPtr attPtr = _mem.ReadPtr(ptrSlot);
+            if (attPtr == IntPtr.Zero || !_mem.IsReadable(attPtr, 0x74))
+                return FailAddr("attendance_ptr_null_or_unreadable", out error);
+            // Cluster sanity check on avg/min/max attendance (+0x68, +0x6C, +0x70)
+            int avg = _mem.ReadInt32(new IntPtr(attPtr.ToInt64() + 0x68));
+            int min = _mem.ReadInt32(new IntPtr(attPtr.ToInt64() + 0x6C));
+            int max = _mem.ReadInt32(new IntPtr(attPtr.ToInt64() + 0x70));
+            if (avg < -1 || avg > 500_000 || min < -1 || min > 500_000 || max < -1 || max > 500_000)
+                return FailAddr($"attendance_cluster_sanity_failed(avg={avg},min={min},max={max})", out error);
+            fieldAddr = new IntPtr(attPtr.ToInt64() + spec.Offset);
+            return _mem.IsReadable(fieldAddr, spec.ByteWidth)
+                ? true
+                : FailAddr("attendance_field_unreadable", out error);
         }
 
         private bool TryResolveMainTeamFieldAddress(IntPtr teamContainerPtr, ExtendedRamFieldSpec spec, out IntPtr fieldAddr, out string error)
@@ -982,6 +1522,18 @@ namespace FM27StudioBridge
             if (!ExtendedRamFieldRegistry.TryResolveField(kind, rec.Name, out var spec))
             {
                 outcome.FallbackReason = "unmapped_extended_field";
+                return false;
+            }
+
+            if (spec.ReadOnly)
+            {
+                outcome.FallbackReason = "field_is_read_only";
+                return false;
+            }
+
+            if (spec.ValueType == ExtendedRamValueType.Float32)
+            {
+                outcome.FallbackReason = "float_uses_ige_session_fallback";
                 return false;
             }
 
@@ -1114,6 +1666,14 @@ namespace FM27StudioBridge
 
                 res.Field = spec.Key;
                 bool isWrite = mode != "read";
+                if (isWrite && spec.ReadOnly)
+                {
+                    res.FallbackNeeded = true;
+                    res.Error = "field_is_read_only";
+                    summary.FallbackNeeded++;
+                    summary.Results.Add(res);
+                    continue;
+                }
                 if (isWrite && (readOnlyMode || _ramWritesDisabled))
                 {
                     res.FallbackNeeded = true;
@@ -1169,6 +1729,89 @@ namespace FM27StudioBridge
                     res.FallbackNeeded = true;
                     res.Error = addrErr;
                     summary.FallbackNeeded++;
+                    summary.Results.Add(res);
+                    continue;
+                }
+
+                if (spec.ValueType == ExtendedRamValueType.Float32)
+                {
+                    float liveFloatPre = Float32CodecHelper.Int32BitsToFloat(_mem.ReadInt32(fieldAddr));
+                    string preFloatStr = Float32CodecHelper.FormatFloat(liveFloatPre);
+                    res.PreviousValue = preFloatStr;
+
+                    if (!isWrite)
+                    {
+                        res.Ok = true;
+                        res.Value = preFloatStr;
+                        summary.ReadCount++;
+                        summary.Results.Add(res);
+                        continue;
+                    }
+
+                    if (!Float32CodecHelper.IsLiveFloatPreValueSaneForWrite(spec, liveFloatPre))
+                    {
+                        res.FallbackNeeded = true;
+                        res.Error = $"live_float_pre_out_of_sanity_domain({spec.Key}={preFloatStr})";
+                        summary.FallbackNeeded++;
+                        summary.Results.Add(res);
+                        continue;
+                    }
+
+                    string rawFloatVal = (req.Value ?? "").Trim();
+                    if (!Float32CodecHelper.TryParseStrictFloat(rawFloatVal, out float reqFloatVal))
+                    {
+                        res.FallbackNeeded = true;
+                        res.Error = $"invalid_float({rawFloatVal})";
+                        summary.FallbackNeeded++;
+                        summary.Results.Add(res);
+                        continue;
+                    }
+
+                    float targetFloatVal;
+                    switch (mode)
+                    {
+                        case "add": targetFloatVal = liveFloatPre + reqFloatVal; break;
+                        case "enforce_min": targetFloatVal = liveFloatPre < reqFloatVal ? reqFloatVal : liveFloatPre; break;
+                        case "enforce_max": targetFloatVal = liveFloatPre > reqFloatVal ? reqFloatVal : liveFloatPre; break;
+                        default: targetFloatVal = reqFloatVal; break;
+                    }
+
+                    float clampedFloat = Float32CodecHelper.ClampFloat(spec, targetFloatVal);
+                    if (Math.Abs(clampedFloat - liveFloatPre) < 0.005f)
+                    {
+                        res.Ok = true;
+                        res.Skipped = true;
+                        res.Value = preFloatStr;
+                        summary.Skipped++;
+                        summary.Results.Add(res);
+                        continue;
+                    }
+
+                    if (!_mem.IsWritable(fieldAddr, spec.ByteWidth))
+                    {
+                        res.FallbackNeeded = true;
+                        res.Error = "target_page_not_writable";
+                        summary.FallbackNeeded++;
+                        summary.Results.Add(res);
+                        continue;
+                    }
+
+                    _mem.WriteInt32(fieldAddr, Float32CodecHelper.FloatToInt32Bits(clampedFloat));
+                    float liveFloatPost = Float32CodecHelper.Int32BitsToFloat(_mem.ReadInt32(fieldAddr));
+                    if (Math.Abs(liveFloatPost - clampedFloat) > 0.05f)
+                    {
+                        res.FallbackNeeded = true;
+                        res.Error = $"post_float_readback_mismatch(got={Float32CodecHelper.FormatFloat(liveFloatPost)},exp={Float32CodecHelper.FormatFloat(clampedFloat)})";
+                        summary.FallbackNeeded++;
+                        summary.Results.Add(res);
+                        continue;
+                    }
+
+                    Interlocked.Increment(ref _writesCount);
+                    res.Ok = true;
+                    res.Written = true;
+                    res.Value = Float32CodecHelper.FormatFloat(liveFloatPost);
+                    summary.Applied++;
                     summary.Results.Add(res);
                     continue;
                 }
@@ -1629,6 +2272,575 @@ namespace FM27StudioBridge
             elapsedMs = sw.ElapsedMilliseconds;
             return true;
         }
+
+        // ==================== Stadium 8-Stands Detail & Mutation ====================
+        public RamStadiumDetailResult ReadStadiumDetail(long uid, int dbIndex = -1)
+        {
+            var res = new RamStadiumDetailResult { Uid = uid, DbIndex = dbIndex };
+            if (!_initCompleted) InitializeSync();
+            if (!IsReady)
+            {
+                res.Error = _circuitOpen ? ("circuit_open:" + CircuitReason) : (_layout?.Error ?? "ram_not_ready");
+                return res;
+            }
+
+            if (!TryResolveEntityRecord(ExtendedRamEntityKind.Stadium, dbIndex, uid, out IntPtr stadPtr, out int rDbIdx, out string resErr))
+            {
+                res.Error = resErr;
+                return res;
+            }
+
+            if (!_mem.IsReadable(stadPtr, 0xC0))
+            {
+                res.Error = "stadium_record_unreadable";
+                return res;
+            }
+
+            long baseAddr = stadPtr.ToInt64();
+            res.DbIndex = rDbIdx;
+            res.Uid = _mem.ReadUInt32(new IntPtr(baseAddr + ExtendedRamFieldRegistry.RecordUniqueIdOffset));
+
+            byte[] nameBuf = new byte[256];
+            if (TryReadSiCoreString(_mem, new IntPtr(baseAddr + ExtendedRamFieldRegistry.EntityNameStringPtrOffset), nameBuf, out string stadName))
+                res.Name = stadName;
+
+            res.Capacity = _mem.ReadInt32(new IntPtr(baseAddr + 0x7C));
+            res.SeatingCapacity = _mem.ReadInt32(new IntPtr(baseAddr + 0x80));
+            res.UsedCapacity = _mem.ReadInt32(new IntPtr(baseAddr + 0x84));
+            res.ExpansionCapacity = _mem.ReadInt32(new IntPtr(baseAddr + 0x8C));
+            byte flagsB6 = _mem.ReadByte(new IntPtr(baseAddr + 0xB6));
+            res.Covered = (flagsB6 & 0x01) != 0;
+            res.UndersoilHeating = (flagsB6 & 0x02) != 0;
+            res.RetractableRoof = (flagsB6 & 0x40) != 0;
+
+            res.PitchLengthDm = _mem.ReadInt16(new IntPtr(baseAddr + 0x98));
+            res.PitchWidthDm = _mem.ReadInt16(new IntPtr(baseAddr + 0x9A));
+            res.IntlLengthDm = _mem.ReadInt16(new IntPtr(baseAddr + 0x9C));
+            res.IntlWidthDm = _mem.ReadInt16(new IntPtr(baseAddr + 0x9E));
+            res.MinLengthDm = _mem.ReadInt16(new IntPtr(baseAddr + 0xA0));
+            res.MinWidthDm = _mem.ReadInt16(new IntPtr(baseAddr + 0xA2));
+            res.MaxLengthDm = _mem.ReadInt16(new IntPtr(baseAddr + 0xA4));
+            res.MaxWidthDm = _mem.ReadInt16(new IntPtr(baseAddr + 0xA6));
+            res.PitchCondition = _mem.ReadInt16(new IntPtr(baseAddr + 0xA8));
+            res.Decay = (sbyte)_mem.ReadByte(new IntPtr(baseAddr + 0xAA));
+
+            IntPtr sideListPtr = _mem.ReadPtr(new IntPtr(baseAddr + ExtendedRamFieldRegistry.StadiumSideListPtrOffset));
+            bool populated = sideListPtr != IntPtr.Zero
+                && _mem.IsReadable(sideListPtr, StadiumStandHelper.SideListSizeBytes)
+                && (_mem.ReadByte(new IntPtr(sideListPtr.ToInt64() + StadiumStandHelper.SideListPopulatedFlagOffset)) & 0x01) != 0;
+
+            if (populated)
+            {
+                bool allSane = true;
+                var parsed = new List<RamStadiumStandInfo>(StadiumStandHelper.StandCount);
+                for (int i = 0; i < StadiumStandHelper.StandCount; i++)
+                {
+                    long eAddr = sideListPtr.ToInt64() + (long)i * StadiumStandHelper.StandStrideBytes;
+                    int cap = _mem.ReadInt32(new IntPtr(eAddr + 0x00));
+                    ushort age = unchecked((ushort)_mem.ReadInt16(new IntPtr(eAddr + 0x04)));
+                    sbyte cond = (sbyte)_mem.ReadByte(new IntPtr(eAddr + 0x06));
+                    byte rawFlags = _mem.ReadByte(new IntPtr(eAddr + 0x07));
+
+                    if (!StadiumStandHelper.IsStandPreValueSane(cap, cond))
+                    {
+                        allSane = false;
+                        break;
+                    }
+
+                    parsed.Add(new RamStadiumStandInfo
+                    {
+                        Index = i,
+                        Id = StadiumStandHelper.GetStandId(i),
+                        Label = StadiumStandHelper.GetStandLabel(i),
+                        Capacity = cap,
+                        Age = age,
+                        Condition = cond,
+                        Exists = (rawFlags & StadiumStandHelper.FlagExists) != 0,
+                        IsSeated = (rawFlags & StadiumStandHelper.FlagSeats) != 0,
+                        InUse = (rawFlags & StadiumStandHelper.FlagNotInUse) == 0, // inverted!
+                        HasTunnel = (rawFlags & StadiumStandHelper.FlagTunnel) != 0,
+                        HasRoof = (rawFlags & StadiumStandHelper.FlagRoof) != 0,
+                        RawFlags = rawFlags,
+                        Editable = true
+                    });
+                }
+
+                if (allSane)
+                {
+                    res.HasStandsData = true;
+                    res.Stands = parsed;
+                }
+            }
+
+            if (!res.HasStandsData)
+            {
+                // Stadium has not lazily allocated STADIUM_SIDE_LIST yet -> return read-only placeholder blocks
+                for (int i = 0; i < StadiumStandHelper.StandCount; i++)
+                {
+                    res.Stands.Add(new RamStadiumStandInfo
+                    {
+                        Index = i,
+                        Id = StadiumStandHelper.GetStandId(i),
+                        Label = StadiumStandHelper.GetStandLabel(i),
+                        Capacity = 0,
+                        HasRoof = res.Covered,
+                        IsSeated = res.SeatingCapacity >= res.Capacity && res.Capacity > 0,
+                        HasTunnel = false,
+                        Exists = false,
+                        InUse = false,
+                        Editable = false
+                    });
+                }
+            }
+
+            res.Ok = true;
+            return res;
+        }
+
+        public bool WriteStadiumStands(
+            long uid,
+            int dbIndex,
+            List<StadiumStandUpdate> updates,
+            bool syncTotalCapacity,
+            bool readOnlyMode,
+            out int applied,
+            out int skipped,
+            out string error)
+        {
+            applied = 0;
+            skipped = 0;
+            error = "";
+
+            if (readOnlyMode || _ramWritesDisabled)
+            {
+                error = readOnlyMode ? "read_only_mode" : "ram_writes_disabled";
+                return false;
+            }
+            if (updates == null || updates.Count == 0)
+            {
+                error = "no_stand_updates";
+                return false;
+            }
+            if (!_initCompleted) InitializeSync();
+            if (!IsReady)
+            {
+                error = _circuitOpen ? ("circuit_open:" + CircuitReason) : (_layout?.Error ?? "ram_not_ready");
+                return false;
+            }
+
+            if (!TryResolveEntityRecord(ExtendedRamEntityKind.Stadium, dbIndex, uid, out IntPtr stadPtr, out _, out string resErr))
+            {
+                error = resErr;
+                return false;
+            }
+
+            IntPtr sideListPtr = _mem.ReadPtr(new IntPtr(stadPtr.ToInt64() + ExtendedRamFieldRegistry.StadiumSideListPtrOffset));
+            if (sideListPtr == IntPtr.Zero
+                || !_mem.IsReadable(sideListPtr, StadiumStandHelper.SideListSizeBytes)
+                || (_mem.ReadByte(new IntPtr(sideListPtr.ToInt64() + StadiumStandHelper.SideListPopulatedFlagOffset)) & 0x01) == 0)
+            {
+                error = "stadium_stands_not_allocated";
+                return false;
+            }
+
+            if (!_mem.IsWritable(sideListPtr, StadiumStandHelper.SideListSizeBytes))
+            {
+                error = "stadium_stands_not_writable";
+                return false;
+            }
+
+            for (int i = 0; i < updates.Count; i++)
+            {
+                var u = updates[i];
+                if (u == null || u.Index < 0 || u.Index >= StadiumStandHelper.StandCount) continue;
+
+                long eAddr = sideListPtr.ToInt64() + (long)u.Index * StadiumStandHelper.StandStrideBytes;
+                int liveCap = _mem.ReadInt32(new IntPtr(eAddr + 0x00));
+                sbyte liveCond = (sbyte)_mem.ReadByte(new IntPtr(eAddr + 0x06));
+                byte liveFlags = _mem.ReadByte(new IntPtr(eAddr + 0x07));
+
+                if (!StadiumStandHelper.IsStandPreValueSane(liveCap, liveCond))
+                {
+                    error = $"stand_{u.Index}_pre_sanity_failed(cap={liveCap},cond={liveCond})";
+                    return false;
+                }
+
+                int nextCap = u.Capacity.HasValue
+                    ? Math.Max(0, Math.Min(150_000, u.Capacity.Value))
+                    : liveCap;
+                byte nextFlags = StadiumStandHelper.ApplyStandFlagPatch(liveFlags, u.HasRoof, u.IsSeated, u.HasTunnel, u.Capacity);
+
+                if (nextCap == liveCap && nextFlags == liveFlags)
+                {
+                    skipped++;
+                    continue;
+                }
+
+                if (nextCap != liveCap)
+                {
+                    _mem.WriteInt32(new IntPtr(eAddr + 0x00), nextCap);
+                    int postCap = _mem.ReadInt32(new IntPtr(eAddr + 0x00));
+                    if (postCap != nextCap)
+                    {
+                        error = $"stand_{u.Index}_capacity_readback_mismatch";
+                        return false;
+                    }
+                }
+
+                if (nextFlags != liveFlags)
+                {
+                    _mem.WriteByte(new IntPtr(eAddr + 0x07), nextFlags);
+                    byte postFlags = _mem.ReadByte(new IntPtr(eAddr + 0x07));
+                    if (postFlags != nextFlags)
+                    {
+                        error = $"stand_{u.Index}_flags_readback_mismatch";
+                        return false;
+                    }
+                }
+
+                Interlocked.Increment(ref _writesCount);
+                applied++;
+            }
+
+            if (syncTotalCapacity && applied > 0 && _mem.IsWritable(new IntPtr(stadPtr.ToInt64() + 0x7C), 8))
+            {
+                int totalCap = 0;
+                int totalSeated = 0;
+                for (int i = 0; i < StadiumStandHelper.StandCount; i++)
+                {
+                    long eAddr = sideListPtr.ToInt64() + (long)i * StadiumStandHelper.StandStrideBytes;
+                    int cap = _mem.ReadInt32(new IntPtr(eAddr + 0x00));
+                    byte fl = _mem.ReadByte(new IntPtr(eAddr + 0x07));
+                    if (cap > 0 && (fl & StadiumStandHelper.FlagNotInUse) == 0)
+                    {
+                        totalCap += cap;
+                        if ((fl & StadiumStandHelper.FlagSeats) != 0)
+                            totalSeated += cap;
+                    }
+                }
+                if (totalCap > 0 && totalCap <= 250_000)
+                {
+                    _mem.WriteInt32(new IntPtr(stadPtr.ToInt64() + 0x7C), totalCap);
+                    _mem.WriteInt32(new IntPtr(stadPtr.ToInt64() + 0x80), Math.Min(totalCap, totalSeated));
+                    lock (_extNameIndexLock) { _extNameIndices.Remove(ExtendedRamEntityKind.Stadium); }
+                }
+            }
+
+            return true;
+        }
+
+        // ==================== Any-Club Teams & Squad RAM Reader + Actions ====================
+        private IntPtr TryFindOppositeGenderClubPtr(IntPtr clubPtr)
+        {
+            if (clubPtr == IntPtr.Zero) return IntPtr.Zero;
+            IntPtr vecSlot = new IntPtr(clubPtr.ToInt64() + ExtendedRamFieldRegistry.ClubAffiliatesVecBeginOffset);
+            if (!_mem.IsReadable(vecSlot, 16)) return IntPtr.Zero;
+            IntPtr begin = _mem.ReadPtr(vecSlot);
+            IntPtr end = _mem.ReadPtr(new IntPtr(clubPtr.ToInt64() + ExtendedRamFieldRegistry.ClubAffiliatesVecEndOffset));
+            long span = end.ToInt64() - begin.ToInt64();
+            if (begin == IntPtr.Zero || span < 8 || (span & 7L) != 0 || span > 64 * 8) return IntPtr.Zero;
+
+            int count = (int)(span / 8L);
+            for (int i = 0; i < count; i++)
+            {
+                IntPtr slot = new IntPtr(begin.ToInt64() + (long)i * 8L);
+                if (!_mem.IsReadable(slot, 8)) continue;
+                IntPtr linkPtr = _mem.ReadPtr(slot);
+                if (linkPtr == IntPtr.Zero || !_mem.IsReadable(linkPtr, 0x34)) continue;
+                byte linkType = _mem.ReadByte(new IntPtr(linkPtr.ToInt64() + 0x30));
+                if (linkType != 0x19) continue; // 0x19 = opposite-gender affiliate link
+
+                IntPtr clubA = _mem.ReadPtr(new IntPtr(linkPtr.ToInt64() + 0x08));
+                IntPtr clubB = _mem.ReadPtr(new IntPtr(linkPtr.ToInt64() + 0x10));
+                IntPtr other = clubA == clubPtr ? clubB : (clubB == clubPtr ? clubA : IntPtr.Zero);
+                if (other != IntPtr.Zero
+                    && other != clubPtr
+                    && _mem.IsReadable(other, 0x30)
+                    && (_layout == null || _layout.ClubTypeDescRva == 0 || TryVerifyObjectRtti(other, _layout.ClubTypeDescRva)))
+                {
+                    return other;
+                }
+            }
+            return IntPtr.Zero;
+        }
+
+        private int? TryReadPlayerTacticalFamiliarityPct(IntPtr fullPlayerPtr)
+        {
+            if (fullPlayerPtr == IntPtr.Zero) return null;
+            IntPtr famSlot = new IntPtr(fullPlayerPtr.ToInt64() + 0x100);
+            if (!_mem.IsReadable(famSlot, 8)) return null;
+            IntPtr famPtr = _mem.ReadPtr(famSlot);
+            if (famPtr == IntPtr.Zero || !_mem.IsReadable(famPtr, 0xE0)) return null;
+
+            IntPtr formBegin = _mem.ReadPtr(new IntPtr(famPtr.ToInt64() + 0xC0));
+            IntPtr formEnd = _mem.ReadPtr(new IntPtr(famPtr.ToInt64() + 0xC8));
+            long span = formEnd.ToInt64() - formBegin.ToInt64();
+            if (formBegin == IntPtr.Zero || span < 4 || (span & 3L) != 0 || span > 32 * 4) return null;
+            if (!_mem.IsReadable(formBegin, (int)span)) return null;
+
+            int cnt = (int)(span / 4L);
+            int maxRaw = -1;
+            for (int i = 0; i < cnt; i++)
+            {
+                uint packed = _mem.ReadUInt32(new IntPtr(formBegin.ToInt64() + (long)i * 4L));
+                int raw = (int)(packed & 0x3FFFu);
+                if (raw > 10000) return null; // sanity reject
+                if (raw > maxRaw) maxRaw = raw;
+            }
+            if (maxRaw < 0) return null;
+            return Math.Max(0, Math.Min(100, (maxRaw + 50) / 100));
+        }
+
+        private void CollectTeamsFromClubPtr(IntPtr clubPtr, bool isWomenClub, List<RamClubTeamRaw> target)
+        {
+            if (clubPtr == IntPtr.Zero || !_mem.IsReadable(clubPtr, 0x28)) return;
+            IntPtr vecBegin = _mem.ReadPtr(new IntPtr(clubPtr.ToInt64() + ExtendedRamFieldRegistry.EntityTeamsVecBeginOffset));
+            IntPtr vecEnd = _mem.ReadPtr(new IntPtr(clubPtr.ToInt64() + ExtendedRamFieldRegistry.EntityTeamsVecEndOffset));
+            long span = vecEnd.ToInt64() - vecBegin.ToInt64();
+            if (vecBegin == IntPtr.Zero || span < 8 || (span & 7L) != 0 || span > 32 * 8) return;
+
+            int teamCount = Math.Min(16, (int)(span / 8L));
+            byte[] posBuf = new byte[15];
+
+            for (int t = 0; t < teamCount; t++)
+            {
+                IntPtr tSlot = new IntPtr(vecBegin.ToInt64() + (long)t * 8L);
+                if (!_mem.IsReadable(tSlot, 8)) continue;
+                IntPtr teamPtr = _mem.ReadPtr(tSlot);
+                if (teamPtr == IntPtr.Zero || !_mem.IsReadable(teamPtr, 0xB0)) continue;
+
+                long tAddr = teamPtr.ToInt64();
+                int teamDbIdx = _mem.ReadInt32(new IntPtr(tAddr + ExtendedRamFieldRegistry.RecordDbIndexOffset));
+                long teamUid = _mem.ReadUInt32(new IntPtr(tAddr + ExtendedRamFieldRegistry.RecordUniqueIdOffset));
+                byte teamType = _mem.ReadByte(new IntPtr(tAddr + ExtendedRamFieldRegistry.TeamTypeOffset));
+                short teamRep = _mem.ReadInt16(new IntPtr(tAddr + ExtendedRamFieldRegistry.TeamReputationOffset));
+                IntPtr capPtr = _mem.ReadPtr(new IntPtr(tAddr + ExtendedRamFieldRegistry.TeamCaptainPtrOffset));
+                IntPtr vcPtr = _mem.ReadPtr(new IntPtr(tAddr + ExtendedRamFieldRegistry.TeamViceCaptainPtrOffset));
+
+                long capUid = (capPtr != IntPtr.Zero && _mem.IsReadable(capPtr, 0x10))
+                    ? _mem.ReadUInt32(new IntPtr(capPtr.ToInt64() + ExtendedRamFieldRegistry.RecordUniqueIdOffset))
+                    : 0;
+                long vcUid = (vcPtr != IntPtr.Zero && _mem.IsReadable(vcPtr, 0x10))
+                    ? _mem.ReadUInt32(new IntPtr(vcPtr.ToInt64() + ExtendedRamFieldRegistry.RecordUniqueIdOffset))
+                    : 0;
+
+                var teamInfo = new RamClubTeamRaw
+                {
+                    Id = $"{(isWomenClub ? "w" : "m")}_{t}_{teamDbIdx}",
+                    Index = t,
+                    TeamDbIndex = teamDbIdx,
+                    TeamUid = teamUid,
+                    TeamType = teamType,
+                    IsWomenClub = isWomenClub,
+                    Category = ClubTeamRamHelper.TeamTypeToCategory(teamType, isWomenClub),
+                    FallbackName = ClubTeamRamHelper.TeamTypeToFallbackLabel(teamType, t, isWomenClub),
+                    Reputation = teamRep >= 0 ? teamRep : 0
+                };
+
+                IntPtr pVecBegin = _mem.ReadPtr(new IntPtr(tAddr + ExtendedRamFieldRegistry.TeamPlayersVecBeginOffset));
+                IntPtr pVecEnd = _mem.ReadPtr(new IntPtr(tAddr + ExtendedRamFieldRegistry.TeamPlayersVecEndOffset));
+                long pSpan = pVecEnd.ToInt64() - pVecBegin.ToInt64();
+                if (pVecBegin != IntPtr.Zero && pSpan >= 8 && (pSpan & 7L) == 0 && pSpan <= 200 * 8)
+                {
+                    int pCount = Math.Min(120, (int)(pSpan / 8L));
+                    int famSum = 0;
+                    int famCnt = 0;
+
+                    for (int pi = 0; pi < pCount; pi++)
+                    {
+                        IntPtr pSlot = new IntPtr(pVecBegin.ToInt64() + (long)pi * 8L);
+                        if (!_mem.IsReadable(pSlot, 8)) continue;
+                        IntPtr pPtr = _mem.ReadPtr(pSlot);
+                        if (pPtr == IntPtr.Zero || !_mem.IsReadable(pPtr, 0x20)) continue;
+
+                        int pDbIdx = _mem.ReadInt32(new IntPtr(pPtr.ToInt64() + ExtendedRamFieldRegistry.RecordDbIndexOffset));
+                        long pUid = _mem.ReadUInt32(new IntPtr(pPtr.ToInt64() + ExtendedRamFieldRegistry.RecordUniqueIdOffset));
+                        if (pUid <= 0 || pDbIdx < 0) continue;
+
+                        byte pFlags = _mem.ReadByte(new IntPtr(pPtr.ToInt64() + ExtendedRamFieldRegistry.PersonFlagsOffset));
+                        bool isNewgen = ClubTeamRamHelper.IsPersonNewgenFlags(pFlags);
+
+                        var pr = new RamClubTeamPlayerRaw
+                        {
+                            DbIndex = pDbIdx,
+                            Uid = pUid,
+                            RefKey = RefKeyHelper.BuildRefKey(EntityCategory.Person, pUid, pDbIdx),
+                            IsNewgen = isNewgen,
+                            IsCaptain = capUid > 0 && pUid == capUid,
+                            IsViceCaptain = vcUid > 0 && pUid == vcUid
+                        };
+
+                        if (TryResolvePerson(pDbIdx, pUid, out var resolved, out _)
+                            && (resolved.RamClass == PersonRamClass.ActualPlayer || resolved.RamClass == PersonRamClass.PlayerAndNonPlayer))
+                        {
+                            long fullAddr = resolved.FullObjPtr.ToInt64();
+                            pr.Sharpness = _mem.ReadInt16(new IntPtr(fullAddr + 0x258));
+                            pr.Fatigue = _mem.ReadInt16(new IntPtr(fullAddr + 0x25A));
+                            pr.Condition = _mem.ReadInt16(new IntPtr(fullAddr + 0x25C));
+                            pr.Ca = _mem.ReadInt16(new IntPtr(fullAddr + 0x264));
+                            pr.Pa = _mem.ReadInt16(new IntPtr(fullAddr + 0x266));
+                            pr.Morale = _mem.ReadByte(new IntPtr(fullAddr + 0x26C));
+
+                            long attrBase = fullAddr + RamFieldRegistry.ActualPlayerAttrBaseOffset;
+                            for (int posIdx = 0; posIdx < 15; posIdx++)
+                                posBuf[posIdx] = _mem.ReadByte(new IntPtr(attrBase + posIdx));
+                            pr.IsGoalkeeper = posBuf[0] >= 15;
+                            pr.Position = ClubTeamRamHelper.FormatNaturalPositions(posBuf);
+
+                            int? fam = TryReadPlayerTacticalFamiliarityPct(resolved.FullObjPtr);
+                            if (fam.HasValue)
+                            {
+                                pr.FamiliarityPct = fam.Value;
+                                famSum += fam.Value;
+                                famCnt++;
+                            }
+                        }
+
+                        teamInfo.Players.Add(pr);
+                    }
+
+                    if (famCnt > 0)
+                        teamInfo.FamiliarityPct = (famSum + famCnt / 2) / famCnt;
+                }
+
+                target.Add(teamInfo);
+            }
+        }
+
+        public RamClubTeamsRawResult ReadClubTeamsRaw(long clubUid, int dbIndex = -1)
+        {
+            var result = new RamClubTeamsRawResult { ClubUid = clubUid, ClubDbIndex = dbIndex };
+            if (!_initCompleted) InitializeSync();
+            if (!IsReady)
+            {
+                result.Error = _circuitOpen ? ("circuit_open:" + CircuitReason) : (_layout?.Error ?? "ram_not_ready");
+                return result;
+            }
+
+            if (!TryResolveEntityRecord(ExtendedRamEntityKind.Club, dbIndex, clubUid, out IntPtr clubPtr, out int rDbIdx, out string resErr))
+            {
+                result.Error = resErr;
+                return result;
+            }
+
+            result.ClubDbIndex = rDbIdx;
+            result.ClubUid = _mem.ReadUInt32(new IntPtr(clubPtr.ToInt64() + ExtendedRamFieldRegistry.RecordUniqueIdOffset));
+            byte clubGender = _mem.IsReadable(new IntPtr(clubPtr.ToInt64() + 0xB9), 1)
+                ? _mem.ReadByte(new IntPtr(clubPtr.ToInt64() + 0xB9))
+                : (byte)0;
+            bool primaryIsWomen = clubGender == 1;
+
+            CollectTeamsFromClubPtr(clubPtr, primaryIsWomen, result.Teams);
+
+            // Also include linked Women's (or Men's) side via 0x19 affiliate link if present
+            IntPtr oppClubPtr = TryFindOppositeGenderClubPtr(clubPtr);
+            if (oppClubPtr != IntPtr.Zero)
+            {
+                result.WomenClubDbIndex = _mem.ReadInt32(new IntPtr(oppClubPtr.ToInt64() + ExtendedRamFieldRegistry.RecordDbIndexOffset));
+                result.WomenClubUid = _mem.ReadUInt32(new IntPtr(oppClubPtr.ToInt64() + ExtendedRamFieldRegistry.RecordUniqueIdOffset));
+                CollectTeamsFromClubPtr(oppClubPtr, !primaryIsWomen, result.Teams);
+            }
+
+            result.Ok = true;
+            return result;
+        }
+
+        public bool ExecuteClubTeamRamBatch(
+            long clubUid,
+            int clubDbIndex,
+            int teamIndex,
+            bool isWomenClub,
+            string action,
+            bool readOnlyMode,
+            out int affectedPlayers,
+            out int teamDbIndex,
+            out string error)
+        {
+            affectedPlayers = 0;
+            teamDbIndex = -1;
+            error = "";
+
+            if (readOnlyMode || _ramWritesDisabled)
+            {
+                error = readOnlyMode ? "read_only_mode" : "ram_writes_disabled";
+                return false;
+            }
+
+            var teamsRes = ReadClubTeamsRaw(clubUid, clubDbIndex);
+            if (!teamsRes.Ok)
+            {
+                error = teamsRes.Error;
+                return false;
+            }
+
+            RamClubTeamRaw targetTeam = null;
+            for (int i = 0; i < teamsRes.Teams.Count; i++)
+            {
+                var t = teamsRes.Teams[i];
+                if (t.Index == teamIndex && t.IsWomenClub == isWomenClub)
+                {
+                    targetTeam = t;
+                    break;
+                }
+            }
+            if (targetTeam == null && teamIndex >= 0 && teamIndex < teamsRes.Teams.Count)
+                targetTeam = teamsRes.Teams[teamIndex];
+            if (targetTeam == null)
+            {
+                error = "target_team_not_found";
+                return false;
+            }
+
+            teamDbIndex = targetTeam.TeamDbIndex;
+            if (action != "inspire_all" && action != "heal_all" && action != "destroy_all")
+                return true; // native action only; caller will dispatch ActionID on teamDbIndex
+
+            for (int i = 0; i < targetTeam.Players.Count; i++)
+            {
+                var p = targetTeam.Players[i];
+                if (!TryResolvePerson(p.DbIndex, p.Uid, out var resolved, out _)) continue;
+                if (resolved.RamClass != PersonRamClass.ActualPlayer && resolved.RamClass != PersonRamClass.PlayerAndNonPlayer) continue;
+
+                long fullAddr = resolved.FullObjPtr.ToInt64();
+                IntPtr sharpAddr = new IntPtr(fullAddr + 0x258);
+                IntPtr fatAddr = new IntPtr(fullAddr + 0x25A);
+                IntPtr condAddr = new IntPtr(fullAddr + 0x25C);
+                IntPtr morAddr = new IntPtr(fullAddr + 0x26C);
+
+                if (!_mem.IsWritable(sharpAddr, 8) || !_mem.IsWritable(morAddr, 1)) continue;
+
+                // Pre-write sanity check on fitness/morale cluster
+                short curSharp = _mem.ReadInt16(sharpAddr);
+                short curFat = _mem.ReadInt16(fatAddr);
+                short curCond = _mem.ReadInt16(condAddr);
+                byte curMor = _mem.ReadByte(morAddr);
+                if (curSharp < 0 || curSharp > 10500 || curCond < 0 || curCond > 10500 || curFat < -1000 || curFat > 1500 || curMor > 25)
+                    continue;
+
+                if (action == "inspire_all")
+                {
+                    _mem.WriteByte(morAddr, 20);
+                }
+                else if (action == "heal_all")
+                {
+                    _mem.WriteInt16(sharpAddr, 10000);
+                    _mem.WriteInt16(fatAddr, -300);
+                    _mem.WriteInt16(condAddr, 10000);
+                }
+                else if (action == "destroy_all")
+                {
+                    _mem.WriteInt16(sharpAddr, 3000);
+                    _mem.WriteInt16(fatAddr, 900);
+                    _mem.WriteInt16(condAddr, 2500);
+                    _mem.WriteByte(morAddr, 1);
+                }
+
+                Interlocked.Increment(ref _writesCount);
+                affectedPlayers++;
+            }
+
+            return true;
+        }
     }
 
     internal sealed partial class BridgeController
@@ -2008,6 +3220,497 @@ namespace FM27StudioBridge
             }
 
             return list;
+        }
+
+        // ==================== GET /api/ram/stadium/detail & POST /api/ram/stadium/stands ====================
+        private void HandleRamStadiumDetail(long uid, int dbIndex, Action<string> onDone)
+        {
+            if (onDone == null) return;
+            EnsureRamEngineReady();
+            if (_ramEngine == null)
+            {
+                onDone("{\"ok\":false,\"error\":\"ram_engine_unavailable\"}");
+                return;
+            }
+
+            var detail = _ramEngine.ReadStadiumDetail(uid, dbIndex);
+            if (!detail.Ok)
+            {
+                onDone($"{{\"ok\":false,\"uid\":{MiniJson.Num(uid)},\"error\":{MiniJson.Esc(detail.Error)}}}");
+                return;
+            }
+
+            var sb = new StringBuilder(1024);
+            sb.Append("{");
+            sb.Append("\"ok\":true,\"engine\":\"ram\",");
+            sb.Append($"\"uid\":{MiniJson.Num(detail.Uid)},");
+            sb.Append($"\"dbIndex\":{MiniJson.Num(detail.DbIndex)},");
+            sb.Append($"\"name\":{MiniJson.Esc(detail.Name)},");
+            sb.Append($"\"hasStandsData\":{(detail.HasStandsData ? "true" : "false")},");
+            sb.Append("\"metrics\":{");
+            sb.Append($"\"capacity\":{MiniJson.Num(detail.Capacity)},");
+            sb.Append($"\"seatingCapacity\":{MiniJson.Num(detail.SeatingCapacity)},");
+            sb.Append($"\"usedCapacity\":{MiniJson.Num(detail.UsedCapacity)},");
+            sb.Append($"\"expansionCapacity\":{MiniJson.Num(detail.ExpansionCapacity)},");
+            sb.Append($"\"covered\":{(detail.Covered ? "true" : "false")},");
+            sb.Append($"\"undersoilHeating\":{(detail.UndersoilHeating ? "true" : "false")},");
+            sb.Append($"\"retractableRoof\":{(detail.RetractableRoof ? "true" : "false")},");
+            sb.Append($"\"pitchLengthDm\":{MiniJson.Num(detail.PitchLengthDm)},");
+            sb.Append($"\"pitchWidthDm\":{MiniJson.Num(detail.PitchWidthDm)},");
+            sb.Append($"\"intlLengthDm\":{MiniJson.Num(detail.IntlLengthDm)},");
+            sb.Append($"\"intlWidthDm\":{MiniJson.Num(detail.IntlWidthDm)},");
+            sb.Append($"\"minLengthDm\":{MiniJson.Num(detail.MinLengthDm)},");
+            sb.Append($"\"minWidthDm\":{MiniJson.Num(detail.MinWidthDm)},");
+            sb.Append($"\"maxLengthDm\":{MiniJson.Num(detail.MaxLengthDm)},");
+            sb.Append($"\"maxWidthDm\":{MiniJson.Num(detail.MaxWidthDm)},");
+            sb.Append($"\"pitchCondition\":{MiniJson.Num(detail.PitchCondition)},");
+            sb.Append($"\"decay\":{MiniJson.Num(detail.Decay)}");
+            sb.Append("},\"stands\":[");
+            for (int i = 0; i < detail.Stands.Count; i++)
+            {
+                if (i > 0) sb.Append(",");
+                var s = detail.Stands[i];
+                sb.Append("{");
+                sb.Append($"\"index\":{MiniJson.Num(s.Index)},");
+                sb.Append($"\"id\":{MiniJson.Esc(s.Id)},");
+                sb.Append($"\"label\":{MiniJson.Esc(s.Label)},");
+                sb.Append($"\"capacity\":{MiniJson.Num(s.Capacity)},");
+                sb.Append($"\"age\":{MiniJson.Num(s.Age)},");
+                sb.Append($"\"condition\":{MiniJson.Num(s.Condition)},");
+                sb.Append($"\"exists\":{(s.Exists ? "true" : "false")},");
+                sb.Append($"\"isSeated\":{(s.IsSeated ? "true" : "false")},");
+                sb.Append($"\"inUse\":{(s.InUse ? "true" : "false")},");
+                sb.Append($"\"hasTunnel\":{(s.HasTunnel ? "true" : "false")},");
+                sb.Append($"\"hasRoof\":{(s.HasRoof ? "true" : "false")},");
+                sb.Append($"\"rawFlags\":{MiniJson.Num(s.RawFlags)},");
+                sb.Append($"\"editable\":{(s.Editable ? "true" : "false")}");
+                sb.Append("}");
+            }
+            sb.Append("]}");
+            onDone(sb.ToString());
+        }
+
+        private static bool? ParseOptionalBoolField(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            string s = raw.Trim().ToLowerInvariant();
+            if (s == "true" || s == "1" || s == "yes") return true;
+            if (s == "false" || s == "0" || s == "no") return false;
+            return null;
+        }
+
+        private void HandleRamStadiumStands(string body, Action<string> onDone)
+        {
+            if (onDone == null) return;
+            if (_readOnlyMode) { onDone(ReadOnlyModeErrorJson); return; }
+            if (!TryCheckWriteSaveGuid(body, out string saveErr)) { onDone(saveErr); return; }
+
+            var obj = MiniJson.ParseFlatObject(body);
+            long.TryParse(GetDictVal(obj, "uid").Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long uid);
+            int dbIdx = int.TryParse(GetDictVal(obj, "dbIndex", "dbIdx").Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedIdx) ? parsedIdx : -1;
+            bool syncCap = ParseOptionalBoolField(GetDictVal(obj, "syncTotalCapacity")) ?? true;
+
+            string standsRaw = GetDictVal(obj, "stands", "items");
+            var updates = new List<StadiumStandUpdate>();
+            if (!string.IsNullOrWhiteSpace(standsRaw) && standsRaw.TrimStart().StartsWith("["))
+            {
+                var arr = MiniJson.ParseEditsArray(standsRaw);
+                for (int i = 0; i < arr.Count; i++)
+                {
+                    var d = arr[i];
+                    if (d == null) continue;
+                    string idOrIdx = GetDictVal(d, "id", "index", "standId");
+                    if (!StadiumStandHelper.TryResolveStandIndex(idOrIdx, out int sIdx)) continue;
+                    int? cap = int.TryParse(GetDictVal(d, "capacity").Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int cVal) ? cVal : (int?)null;
+                    updates.Add(new StadiumStandUpdate
+                    {
+                        Index = sIdx,
+                        Capacity = cap,
+                        HasRoof = ParseOptionalBoolField(GetDictVal(d, "hasRoof")),
+                        IsSeated = ParseOptionalBoolField(GetDictVal(d, "isSeated")),
+                        HasTunnel = ParseOptionalBoolField(GetDictVal(d, "hasTunnel"))
+                    });
+                }
+            }
+
+            if (updates.Count == 0)
+            {
+                onDone("{\"ok\":false,\"error\":\"No valid stand updates provided\"}");
+                return;
+            }
+
+            EnsureRamEngineReady();
+            EnqueueSerializedWrite(releaseWrite =>
+            {
+                string json;
+                try
+                {
+                    if (_readOnlyMode)
+                    {
+                        json = ReadOnlyModeErrorJson;
+                    }
+                    else if (!TryCheckWriteSaveGuid(body, out string qErr))
+                    {
+                        json = qErr;
+                    }
+                    else if (_ramEngine.WriteStadiumStands(uid, dbIdx, updates, syncCap, _readOnlyMode, out int applied, out int skipped, out string err))
+                    {
+                        json = $"{{\"ok\":true,\"engine\":\"ram\",\"uid\":{MiniJson.Num(uid)},\"applied\":{MiniJson.Num(applied)},\"skipped\":{MiniJson.Num(skipped)}}}";
+                    }
+                    else
+                    {
+                        json = $"{{\"ok\":false,\"engine\":\"ram\",\"uid\":{MiniJson.Num(uid)},\"error\":{MiniJson.Esc(err)}}}";
+                    }
+                }
+                catch (Exception ex)
+                {
+                    json = $"{{\"ok\":false,\"engine\":\"ram\",\"error\":{MiniJson.Esc(ex.Message)}}}";
+                }
+                finally
+                {
+                    releaseWrite();
+                }
+                onDone(json);
+            });
+        }
+
+        // ==================== GET /api/ram/club/teams & POST /api/ram/club/team/action ====================
+        private void HandleRamClubTeams(long uid, int dbIndex, string clubRefKey, Action<string> onDone)
+        {
+            if (onDone == null) return;
+            EnsureRamEngineReady();
+            if (_ramEngine == null)
+            {
+                onDone("{\"ok\":false,\"error\":\"ram_engine_unavailable\",\"teams\":[]}");
+                return;
+            }
+
+            if (uid <= 0 && dbIndex < 0 && !string.IsNullOrWhiteSpace(clubRefKey))
+            {
+                if (RefKeyHelper.TryParseDbRefKey(clubRefKey.Trim(), out _, out int parsedDb, out long parsedUid))
+                {
+                    if (parsedUid > 0) uid = parsedUid;
+                    if (parsedDb >= 0) dbIndex = parsedDb;
+                }
+                else if (clubRefKey.Trim().StartsWith("club_", StringComparison.OrdinalIgnoreCase)
+                    && long.TryParse(clubRefKey.Trim().Substring(5), NumberStyles.Integer, CultureInfo.InvariantCulture, out long cUid))
+                {
+                    uid = cUid;
+                }
+            }
+
+            if (uid <= 0 && dbIndex < 0 && _cachedClubUid > 0)
+                uid = _cachedClubUid;
+
+            var sw = Stopwatch.StartNew();
+            var raw = _ramEngine.ReadClubTeamsRaw(uid, dbIndex);
+            if (!raw.Ok)
+            {
+                onDone($"{{\"ok\":false,\"engine\":\"ram\",\"error\":{MiniJson.Esc(raw.Error)},\"teams\":[]}}");
+                return;
+            }
+
+            // Collect unique player dbIndices (up to 180) + team dbIndices for lightweight [NO CTX] name hydration
+            var teamNameMap = new Dictionary<int, string>();
+            var teamCohesionMap = new Dictionary<int, int>();
+            var playerMetaMap = new Dictionary<int, (string name, int age, bool isFemale, string pos, string val, long wage)>();
+            var uniquePlayerDbIds = new List<int>();
+            var seenPlayerDb = new HashSet<int>();
+            var uniqueTeamDbIds = new List<int>();
+            var seenTeamDb = new HashSet<int>();
+
+            for (int ti = 0; ti < raw.Teams.Count; ti++)
+            {
+                var team = raw.Teams[ti];
+                if (team.TeamDbIndex >= 0 && seenTeamDb.Add(team.TeamDbIndex))
+                    uniqueTeamDbIds.Add(team.TeamDbIndex);
+                for (int pi = 0; pi < team.Players.Count; pi++)
+                {
+                    int pDb = team.Players[pi].DbIndex;
+                    if (pDb >= 0 && uniquePlayerDbIds.Count < 180 && seenPlayerDb.Add(pDb))
+                        uniquePlayerDbIds.Add(pDb);
+                }
+            }
+
+            Action emitFinalJson = () =>
+            {
+                sw.Stop();
+                var sb = new StringBuilder(4096);
+                sb.Append("{");
+                sb.Append("\"ok\":true,\"engine\":\"ram\",");
+                sb.Append($"\"clubUid\":{MiniJson.Num(raw.ClubUid)},");
+                sb.Append($"\"clubDbIndex\":{MiniJson.Num(raw.ClubDbIndex)},");
+                sb.Append($"\"womenClubUid\":{MiniJson.Num(raw.WomenClubUid)},");
+                sb.Append($"\"elapsedMs\":{MiniJson.Num(sw.ElapsedMilliseconds)},");
+                sb.Append("\"teams\":[");
+                for (int ti = 0; ti < raw.Teams.Count; ti++)
+                {
+                    if (ti > 0) sb.Append(",");
+                    var t = raw.Teams[ti];
+                    string tName = teamNameMap.TryGetValue(t.TeamDbIndex, out string resolvedName) && !string.IsNullOrEmpty(resolvedName)
+                        ? (t.IsWomenClub && resolvedName.IndexOf("Women", StringComparison.OrdinalIgnoreCase) < 0 && resolvedName.IndexOf("Nữ", StringComparison.OrdinalIgnoreCase) < 0
+                            ? $"{resolvedName} (Nữ)"
+                            : resolvedName)
+                        : t.FallbackName;
+
+                    sb.Append("{");
+                    sb.Append($"\"id\":{MiniJson.Esc(t.Id)},");
+                    sb.Append($"\"index\":{MiniJson.Num(t.Index)},");
+                    sb.Append($"\"teamDbIndex\":{MiniJson.Num(t.TeamDbIndex)},");
+                    sb.Append($"\"uid\":{MiniJson.Num(t.TeamUid)},");
+                    sb.Append($"\"teamType\":{MiniJson.Num(t.TeamType)},");
+                    sb.Append($"\"name\":{MiniJson.Esc(tName)},");
+                    sb.Append($"\"category\":{MiniJson.Esc(t.Category)},");
+                    sb.Append($"\"isFemale\":{(t.IsWomenClub ? "true" : "false")},");
+                    sb.Append($"\"reputation\":{MiniJson.Num(t.Reputation)},");
+                    if (t.FamiliarityPct.HasValue)
+                        sb.Append($"\"familiarity\":{MiniJson.Num(t.FamiliarityPct.Value)},");
+                    else
+                        sb.Append("\"familiarity\":null,");
+                    if (teamCohesionMap.TryGetValue(t.TeamDbIndex, out int cohPct))
+                        sb.Append($"\"cohesion\":{MiniJson.Num(cohPct)},");
+                    else
+                        sb.Append("\"cohesion\":null,");
+                    sb.Append("\"players\":[");
+                    for (int pi = 0; pi < t.Players.Count; pi++)
+                    {
+                        if (pi > 0) sb.Append(",");
+                        var p = t.Players[pi];
+                        string pName = $"#{p.Uid}";
+                        int pAge = p.Age;
+                        bool pFemale = t.IsWomenClub;
+                        string pPos = p.Position;
+                        string pVal = "";
+                        long pWage = 0;
+                        if (playerMetaMap.TryGetValue(p.DbIndex, out var pm))
+                        {
+                            if (!string.IsNullOrEmpty(pm.name)) pName = pm.name;
+                            if (pm.age > 0) pAge = pm.age;
+                            pFemale = pm.isFemale;
+                            if (!string.IsNullOrEmpty(pm.pos)) pPos = pm.pos;
+                            pVal = pm.val ?? "";
+                            pWage = pm.wage;
+                        }
+                        sb.Append("{");
+                        sb.Append($"\"refKey\":{MiniJson.Esc(p.RefKey)},");
+                        sb.Append($"\"uid\":{MiniJson.Num(p.Uid)},");
+                        sb.Append($"\"name\":{MiniJson.Esc(pName)},");
+                        sb.Append($"\"ca\":{MiniJson.Num(p.Ca)},");
+                        sb.Append($"\"pa\":{MiniJson.Num(p.Pa)},");
+                        sb.Append($"\"age\":{MiniJson.Num(pAge)},");
+                        sb.Append($"\"position\":{MiniJson.Esc(pPos)},");
+                        sb.Append($"\"morale\":{MiniJson.Num(p.Morale)},");
+                        sb.Append($"\"sharpness\":{MiniJson.Num(p.Sharpness)},");
+                        sb.Append($"\"condition\":{MiniJson.Num(p.Condition)},");
+                        sb.Append($"\"fatigue\":{MiniJson.Num(p.Fatigue)},");
+                        sb.Append($"\"value\":{MiniJson.Esc(pVal)},");
+                        sb.Append($"\"wage\":{MiniJson.Num(pWage)},");
+                        sb.Append($"\"isGoalkeeper\":{(p.IsGoalkeeper ? "true" : "false")},");
+                        sb.Append($"\"isFemale\":{(pFemale ? "true" : "false")},");
+                        sb.Append($"\"isNewgen\":{(p.IsNewgen ? "true" : "false")},");
+                        sb.Append($"\"isCaptain\":{(p.IsCaptain ? "true" : "false")},");
+                        sb.Append($"\"isViceCaptain\":{(p.IsViceCaptain ? "true" : "false")}");
+                        sb.Append("}");
+                    }
+                    sb.Append("]}");
+                }
+                sb.Append("]}");
+                onDone(sb.ToString());
+            };
+
+            if (!EnsureSubsystems(out _) || (uniquePlayerDbIds.Count == 0 && uniqueTeamDbIds.Count == 0))
+            {
+                emitFinalJson();
+                return;
+            }
+
+            // Hydrate Team labels + Player names/age/value via bounded [NO CTX] / context-safe batching
+            int pendingStages = (uniqueTeamDbIds.Count > 0 ? 1 : 0) + (uniquePlayerDbIds.Count > 0 ? 1 : 0);
+            Action stageDone = () =>
+            {
+                if (Interlocked.Decrement(ref pendingStages) == 0)
+                    emitFinalJson();
+            };
+
+            if (uniqueTeamDbIds.Count > 0)
+            {
+                var tProps = new List<string> { "TeamTypeStringDefault", "MatchCohesionFeedback" };
+                var tLock = new object();
+                BoundedAsyncWindow.Run(
+                    uniqueTeamDbIds.Count,
+                    8,
+                    (idx, finishSlot) =>
+                    {
+                        int tDb = uniqueTeamDbIds[idx];
+                        InteropReference tRef = null;
+                        try { tRef = CreateDbRecordRef((int)DatabaseTableType.Team, tDb); } catch { }
+                        if (tRef == null) { finishSlot(); return; }
+                        BindObjProps(tRef, tProps, 280, false, (vals, _) =>
+                        {
+                            try
+                            {
+                                string lbl = TvToStr(vals.GetValueOrDefault("TeamTypeStringDefault"));
+                                string cohStr = TvToStrOrDyn(vals.GetValueOrDefault("MatchCohesionFeedback"));
+                                int? cohPct = ParseCohesionFeedbackPercent(cohStr);
+                                lock (tLock)
+                                {
+                                    if (!string.IsNullOrEmpty(lbl)) teamNameMap[tDb] = lbl;
+                                    if (cohPct.HasValue) teamCohesionMap[tDb] = cohPct.Value;
+                                }
+                            }
+                            catch { }
+                            finishSlot();
+                        });
+                    },
+                    stageDone);
+            }
+
+            if (uniquePlayerDbIds.Count > 0)
+            {
+                var pProps = new List<string> { "Name", "NameSortOrder", "Age", "IsPersonFemale", "PositionCombinedString", "TransferValueRange", "ContextContractWeeklyWage" };
+                var pLock = new object();
+                BoundedAsyncWindow.Run(
+                    uniquePlayerDbIds.Count,
+                    BoundedAsyncWindow.DefaultBindWindow,
+                    (idx, finishSlot) =>
+                    {
+                        int pDb = uniquePlayerDbIds[idx];
+                        InteropReference pRef = null;
+                        try { pRef = CreateDbRef(EntityCategory.Person, pDb); } catch { }
+                        if (pRef == null) { finishSlot(); return; }
+                        BindObjPropsWithContext(pRef, pProps, 320, false, _cachedMgrRef, _cachedTeamRef, _cachedClubRef, (vals, _) =>
+                        {
+                            try
+                            {
+                                string nm = TvToStr(vals.GetValueOrDefault("Name"));
+                                if (string.IsNullOrEmpty(nm)) nm = TvToStr(vals.GetValueOrDefault("NameSortOrder"));
+                                int age = (int)(TvToLong(vals.GetValueOrDefault("Age")) ?? 0);
+                                bool fem = TvToBool(vals.GetValueOrDefault("IsPersonFemale"));
+                                string pos = TvToStr(vals.GetValueOrDefault("PositionCombinedString"));
+                                string val = TvToTransferValueRange(vals.GetValueOrDefault("TransferValueRange"));
+                                long wage = TvToLongOrDyn(vals.GetValueOrDefault("ContextContractWeeklyWage")) ?? 0;
+                                lock (pLock)
+                                {
+                                    playerMetaMap[pDb] = (nm, age, fem, pos, val, wage);
+                                }
+                            }
+                            catch { }
+                            finishSlot();
+                        });
+                    },
+                    stageDone);
+            }
+        }
+
+        private static int? ParseCohesionFeedbackPercent(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return null;
+            string s = text.Trim().ToLowerInvariant();
+            if (s.Contains("excellent") || s.Contains("tuyệt vời") || s.Contains("very good") || s.Contains("rất tốt")) return 92;
+            if (s.Contains("good") || s.Contains("tốt")) return 76;
+            if (s.Contains("average") || s.Contains("trung bình") || s.Contains("developing")) return 55;
+            if (s.Contains("poor") || s.Contains("kém") || s.Contains("abysmal")) return 28;
+            return null;
+        }
+
+        private void HandleRamClubTeamAction(string body, Action<string> onDone)
+        {
+            if (onDone == null) return;
+            if (_readOnlyMode) { onDone(ReadOnlyModeErrorJson); return; }
+            if (!TryCheckWriteSaveGuid(body, out string saveErr)) { onDone(saveErr); return; }
+
+            var obj = MiniJson.ParseFlatObject(body);
+            if (!ClubTeamRamHelper.TryValidateClubTeamAction(GetDictVal(obj, "action", "op"), out string action))
+            {
+                onDone("{\"ok\":false,\"error\":\"Invalid club team action (expected inspire_all|heal_all|unban_all|destroy_all|max_tactics|max_cohesion)\"}");
+                return;
+            }
+
+            long.TryParse(GetDictVal(obj, "clubUid", "uid").Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long clubUid);
+            int clubDbIdx = int.TryParse(GetDictVal(obj, "clubDbIndex", "dbIndex").Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int cdi) ? cdi : -1;
+            int teamIndex = int.TryParse(GetDictVal(obj, "teamIndex", "index").Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int ti) ? ti : 0;
+            int explicitTeamDbIdx = int.TryParse(GetDictVal(obj, "teamDbIndex").Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int tdi) ? tdi : -1;
+            bool isWomenClub = ParseOptionalBoolField(GetDictVal(obj, "isWomenClub", "isFemale")) ?? false;
+
+            if (clubUid <= 0 && clubDbIdx < 0 && _cachedClubUid > 0)
+                clubUid = _cachedClubUid;
+
+            EnsureRamEngineReady();
+            EnqueueSerializedWrite(releaseWrite =>
+            {
+                if (_readOnlyMode)
+                {
+                    releaseWrite();
+                    onDone(ReadOnlyModeErrorJson);
+                    return;
+                }
+                if (!TryCheckWriteSaveGuid(body, out string qErr))
+                {
+                    releaseWrite();
+                    onDone(qErr);
+                    return;
+                }
+
+                int affected = 0;
+                int resolvedTeamDbIdx = explicitTeamDbIdx;
+                if (action == "inspire_all" || action == "heal_all" || action == "destroy_all")
+                {
+                    if (!_ramEngine.ExecuteClubTeamRamBatch(clubUid, clubDbIdx, teamIndex, isWomenClub, action, _readOnlyMode, out affected, out int foundTeamDb, out string ramErr))
+                    {
+                        releaseWrite();
+                        onDone($"{{\"ok\":false,\"action\":{MiniJson.Esc(action)},\"error\":{MiniJson.Esc(ramErr)}}}");
+                        return;
+                    }
+                    if (foundTeamDb >= 0) resolvedTeamDbIdx = foundTeamDb;
+                    if (action == "inspire_all" || action == "destroy_all")
+                    {
+                        releaseWrite();
+                        onDone($"{{\"ok\":true,\"engine\":\"ram\",\"action\":{MiniJson.Esc(action)},\"affected\":{MiniJson.Num(affected)},\"teamDbIndex\":{MiniJson.Num(resolvedTeamDbIdx)}}}");
+                        return;
+                    }
+                }
+                else if (resolvedTeamDbIdx < 0)
+                {
+                    // Resolve teamDbIndex via RAM so native action hits the exact selected team!
+                    _ramEngine.ExecuteClubTeamRamBatch(clubUid, clubDbIdx, teamIndex, isWomenClub, action, _readOnlyMode, out _, out int foundTeamDb, out _);
+                    if (foundTeamDb >= 0) resolvedTeamDbIdx = foundTeamDb;
+                }
+
+                // Native ActionID step (heal_all injury clear, unban_all, max_tactics, max_cohesion)
+                ActionID nativeAct = action == "heal_all" ? ActionID.TeamRemoveAllInjuries
+                    : action == "unban_all" ? ActionID.TeamRemoveAllBans
+                    : action == "max_tactics" ? ActionID.TeamMaximiseTacticalUnderstanding
+                    : ActionID.TeamImproveTeamCohesion;
+
+                string teamRefKey = "";
+                if (resolvedTeamDbIdx >= 0)
+                {
+                    try
+                    {
+                        var tRef = CreateDbRecordRef((int)DatabaseTableType.Team, resolvedTeamDbIdx);
+                        if (tRef != null)
+                        {
+                            teamRefKey = $"team_db_{MiniJson.Num(resolvedTeamDbIdx)}";
+                            CacheEntity(teamRefKey, tRef);
+                        }
+                    }
+                    catch { }
+                }
+
+                releaseWrite();
+                DispatchCanonicalAction(nativeAct, "team", teamRefKey, nativeResp =>
+                {
+                    if (action == "heal_all")
+                    {
+                        bool nativeOk = !string.IsNullOrEmpty(nativeResp) && nativeResp.IndexOf("\"ok\":true", StringComparison.OrdinalIgnoreCase) >= 0;
+                        onDone($"{{\"ok\":true,\"engine\":\"hybrid\",\"action\":\"heal_all\",\"affected\":{MiniJson.Num(affected)},\"injuriesCleared\":{(nativeOk ? "true" : "false")},\"teamDbIndex\":{MiniJson.Num(resolvedTeamDbIdx)}}}");
+                    }
+                    else
+                    {
+                        onDone(nativeResp);
+                    }
+                });
+            });
         }
     }
 }
