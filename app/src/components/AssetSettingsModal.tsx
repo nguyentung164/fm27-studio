@@ -1,9 +1,10 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
   Cpu,
   FolderOpen,
+  Image as ImageIcon,
   Info,
   Loader2,
   RefreshCw,
@@ -14,8 +15,11 @@ import {
   Sparkles,
   Trophy,
   User,
+  Wifi,
+  WifiOff,
   X,
 } from "lucide-react";
+import { bridgeApi } from "../api";
 import {
   fetchImageStatus,
   isDesktopAssetPickerAvailable,
@@ -49,6 +53,10 @@ export const AssetSettingsModal: React.FC<AssetSettingsModalProps> = ({
 }) => {
   const [status, setStatus] = useState<ImageStatusResponse | null>(null);
   const [loadingStatus, setLoadingStatus] = useState(false);
+  const [bridgeImageStatus, setBridgeImageStatus] =
+    useState<ImageStatusResponse | null>(null);
+  const [loadingBridgeStatus, setLoadingBridgeStatus] = useState(false);
+  const [bridgeChecked, setBridgeChecked] = useState(false);
   const [addrDataInput, setAddrDataInput] = useState("");
   const [graphicsInput, setGraphicsInput] = useState("");
   const [pickingField, setPickingField] = useState<"addrData" | "graphics" | null>(
@@ -62,17 +70,39 @@ export const AssetSettingsModal: React.FC<AssetSettingsModalProps> = ({
   const busyRef = useRef(false);
   const openRef = useRef(open);
   openRef.current = open;
+  const bridgeReqSeqRef = useRef(0);
 
   const desktopAvailable = isDesktopAssetPickerAvailable();
   const busy = saving || rescanning || pickingField !== null;
   busyRef.current = busy;
 
+  const loadBridgeImageStatus = useCallback(async () => {
+    const reqId = ++bridgeReqSeqRef.current;
+    setLoadingBridgeStatus(true);
+    try {
+      const res = await bridgeApi.getImageStatus();
+      if (!openRef.current || reqId !== bridgeReqSeqRef.current) return;
+      setBridgeImageStatus(res);
+      setBridgeChecked(true);
+    } catch {
+      if (!openRef.current || reqId !== bridgeReqSeqRef.current) return;
+      setBridgeImageStatus(null);
+      setBridgeChecked(true);
+    } finally {
+      if (openRef.current && reqId === bridgeReqSeqRef.current) {
+        setLoadingBridgeStatus(false);
+      }
+    }
+  }, []);
+
   // Fetch latest asset status whenever the modal opens
   useEffect(() => {
     if (!open) {
+      bridgeReqSeqRef.current += 1;
       setErrorMsg(null);
       setSuccessMsg(null);
       setPickingField(null);
+      setLoadingBridgeStatus(false);
       return;
     }
 
@@ -93,11 +123,13 @@ export const AssetSettingsModal: React.FC<AssetSettingsModalProps> = ({
         if (active) setLoadingStatus(false);
       });
 
+    void loadBridgeImageStatus();
+
     return () => {
       active = false;
       controller.abort();
     };
-  }, [open]);
+  }, [open, loadBridgeImageStatus]);
 
   // Escape key closes modal safely when not running an async operation
   useEffect(() => {
@@ -656,6 +688,137 @@ export const AssetSettingsModal: React.FC<AssetSettingsModalProps> = ({
                   </span>
                 </div>
               </div>
+            </div>
+
+            {/* Live FM27 Bridge Image Status Diagnostics Card */}
+            <div className="surface-elevated rounded-2xl p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="w-7 h-7 rounded-xl bg-accent-soft text-accent flex items-center justify-center shrink-0">
+                    <ImageIcon className="w-3.5 h-3.5" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <h4 className="text-[12.5px] font-bold ink-primary leading-tight">
+                        Trạng thái Ảnh từ FM27 Bridge
+                      </h4>
+                      {loadingBridgeStatus && !bridgeChecked ? (
+                        <span className="px-1.5 py-0.5 rounded-md surface-well ink-muted text-[9.5px] font-semibold">
+                          Đang kiểm tra...
+                        </span>
+                      ) : !bridgeImageStatus || !bridgeImageStatus.ok ? (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md surface-well ink-muted text-[9.5px] font-semibold">
+                          <WifiOff className="w-2.5 h-2.5 shrink-0" />
+                          <span>Ngoại tuyến</span>
+                        </span>
+                      ) : bridgeImageStatus.graphicsPackDetected ? (
+                        <span
+                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9.5px] font-bold ${positiveToneClass}`}
+                        >
+                          <Wifi className="w-2.5 h-2.5 shrink-0" />
+                          <span>Đã nhận Graphics Pack</span>
+                        </span>
+                      ) : (
+                        <span
+                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9.5px] font-bold ${warningToneClass}`}
+                        >
+                          <Wifi className="w-2.5 h-2.5 shrink-0" />
+                          <span>Chưa có Graphics Pack</span>
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[10.5px] ink-muted leading-tight mt-0.5 font-mono-code">
+                      GET /api/image/status
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={loadingBridgeStatus}
+                  onClick={() => void loadBridgeImageStatus()}
+                  className="btn-tonal h-7.5 px-2.5 rounded-xl text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 shrink-0 whitespace-nowrap"
+                >
+                  <RefreshCw
+                    className={`w-3 h-3 shrink-0 ${
+                      loadingBridgeStatus ? "animate-spin" : ""
+                    }`}
+                  />
+                  <span>Tải lại</span>
+                </button>
+              </div>
+
+              {loadingBridgeStatus && !bridgeChecked ? (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {Array.from({ length: 4 }).map((_, idx) => (
+                    <div key={idx} className="h-11 rounded-xl skeleton" />
+                  ))}
+                </div>
+              ) : !bridgeImageStatus || !bridgeImageStatus.ok ? (
+                <div className="surface-well rounded-xl px-3 py-2 text-[11px] ink-muted leading-relaxed">
+                  FM27 Bridge hiện chưa trực tuyến hoặc chưa phản hồi{" "}
+                  <span className="font-mono-code ink-secondary">
+                    /api/image/status
+                  </span>
+                  . Kho ảnh độc lập ngoài tiến trình phía trên vẫn hoạt động bình thường.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 tabular-nums">
+                    <div className="surface-well rounded-xl px-2.5 py-2">
+                      <div className="text-[9.5px] font-semibold ink-muted uppercase tracking-wide">
+                        Khuôn mặt
+                      </div>
+                      <div className="text-[14px] font-extrabold ink-primary font-mono-code mt-0.5">
+                        {bridgeImageStatus.indexedFaces.toLocaleString("en-US")}
+                      </div>
+                    </div>
+
+                    <div className="surface-well rounded-xl px-2.5 py-2">
+                      <div className="text-[9.5px] font-semibold ink-muted uppercase tracking-wide">
+                        Logo
+                      </div>
+                      <div className="text-[14px] font-extrabold ink-primary font-mono-code mt-0.5">
+                        {bridgeImageStatus.indexedLogos.toLocaleString("en-US")}
+                      </div>
+                    </div>
+
+                    <div className="surface-well rounded-xl px-2.5 py-2">
+                      <div className="text-[9.5px] font-semibold ink-muted uppercase tracking-wide">
+                        Áo đấu
+                      </div>
+                      <div className="text-[14px] font-extrabold ink-primary font-mono-code mt-0.5">
+                        {bridgeImageStatus.indexedKits.toLocaleString("en-US")}
+                      </div>
+                    </div>
+
+                    <div className="surface-well rounded-xl px-2.5 py-2">
+                      <div className="text-[9.5px] font-semibold ink-muted uppercase tracking-wide">
+                        Cache ảnh
+                      </div>
+                      <div className="text-[14px] font-extrabold text-accent font-mono-code mt-0.5">
+                        {bridgeImageStatus.cachedImages.toLocaleString("en-US")}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="surface-well rounded-xl px-3 py-1.5 text-[10.5px] ink-muted flex items-start gap-1.5 leading-relaxed">
+                    <span className="shrink-0">graphicsRoot:</span>
+                    {bridgeImageStatus.graphicsRoot ? (
+                      <span
+                        className="font-mono-code ink-secondary break-all"
+                        title={bridgeImageStatus.graphicsRoot}
+                      >
+                        {bridgeImageStatus.graphicsRoot}
+                      </span>
+                    ) : (
+                      <span className="italic">
+                        Chưa phát hiện thư mục graphics trên FM27 Bridge
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Inline Error Banner */}

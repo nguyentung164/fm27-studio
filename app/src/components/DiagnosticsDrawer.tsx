@@ -9,6 +9,7 @@ import {
   Database,
   Download,
   HardDrive,
+  Image as ImageIcon,
   Loader2,
   Lock,
   RefreshCw,
@@ -27,6 +28,11 @@ import {
   desktopApi,
   getClientBridgeTelemetry,
 } from "../api";
+import {
+  BRIDGE_DEPLOY_COMMAND,
+  evaluateBridgeVersionDrift,
+  EXPECTED_BRIDGE_VERSION,
+} from "../utils/bridgeVersionCheck";
 import type {
   BridgeLogResponse,
   ClientBridgeTelemetryEntry,
@@ -35,6 +41,7 @@ import type {
   StatusResponse,
   StorageHealthResponse,
 } from "../types";
+import type { ImageStatusResponse } from "../utils/gameImages";
 
 export interface DiagnosticsDrawerProps {
   open: boolean;
@@ -584,6 +591,7 @@ export const DiagnosticsDrawer: React.FC<DiagnosticsDrawerProps> = ({
   const [togglingRamWrites, setTogglingRamWrites] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [copiedSummary, setCopiedSummary] = useState(false);
+  const [copiedDeployCmd, setCopiedDeployCmd] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string>("");
 
   const [ramDiag, setRamDiag] = useState<RamDiagSnapshot | null>(null);
@@ -599,10 +607,13 @@ export const DiagnosticsDrawer: React.FC<DiagnosticsDrawerProps> = ({
   const [storageHealth, setStorageHealth] = useState<StorageHealthSnapshot>(() =>
     normalizeStorageHealth(null)
   );
+  const [bridgeImageStatus, setBridgeImageStatus] =
+    useState<ImageStatusResponse | null>(null);
 
   const openRef = useRef(open);
   openRef.current = open;
   const copyTimerRef = useRef<number | null>(null);
+  const copyDeployTimerRef = useRef<number | null>(null);
   const busyRef = useRef(false);
   busyRef.current =
     resettingCircuit || exporting || togglingReadOnly || togglingRamWrites;
@@ -611,6 +622,10 @@ export const DiagnosticsDrawer: React.FC<DiagnosticsDrawerProps> = ({
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current);
       copyTimerRef.current = null;
+    }
+    if (copyDeployTimerRef.current !== null) {
+      window.clearTimeout(copyDeployTimerRef.current);
+      copyDeployTimerRef.current = null;
     }
   };
 
@@ -628,7 +643,7 @@ export const DiagnosticsDrawer: React.FC<DiagnosticsDrawerProps> = ({
     }
 
     // Run async diagnostic sources in parallel with resilient settlement
-    const [ramRes, logsRes, rustRes, storageRes] = await Promise.allSettled([
+    const [ramRes, logsRes, rustRes, storageRes, imageRes] = await Promise.allSettled([
       connected
         ? bridgeApi.getRamDiagnostics()
         : Promise.resolve<RamDiagnosticsResponse | null>(null),
@@ -637,6 +652,9 @@ export const DiagnosticsDrawer: React.FC<DiagnosticsDrawerProps> = ({
         : Promise.resolve<BridgeLogResponse | null>(null),
       desktopApi.getBridgeTelemetry() as Promise<RustBridgeTelemetryResponse | null>,
       desktopApi.getStorageHealth() as Promise<StorageHealthResponse | null>,
+      connected
+        ? bridgeApi.getImageStatus()
+        : Promise.resolve<ImageStatusResponse | null>(null),
     ]);
 
     if (!openRef.current) return;
@@ -666,6 +684,10 @@ export const DiagnosticsDrawer: React.FC<DiagnosticsDrawerProps> = ({
       )
     );
 
+    setBridgeImageStatus(
+      imageRes.status === "fulfilled" ? imageRes.value : null
+    );
+
     // Refresh client telemetry again after our own /api/ram/diag & /api/logs calls
     try {
       setClientTelemetry(normalizeClientTelemetry(getClientBridgeTelemetry()));
@@ -688,6 +710,7 @@ export const DiagnosticsDrawer: React.FC<DiagnosticsDrawerProps> = ({
     if (!open) {
       clearCopyTimer();
       setCopiedSummary(false);
+      setCopiedDeployCmd(false);
       return;
     }
     void loadDiagnostics();
@@ -718,6 +741,47 @@ export const DiagnosticsDrawer: React.FC<DiagnosticsDrawerProps> = ({
     () => ramDiag ?? normalizeRamDiag(null, status),
     [ramDiag, status]
   );
+
+  const appVersion =
+    typeof __APP_VERSION__ === "string" && __APP_VERSION__.trim()
+      ? __APP_VERSION__.trim()
+      : EXPECTED_BRIDGE_VERSION;
+
+  const versionDrift = useMemo(
+    () =>
+      evaluateBridgeVersionDrift({
+        bridgeVersion: status?.version,
+        expectedVersion: appVersion,
+        capabilities: status?.capabilities,
+        connected: connected || Boolean(status?.connected),
+      }),
+    [status?.version, status?.capabilities, status?.connected, appVersion, connected]
+  );
+
+  const handleCopyDeployCommand = async () => {
+    const ok = await copyTextToClipboard(BRIDGE_DEPLOY_COMMAND);
+    if (ok) {
+      if (copyDeployTimerRef.current !== null) {
+        window.clearTimeout(copyDeployTimerRef.current);
+      }
+      setCopiedDeployCmd(true);
+      copyDeployTimerRef.current = window.setTimeout(() => {
+        copyDeployTimerRef.current = null;
+        setCopiedDeployCmd(false);
+      }, 2000);
+      onToast?.(
+        "Đã sao chép lệnh Deploy Bridge",
+        BRIDGE_DEPLOY_COMMAND,
+        "success"
+      );
+    } else {
+      onToast?.(
+        "Không thể sao chép lệnh Deploy",
+        BRIDGE_DEPLOY_COMMAND,
+        "warning"
+      );
+    }
+  };
 
   const effectiveReadOnly = Boolean(readOnlyMode);
   const effectiveRamWritesDisabled =
@@ -823,7 +887,8 @@ export const DiagnosticsDrawer: React.FC<DiagnosticsDrawerProps> = ({
 
   const buildDiagnosticBundle = () => ({
     app: "FM27 Studio",
-    schema: "fm27-diagnostics-v6.3.1",
+    appVersion,
+    schema: "fm27-diagnostics-v7.1.0",
     exportedAt: new Date().toISOString(),
     connected,
     readOnlyMode: effectiveReadOnly,
@@ -833,6 +898,7 @@ export const DiagnosticsDrawer: React.FC<DiagnosticsDrawerProps> = ({
       ramWritesDisabled: effectiveRamWritesDisabled,
     },
     bridgeVersion: status?.version ?? null,
+    versionDrift,
     saveGuid: status?.saveGuid ?? null,
     gameDate: status?.gameDate ?? null,
     capabilities: status?.capabilities ?? [],
@@ -844,6 +910,7 @@ export const DiagnosticsDrawer: React.FC<DiagnosticsDrawerProps> = ({
       recentRequests: clientTelemetry,
     },
     storageHealth,
+    bridgeImageStatus,
     bridgeLogs,
   });
 
@@ -858,6 +925,9 @@ export const DiagnosticsDrawer: React.FC<DiagnosticsDrawerProps> = ({
     const lines: string[] = [
       "=== FM27 Studio — Tóm tắt Chẩn đoán ===",
       `Thời điểm: ${new Date().toISOString()}`,
+      `Phiên bản: App v${appVersion} | Live Bridge ${
+        versionDrift.bridgeVersion ? `v${versionDrift.bridgeVersion}` : "—"
+      } (${versionDrift.status})`,
       `Kết nối FM27: ${connected ? "Đã kết nối" : "Ngoại tuyến"}${
         status?.version ? ` · Bridge v${status.version}` : ""
       }`,
@@ -895,6 +965,17 @@ export const DiagnosticsDrawer: React.FC<DiagnosticsDrawerProps> = ({
         .map((s) => `${s.key}:${formatKb(s.sizeBytes)}/${s.backupCount}bak`)
         .join(", ")})`
     );
+    if (bridgeImageStatus?.ok) {
+      lines.push(
+        `Bridge Image Status: ${
+          bridgeImageStatus.graphicsPackDetected ? "Pack Detected" : "No Pack"
+        } | Faces=${bridgeImageStatus.indexedFaces} | Logos=${
+          bridgeImageStatus.indexedLogos
+        } | Kits=${bridgeImageStatus.indexedKits} | Cache=${
+          bridgeImageStatus.cachedImages
+        }`
+      );
+    }
     lines.push(`Nhật ký Bridge: ${bridgeLogs.lines.length} dòng gần nhất`);
     return lines.join("\n");
   };
@@ -1062,6 +1143,149 @@ export const DiagnosticsDrawer: React.FC<DiagnosticsDrawerProps> = ({
 
         {/* Scrollable Tonal Body */}
         <div className="px-5 pb-4 overflow-y-auto space-y-4 flex-1 min-h-0">
+          {/* SECTION: App / Bridge Version Sync */}
+          <section className="surface-elevated rounded-2xl p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-7 h-7 rounded-xl bg-accent-soft text-accent flex items-center justify-center shrink-0">
+                  <RefreshCw className="w-3.5 h-3.5" />
+                </span>
+                <div className="min-w-0">
+                  <h4 className="text-[13px] font-bold ink-primary leading-tight">
+                    Đồng bộ phiên bản App / Bridge
+                  </h4>
+                  <p className="text-[10.5px] ink-muted leading-tight mt-0.5">
+                    Kiểm tra lệch phiên bản FM27StudioBridge.dll và năng lực v7.1.0 trực tiếp
+                  </p>
+                </div>
+              </div>
+
+              <span
+                className={`px-2 py-0.5 rounded-lg text-[10.5px] font-bold inline-flex items-center gap-1 shrink-0 ${
+                  versionDrift.status === "ok" || versionDrift.status === "ahead"
+                    ? positivePill
+                    : versionDrift.status === "outdated" ||
+                      versionDrift.status === "unknown"
+                    ? warningPill
+                    : neutralPill
+                }`}
+              >
+                {versionDrift.status === "ok" ? (
+                  <>
+                    <ShieldCheck className="w-3 h-3 shrink-0" />
+                    <span>Đã đồng bộ</span>
+                  </>
+                ) : versionDrift.status === "outdated" ? (
+                  <>
+                    <AlertTriangle className="w-3 h-3 shrink-0" />
+                    <span>Bridge cũ hơn App</span>
+                  </>
+                ) : versionDrift.status === "ahead" ? (
+                  <>
+                    <ShieldCheck className="w-3 h-3 shrink-0" />
+                    <span>Bridge mới hơn App</span>
+                  </>
+                ) : versionDrift.status === "unknown" ? (
+                  <>
+                    <AlertTriangle className="w-3 h-3 shrink-0" />
+                    <span>Không xác định</span>
+                  </>
+                ) : (
+                  <>
+                    <WifiOff className="w-3 h-3 shrink-0" />
+                    <span>Chưa kết nối</span>
+                  </>
+                )}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 tabular-nums">
+              <div className="surface-well rounded-xl px-3 py-2">
+                <div className="text-[10px] font-semibold ink-muted uppercase tracking-wide">
+                  Phiên bản App
+                </div>
+                <div className="text-[15px] font-extrabold ink-primary font-mono-code mt-0.5">
+                  v{appVersion}
+                </div>
+              </div>
+
+              <div className="surface-well rounded-xl px-3 py-2">
+                <div className="text-[10px] font-semibold ink-muted uppercase tracking-wide">
+                  Live Bridge DLL
+                </div>
+                <div
+                  className={`text-[15px] font-extrabold font-mono-code mt-0.5 ${
+                    versionDrift.isOutdated
+                      ? dark
+                        ? "text-amber-300"
+                        : "text-amber-700"
+                      : versionDrift.status === "ok"
+                      ? dark
+                        ? "text-emerald-300"
+                        : "text-emerald-700"
+                      : "ink-primary"
+                  }`}
+                >
+                  {versionDrift.bridgeVersion
+                    ? `v${versionDrift.bridgeVersion}`
+                    : connected || status?.connected
+                    ? "Không rõ"
+                    : "Ngoại tuyến"}
+                </div>
+              </div>
+            </div>
+
+            {versionDrift.isOutdated && (
+              <div
+                className={`rounded-xl px-3 py-2 text-[11px] leading-relaxed flex items-start gap-2 ${warningPill}`}
+              >
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span className="min-w-0">{versionDrift.message}</span>
+              </div>
+            )}
+
+            {versionDrift.missingCapabilities.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-[10.5px] font-semibold ink-secondary">
+                  Năng lực v7.1.0 còn thiếu ({versionDrift.missingCapabilities.length}):
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {versionDrift.missingCapabilities.map((cap) => (
+                    <span
+                      key={cap}
+                      className={`px-2 py-0.5 rounded-md font-mono-code text-[10.5px] font-semibold ${warningPill}`}
+                    >
+                      {cap}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="surface-well rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+              <code className="font-mono-code text-[10.5px] ink-secondary break-all min-w-0 flex-1">
+                {BRIDGE_DEPLOY_COMMAND}
+              </code>
+              <button
+                type="button"
+                onClick={() => void handleCopyDeployCommand()}
+                className="btn-tonal h-7.5 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
+              >
+                {copiedDeployCmd ? (
+                  <>
+                    <Check className="w-3 h-3 text-accent shrink-0" />
+                    <span className="text-accent">Đã copy</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3 h-3 ink-secondary shrink-0" />
+                    <span>Copy lệnh Deploy</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </section>
+
           {/* SECTION 0: Fortress Safety 1-Click Controls */}
           <section className="surface-elevated rounded-2xl p-3.5 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1603,6 +1827,95 @@ export const DiagnosticsDrawer: React.FC<DiagnosticsDrawerProps> = ({
                 );
               })}
             </div>
+          </section>
+
+          {/* SECTION 3.5: Bridge Image Status Summary Row */}
+          <section className="surface-elevated rounded-2xl p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-7 h-7 rounded-xl bg-accent-soft text-accent flex items-center justify-center shrink-0">
+                  <ImageIcon className="w-3.5 h-3.5" />
+                </span>
+                <div className="min-w-0">
+                  <h4 className="text-[13px] font-bold ink-primary leading-tight">
+                    Trạng thái Ảnh FM27 Bridge
+                  </h4>
+                  <p className="text-[10.5px] ink-muted leading-tight mt-0.5 font-mono-code">
+                    GET /api/image/status
+                  </p>
+                </div>
+              </div>
+
+              <span
+                className={`px-2 py-0.5 rounded-lg text-[10.5px] font-bold inline-flex items-center gap-1 shrink-0 ${
+                  !connected || !bridgeImageStatus || !bridgeImageStatus.ok
+                    ? neutralPill
+                    : bridgeImageStatus.graphicsPackDetected
+                    ? positivePill
+                    : warningPill
+                }`}
+              >
+                {!connected
+                  ? "Ngoại tuyến"
+                  : loading && !bridgeImageStatus
+                  ? "Đang kiểm tra..."
+                  : !bridgeImageStatus || !bridgeImageStatus.ok
+                  ? "Không khả dụng"
+                  : bridgeImageStatus.graphicsPackDetected
+                  ? "Đã nhận Graphics Pack"
+                  : "Chưa có Graphics Pack"}
+              </span>
+            </div>
+
+            {bridgeImageStatus?.ok ? (
+              <div className="surface-well rounded-xl px-3 py-2 flex flex-col gap-1.5 tabular-nums">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="ink-muted">
+                      Faces:{" "}
+                      <strong className="font-mono-code ink-primary">
+                        {bridgeImageStatus.indexedFaces.toLocaleString("en-US")}
+                      </strong>
+                    </span>
+                    <span className="ink-muted">
+                      Logos:{" "}
+                      <strong className="font-mono-code ink-primary">
+                        {bridgeImageStatus.indexedLogos.toLocaleString("en-US")}
+                      </strong>
+                    </span>
+                    <span className="ink-muted">
+                      Kits:{" "}
+                      <strong className="font-mono-code ink-primary">
+                        {bridgeImageStatus.indexedKits.toLocaleString("en-US")}
+                      </strong>
+                    </span>
+                  </div>
+                  <span className="ink-muted">
+                    Cache:{" "}
+                    <strong className="font-mono-code text-accent">
+                      {bridgeImageStatus.cachedImages.toLocaleString("en-US")} ảnh
+                    </strong>
+                  </span>
+                </div>
+
+                {bridgeImageStatus.graphicsRoot && (
+                  <div
+                    className="font-mono-code text-[10px] ink-muted truncate"
+                    title={bridgeImageStatus.graphicsRoot}
+                  >
+                    {bridgeImageStatus.graphicsRoot}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="surface-well rounded-xl px-3 py-2 text-[11px] ink-muted">
+                {!connected
+                  ? "Chưa kết nối tới FM27 Bridge — mở FM27 để xem chỉ số ảnh trực tiếp."
+                  : loading
+                  ? "Đang đọc trạng thái ảnh từ FM27 Bridge..."
+                  : "FM27 Bridge hiện chưa phản hồi dữ liệu /api/image/status."}
+              </div>
+            )}
           </section>
 
           {/* SECTION 4: Bridge Logs (Last 60 Lines) */}

@@ -4,6 +4,7 @@ import {
   Briefcase,
   Building2,
   Check,
+  Languages,
   Minus,
   RotateCcw,
   Search,
@@ -12,6 +13,8 @@ import {
   User,
   X,
 } from "lucide-react";
+import { bridgeApi } from "../api";
+import type { RamLanguageEntry } from "../types";
 import { MoneyInput } from "./MoneyInput";
 import {
   CLUB_STATUS_OPTIONS,
@@ -40,9 +43,30 @@ export interface AdvancedSearchModalProps {
   dark: boolean;
   filter: AdvancedSearchFilter;
   currencySymbol?: string;
+  languagesCatalog?: RamLanguageEntry[];
   onClose: () => void;
   onApply: (next: AdvancedSearchFilter) => void;
   onClear?: () => void;
+}
+
+let cachedModalLanguages: RamLanguageEntry[] | null = null;
+
+function normalizeLanguageCatalog(
+  raw: RamLanguageEntry[] | undefined
+): RamLanguageEntry[] {
+  if (!Array.isArray(raw) || raw.length === 0) return [];
+  const seen = new Set<string>();
+  const out: RamLanguageEntry[] = [];
+  for (const lang of raw) {
+    const name = (lang?.name ?? "").trim();
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ ...lang, name });
+  }
+  out.sort((a, b) => a.name.localeCompare(b.name));
+  return out;
 }
 
 type PlayerSubTab = "general" | "tech_hidden" | "mental_physical" | "traits";
@@ -413,6 +437,7 @@ export const AdvancedSearchModal: React.FC<AdvancedSearchModalProps> = ({
   dark,
   filter,
   currencySymbol = "£",
+  languagesCatalog,
   onClose,
   onApply,
   onClear,
@@ -421,12 +446,25 @@ export const AdvancedSearchModal: React.FC<AdvancedSearchModalProps> = ({
   const [subTab, setSubTab] = useState<PlayerSubTab>("general");
   const [traitSearch, setTraitSearch] = useState("");
   const [showGkAttrs, setShowGkAttrs] = useState(false);
+  const [fetchedLanguages, setFetchedLanguages] = useState<RamLanguageEntry[]>(
+    () => cachedModalLanguages ?? []
+  );
+
+  const effectiveLanguages = useMemo(
+    () =>
+      languagesCatalog && languagesCatalog.length > 0
+        ? languagesCatalog
+        : fetchedLanguages,
+    [languagesCatalog, fetchedLanguages]
+  );
 
   // Sync draft whenever modal opens
   useEffect(() => {
     if (!open) return;
     setDraft({
+      ...DEFAULT_ADVANCED_SEARCH_FILTER,
       ...filter,
+      language: filter.language ?? "",
       positions: [...filter.positions],
       attrMin: { ...filter.attrMin },
       attrMax: { ...filter.attrMax },
@@ -434,6 +472,37 @@ export const AdvancedSearchModal: React.FC<AdvancedSearchModalProps> = ({
     });
     setTraitSearch("");
   }, [open, filter]);
+
+  // Load RAM languages catalog lazily when modal opens (if not supplied via prop)
+  useEffect(() => {
+    if (!open) return;
+    if (languagesCatalog && languagesCatalog.length > 0) return;
+    if (cachedModalLanguages && cachedModalLanguages.length > 0) {
+      setFetchedLanguages((prev) =>
+        prev.length > 0 ? prev : cachedModalLanguages!
+      );
+      return;
+    }
+    let cancelled = false;
+    bridgeApi
+      .getRamLanguages()
+      .then((res) => {
+        if (cancelled) return;
+        if (res.ok && Array.isArray(res.languages) && res.languages.length > 0) {
+          const clean = normalizeLanguageCatalog(res.languages);
+          if (clean.length > 0) {
+            cachedModalLanguages = clean;
+            setFetchedLanguages(clean);
+          }
+        }
+      })
+      .catch(() => {
+        // Graceful silent fallback when Bridge is disconnected or lacks /api/ram/languages
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, languagesCatalog]);
 
   // Escape key closes modal safely
   useEffect(() => {
@@ -865,6 +934,42 @@ export const AdvancedSearchModal: React.FC<AdvancedSearchModalProps> = ({
                       placeholder="VD: Brazil, Spain, Việt Nam..."
                       className="w-full h-7.5 px-2.5 rounded-lg surface-well text-[12px] ink-primary outline-none placeholder:text-[var(--ink-muted)]"
                     />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[11px] ink-muted inline-flex items-center gap-1">
+                      <Languages className="w-3 h-3 opacity-80" />
+                      <span>Ngôn ngữ (Language)</span>
+                    </label>
+                    <div className="relative flex items-center">
+                      <input
+                        type="text"
+                        list="fm27-adv-languages-list"
+                        value={draft.language}
+                        onChange={(e) => patch("language", e.target.value)}
+                        placeholder="VD: Tiếng Anh, Tây Ban Nha, Tiếng Việt..."
+                        className="w-full h-7.5 px-2.5 pr-7 rounded-lg surface-well text-[12px] ink-primary outline-none placeholder:text-[var(--ink-muted)]"
+                      />
+                      {draft.language && (
+                        <button
+                          type="button"
+                          onClick={() => patch("language", "")}
+                          aria-label="Xóa ngôn ngữ"
+                          title="Xóa ngôn ngữ"
+                          className="absolute right-2 ink-muted hover:text-[var(--ink-primary)] cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                    <datalist id="fm27-adv-languages-list">
+                      {effectiveLanguages.map((lang) => (
+                        <option
+                          key={lang.refKey || `${lang.dbIndex}-${lang.uid}`}
+                          value={lang.name}
+                        />
+                      ))}
+                    </datalist>
                   </div>
 
                   <RangeRow

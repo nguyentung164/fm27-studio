@@ -26,8 +26,11 @@ import {
   Scale,
   Search,
   Shield,
+  ShieldAlert,
+  SlidersHorizontal,
   Sparkles,
   Tag,
+  TrendingUp,
   Trophy,
   UserCheck,
   Users,
@@ -35,8 +38,20 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import type { ScanItem } from "../types";
-import { formatIsoDateDisplay, formatWeeklyWage } from "../utils/fieldMeta";
+import type { CustomWeightProfile, ScanItem, WagePeriod } from "../types";
+import { formatIsoDateDisplay } from "../utils/fieldMeta";
+import { formatWageByPeriod, getWagePeriodLabel } from "../utils/displayUnits";
+import { formatMoney } from "../utils/text";
+import {
+  getVerdictBadgeStyle,
+  predictPeakCa,
+  type PeakCaProjection,
+} from "../utils/peakCaPredictor";
+import {
+  computePlayerMetaScore,
+  getMetaVerdictBadgeClass,
+  type MetaScoreResult,
+} from "../utils/metaScore";
 import {
   dbTableTypeToKind,
   getWomenBadgeClass,
@@ -75,6 +90,10 @@ export interface BargainHunterViewProps {
   gameDate?: string;
   scanItems: ScanItem[];
   bridgeVersion?: string;
+  currencySymbol?: string;
+  wagePeriod?: WagePeriod;
+  customWeightProfile?: CustomWeightProfile | null;
+  onOpenRoleWeightEditor?: () => void;
   onFetchBargains: (params: {
     mode: BargainMode;
     maxAge: number;
@@ -250,18 +269,33 @@ function formatClauseTypeVi(raw: string): string {
   }
 }
 
+function isGoalkeeperPosition(position?: string): boolean {
+  if (!position) return false;
+  return /(^|[\s,/(])(gk|tm)([\s,/)]|$)|goalkeeper|thủ môn/i.test(position);
+}
+
+function getBargainAnalyticsKey(item: BargainItem): string {
+  return item.refKey || `bargain_${item.uid}`;
+}
+
 export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
   dark,
   connected,
   gameDate,
   scanItems,
   bridgeVersion,
+  currencySymbol,
+  wagePeriod,
+  customWeightProfile,
+  onOpenRoleWeightEditor,
   onFetchBargains,
   onSearchExtendedDb,
   onOpenEntity,
   onComparePlayers,
   renderAvatar,
 }) => {
+  const activeCurrency = currencySymbol || "£";
+  const activeWagePeriod: WagePeriod = wagePeriod ?? "weekly";
   const [subView, setSubView] = useState<SubViewTab>("hunter");
   const [liveResponse, setLiveResponse] = useState<BargainsResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -304,9 +338,9 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
       releaseClause: "Điều khoản",
       valueDiscountPct: "% Chiết khấu",
       monthsLeft: "Hạn HĐ",
-      wage: "Lương tuần",
+      wage: `Lương ${getWagePeriodLabel(activeWagePeriod).toLowerCase()}`,
     }),
-    []
+    [activeWagePeriod]
   );
 
   const bargainSort = usePersistedMultiSort<BargainSortField>({
@@ -327,6 +361,8 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
     sortBy: "bargainScore",
     sortDir: "desc",
   });
+  const [hidePaTrap, setHidePaTrap] = useState(false);
+  const [onlyBuyNow, setOnlyBuyNow] = useState(false);
 
   // Extended Database Browser state
   const [dbCategory, setDbCategory] = useState<ExtendedDbCategoryFilter>("all");
@@ -370,7 +406,7 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
     [connected, bridgeVersion, liveResponse, scanError, loading, hasTriggeredLive]
   );
 
-  const displayItems = useMemo(
+  const baseDisplayItems = useMemo(
     () =>
       filterAndSortBargains(activeResponse.items, {
         ...filter,
@@ -380,6 +416,67 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
       }),
     [activeResponse.items, filter, bargainSort.rules]
   );
+
+  const analyticsByKey = useMemo(() => {
+    const map = new Map<
+      string,
+      { peak: PeakCaProjection; meta: MetaScoreResult }
+    >();
+    for (const item of baseDisplayItems) {
+      const isGk = isGoalkeeperPosition(item.position);
+      const askingPrice =
+        item.releaseClause > 0
+          ? item.releaseClause
+          : item.estimatedValueMax > 0
+            ? item.estimatedValueMax
+            : undefined;
+      const peak = predictPeakCa({
+        age: item.age,
+        ca: item.ca,
+        pa: item.pa,
+        isGoalkeeper: isGk,
+        professionalism:
+          item.professionalism > 0 ? item.professionalism : undefined,
+        injuryProneness:
+          item.injuryProneness > 0 ? item.injuryProneness : undefined,
+        weeklyWage: item.wage > 0 ? item.wage : undefined,
+        askingPrice,
+      });
+      const meta = computePlayerMetaScore(
+        {
+          ca: item.ca,
+          pa: item.pa,
+          age: item.age,
+          position: item.position,
+          isGoalkeeper: isGk,
+        },
+        customWeightProfile
+      );
+      map.set(getBargainAnalyticsKey(item), { peak, meta });
+    }
+    return map;
+  }, [baseDisplayItems, customWeightProfile]);
+
+  const moneyballCounts = useMemo(() => {
+    let buyNowCount = 0;
+    let paTrapCount = 0;
+    for (const item of baseDisplayItems) {
+      const verdict = analyticsByKey.get(getBargainAnalyticsKey(item))?.peak.verdict;
+      if (verdict === "buy_now") buyNowCount += 1;
+      else if (verdict === "pa_trap") paTrapCount += 1;
+    }
+    return { buyNowCount, paTrapCount };
+  }, [baseDisplayItems, analyticsByKey]);
+
+  const displayItems = useMemo(() => {
+    if (!hidePaTrap && !onlyBuyNow) return baseDisplayItems;
+    return baseDisplayItems.filter((item) => {
+      const verdict = analyticsByKey.get(getBargainAnalyticsKey(item))?.peak.verdict;
+      if (onlyBuyNow && verdict !== "buy_now") return false;
+      if (hidePaTrap && verdict === "pa_trap") return false;
+      return true;
+    });
+  }, [baseDisplayItems, analyticsByKey, hidePaTrap, onlyBuyNow]);
 
   const summary = useMemo(
     () => computeBargainSummary(displayItems),
@@ -1113,7 +1210,7 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
           {/* Rich Sortable Data Table */}
           <div className="surface-card rounded-2xl overflow-hidden">
             <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-2 surface-elevated">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-bold ink-primary">
                   Danh sách Hàng Hời
                 </span>
@@ -1127,9 +1224,82 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                   </span>
                 )}
               </div>
-              <span className="text-[11px] ink-muted">
-                Nhấn tiêu đề cột để sắp xếp • Nhấn vào cầu thủ để mở Trình sửa nhanh
-              </span>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setHidePaTrap((prev) => !prev)}
+                  title="Ẩn các cầu thủ bị đánh dấu Bẫy PA ảo (xác suất chạm trần PA thấp)"
+                  className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold leading-none inline-flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
+                    hidePaTrap
+                      ? dark
+                        ? "bg-rose-500/22 text-rose-200"
+                        : "bg-rose-500/16 text-rose-700"
+                      : "surface-well ink-secondary hover:ink-primary"
+                  }`}
+                >
+                  <ShieldAlert className="w-3 h-3 shrink-0" />
+                  <span>Lọc Bẫy PA ảo</span>
+                  {moneyballCounts.paTrapCount > 0 && (
+                    <span className="tabular-nums opacity-80">
+                      ({moneyballCounts.paTrapCount})
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setOnlyBuyNow((prev) => !prev)}
+                  title="Chỉ hiển thị các kèo Moneyball được khuyến nghị Mua ngay"
+                  className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold leading-none inline-flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
+                    onlyBuyNow
+                      ? dark
+                        ? "bg-emerald-500/22 text-emerald-200"
+                        : "bg-emerald-500/16 text-emerald-700"
+                      : "surface-well ink-secondary hover:ink-primary"
+                  }`}
+                >
+                  <TrendingUp className="w-3 h-3 shrink-0" />
+                  <span>Chỉ Mua ngay</span>
+                  {moneyballCounts.buyNowCount > 0 && (
+                    <span className="tabular-nums opacity-80">
+                      ({moneyballCounts.buyNowCount})
+                    </span>
+                  )}
+                </button>
+
+                {onOpenRoleWeightEditor ? (
+                  <button
+                    type="button"
+                    onClick={onOpenRoleWeightEditor}
+                    title={
+                      customWeightProfile
+                        ? `Đang dùng bộ trọng số Meta: ${customWeightProfile.name} — nhấn để tùy chỉnh`
+                        : "Tùy chỉnh bộ trọng số FM-Arena Meta & Vai trò"
+                    }
+                    className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold leading-none inline-flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
+                      customWeightProfile
+                        ? "bg-accent-soft text-accent"
+                        : "surface-well ink-secondary hover:ink-primary"
+                    }`}
+                  >
+                    <SlidersHorizontal className="w-3 h-3 shrink-0" />
+                    <span className="max-w-[140px] truncate">
+                      {customWeightProfile
+                        ? customWeightProfile.name
+                        : "Trọng số Meta"}
+                    </span>
+                  </button>
+                ) : customWeightProfile ? (
+                  <span
+                    title={`Đang áp dụng bộ trọng số: ${customWeightProfile.name}`}
+                    className="h-7 px-2.5 rounded-lg text-[11px] font-semibold leading-none inline-flex items-center gap-1.5 bg-accent-soft text-accent whitespace-nowrap max-w-[160px]"
+                  >
+                    <SlidersHorizontal className="w-3 h-3 shrink-0" />
+                    <span className="truncate">{customWeightProfile.name}</span>
+                  </span>
+                ) : null}
+              </div>
             </div>
 
             {bridgeState.isInitialScanning && displayItems.length === 0 ? (
@@ -1164,7 +1334,9 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                 <div className="flex items-center justify-center gap-2 pt-1">
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
+                      setHidePaTrap(false);
+                      setOnlyBuyNow(false);
                       setFilter((prev) => ({
                         ...prev,
                         mode: "all",
@@ -1172,8 +1344,8 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                         maxAge: 35,
                         minPa: 115,
                         maxFee: 0,
-                      }))
-                    }
+                      }));
+                    }}
                     className="btn-tonal h-9 px-3.5 rounded-xl text-[12.5px] leading-none inline-flex items-center justify-center cursor-pointer"
                   >
                     Đặt lại bộ lọc
@@ -1197,7 +1369,7 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                   <MultiSortToggleButton sort={bargainSort} compact />
                 </div>
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left min-w-[1040px]">
+                  <table className="w-full text-left min-w-[1160px]">
                     <thead>
                       <tr className="text-[11px] font-semibold uppercase tracking-wider ink-muted surface-well">
                         <th className="py-2.5 pl-4 pr-3">Cầu thủ</th>
@@ -1230,6 +1402,12 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                           >
                             CA / PA {renderSortIcon("pa")}
                           </button>
+                        </th>
+                        <th
+                          className="py-2.5 px-2.5"
+                          title="Đánh giá Moneyball (Đỉnh CA thực tế) & Điểm FM-Arena Meta"
+                        >
+                          Moneyball / Meta
                         </th>
                         <th className="py-2.5 px-2.5">
                           <button
@@ -1294,12 +1472,72 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                   <tbody>
                     {displayItems.map((item: BargainItem) => {
                       const effPa = resolveEffectivePa(item.pa);
-                      const wageDisplay = formatWeeklyWage(item.wage);
+                      const wageDisplay = formatWageByPeriod(
+                        item.wage,
+                        activeCurrency,
+                        activeWagePeriod
+                      );
                       const isWonderkid = item.age > 0 && item.age <= 21 && effPa >= 150;
                       const isBosman =
                         !item.isFreeAgent && item.monthsLeft >= 0 && item.monthsLeft <= 6;
                       const isExpiringSoon =
                         !item.isFreeAgent && item.monthsLeft > 6 && item.monthsLeft <= 12;
+                      const analytics = analyticsByKey.get(
+                        getBargainAnalyticsKey(item)
+                      );
+                      const peak =
+                        analytics?.peak ??
+                        predictPeakCa({
+                          age: item.age,
+                          ca: item.ca,
+                          pa: item.pa,
+                          isGoalkeeper: isGoalkeeperPosition(item.position),
+                          professionalism:
+                            item.professionalism > 0
+                              ? item.professionalism
+                              : undefined,
+                          injuryProneness:
+                            item.injuryProneness > 0
+                              ? item.injuryProneness
+                              : undefined,
+                          weeklyWage: item.wage > 0 ? item.wage : undefined,
+                          askingPrice:
+                            item.releaseClause > 0
+                              ? item.releaseClause
+                              : item.estimatedValueMax > 0
+                                ? item.estimatedValueMax
+                                : undefined,
+                        });
+                      const meta =
+                        analytics?.meta ??
+                        computePlayerMetaScore(
+                          {
+                            ca: item.ca,
+                            pa: item.pa,
+                            age: item.age,
+                            position: item.position,
+                            isGoalkeeper: isGoalkeeperPosition(item.position),
+                          },
+                          customWeightProfile
+                        );
+                      const displayMetaScore =
+                        customWeightProfile && meta.customScore !== undefined
+                          ? meta.customScore
+                          : meta.metaScore;
+                      const fairValueText =
+                        peak.estimatedFairValue > 0
+                          ? formatMoney(peak.estimatedFairValue, activeCurrency)
+                          : "—";
+                      const moneyballTooltip = `${peak.verdictLabel} · Đỉnh CA thực tế ~${peak.realisticPeakCa}/${peak.effectivePa} (${peak.paReachProbability}% chạm PA · đỉnh ~${peak.peakAge}t)\nGiá trị hợp lý ước tính: ${fairValueText}\n${peak.verdictReason}`;
+                      const metaTooltip = `FM-Arena Meta: ${meta.metaScore}/100 (${meta.verdictLabel}) · Thể chất: ${meta.physicalIndex}${
+                        customWeightProfile
+                          ? `\nTrọng số "${customWeightProfile.name}": ${meta.customScore ?? meta.metaScore}/100`
+                          : ""
+                      }${
+                        meta.isEstimated
+                          ? "\nƯớc lượng theo CA/PA/Tuổi — mở Trình sửa để xem đủ 36 chỉ số"
+                          : ""
+                      }`;
 
                       return (
                         <tr
@@ -1447,6 +1685,50 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                                   +{item.gap}
                                 </span>
                               )}
+                            </div>
+                          </td>
+
+                          {/* Moneyball Verdict + Peak CA + FM-Arena Meta Score */}
+                          <td className="py-2.5 px-2.5 whitespace-nowrap tabular-nums">
+                            <div className="space-y-1">
+                              <div className="flex items-center gap-1">
+                                <span
+                                  title={moneyballTooltip}
+                                  className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold leading-tight ${getVerdictBadgeStyle(
+                                    peak.verdict,
+                                    dark
+                                  )}`}
+                                >
+                                  {peak.verdictLabel}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1">
+                                <span
+                                  title={moneyballTooltip}
+                                  className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold leading-none ${
+                                    peak.verdict === "pa_trap"
+                                      ? dark
+                                        ? "bg-rose-500/15 text-rose-300"
+                                        : "bg-rose-500/12 text-rose-700"
+                                      : peak.verdict === "buy_now"
+                                        ? dark
+                                          ? "bg-emerald-500/15 text-emerald-300"
+                                          : "bg-emerald-500/12 text-emerald-700"
+                                        : "surface-elevated ink-secondary"
+                                  }`}
+                                >
+                                  Đỉnh ~{peak.realisticPeakCa}
+                                </span>
+                                <span
+                                  title={metaTooltip}
+                                  className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold leading-none ${getMetaVerdictBadgeClass(
+                                    meta.verdict,
+                                    dark
+                                  )}`}
+                                >
+                                  Meta {Math.round(displayMetaScore)}
+                                </span>
+                              </div>
                             </div>
                           </td>
 

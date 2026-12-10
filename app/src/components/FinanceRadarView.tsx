@@ -6,11 +6,13 @@ import {
   Award,
   BadgeDollarSign,
   Building2,
+  Calculator,
   CalendarClock,
   CheckCircle2,
   Coins,
   Crown,
   Flame,
+  Globe2,
   Handshake,
   Info,
   Layers,
@@ -29,7 +31,12 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
-import type { ClubSummary, SquadPlayer } from "../types";
+import type { ClubSummary, SquadPlayer, WagePeriod } from "../types";
+import {
+  formatWageByPeriod,
+  getWagePeriodLabel,
+  getWagePeriodSuffix,
+} from "../utils/displayUnits";
 import {
   buildFallbackFinancesFromSquad,
   computeClauseCashoutAdvice,
@@ -48,6 +55,8 @@ import {
 import { WageValueScatterChart } from "./charts/WageValueScatterChart";
 import { ContractCliffChart } from "./charts/ContractCliffChart";
 import { FinanceEditPanel } from "./FinanceEditPanel";
+import { ContractAdvisorPanel } from "./ContractAdvisorPanel";
+import { WorldClubFinancePanel } from "./entity/WorldClubFinancePanel";
 import {
   MultiSortChainBar,
   MultiSortToggleButton,
@@ -65,10 +74,16 @@ export interface FinanceRadarViewProps {
   connected: boolean;
   club: ClubSummary | null;
   gameDate?: string;
-  squad: SquadPlayer[];
+  squad?: SquadPlayer[];
   bridgeVersion?: string;
+  currencySymbol?: string;
+  wagePeriod?: WagePeriod;
+  myClubUid?: number;
+  myClubRefKey?: string;
+  myClubName?: string;
   onFetchFinances: (force?: boolean) => Promise<FinanceRadarResponse | null>;
   onOpenEntity: (refKey: string, name: string, kind?: "person" | "club") => void;
+  onOpenClub?: (refKey: string, name: string, uid?: number) => void;
   onOpenClubEditor?: () => void;
   renderAvatar?: (
     uid: number,
@@ -77,6 +92,7 @@ export interface FinanceRadarViewProps {
   ) => React.ReactNode;
 }
 
+type FinanceTopTab = "radar" | "world" | "contract";
 type FinanceSubTab = "pyramid" | "clauses" | "ffp";
 type WageSortKey =
   | "name"
@@ -255,14 +271,23 @@ export function FinanceRadarView({
   connected,
   club,
   gameDate,
-  squad,
+  squad = [],
   bridgeVersion,
+  currencySymbol,
+  wagePeriod,
+  myClubUid,
+  myClubRefKey,
+  myClubName,
   onFetchFinances,
   onOpenEntity,
+  onOpenClub,
   onOpenClubEditor,
   renderAvatar,
 }: FinanceRadarViewProps) {
+  const [topTab, setTopTab] = useState<FinanceTopTab>("radar");
   const [activeTab, setActiveTab] = useState<FinanceSubTab>("pyramid");
+  const activeWagePeriod: WagePeriod = wagePeriod ?? "weekly";
+  const wagePeriodLabelLower = getWagePeriodLabel(activeWagePeriod).toLowerCase();
   const [liveData, setLiveData] = useState<FinanceRadarResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
@@ -298,13 +323,13 @@ export function FinanceRadarView({
       name: "Cầu thủ",
       age: "Tuổi",
       ca: "CA / PA",
-      weeklyWage: "Lương tuần",
+      weeklyWage: `Lương ${wagePeriodLabelLower}`,
       annualWage: "Lương năm",
       sharePct: "% Quỹ lương",
       costPerCa: "Chi phí / CA",
       monthsLeft: "Hạn HĐ",
     }),
-    []
+    [wagePeriodLabelLower]
   );
   const wageSort = usePersistedMultiSort<WageSortKey>({
     storageKey: "fm27.sort.finance.wages.v1",
@@ -418,11 +443,78 @@ export function FinanceRadarView({
     };
   }, [liveData, fallbackData, club, gameDate]);
 
-  const currency = financeData.summary.currencySymbol || "£";
+  const currency = currencySymbol || financeData.summary.currencySymbol || "£";
+  const formatPeriodicWage = useCallback(
+    (weeklyAmount: number): string => {
+      if (!Number.isFinite(weeklyAmount) || weeklyAmount <= 0) {
+        return formatCurrencyCompact(0, currency, getWagePeriodSuffix(activeWagePeriod));
+      }
+      return (
+        formatWageByPeriod(weeklyAmount, currency, activeWagePeriod) ??
+        formatCurrencyCompact(weeklyAmount, currency, getWagePeriodSuffix(activeWagePeriod))
+      );
+    },
+    [currency, activeWagePeriod]
+  );
+
+  const effectiveMyClubUid =
+    myClubUid ?? (club && club.uid > 0 ? club.uid : undefined);
+  const effectiveMyClubRefKey =
+    myClubRefKey ?? (club && club.uid > 0 ? `c_${club.uid}` : undefined);
+  const effectiveMyClubName =
+    myClubName ?? club?.name ?? financeData.clubName;
+
+  const handleOpenWorldClub = useCallback(
+    (refKey: string, name: string, uid?: number) => {
+      if (onOpenClub) {
+        onOpenClub(refKey, name, uid);
+      } else {
+        onOpenEntity(refKey, name, "club");
+      }
+    },
+    [onOpenClub, onOpenEntity]
+  );
   const wageAnalysis = useMemo(
     () => computeWageTiers(financeData.wageRoster),
     [financeData.wageRoster]
   );
+  const effectiveSquad = useMemo<SquadPlayer[]>(() => {
+    const wageByRef = new Map<string, number>();
+    for (const row of financeData.wageRoster) {
+      if (row.refKey && row.weeklyWage > 0) {
+        wageByRef.set(row.refKey, row.weeklyWage);
+      }
+    }
+    if (Array.isArray(squad) && squad.length > 0) {
+      return squad.map((player) => {
+        const rosterWage = wageByRef.get(player.refKey);
+        const missingWage =
+          player.wage === undefined ||
+          player.wage === "" ||
+          player.wage === 0;
+        if (missingWage && rosterWage && rosterWage > 0) {
+          return { ...player, wage: rosterWage };
+        }
+        return player;
+      });
+    }
+    return financeData.wageRoster.map((item) => ({
+      refKey: item.refKey,
+      uid: item.uid,
+      name: item.name,
+      sortName: item.name,
+      ca: item.ca,
+      pa: item.pa,
+      height: 0,
+      squadNumber: 0,
+      position: item.position,
+      age: item.age,
+      wage: item.weeklyWage,
+      value: item.valueRange,
+      contractExpiry: item.contractExpiry,
+      isLoanIn: item.isLoanIn,
+    }));
+  }, [squad, financeData.wageRoster]);
   const clausePortfolio = useMemo(
     () => computeClauseCashoutAdvice(financeData.clauses),
     [financeData.clauses]
@@ -744,6 +836,91 @@ export function FinanceRadarView({
 
   return (
     <div className="p-5 sm:p-6 max-w-[1440px] mx-auto space-y-5 animate-enter">
+      {/* ==================== TOP-LEVEL 3-TAB PILL SWITCHER ==================== */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          role="tablist"
+          aria-label="Chế độ xem Tài chính"
+          className="surface-well p-1 rounded-2xl inline-flex items-center gap-1 overflow-x-auto no-scrollbar"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={topTab === "radar"}
+            onClick={() => setTopTab("radar")}
+            className={`h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-2 transition-all whitespace-nowrap cursor-pointer ${
+              topTab === "radar"
+                ? "surface-card ink-primary"
+                : "ink-secondary hover:ink-primary"
+            }`}
+          >
+            <BadgeDollarSign className="w-3.5 h-3.5 text-accent shrink-0" />
+            <span>Radar Tài chính CLB</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={topTab === "world"}
+            onClick={() => setTopTab("world")}
+            className={`h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-2 transition-all whitespace-nowrap cursor-pointer ${
+              topTab === "world"
+                ? "surface-card ink-primary"
+                : "ink-secondary hover:ink-primary"
+            }`}
+          >
+            <Globe2 className="w-3.5 h-3.5 text-accent shrink-0" />
+            <span>Soi &amp; So sánh CLB Thế giới</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={topTab === "contract"}
+            onClick={() => setTopTab("contract")}
+            className={`h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-2 transition-all whitespace-nowrap cursor-pointer ${
+              topTab === "contract"
+                ? "surface-card ink-primary"
+                : "ink-secondary hover:ink-primary"
+            }`}
+          >
+            <Calculator className="w-3.5 h-3.5 text-accent shrink-0" />
+            <span>Cố vấn Hợp đồng &amp; FFP</span>
+          </button>
+        </div>
+      </div>
+
+      {topTab === "world" ? (
+        <WorldClubFinancePanel
+          dark={dark}
+          connected={connected}
+          currencySymbol={currency}
+          wagePeriod={activeWagePeriod}
+          myClubUid={effectiveMyClubUid}
+          myClubRefKey={effectiveMyClubRefKey}
+          myClubName={effectiveMyClubName}
+          onOpenClub={handleOpenWorldClub}
+        />
+      ) : topTab === "contract" ? (
+        <ContractAdvisorPanel
+          squad={effectiveSquad}
+          clubWeeklyWageBudget={
+            financeData.summary.wageBudget > 0
+              ? financeData.summary.wageBudget
+              : undefined
+          }
+          clubCurrentWeeklyWageBill={
+            financeData.summary.weeklyWageBill > 0
+              ? financeData.summary.weeklyWageBill
+              : wageAnalysis.totalWeekly
+          }
+          clubBalance={financeData.summary.balance}
+          currencySymbol={currency}
+          wagePeriod={activeWagePeriod}
+          dark={dark}
+        />
+      ) : (
+        <>
       {/* ==================== HERO HEADER + TOP EXECUTIVE KPI STRIP ==================== */}
       <section className="surface-hero rounded-3xl p-5 sm:p-6 space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
@@ -926,7 +1103,9 @@ export function FinanceRadarView({
           <div className="surface-card h-full rounded-2xl p-4 flex flex-col justify-between gap-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-semibold uppercase tracking-wider ink-muted">
-                Quỹ lương tuần / năm
+                {activeWagePeriod === "yearly"
+                  ? "Quỹ lương năm"
+                  : `Quỹ lương ${wagePeriodLabelLower} / năm`}
               </span>
               <span
                 className={`px-2 py-0.5 rounded-lg text-[11px] font-bold tabular-nums ${
@@ -952,16 +1131,14 @@ export function FinanceRadarView({
             <div>
               <div className="flex items-baseline gap-2 flex-wrap">
                 <span className="text-2xl font-extrabold tracking-tight tabular-nums ink-primary">
-                  {formatCurrencyCompact(
-                    financeData.summary.weeklyWageBill,
-                    currency,
-                    "/w"
-                  )}
+                  {formatPeriodicWage(financeData.summary.weeklyWageBill)}
                 </span>
-                <span className="text-xs font-semibold tabular-nums ink-muted">
-                  ({formatCurrencyCompact(financeData.summary.annualWageBill, currency)}
-                  /năm)
-                </span>
+                {activeWagePeriod !== "yearly" && (
+                  <span className="text-xs font-semibold tabular-nums ink-muted">
+                    ({formatCurrencyCompact(financeData.summary.annualWageBill, currency)}
+                    /năm)
+                  </span>
+                )}
               </div>
 
               <div className="mt-2 space-y-1">
@@ -975,11 +1152,7 @@ export function FinanceRadarView({
                   <span>
                     Trần:{" "}
                     {financeData.summary.wageBudget > 0
-                      ? formatCurrencyCompact(
-                          financeData.summary.wageBudget,
-                          currency,
-                          "/w"
-                        )
+                      ? formatPeriodicWage(financeData.summary.wageBudget)
                       : "—"}
                   </span>
                   <span
@@ -992,10 +1165,8 @@ export function FinanceRadarView({
                     }
                   >
                     {financeData.summary.wageBudgetRemaining >= 0 ? "Dư " : "Âm "}
-                    {formatCurrencyCompact(
-                      Math.abs(financeData.summary.wageBudgetRemaining),
-                      currency,
-                      "/w"
+                    {formatPeriodicWage(
+                      Math.abs(financeData.summary.wageBudgetRemaining)
                     )}
                   </span>
                 </div>
@@ -1136,7 +1307,7 @@ export function FinanceRadarView({
                   <span>Cấu trúc Kim tự tháp Quỹ lương</span>
                 </h2>
                 <p className="text-xs ink-secondary mt-0.5">
-                  Phân bổ {formatCurrencyCompact(wageAnalysis.totalWeekly, currency, "/w")}{" "}
+                  Phân bổ {formatPeriodicWage(wageAnalysis.totalWeekly)}{" "}
                   ({formatCurrencyCompact(wageAnalysis.totalAnnual, currency)}/năm) theo 4
                   tầng lương · Chi phí trung bình{" "}
                   <strong className="ink-primary font-semibold tabular-nums">
@@ -1175,10 +1346,8 @@ export function FinanceRadarView({
                       onClick={() =>
                         setTierFilter((cur) => (cur === t.tier ? "all" : t.tier))
                       }
-                      title={`${t.label}: ${t.count} cầu thủ · ${formatCurrencyCompact(
-                        t.weeklyTotal,
-                        currency,
-                        "/w"
+                      title={`${t.label}: ${t.count} cầu thủ · ${formatPeriodicWage(
+                        t.weeklyTotal
                       )} (${t.sharePct.toFixed(1)}%)`}
                       className="h-full first:rounded-l-xl last:rounded-r-xl transition-all duration-300 cursor-pointer flex items-center justify-center overflow-hidden"
                       style={{
@@ -1236,7 +1405,7 @@ export function FinanceRadarView({
 
                     <div className="mt-2.5 flex items-baseline justify-between gap-2">
                       <span className="text-lg font-extrabold tabular-nums ink-primary">
-                        {formatCurrencyCompact(t.weeklyTotal, currency, "/w")}
+                        {formatPeriodicWage(t.weeklyTotal)}
                       </span>
                       <span className="text-[11px] font-semibold tabular-nums ink-muted">
                         {t.count} cầu thủ
@@ -1245,7 +1414,7 @@ export function FinanceRadarView({
 
                     <div className="mt-1.5 flex items-center justify-between text-[11px] ink-secondary tabular-nums">
                       <span>
-                        TB: {formatCurrencyCompact(Math.round(t.avgWage), currency, "/w")}
+                        TB: {formatPeriodicWage(Math.round(t.avgWage))}
                       </span>
                       <span>
                         {t.avgCa > 0 ? `CA TB ${t.avgCa.toFixed(0)}` : "CA —"}
@@ -1436,7 +1605,7 @@ export function FinanceRadarView({
                             : "hover:ink-primary"
                         }`}
                       >
-                        <span>Lương tuần</span>
+                        <span>{wageSortLabels.weeklyWage}</span>
                         {renderSortIcon("weeklyWage")}
                       </button>
                     </th>
@@ -1586,7 +1755,12 @@ export function FinanceRadarView({
 
                           <td className="py-3 px-3 text-right text-xs font-bold tabular-nums ink-primary">
                             {p.weeklyWage > 0
-                              ? formatCurrencyCompact(p.weeklyWage, currency, "/w")
+                              ? formatWageByPeriod(
+                                  p.weeklyWage,
+                                  currency,
+                                  activeWagePeriod
+                                ) ??
+                                formatCurrencyCompact(p.weeklyWage, currency, "/w")
                               : "—"}
                           </td>
 
@@ -2098,7 +2272,7 @@ export function FinanceRadarView({
                         {h.months} tháng
                       </div>
                       <div className="text-base font-extrabold tabular-nums ink-primary mt-1">
-                        {formatCurrencyCompact(h.weeklySavings, currency, "/w")}
+                        {formatPeriodicWage(h.weeklySavings)}
                       </div>
                       <div className="text-[10.5px] font-semibold tabular-nums ink-muted mt-0.5">
                         {formatCurrencyCompact(h.annualSavings, currency)}/năm
@@ -2156,7 +2330,14 @@ export function FinanceRadarView({
                         </div>
                         <div className="text-right shrink-0 tabular-nums">
                           <div className="text-xs font-bold ink-primary">
-                            {formatCurrencyCompact(p.weeklyWage, currency, "/w")}
+                            {p.weeklyWage > 0
+                              ? formatWageByPeriod(
+                                  p.weeklyWage,
+                                  currency,
+                                  activeWagePeriod
+                                ) ??
+                                formatCurrencyCompact(p.weeklyWage, currency, "/w")
+                              : "—"}
                           </div>
                           <div className="text-[10.5px] ink-muted">
                             {formatCurrencyCompact(p.annualWage, currency)}/năm
@@ -2337,6 +2518,8 @@ export function FinanceRadarView({
             </div>
           )}
         </div>
+      )}
+        </>
       )}
     </div>
   );

@@ -1,13 +1,16 @@
 import { describe, expect, it } from "vitest";
-import type { ScanItem } from "../../types";
+import type { ScanItem, SpokenLanguageItem } from "../../types";
 import {
   buildScoutParamsFromAdvanced,
   countActiveAdvancedFilters,
+  createEmptyAdvancedFilter,
   DEFAULT_ADVANCED_SEARCH_FILTER,
   extractPitchPositions,
+  findMatchingSpokenLanguage,
   isLikelyNewgen,
   loadAdvancedSearchFilter,
   matchesAdvancedPlayerFilter,
+  matchesItemSpokenLanguage,
   NEWGEN_UID_THRESHOLD,
   parseCurrencyValue,
   sanitizeAdvancedSearchFilter,
@@ -163,6 +166,105 @@ describe("countActiveAdvancedFilters", () => {
       minBudget: "50000000",
     });
     expect(countActiveAdvancedFilters(f)).toBe(6);
+  });
+
+  it("counts language filter for player & staff targets and ignores it for club", () => {
+    expect(DEFAULT_ADVANCED_SEARCH_FILTER.language).toBe("");
+    expect(createEmptyAdvancedFilter().language).toBe("");
+    expect(createEmptyAdvancedFilter("staff").language).toBe("");
+
+    expect(
+      countActiveAdvancedFilters(makeFilter({ language: "   " }))
+    ).toBe(0);
+    expect(
+      countActiveAdvancedFilters(makeFilter({ target: "player", language: "Tiếng Việt" }))
+    ).toBe(1);
+    expect(
+      countActiveAdvancedFilters(makeFilter({ target: "staff", language: "Spanish" }))
+    ).toBe(1);
+    expect(
+      countActiveAdvancedFilters(makeFilter({ target: "club", language: "English" }))
+    ).toBe(0);
+  });
+});
+
+describe("matchesItemSpokenLanguage", () => {
+  const sampleLanguages: SpokenLanguageItem[] = [
+    {
+      dbIndex: 7,
+      uid: 7001,
+      name: "Tiếng Anh",
+      refKey: "dbr_8_7",
+      proficiency: 10,
+      cannotSpeak: false,
+    },
+    {
+      dbIndex: 23,
+      uid: 7023,
+      name: "Tiếng Việt",
+      refKey: "dbr_8_23",
+      proficiency: 4,
+      cannotSpeak: false,
+    },
+    {
+      dbIndex: 42,
+      uid: 7042,
+      name: "Tiếng Bồ Đào Nha",
+      refKey: "dbr_8_42",
+      proficiency: 0,
+      cannotSpeak: true,
+    },
+  ];
+
+  it("returns true for empty or whitespace filter queries regardless of languages", () => {
+    expect(matchesItemSpokenLanguage(undefined, "")).toBe(true);
+    expect(matchesItemSpokenLanguage([], "   ")).toBe(true);
+    expect(matchesItemSpokenLanguage(sampleLanguages, "")).toBe(true);
+  });
+
+  it("matches fluent and basic spoken languages while excluding cannotSpeak entries", () => {
+    // Fluent (proficiency 10)
+    expect(matchesItemSpokenLanguage(sampleLanguages, "Tiếng Anh")).toBe(true);
+    // Basic (proficiency 4)
+    expect(matchesItemSpokenLanguage(sampleLanguages, "Tiếng Việt")).toBe(true);
+    // cannotSpeak: true must be excluded even on exact name, refKey, or dbIndex
+    expect(matchesItemSpokenLanguage(sampleLanguages, "Tiếng Bồ Đào Nha")).toBe(false);
+    expect(matchesItemSpokenLanguage(sampleLanguages, "bo dao nha")).toBe(false);
+    expect(matchesItemSpokenLanguage(sampleLanguages, "dbr_8_42")).toBe(false);
+    expect(matchesItemSpokenLanguage(sampleLanguages, "42")).toBe(false);
+  });
+
+  it("supports Vietnamese diacritic & case insensitivity", () => {
+    expect(matchesItemSpokenLanguage(sampleLanguages, "tieng viet")).toBe(true);
+    expect(matchesItemSpokenLanguage(sampleLanguages, "VIET")).toBe(true);
+    expect(matchesItemSpokenLanguage(sampleLanguages, "tieng anh")).toBe(true);
+
+    const portugueseSpeaker: SpokenLanguageItem[] = [
+      {
+        dbIndex: 42,
+        uid: 7042,
+        name: "Tiếng Bồ Đào Nha",
+        refKey: "dbr_8_42",
+        proficiency: 10,
+        cannotSpeak: false,
+      },
+    ];
+    expect(matchesItemSpokenLanguage(portugueseSpeaker, "bo dao nha")).toBe(true);
+    expect(matchesItemSpokenLanguage(portugueseSpeaker, "ĐÀO NHA")).toBe(true);
+  });
+
+  it("supports exact matching by refKey and dbIndex without partial digit false positives", () => {
+    expect(matchesItemSpokenLanguage(sampleLanguages, "dbr_8_7")).toBe(true);
+    expect(matchesItemSpokenLanguage(sampleLanguages, "DBR_8_23")).toBe(true);
+    expect(matchesItemSpokenLanguage(sampleLanguages, "23")).toBe(true);
+    expect(matchesItemSpokenLanguage(sampleLanguages, "#7")).toBe(true);
+    // Partial digit "2" must not match dbIndex 23
+    expect(matchesItemSpokenLanguage(sampleLanguages, "2")).toBe(false);
+    expect(matchesItemSpokenLanguage(undefined, "Tiếng Anh")).toBe(false);
+    expect(matchesItemSpokenLanguage([], "Tiếng Anh")).toBe(false);
+
+    const best = findMatchingSpokenLanguage(sampleLanguages, "tieng");
+    expect(best?.name).toBe("Tiếng Anh"); // highest proficiency among matches
   });
 });
 
@@ -394,6 +496,62 @@ describe("matchesAdvancedPlayerFilter", () => {
       )
     ).toBe(false);
   });
+
+  it("filters by spoken language when item.languages is present and ignores when absent", () => {
+    const languages: SpokenLanguageItem[] = [
+      {
+        dbIndex: 1,
+        uid: 101,
+        name: "Tiếng Tây Ban Nha",
+        refKey: "dbr_8_1",
+        proficiency: 10,
+        cannotSpeak: false,
+      },
+      {
+        dbIndex: 2,
+        uid: 102,
+        name: "Tiếng Pháp",
+        refKey: "dbr_8_2",
+        proficiency: 0,
+        cannotSpeak: true,
+      },
+    ];
+    const hydratedPlayer = makeItem({ languages });
+    const unhydratedPlayer = makeItem(); // languages is undefined
+    const silentPlayer = makeItem({ languages: [] });
+
+    expect(
+      matchesAdvancedPlayerFilter(
+        hydratedPlayer,
+        makeFilter({ language: "tay ban nha" })
+      )
+    ).toBe(true);
+    expect(
+      matchesAdvancedPlayerFilter(
+        hydratedPlayer,
+        makeFilter({ language: "Tiếng Pháp" })
+      )
+    ).toBe(false);
+    expect(
+      matchesAdvancedPlayerFilter(
+        hydratedPlayer,
+        makeFilter({ language: "Tiếng Đức" })
+      )
+    ).toBe(false);
+    expect(
+      matchesAdvancedPlayerFilter(
+        silentPlayer,
+        makeFilter({ language: "tay ban nha" })
+      )
+    ).toBe(false);
+    // When item.languages is undefined (not yet hydrated from RAM), do not prematurely reject
+    expect(
+      matchesAdvancedPlayerFilter(
+        unhydratedPlayer,
+        makeFilter({ language: "Tiếng Đức" })
+      )
+    ).toBe(true);
+  });
 });
 
 describe("buildScoutParamsFromAdvanced", () => {
@@ -468,6 +626,15 @@ describe("buildScoutParamsFromAdvanced", () => {
       {}
     );
   });
+
+  it("includes trimmed language in scout params when non-empty", () => {
+    expect(
+      buildScoutParamsFromAdvanced(makeFilter({ language: "  Tiếng Việt  " }))
+    ).toEqual({ language: "Tiếng Việt" });
+    expect(
+      buildScoutParamsFromAdvanced(makeFilter({ language: "   " }))
+    ).toEqual({});
+  });
 });
 
 describe("persistence & sanitization", () => {
@@ -509,12 +676,23 @@ describe("persistence & sanitization", () => {
     try {
       const sample = makeFilter({
         minCa: "155",
+        language: "Tiếng Việt",
         positions: ["DC", "DM"],
         female: "only",
       });
       saveAdvancedSearchFilter(sample, "test_adv_key");
       const loaded = loadAdvancedSearchFilter("test_adv_key");
       expect(loaded).toEqual(sample);
+
+      // Backwards-compatible loading of legacy saved filters lacking `language`
+      const legacyWithoutLanguage = { ...sample } as Record<string, unknown>;
+      delete legacyWithoutLanguage.language;
+      store.set("legacy_adv_key", JSON.stringify(legacyWithoutLanguage));
+      const loadedLegacy = loadAdvancedSearchFilter("legacy_adv_key");
+      expect(loadedLegacy.language).toBe("");
+      expect(loadedLegacy.minCa).toBe("155");
+      expect(loadedLegacy.positions).toEqual(["DC", "DM"]);
+      expect(loadedLegacy.female).toBe("only");
     } finally {
       Object.defineProperty(globalThis, "window", {
         value: prevWindow,

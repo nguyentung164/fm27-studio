@@ -15,14 +15,22 @@ import {
   RefreshCw,
   RotateCcw,
   Shield,
+  SlidersHorizontal,
   Sparkles,
   Target,
   TrendingDown,
   TrendingUp,
   Users,
   WifiOff,
+  Zap,
 } from "lucide-react";
-import type { SquadPlayer } from "../types";
+import { bridgeApi } from "../api";
+import type { CustomWeightProfile, SquadPlayer, WagePeriod } from "../types";
+import {
+  computePlayerMetaScore,
+  getMetaVerdictBadgeClass,
+  type MetaScoreResult,
+} from "../utils/metaScore";
 import {
   buildFallbackTacticsFromSquad,
   computeOptimalBestXI,
@@ -40,6 +48,8 @@ import {
   type TacticsResponse,
 } from "../utils/tacticalFit";
 import { TacticsEditBar } from "./TacticsEditBar";
+import { SquadPlannerPanel } from "./SquadPlannerPanel";
+import { SetPieceLabPanel } from "./SetPieceLabPanel";
 
 export interface TacticalFitViewProps {
   dark: boolean;
@@ -54,8 +64,17 @@ export interface TacticalFitViewProps {
     name: string,
     kind: "person" | "club"
   ) => React.ReactNode;
+  currentGameDate?: string;
+  clubNation?: string;
+  currencySymbol?: string;
+  wagePeriod?: WagePeriod;
+  onOpenRef?: (refKey: string, name: string, uid?: number) => void;
+  customWeightProfile?: CustomWeightProfile | null;
+  onOpenRoleWeightEditor?: () => void;
+  readOnlyMode?: boolean;
 }
 
+type TacticalViewMode = "tactics" | "set_pieces" | "planner";
 type DepthSortKey = "slot" | "score_asc" | "severity";
 type DepthFilterKey = "all" | "gaps";
 
@@ -201,6 +220,50 @@ function getAttrPillClass(val: number, dark: boolean): string {
     : "bg-rose-500/15 text-rose-700";
 }
 
+function getPitchMetaToneClass(verdict: MetaScoreResult["verdict"]): string {
+  switch (verdict) {
+    case "meta_monster":
+      return "bg-emerald-500/25 text-emerald-300";
+    case "overperformer":
+      return "bg-sky-500/25 text-sky-300";
+    case "ca_bloat":
+      return "bg-rose-500/25 text-rose-300";
+    case "balanced":
+    default:
+      return "bg-white/12 text-white/80";
+  }
+}
+
+function formatMetaTooltip(
+  meta: MetaScoreResult,
+  customProfile?: CustomWeightProfile | null
+): string {
+  const gapStr =
+    meta.efficiencyGap >= 0
+      ? `+${meta.efficiencyGap.toFixed(1)}`
+      : meta.efficiencyGap.toFixed(1);
+  const parts = [
+    `FM-Arena Meta: ${meta.metaScore.toFixed(1)}đ (${meta.verdictLabel})`,
+    `Thể chất: ${meta.physicalIndex.toFixed(1)} · Hiệu suất vs CA: ${gapStr}`,
+  ];
+  if (customProfile && meta.customScore !== undefined) {
+    parts.push(
+      `Trọng số "${customProfile.name}": ${meta.customScore.toFixed(1)}đ`
+    );
+  }
+  if (meta.thresholdWarnings.length > 0) {
+    const warns = meta.thresholdWarnings
+      .slice(0, 3)
+      .map((w) => `${w.labelVi} ${w.value}`)
+      .join(", ");
+    parts.push(`Dưới ngưỡng 11: ${warns}`);
+  }
+  if (meta.isEstimated) {
+    parts.push("Ước tính từ CA — bấm Quét FM27 để lấy 47 chỉ số thật");
+  }
+  return parts.join(" · ");
+}
+
 export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
   dark,
   connected,
@@ -210,7 +273,16 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
   onFetchTactics,
   onOpenEntity,
   renderAvatar,
+  currentGameDate,
+  clubNation,
+  currencySymbol,
+  wagePeriod,
+  onOpenRef,
+  customWeightProfile,
+  onOpenRoleWeightEditor,
+  readOnlyMode,
 }) => {
+  const [viewMode, setViewMode] = useState<TacticalViewMode>("tactics");
   const [liveData, setLiveData] = useState<TacticsResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [scanNote, setScanNote] = useState<string | null>(null);
@@ -273,6 +345,27 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
       ),
     [activeData.players, formationId, excludeUnavailable, roleOverrides]
   );
+
+  const metaScoreByRefKey = useMemo(() => {
+    const map = new Map<string, MetaScoreResult>();
+    for (const p of activeData.players) {
+      map.set(
+        p.refKey,
+        computePlayerMetaScore(
+          {
+            ca: p.ca,
+            pa: p.pa,
+            age: p.age,
+            position: p.position,
+            isGoalkeeper: p.isGoalkeeper,
+            attrs: p.attrs as Partial<Record<string, number>>,
+          },
+          customWeightProfile
+        )
+      );
+    }
+    return map;
+  }, [activeData.players, customWeightProfile]);
 
   // Keep selectedSlotId valid whenever formation changes
   useEffect(() => {
@@ -416,10 +509,165 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
   const stableSlotCount = bestXI.abundantCount + bestXI.adequateCount;
   const gapSlotCount = bestXI.thinCount + bestXI.criticalCount;
 
+  const handleOpenPlannerPlayer = useCallback(
+    (p: SquadPlayer) => {
+      if (onOpenRef) {
+        onOpenRef(p.refKey, p.name, p.uid);
+      } else {
+        onOpenEntity(p.refKey, p.name);
+      }
+    },
+    [onOpenRef, onOpenEntity]
+  );
+
+  const handleOpenPlannerRef = useCallback(
+    (refKey: string, name: string, uid?: number) => {
+      if (onOpenRef) {
+        onOpenRef(refKey, name, uid);
+      } else {
+        onOpenEntity(refKey, name);
+      }
+    },
+    [onOpenRef, onOpenEntity]
+  );
+
+  const handleAutoAssignSetPiecesInGame = useCallback(async () => {
+    const res = await bridgeApi.editTactics({
+      op: "set_piece_auto_takers",
+    });
+    if (!res.ok) {
+      throw new Error(
+        res.error || "Không thể áp dụng Auto-Pick cố định vào FM27."
+      );
+    }
+  }, []);
+
+  const selectedStarterMeta = selectedAssignment?.starter
+    ? metaScoreByRefKey.get(selectedAssignment.starter.player.refKey)
+    : undefined;
+
   return (
     <div className="space-y-4 pb-8">
-      {/* ==================== Hero Command Header ==================== */}
-      <section className="surface-hero rounded-2xl p-4 sm:p-5 space-y-4">
+      {/* ==================== 3-Mode Pill Switcher ==================== */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <nav
+          aria-label="Chế độ Chiến thuật, Cố định & Quy hoạch 3 mùa"
+          className="surface-well inline-flex flex-wrap items-center p-1 rounded-xl gap-1"
+        >
+          <button
+            type="button"
+            onClick={() => setViewMode("tactics")}
+            className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg text-[12px] font-bold transition cursor-pointer whitespace-nowrap ${
+              viewMode === "tactics"
+                ? dark
+                  ? "surface-elevated text-accent shadow-sm"
+                  : "surface-card text-accent shadow-sm"
+                : "ink-secondary hover:ink-primary"
+            }`}
+          >
+            <Compass className="w-3.5 h-3.5" />
+            <span>Best XI &amp; Chiến thuật</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setViewMode("set_pieces")}
+            className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg text-[12px] font-bold transition cursor-pointer whitespace-nowrap ${
+              viewMode === "set_pieces"
+                ? dark
+                  ? "surface-elevated text-accent shadow-sm"
+                  : "surface-card text-accent shadow-sm"
+                : "ink-secondary hover:ink-primary"
+            }`}
+          >
+            <Target className="w-3.5 h-3.5" />
+            <span>Phân công Cố định</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setViewMode("planner")}
+            className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg text-[12px] font-bold transition cursor-pointer whitespace-nowrap ${
+              viewMode === "planner"
+                ? dark
+                  ? "surface-elevated text-accent shadow-sm"
+                  : "surface-card text-accent shadow-sm"
+                : "ink-secondary hover:ink-primary"
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>Quy hoạch 3 mùa &amp; Shortlist</span>
+          </button>
+        </nav>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {viewMode === "tactics" && onOpenRoleWeightEditor && (
+            <button
+              type="button"
+              onClick={onOpenRoleWeightEditor}
+              title={
+                customWeightProfile
+                  ? `Đang bật bộ trọng số "${customWeightProfile.name}" — bấm để tùy chỉnh FM-Arena Meta & Role Weightings`
+                  : "Tùy chỉnh bộ trọng số chỉ số FM-Arena Meta & Role Weightings"
+              }
+              className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-xl text-[11.5px] font-bold transition cursor-pointer whitespace-nowrap ${
+                customWeightProfile
+                  ? "bg-accent-soft text-accent"
+                  : "btn-tonal"
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+              <span className="max-w-[190px] truncate">
+                {customWeightProfile
+                  ? `Meta: ${customWeightProfile.name}`
+                  : "Bộ trọng số Role"}
+              </span>
+            </button>
+          )}
+
+          {activeData.clubName && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full surface-elevated text-[11px] font-semibold ink-secondary">
+              <Shield className="w-3 h-3 text-accent" />
+              <span>{activeData.clubName}</span>
+              {squad.length > 0 && (
+                <span className="ink-muted tabular-nums">
+                  · {squad.length} cầu thủ
+                </span>
+              )}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {viewMode === "planner" ? (
+        <SquadPlannerPanel
+          squad={squad}
+          currentGameDate={currentGameDate}
+          clubNation={clubNation}
+          currencySymbol={currencySymbol ?? "£"}
+          wagePeriod={wagePeriod}
+          dark={dark}
+          connected={connected}
+          onOpenPlayer={handleOpenPlannerPlayer}
+          onOpenRef={handleOpenPlannerRef}
+        />
+      ) : viewMode === "set_pieces" ? (
+        <SetPieceLabPanel
+          players={activeData.players}
+          dark={dark}
+          connected={connected}
+          readOnlyMode={readOnlyMode}
+          onOpenPlayer={handleOpenPlannerRef}
+          onAutoAssignInGame={
+            connected && !readOnlyMode
+              ? handleAutoAssignSetPiecesInGame
+              : undefined
+          }
+        />
+      ) : (
+        <>
+          {/* ==================== Hero Command Header ==================== */}
+          <section className="surface-hero rounded-2xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3">
           <div className="space-y-1.5 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
@@ -909,6 +1157,15 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
                   const score = starter?.score ?? 0;
                   const pillTone = getPitchPillTone(score);
                   const isCustomRole = Boolean(roleOverrides[item.slot.id]);
+                  const starterMeta = starter
+                    ? metaScoreByRefKey.get(starter.player.refKey)
+                    : undefined;
+                  const displayMeta =
+                    starterMeta &&
+                    customWeightProfile &&
+                    starterMeta.customScore !== undefined
+                      ? starterMeta.customScore
+                      : starterMeta?.metaScore;
 
                   return (
                     <button
@@ -923,6 +1180,11 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
                           );
                         }
                       }}
+                      title={
+                        starterMeta
+                          ? formatMetaTooltip(starterMeta, customWeightProfile)
+                          : undefined
+                      }
                       style={{
                         left: `${item.slot.x}%`,
                         top: `${item.slot.y}%`,
@@ -979,9 +1241,20 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
                           >
                             {starter ? `${score}%` : "—"}
                           </span>
-                          <span className="mt-0.5 text-[9px] font-bold text-white/70 tabular-nums leading-none">
-                            CA {starter?.player.ca || "—"}
-                          </span>
+                          <div className="mt-0.5 flex items-center gap-1">
+                            <span className="text-[9px] font-bold text-white/70 tabular-nums leading-none">
+                              CA {starter?.player.ca || "—"}
+                            </span>
+                            {starterMeta && displayMeta !== undefined && (
+                              <span
+                                className={`px-1 py-0.5 rounded text-[8.5px] font-extrabold tabular-nums leading-none ${getPitchMetaToneClass(
+                                  starterMeta.verdict
+                                )}`}
+                              >
+                                M{Math.round(displayMeta)}
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
 
@@ -1192,6 +1465,61 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
                         </div>
                       </div>
 
+                      {/* FM-Arena Meta Score & Custom Role Weighting Strip */}
+                      {selectedStarterMeta && (
+                        <div
+                          title={formatMetaTooltip(
+                            selectedStarterMeta,
+                            customWeightProfile
+                          )}
+                          className="surface-card rounded-lg px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-1.5"
+                        >
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-extrabold tabular-nums ${getMetaVerdictBadgeClass(
+                                selectedStarterMeta.verdict,
+                                dark
+                              )}`}
+                            >
+                              <Zap className="w-3 h-3 shrink-0" />
+                              <span>
+                                Meta {selectedStarterMeta.metaScore.toFixed(1)}
+                              </span>
+                            </span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold ${getMetaVerdictBadgeClass(
+                                selectedStarterMeta.verdict,
+                                dark
+                              )}`}
+                            >
+                              {selectedStarterMeta.verdictLabel}
+                            </span>
+                            {customWeightProfile &&
+                              selectedStarterMeta.customScore !== undefined && (
+                                <span className="px-1.5 py-0.5 rounded-md bg-accent-soft text-accent text-[10px] font-bold tabular-nums">
+                                  {customWeightProfile.name}:{" "}
+                                  {selectedStarterMeta.customScore.toFixed(1)}
+                                </span>
+                              )}
+                          </div>
+
+                          <div className="flex items-center gap-2 text-[10px] font-semibold ink-muted tabular-nums">
+                            <span>
+                              Thể chất{" "}
+                              <strong className="ink-primary">
+                                {selectedStarterMeta.physicalIndex.toFixed(0)}
+                              </strong>
+                            </span>
+                            <span>
+                              {selectedStarterMeta.efficiencyGap >= 0
+                                ? `+${selectedStarterMeta.efficiencyGap.toFixed(1)}`
+                                : selectedStarterMeta.efficiencyGap.toFixed(1)}{" "}
+                              vs CA
+                            </span>
+                          </div>
+                        </div>
+                      )}
+
                       {/* Strengths & Gaps */}
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         <div className="surface-card rounded-lg p-2 space-y-1">
@@ -1302,72 +1630,102 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
                     </div>
 
                     <div className="space-y-1.5">
-                      {selectedAssignment.topCandidates.map((cand, idx) => (
-                        <button
-                          key={cand.fit.player.refKey}
-                          type="button"
-                          onClick={() =>
-                            onOpenEntity(
-                              cand.fit.player.refKey,
-                              cand.fit.player.name
-                            )
-                          }
-                          className={`w-full rounded-xl px-2.5 py-2 flex items-center justify-between gap-2 text-left transition cursor-pointer ${
-                            cand.isStarterHere
-                              ? "bg-accent-soft"
-                              : "surface-well row-interactive"
-                          }`}
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className="w-4 text-[11px] font-extrabold tabular-nums ink-muted text-center shrink-0">
-                              #{idx + 1}
-                            </span>
-                            {renderPlayerAvatar(
-                              cand.fit.player,
-                              "w-7 h-7 text-[10px]"
-                            )}
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <span className="text-[12px] font-bold ink-primary truncate">
-                                  {cand.fit.player.name}
-                                </span>
-                                {cand.isStarterHere ? (
-                                  <span className="px-1.5 py-0.5 rounded bg-accent text-[9px] font-extrabold leading-none">
-                                    ĐÁ CHÍNH
+                      {selectedAssignment.topCandidates.map((cand, idx) => {
+                        const candMeta = metaScoreByRefKey.get(
+                          cand.fit.player.refKey
+                        );
+                        const candMetaVal =
+                          candMeta &&
+                          customWeightProfile &&
+                          candMeta.customScore !== undefined
+                            ? candMeta.customScore
+                            : candMeta?.metaScore;
+                        return (
+                          <button
+                            key={cand.fit.player.refKey}
+                            type="button"
+                            onClick={() =>
+                              onOpenEntity(
+                                cand.fit.player.refKey,
+                                cand.fit.player.name
+                              )
+                            }
+                            className={`w-full rounded-xl px-2.5 py-2 flex items-center justify-between gap-2 text-left transition cursor-pointer ${
+                              cand.isStarterHere
+                                ? "bg-accent-soft"
+                                : "surface-well row-interactive"
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="w-4 text-[11px] font-extrabold tabular-nums ink-muted text-center shrink-0">
+                                #{idx + 1}
+                              </span>
+                              {renderPlayerAvatar(
+                                cand.fit.player,
+                                "w-7 h-7 text-[10px]"
+                              )}
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-[12px] font-bold ink-primary truncate">
+                                    {cand.fit.player.name}
                                   </span>
-                                ) : cand.startingSlotLabel ? (
-                                  <span className="px-1.5 py-0.5 rounded surface-elevated text-[9px] font-semibold ink-secondary leading-none">
-                                    Đá chính: {cand.startingSlotLabel}
+                                  {cand.isStarterHere ? (
+                                    <span className="px-1.5 py-0.5 rounded bg-accent text-[9px] font-extrabold leading-none">
+                                      ĐÁ CHÍNH
+                                    </span>
+                                  ) : cand.startingSlotLabel ? (
+                                    <span className="px-1.5 py-0.5 rounded surface-elevated text-[9px] font-semibold ink-secondary leading-none">
+                                      Đá chính: {cand.startingSlotLabel}
+                                    </span>
+                                  ) : null}
+                                </div>
+                                <div className="text-[10px] ink-muted flex items-center gap-1.5 mt-0.5">
+                                  <span className="truncate">
+                                    {cand.fit.player.position || "—"}
                                   </span>
-                                ) : null}
-                              </div>
-                              <div className="text-[10px] ink-muted flex items-center gap-1.5 mt-0.5">
-                                <span className="truncate">
-                                  {cand.fit.player.position || "—"}
-                                </span>
-                                <span>·</span>
-                                <span className="ink-secondary font-semibold">
-                                  {cand.fit.familiarityLabelVi}
-                                </span>
+                                  <span>·</span>
+                                  <span className="ink-secondary font-semibold">
+                                    {cand.fit.familiarityLabelVi}
+                                  </span>
+                                </div>
                               </div>
                             </div>
-                          </div>
 
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span className="text-[10px] font-semibold ink-muted tabular-nums">
-                              CA {cand.fit.player.ca || "—"}
-                            </span>
-                            <span
-                              className={`px-2 py-0.5 rounded-lg text-[11px] font-extrabold tabular-nums ${getFitToneClass(
-                                cand.fit.score,
-                                dark
-                              )}`}
-                            >
-                              {cand.fit.score}%
-                            </span>
-                          </div>
-                        </button>
-                      ))}
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <span className="text-[10px] font-semibold ink-muted tabular-nums">
+                                CA {cand.fit.player.ca || "—"}
+                              </span>
+                              {candMeta && candMetaVal !== undefined && (
+                                <span
+                                  title={formatMetaTooltip(
+                                    candMeta,
+                                    customWeightProfile
+                                  )}
+                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums ${getMetaVerdictBadgeClass(
+                                    candMeta.verdict,
+                                    dark
+                                  )}`}
+                                >
+                                  <span>M {Math.round(candMetaVal)}</span>
+                                  {candMeta.verdict !== "balanced" && (
+                                    <span className="hidden sm:inline font-semibold">
+                                      · {candMeta.verdictLabel}
+                                    </span>
+                                  )}
+                                </span>
+                              )}
+                              <span
+                                className={`px-2 py-0.5 rounded-lg text-[11px] font-extrabold tabular-nums ${getFitToneClass(
+                                  cand.fit.score,
+                                  dark
+                                )}`}
+                              >
+                                {cand.fit.score}%
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 </>
@@ -1497,32 +1855,68 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
                           {/* Starter */}
                           <td className="py-2.5 px-3">
                             {row.starter ? (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onOpenEntity(
-                                    row.starter!.player.refKey,
-                                    row.starter!.player.name
-                                  );
-                                }}
-                                className="inline-flex items-center gap-2 hover:opacity-85 cursor-pointer text-left"
-                              >
-                                <span className="font-bold ink-primary">
-                                  {row.starter.player.name}
-                                </span>
-                                <span
-                                  className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold tabular-nums ${getFitToneClass(
-                                    row.starter.score,
-                                    dark
-                                  )}`}
-                                >
-                                  {row.starter.score}%
-                                </span>
-                                <span className="text-[10px] ink-muted tabular-nums">
-                                  CA {row.starter.player.ca || "—"}
-                                </span>
-                              </button>
+                              (() => {
+                                const rowStarterMeta = metaScoreByRefKey.get(
+                                  row.starter.player.refKey
+                                );
+                                const rowMetaVal =
+                                  rowStarterMeta &&
+                                  customWeightProfile &&
+                                  rowStarterMeta.customScore !== undefined
+                                    ? rowStarterMeta.customScore
+                                    : rowStarterMeta?.metaScore;
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onOpenEntity(
+                                        row.starter!.player.refKey,
+                                        row.starter!.player.name
+                                      );
+                                    }}
+                                    className="inline-flex flex-wrap items-center gap-1.5 hover:opacity-85 cursor-pointer text-left"
+                                  >
+                                    <span className="font-bold ink-primary">
+                                      {row.starter.player.name}
+                                    </span>
+                                    <span
+                                      className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold tabular-nums ${getFitToneClass(
+                                        row.starter.score,
+                                        dark
+                                      )}`}
+                                    >
+                                      {row.starter.score}%
+                                    </span>
+                                    <span className="text-[10px] ink-muted tabular-nums">
+                                      CA {row.starter.player.ca || "—"}
+                                    </span>
+                                    {rowStarterMeta &&
+                                      rowMetaVal !== undefined && (
+                                        <span
+                                          title={formatMetaTooltip(
+                                            rowStarterMeta,
+                                            customWeightProfile
+                                          )}
+                                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-bold tabular-nums ${getMetaVerdictBadgeClass(
+                                            rowStarterMeta.verdict,
+                                            dark
+                                          )}`}
+                                        >
+                                          <span>
+                                            M {Math.round(rowMetaVal)}
+                                          </span>
+                                          {rowStarterMeta.verdict !==
+                                            "balanced" && (
+                                            <span>
+                                              · {rowStarterMeta.verdictLabel}
+                                            </span>
+                                          )}
+                                        </span>
+                                      )}
+                                  </button>
+                                );
+                              })()
                             ) : (
                               <span className="text-[11px] text-rose-400 font-semibold">
                                 Trống
@@ -1533,37 +1927,65 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
                           {/* Backup */}
                           <td className="py-2.5 px-3">
                             {row.backup ? (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onOpenEntity(
-                                    row.backup!.fit.player.refKey,
-                                    row.backup!.fit.player.name
-                                  );
-                                }}
-                                className="inline-flex items-center gap-1.5 hover:opacity-85 cursor-pointer text-left"
-                              >
-                                <span className="font-semibold ink-primary">
-                                  {row.backup.fit.player.name}
-                                </span>
-                                <span
-                                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold tabular-nums ${getFitToneClass(
-                                    row.backup.fit.score,
-                                    dark
-                                  )}`}
-                                >
-                                  {row.backup.fit.score}%
-                                </span>
-                                {row.backup.startingSlotLabel && (
-                                  <span
-                                    title={`Đang đá chính ở ${row.backup.startingSlotLabel}`}
-                                    className="px-1 py-0.5 rounded surface-elevated text-[9px] font-semibold ink-muted"
+                              (() => {
+                                const rowBackupMeta = metaScoreByRefKey.get(
+                                  row.backup.fit.player.refKey
+                                );
+                                const backupMetaVal =
+                                  rowBackupMeta &&
+                                  customWeightProfile &&
+                                  rowBackupMeta.customScore !== undefined
+                                    ? rowBackupMeta.customScore
+                                    : rowBackupMeta?.metaScore;
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onOpenEntity(
+                                        row.backup!.fit.player.refKey,
+                                        row.backup!.fit.player.name
+                                      );
+                                    }}
+                                    className="inline-flex flex-wrap items-center gap-1.5 hover:opacity-85 cursor-pointer text-left"
                                   >
-                                    Kiêm ({row.backup.startingSlotLabel})
-                                  </span>
-                                )}
-                              </button>
+                                    <span className="font-semibold ink-primary">
+                                      {row.backup.fit.player.name}
+                                    </span>
+                                    <span
+                                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold tabular-nums ${getFitToneClass(
+                                        row.backup.fit.score,
+                                        dark
+                                      )}`}
+                                    >
+                                      {row.backup.fit.score}%
+                                    </span>
+                                    {rowBackupMeta &&
+                                      backupMetaVal !== undefined && (
+                                        <span
+                                          title={formatMetaTooltip(
+                                            rowBackupMeta,
+                                            customWeightProfile
+                                          )}
+                                          className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold tabular-nums ${getMetaVerdictBadgeClass(
+                                            rowBackupMeta.verdict,
+                                            dark
+                                          )}`}
+                                        >
+                                          M {Math.round(backupMetaVal)}
+                                        </span>
+                                      )}
+                                    {row.backup.startingSlotLabel && (
+                                      <span
+                                        title={`Đang đá chính ở ${row.backup.startingSlotLabel}`}
+                                        className="px-1 py-0.5 rounded surface-elevated text-[9px] font-semibold ink-muted"
+                                      >
+                                        Kiêm ({row.backup.startingSlotLabel})
+                                      </span>
+                                    )}
+                                  </button>
+                                );
+                              })()
                             ) : (
                               <span className="text-[11px] ink-muted">
                                 Không có
@@ -1688,6 +2110,8 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
               </div>
             )}
           </section>
+        </>
+      )}
         </>
       )}
     </div>

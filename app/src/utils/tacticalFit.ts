@@ -1486,7 +1486,7 @@ export function scorePlayerForRole(
     for (const [k, weight] of Object.entries(role.weights)) {
       if (weight === undefined) continue;
       const attrKey = k as AttrKey;
-      const rawVal = player.attrs[attrKey];
+      const rawVal = player.attrs?.[attrKey];
       const val = typeof rawVal === "number" && rawVal > 0 ? clamp(rawVal, 1, 20) : 8;
       weightedSum += val * weight;
       totalWeight += weight;
@@ -1503,7 +1503,7 @@ export function scorePlayerForRole(
     for (const [k, weight] of Object.entries(role.weights)) {
       if (weight === undefined) continue;
       const attrKey = k as AttrKey;
-      const existing = player.attrs[attrKey];
+      const existing = player.attrs?.[attrKey];
       const val =
         typeof existing === "number" && existing > 0
           ? clamp(existing, 1, 20)

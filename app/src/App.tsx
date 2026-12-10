@@ -28,6 +28,7 @@ import {
   HeartHandshake,
   Image as ImageIcon,
   Info,
+  Keyboard,
   LayoutDashboard,
   Lock,
   Minus,
@@ -35,6 +36,7 @@ import {
   Palette,
   PictureInPicture2,
   Pin,
+  Radar,
   Radio,
   RefreshCw,
   Search,
@@ -42,6 +44,7 @@ import {
   Snowflake,
   Square,
   Sun,
+  Trophy,
   User,
   Users,
   Wallet,
@@ -55,7 +58,6 @@ import {
   desktopApi,
   isEntityLoadAbortedError,
   partitionRamBatchResults,
-  resolveFreezeRamBatchMode,
   setClientReadOnlyMode,
 } from "./api";
 import {
@@ -75,6 +77,7 @@ import type {
 } from "./components/ChangeConfirmModal";
 import { DashboardView } from "./components/DashboardView";
 import { TitlebarQuickSearch } from "./components/TitlebarQuickSearch";
+import { UnitPrefsPopover } from "./components/UnitPrefsPopover";
 import { GameAvatar, ClubCrest } from "./components/GameAvatar";
 import { EntityTabBar } from "./components/EntityTabBar";
 import { ViewErrorBoundary } from "./components/ViewErrorBoundary";
@@ -82,54 +85,51 @@ import {
   useEntityTabs,
   useSelectedPlayersBasket,
 } from "./utils/entityTabs";
-import {
-  extractTemplateFromEntity,
-  upsertPlayerTemplate,
-  type PlayerTemplate,
-} from "./utils/playerTemplates";
 import type { BulkEditTargetPlayer } from "./components/BulkEditStudioModal";
 import { useAnalyticsCache } from "./hooks/useAnalyticsCache";
+import { useAutoSquadSnapshot } from "./hooks/useAutoSquadSnapshot";
+import { useDynamicTableHandlers } from "./hooks/useDynamicTableHandlers";
+import { useFreezeEngine } from "./hooks/useFreezeEngine";
+import { useGlobalShortcuts } from "./hooks/useGlobalShortcuts";
+import { useInjuryCatalog } from "./hooks/useInjuryCatalog";
+import { usePresetsAndTemplates } from "./hooks/usePresetsAndTemplates";
 import { useToastQueue } from "./hooks/useToastQueue";
+import {
+  useVaultAndHistory,
+  type AppendActionLogInput,
+} from "./hooks/useVaultAndHistory";
 import type { BargainMode } from "./utils/bargains";
 import type {
-  ActionLogEntry,
   BatchSetFieldResultItem,
   BatchSetFieldsResponse,
   ClubAuditResponse,
-  DbSearchResult,
-  DevSnapshot,
-  EditorTableDetail,
+  CustomWeightProfile,
   EntityKind,
   EntityResponse,
   FieldItem,
   FieldMetaResponse,
-  FreezeRule,
   GlobalSearchResult,
+  HeightUnit,
   MassEditTarget,
   MovePersonRequest,
   NavTab,
   OppositionPlayer,
   OppositionScoutResponse,
-  PersonSeasonStats,
-  PresetCategory,
   PresetItem,
   RamDirectBatchEdit,
   ScanEntityType,
   ScanItem,
   SetFieldResponse,
-  ShortlistResponse,
   SimilarPlayerMatch,
   SimilarPlayersResponse,
   SquadPlayer,
   StaffMember,
   StatusResponse,
-  SwapPlayersRequest,
-  TableRowMutationRequest,
   TeamSummary,
   ThemeAccent,
-  ToastMsg,
   VaultRecord,
-  YouthIntakeInfo,
+  WagePeriod,
+  WeightUnit,
 } from "./types";
 import {
   ACCENT_THEMES,
@@ -146,24 +146,20 @@ import {
   classifySquadLine,
   computePersistentCareerId,
   findMatchingLiveField,
-  findRemappedTableCell,
   formatCareerSaveLabel,
   getConfirmEntityBadge,
   inferUidFromRefKey,
-  isBooleanField,
   isBridgeV1,
   isClubBalanceField,
   isClubTransferBudgetField,
   isConnectionOrTimeoutError,
   isCurrentAbilityField,
-  isInverseFreezeField,
   isNumericFieldKind,
   isPotentialAbilityField,
   isSessionEvictedError,
   migrateLegacyCareerRecords,
   parseAndClampNumericField,
   sanitizeOutgoingFieldValue,
-  shouldPauseAutoFreeze,
   syncEntitySummary,
   validateSafeMoneyValue,
   type MassEditMode,
@@ -172,19 +168,12 @@ import {
 import type { ClubAuditIssue } from "./utils/clubAudit";
 import type { CoachingCategoryId } from "./utils/coachingCalc";
 import {
-  captureEntitySnapshot,
-  getPlayerDevSnapshots,
-  upsertDevSnapshot,
-} from "./utils/devTracker";
-import {
   enrichField,
   formatFieldDisplay,
   formatIsoDateDisplay,
   getDynamicPaCeiling,
-  getEntityCategory,
   isContractExpiryField,
   isCorePlayerAttr20,
-  isPresetEligibleField,
   isRecommendedCaField,
   isWritableGameDate,
   normalizeComparableValue,
@@ -194,14 +183,17 @@ import {
 import {
   getPresetDisplayItems,
   matchPresetToFields,
-  normalizePresetCategory,
 } from "./utils/presets";
 import {
   extractCurrencySymbol,
   formatMoney,
-  normalizeBoolString,
   normalizeSearch,
 } from "./utils/text";
+import {
+  evaluateBridgeVersionDrift,
+  EXPECTED_BRIDGE_VERSION,
+} from "./utils/bridgeVersionCheck";
+import { BUILT_IN_WEIGHT_PROFILES } from "./utils/metaScore";
 
 // Code-split secondary views & modals (keeps DashboardView eager for zero startup waterfall)
 const AssetSettingsModal = lazy(() =>
@@ -249,7 +241,6 @@ const FixturePlannerView = lazy(() =>
     default: m.FixturePlannerView,
   }))
 );
-import type { SmartFreezePresetId } from "./components/FreezeView";
 const FreezeView = lazy(() =>
   import("./components/FreezeView").then((m) => ({ default: m.FreezeView }))
 );
@@ -297,11 +288,36 @@ const TemplateEditorModal = lazy(() =>
     default: m.TemplateEditorModal,
   }))
 );
+const ShortcutsModal = lazy(() =>
+  import("./components/ShortcutsModal").then((m) => ({
+    default: m.ShortcutsModal,
+  }))
+);
+const InjuryDictionaryModal = lazy(() =>
+  import("./components/InjuryDictionaryModal").then((m) => ({
+    default: m.InjuryDictionaryModal,
+  }))
+);
+const CareerChronicleView = lazy(() =>
+  import("./components/CareerChronicleView").then((m) => ({
+    default: m.CareerChronicleView,
+  }))
+);
+const ScoutOverlayHud = lazy(() =>
+  import("./components/ScoutOverlayHud").then((m) => ({
+    default: m.ScoutOverlayHud,
+  }))
+);
+const RoleWeightEditorModal = lazy(() =>
+  import("./components/RoleWeightEditorModal").then((m) => ({
+    default: m.RoleWeightEditorModal,
+  }))
+);
 
 const APP_VERSION =
   typeof __APP_VERSION__ === "string" && __APP_VERSION__.trim()
     ? __APP_VERSION__.trim()
-    : "6.3.3";
+    : EXPECTED_BRIDGE_VERSION;
 
 const RAM_FITNESS_NAME_RX =
   /^(the trang chung|condition|overall condition|do ben tran dau|match sharpness|sharpness|met moi|fatigue|tinh than|morale)$/i;
@@ -587,22 +603,43 @@ export default function App() {
   const [isMaximized, setIsMaximized] = useState<boolean>(false);
   const [alwaysOnTop, setAlwaysOnTop] = useState<boolean>(false);
   const [hudMode, setHudMode] = useState<boolean>(false);
+  const [scoutOverlayOpen, setScoutOverlayOpen] = useState<boolean>(false);
+  const [customWeightProfiles, setCustomWeightProfiles] = useState<
+    CustomWeightProfile[]
+  >([]);
+  const [activeWeightProfileId, setActiveWeightProfileId] = useState<
+    string | null
+  >(() => {
+    try {
+      const saved = window.localStorage.getItem("fm27_active_role_weight_id");
+      return saved && saved.trim() ? saved.trim() : null;
+    } catch {
+      return null;
+    }
+  });
+  const [roleWeightModalOpen, setRoleWeightModalOpen] =
+    useState<boolean>(false);
   const [themeMenuOpen, setThemeMenuOpen] = useState<boolean>(false);
   const [assetSettingsOpen, setAssetSettingsOpen] = useState<boolean>(false);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState<boolean>(false);
+  const [shortcutsModalOpen, setShortcutsModalOpen] = useState<boolean>(false);
+  const [injuryDictState, setInjuryDictState] = useState<{
+    open: boolean;
+    initialQuery?: string;
+  }>({ open: false });
+  const [capturingSquadSnapshot, setCapturingSquadSnapshot] =
+    useState<boolean>(false);
+  const [bridgeDriftDismissed, setBridgeDriftDismissed] =
+    useState<boolean>(false);
+  const [copiedDeployCmd, setCopiedDeployCmd] = useState<boolean>(false);
+  const copiedDeployTimerRef = useRef<number | null>(null);
   const themeMenuRef = useRef<HTMLDivElement>(null);
 
-  // Persisted Settings
+  // Persisted Settings (auto-freeze settings owned by useFreezeEngine)
   const [dark, setDark] = useState<boolean>(DEFAULT_SETTINGS.dark);
   const [accent, setAccent] = useState<ThemeAccent>(DEFAULT_SETTINGS.accent);
   const [instantMode, setInstantMode] = useState<boolean>(
     DEFAULT_SETTINGS.instantMode
-  );
-  const [freezeAutoEnabled, setFreezeAutoEnabled] = useState<boolean>(
-    DEFAULT_SETTINGS.freezeAutoEnabled
-  );
-  const [freezeIntervalSec, setFreezeIntervalSec] = useState<number>(
-    DEFAULT_SETTINGS.freezeIntervalSec
   );
   const [readOnlyMode, setReadOnlyMode] = useState<boolean>(
     Boolean(DEFAULT_SETTINGS.readOnlyMode)
@@ -610,12 +647,22 @@ export default function App() {
   const [ramWritesDisabled, setRamWritesDisabled] = useState<boolean>(
     Boolean(DEFAULT_SETTINGS.ramWritesDisabled)
   );
-  const [inMatch, setInMatch] = useState<boolean>(false);
+  const [wagePeriod, setWagePeriod] = useState<WagePeriod>(
+    DEFAULT_SETTINGS.wagePeriod ?? "weekly"
+  );
+  const [heightUnit, setHeightUnit] = useState<HeightUnit>(
+    DEFAULT_SETTINGS.heightUnit ?? "cm"
+  );
+  const [weightUnit, setWeightUnit] = useState<WeightUnit>(
+    DEFAULT_SETTINGS.weightUnit ?? "kg"
+  );
+  const [autoSnapshotEnabled, setAutoSnapshotEnabled] = useState<boolean>(
+    DEFAULT_SETTINGS.autoSnapshotEnabled ?? true
+  );
   const readOnlyModeRef = useRef<boolean>(Boolean(DEFAULT_SETTINGS.readOnlyMode));
   const ramWritesDisabledRef = useRef<boolean>(
     Boolean(DEFAULT_SETTINGS.ramWritesDisabled)
   );
-  const inMatchRef = useRef<boolean>(false);
   const settingsLoadedRef = useRef(false);
 
   // Navigation & Modal State
@@ -653,7 +700,6 @@ export default function App() {
   const [recentOpponents, setRecentOpponents] = useState<
     Array<{ refKey: string; name: string; uid: number }>
   >([]);
-  const [devSnapshots, setDevSnapshots] = useState<DevSnapshot[]>([]);
 
   // Lifted View States (preserve across tab switches)
   const [squadSearch, setSquadSearch] = useState("");
@@ -697,10 +743,6 @@ export default function App() {
   const [bulkStudioOverrideTargets, setBulkStudioOverrideTargets] = useState<
     BulkEditTargetPlayer[] | null
   >(null);
-  const [templateModalOpen, setTemplateModalOpen] = useState(false);
-  const [templateInitial, setTemplateInitial] = useState<PlayerTemplate | null>(
-    null
-  );
 
   // Keep EntityTabBar synced whenever an entity finishes loading into the editor
   useEffect(() => {
@@ -737,39 +779,40 @@ export default function App() {
     if (bulkStudioOverrideTargets && bulkStudioOverrideTargets.length > 0) {
       return bulkStudioOverrideTargets;
     }
-    return selectedBasket.items.map((p) => ({
-      refKey: p.refKey,
-      uid: p.uid,
-      name: p.name,
-      position: p.position,
-      ca: p.ca,
-      pa: p.pa,
-      isFemale: p.isFemale,
-    }));
-  }, [bulkStudioOverrideTargets, selectedBasket.items]);
+    const squadByRef = new Map<string, SquadPlayer>();
+    for (const sp of firstTeamSquad) squadByRef.set(sp.refKey, sp);
+    for (const sp of squad) squadByRef.set(sp.refKey, sp);
+    return selectedBasket.items.map((p) => {
+      const live = squadByRef.get(p.refKey);
+      return {
+        refKey: p.refKey,
+        uid: p.uid,
+        name: p.name,
+        position: p.position ?? live?.position,
+        ca: p.ca ?? live?.ca,
+        pa: p.pa ?? live?.pa,
+        isFemale: p.isFemale ?? live?.isFemale,
+        age: p.age ?? live?.age,
+        isNewgen: live?.isNewgen,
+        condition: live?.condition,
+        sharpness: live?.sharpness,
+        fatigue: live?.fatigue,
+        morale: live?.morale,
+        isGoalkeeper: p.isGoalkeeper ?? live?.isGoalkeeper,
+      };
+    });
+  }, [bulkStudioOverrideTargets, selectedBasket.items, firstTeamSquad, squad]);
 
-  // Persistent Stores (Presets, Vault, Action Log, Freezes)
-  const [presets, setPresets] = useState<PresetItem[]>([]);
-  const [vault, setVault] = useState<VaultRecord[]>([]);
-  const [actionLog, setActionLog] = useState<ActionLogEntry[]>([]);
-  const [freezes, setFreezes] = useState<FreezeRule[]>([]);
+  const activeWeightProfile = useMemo<CustomWeightProfile | null>(() => {
+    if (!activeWeightProfileId) return null;
+    return (
+      [...BUILT_IN_WEIGHT_PROFILES, ...customWeightProfiles].find(
+        (p) => p.id === activeWeightProfileId
+      ) ?? null
+    );
+  }, [activeWeightProfileId, customWeightProfiles]);
 
-  // Async Progress States
-  const [restoringIds, setRestoringIds] = useState<Set<string>>(
-    () => new Set()
-  );
-  const [restoreProgress, setRestoreProgress] = useState<{
-    active: boolean;
-    current: number;
-    total: number;
-    label: string;
-  } | null>(null);
-  const [enforcingFreezes, setEnforcingFreezes] = useState(false);
-  const [enforceProgress, setEnforceProgress] = useState<{
-    current: number;
-    total: number;
-    label: string;
-  } | null>(null);
+  // Async Progress State (Vault restore & Freeze enforce owned by hooks)
   const [massBusy, setMassBusy] = useState(false);
   const [massProgress, setMassProgress] = useState<{
     active: boolean;
@@ -810,12 +853,6 @@ export default function App() {
   const clubAuditCountRef = useRef(0);
   const refreshingClubAuditRef = useRef(false);
   const oppositionReqSeqRef = useRef(0);
-  const lastPresetImportToastRef = useRef<{
-    id: string;
-    savedCount: number;
-    failedCount: number;
-    ts: number;
-  } | null>(null);
   // Instant Mode refs keyed by stableKey so session_evicted ID remaps stay 100% anchored
   const instantTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>(
     {}
@@ -826,9 +863,7 @@ export default function App() {
   const lastUndoMetaRef = useRef<{ fieldId: string; ts: number } | null>(null);
   const applyingRef = useRef(false);
   const loadingEntityRef = useRef(false);
-  const enforcingRef = useRef(false);
   const massEditingRef = useRef(false);
-  const restoringRef = useRef(false);
   const squadLenRef = useRef(0);
   const refreshingSquadRef = useRef(false);
   const refreshingTeamsRef = useRef(false);
@@ -856,15 +891,10 @@ export default function App() {
     scope: "first",
     teamIndex: 0,
   });
-  const vaultRef = useRef<VaultRecord[]>([]);
-  const actionLogRef = useRef<ActionLogEntry[]>([]);
-  const freezesRef = useRef<FreezeRule[]>([]);
   const draftsRef = useRef<Record<string, string>>({});
   const draftUndoStackRef = useRef<Array<Record<string, string>>>([]);
   const tabRef = useRef<NavTab>("dashboard");
   const instantModeRef = useRef<boolean>(false);
-  const spotlightOpenRef = useRef<boolean>(false);
-  const changeConfirmRef = useRef<ChangeConfirmRequest | null>(null);
   const pendingInstantConfirmRef = useRef<
     Map<
       string,
@@ -880,9 +910,8 @@ export default function App() {
     null
   );
   const hudModeRef = useRef<boolean>(false);
+  const scoutOverlayOpenRef = useRef<boolean>(false);
   const alwaysOnTopRef = useRef<boolean>(false);
-  const devSnapshotsRef = useRef<DevSnapshot[]>([]);
-  const devSnapSaveChainRef = useRef<Promise<void>>(Promise.resolve());
 
   entityRef.current = entity;
   entityParamsRef.current = entityParams;
@@ -891,18 +920,14 @@ export default function App() {
   firstTeamSquadRef.current = firstTeamSquad;
   staffRef.current = staff;
   activeTeamScopeRef.current = activeTeamScope;
-  vaultRef.current = vault;
-  actionLogRef.current = actionLog;
-  freezesRef.current = freezes;
   draftsRef.current = drafts;
   draftUndoStackRef.current = draftUndoStack;
   tabRef.current = tab;
   instantModeRef.current = instantMode;
   loadingEntityRef.current = loadingEntity;
   squadLenRef.current = squad.length;
-  spotlightOpenRef.current = spotlightOpen;
-  changeConfirmRef.current = changeConfirm;
   hudModeRef.current = hudMode;
+  scoutOverlayOpenRef.current = scoutOverlayOpen;
   alwaysOnTopRef.current = alwaysOnTop;
 
   const isMac = platform.includes("mac") || platform.includes("darwin");
@@ -1164,102 +1189,11 @@ export default function App() {
     };
   }, []);
 
-  // Hydrate persisted Settings, Presets, Vault, ActionLog, Freezes & Dev Snapshots on mount
-  useEffect(() => {
-    let active = true;
-    Promise.all([
-      desktopApi.loadSettings().catch(() => ({ ...DEFAULT_SETTINGS })),
-      desktopApi.loadPresets().catch(() => []),
-      desktopApi.loadVault().catch(() => []),
-      desktopApi.loadActionLog().catch(() => []),
-      desktopApi.loadFreezes().catch(() => []),
-      desktopApi.loadDevSnapshots().catch(() => []),
-    ])
-      .then(
-        ([
-          savedSettings,
-          savedPresets,
-          savedVault,
-          savedLog,
-          savedFreezes,
-          savedDevSnapshots,
-        ]) => {
-          if (!active) return;
-          setDark(savedSettings.dark);
-          setAccent(savedSettings.accent);
-          instantModeRef.current = savedSettings.instantMode;
-          setInstantMode(savedSettings.instantMode);
-          setFreezeAutoEnabled(savedSettings.freezeAutoEnabled);
-          setFreezeIntervalSec(savedSettings.freezeIntervalSec);
-          const savedReadOnly = Boolean(savedSettings.readOnlyMode);
-          const savedRamWritesDisabled = Boolean(
-            savedSettings.ramWritesDisabled
-          );
-          readOnlyModeRef.current = savedReadOnly;
-          ramWritesDisabledRef.current = savedRamWritesDisabled;
-          setReadOnlyMode(savedReadOnly);
-          setRamWritesDisabled(savedRamWritesDisabled);
-          setClientReadOnlyMode(savedReadOnly);
-          settingsLoadedRef.current = true;
-
-          const sortedVault = [...savedVault].sort((a, b) =>
-            (b.lastEditedAt || "").localeCompare(a.lastEditedAt || "")
-          );
-          vaultRef.current = sortedVault;
-          actionLogRef.current = savedLog;
-          freezesRef.current = savedFreezes;
-          devSnapshotsRef.current = savedDevSnapshots;
-
-          setPresets(savedPresets);
-          setVault(sortedVault);
-          setActionLog(savedLog);
-          setFreezes(savedFreezes);
-          setDevSnapshots(savedDevSnapshots);
-
-          hydrationResolveRef.current?.();
-        }
-      )
-      .catch(() => {
-        if (active) {
-          settingsLoadedRef.current = true;
-          hydrationResolveRef.current?.();
-        }
-      });
-
-    return () => {
-      active = false;
-    };
-  }, []);
-
   // Sync Dark class + Native Window Theme
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
     desktopApi.setWindowTheme(dark).catch(() => {});
   }, [dark]);
-
-  // Persist Settings whenever user updates them (post-hydration)
-  useEffect(() => {
-    if (!settingsLoadedRef.current) return;
-    desktopApi
-      .saveSettings({
-        dark,
-        accent,
-        instantMode,
-        freezeAutoEnabled,
-        freezeIntervalSec,
-        readOnlyMode,
-        ramWritesDisabled,
-      })
-      .catch(() => {});
-  }, [
-    dark,
-    accent,
-    instantMode,
-    freezeAutoEnabled,
-    freezeIntervalSec,
-    readOnlyMode,
-    ramWritesDisabled,
-  ]);
 
   // Close Theme Popover on Outside Click or Escape
   useEffect(() => {
@@ -2000,286 +1934,6 @@ export default function App() {
     ]
   );
 
-  // =========================================================================
-  // Original Values Vault Engine & Frozen-Field Edit Sync ([C4], [H2])
-  // =========================================================================
-
-  const recordVaultEdits = useCallback(
-    async (
-      targetEntity: EntityResponse,
-      edits: Array<{
-        field: FieldItem;
-        updatedField?: FieldItem;
-        prevValue: string;
-        newValue: string;
-      }>,
-      batchMeta?: { batchId: string; batchLabel: string }
-    ) => {
-      if (edits.length === 0) return;
-
-      await hydrationPromiseRef.current;
-
-      const saveGuid = getActiveSaveGuid();
-      const currencySym = getActiveCurrencySymbol();
-      const category = getEntityCategory(targetEntity);
-      const now = new Date().toISOString();
-
-      const nextList = [...vaultRef.current];
-      const idxById = new Map<string, number>();
-      nextList.forEach((r, idx) => idxById.set(r.id, idx));
-
-      let mutated = false;
-
-      for (const { field, updatedField, prevValue, newValue } of edits) {
-        const key = `${saveGuid}::${category}::${targetEntity.uid}::${field.path}::${field.name}`;
-        const existingIdx = idxById.get(key);
-        const existing =
-          existingIdx !== undefined ? nextList[existingIdx] : undefined;
-
-        const normPrev = normalizeComparableValue(field, prevValue);
-        const normNew = normalizeComparableValue(field, newValue);
-
-        // Fix [H2]: Do NOT skip prevValue === newValue when an existing active Vault record
-        // has a stale currentValue !== newValue (e.g., rapid Instant Mode net-zero bounce!)
-        const activeVaultOutOfSync = Boolean(
-          existing &&
-            !existing.restored &&
-            normalizeComparableValue(field, existing.currentValue) !== normNew
-        );
-
-        if (normPrev === normNew && !activeVaultOutOfSync) {
-          continue;
-        }
-
-        mutated = true;
-        const displaySource = updatedField ?? field;
-        const newDisplay = formatFieldDisplay(
-          displaySource,
-          newValue,
-          currencySym
-        );
-
-        if (existing && !existing.restored) {
-          // Preserve true original value untouched!
-          const backToOriginal =
-            normNew === normalizeComparableValue(field, existing.originalValue);
-          nextList[existingIdx!] = {
-            ...existing,
-            entityRefKey: targetEntity.refKey || existing.entityRefKey,
-            entityName: targetEntity.name || existing.entityName,
-            currentValue: newValue,
-            currentDisplay: backToOriginal
-              ? existing.originalDisplay
-              : newDisplay,
-            editCount: existing.editCount + 1,
-            lastEditedAt: now,
-            restored: backToOriginal,
-            ...(batchMeta && !backToOriginal
-              ? { batchId: batchMeta.batchId, batchLabel: batchMeta.batchLabel }
-              : {}),
-          };
-        } else {
-          const freshRecord: VaultRecord = {
-            id: key,
-            saveGuid,
-            entityCategory: category,
-            entityKind: targetEntity.kind,
-            entityUid: targetEntity.uid,
-            entityRefKey: targetEntity.refKey,
-            entityName: targetEntity.name,
-            fieldGroup: field.group,
-            fieldPath: field.path,
-            fieldName: field.name,
-            fieldKind: field.kind,
-            originalValue: prevValue,
-            originalDisplay: formatFieldDisplay(field, prevValue, currencySym),
-            currentValue: newValue,
-            currentDisplay: newDisplay,
-            editCount: 1,
-            firstEditedAt: now,
-            lastEditedAt: now,
-            restored: false,
-            ...(batchMeta
-              ? { batchId: batchMeta.batchId, batchLabel: batchMeta.batchLabel }
-              : {}),
-          };
-          if (existingIdx !== undefined) {
-            nextList[existingIdx] = freshRecord;
-          } else {
-            idxById.set(key, nextList.length);
-            nextList.push(freshRecord);
-          }
-        }
-      }
-
-      if (!mutated) return;
-
-      nextList.sort((a, b) =>
-        (b.lastEditedAt || "").localeCompare(a.lastEditedAt || "")
-      );
-      vaultRef.current = nextList;
-      setVault(nextList);
-      await desktopApi.saveVault(nextList).catch(() => {});
-    },
-    [getActiveCurrencySymbol, getActiveSaveGuid]
-  );
-
-  // Fix [C4]: Keep enabled FreezeRules synced when user commits edits in EntityEditor
-  const syncFreezeRulesForCommittedEdits = useCallback(
-    async (
-      targetEntity: EntityResponse,
-      edits: Array<{
-        field: FieldItem;
-        updatedField?: FieldItem;
-        newValue: string;
-      }>
-    ) => {
-      if (edits.length === 0) return;
-      await hydrationPromiseRef.current;
-
-      const currentFreezes = freezesRef.current;
-      if (currentFreezes.length === 0) return;
-
-      const activeSaveGuid = getActiveSaveGuid();
-      const currencySym = getActiveCurrencySymbol();
-      const editByStable = new Map<
-        string,
-        { field: FieldItem; updatedField?: FieldItem; newValue: string }
-      >();
-      for (const e of edits) {
-        editByStable.set(e.field.stableKey.toLowerCase(), e);
-      }
-
-      let changed = false;
-      const syncedItems: Array<{ name: string; display: string }> = [];
-
-      const nextFreezes = currentFreezes.map((rule) => {
-        if (!rule.enabled) return rule;
-        if (activeSaveGuid > 0 ? rule.saveGuid !== activeSaveGuid : rule.saveGuid !== 0) {
-          return rule;
-        }
-        const sameEntity =
-          rule.entityKind === targetEntity.kind &&
-          ((targetEntity.uid > 0 && rule.entityUid === targetEntity.uid) ||
-            (Boolean(targetEntity.refKey) &&
-              Boolean(rule.entityRefKey) &&
-              rule.entityRefKey === targetEntity.refKey));
-        if (!sameEntity) return rule;
-
-        const ruleStable = `${rule.fieldPath}::${rule.fieldName}`.toLowerCase();
-        const matchedEdit = editByStable.get(ruleStable);
-        if (!matchedEdit) return rule;
-
-        const displayField = matchedEdit.updatedField ?? matchedEdit.field;
-        if (
-          normalizeComparableValue(displayField, rule.targetValue) ===
-          normalizeComparableValue(displayField, matchedEdit.newValue)
-        ) {
-          return rule;
-        }
-
-        const nextDisplay = formatFieldDisplay(
-          displayField,
-          matchedEdit.newValue,
-          currencySym
-        );
-        changed = true;
-        syncedItems.push({ name: displayField.name, display: nextDisplay });
-        return {
-          ...rule,
-          entityRefKey: targetEntity.refKey || rule.entityRefKey,
-          entityName: targetEntity.name || rule.entityName,
-          targetValue: matchedEdit.newValue,
-          displayValue: nextDisplay,
-        };
-      });
-
-      if (!changed) return;
-
-      freezesRef.current = nextFreezes;
-      setFreezes(nextFreezes);
-      await desktopApi.saveFreezes(nextFreezes).catch(() => {});
-
-      if (syncedItems.length === 1) {
-        pushToast(
-          `Đã cập nhật mốc đóng băng cho ${syncedItems[0].name} → ${syncedItems[0].display}`,
-          targetEntity.name,
-          "info"
-        );
-      } else if (syncedItems.length > 1) {
-        pushToast(
-          `Đã cập nhật mốc đóng băng cho ${syncedItems.length} chỉ số`,
-          syncedItems
-            .slice(0, 3)
-            .map((s) => `${s.name} → ${s.display}`)
-            .join(" · "),
-          "info"
-        );
-      }
-    },
-    [getActiveCurrencySymbol, getActiveSaveGuid, pushToast]
-  );
-
-  // Fix [C4]: Manual sync pill callback for EntityEditor
-  const handleUpdateFreezeTarget = useCallback(
-    async (ruleId: string, newValue: string, displayValue?: string) => {
-      await hydrationPromiseRef.current;
-      const existing = freezesRef.current.find((r) => r.id === ruleId);
-      if (!existing) return;
-
-      const openEnt = entityRef.current;
-      const liveField =
-        openEnt &&
-        openEnt.uid === existing.entityUid &&
-        openEnt.kind === existing.entityKind
-          ? findMatchingLiveField(
-              openEnt.fields,
-              existing.fieldPath,
-              existing.fieldName
-            )
-          : undefined;
-
-      let finalTarget = (newValue ?? "").trim();
-      let finalDisplay = displayValue ?? finalTarget;
-      if (liveField) {
-        const sanitized = sanitizeOutgoingFieldValue(liveField, finalTarget);
-        if (!sanitized.ok) {
-          pushToast(
-            `Không thể cập nhật mốc đóng băng "${existing.fieldName}"`,
-            "Giá trị hiện tại trống hoặc không hợp lệ.",
-            "warning"
-          );
-          return;
-        }
-        finalTarget = sanitized.value;
-        finalDisplay =
-          displayValue ??
-          formatFieldDisplay(liveField, finalTarget, getActiveCurrencySymbol());
-      } else if (!finalTarget) {
-        return;
-      }
-
-      const nextFreezes = freezesRef.current.map((r) =>
-        r.id === ruleId
-          ? {
-              ...r,
-              targetValue: finalTarget,
-              displayValue: finalDisplay,
-              enabled: true,
-            }
-          : r
-      );
-      freezesRef.current = nextFreezes;
-      setFreezes(nextFreezes);
-      await desktopApi.saveFreezes(nextFreezes).catch(() => {});
-      pushToast(
-        `Đã cập nhật mốc đóng băng cho ${existing.fieldName} → ${finalDisplay}`,
-        existing.entityName,
-        "info"
-      );
-    },
-    [getActiveCurrencySymbol, pushToast]
-  );
 
   const syncOpenEntityFromRamMutations = useCallback(
     (
@@ -2365,926 +2019,373 @@ export default function App() {
     [pruneFieldIdsFromUndoStack]
   );
 
-  const handleRestoreVaultRecords = useCallback(
-    async (recordsToRestore: VaultRecord[]) => {
-      if (!statusRef.current?.ready) {
-        pushToast(
-          "Chưa kết nối FM27 / Chưa nạp Save",
-          "Hãy mở game FM27 và nạp file save trước khi khôi phục Kho gốc.",
-          "warning"
-        );
-        return;
-      }
+  // =========================================================================
+  // Core Derived Save Scope & Extracted Wave 1/2 Domain Hooks
+  // =========================================================================
 
-      await hydrationPromiseRef.current;
+  const sessionSaveGuid =
+    status?.saveGuid || lastSaveGuid || lastSaveGuidRef.current || 0;
+  const currentSaveGuid = computePersistentCareerId(status) || sessionSaveGuid;
+  const careerSaveLabel = useMemo(
+    () => formatCareerSaveLabel(status),
+    [status?.manager?.name, status?.gameStartDate, status?.club?.name]
+  );
+  const currencySymbol =
+    status?.currencySymbol ||
+    extractCurrencySymbol(status?.club?.remainingWageText);
+  const isConnected = Boolean(status?.connected);
+  const isReady = Boolean(status?.connected && status?.ready);
 
-      const startSaveGuid = getActiveSaveGuid();
-      const nonRestored = recordsToRestore.filter((r) => !r.restored);
-      if (nonRestored.length === 0) return;
-
-      const skippedCrossSave =
-        startSaveGuid > 0
-          ? nonRestored.filter((r) => r.saveGuid !== startSaveGuid)
-          : [];
-      const activeTargets =
-        startSaveGuid > 0
-          ? nonRestored.filter((r) => r.saveGuid === startSaveGuid)
-          : nonRestored;
-
-      if (activeTargets.length === 0) {
-        pushToast(
-          "Không thể khôi phục bản ghi của file Save khác",
-          `Các mục đã chọn không thuộc Save hiện tại (#${startSaveGuid}).`,
-          "warning"
-        );
-        return;
-      }
-
-      if (skippedCrossSave.length > 0) {
-        pushToast(
-          `Đã bỏ qua ${skippedCrossSave.length} mục thuộc Save khác`,
-          "Chỉ khôi phục các chỉ số khớp với file Save FM27 đang mở.",
-          "warning"
-        );
-      }
-
-      // Cancel pending instant-mode writes before restoring
-      clearAllInstantTimers(true);
-
-      await runExclusiveBridgeJob(async () => {
-        if (!statusRef.current?.ready) {
-          pushToast(
-            "Chưa kết nối FM27 / Chưa nạp Save",
-            "Mất kết nối Bridge trước khi bắt đầu khôi phục.",
-            "error"
-          );
-          return;
-        }
-        if (startSaveGuid > 0 && getActiveSaveGuid() !== startSaveGuid) {
-          pushToast(
-            "Đã chuyển file save",
-            "Dừng tiến trình khôi phục hàng loạt để bảo vệ dữ liệu.",
-            "warning"
-          );
-          return;
-        }
-
-        restoringRef.current = true;
-
-        const idsBeingRestored = new Set(activeTargets.map((r) => r.id));
-        setRestoringIds((prev) => new Set([...prev, ...idsBeingRestored]));
-
-        let totalSucceeded = 0;
-        const totalAttempted = activeTargets.length;
-        let failedGroups = 0;
-        let abortedSaveSwitch = false;
-        const succeededRecordUpdates = new Map<
-          string,
-          {
-            value: string;
-            display?: string;
-            restoredAt: string;
-            record: VaultRecord;
-          }
-        >();
-
-        // [v6.2.0] Direct RAM Multi-Person Batch fast path for numeric person fields
-        const canUseRamBatch =
-          !ramWritesDisabledRef.current && bridgeHasRamDirectBatch();
-        const ramEligibleRecords: VaultRecord[] = [];
-        const nativeFallbackRecords: VaultRecord[] = [];
-        for (const r of activeTargets) {
-          if (
-            canUseRamBatch &&
-            r.entityKind === "person" &&
-            r.fieldKind === "number"
-          ) {
-            ramEligibleRecords.push(r);
-          } else {
-            nativeFallbackRecords.push(r);
-          }
-        }
-
-        try {
-          if (ramEligibleRecords.length > 0) {
-            if (startSaveGuid > 0 && getActiveSaveGuid() !== startSaveGuid) {
-              abortedSaveSwitch = true;
-              pushToast(
-                "Đã chuyển file save",
-                "Dừng tiến trình khôi phục hàng loạt để bảo vệ dữ liệu.",
-                "warning"
-              );
-            } else {
-              setRestoreProgress({
-                active: true,
-                current: 1,
-                total: Math.max(1, ramEligibleRecords.length),
-                label: `Khôi phục RAM trực tiếp (${ramEligibleRecords.length} chỉ số)...`,
-              });
-
-              const ramEdits: RamDirectBatchEdit[] = ramEligibleRecords.map(
-                (r) => {
-                  const rawGrp = (r.fieldGroup || "").trim();
-                  const normPath = normalizeSearch(r.fieldPath || "");
-                  const isDetailsPath =
-                    normPath === "chi tiet" ||
-                    normPath === "details" ||
-                    normPath === "general";
-                  let sectionGroup = rawGrp;
-                  if (
-                    !rawGrp ||
-                    rawGrp.toLowerCase() === "sections"
-                  ) {
-                    if (r.entityCategory === "staff") {
-                      sectionGroup = "StaffDetailsSections";
-                    } else if (r.entityCategory === "player" && !isDetailsPath) {
-                      sectionGroup = "PlayerAttributeSections";
-                    }
-                  }
-                  return {
-                    key: r.id,
-                    refKey: r.entityRefKey || "",
-                    uid: r.entityUid || inferUidFromRefKey(r.entityRefKey),
-                    sectionGroup,
-                    path: r.fieldPath || "",
-                    name: r.fieldName || "",
-                    value: r.originalValue,
-                    mode: "set",
-                    expectedPrev: "",
-                  };
-                }
-              );
-
-              try {
-                const ramRes = await bridgeApi.ramDirectBatch(ramEdits);
-                if (
-                  startSaveGuid > 0 &&
-                  getActiveSaveGuid() !== startSaveGuid
-                ) {
-                  abortedSaveSwitch = true;
-                  pushToast(
-                    "Đã chuyển file save",
-                    "Dừng tiến trình khôi phục hàng loạt để bảo vệ dữ liệu.",
-                    "warning"
-                  );
-                } else {
-                  const ramNow = new Date().toISOString();
-                  const currencySym = getActiveCurrencySymbol();
-                  const partition = partitionRamBatchResults(
-                    ramEligibleRecords,
-                    (r) => r.id,
-                    ramRes
-                  );
-                  const openMutations: Array<{
-                    uid: number;
-                    refKey?: string;
-                    fieldPath: string;
-                    fieldName: string;
-                    value: string;
-                    displayValue?: string;
-                  }> = [];
-
-                  for (const { item: rec, result } of partition.succeeded) {
-                    const finalVal =
-                      result.value !== undefined && result.value !== ""
-                        ? result.value
-                        : rec.originalValue;
-                    const syntheticField = enrichField({
-                      id: rec.id,
-                      group: rec.fieldGroup,
-                      path: rec.fieldPath,
-                      name: rec.fieldName,
-                      kind: rec.fieldKind,
-                      value: finalVal,
-                      displayValue: result.displayValue ?? finalVal,
-                      isReadOnly: false,
-                    });
-                    const finalDisplay =
-                      formatFieldDisplay(syntheticField, finalVal, currencySym) ||
-                      result.displayValue ||
-                      rec.originalDisplay;
-                    totalSucceeded += 1;
-                    succeededRecordUpdates.set(rec.id, {
-                      value: finalVal,
-                      display: finalDisplay,
-                      restoredAt: ramNow,
-                      record: rec,
-                    });
-                    openMutations.push({
-                      uid: rec.entityUid,
-                      refKey: rec.entityRefKey,
-                      fieldPath: rec.fieldPath,
-                      fieldName: rec.fieldName,
-                      value: finalVal,
-                      displayValue: result.displayValue,
-                    });
-                  }
-
-                  for (const { item: rec } of partition.fallback) {
-                    nativeFallbackRecords.push(rec);
-                  }
-
-                  if (openMutations.length > 0) {
-                    syncOpenEntityFromRamMutations(openMutations);
-                  }
-                }
-              } catch (err) {
-                if (isConnectionOrTimeoutError(err)) {
-                  failedGroups += 1;
-                } else {
-                  nativeFallbackRecords.push(...ramEligibleRecords);
-                }
-              }
-            }
-          }
-
-          // Group remaining records by entity for Native Bridge fallback
-          const groups = new Map<
-            string,
-            {
-              entityKind: EntityKind;
-              entityUid: number;
-              entityRefKey: string;
-              entityName: string;
-              records: VaultRecord[];
-            }
-          >();
-
-          if (!abortedSaveSwitch) {
-            for (const r of nativeFallbackRecords) {
-              const gKey = `${r.entityKind}::${r.entityUid}`;
-              const existing = groups.get(gKey);
-              if (!existing) {
-                groups.set(gKey, {
-                  entityKind: r.entityKind,
-                  entityUid: r.entityUid,
-                  entityRefKey: r.entityRefKey,
-                  entityName: r.entityName,
-                  records: [r],
-                });
-              } else {
-                existing.records.push(r);
-                if (!existing.entityRefKey && r.entityRefKey) {
-                  existing.entityRefKey = r.entityRefKey;
-                }
-              }
-            }
-          }
-
-          let openEntityFresh = !editorScopeDirtyRef.current;
-          const groupList = Array.from(groups.values());
-
-          // Process currently open entity FIRST while its Bridge scope is still fresh
-          const openAtStart = entityRef.current;
-          if (openEntityFresh && openAtStart && groupList.length > 0) {
-            const openIdx = groupList.findIndex(
-              (g) =>
-                g.entityUid === openAtStart.uid &&
-                g.entityKind === openAtStart.kind
-            );
-            if (openIdx > 0) {
-              const [openGroup] = groupList.splice(openIdx, 1);
-              groupList.unshift(openGroup);
-            }
-          }
-
-          if (groupList.length > 0) {
-            setRestoreProgress({
-              active: true,
-              current: 0,
-              total: groupList.length,
-              label: groupList[0]?.entityName || "",
-            });
-          }
-
-          for (let gi = 0; gi < groupList.length; gi++) {
-            // Fix [C6]: Abort loop immediately if FM27 save switched
-            if (startSaveGuid > 0 && getActiveSaveGuid() !== startSaveGuid) {
-              abortedSaveSwitch = true;
-              pushToast(
-                "Đã chuyển file save",
-                "Dừng tiến trình khôi phục hàng loạt để bảo vệ dữ liệu.",
-                "warning"
-              );
-              break;
-            }
-
-            const group = groupList[gi];
-            setRestoreProgress({
-              active: true,
-              current: gi + 1,
-              total: groupList.length,
-              label: group.entityName,
-            });
-
-            try {
-              const currentOpen = entityRef.current;
-              const matchesOpen = Boolean(
-                currentOpen &&
-                  currentOpen.uid === group.entityUid &&
-                  currentOpen.kind === group.entityKind
-              );
-              const useOpenEntity = openEntityFresh && matchesOpen;
-
-              let liveEntity: EntityResponse;
-              if (useOpenEntity && currentOpen) {
-                liveEntity = currentOpen;
-              } else {
-                const params = resolveEntityLoadParams(
-                  group.entityKind,
-                  group.entityUid,
-                  group.entityRefKey
-                );
-                if (!params) {
-                  throw new Error(`Không có refKey cho ${group.entityName}`);
-                }
-                liveEntity = await bridgeApi.loadEntity({
-                  ...params,
-                  sections: "details",
-                });
-                openEntityFresh = false;
-                markBackgroundBridgeEntityLoad(liveEntity);
-              }
-
-              // Fix [C6]: Re-check saveGuid & verify UID after loadEntity
-              if (startSaveGuid > 0 && getActiveSaveGuid() !== startSaveGuid) {
-                abortedSaveSwitch = true;
-                pushToast(
-                  "Đã chuyển file save",
-                  "Dừng tiến trình khôi phục hàng loạt để bảo vệ dữ liệu.",
-                  "warning"
-                );
-                break;
-              }
-              if (
-                group.entityUid > 0 &&
-                liveEntity.uid > 0 &&
-                liveEntity.uid !== group.entityUid
-              ) {
-                failedGroups += 1;
-                continue;
-              }
-
-              const batchEdits: Array<{
-                id: string;
-                value: string;
-                record: VaultRecord;
-                field: FieldItem;
-              }> = [];
-              const dbRecordRestores: Array<{
-                id: string;
-                record: VaultRecord;
-                field: FieldItem;
-              }> = [];
-
-              for (const rec of group.records) {
-                const liveField = findMatchingLiveField(
-                  liveEntity.fields,
-                  rec.fieldPath,
-                  rec.fieldName
-                );
-                if (!liveField || liveField.isReadOnly) continue;
-                if (
-                  rec.fieldKind === "dbrecord" ||
-                  liveField.kind === "dbrecord"
-                ) {
-                  dbRecordRestores.push({
-                    id: liveField.id,
-                    record: rec,
-                    field: liveField,
-                  });
-                } else {
-                  batchEdits.push({
-                    id: liveField.id,
-                    value: rec.originalValue,
-                    record: rec,
-                    field: liveField,
-                  });
-                }
-              }
-
-              if (batchEdits.length === 0 && dbRecordRestores.length === 0) {
-                if (!useOpenEntity && matchesOpen) {
-                  adoptFreshOpenEntity(liveEntity);
-                }
-                continue;
-              }
-
-              const restoredFieldMap = new Map<string, FieldItem>();
-              const restoredStableKeys = new Set<string>();
-              const now = new Date().toISOString();
-
-              if (batchEdits.length > 0) {
-                // Fix [C6]: Re-check saveGuid right before batchSetFields
-                if (startSaveGuid > 0 && getActiveSaveGuid() !== startSaveGuid) {
-                  abortedSaveSwitch = true;
-                  pushToast(
-                    "Đã chuyển file save",
-                    "Dừng tiến trình khôi phục hàng loạt để bảo vệ dữ liệu.",
-                    "warning"
-                  );
-                  break;
-                }
-
-                const res = await bridgeApi.batchSetFields(
-                  batchEdits.map((b) => ({ id: b.id, value: b.value }))
-                );
-
-                const resultById = new Map(res.results.map((r) => [r.id, r]));
-
-                for (const item of batchEdits) {
-                  const r = resultById.get(item.id);
-                  if (r?.ok) {
-                    const finalVal =
-                      r.value !== undefined && r.value !== ""
-                        ? r.value
-                        : item.value;
-                    const updatedField = applyWrittenFieldState(
-                      item.field,
-                      finalVal,
-                      r.displayValue
-                    );
-                    totalSucceeded += 1;
-                    succeededRecordUpdates.set(item.record.id, {
-                      value: updatedField.value,
-                      restoredAt: now,
-                      record: item.record,
-                    });
-                    restoredFieldMap.set(item.id, updatedField);
-                    restoredStableKeys.add(item.field.stableKey);
-                  }
-                }
-              }
-
-              // Fix [CRITICAL-4]: Restore entity-level dbrecord Vault records via setDbRecordField / searchDbRecords
-              if (dbRecordRestores.length > 0) {
-                const emptyDbValRx = /^(none|null|\(none\)|chưa chọn|—)$/i;
-                const refKeyPattern = /^[a-z]+_\d+(?:_.*)?$/i;
-
-                for (const item of dbRecordRestores) {
-                  if (
-                    startSaveGuid > 0 &&
-                    getActiveSaveGuid() !== startSaveGuid
-                  ) {
-                    abortedSaveSwitch = true;
-                    pushToast(
-                      "Đã chuyển file save",
-                      "Dừng tiến trình khôi phục hàng loạt để bảo vệ dữ liệu.",
-                      "warning"
-                    );
-                    break;
-                  }
-
-                  const rawOrig = (item.record.originalValue ?? "").trim();
-                  const origDisp = (item.record.originalDisplay ?? "").trim();
-                  const isClear = rawOrig === "" || emptyDbValRx.test(rawOrig);
-
-                  try {
-                    let r: SetFieldResponse | null = null;
-
-                    if (isClear) {
-                      r = await bridgeApi.setDbRecordField(item.id, {
-                        clear: true,
-                      });
-                    } else {
-                      const tableType = item.field.dbTableType;
-                      if (
-                        typeof tableType === "number" &&
-                        Number.isFinite(tableType) &&
-                        tableType >= 0
-                      ) {
-                        const searchRes = await bridgeApi.searchDbRecords(
-                          tableType,
-                          rawOrig,
-                          10
-                        );
-                        const rawLower = rawOrig.toLowerCase();
-                        let match = searchRes.ok
-                          ? searchRes.results.find(
-                              (cand) =>
-                                cand.name.trim().toLowerCase() === rawLower
-                            )
-                          : undefined;
-
-                        if (
-                          !match &&
-                          origDisp &&
-                          origDisp.toLowerCase() !== rawLower &&
-                          !emptyDbValRx.test(origDisp)
-                        ) {
-                          const dispRes = await bridgeApi.searchDbRecords(
-                            tableType,
-                            origDisp,
-                            10
-                          );
-                          const dispLower = origDisp.toLowerCase();
-                          match = dispRes.ok
-                            ? dispRes.results.find(
-                                (cand) =>
-                                  cand.name.trim().toLowerCase() === dispLower
-                              )
-                            : undefined;
-                        }
-
-                        if (match) {
-                          r = await bridgeApi.setDbRecordField(item.id, {
-                            recordRefKey: match.refKey,
-                            dbTableType: match.tableType,
-                            dbIndex: match.dbIndex,
-                          });
-                        } else if (refKeyPattern.test(rawOrig)) {
-                          r = await bridgeApi.setDbRecordField(item.id, {
-                            recordRefKey: rawOrig,
-                            dbTableType: tableType,
-                          });
-                        }
-                      } else if (refKeyPattern.test(rawOrig)) {
-                        r = await bridgeApi.setDbRecordField(item.id, {
-                          recordRefKey: rawOrig,
-                        });
-                      }
-                    }
-
-                    if (r?.ok) {
-                      const finalVal =
-                        r.value !== undefined && r.value !== ""
-                          ? r.value
-                          : isClear
-                          ? ""
-                          : r.displayValue || rawOrig;
-                      const finalDisplay =
-                        r.displayValue !== undefined
-                          ? r.displayValue
-                          : isClear
-                          ? ""
-                          : origDisp || finalVal;
-                      const updatedField: FieldItem = {
-                        ...item.field,
-                        value: finalVal,
-                        displayValue: finalDisplay,
-                      };
-                      totalSucceeded += 1;
-                      succeededRecordUpdates.set(item.record.id, {
-                        value: updatedField.value,
-                        restoredAt: now,
-                        record: item.record,
-                      });
-                      restoredFieldMap.set(item.id, updatedField);
-                      restoredStableKeys.add(item.field.stableKey);
-                    }
-                  } catch (err) {
-                    if (isConnectionOrTimeoutError(err)) {
-                      throw err;
-                    }
-                  }
-                }
-
-                if (abortedSaveSwitch) {
-                  break;
-                }
-              }
-
-              // Update currently open entity immediately if it matches
-              if (
-                entityRef.current &&
-                entityRef.current.uid === group.entityUid &&
-                entityRef.current.kind === group.entityKind
-              ) {
-                if (useOpenEntity) {
-                  if (restoredFieldMap.size > 0) {
-                    setEntity((prev) => {
-                      if (
-                        !prev ||
-                        prev.uid !== group.entityUid ||
-                        prev.kind !== group.entityKind
-                      ) {
-                        return prev;
-                      }
-                      const nextFields = prev.fields.map(
-                        (f) => restoredFieldMap.get(f.id) ?? f
-                      );
-                      const synced = syncEntitySummary(prev, nextFields);
-                      entityRef.current = synced;
-                      return synced;
-                    });
-                    const nextDrafts = { ...draftsRef.current };
-                    const removedIds: string[] = [];
-                    for (const fid of restoredFieldMap.keys()) {
-                      if (fid in nextDrafts) {
-                        delete nextDrafts[fid];
-                        removedIds.push(fid);
-                      }
-                    }
-                    if (removedIds.length > 0) {
-                      draftsRef.current = nextDrafts;
-                      setDrafts(nextDrafts);
-                    }
-                    pruneFieldIdsFromUndoStack(restoredFieldMap.keys());
-                  }
-                } else {
-                  const updatedFields = liveEntity.fields.map(
-                    (f) => restoredFieldMap.get(f.id) ?? f
-                  );
-                  adoptFreshOpenEntity(
-                    { ...liveEntity, fields: updatedFields },
-                    restoredStableKeys
-                  );
-                }
-              }
-            } catch {
-              failedGroups += 1;
-            }
-          }
-
-          if (succeededRecordUpdates.size > 0) {
-            const nextVault = vaultRef.current.map((r) => {
-              const upd = succeededRecordUpdates.get(r.id);
-              if (!upd) return r;
-              return {
-                ...r,
-                currentValue: upd.value,
-                currentDisplay: upd.display || r.originalDisplay,
-                lastEditedAt: upd.restoredAt,
-                restored: true,
-              };
-            });
-            vaultRef.current = nextVault;
-            setVault(nextVault);
-            await desktopApi.saveVault(nextVault).catch(() => {});
-
-            // Fix [C4]: Pause any enabled FreezeRule matching restored fields so Auto-Freeze doesn't overwrite them!
-            const restoredFreezeKeys = new Set<string>();
-            for (const { record } of succeededRecordUpdates.values()) {
-              restoredFreezeKeys.add(
-                `${record.entityKind}::${record.entityUid}::${record.fieldPath.toLowerCase()}::${record.fieldName.toLowerCase()}`
-              );
-            }
-            let pausedFreezeCount = 0;
-            const nextFreezes = freezesRef.current.map((rule) => {
-              if (!rule.enabled) return rule;
-              if (
-                startSaveGuid > 0
-                  ? rule.saveGuid !== startSaveGuid
-                  : rule.saveGuid !== 0
-              ) {
-                return rule;
-              }
-              const rKey = `${rule.entityKind}::${rule.entityUid}::${rule.fieldPath.toLowerCase()}::${rule.fieldName.toLowerCase()}`;
-              if (!restoredFreezeKeys.has(rKey)) return rule;
-              pausedFreezeCount += 1;
-              return { ...rule, enabled: false };
-            });
-            if (pausedFreezeCount > 0) {
-              freezesRef.current = nextFreezes;
-              setFreezes(nextFreezes);
-              await desktopApi.saveFreezes(nextFreezes).catch(() => {});
-              pushToast(
-                `Đã tạm dừng ${pausedFreezeCount} quy tắc Đóng băng trùng khớp`,
-                "Tránh Auto-Freeze tự ghi đè lại giá trị gốc vừa khôi phục.",
-                "warning"
-              );
-            }
-
-            bumpCompareCache();
-            refreshStatus();
-            refreshActiveSquadOrStaff();
-          }
-
-          if (abortedSaveSwitch) {
-            // Save switch warning toast already emitted
-          } else if (totalSucceeded === totalAttempted && failedGroups === 0) {
-            pushToast(
-              `Đã khôi phục ${totalSucceeded} chỉ số về giá trị gốc`,
-              "Đồng bộ trực tiếp xuống FM27 thành công.",
-              "success"
-            );
-          } else if (totalSucceeded > 0) {
-            pushToast(
-              `Khôi phục ${totalSucceeded}/${totalAttempted} chỉ số`,
-              failedGroups > 0
-                ? `${failedGroups} đối tượng lỗi kết nối hoặc thiếu định danh.`
-                : "Một số chỉ số không tìm thấy hoặc chỉ đọc trên đối tượng hiện tại.",
-              "warning"
-            );
-          } else {
-            pushToast(
-              "Không thể khôi phục chỉ số đã chọn",
-              "Kiểm tra kết nối FM27 Bridge và chắc chắn đúng file save.",
-              "error"
-            );
-          }
-        } finally {
-          restoringRef.current = false;
-          setRestoringIds((prev) => {
-            const next = new Set(prev);
-            for (const id of idsBeingRestored) next.delete(id);
-            return next;
-          });
-          setRestoreProgress(null);
-          if (editorScopeDirtyRef.current && entityRef.current) {
-            await refreshOpenEntityIfDirty();
-          }
-        }
-      });
-    },
-    [
-      adoptFreshOpenEntity,
-      bumpCompareCache,
-      clearAllInstantTimers,
-      getActiveCurrencySymbol,
-      getActiveSaveGuid,
-      markBackgroundBridgeEntityLoad,
-      pruneFieldIdsFromUndoStack,
-      pushToast,
-      refreshActiveSquadOrStaff,
-      refreshOpenEntityIfDirty,
-      refreshStatus,
-      resolveEntityLoadParams,
-      runExclusiveBridgeJob,
-      syncOpenEntityFromRamMutations,
-    ]
+  const dashboardSquad = useMemo(
+    () => (firstTeamSquad.length > 0 ? firstTeamSquad : squad),
+    [firstTeamSquad, squad]
   );
 
-  const handleClearRestoredVault = useCallback(async () => {
-    await hydrationPromiseRef.current;
-    const activeSaveGuid = getActiveSaveGuid();
-    const prev = vaultRef.current;
-    const next = prev.filter((r) => {
-      if (!r.restored) return true;
-      if (activeSaveGuid > 0 && r.saveGuid !== activeSaveGuid) return true;
-      return false;
-    });
-    const removed = prev.length - next.length;
-    vaultRef.current = next;
-    setVault(next);
-    await desktopApi.saveVault(next).catch(() => {});
-    if (removed > 0) {
-      pushToast(
-        `Đã dọn ${removed} mục đã khôi phục khỏi Kho gốc`,
-        activeSaveGuid > 0
-          ? "Dữ liệu các file Save khác vẫn được giữ nguyên."
-          : undefined,
-        "info"
-      );
-    }
-  }, [getActiveSaveGuid, pushToast]);
+  const compareSquadPool = useMemo(() => {
+    const map = new Map<number, SquadPlayer>();
+    for (const p of firstTeamSquad) map.set(p.uid, p);
+    for (const p of squad) map.set(p.uid, p);
+    return Array.from(map.values());
+  }, [firstTeamSquad, squad]);
 
-  const handleClearActionLog = useCallback(async () => {
-    await hydrationPromiseRef.current;
-    const activeSaveGuid = getActiveSaveGuid();
-    const prev = actionLogRef.current;
-    const next =
-      activeSaveGuid > 0
-        ? prev.filter((entry) => entry.saveGuid !== activeSaveGuid)
-        : [];
-    const removed = prev.length - next.length;
-    actionLogRef.current = next;
-    setActionLog(next);
-    await desktopApi.saveActionLog(next).catch(() => {});
-    if (removed > 0) {
-      pushToast(
-        `Đã xóa ${removed} mục lịch sử lệnh 1-Click`,
-        activeSaveGuid > 0
-          ? "Lịch sử các file Save khác vẫn được giữ nguyên."
-          : undefined,
-        "info"
-      );
-    }
-  }, [getActiveSaveGuid, pushToast]);
+  // Forward-link refs to keep Vault ↔ Freeze [C4] and Presets ↔ Editor zero-cycle
+  const pauseFreezesRef = useRef<
+    (restoredRecords: VaultRecord[], saveGuid: number) => Promise<number>
+  >(async () => 0);
+  const handleBatchChangeFieldsRef = useRef<
+    (changes: Array<{ field: FieldItem; value: string }>) => void
+  >(() => {});
 
-  // =========================================================================
-  // v5.0 Player Development Tracker Persistence & Auto-Capture
-  // =========================================================================
+  // 1. Original Values Vault & Action Log Engine
+  const vaultHistory = useVaultAndHistory({
+    entity,
+    currentSaveGuid,
+    statusRef,
+    entityRef,
+    draftsRef,
+    hydrationPromiseRef,
+    editorScopeDirtyRef,
+    ramWritesDisabledRef,
+    setEntity,
+    setDrafts,
+    getActiveSaveGuid,
+    getActiveCurrencySymbol,
+    runExclusiveBridgeJob,
+    resolveEntityLoadParams,
+    markBackgroundBridgeEntityLoad,
+    adoptFreshOpenEntity,
+    refreshOpenEntityIfDirty,
+    syncOpenEntityFromRamMutations,
+    pruneFieldIdsFromUndoStack,
+    clearAllInstantTimers,
+    bumpCompareCache,
+    refreshStatus,
+    refreshActiveSquadOrStaff,
+    pushToast,
+    onPauseFreezesForRestoredRecords: (restoredRecords, saveGuid) =>
+      pauseFreezesRef.current(restoredRecords, saveGuid),
+  });
 
-  const persistDevSnapshots = useCallback(async (next: DevSnapshot[]) => {
-    devSnapshotsRef.current = next;
-    setDevSnapshots(next);
-    const chained = devSnapSaveChainRef.current
-      .catch(() => {})
-      .then(async () => {
-        await desktopApi
-          .saveDevSnapshots(devSnapshotsRef.current)
-          .catch(() => {});
-      });
-    devSnapSaveChainRef.current = chained;
-    await chained;
+  const {
+    vault,
+    actionLog,
+    restoringIds,
+    restoreProgress,
+    activeVaultCount,
+    entityVaultMap,
+    recordVaultEdits,
+    handleRestoreVaultRecords,
+    handleClearRestoredVault,
+    appendActionLog,
+    appendActionLogEntries,
+    handleClearActionLog,
+  } = vaultHistory;
+
+  // 2. Freeze Engine (Live RAM Verification + Strict Save Isolation + Auto-Keep)
+  const freezeEngine = useFreezeEngine({
+    status,
+    entity,
+    tab,
+    currentSaveGuid,
+    isConnected,
+    isReady,
+    readOnlyMode,
+    statusRef,
+    entityRef,
+    squadRef,
+    firstTeamSquadRef,
+    draftsRef,
+    instantTimersRef: instantTimers,
+    hydrationPromiseRef,
+    editorScopeDirtyRef,
+    readOnlyModeRef,
+    ramWritesDisabledRef,
+    applyingRef,
+    massEditingRef,
+    restoringRef: vaultHistory.restoringRef,
+    loadingEntityRef,
+    getActiveSaveGuid,
+    getActiveCurrencySymbol,
+    runExclusiveBridgeJob,
+    resolveEntityLoadParams,
+    markBackgroundBridgeEntityLoad,
+    adoptFreshOpenEntity,
+    refreshOpenEntityIfDirty,
+    syncOpenEntityFromRamMutations,
+    recordVaultEdits,
+    bumpCompareCache,
+    refreshStatus,
+    refreshActiveSquadOrStaff,
+    pushToast,
+  });
+
+  pauseFreezesRef.current = freezeEngine.pauseFreezeRulesForRestoredRecords;
+
+  const {
+    freezes,
+    freezeAutoEnabled,
+    setFreezeAutoEnabled,
+    freezeIntervalSec,
+    setFreezeIntervalSec,
+    autoFreezePause,
+    enforcingFreezes,
+    enforceProgress,
+    activeFreezeCount,
+    entityFreezeMap,
+    syncFreezeRulesForCommittedEdits,
+    handleToggleFreezeField,
+    handleUpdateFreezeTarget,
+    handleToggleFreezeRule,
+    handleToggleFreezeAllowIncrease,
+    handleDeleteFreezeRule,
+    handleApplySmartFreezePreset,
+    handleEnforceFreezes,
+  } = freezeEngine;
+
+  // 3. Bridge v4.0 Dynamic Tables, DBRecordPicker, Swap, Stats, Intake & Compare
+  const {
+    handleLoadTable,
+    handleMutateTableRow,
+    handleSetTableCellField,
+    handleSearchDbRecords,
+    handleSetDbRecordField,
+    handleSwapPlayers,
+    handleLoadPersonStats,
+    handleLoadYouthIntake,
+    handleLoadShortlists,
+    handleLoadCompareEntity,
+  } = useDynamicTableHandlers({
+    statusRef,
+    entityRef,
+    entityRequestSeqRef: entityRequestSeq,
+    editorScopeDirtyRef,
+    draftsRef,
+    instantTimersRef: instantTimers,
+    activeTeamScopeRef,
+    setEntity,
+    getActiveSaveGuid,
+    getActiveCurrencySymbol,
+    runExclusiveBridgeJob,
+    refreshOpenEntityIfDirty,
+    markBackgroundBridgeEntityLoad,
+    recordVaultEdits,
+    appendActionLog,
+    bumpCompareCache,
+    refreshStatus,
+    refreshActiveSquadOrStaff,
+    refreshFirstTeamSquadBackground,
+    pushToast,
+  });
+
+  // 4. Presets, Player Templates & Development Snapshots
+  const presetsTemplates = usePresetsAndTemplates({
+    entity,
+    currentSaveGuid,
+    statusRef,
+    entityRef,
+    squadRef,
+    firstTeamSquadRef,
+    draftsRef,
+    instantModeRef,
+    instantBaseFieldRef,
+    readOnlyModeRef,
+    hydrationPromiseRef,
+    getActiveSaveGuid,
+    handleBatchChangeFields: (changes) =>
+      handleBatchChangeFieldsRef.current(changes),
+    pushToast,
+    dismissToast,
+    runExclusiveBridgeJob,
+  });
+
+  const {
+    presets,
+    templateModalOpen,
+    templateInitial,
+    handleOpenTemplateEditor,
+    handleOpenTemplateFromEntity,
+    handleCloseTemplateModal,
+    handleSaveTemplate,
+    handleSavePreset,
+    handleApplyPreset,
+    handleDeletePreset,
+    handleImportPresets,
+    handleQuickActionsToast,
+    currentEntityDevSnapshots,
+    autoCapturePlayerSnapshotIfNeeded,
+    handleCaptureDevSnapshot,
+    handleDeleteDevSnapshot,
+    handleExportDevSnapshots,
+  } = presetsTemplates;
+
+  // 5. RAM Injury Catalog (loads & caches all 136 FM27 injuries once per ready connection)
+  const injuryCatalog = useInjuryCatalog(isReady);
+
+  // 6. Monthly Auto Squad CA/PA Snapshot Hook
+  useAutoSquadSnapshot({
+    enabled: autoSnapshotEnabled,
+    connected: isReady,
+    saveGuid: currentSaveGuid,
+    gameDate: status?.gameDate,
+    squad: dashboardSquad,
+    devSnapshots: presetsTemplates.devSnapshots,
+    onAppendSnapshots: async (snapshots) => {
+      await presetsTemplates.appendMergedDevSnapshots(snapshots);
+    },
+  });
+
+  const handleOpenInjuryDictionary = useCallback((initialQuery?: string) => {
+    setShortcutsModalOpen(false);
+    setInjuryDictState({ open: true, initialQuery });
   }, []);
 
-  const autoCapturePlayerSnapshotIfNeeded = useCallback(
-    async (loaded: EntityResponse) => {
-      if (loaded.kind !== "person" || !loaded.isPlayer) return;
-      const saveGuid = getActiveSaveGuid();
-      if (!saveGuid || saveGuid <= 0) return;
+  const handleCloseInjuryDictionary = useCallback(() => {
+    setInjuryDictState((prev) => ({ ...prev, open: false }));
+  }, []);
 
-      const liveGameDate = statusRef.current?.gameDate?.trim() ?? "";
-      if (!liveGameDate) return;
+  const handleCaptureSquadSnapshotNow = useCallback(async () => {
+    if (capturingSquadSnapshot) return;
+    setCapturingSquadSnapshot(true);
+    try {
+      await presetsTemplates.handleCaptureSquadSnapshotsNow();
+    } finally {
+      setCapturingSquadSnapshot(false);
+    }
+  }, [
+    capturingSquadSnapshot,
+    presetsTemplates.handleCaptureSquadSnapshotsNow,
+  ]);
 
-      const snap = captureEntitySnapshot(loaded, saveGuid, liveGameDate);
-      if (!snap) return;
+  // Hydrate persisted Settings, Presets, Vault, ActionLog, Freezes & Dev Snapshots on mount
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      desktopApi.loadSettings().catch(() => ({ ...DEFAULT_SETTINGS })),
+      desktopApi.loadPresets().catch(() => []),
+      desktopApi.loadVault().catch(() => []),
+      desktopApi.loadActionLog().catch(() => []),
+      desktopApi.loadFreezes().catch(() => []),
+      desktopApi.loadDevSnapshots().catch(() => []),
+      desktopApi
+        .loadStudioStore<CustomWeightProfile[]>("role_weights.json", [])
+        .catch(() => []),
+    ])
+      .then(
+        ([
+          savedSettings,
+          savedPresets,
+          savedVault,
+          savedLog,
+          savedFreezes,
+          savedDevSnapshots,
+          savedWeightProfiles,
+        ]) => {
+          if (!active) return;
+          setDark(savedSettings.dark);
+          setAccent(savedSettings.accent);
+          instantModeRef.current = savedSettings.instantMode;
+          setInstantMode(savedSettings.instantMode);
+          setFreezeAutoEnabled(savedSettings.freezeAutoEnabled);
+          setFreezeIntervalSec(savedSettings.freezeIntervalSec);
+          setWagePeriod(
+            savedSettings.wagePeriod ?? DEFAULT_SETTINGS.wagePeriod ?? "weekly"
+          );
+          setHeightUnit(
+            savedSettings.heightUnit ?? DEFAULT_SETTINGS.heightUnit ?? "cm"
+          );
+          setWeightUnit(
+            savedSettings.weightUnit ?? DEFAULT_SETTINGS.weightUnit ?? "kg"
+          );
+          setAutoSnapshotEnabled(
+            typeof savedSettings.autoSnapshotEnabled === "boolean"
+              ? savedSettings.autoSnapshotEnabled
+              : DEFAULT_SETTINGS.autoSnapshotEnabled ?? true
+          );
+          const savedReadOnly = Boolean(savedSettings.readOnlyMode);
+          const savedRamWritesDisabled = Boolean(
+            savedSettings.ramWritesDisabled
+          );
+          readOnlyModeRef.current = savedReadOnly;
+          ramWritesDisabledRef.current = savedRamWritesDisabled;
+          setReadOnlyMode(savedReadOnly);
+          setRamWritesDisabled(savedRamWritesDisabled);
+          setClientReadOnlyMode(savedReadOnly);
+          settingsLoadedRef.current = true;
 
-      await hydrationPromiseRef.current;
-      if (getActiveSaveGuid() !== saveGuid) return;
+          presetsTemplates.hydratePresets(savedPresets);
+          vaultHistory.hydrateVaultAndActionLog(savedVault, savedLog);
+          freezeEngine.hydrateFreezes(savedFreezes);
+          presetsTemplates.hydrateDevSnapshots(savedDevSnapshots);
+          setCustomWeightProfiles(
+            Array.isArray(savedWeightProfiles) ? savedWeightProfiles : []
+          );
 
-      const targetDate = (snap.gameDate ?? "").trim();
-      const alreadyExists = devSnapshotsRef.current.some(
-        (s) =>
-          s.saveGuid === saveGuid &&
-          s.uid === loaded.uid &&
-          (s.gameDate ?? "").trim() === targetDate
-      );
-      if (alreadyExists) return;
+          hydrationResolveRef.current?.();
+        }
+      )
+      .catch(() => {
+        if (active) {
+          settingsLoadedRef.current = true;
+          hydrationResolveRef.current?.();
+        }
+      });
 
-      const next = upsertDevSnapshot(devSnapshotsRef.current, snap);
-      await persistDevSnapshots(next);
-    },
-    [getActiveSaveGuid, persistDevSnapshots]
-  );
+    return () => {
+      active = false;
+    };
+  }, []);
 
-  const handleCaptureDevSnapshot = useCallback(
-    async (ent: EntityResponse) => {
-      await hydrationPromiseRef.current;
-      const saveGuid = getActiveSaveGuid();
-      if (!saveGuid || saveGuid <= 0) {
-        pushToast(
-          "Chưa nhận diện được file save để lưu mốc tăng trưởng.",
-          "Hãy kết nối FM27 và nạp file save trước khi chụp mốc.",
-          "warning"
-        );
-        return;
-      }
-      const snap = captureEntitySnapshot(
-        ent,
-        saveGuid,
-        statusRef.current?.gameDate
-      );
-      if (!snap) {
-        pushToast(
-          "Không thể chụp mốc tăng trưởng",
-          "Chỉ hỗ trợ chụp mốc phát triển cho cầu thủ.",
-          "warning"
-        );
-        return;
-      }
-      const next = upsertDevSnapshot(devSnapshotsRef.current, snap);
-      await persistDevSnapshots(next);
-      pushToast(
-        "Đã chụp mốc tăng trưởng",
-        `${ent.name} · ${snap.gameDate} (CA ${snap.ca} / PA ${snap.pa})`,
-        "success"
-      );
-    },
-    [getActiveSaveGuid, persistDevSnapshots, pushToast]
-  );
-
-  const handleDeleteDevSnapshot = useCallback(
-    async (snapshotId: string) => {
-      await hydrationPromiseRef.current;
-      const prev = devSnapshotsRef.current;
-      const next = prev.filter((s) => s.id !== snapshotId);
-      if (next.length === prev.length) return;
-      await persistDevSnapshots(next);
-      pushToast("Đã xóa mốc tăng trưởng", undefined, "info");
-    },
-    [persistDevSnapshots, pushToast]
-  );
-
-  const handleExportDevSnapshots = useCallback(
-    async (ent: EntityResponse, snapshots: DevSnapshot[]) => {
-      if (!snapshots || snapshots.length === 0) return;
-      const saveGuid = getActiveSaveGuid();
-      const slug =
-        normalizeSearch(ent.name || "player")
-          .replace(/[^a-z0-9]+/g, "-")
-          .replace(/^-+|-+$/g, "") || "player";
-      const filename = `fm27-growth-${slug}-${ent.uid}.json`;
-      const payload = JSON.stringify(
-        {
-          player: ent.name,
-          uid: ent.uid,
-          saveGuid,
-          exportedAt: new Date().toISOString(),
-          snapshots,
-        },
-        null,
-        2
-      );
-      try {
-        const res = await desktopApi.exportJsonFile(filename, payload);
-        pushToast(
-          "Đã xuất lịch sử tăng trưởng",
-          res.path ? res.path : `${filename} (${snapshots.length} mốc)`,
-          "success"
-        );
-      } catch (e) {
-        pushToast(
-          "Xuất lịch sử tăng trưởng thất bại",
-          e instanceof Error ? e.message : String(e),
-          "error"
-        );
-      }
-    },
-    [getActiveSaveGuid, pushToast]
-  );
+  // Persist Settings whenever user updates them (post-hydration)
+  useEffect(() => {
+    if (!settingsLoadedRef.current) return;
+    desktopApi
+      .saveSettings({
+        dark,
+        accent,
+        instantMode,
+        freezeAutoEnabled,
+        freezeIntervalSec,
+        readOnlyMode,
+        ramWritesDisabled,
+        wagePeriod,
+        heightUnit,
+        weightUnit,
+        autoSnapshotEnabled,
+      })
+      .catch(() => {});
+  }, [
+    dark,
+    accent,
+    instantMode,
+    freezeAutoEnabled,
+    freezeIntervalSec,
+    readOnlyMode,
+    ramWritesDisabled,
+    wagePeriod,
+    heightUnit,
+    weightUnit,
+    autoSnapshotEnabled,
+  ]);
 
   // =========================================================================
   // Entity Loader (Monotonic Request Sequence Guard + Exclusive Bridge Job)
@@ -4681,6 +3782,8 @@ export default function App() {
     ]
   );
 
+  handleBatchChangeFieldsRef.current = handleBatchChangeFields;
+
   const handleDiscardSingleDraft = useCallback(
     (fieldId: string) => {
       const prev = draftsRef.current;
@@ -5441,22 +4544,14 @@ export default function App() {
           );
           if (!res.ok) throw new Error(res.error || "Action failed");
 
-          await hydrationPromiseRef.current;
-
-          const entry: ActionLogEntry = {
-            id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-            saveGuid: getActiveSaveGuid(),
+          await appendActionLog({
+            idPrefix: "act",
             action,
             label,
             target,
             entityName: capturedEntityName,
             entityUid: capturedEntityUid,
-            timestamp: new Date().toISOString(),
-          };
-          const nextLog = [entry, ...actionLogRef.current].slice(0, 200);
-          actionLogRef.current = nextLog;
-          setActionLog(nextLog);
-          desktopApi.saveActionLog(nextLog).catch(() => {});
+          });
 
           bumpCompareCache();
           pushToast(`Đã thực thi: ${label}`, `ActionID: ${action}`, "success");
@@ -5502,8 +4597,8 @@ export default function App() {
       }
     },
     [
+      appendActionLog,
       bumpCompareCache,
-      getActiveSaveGuid,
       pushToast,
       refreshActiveSquadOrStaff,
       refreshClubAudit,
@@ -5562,22 +4657,14 @@ export default function App() {
           );
           if (!res.ok) throw new Error(res.error || "Thực thi sự kiện thất bại");
 
-          await hydrationPromiseRef.current;
-
-          const entry: ActionLogEntry = {
-            id: `evt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-            saveGuid: getActiveSaveGuid(),
+          await appendActionLog({
+            idPrefix: "evt",
             action: event,
             label,
             target,
             entityName: capturedEntityName,
             entityUid: capturedEntityUid,
-            timestamp: new Date().toISOString(),
-          };
-          const nextLog = [entry, ...actionLogRef.current].slice(0, 200);
-          actionLogRef.current = nextLog;
-          setActionLog(nextLog);
-          desktopApi.saveActionLog(nextLog).catch(() => {});
+          });
 
           bumpCompareCache();
           pushToast(
@@ -5627,8 +4714,8 @@ export default function App() {
       }
     },
     [
+      appendActionLog,
       bumpCompareCache,
-      getActiveSaveGuid,
       pushToast,
       refreshActiveSquadOrStaff,
       refreshClubAudit,
@@ -5663,23 +4750,15 @@ export default function App() {
             return false;
           }
 
-          await hydrationPromiseRef.current;
-
-          const entry: ActionLogEntry = {
-            id: `mov_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-            saveGuid: getActiveSaveGuid(),
+          await appendActionLog({
+            idPrefix: "mov",
             action:
               req.mode === "loan" ? "MovePersonLoan" : "MovePersonPermanent",
             label,
             target: "ref",
             entityName: capturedOpenEnt?.name || req.personRefKey,
             entityUid: capturedOpenEnt?.uid,
-            timestamp: new Date().toISOString(),
-          };
-          const nextLog = [entry, ...actionLogRef.current].slice(0, 200);
-          actionLogRef.current = nextLog;
-          setActionLog(nextLog);
-          desktopApi.saveActionLog(nextLog).catch(() => {});
+          });
 
           bumpCompareCache();
           pushToast(
@@ -6052,2535 +5131,85 @@ export default function App() {
     ]
   );
 
-  // =========================================================================
-  // Bridge v4.0 Handlers (Live Tables, DBRecordPicker, Swap, Stats, Intake, Shortlists)
-  // =========================================================================
-
-  const handleLoadTable = useCallback(
-    async (tableId: string): Promise<EditorTableDetail> => {
-      const summary = entityRef.current?.tables?.find((t) => t.id === tableId);
-      const emptyTable = (error?: string): EditorTableDetail => ({
-        ok: false,
-        id: tableId,
-        name: summary?.name ?? "",
-        path: summary?.path ?? "",
-        dbTableType: summary?.dbTableType ?? -1,
-        allowSort: summary?.allowSort ?? false,
-        isReadOnly: summary?.isReadOnly ?? true,
-        columns: summary?.columns ?? [],
-        rows: [],
-        error,
-      });
-
-      if (!statusRef.current?.ready || !tableId) {
-        return emptyTable("Chưa kết nối FM27 Bridge");
-      }
-
-      const startSeq = entityRequestSeq.current;
-      const targetPath = summary?.path;
-      const targetName = summary?.name;
-
-      return runExclusiveBridgeJob(async () => {
-        if (entityRequestSeq.current !== startSeq) {
-          return emptyTable("Phiên Editor đã đổi đối tượng");
-        }
-        try {
-          if (editorScopeDirtyRef.current && entityRef.current) {
-            await refreshOpenEntityIfDirty({ allowPendingInstant: true });
-          }
-          if (entityRequestSeq.current !== startSeq) {
-            return emptyTable("Phiên Editor đã đổi đối tượng");
-          }
-
-          const resolveLiveTableId = (): string => {
-            const tables = entityRef.current?.tables;
-            if (!tables || tables.length === 0) return tableId;
-            if (targetPath !== undefined && targetName !== undefined) {
-              const matched = tables.find(
-                (t) => t.path === targetPath && t.name === targetName
-              );
-              if (matched) return matched.id;
-            }
-            return tables.find((t) => t.id === tableId)?.id ?? tableId;
-          };
-
-          const liveId = resolveLiveTableId();
-          let res: EditorTableDetail | null = null;
-          let evictedOnFirstTry = false;
-
-          try {
-            res = await bridgeApi.getTable(liveId);
-            if (!res.ok && isSessionEvictedError(res.code, res.error)) {
-              evictedOnFirstTry = true;
-            }
-          } catch (err) {
-            if (isSessionEvictedError(undefined, err)) {
-              evictedOnFirstTry = true;
-            } else {
-              throw err;
-            }
-          }
-
-          if (evictedOnFirstTry && entityRef.current) {
-            await refreshOpenEntityIfDirty({
-              force: true,
-              allowPendingInstant: true,
-            });
-            if (entityRequestSeq.current !== startSeq) {
-              return emptyTable("Phiên Editor đã đổi đối tượng");
-            }
-            const retryId = resolveLiveTableId();
-            res = await bridgeApi.getTable(retryId);
-          }
-
-          return res ?? emptyTable("Không thể tải bảng dữ liệu từ FM27 Bridge");
-        } catch (e) {
-          return emptyTable(e instanceof Error ? e.message : String(e));
-        }
-      });
-    },
-    [refreshOpenEntityIfDirty, runExclusiveBridgeJob]
-  );
-
-  const handleMutateTableRow = useCallback(
-    async (req: TableRowMutationRequest): Promise<boolean> => {
-      if (!statusRef.current?.ready) {
-        pushToast(
-          "Chưa kết nối FM27 / Chưa nạp Save",
-          "Hãy mở game FM27 và nạp file save trước khi chỉnh sửa bảng.",
-          "warning"
-        );
-        return false;
-      }
-
-      const capturedOpenEnt = entityRef.current;
-      const matchedSummary = capturedOpenEnt?.tables?.find(
-        (t) => t.id === req.tableId
-      );
-      const tableName = matchedSummary?.name || "Bảng dữ liệu";
-      const opLabelMap: Record<TableRowMutationRequest["op"], string> = {
-        add: "Đã thêm dòng mới",
-        add_record: "Đã thêm bản ghi vào bảng",
-        delete: "Đã xóa dòng",
-        duplicate: "Đã nhân bản dòng",
-        move_up: "Đã di chuyển dòng lên",
-        move_down: "Đã di chuyển dòng xuống",
-        sort: "Đã sắp xếp bảng",
-        clear: "Đã xóa toàn bộ bảng",
-      };
-      const label = opLabelMap[req.op] ?? "Đã cập nhật bảng";
-      const startSeq = entityRequestSeq.current;
-      const isRowTargetedDestructiveOp =
-        req.op === "delete" || req.op === "duplicate";
-
-      return runExclusiveBridgeJob(async () => {
-        try {
-          let effectiveReq = req;
-          if (
-            editorScopeDirtyRef.current &&
-            entityRef.current &&
-            entityRequestSeq.current === startSeq
-          ) {
-            await refreshOpenEntityIfDirty({ allowPendingInstant: true });
-            // Fix [HIGH-4]: Never blindly resend stale rowId for delete/duplicate after session refresh
-            if (isRowTargetedDestructiveOp) {
-              pushToast(
-                "Phiên bảng vừa làm mới — hãy tải lại bảng và xác nhận lại thao tác để tránh xóa nhầm dòng.",
-                capturedOpenEnt
-                  ? `${tableName} · ${capturedOpenEnt.name}`
-                  : tableName,
-                "warning"
-              );
-              return false;
-            }
-            if (matchedSummary) {
-              const remapped = entityRef.current?.tables?.find(
-                (t) =>
-                  t.path === matchedSummary.path &&
-                  t.name === matchedSummary.name
-              );
-              if (remapped) {
-                effectiveReq = { ...req, tableId: remapped.id };
-              }
-            }
-          }
-
-          let res: { ok: boolean; code?: string; error?: string } | null = null;
-          let evictedOnFirstTry = false;
-          try {
-            res = await bridgeApi.mutateTableRow(effectiveReq);
-            if (!res.ok && isSessionEvictedError(res.code, res.error)) {
-              evictedOnFirstTry = true;
-            }
-          } catch (err) {
-            if (isSessionEvictedError(undefined, err)) {
-              evictedOnFirstTry = true;
-            } else {
-              throw err;
-            }
-          }
-
-          if (
-            evictedOnFirstTry &&
-            entityRef.current &&
-            entityRequestSeq.current === startSeq
-          ) {
-            await refreshOpenEntityIfDirty({
-              force: true,
-              allowPendingInstant: true,
-            });
-            // Fix [HIGH-4]: Never blindly resend stale rowId for delete/duplicate after session_evicted refresh
-            if (isRowTargetedDestructiveOp) {
-              pushToast(
-                "Phiên bảng vừa làm mới — hãy tải lại bảng và xác nhận lại thao tác để tránh xóa nhầm dòng.",
-                capturedOpenEnt
-                  ? `${tableName} · ${capturedOpenEnt.name}`
-                  : tableName,
-                "warning"
-              );
-              return false;
-            }
-            if (matchedSummary) {
-              const remapped = entityRef.current?.tables?.find(
-                (t) =>
-                  t.path === matchedSummary.path &&
-                  t.name === matchedSummary.name
-              );
-              if (remapped) {
-                effectiveReq = { ...req, tableId: remapped.id };
-                res = await bridgeApi.mutateTableRow(effectiveReq);
-              }
-            }
-          }
-
-          if (!res || !res.ok) {
-            pushToast(
-              `Lỗi thao tác bảng (${tableName})`,
-              res?.error || "FM27 Bridge từ chối thay đổi dòng bảng.",
-              "error"
-            );
-            return false;
-          }
-
-          await hydrationPromiseRef.current;
-
-          const entry: ActionLogEntry = {
-            id: `tbl_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-            saveGuid: getActiveSaveGuid(),
-            action: `TableRow:${req.op}`,
-            label: `${label} (${tableName})`,
-            target: "table",
-            entityName: capturedOpenEnt?.name || tableName,
-            entityUid: capturedOpenEnt?.uid,
-            timestamp: new Date().toISOString(),
-          };
-          const nextLog = [entry, ...actionLogRef.current].slice(0, 200);
-          actionLogRef.current = nextLog;
-          setActionLog(nextLog);
-          desktopApi.saveActionLog(nextLog).catch(() => {});
-
-          bumpCompareCache();
-          pushToast(
-            label,
-            capturedOpenEnt ? `${tableName} · ${capturedOpenEnt.name}` : tableName,
-            "success"
-          );
-          refreshStatus();
-          if (capturedOpenEnt?.kind === "person") {
-            refreshActiveSquadOrStaff();
-          }
-          return true;
-        } catch (e) {
-          pushToast(
-            `Lỗi thao tác bảng (${tableName})`,
-            e instanceof Error ? e.message : String(e),
-            "error"
-          );
-          return false;
-        }
-      });
-    },
-    [
-      bumpCompareCache,
-      getActiveSaveGuid,
-      pushToast,
-      refreshActiveSquadOrStaff,
-      refreshOpenEntityIfDirty,
-      refreshStatus,
-      runExclusiveBridgeJob,
-    ]
-  );
-
-  // Fix [CRITICAL-1 & CRITICAL-3]: Dedicated table-cell writer (sanitized, exclusive queue, session_evicted remap, ActionLog-only)
-  const handleSetTableCellField = useCallback(
-    async (
-      tableId: string,
-      cell: FieldItem,
-      value: string,
-      meta?: { rowIndex?: number; cellIndex?: number }
-    ): Promise<{
-      ok: boolean;
-      value?: string;
-      displayValue?: string;
-      error?: string;
-      reloadedTable?: EditorTableDetail;
-    }> => {
-      if (!statusRef.current?.ready) {
-        const msg = "Chưa kết nối FM27.";
-        pushToast(
-          "Chưa kết nối FM27 / Chưa nạp Save",
-          "Hãy mở game FM27 và nạp file save trước khi sửa ô bảng.",
-          "warning"
-        );
-        return { ok: false, error: msg };
-      }
-      if (cell.isReadOnly) {
-        const msg = "Ô dữ liệu hiện ở trạng thái chỉ đọc.";
-        pushToast(`Không thể sửa ${cell.name}`, msg, "error");
-        return { ok: false, error: msg };
-      }
-
-      const sanitized = sanitizeOutgoingFieldValue(cell, value);
-      if (!sanitized.ok) {
-        const msg = "Giá trị trống hoặc không hợp lệ.";
-        pushToast(`Giá trị không hợp lệ: ${cell.name}`, msg, "error");
-        return { ok: false, error: msg };
-      }
-      const sanitizedVal = sanitized.value;
-
-      const startSeq = entityRequestSeq.current;
-      const capturedOpenEnt = entityRef.current;
-      const matchedSummary = capturedOpenEnt?.tables?.find(
-        (t) => t.id === tableId
-      );
-      const tableName = matchedSummary?.name || "Bảng dữ liệu";
-
-      return runExclusiveBridgeJob(async () => {
-        if (!statusRef.current?.ready) {
-          const msg = "Chưa kết nối FM27.";
-          pushToast("Mất kết nối FM27 Bridge", msg, "error");
-          return { ok: false, error: msg };
-        }
-        if (entityRequestSeq.current !== startSeq) {
-          return { ok: false, error: "Phiên Editor đã đổi đối tượng." };
-        }
-
-        const refreshAndReloadTable = async (
-          forceRefresh: boolean
-        ): Promise<EditorTableDetail | null> => {
-          if (!entityRef.current) return null;
-          await refreshOpenEntityIfDirty({
-            force: forceRefresh,
-            allowPendingInstant: true,
-          });
-          if (entityRequestSeq.current !== startSeq || !entityRef.current) {
-            return null;
-          }
-          const tables = entityRef.current.tables ?? [];
-          const remappedSummary = matchedSummary
-            ? tables.find(
-                (t) =>
-                  t.path === matchedSummary.path &&
-                  t.name === matchedSummary.name
-              ) ?? tables.find((t) => t.id === tableId)
-            : tables.find((t) => t.id === tableId);
-          const nextTableId = remappedSummary?.id ?? tableId;
-          const tbl = await bridgeApi.getTable(nextTableId);
-          return tbl.ok ? tbl : null;
-        };
-
-        try {
-          let reloadedTable: EditorTableDetail | undefined;
-          let liveCell: FieldItem = cell;
-          let liveRowIdx: number | null = null;
-          let liveCellIdx: number | null = null;
-
-          if (editorScopeDirtyRef.current && entityRef.current) {
-            const freshTable = await refreshAndReloadTable(false);
-            if (entityRequestSeq.current !== startSeq) {
-              return { ok: false, error: "Phiên Editor đã đổi đối tượng." };
-            }
-            if (freshTable) {
-              reloadedTable = freshTable;
-              const found = findRemappedTableCell(freshTable, cell, meta);
-              if (!found) {
-                throw new Error(
-                  "Không tìm thấy ô dữ liệu sau khi làm mới phiên bảng."
-                );
-              }
-              if (found.field.isReadOnly) {
-                throw new Error("Ô dữ liệu hiện ở trạng thái chỉ đọc.");
-              }
-              liveCell = found.field;
-              liveRowIdx = found.rowIdx;
-              liveCellIdx = found.cellIdx;
-            }
-          }
-
-          let res: SetFieldResponse | null = null;
-          let evictedOnFirstTry = false;
-          try {
-            res = await bridgeApi.setField(liveCell.id, sanitizedVal);
-            if (!res.ok && isSessionEvictedError(res.code, res.error)) {
-              evictedOnFirstTry = true;
-            }
-          } catch (err) {
-            if (isSessionEvictedError(undefined, err)) {
-              evictedOnFirstTry = true;
-            } else {
-              throw err;
-            }
-          }
-
-          if (
-            evictedOnFirstTry &&
-            entityRequestSeq.current === startSeq &&
-            entityRef.current
-          ) {
-            const freshTable = await refreshAndReloadTable(true);
-            if (entityRequestSeq.current !== startSeq) {
-              return { ok: false, error: "Phiên Editor đã đổi đối tượng." };
-            }
-            if (freshTable) {
-              reloadedTable = freshTable;
-              const found = findRemappedTableCell(freshTable, cell, meta);
-              if (!found) {
-                throw new Error(
-                  "Không tìm thấy ô dữ liệu sau khi làm mới phiên bảng."
-                );
-              }
-              if (found.field.isReadOnly) {
-                throw new Error("Ô dữ liệu hiện ở trạng thái chỉ đọc.");
-              }
-              liveCell = found.field;
-              liveRowIdx = found.rowIdx;
-              liveCellIdx = found.cellIdx;
-              res = await bridgeApi.setField(liveCell.id, sanitizedVal);
-            }
-          }
-
-          if (!res || !res.ok) {
-            throw new Error(
-              res?.error || "FM27 Bridge từ chối cập nhật ô bảng."
-            );
-          }
-
-          const finalVal =
-            res.value !== undefined && res.value !== ""
-              ? res.value
-              : sanitizedVal;
-          const updatedCell = applyWrittenFieldState(
-            liveCell,
-            finalVal,
-            res.displayValue
-          );
-          const currencySym = getActiveCurrencySymbol();
-          const displayValue =
-            res.displayValue !== undefined
-              ? res.displayValue
-              : formatFieldDisplay(updatedCell, updatedCell.value, currencySym);
-
-          if (
-            reloadedTable &&
-            liveRowIdx !== null &&
-            liveCellIdx !== null &&
-            reloadedTable.rows[liveRowIdx]?.cells[liveCellIdx]
-          ) {
-            reloadedTable = {
-              ...reloadedTable,
-              rows: reloadedTable.rows.map((r, ri) =>
-                ri !== liveRowIdx
-                  ? r
-                  : {
-                      ...r,
-                      cells: r.cells.map((c, ci) =>
-                        ci !== liveCellIdx
-                          ? c
-                          : {
-                              ...c,
-                              value: updatedCell.value,
-                              displayValue: updatedCell.displayValue,
-                            }
-                      ),
-                    }
-              ),
-            };
-          }
-
-          await hydrationPromiseRef.current;
-
-          const logDisplay = displayValue || updatedCell.value || "Trống";
-          const entry: ActionLogEntry = {
-            id: `tcell_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-            saveGuid: getActiveSaveGuid(),
-            action: "SetTableCellField",
-            label: `Sửa ô bảng: ${cell.name} → ${logDisplay}`,
-            target: "table",
-            entityName: capturedOpenEnt?.name || tableName,
-            entityUid: capturedOpenEnt?.uid,
-            timestamp: new Date().toISOString(),
-          };
-          const nextLog = [entry, ...actionLogRef.current].slice(0, 200);
-          actionLogRef.current = nextLog;
-          setActionLog(nextLog);
-          desktopApi.saveActionLog(nextLog).catch(() => {});
-
-          bumpCompareCache();
-          if (entityRequestSeq.current === startSeq) {
-            pushToast(
-              `Đã sửa ô bảng: ${cell.name}`,
-              `${tableName} → ${logDisplay}`,
-              "success"
-            );
-          }
-          refreshStatus();
-          if (capturedOpenEnt?.kind === "person") {
-            refreshActiveSquadOrStaff();
-          }
-
-          return {
-            ok: true,
-            value: updatedCell.value,
-            displayValue,
-            ...(reloadedTable ? { reloadedTable } : {}),
-          };
-        } catch (e) {
-          const errMsg = e instanceof Error ? e.message : String(e);
-          if (entityRequestSeq.current === startSeq) {
-            pushToast(`Lỗi sửa ô bảng: ${cell.name}`, errMsg, "error");
-          }
-          return { ok: false, error: errMsg };
-        }
-      });
-    },
-    [
-      bumpCompareCache,
-      getActiveCurrencySymbol,
-      getActiveSaveGuid,
-      pushToast,
-      refreshActiveSquadOrStaff,
-      refreshOpenEntityIfDirty,
-      refreshStatus,
-      runExclusiveBridgeJob,
-    ]
-  );
-
-  const handleSearchDbRecords = useCallback(
-    async (tableType: number, query: string): Promise<DbSearchResult[]> => {
-      if (!statusRef.current?.ready) {
-        throw new Error("Chưa kết nối FM27 đang chạy.");
-      }
-      try {
-        const res = await bridgeApi.searchDbRecords(tableType, query.trim(), 40);
-        if (!res.ok) {
-          const errMsg = res.error || "Tìm kiếm bản ghi DB thất bại.";
-          if (/404|not found|unknown/i.test(errMsg)) {
-            throw new Error(
-              "Tìm kiếm bản ghi DB cần Bridge v4.0.0+ (FM27StudioBridge.dll)."
-            );
-          }
-          throw new Error(errMsg);
-        }
-        return res.results;
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        if (/404|not found|unknown/i.test(msg)) {
-          throw new Error(
-            "Tìm kiếm bản ghi DB cần Bridge v4.0.0+ (FM27StudioBridge.dll)."
-          );
-        }
-        throw e instanceof Error
-          ? e
-          : new Error(msg || "Tìm kiếm bản ghi DB thất bại.");
-      }
-    },
-    []
-  );
-
-  const handleSetDbRecordField = useCallback(
-    async (
-      field: FieldItem,
-      params: {
-        recordRefKey?: string;
-        clear?: boolean;
-        dbTableType?: number;
-        dbIndex?: number;
-        tableContext?: {
-          tableId: string;
-          rowIndex?: number;
-          cellIndex?: number;
-          cellName?: string;
-        };
-      }
-    ): Promise<void> => {
-      if (!statusRef.current?.ready) {
-        const msg =
-          "Hãy kiểm tra kết nối FM27 Bridge trước khi gán bản ghi DB.";
-        pushToast("Chưa kết nối FM27 / Chưa nạp Save", msg, "warning");
-        throw new Error(msg);
-      }
-
-      const startSeq = entityRequestSeq.current;
-      const targetStableKey = field.stableKey;
-      const capturedOpenEnt = entityRef.current;
-      const tableCtx = params.tableContext;
-      const isTableCell = Boolean(tableCtx);
-      const matchedTableSummary = tableCtx
-        ? capturedOpenEnt?.tables?.find((t) => t.id === tableCtx.tableId)
-        : undefined;
-      const bridgeParams = {
-        ...(params.recordRefKey !== undefined
-          ? { recordRefKey: params.recordRefKey }
-          : {}),
-        ...(params.clear !== undefined ? { clear: params.clear } : {}),
-        ...(params.dbTableType !== undefined
-          ? { dbTableType: params.dbTableType }
-          : {}),
-        ...(params.dbIndex !== undefined ? { dbIndex: params.dbIndex } : {}),
-      };
-
-      await runExclusiveBridgeJob(async () => {
-        if (entityRequestSeq.current !== startSeq) return;
-
-        const remapTableCellAfterRefresh = async (
-          forceRefresh: boolean
-        ): Promise<FieldItem | null> => {
-          if (!tableCtx || !entityRef.current) return null;
-          await refreshOpenEntityIfDirty({
-            force: forceRefresh,
-            allowPendingInstant: true,
-          });
-          if (entityRequestSeq.current !== startSeq || !entityRef.current) {
-            return null;
-          }
-          const tables = entityRef.current.tables ?? [];
-          const remappedSummary = matchedTableSummary
-            ? tables.find(
-                (t) =>
-                  t.path === matchedTableSummary.path &&
-                  t.name === matchedTableSummary.name
-              ) ?? tables.find((t) => t.id === tableCtx.tableId)
-            : tables.find((t) => t.id === tableCtx.tableId);
-          const nextTableId = remappedSummary?.id ?? tableCtx.tableId;
-          const tbl = await bridgeApi.getTable(nextTableId);
-          if (!tbl.ok) return null;
-          const found = findRemappedTableCell(tbl, field, tableCtx);
-          return found ? found.field : null;
-        };
-
-        try {
-          let liveField: FieldItem = field;
-
-          if (editorScopeDirtyRef.current && entityRef.current) {
-            if (isTableCell) {
-              const remappedCell = await remapTableCellAfterRefresh(false);
-              if (entityRequestSeq.current !== startSeq) return;
-              if (!remappedCell) {
-                throw new Error(
-                  "Không tìm thấy ô bản ghi DB sau khi làm mới phiên bảng."
-                );
-              }
-              liveField = remappedCell;
-            } else {
-              await refreshOpenEntityIfDirty({ allowPendingInstant: true });
-              if (entityRequestSeq.current !== startSeq) return;
-              liveField =
-                entityRef.current?.fields.find(
-                  (f) => f.stableKey === targetStableKey
-                ) ?? field;
-            }
-          } else if (!isTableCell) {
-            const activeEntity = entityRef.current ?? capturedOpenEnt;
-            liveField =
-              activeEntity?.fields.find(
-                (f) => f.stableKey === targetStableKey
-              ) ?? field;
-          }
-
-          const origField = liveField;
-
-          let res: SetFieldResponse | null = null;
-          let evictedOnFirstTry = false;
-          try {
-            res = await bridgeApi.setDbRecordField(liveField.id, bridgeParams);
-            if (!res.ok && isSessionEvictedError(res.code, res.error)) {
-              evictedOnFirstTry = true;
-            }
-          } catch (err) {
-            if (isSessionEvictedError(undefined, err)) {
-              evictedOnFirstTry = true;
-            } else {
-              throw err;
-            }
-          }
-
-          if (evictedOnFirstTry && entityRef.current) {
-            if (isTableCell) {
-              const retryCell = await remapTableCellAfterRefresh(true);
-              if (entityRequestSeq.current !== startSeq) return;
-              if (retryCell) {
-                liveField = retryCell;
-                res = await bridgeApi.setDbRecordField(
-                  retryCell.id,
-                  bridgeParams
-                );
-              }
-            } else {
-              await refreshOpenEntityIfDirty({
-                force: true,
-                allowPendingInstant: true,
-              });
-              if (entityRequestSeq.current !== startSeq) return;
-              const retryField = entityRef.current?.fields.find(
-                (f) => f.stableKey === targetStableKey
-              );
-              if (retryField) {
-                liveField = retryField;
-                res = await bridgeApi.setDbRecordField(
-                  retryField.id,
-                  bridgeParams
-                );
-              }
-            }
-          }
-
-          if (!res || !res.ok) {
-            throw new Error(
-              res?.error || "FM27 Bridge từ chối cập nhật bản ghi DB"
-            );
-          }
-
-          const activeEntity = entityRef.current ?? capturedOpenEnt;
-
-          const finalVal =
-            res.value !== undefined && res.value !== ""
-              ? res.value
-              : params.clear
-              ? ""
-              : res.displayValue !== undefined && res.displayValue !== ""
-              ? res.displayValue
-              : params.recordRefKey ?? "";
-          const finalDisplay =
-            res.displayValue !== undefined
-              ? res.displayValue
-              : params.clear
-              ? ""
-              : finalVal;
-
-          const updatedField: FieldItem = {
-            ...liveField,
-            value: finalVal,
-            displayValue: finalDisplay,
-          };
-
-          const prevRawValue = origField.value || origField.displayValue || "";
-          const origVaultField: FieldItem = {
-            ...origField,
-            value: prevRawValue,
-            displayValue: origField.displayValue || prevRawValue,
-          };
-
-          // Fix [CRITICAL-4]: Only record Vault for entity-level dbrecord fields (restorable via searchDbRecords/setDbRecordField);
-          // skip Vault for table-cell dbrecords since table cells live outside entity.fields.
-          const isEntityField =
-            !isTableCell &&
-            Boolean(
-              activeEntity?.fields.some((f) => f.stableKey === targetStableKey)
-            );
-          if (isEntityField && activeEntity) {
-            await recordVaultEdits(activeEntity, [
-              {
-                field: origVaultField,
-                updatedField,
-                prevValue: prevRawValue,
-                newValue: updatedField.value,
-              },
-            ]);
-          }
-
-          await hydrationPromiseRef.current;
-
-          const displayLabel =
-            finalDisplay ||
-            (params.clear ? "Chưa chọn" : finalVal || "Đã cập nhật");
-          const entry: ActionLogEntry = {
-            id: `dbr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-            saveGuid: getActiveSaveGuid(),
-            action: params.clear ? "ClearDbRecordField" : "SetDbRecordField",
-            label: `${field.name} → ${displayLabel}`,
-            target: isTableCell ? "table" : "ref",
-            entityName: activeEntity?.name || "Đối tượng hiện tại",
-            entityUid: activeEntity?.uid,
-            timestamp: new Date().toISOString(),
-          };
-          const nextLog = [entry, ...actionLogRef.current].slice(0, 200);
-          actionLogRef.current = nextLog;
-          setActionLog(nextLog);
-          desktopApi.saveActionLog(nextLog).catch(() => {});
-
-          bumpCompareCache();
-
-          if (entityRequestSeq.current !== startSeq) return;
-
-          if (!isTableCell) {
-            setEntity((prev) => {
-              if (!prev) return prev;
-              if (!prev.fields.some((f) => f.stableKey === targetStableKey)) {
-                return prev;
-              }
-              const nextFields = prev.fields.map((f) =>
-                f.stableKey === targetStableKey
-                  ? {
-                      ...f,
-                      value: updatedField.value,
-                      displayValue: updatedField.displayValue,
-                    }
-                  : f
-              );
-              const synced = syncEntitySummary(prev, nextFields);
-              entityRef.current = synced;
-              return synced;
-            });
-          }
-
-          pushToast(
-            params.clear
-              ? `Đã xóa liên kết: ${field.name}`
-              : `Đã gán ${field.name}`,
-            params.clear ? activeEntity?.name : `→ ${displayLabel}`,
-            "success"
-          );
-          refreshStatus();
-          if (activeEntity?.kind === "person") {
-            refreshActiveSquadOrStaff();
-          }
-        } catch (e) {
-          if (entityRequestSeq.current === startSeq) {
-            pushToast(
-              `Lỗi cập nhật ${field.name}`,
-              e instanceof Error ? e.message : String(e),
-              "error"
-            );
-          }
-          throw e;
-        }
-      });
-    },
-    [
-      bumpCompareCache,
-      getActiveSaveGuid,
-      pushToast,
-      recordVaultEdits,
-      refreshActiveSquadOrStaff,
-      refreshOpenEntityIfDirty,
-      refreshStatus,
-      runExclusiveBridgeJob,
-    ]
-  );
-
-  const handleSwapPlayers = useCallback(
-    async (req: SwapPlayersRequest): Promise<boolean> => {
-      if (!statusRef.current?.ready) {
-        pushToast(
-          "Không thể đổi ngang cầu thủ",
-          "Chưa kết nối FM27 / Chưa nạp Save.",
-          "warning"
-        );
-        return false;
-      }
-
-      const capturedOpenEnt = entityRef.current;
-
-      return runExclusiveBridgeJob(async () => {
-        try {
-          const res = await bridgeApi.swapPlayers(req);
-          if (!res.ok) {
-            pushToast(
-              "Đổi ngang cầu thủ thất bại",
-              res.error || "FM27 Bridge từ chối hoán đổi cầu thủ.",
-              "error"
-            );
-            return false;
-          }
-
-          await hydrationPromiseRef.current;
-
-          const nameA =
-            res.personAName || capturedOpenEnt?.name || req.personARefKey;
-          const nameB = res.personBName || req.personBRefKey;
-          const clubsDetail =
-            res.clubAName && res.clubBName
-              ? `${res.clubAName} ⇄ ${res.clubBName}`
-              : undefined;
-
-          const entry: ActionLogEntry = {
-            id: `swp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-            saveGuid: getActiveSaveGuid(),
-            action: "SwapPlayers",
-            label: `Đổi ngang ${nameA} ⇄ ${nameB}`,
-            target: "ref",
-            entityName: nameA,
-            entityUid: capturedOpenEnt?.uid,
-            timestamp: new Date().toISOString(),
-          };
-          const nextLog = [entry, ...actionLogRef.current].slice(0, 200);
-          actionLogRef.current = nextLog;
-          setActionLog(nextLog);
-          desktopApi.saveActionLog(nextLog).catch(() => {});
-
-          bumpCompareCache();
-          pushToast(`Đã đổi ngang ${nameA} ⇄ ${nameB}`, clubsDetail, "success");
-
-          if (
-            entityRef.current &&
-            (entityRef.current.refKey === req.personARefKey ||
-              entityRef.current.refKey === req.personBRefKey ||
-              (capturedOpenEnt && entityRef.current.uid === capturedOpenEnt.uid))
-          ) {
-            if (
-              Object.keys(draftsRef.current).length === 0 &&
-              Object.keys(instantTimers.current).length === 0
-            ) {
-              editorScopeDirtyRef.current = true;
-              await refreshOpenEntityIfDirty();
-            } else {
-              editorScopeDirtyRef.current = true;
-            }
-          }
-
-          refreshStatus();
-          await refreshActiveSquadOrStaff();
-          if (
-            activeTeamScopeRef.current.scope !== "first" ||
-            (activeTeamScopeRef.current.teamIndex ?? 0) !== 0
-          ) {
-            void refreshFirstTeamSquadBackground();
-          }
-          return true;
-        } catch (e) {
-          pushToast(
-            "Lỗi đổi ngang cầu thủ",
-            e instanceof Error ? e.message : String(e),
-            "error"
-          );
-          return false;
-        }
-      });
-    },
-    [
-      bumpCompareCache,
-      getActiveSaveGuid,
-      pushToast,
-      refreshActiveSquadOrStaff,
-      refreshFirstTeamSquadBackground,
-      refreshOpenEntityIfDirty,
-      refreshStatus,
-      runExclusiveBridgeJob,
-    ]
-  );
-
-  const handleLoadPersonStats = useCallback(
-    async (refKey: string): Promise<PersonSeasonStats> => {
-      if (!statusRef.current?.ready) {
-        throw new Error("Chưa kết nối FM27 đang chạy.");
-      }
-      if (!refKey || !refKey.trim()) {
-        throw new Error("Thiếu định danh cầu thủ (refKey).");
-      }
-      return runExclusiveBridgeJob(async () => {
-        if (!statusRef.current?.ready) {
-          throw new Error("Chưa kết nối FM27 đang chạy.");
-        }
-        try {
-          const res = await bridgeApi.getPersonStats(refKey.trim());
-          if (!res.ok) {
-            const errMsg = res.error || "Không thể tải thống kê mùa giải.";
-            if (/404|not found|unknown/i.test(errMsg)) {
-              throw new Error(
-                "Thống kê mùa giải cần Bridge v4.0.0+ (FM27StudioBridge.dll)."
-              );
-            }
-            throw new Error(errMsg);
-          }
-          return res;
-        } catch (e) {
-          const msg = e instanceof Error ? e.message : String(e);
-          if (/404|not found|unknown/i.test(msg)) {
-            throw new Error(
-              "Thống kê mùa giải cần Bridge v4.0.0+ (FM27StudioBridge.dll)."
-            );
-          }
-          throw e instanceof Error
-            ? e
-            : new Error(msg || "Không thể tải thống kê mùa giải.");
-        }
-      });
-    },
-    [runExclusiveBridgeJob]
-  );
-
-  const handleLoadYouthIntake = useCallback(
-    async (refKey?: string): Promise<YouthIntakeInfo> => {
-      if (!statusRef.current?.ready) {
-        throw new Error("Chưa kết nối FM27 đang chạy.");
-      }
-      return runExclusiveBridgeJob(async () => {
-        if (!statusRef.current?.ready) {
-          throw new Error("Chưa kết nối FM27 đang chạy.");
-        }
-        try {
-          const res = await bridgeApi.getYouthIntake(refKey);
-          if (!res.ok) {
-            const errMsg =
-              res.error || "Không thể tải thông tin Lò đào tạo trẻ.";
-            if (/404|not found|unknown/i.test(errMsg)) {
-              throw new Error(
-                "Xem trước Lò đào tạo trẻ cần Bridge v4.0.0+ (FM27StudioBridge.dll)."
-              );
-            }
-            throw new Error(errMsg);
-          }
-          return res;
-        } catch (e) {
-          const msg = e instanceof Error ? e.message : String(e);
-          if (/404|not found|unknown/i.test(msg)) {
-            throw new Error(
-              "Xem trước Lò đào tạo trẻ cần Bridge v4.0.0+ (FM27StudioBridge.dll)."
-            );
-          }
-          throw e instanceof Error
-            ? e
-            : new Error(msg || "Không thể tải thông tin Lò đào tạo trẻ.");
-        }
-      });
-    },
-    [runExclusiveBridgeJob]
-  );
-
-  const handleLoadShortlists = useCallback(
-    async (
-      kind: "player" | "staff",
-      index?: number
-    ): Promise<ShortlistResponse> => {
-      if (!statusRef.current?.ready) {
-        throw new Error("Chưa kết nối FM27 đang chạy.");
-      }
-      return runExclusiveBridgeJob(async () => {
-        if (!statusRef.current?.ready) {
-          throw new Error("Chưa kết nối FM27 đang chạy.");
-        }
-        try {
-          const res = await bridgeApi.getShortlists(kind, index);
-          if (!res.ok) {
-            const errMsg = res.error || "Không thể tải Shortlist trong game.";
-            if (/404|not found|unknown/i.test(errMsg)) {
-              throw new Error(
-                "Shortlist trong game cần Bridge v4.0.0+ (FM27StudioBridge.dll)."
-              );
-            }
-            throw new Error(errMsg);
-          }
-          return res;
-        } catch (e) {
-          const msg = e instanceof Error ? e.message : String(e);
-          if (/404|not found|unknown/i.test(msg)) {
-            throw new Error(
-              "Shortlist trong game cần Bridge v4.0.0+ (FM27StudioBridge.dll)."
-            );
-          }
-          throw e instanceof Error
-            ? e
-            : new Error(msg || "Không thể tải Shortlist trong game.");
-        }
-      });
-    },
-    [runExclusiveBridgeJob]
-  );
-
-  // Fix [C3]: Exclusive Bridge loader for CompareView
-  const handleLoadCompareEntity = useCallback(
-    async (refKey: string): Promise<EntityResponse> => {
-      return runExclusiveBridgeJob(async () => {
-        const loaded = await bridgeApi.loadEntity({
-          refKey,
-          sections: "details",
-        });
-        markBackgroundBridgeEntityLoad(loaded);
-        return loaded;
-      });
-    },
-    [markBackgroundBridgeEntityLoad, runExclusiveBridgeJob]
-  );
 
   // =========================================================================
-  // Presets (Fix [C1] & [M7])
+  // Bridge Version Drift, Legacy Career Migration & Fortress Safety Sync
   // =========================================================================
 
-  const handleSavePreset = useCallback(
-    async (name: string) => {
-      const currentEntity = entityRef.current;
-      if (!currentEntity) return;
-      const trimmedName = name.trim();
-      if (!trimmedName) return;
-
-      const currentDrafts = draftsRef.current;
-      const rawCategory =
-        currentEntity.kind === "club"
-          ? "Club"
-          : currentEntity.kind === "competition"
-          ? "Competition"
-          : currentEntity.kind === "nation" ||
-            currentEntity.kind === "national_team"
-          ? "Nation"
-          : currentEntity.isPlayer
-          ? "Player"
-          : "Staff";
-      const category: PresetCategory = normalizePresetCategory(rawCategory);
-
-      const entries: Array<{ path: string; name: string; value: string }> = [];
-
-      // Fix [C1]: Strictly filter fields via isPresetEligibleField(f, category)
-      currentEntity.fields.forEach((f) => {
-        if (!isPresetEligibleField(f, category)) return;
-        let val = currentDrafts[f.id] ?? f.value;
-        if (isNumericFieldKind(f)) {
-          const parsed = parseAndClampNumericField(f, val);
-          if (parsed.ok) {
-            val = parsed.value;
-          } else {
-            // In Instant Mode, if optimistic f.value is invalid ("", "-"), fall back to base field value
-            const fallbackVal =
-              instantBaseFieldRef.current[f.stableKey]?.value ?? f.value;
-            const parsedFallback = parseAndClampNumericField(f, fallbackVal);
-            if (!parsedFallback.ok) return;
-            val = parsedFallback.value;
-          }
-        } else if (isBooleanField(f)) {
-          val = normalizeBoolString(val);
-        } else {
-          val = (val ?? "").trim();
-          if (!val) return;
-        }
-        entries.push({ path: f.path, name: f.name, value: String(val) });
-      });
-
-      if (entries.length === 0) {
-        pushToast(
-          "Không có chỉ số hợp lệ để lưu Preset",
-          "Đối tượng hiện tại không có chỉ số cốt lõi nào phù hợp để xuất Preset.",
-          "warning"
-        );
-        return;
-      }
-
-      const preset: PresetItem = {
-        id: `pr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        name: trimmedName,
-        category,
-        description: `Lưu từ ${currentEntity.name}`,
-        values: {},
-        entries,
-        builtIn: false,
-        created_at: new Date().toISOString(),
-      };
-
-      try {
-        const next = await desktopApi.savePreset(preset);
-        setPresets(next);
-        pushToast(
-          `Đã lưu Preset "${preset.name}"`,
-          `${entries.length} chỉ số · ${category}`,
-          "success"
-        );
-      } catch (e) {
-        pushToast(
-          `Không thể lưu Preset "${preset.name}"`,
-          e instanceof Error ? e.message : String(e),
-          "error"
-        );
-      }
-    },
-    [pushToast]
+  const bridgeVersionDrift = useMemo(
+    () =>
+      evaluateBridgeVersionDrift({
+        bridgeVersion: status?.version,
+        expectedVersion: APP_VERSION,
+        capabilities: status?.capabilities,
+        connected: isConnected,
+      }),
+    [status?.version, status?.capabilities, isConnected]
   );
 
-  const handleApplyPreset = useCallback(
-    (preset: PresetItem) => {
-      const currentEntity = entityRef.current;
-      if (!currentEntity) return;
-      const matched = matchPresetToFields(preset, currentEntity.fields);
-      if (matched.length === 0) {
-        pushToast(
-          `Preset "${preset.name}" không khớp chỉ số nào`,
-          "Hãy kiểm tra loại hồ sơ (Cầu thủ / CLB / HLV) tương ứng.",
-          "info"
-        );
-        return;
+  useEffect(() => {
+    if (!bridgeVersionDrift.isOutdated) {
+      setBridgeDriftDismissed(false);
+    }
+  }, [bridgeVersionDrift.isOutdated]);
+
+  useEffect(() => {
+    return () => {
+      if (copiedDeployTimerRef.current !== null) {
+        window.clearTimeout(copiedDeployTimerRef.current);
+        copiedDeployTimerRef.current = null;
       }
-
-      // Fix [M7]: Count actual diffing fields before showing success toast
-      const currentDrafts = draftsRef.current;
-      let diffCount = 0;
-      for (const { field, value } of matched) {
-        const sanitized = sanitizeOutgoingFieldValue(field, value);
-        if (!sanitized.ok) continue;
-        const currentEffective = instantModeRef.current
-          ? instantBaseFieldRef.current[field.stableKey]?.value ?? field.value
-          : currentDrafts[field.id] ?? field.value;
-        if (
-          normalizeComparableValue(field, sanitized.value) !==
-          normalizeComparableValue(field, currentEffective)
-        ) {
-          diffCount += 1;
-        }
-      }
-
-      if (diffCount === 0) {
-        pushToast(
-          `Preset "${preset.name}" không có thay đổi mới`,
-          "Tất cả chỉ số khớp đều đã đạt giá trị mục tiêu.",
-          "info"
-        );
-        return;
-      }
-
-      handleBatchChangeFields(matched);
-      if (!instantModeRef.current) {
-        pushToast(
-          `Đã nạp Preset "${preset.name}"`,
-          `Thay đổi ${diffCount}/${matched.length} chỉ số — bấm Áp dụng (Ctrl+S) để ghi vào FM27.`,
-          "info"
-        );
-      }
-    },
-    [handleBatchChangeFields, pushToast]
-  );
-
-  const handleDeletePreset = useCallback(
-    async (id: string) => {
-      try {
-        const next = await desktopApi.deletePreset(id);
-        setPresets(next);
-        pushToast("Đã xóa Preset", undefined, "info");
-      } catch (e) {
-        pushToast(
-          "Không thể xóa Preset",
-          e instanceof Error ? e.message : String(e),
-          "error"
-        );
-      }
-    },
-    [pushToast]
-  );
-
-  const handleImportPresets = useCallback(
-    async (items: PresetItem[]) => {
-      if (items.length === 0) return;
-      let savedCount = 0;
-      let skippedCount = 0;
-      let failedCount = 0;
-      let latestList: PresetItem[] | null = null;
-      let lastErr = "";
-
-      for (const rawItem of items) {
-        const name = (rawItem.name ?? "").trim();
-        if (!name) {
-          skippedCount += 1;
-          continue;
-        }
-
-        const category = normalizePresetCategory(rawItem.category);
-        const cleanEntries = Array.isArray(rawItem.entries)
-          ? rawItem.entries
-              .filter(
-                (e) =>
-                  e &&
-                  typeof e.name === "string" &&
-                  e.name.trim() !== "" &&
-                  e.value !== undefined &&
-                  e.value !== null &&
-                  String(e.value).trim() !== ""
-              )
-              .map((e) => ({
-                ...(e.path ? { path: String(e.path).trim() } : {}),
-                name: e.name.trim(),
-                value: String(e.value).trim(),
-              }))
-          : [];
-
-        const cleanValues: Record<string, string | number | boolean> = {};
-        if (
-          cleanEntries.length === 0 &&
-          rawItem.values &&
-          typeof rawItem.values === "object"
-        ) {
-          for (const [k, v] of Object.entries(rawItem.values)) {
-            if (
-              k.trim() !== "" &&
-              v !== undefined &&
-              v !== null &&
-              String(v).trim() !== ""
-            ) {
-              cleanValues[k.trim()] = v;
-            }
-          }
-        }
-
-        if (cleanEntries.length === 0 && Object.keys(cleanValues).length === 0) {
-          skippedCount += 1;
-          continue;
-        }
-
-        const sanitizedPreset: PresetItem = {
-          id:
-            rawItem.id && rawItem.id.trim()
-              ? rawItem.id.trim()
-              : `pr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          name,
-          category,
-          description: (rawItem.description ?? "").trim() || `Nhập từ tệp JSON`,
-          values: cleanValues,
-          ...(cleanEntries.length > 0 ? { entries: cleanEntries } : {}),
-          builtIn: false,
-          created_at: rawItem.created_at || new Date().toISOString(),
-        };
-
-        try {
-          // Fix [M7]: Update UI state per saved item so partial failure never desyncs state
-          latestList = await desktopApi.savePreset(sanitizedPreset);
-          setPresets(latestList);
-          savedCount += 1;
-        } catch (e) {
-          failedCount += 1;
-          lastErr = e instanceof Error ? e.message : String(e);
-        }
-      }
-
-      let toastId = "";
-      if (savedCount > 0 && failedCount === 0 && skippedCount === 0) {
-        toastId = pushToast(
-          `Đã nhập ${savedCount} Preset thành công`,
-          latestList ? `Hiện có ${latestList.length} Preset cá nhân.` : undefined,
-          "success"
-        );
-      } else if (savedCount > 0) {
-        const notes: string[] = [];
-        if (skippedCount > 0) notes.push(`bỏ qua ${skippedCount} mục rỗng`);
-        if (failedCount > 0) notes.push(`${failedCount} lỗi lưu (${lastErr})`);
-        toastId = pushToast(
-          `Đã nhập ${savedCount}/${items.length} Preset`,
-          notes.join(" · "),
-          "warning"
-        );
-      } else {
-        toastId = pushToast(
-          "Không thể nhập Preset",
-          lastErr || "Không có Preset hợp lệ (thiếu tên hoặc giá trị rỗng).",
-          "error"
-        );
-      }
-      lastPresetImportToastRef.current = {
-        id: toastId,
-        savedCount,
-        failedCount,
-        ts: Date.now(),
-      };
-    },
-    [pushToast]
-  );
-
-  // Fix [L3]: Merge QuickActionsView's post-import skipped summary into the single import toast
-  const handleQuickActionsToast = useCallback(
-    (title: string, detail?: string, tone?: ToastMsg["tone"]) => {
-      const last = lastPresetImportToastRef.current;
-      if (
-        last &&
-        Date.now() - last.ts < 800 &&
-        tone === "warning" &&
-        title.startsWith("Đã xử lý ") &&
-        title.includes("Preset")
-      ) {
-        lastPresetImportToastRef.current = null;
-        if (last.savedCount === 0) {
-          return;
-        }
-        dismissToast(last.id);
-        pushToast(
-          `Đã nhập ${last.savedCount} Preset${
-            last.failedCount > 0 ? ` (${last.failedCount} lỗi)` : ""
-          }`,
-          detail,
-          "warning"
-        );
-        return;
-      }
-      pushToast(title, detail, tone);
-    },
-    [dismissToast, pushToast]
-  );
-
-  // =========================================================================
-  // Freeze Engine (Live RAM Verification + Strict Save Isolation)
-  // =========================================================================
-
-  const handleToggleFreezeField = useCallback(
-    async (field: FieldItem, currentValue: string) => {
-      const currentEntity = entityRef.current;
-      if (!currentEntity) return;
-
-      await hydrationPromiseRef.current;
-
-      const saveGuid = getActiveSaveGuid();
-      const currencySym = getActiveCurrencySymbol();
-      const category = getEntityCategory(currentEntity);
-
-      // Fix [M4]: Strictly match saveGuid (only match 0 when saveGuid === 0)
-      const isSameRule = (r: FreezeRule) =>
-        r.saveGuid === saveGuid &&
-        r.entityUid === currentEntity.uid &&
-        r.entityKind === currentEntity.kind &&
-        r.fieldPath === field.path &&
-        r.fieldName === field.name;
-
-      const existingRule = freezesRef.current.find(isSameRule);
-      let next: FreezeRule[];
-
-      if (existingRule && existingRule.enabled) {
-        next = freezesRef.current.filter((r) => !isSameRule(r));
-        pushToast(
-          `Đã bỏ đóng băng: ${field.name}`,
-          currentEntity.name,
-          "info"
-        );
-      } else {
-        const trimmedVal = (currentValue ?? "").trim();
-        const sanitized = sanitizeOutgoingFieldValue(field, trimmedVal);
-        if (!sanitized.ok) {
-          pushToast(
-            `Không thể đóng băng "${field.name}"`,
-            "Giá trị hiện tại trống hoặc không hợp lệ.",
-            "warning"
-          );
-          return;
-        }
-        const targetVal = sanitized.value;
-        const displayVal = formatFieldDisplay(field, targetVal, currencySym);
-
-        if (existingRule && !existingRule.enabled) {
-          // Fix [M4]: Re-enable paused rule & update its targetValue instead of deleting it
-          next = freezesRef.current.map((r) =>
-            isSameRule(r)
-              ? {
-                  ...r,
-                  entityRefKey: currentEntity.refKey || r.entityRefKey,
-                  entityName: currentEntity.name || r.entityName,
-                  targetValue: targetVal,
-                  displayValue: displayVal,
-                  enabled: true,
-                }
-              : r
-          );
-          pushToast(
-            `Đã bật lại đóng băng: ${field.name}`,
-            `Khóa ở mức ${displayVal} (${currentEntity.name})`,
-            "success"
-          );
-        } else {
-          const id = `${saveGuid}::${category}::${currentEntity.uid}::${field.path}::${field.name}`;
-          const rule: FreezeRule = {
-            id,
-            saveGuid,
-            entityCategory: category,
-            entityKind: currentEntity.kind,
-            entityUid: currentEntity.uid,
-            entityRefKey: currentEntity.refKey,
-            entityName: currentEntity.name,
-            fieldPath: field.path,
-            fieldName: field.name,
-            fieldKind: field.kind,
-            targetValue: targetVal,
-            displayValue: displayVal,
-            enabled: true,
-            createdAt: new Date().toISOString(),
-          };
-          next = [rule, ...freezesRef.current.filter((r) => r.id !== id)];
-          pushToast(
-            `Đã đóng băng: ${field.name}`,
-            `Khóa ở mức ${rule.displayValue} (${currentEntity.name})`,
-            "success"
-          );
-        }
-      }
-
-      freezesRef.current = next;
-      setFreezes(next);
-      await desktopApi.saveFreezes(next).catch(() => {});
-    },
-    [getActiveCurrencySymbol, getActiveSaveGuid, pushToast]
-  );
-
-  const handleToggleFreezeRule = useCallback(async (id: string) => {
-    await hydrationPromiseRef.current;
-    const next = freezesRef.current.map((r) =>
-      r.id === id ? { ...r, enabled: !r.enabled } : r
-    );
-    freezesRef.current = next;
-    setFreezes(next);
-    await desktopApi.saveFreezes(next).catch(() => {});
+    };
   }, []);
 
-  const handleToggleFreezeAllowIncrease = useCallback(
-    async (ruleId: string) => {
-      await hydrationPromiseRef.current;
-      const target = freezesRef.current.find((r) => r.id === ruleId);
-      if (!target) return;
-      const nextAllow = !target.allowIncreaseOnly;
-      const next = freezesRef.current.map((r) =>
-        r.id === ruleId ? { ...r, allowIncreaseOnly: nextAllow } : r
-      );
-      freezesRef.current = next;
-      setFreezes(next);
-      await desktopApi.saveFreezes(next).catch(() => {});
+  const handleCopyBridgeDeployCommand = useCallback(async () => {
+    const cmd = bridgeVersionDrift.deployCommand;
+    let copied = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(cmd);
+        copied = true;
+      }
+    } catch {
+      // Fallback below
+    }
+    if (!copied && typeof document !== "undefined") {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = cmd;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand("copy");
+        ta.remove();
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
+      if (copiedDeployTimerRef.current !== null) {
+        window.clearTimeout(copiedDeployTimerRef.current);
+      }
+      setCopiedDeployCmd(true);
+      copiedDeployTimerRef.current = window.setTimeout(() => {
+        copiedDeployTimerRef.current = null;
+        setCopiedDeployCmd(false);
+      }, 2200);
       pushToast(
-        nextAllow
-          ? `Bật "Chỉ chặn giảm": ${target.fieldName}`
-          : `Khóa cố định tuyệt đối: ${target.fieldName}`,
-        nextAllow
-          ? `${target.entityName} — cho phép tăng tự nhiên và tự nâng sàn mới.`
-          : `${target.entityName} — giữ cố định ở mức ${target.displayValue}.`,
-        "info"
-      );
-    },
-    [pushToast]
-  );
-
-  const handleDeleteFreezeRule = useCallback(
-    async (id: string) => {
-      await hydrationPromiseRef.current;
-      const next = freezesRef.current.filter((r) => r.id !== id);
-      freezesRef.current = next;
-      setFreezes(next);
-      await desktopApi.saveFreezes(next).catch(() => {});
-      pushToast("Đã xóa quy tắc đóng băng", undefined, "info");
-    },
-    [pushToast]
-  );
-
-  const handleApplySmartFreezePreset = useCallback(
-    async (presetId: SmartFreezePresetId) => {
-      if (!statusRef.current?.ready) {
-        pushToast(
-          "Chưa kết nối FM27 / Chưa nạp Save",
-          "Hãy nạp file save trong FM27 trước khi tạo Preset đóng băng.",
-          "warning"
-        );
-        return;
-      }
-      await hydrationPromiseRef.current;
-      const saveGuid = getActiveSaveGuid();
-      const currencySym = getActiveCurrencySymbol();
-      const nowIso = new Date().toISOString();
-      const createdRules: FreezeRule[] = [];
-
-      const ensureSquadList = async (): Promise<SquadPlayer[]> => {
-        const current =
-          firstTeamSquadRef.current.length > 0
-            ? firstTeamSquadRef.current
-            : squadRef.current;
-        if (current.length > 0) return current;
-        try {
-          const loaded = await bridgeApi.getSquad();
-          return Array.isArray(loaded) ? loaded : [];
-        } catch {
-          return [];
-        }
-      };
-
-      if (presetId === "squad_fitness_100") {
-        const list = await ensureSquadList();
-        const validPlayers = list.filter((p) => p.uid > 0 && p.refKey);
-        if (validPlayers.length === 0) {
-          pushToast("Không tìm thấy cầu thủ trong đội hình", undefined, "warning");
-          return;
-        }
-        const specs: Array<{
-          path: string;
-          name: string;
-          target: string;
-          display: string;
-        }> = [
-          { path: "fitness", name: "condition", target: "10000", display: "10,000" },
-          { path: "fitness", name: "sharpness", target: "10000", display: "10,000" },
-          { path: "fitness", name: "fatigue", target: "-300", display: "-300" },
-          { path: "fitness", name: "morale", target: "20", display: "20" },
-        ];
-        for (const p of validPlayers) {
-          for (const sp of specs) {
-            createdRules.push({
-              id: `${saveGuid}::player::${p.uid}::${sp.path}::${sp.name}`,
-              saveGuid,
-              entityCategory: "player",
-              entityKind: "person",
-              entityUid: p.uid,
-              entityRefKey: p.refKey,
-              entityName: p.name,
-              fieldPath: sp.path,
-              fieldName: sp.name,
-              fieldKind: "number",
-              targetValue: sp.target,
-              displayValue: sp.display,
-              enabled: true,
-              allowIncreaseOnly: false,
-              createdAt: nowIso,
-            });
-          }
-        }
-      } else if (presetId === "veterans_no_decline") {
-        const list = await ensureSquadList();
-        const veterans = list.filter(
-          (p) => p.uid > 0 && p.refKey && (p.age ?? 0) >= 30
-        );
-        if (veterans.length === 0) {
-          pushToast(
-            "Không có lão tướng ≥30 tuổi trong đội hình hiện tại",
-            "Preset này áp dụng cho các cầu thủ từ 30 tuổi trở lên.",
-            "info"
-          );
-          return;
-        }
-        const attrSpecs = [
-          { name: "pace", label: "Pace" },
-          { name: "acceleration", label: "Acceleration" },
-          { name: "stamina", label: "Stamina" },
-          { name: "natural fitness", label: "Natural Fitness" },
-          { name: "agility", label: "Agility" },
-          { name: "player_ca", label: "CA" },
-        ];
-        const readValues = new Map<string, string>();
-        if (bridgeHasRamDirectBatch()) {
-          try {
-            const readEdits: RamDirectBatchEdit[] = [];
-            for (const p of veterans) {
-              for (const sp of attrSpecs) {
-                readEdits.push({
-                  key: `${p.uid}::${sp.name}`,
-                  refKey: p.refKey,
-                  uid: p.uid,
-                  sectionGroup: "PlayerAttributeSections",
-                  path: "attributes",
-                  name: sp.name,
-                  value: "",
-                  mode: "read",
-                });
-              }
-            }
-            const readRes = await bridgeApi.ramDirectBatch(readEdits);
-            for (const r of readRes.results ?? []) {
-              if (r.ok && r.value && /^\d+$/.test(r.value.trim())) {
-                readValues.set(r.key, r.value.trim());
-              }
-            }
-          } catch {
-            // Fall back cleanly if RAM Turbo read isn't available yet
-          }
-        }
-        for (const p of veterans) {
-          for (const sp of attrSpecs) {
-            const liveVal =
-              readValues.get(`${p.uid}::${sp.name}`) ??
-              (sp.name === "player_ca" && p.ca > 0 ? String(p.ca) : "");
-            if (!liveVal) continue;
-            createdRules.push({
-              id: `${saveGuid}::player::${p.uid}::attributes::${sp.name}`,
-              saveGuid,
-              entityCategory: "player",
-              entityKind: "person",
-              entityUid: p.uid,
-              entityRefKey: p.refKey,
-              entityName: p.name,
-              fieldPath: "attributes",
-              fieldName: sp.name,
-              fieldKind: "number",
-              targetValue: liveVal,
-              displayValue: sp.name === "player_ca" ? `${liveVal}/200` : `${liveVal}/20`,
-              enabled: true,
-              allowIncreaseOnly: true,
-              createdAt: nowIso,
-            });
-          }
-        }
-      } else if (presetId === "squad_model_citizen") {
-        const list = await ensureSquadList();
-        const validPlayers = list.filter((p) => p.uid > 0 && p.refKey);
-        if (validPlayers.length === 0) {
-          pushToast("Không tìm thấy cầu thủ trong đội hình", undefined, "warning");
-          return;
-        }
-        for (const p of validPlayers) {
-          createdRules.push(
-            {
-              id: `${saveGuid}::player::${p.uid}::details::professionalism`,
-              saveGuid,
-              entityCategory: "player",
-              entityKind: "person",
-              entityUid: p.uid,
-              entityRefKey: p.refKey,
-              entityName: p.name,
-              fieldPath: "details",
-              fieldName: "professionalism",
-              fieldKind: "number",
-              targetValue: "18",
-              displayValue: "18/20",
-              enabled: true,
-              allowIncreaseOnly: true,
-              createdAt: nowIso,
-            },
-            {
-              id: `${saveGuid}::player::${p.uid}::attributes::determination`,
-              saveGuid,
-              entityCategory: "player",
-              entityKind: "person",
-              entityUid: p.uid,
-              entityRefKey: p.refKey,
-              entityName: p.name,
-              fieldPath: "attributes",
-              fieldName: "determination",
-              fieldKind: "number",
-              targetValue: "17",
-              displayValue: "17/20",
-              enabled: true,
-              allowIncreaseOnly: true,
-              createdAt: nowIso,
-            }
-          );
-        }
-      } else if (presetId === "club_finances_lock") {
-        try {
-          const clubEnt = await bridgeApi.loadEntity({
-            target: "club",
-            sections: "details",
-          });
-          const targets = clubEnt.fields.filter((f) => {
-            if (f.isReadOnly) return false;
-            const n = normalizeSearch(f.name);
-            return (
-              /\b(balance|so du|ngan quy|transfer budget|ngan sach chuyen nhuong|wage budget|quy luong|ngan sach luong)\b/i.test(
-                n
-              ) &&
-              !/\b(remaining|con lai|spent|da chi|committed|percent|phan tram)\b/i.test(
-                n
-              )
-            );
-          });
-          if (targets.length === 0) {
-            pushToast(
-              "Không tìm thấy trường Tài chính khả dụng trên CLB hiện tại",
-              undefined,
-              "warning"
-            );
-            return;
-          }
-          for (const f of targets.slice(0, 4)) {
-            const val = (f.value ?? "").trim();
-            if (!val) continue;
-            createdRules.push({
-              id: `${saveGuid}::club::${clubEnt.uid}::${f.path}::${f.name}`,
-              saveGuid,
-              entityCategory: "club",
-              entityKind: "club",
-              entityUid: clubEnt.uid,
-              entityRefKey: clubEnt.refKey,
-              entityName: clubEnt.name,
-              fieldPath: f.path,
-              fieldName: f.name,
-              fieldKind: f.kind,
-              targetValue: val,
-              displayValue: formatFieldDisplay(f, val, currencySym),
-              enabled: true,
-              allowIncreaseOnly: true,
-              createdAt: nowIso,
-            });
-          }
-        } catch (err) {
-          pushToast(
-            "Không thể đọc ngân sách CLB hiện tại",
-            err instanceof Error ? err.message : String(err),
-            "error"
-          );
-          return;
-        }
-      }
-
-      if (createdRules.length === 0) {
-        pushToast("Không tạo được quy tắc đóng băng mới", undefined, "info");
-        return;
-      }
-
-      const incomingIds = new Set(createdRules.map((r) => r.id));
-      const next = [
-        ...createdRules,
-        ...freezesRef.current.filter((r) => !incomingIds.has(r.id)),
-      ];
-      freezesRef.current = next;
-      setFreezes(next);
-      await desktopApi.saveFreezes(next).catch(() => {});
-      pushToast(
-        `Đã thêm ${createdRules.length} quy tắc đóng băng thông minh`,
-        "Bật Auto-Keep hoặc bấm 'Áp dụng ngay' để duy trì tự động.",
+        "Đã sao chép lệnh Deploy Bridge",
+        cmd,
         "success"
       );
-    },
-    [getActiveCurrencySymbol, getActiveSaveGuid, pushToast]
-  );
-
-  const handleEnforceFreezes = useCallback(
-    async (silent = false) => {
-      if (!statusRef.current?.ready) {
-        if (!silent) {
-          pushToast(
-            "Chưa kết nối FM27 / Chưa nạp Save",
-            "Hãy mở game FM27 và nạp file save trước khi kiểm tra đóng băng.",
-            "warning"
-          );
-        }
-        return;
-      }
-      if (enforcingRef.current) return;
-
-      await hydrationPromiseRef.current;
-      const startSaveGuid = getActiveSaveGuid();
-
-      await runExclusiveBridgeJob(async () => {
-        if (enforcingRef.current) return;
-        if (!statusRef.current?.ready) {
-          if (!silent) {
-            pushToast(
-              "Chưa kết nối FM27 / Chưa nạp Save",
-              "Mất kết nối FM27 Bridge trước khi kiểm tra đóng băng.",
-              "warning"
-            );
-          }
-          return;
-        }
-        if (startSaveGuid > 0 && getActiveSaveGuid() !== startSaveGuid) {
-          if (!silent) {
-            pushToast(
-              "Đã chuyển file save",
-              "Dừng tiến trình đóng băng hàng loạt để bảo vệ dữ liệu.",
-              "warning"
-            );
-          }
-          return;
-        }
-
-        const enabledRules = freezesRef.current.filter(
-          (r) =>
-            r.enabled &&
-            (startSaveGuid === 0 || r.saveGuid === startSaveGuid)
-        );
-
-        if (enabledRules.length === 0) {
-          if (!silent) {
-            pushToast(
-              "Không có quy tắc đóng băng nào đang bật",
-              "Hãy bấm biểu tượng bông tuyết ❄ trên chỉ số trong Trình sửa để khóa.",
-              "info"
-            );
-          }
-          return;
-        }
-
-        enforcingRef.current = true;
-        setEnforcingFreezes(true);
-
-        const enforcedTimestamps = new Map<string, string>();
-        const raisedFloors = new Map<
-          string,
-          { targetValue: string; displayValue: string; enforcedAt: string }
-        >();
-        let driftedFixedCount = 0;
-        let raisedFloorCount = 0;
-        let verifiedRules = 0;
-        let failedGroups = 0;
-        let failedWrites = 0;
-        let abortedSaveSwitch = false;
-
-        // [v6.2.0] Direct RAM Multi-Person Batch fast path for person freeze rules
-        const canUseRamBatch = bridgeHasRamDirectBatch();
-        const ramCandidateRules: FreezeRule[] = [];
-        const nativeFallbackRules: FreezeRule[] = [];
-        for (const r of enabledRules) {
-          if (canUseRamBatch && r.entityKind === "person") {
-            ramCandidateRules.push(r);
-          } else {
-            nativeFallbackRules.push(r);
-          }
-        }
-
-        let totalGroupCount = 0;
-
-        try {
-          if (ramCandidateRules.length > 0) {
-            if (startSaveGuid > 0 && getActiveSaveGuid() !== startSaveGuid) {
-              abortedSaveSwitch = true;
-              if (!silent) {
-                pushToast(
-                  "Đã chuyển file save",
-                  "Dừng tiến trình đóng băng hàng loạt để bảo vệ dữ liệu.",
-                  "warning"
-                );
-              }
-            } else {
-              setEnforceProgress({
-                current: 1,
-                total: Math.max(1, ramCandidateRules.length),
-                label: `Xác minh RAM trực tiếp (${ramCandidateRules.length} quy tắc)...`,
-              });
-
-              const modeByRuleId = new Map<string, ReturnType<typeof resolveFreezeRamBatchMode>>();
-              const ramEdits: RamDirectBatchEdit[] = ramCandidateRules.map(
-                (r) => {
-                  const isInverse = isInverseFreezeField(r);
-                  const mode = resolveFreezeRamBatchMode(r, isInverse);
-                  modeByRuleId.set(r.id, mode);
-                  const sectionGroup =
-                    r.entityCategory === "staff"
-                      ? "StaffDetailsSections"
-                      : r.entityCategory === "player"
-                      ? "PlayerAttributeSections"
-                      : "";
-                  return {
-                    key: r.id,
-                    refKey: r.entityRefKey || "",
-                    uid: r.entityUid || inferUidFromRefKey(r.entityRefKey),
-                    sectionGroup,
-                    path: r.fieldPath || "",
-                    name: r.fieldName || "",
-                    value: String(r.targetValue),
-                    mode,
-                    expectedPrev: "",
-                  };
-                }
-              );
-
-              try {
-                const ramRes = await bridgeApi.ramDirectBatch(ramEdits);
-                if (
-                  startSaveGuid > 0 &&
-                  getActiveSaveGuid() !== startSaveGuid
-                ) {
-                  abortedSaveSwitch = true;
-                  if (!silent) {
-                    pushToast(
-                      "Đã chuyển file save",
-                      "Dừng tiến trình đóng băng hàng loạt để bảo vệ dữ liệu.",
-                      "warning"
-                    );
-                  }
-                } else {
-                  const ramNow = new Date().toISOString();
-                  const currencySym = getActiveCurrencySymbol();
-                  const postRamActiveIds = new Set(
-                    freezesRef.current.filter((r) => r.enabled).map((r) => r.id)
-                  );
-                  const partition = partitionRamBatchResults(
-                    ramCandidateRules,
-                    (r) => r.id,
-                    ramRes
-                  );
-
-                  const openMutations: Array<{
-                    uid: number;
-                    refKey?: string;
-                    fieldPath: string;
-                    fieldName: string;
-                    value: string;
-                    displayValue?: string;
-                  }> = [];
-                  const vaultBatchByEntity = new Map<
-                    string,
-                    {
-                      entity: EntityResponse;
-                      edits: Array<{
-                        field: FieldItem;
-                        updatedField: FieldItem;
-                        prevValue: string;
-                        newValue: string;
-                      }>;
-                    }
-                  >();
-
-                  for (const { item: rule, result } of partition.written) {
-                    const finalVal =
-                      result.value !== undefined && result.value !== ""
-                        ? result.value
-                        : String(rule.targetValue);
-                    const prevVal =
-                      result.previousValue !== undefined &&
-                      result.previousValue !== ""
-                        ? result.previousValue
-                        : finalVal;
-                    driftedFixedCount += 1;
-                    verifiedRules += 1;
-                    if (postRamActiveIds.has(rule.id)) {
-                      enforcedTimestamps.set(rule.id, ramNow);
-                    }
-                    openMutations.push({
-                      uid: rule.entityUid,
-                      refKey: rule.entityRefKey,
-                      fieldPath: rule.fieldPath,
-                      fieldName: rule.fieldName,
-                      value: finalVal,
-                      displayValue: result.displayValue,
-                    });
-
-                    const sectionGroup =
-                      rule.entityCategory === "staff"
-                        ? "StaffDetailsSections"
-                        : "PlayerAttributeSections";
-                    const built = buildSyntheticRamEntityAndEdit({
-                      openEntity: entityRef.current,
-                      refKey: rule.entityRefKey,
-                      uid: rule.entityUid,
-                      name: rule.entityName,
-                      isPlayer: rule.entityCategory !== "staff",
-                      fieldGroup: sectionGroup,
-                      fieldPath: rule.fieldPath,
-                      fieldName: rule.fieldName,
-                      prevValue: prevVal,
-                      newValue: finalVal,
-                      displayValue: result.displayValue,
-                    });
-                    const entKey = `${rule.entityCategory}::${rule.entityUid}`;
-                    const bucket = vaultBatchByEntity.get(entKey);
-                    if (!bucket) {
-                      vaultBatchByEntity.set(entKey, {
-                        entity: built.entity,
-                        edits: [built.edit],
-                      });
-                    } else {
-                      bucket.edits.push(built.edit);
-                    }
-                  }
-
-                  for (const { item: rule, result } of partition.skipped) {
-                    if (!postRamActiveIds.has(rule.id)) continue;
-                    verifiedRules += 1;
-                    enforcedTimestamps.set(rule.id, ramNow);
-
-                    // Preserve allowIncreaseOnly growth-floor raising when live RAM > locked target
-                    if (
-                      modeByRuleId.get(rule.id) === "enforce_min" &&
-                      !isInverseFreezeField(rule)
-                    ) {
-                      const liveValStr =
-                        result.value !== undefined && result.value !== ""
-                          ? result.value
-                          : result.previousValue;
-                      if (liveValStr !== undefined && liveValStr.trim() !== "") {
-                        const liveNum = Number(liveValStr.trim());
-                        const targetNum = Number(String(rule.targetValue ?? "").trim());
-                        if (
-                          Number.isFinite(liveNum) &&
-                          Number.isFinite(targetNum) &&
-                          liveNum > targetNum
-                        ) {
-                          const synthField = enrichField({
-                            id: rule.id,
-                            group:
-                              rule.entityCategory === "staff"
-                                ? "StaffDetailsSections"
-                                : "PlayerAttributeSections",
-                            path: rule.fieldPath,
-                            name: rule.fieldName,
-                            kind: rule.fieldKind,
-                            value: liveValStr,
-                            displayValue: result.displayValue ?? liveValStr,
-                            isReadOnly: false,
-                          });
-                          const nextDisplayVal =
-                            result.displayValue ||
-                            formatFieldDisplay(synthField, liveValStr, currencySym) ||
-                            liveValStr;
-                          raisedFloors.set(rule.id, {
-                            targetValue: liveValStr,
-                            displayValue: nextDisplayVal,
-                            enforcedAt: ramNow,
-                          });
-                          raisedFloorCount += 1;
-                        }
-                      }
-                    }
-                  }
-
-                  for (const { item: rule } of partition.fallback) {
-                    if (postRamActiveIds.has(rule.id)) {
-                      nativeFallbackRules.push(rule);
-                    }
-                  }
-
-                  for (const _rej of partition.rejected) {
-                    failedWrites += 1;
-                  }
-
-                  for (const bucket of vaultBatchByEntity.values()) {
-                    await recordVaultEdits(bucket.entity, bucket.edits);
-                  }
-
-                  if (openMutations.length > 0) {
-                    syncOpenEntityFromRamMutations(openMutations);
-                  }
-                }
-              } catch (err) {
-                if (isConnectionOrTimeoutError(err)) {
-                  failedGroups += 1;
-                } else {
-                  nativeFallbackRules.push(...ramCandidateRules);
-                }
-              }
-            }
-          }
-
-          const groups = new Map<
-            string,
-            {
-              entityKind: EntityKind;
-              entityUid: number;
-              entityRefKey: string;
-              entityName: string;
-              rules: FreezeRule[];
-            }
-          >();
-
-          if (!abortedSaveSwitch) {
-            for (const r of nativeFallbackRules) {
-              const gKey = `${r.entityKind}::${r.entityUid}`;
-              const existing = groups.get(gKey);
-              if (!existing) {
-                groups.set(gKey, {
-                  entityKind: r.entityKind,
-                  entityUid: r.entityUid,
-                  entityRefKey: r.entityRefKey,
-                  entityName: r.entityName,
-                  rules: [r],
-                });
-              } else {
-                existing.rules.push(r);
-                if (!existing.entityRefKey && r.entityRefKey) {
-                  existing.entityRefKey = r.entityRefKey;
-                }
-              }
-            }
-          }
-
-          const groupList = Array.from(groups.values());
-          totalGroupCount = groupList.length;
-
-          for (let i = 0; i < groupList.length; i++) {
-            // Fix [C6]: Abort loop immediately on save switch
-            if (startSaveGuid > 0 && getActiveSaveGuid() !== startSaveGuid) {
-              abortedSaveSwitch = true;
-              if (!silent) {
-                pushToast(
-                  "Đã chuyển file save",
-                  "Dừng tiến trình đóng băng hàng loạt để bảo vệ dữ liệu.",
-                  "warning"
-                );
-              }
-              break;
-            }
-
-            const group = groupList[i];
-
-            // Re-check live freezesRef before loading (skip rules paused/deleted mid-run)
-            const preCheckActiveIds = new Set(
-              freezesRef.current.filter((r) => r.enabled).map((r) => r.id)
-            );
-            const pendingRules = group.rules.filter((r) =>
-              preCheckActiveIds.has(r.id)
-            );
-            if (pendingRules.length === 0) continue;
-
-            setEnforceProgress({
-              current: i + 1,
-              total: groupList.length,
-              label: group.entityName,
-            });
-
-            try {
-              const params = resolveEntityLoadParams(
-                group.entityKind,
-                group.entityUid,
-                group.entityRefKey
-              );
-              if (!params) {
-                failedGroups += 1;
-                continue;
-              }
-
-              // ALWAYS read live FM27 RAM (never skip fetch using stale React state!)
-              const liveEntity = await bridgeApi.loadEntity({
-                ...params,
-                sections: "details",
-              });
-              markBackgroundBridgeEntityLoad(liveEntity);
-
-              // Fix [C6]: Re-check saveGuid & verify UID after loadEntity
-              if (startSaveGuid > 0 && getActiveSaveGuid() !== startSaveGuid) {
-                abortedSaveSwitch = true;
-                if (!silent) {
-                  pushToast(
-                    "Đã chuyển file save",
-                    "Dừng tiến trình đóng băng hàng loạt để bảo vệ dữ liệu.",
-                    "warning"
-                  );
-                }
-                break;
-              }
-              if (
-                group.entityUid > 0 &&
-                liveEntity.uid > 0 &&
-                liveEntity.uid !== group.entityUid
-              ) {
-                failedGroups += 1;
-                continue;
-              }
-
-              // Re-check freezesRef AGAIN after awaiting loadEntity
-              const postLoadActiveMap = new Map(
-                freezesRef.current
-                  .filter((r) => r.enabled)
-                  .map((r) => [r.id, r])
-              );
-
-              const toWrite: Array<{
-                id: string;
-                value: string;
-                rule: FreezeRule;
-                field: FieldItem;
-              }> = [];
-
-              const now = new Date().toISOString();
-              for (const rule of pendingRules) {
-                const liveRule = postLoadActiveMap.get(rule.id);
-                if (!liveRule) continue;
-
-                const liveField = findMatchingLiveField(
-                  liveEntity.fields,
-                  liveRule.fieldPath,
-                  liveRule.fieldName
-                );
-                if (!liveField || liveField.isReadOnly) continue;
-
-                const liveVal = normalizeComparableValue(
-                  liveField,
-                  liveField.value
-                );
-                const targetVal = normalizeComparableValue(
-                  liveField,
-                  liveRule.targetValue
-                );
-
-                if (liveRule.allowIncreaseOnly) {
-                  const rawLiveStr = (liveField.value ?? "").trim();
-                  const rawTargetStr = (liveRule.targetValue ?? "").trim();
-                  const liveNum =
-                    rawLiveStr !== "" ? Number(rawLiveStr) : Number.NaN;
-                  const targetNum =
-                    rawTargetStr !== "" ? Number(rawTargetStr) : Number.NaN;
-                  const fieldSem =
-                    liveField.semanticType ??
-                    (liveRule as FreezeRule & { fieldSemanticType?: string })
-                      .fieldSemanticType;
-                  // Fix [HIGH-6]: Never raise growth floor on inverse (lower-is-better) stats or negative dynamic PA (-10/-9/...)
-                  const canRaiseGrowthFloor =
-                    !isInverseFreezeField(liveRule, liveField) &&
-                    !(fieldSem === "ability200" && targetNum < 0);
-
-                  if (
-                    canRaiseGrowthFloor &&
-                    Number.isFinite(liveNum) &&
-                    Number.isFinite(targetNum)
-                  ) {
-                    if (liveNum > targetNum) {
-                      const nextTargetVal = String(liveField.value);
-                      const nextDisplayVal =
-                        liveField.displayValue ||
-                        formatFieldDisplay(
-                          liveField,
-                          nextTargetVal,
-                          getActiveCurrencySymbol()
-                        ) ||
-                        nextTargetVal;
-                      raisedFloors.set(liveRule.id, {
-                        targetValue: nextTargetVal,
-                        displayValue: nextDisplayVal,
-                        enforcedAt: now,
-                      });
-                      enforcedTimestamps.set(liveRule.id, now);
-                      raisedFloorCount += 1;
-                      verifiedRules += 1;
-                      continue;
-                    }
-                    if (liveNum < targetNum) {
-                      toWrite.push({
-                        id: liveField.id,
-                        value: liveRule.targetValue,
-                        rule: liveRule,
-                        field: liveField,
-                      });
-                      continue;
-                    }
-                    verifiedRules += 1;
-                    enforcedTimestamps.set(liveRule.id, now);
-                    continue;
-                  }
-                }
-
-                if (liveVal !== targetVal) {
-                  toWrite.push({
-                    id: liveField.id,
-                    value: liveRule.targetValue,
-                    rule: liveRule,
-                    field: liveField,
-                  });
-                } else {
-                  verifiedRules += 1;
-                  enforcedTimestamps.set(liveRule.id, now);
-                }
-              }
-
-              const updatedFieldMap = new Map<string, FieldItem>();
-              const overwrittenStableKeys = new Set<string>();
-              const enforcedVaultEdits: Array<{
-                field: FieldItem;
-                updatedField: FieldItem;
-                prevValue: string;
-                newValue: string;
-              }> = [];
-
-              if (toWrite.length > 0) {
-                // Fix [C6]: Re-check saveGuid right before batchSetFields
-                if (startSaveGuid > 0 && getActiveSaveGuid() !== startSaveGuid) {
-                  abortedSaveSwitch = true;
-                  if (!silent) {
-                    pushToast(
-                      "Đã chuyển file save",
-                      "Dừng tiến trình đóng băng hàng loạt để bảo vệ dữ liệu.",
-                      "warning"
-                    );
-                  }
-                  break;
-                }
-
-                const res = await bridgeApi.batchSetFields(
-                  toWrite.map((w) => ({ id: w.id, value: w.value }))
-                );
-                const resById = new Map(res.results.map((r) => [r.id, r]));
-                const ts = new Date().toISOString();
-
-                for (const w of toWrite) {
-                  const r = resById.get(w.id);
-                  if (r?.ok) {
-                    const finalVal =
-                      r.value !== undefined && r.value !== ""
-                        ? r.value
-                        : w.value;
-                    const updatedField = applyWrittenFieldState(
-                      w.field,
-                      finalVal,
-                      r.displayValue
-                    );
-                    driftedFixedCount += 1;
-                    verifiedRules += 1;
-                    enforcedTimestamps.set(w.rule.id, ts);
-                    updatedFieldMap.set(w.id, updatedField);
-                    overwrittenStableKeys.add(w.field.stableKey);
-                    enforcedVaultEdits.push({
-                      field: w.field,
-                      updatedField,
-                      prevValue: w.field.value,
-                      newValue: updatedField.value,
-                    });
-                  } else {
-                    failedWrites += 1;
-                  }
-                }
-              }
-
-              // Fix [C4]: Sync Vault when Enforce writes values into RAM so Vault never lies about RAM state
-              if (enforcedVaultEdits.length > 0) {
-                await recordVaultEdits(liveEntity, enforcedVaultEdits);
-              }
-
-              // Sync open Editor cleanly (Fix [M6]: defer via editorScopeDirtyRef if instantTimers active!)
-              if (
-                entityRef.current &&
-                entityRef.current.uid === group.entityUid &&
-                entityRef.current.kind === group.entityKind
-              ) {
-                if (Object.keys(instantTimers.current).length > 0) {
-                  editorScopeDirtyRef.current = true;
-                } else {
-                  const nextFields = liveEntity.fields.map(
-                    (f) => updatedFieldMap.get(f.id) ?? f
-                  );
-                  adoptFreshOpenEntity(
-                    { ...liveEntity, fields: nextFields },
-                    overwrittenStableKeys.size > 0
-                      ? overwrittenStableKeys
-                      : undefined
-                  );
-                }
-              }
-            } catch {
-              failedGroups += 1;
-            }
-          }
-
-          if (enforcedTimestamps.size > 0 || raisedFloors.size > 0) {
-            const nextFreezes = freezesRef.current.map((r) => {
-              const raised = raisedFloors.get(r.id);
-              if (raised) {
-                return {
-                  ...r,
-                  targetValue: raised.targetValue,
-                  displayValue: raised.displayValue,
-                  lastEnforcedAt: raised.enforcedAt,
-                };
-              }
-              return enforcedTimestamps.has(r.id)
-                ? { ...r, lastEnforcedAt: enforcedTimestamps.get(r.id)! }
-                : r;
-            });
-            freezesRef.current = nextFreezes;
-            setFreezes(nextFreezes);
-            await desktopApi.saveFreezes(nextFreezes).catch(() => {});
-          }
-
-          if (driftedFixedCount > 0) {
-            bumpCompareCache();
-            refreshStatus();
-            refreshActiveSquadOrStaff();
-          }
-
-          if (abortedSaveSwitch) {
-            // Save switch warning toast already emitted
-          } else if (driftedFixedCount > 0) {
-            const raisedNote =
-              raisedFloorCount > 0
-                ? ` · Nâng sàn ${raisedFloorCount} chỉ số tăng tự nhiên`
-                : "";
-            if (failedGroups > 0 || failedWrites > 0) {
-              pushToast(
-                `Đã khóa lại ${driftedFixedCount} chỉ số bị trôi (có lỗi)`,
-                `${
-                  failedGroups > 0
-                    ? `${failedGroups} đối tượng lỗi kết nối`
-                    : `${failedWrites} chỉ số ghi thất bại`
-                } · Đã xác minh ${verifiedRules} quy tắc${raisedNote}.`,
-                "warning"
-              );
-            } else {
-              pushToast(
-                `Đã khóa lại ${driftedFixedCount} chỉ số bị trôi`,
-                `Đã xác minh ${verifiedRules} quy tắc trực tiếp từ RAM FM27${raisedNote}.`,
-                "success"
-              );
-            }
-          } else if (raisedFloorCount > 0 && failedGroups === 0 && failedWrites === 0) {
-            if (!silent) {
-              pushToast(
-                `Đã nâng sàn ${raisedFloorCount} chỉ số tăng tự nhiên`,
-                `Giữ nguyên đà phát triển và xác minh ${verifiedRules} quy tắc từ RAM FM27.`,
-                "success"
-              );
-            }
-          } else if (failedGroups > 0 || failedWrites > 0) {
-            if (!silent) {
-              pushToast(
-                "Kiểm tra đóng băng gặp lỗi",
-                `Không thể xác minh ${
-                  failedGroups > 0
-                    ? `${failedGroups}/${Math.max(failedGroups, totalGroupCount)} đối tượng`
-                    : `${failedWrites} chỉ số`
-                }${
-                  verifiedRules > 0
-                    ? ` (đã xác minh ${verifiedRules} quy tắc khác)`
-                    : ""
-                }.`,
-                verifiedRules > 0 ? "warning" : "error"
-              );
-            }
-          } else if (!silent) {
-            if (verifiedRules > 0) {
-              pushToast(
-                "Tất cả chỉ số đóng băng đều đang đúng giá trị",
-                `Đã xác minh trực tiếp ${verifiedRules} quy tắc từ RAM FM27.`,
-                "info"
-              );
-            } else {
-              pushToast(
-                "Không xác minh được quy tắc đóng băng nào",
-                "Các chỉ số đã khóa hiện không tìm thấy hoặc ở trạng thái chỉ đọc.",
-                "warning"
-              );
-            }
-          }
-        } finally {
-          enforcingRef.current = false;
-          setEnforcingFreezes(false);
-          setEnforceProgress(null);
-          if (editorScopeDirtyRef.current && entityRef.current) {
-            await refreshOpenEntityIfDirty();
-          }
-        }
-      });
-    },
-    [
-      adoptFreshOpenEntity,
-      bumpCompareCache,
-      getActiveCurrencySymbol,
-      getActiveSaveGuid,
-      markBackgroundBridgeEntityLoad,
-      pushToast,
-      recordVaultEdits,
-      refreshActiveSquadOrStaff,
-      refreshOpenEntityIfDirty,
-      refreshStatus,
-      resolveEntityLoadParams,
-      runExclusiveBridgeJob,
-      syncOpenEntityFromRamMutations,
-    ]
-  );
-
-  // =========================================================================
-  // Derived Save-Scoped Maps & Counts
-  // =========================================================================
-
-  const sessionSaveGuid =
-    status?.saveGuid || lastSaveGuid || lastSaveGuidRef.current || 0;
-  const currentSaveGuid = computePersistentCareerId(status) || sessionSaveGuid;
-  const careerSaveLabel = useMemo(
-    () => formatCareerSaveLabel(status),
-    [status?.manager?.name, status?.gameStartDate, status?.club?.name]
-  );
-  const currencySymbol =
-    status?.currencySymbol ||
-    extractCurrencySymbol(status?.club?.remainingWageText);
-  const isConnected = Boolean(status?.connected);
-  const isReady = Boolean(status?.connected && status?.ready);
-
-  const dashboardSquad = useMemo(
-    () => (firstTeamSquad.length > 0 ? firstTeamSquad : squad),
-    [firstTeamSquad, squad]
-  );
-
-  const compareSquadPool = useMemo(() => {
-    const map = new Map<number, SquadPlayer>();
-    for (const p of firstTeamSquad) map.set(p.uid, p);
-    for (const p of squad) map.set(p.uid, p);
-    return Array.from(map.values());
-  }, [firstTeamSquad, squad]);
+    } else {
+      pushToast(
+        "Không thể sao chép lệnh Deploy",
+        cmd,
+        "warning"
+      );
+    }
+  }, [bridgeVersionDrift.deployCommand, pushToast]);
 
   // One-time transparent migration: consolidate legacy ephemeral FM27 session
   // saveGuids (< 100M) belonging to this career into the stable careerSaveId.
@@ -8604,29 +5233,23 @@ export default function App() {
         managerUid: mgrUid,
         clubUid,
         squadUids,
-        vault: vaultRef.current,
-        actionLog: actionLogRef.current,
-        freezes: freezesRef.current,
-        devSnapshots: devSnapshotsRef.current,
+        vault: vaultHistory.vaultRef.current,
+        actionLog: vaultHistory.actionLogRef.current,
+        freezes: freezeEngine.freezesRef.current,
+        devSnapshots: presetsTemplates.devSnapshotsRef.current,
       });
       if (!res.changed || cancelled) return;
       if (res.vaultChanged) {
-        vaultRef.current = res.vault;
-        setVault(res.vault);
-        await desktopApi.saveVault(res.vault).catch(() => {});
+        await vaultHistory.replaceVault(res.vault, true);
       }
       if (res.actionLogChanged) {
-        actionLogRef.current = res.actionLog;
-        setActionLog(res.actionLog);
-        await desktopApi.saveActionLog(res.actionLog).catch(() => {});
+        await vaultHistory.replaceActionLog(res.actionLog, true);
       }
       if (res.freezesChanged) {
-        freezesRef.current = res.freezes;
-        setFreezes(res.freezes);
-        await desktopApi.saveFreezes(res.freezes).catch(() => {});
+        await freezeEngine.replaceFreezes(res.freezes, true);
       }
       if (res.devSnapshotsChanged) {
-        await persistDevSnapshots(res.devSnapshots);
+        await presetsTemplates.persistDevSnapshots(res.devSnapshots);
       }
     })();
 
@@ -8639,64 +5262,11 @@ export default function App() {
     status?.manager?.uid,
     status?.club?.uid,
     compareSquadPool,
-    persistDevSnapshots,
+    vaultHistory.replaceVault,
+    vaultHistory.replaceActionLog,
+    freezeEngine.replaceFreezes,
+    presetsTemplates.persistDevSnapshots,
   ]);
-
-  const activeFreezeCount = useMemo(
-    () =>
-      freezes.filter(
-        (r) =>
-          r.enabled && (currentSaveGuid === 0 || r.saveGuid === currentSaveGuid)
-      ).length,
-    [freezes, currentSaveGuid]
-  );
-
-  const activeVaultCount = useMemo(
-    () =>
-      vault.filter(
-        (r) =>
-          !r.restored &&
-          (currentSaveGuid === 0 || r.saveGuid === currentSaveGuid)
-      ).length,
-    [vault, currentSaveGuid]
-  );
-
-  const entityVaultMap = useMemo(() => {
-    const map: Record<string, VaultRecord> = {};
-    if (!entity) return map;
-    for (const r of vault) {
-      if (r.restored) continue;
-      if (currentSaveGuid !== 0 && r.saveGuid !== currentSaveGuid) continue;
-      if (r.entityUid === entity.uid && r.entityKind === entity.kind) {
-        const key = `${r.fieldPath}::${r.fieldName}`;
-        // vault is sorted newest-first -> never let older records overwrite newer ones
-        if (!(key in map)) {
-          map[key] = r;
-        }
-      }
-    }
-    return map;
-  }, [vault, entity, currentSaveGuid]);
-
-  const entityFreezeMap = useMemo(() => {
-    const map: Record<string, FreezeRule> = {};
-    if (!entity) return map;
-    for (const r of freezes) {
-      if (currentSaveGuid !== 0 && r.saveGuid !== currentSaveGuid) continue;
-      if (r.entityUid === entity.uid && r.entityKind === entity.kind) {
-        const key = `${r.fieldPath}::${r.fieldName}`;
-        if (!(key in map)) {
-          map[key] = r;
-        }
-      }
-    }
-    return map;
-  }, [freezes, entity, currentSaveGuid]);
-
-  const currentEntityDevSnapshots = useMemo(() => {
-    if (!entity || entity.kind !== "person" || !entity.isPlayer) return [];
-    return getPlayerDevSnapshots(devSnapshots, currentSaveGuid, entity.uid);
-  }, [devSnapshots, currentSaveGuid, entity]);
 
   // Sync persisted Fortress Safety switches to Bridge whenever connected
   useEffect(() => {
@@ -8705,102 +5275,6 @@ export default function App() {
       .setSafetySettings({ readOnlyMode, ramWritesDisabled })
       .catch(() => null);
   }, [isConnected, readOnlyMode, ramWritesDisabled]);
-
-  // Refresh live match status when opening Freeze view with Auto-Freeze active
-  useEffect(() => {
-    if (tab !== "freeze" || !freezeAutoEnabled || !isReady) return;
-    let active = true;
-    bridgeApi
-      .getLiveMatch()
-      .then((res) => {
-        if (!active) return;
-        const matchActive = Boolean(res?.ok && res?.inMatch);
-        inMatchRef.current = matchActive;
-        setInMatch(matchActive);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [tab, freezeAutoEnabled, isReady]);
-
-  const effectiveInMatch = Boolean(status?.inMatch || inMatch);
-  const autoFreezePause = useMemo(
-    () =>
-      shouldPauseAutoFreeze({
-        readOnlyMode,
-        inMatch: effectiveInMatch,
-        circuitOpen: Boolean(status?.ramTurbo?.circuitOpen),
-        connected: isConnected,
-        saveReady: isReady,
-      }),
-    [
-      readOnlyMode,
-      effectiveInMatch,
-      status?.ramTurbo?.circuitOpen,
-      isConnected,
-      isReady,
-    ]
-  );
-
-  // Auto-Enforce Interval Timer (strictly skips when user is editing, busy, or safety-paused)
-  useEffect(() => {
-    if (
-      !freezeAutoEnabled ||
-      activeFreezeCount === 0 ||
-      !isReady ||
-      autoFreezePause.paused
-    ) {
-      return;
-    }
-    const ms = Math.max(5, freezeIntervalSec) * 1000;
-    const timer = setInterval(() => {
-      if (
-        !statusRef.current?.ready ||
-        readOnlyModeRef.current ||
-        statusRef.current?.ramTurbo?.circuitOpen ||
-        statusRef.current?.inMatch ||
-        inMatchRef.current ||
-        enforcingRef.current ||
-        applyingRef.current ||
-        massEditingRef.current ||
-        restoringRef.current ||
-        loadingEntityRef.current ||
-        Object.keys(draftsRef.current).length > 0 ||
-        Object.keys(instantTimers.current).length > 0
-      ) {
-        return;
-      }
-      void (async () => {
-        const liveMatch = await bridgeApi.getLiveMatch().catch(() => null);
-        if (liveMatch?.ok && liveMatch.inMatch) {
-          inMatchRef.current = true;
-          setInMatch(true);
-          return;
-        }
-        if (liveMatch?.ok && !liveMatch.inMatch && inMatchRef.current) {
-          inMatchRef.current = false;
-          setInMatch(false);
-        }
-        if (
-          readOnlyModeRef.current ||
-          !statusRef.current?.ready ||
-          statusRef.current?.ramTurbo?.circuitOpen
-        ) {
-          return;
-        }
-        handleEnforceFreezes(true);
-      })();
-    }, ms);
-    return () => clearInterval(timer);
-  }, [
-    freezeAutoEnabled,
-    freezeIntervalSec,
-    activeFreezeCount,
-    isReady,
-    autoFreezePause.paused,
-    handleEnforceFreezes,
-  ]);
 
   // =========================================================================
   // Universal Mass Edit Engine (Squad + Staff + Database Scout + Shortlists)
@@ -9903,7 +6377,6 @@ export default function App() {
           }
 
           if (isActionMode && succeededTargets > 0) {
-            await hydrationPromiseRef.current;
             const actionName =
               mode.type === "heal_injuries"
                 ? "PlayerRemoveAllInjuries"
@@ -9912,19 +6385,13 @@ export default function App() {
               mode.type === "heal_injuries"
                 ? `Chữa chấn thương hàng loạt (${succeededTargets} cầu thủ)`
                 : `Gỡ án treo giò hàng loạt (${succeededTargets} cầu thủ)`;
-            const entry: ActionLogEntry = {
-              id: `mass_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-              saveGuid: getActiveSaveGuid(),
+            await appendActionLog({
+              idPrefix: "mass",
               action: actionName,
               label: actionLabel,
               target: "ref",
               entityName: `${succeededTargets} ${targetNoun}`,
-              timestamp: new Date().toISOString(),
-            };
-            const nextLog = [entry, ...actionLogRef.current].slice(0, 200);
-            actionLogRef.current = nextLog;
-            setActionLog(nextLog);
-            desktopApi.saveActionLog(nextLog).catch(() => {});
+            });
           }
 
           if (totalFieldsWritten > 0 || succeededTargets > 0) {
@@ -10562,22 +7029,14 @@ export default function App() {
           );
           if (!res.ok) throw new Error(res.error || "Action failed");
 
-          await hydrationPromiseRef.current;
-
-          const entry: ActionLogEntry = {
-            id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-            saveGuid: getActiveSaveGuid(),
+          await appendActionLog({
+            idPrefix: "act",
             action,
             label,
             target: "ref",
             entityName: player.name || player.refKey,
             entityUid: player.uid > 0 ? player.uid : undefined,
-            timestamp: new Date().toISOString(),
-          };
-          const nextLog = [entry, ...actionLogRef.current].slice(0, 200);
-          actionLogRef.current = nextLog;
-          setActionLog(nextLog);
-          desktopApi.saveActionLog(nextLog).catch(() => {});
+          });
 
           bumpCompareCache();
           pushToast(label, player.name, "success");
@@ -10812,8 +7271,7 @@ export default function App() {
 
       if (directItems.length > 0) {
         await runExclusiveBridgeJob(async () => {
-          await hydrationPromiseRef.current;
-          const newEntries: ActionLogEntry[] = [];
+          const newEntries: AppendActionLogInput[] = [];
           let touchedOpenEntity = false;
 
           for (const item of directItems) {
@@ -10838,14 +7296,12 @@ export default function App() {
 
               directSucceeded += 1;
               newEntries.push({
-                id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-                saveGuid: getActiveSaveGuid(),
+                idPrefix: "act",
                 action: item.actionName,
                 label: item.label,
                 target: "ref",
                 entityName: item.issue.playerName || item.issue.playerRefKey,
                 entityUid: item.issue.playerUid > 0 ? item.issue.playerUid : undefined,
-                timestamp: new Date().toISOString(),
               });
 
               if (
@@ -10869,13 +7325,7 @@ export default function App() {
           }
 
           if (newEntries.length > 0) {
-            const nextLog = [...newEntries.reverse(), ...actionLogRef.current].slice(
-              0,
-              200
-            );
-            actionLogRef.current = nextLog;
-            setActionLog(nextLog);
-            desktopApi.saveActionLog(nextLog).catch(() => {});
+            await appendActionLogEntries(newEntries);
             bumpCompareCache();
           }
 
@@ -11885,10 +8335,102 @@ export default function App() {
     []
   );
 
+  const handleSelectWeightProfile = useCallback((id: string | null) => {
+    const normalized = id && id.trim() ? id.trim() : null;
+    setActiveWeightProfileId(normalized);
+    try {
+      if (normalized) {
+        window.localStorage.setItem("fm27_active_role_weight_id", normalized);
+      } else {
+        window.localStorage.removeItem("fm27_active_role_weight_id");
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, []);
+
+  const handleSaveWeightProfile = useCallback(
+    (profile: CustomWeightProfile) => {
+      setCustomWeightProfiles((prev) => {
+        const idx = prev.findIndex((p) => p.id === profile.id);
+        const next =
+          idx >= 0
+            ? prev.map((p, i) => (i === idx ? profile : p))
+            : [profile, ...prev];
+        void desktopApi
+          .saveStudioStore("role_weights.json", next)
+          .catch(() => {});
+        return next;
+      });
+      pushToast(
+        "Đã lưu bộ trọng số Role",
+        `Hồ sơ "${profile.name}" đã được lưu.`,
+        "success"
+      );
+    },
+    [pushToast]
+  );
+
+  const handleDeleteWeightProfile = useCallback(
+    (id: string) => {
+      setCustomWeightProfiles((prev) => {
+        const next = prev.filter((p) => p.id !== id);
+        void desktopApi
+          .saveStudioStore("role_weights.json", next)
+          .catch(() => {});
+        return next;
+      });
+      if (activeWeightProfileId === id) {
+        handleSelectWeightProfile(null);
+      }
+      pushToast("Đã xóa bộ trọng số Role", undefined, "info");
+    },
+    [activeWeightProfileId, handleSelectWeightProfile, pushToast]
+  );
+
+  const enterScoutOverlay = useCallback(() => {
+    if (hudModeRef.current) {
+      hudModeRef.current = false;
+      setHudMode(false);
+    }
+    if (scoutOverlayOpenRef.current) return;
+    scoutOverlayOpenRef.current = true;
+    setScoutOverlayOpen(true);
+    setSpotlightOpen(false);
+    setThemeMenuOpen(false);
+    void desktopApi
+      .setHudWindowMode(true, alwaysOnTopRef.current, {
+        width: 430,
+        height: 224,
+      })
+      .catch(() => {});
+  }, []);
+
+  const exitScoutOverlay = useCallback(() => {
+    if (!scoutOverlayOpenRef.current) return;
+    scoutOverlayOpenRef.current = false;
+    setScoutOverlayOpen(false);
+    void desktopApi
+      .setHudWindowMode(false, alwaysOnTopRef.current)
+      .catch(() => {});
+  }, []);
+
+  const toggleScoutOverlay = useCallback(() => {
+    if (scoutOverlayOpenRef.current) {
+      exitScoutOverlay();
+    } else {
+      enterScoutOverlay();
+    }
+  }, [enterScoutOverlay, exitScoutOverlay]);
+
   const handleToggleHudMode = useCallback(
     (forceNext?: boolean) => {
       const next = forceNext !== undefined ? forceNext : !hudModeRef.current;
       if (next === hudModeRef.current) return;
+      if (next && scoutOverlayOpenRef.current) {
+        scoutOverlayOpenRef.current = false;
+        setScoutOverlayOpen(false);
+      }
       hudModeRef.current = next;
       setHudMode(next);
       setSpotlightOpen(false);
@@ -11983,115 +8525,36 @@ export default function App() {
   );
 
   // =========================================================================
-  // Global Keyboard Shortcuts (Ctrl+K, Ctrl+S, Ctrl+Z, Ctrl+Shift+V, Ctrl+Shift+H, Block F5 & Ctrl+R)
-  // Fix [H8]: IME guard + Ctrl+Shift+V typing/modal guard
+  // 7. Global Keyboard Shortcuts (Ctrl+K, Ctrl+/, ?, Ctrl+S, Ctrl+Z, Ctrl+Shift+V, Ctrl+Shift+H, Esc)
   // =========================================================================
 
-  useEffect(() => {
-    const isTypingInInput = (): boolean => {
-      const activeEl = document.activeElement as HTMLElement | null;
-      if (!activeEl) return false;
-      if (
-        activeEl.tagName === "TEXTAREA" ||
-        activeEl.tagName === "SELECT" ||
-        activeEl.isContentEditable
-      ) {
-        return true;
-      }
-      if (activeEl.tagName === "INPUT") {
-        const inputType = (
-          (activeEl as HTMLInputElement).type || "text"
-        ).toLowerCase();
-        // Allow shortcuts when focused on range slider, checkbox, radio, or button
-        if (
-          inputType !== "range" &&
-          inputType !== "checkbox" &&
-          inputType !== "radio" &&
-          inputType !== "button" &&
-          inputType !== "submit" &&
-          inputType !== "reset"
-        ) {
-          return true;
-        }
-      }
-      return false;
-    };
-
-    const onKey = (e: KeyboardEvent) => {
-      // Fix [H8]: Never hijack IME composition events (Vietnamese Telex/VNI, CJK, etc.)
-      if (e.isComposing || e.keyCode === 229) return;
-
-      const mod = e.ctrlKey || e.metaKey;
-      const lower = e.key.toLowerCase();
-
-      // Block F5 & Ctrl/Cmd+R accidental reload in desktop shell
-      if (e.key === "F5" || (mod && lower === "r")) {
-        e.preventDefault();
-        return;
-      }
-
-      // v5.0 Matchday HUD Mode toggle (Ctrl/Cmd+Shift+H) & Escape exit
-      if (mod && e.shiftKey && lower === "h") {
-        if (isTypingInInput() || spotlightOpenRef.current) return;
-        e.preventDefault();
-        handleToggleHudMode();
-        return;
-      }
-
-      if (e.key === "Escape" && hudModeRef.current) {
-        e.preventDefault();
-        handleToggleHudMode(false);
-        return;
-      }
-
-      if (mod && lower === "k") {
-        if (hudModeRef.current) return;
-        e.preventDefault();
-        setSpotlightOpen((o) => !o);
-        return;
-      }
-
-      // Fix [H8]: Do not hijack Ctrl+Shift+V (Paste as plain text) while typing or inside Spotlight
-      if (mod && e.shiftKey && lower === "v") {
-        if (isTypingInInput() || spotlightOpenRef.current) return;
-        e.preventDefault();
-        handleLoadViewed();
-        return;
-      }
-
-      if (mod && lower === "s") {
-        e.preventDefault();
-        if (spotlightOpenRef.current || changeConfirmRef.current) return;
-        const t = tabRef.current;
-        if (
-          (t === "editor" || t === "club" || t === "manager") &&
-          !instantModeRef.current &&
-          Object.keys(draftsRef.current).length > 0
-        ) {
-          handleApplyBatch();
-        }
-        return;
-      }
-
-      if (mod && !e.shiftKey && lower === "z") {
-        if (spotlightOpenRef.current || changeConfirmRef.current) return;
-        if (isTypingInInput()) return;
-
-        const t = tabRef.current;
-        if (
-          (t === "editor" || t === "club" || t === "manager") &&
-          !instantModeRef.current &&
-          draftUndoStackRef.current.length > 0
-        ) {
-          e.preventDefault();
-          handleUndoDraft();
-        }
-      }
-    };
-
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [handleApplyBatch, handleLoadViewed, handleToggleHudMode, handleUndoDraft]);
+  useGlobalShortcuts({
+    spotlightOpen,
+    shortcutsModalOpen,
+    changeConfirmOpen:
+      Boolean(changeConfirm) || injuryDictState.open || roleWeightModalOpen,
+    hudMode,
+    scoutOverlayOpen,
+    activeTab: tab,
+    instantMode,
+    draftCount: Object.keys(drafts).length,
+    undoCount: draftUndoStack.length,
+    isBusy: applying,
+    onToggleSpotlight: () => setSpotlightOpen((o) => !o),
+    onCloseSpotlight: () => setSpotlightOpen(false),
+    onToggleShortcutsModal: () => setShortcutsModalOpen((o) => !o),
+    onCloseShortcutsModal: () => setShortcutsModalOpen(false),
+    onToggleHudMode: handleToggleHudMode,
+    onToggleScoutOverlay: toggleScoutOverlay,
+    onExitScoutOverlay: exitScoutOverlay,
+    onLoadViewed: () => {
+      void handleLoadViewed();
+    },
+    onApplyDrafts: () => {
+      void handleApplyBatch();
+    },
+    onUndoDraft: handleUndoDraft,
+  });
 
   // =========================================================================
   // Memoized Callbacks & Window Controls
@@ -12298,10 +8761,9 @@ export default function App() {
     if (!statusRef.current?.ready) return null;
     const res = await bridgeApi.getLiveMatch();
     const matchActive = Boolean(res?.ok && res?.inMatch);
-    inMatchRef.current = matchActive;
-    setInMatch(matchActive);
+    freezeEngine.setInMatchSynced(matchActive);
     return res;
-  }, []);
+  }, [freezeEngine.setInMatchSynced]);
 
   const handleFetchFinances = useCallback(
     async (force = false) =>
@@ -12469,6 +8931,7 @@ export default function App() {
     { id: "database", label: "Database", icon: Database },
     { id: "compare", label: "So sánh", icon: GitCompareArrows },
     { id: "opposition", label: "Soi đối thủ", icon: Crosshair },
+    { id: "chronicle", label: "Sự nghiệp & Kỷ niệm", icon: Trophy },
     {
       id: "vault",
       label: "Kho gốc",
@@ -12587,6 +9050,27 @@ export default function App() {
       })}
     </div>
   );
+
+  if (scoutOverlayOpen) {
+    return (
+      <div data-accent={accent} className="h-screen w-screen overflow-hidden">
+        <Suspense fallback={null}>
+          <ScoutOverlayHud
+            dark={dark}
+            connected={isReady}
+            currencySymbol={currencySymbol}
+            wagePeriod={wagePeriod}
+            onExit={exitScoutOverlay}
+            onOpenInFullApp={(refKey, kind, name, uid) => {
+              exitScoutOverlay();
+              void handleOpenRef(refKey, kind, name, uid);
+            }}
+          />
+        </Suspense>
+        {toastStackEl}
+      </div>
+    );
+  }
 
   if (hudMode) {
     return (
@@ -12738,6 +9222,7 @@ export default function App() {
                   </span>
                   {(readOnlyMode ||
                     ramWritesDisabled ||
+                    bridgeVersionDrift.isOutdated ||
                     status?.ramTurbo?.circuitOpen ||
                     (status?.ramTurbo?.quarantineCount ?? 0) > 0) && (
                     <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
@@ -12895,6 +9380,22 @@ export default function App() {
                 <PictureInPicture2 className="w-3.5 h-3.5" />
               </button>
 
+              {/* Floating Scout Overlay Toggle */}
+              <button
+                type="button"
+                data-tauri-drag-region="false"
+                onClick={() => toggleScoutOverlay()}
+                className={`w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer ${
+                  scoutOverlayOpen ? "bg-accent-soft text-accent" : "btn-ghost"
+                }`}
+                title={`Scout Overlay nổi trên FM27 (${
+                  isMac ? "⌘⇧O" : "Ctrl+Shift+O"
+                })`}
+                aria-label="Scout Overlay nổi trên FM27"
+              >
+                <Radar className="w-3.5 h-3.5" />
+              </button>
+
               {/* Diagnostics & Bridge Telemetry Drawer */}
               <button
                 type="button"
@@ -12910,6 +9411,7 @@ export default function App() {
                 <Activity className="w-3.5 h-3.5" />
                 {(readOnlyMode ||
                   ramWritesDisabled ||
+                  bridgeVersionDrift.isOutdated ||
                   status?.ramTurbo?.circuitOpen ||
                   (status?.ramTurbo?.quarantineCount ?? 0) > 0) && (
                   <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-amber-400" />
@@ -12948,6 +9450,34 @@ export default function App() {
               >
                 <Pin className="w-3.5 h-3.5" />
               </button>
+
+              {/* Keyboard Shortcuts Help Modal */}
+              <button
+                type="button"
+                data-tauri-drag-region="false"
+                onClick={() => setShortcutsModalOpen((o) => !o)}
+                className={`w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer ${
+                  shortcutsModalOpen
+                    ? "bg-accent-soft text-accent"
+                    : "btn-ghost"
+                }`}
+                title={`Phím tắt (${isMac ? "⌘/" : "Ctrl+/"} hoặc ?)`}
+                aria-label="Phím tắt bàn phím"
+              >
+                <Keyboard className="w-3.5 h-3.5" />
+              </button>
+
+              {/* Display Units & Monthly Auto-Snapshot Popover */}
+              <UnitPrefsPopover
+                wagePeriod={wagePeriod}
+                onChangeWagePeriod={setWagePeriod}
+                heightUnit={heightUnit}
+                onChangeHeightUnit={setHeightUnit}
+                weightUnit={weightUnit}
+                onChangeWeightUnit={setWeightUnit}
+                autoSnapshotEnabled={autoSnapshotEnabled}
+                onToggleAutoSnapshot={setAutoSnapshotEnabled}
+              />
 
               {/* Theme & Accent Popover */}
               <div ref={themeMenuRef} className="relative">
@@ -13090,6 +9620,68 @@ export default function App() {
           </div>
         </header>
 
+        {/* Dismissible Live Bridge Version Drift Warning Bar */}
+        {bridgeVersionDrift.isOutdated && !bridgeDriftDismissed && (
+          <div
+            role="alert"
+            className={`mx-4 md:mx-5 mt-1.5 mb-0.5 rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2.5 text-[11.5px] leading-snug shrink-0 animate-enter ${
+              dark
+                ? "bg-amber-500/14 text-amber-200"
+                : "bg-amber-500/14 text-amber-900"
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <AlertTriangle
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  dark ? "text-amber-300" : "text-amber-700"
+                }`}
+              />
+              <span className="min-w-0 font-medium">
+                {bridgeVersionDrift.message}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => void handleCopyBridgeDeployCommand()}
+                className={`h-7 px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+                  dark
+                    ? "bg-amber-400/20 text-amber-100 hover:bg-amber-400/30"
+                    : "bg-amber-600/18 text-amber-950 hover:bg-amber-600/26"
+                }`}
+                title={bridgeVersionDrift.deployCommand}
+              >
+                {copiedDeployCmd ? (
+                  <>
+                    <Check className="w-3 h-3 shrink-0" />
+                    <span>Đã copy</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3 h-3 shrink-0" />
+                    <span>Copy lệnh Deploy</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setBridgeDriftDismissed(true)}
+                aria-label="Ẩn cảnh báo phiên bản Bridge"
+                className={`h-7 px-2 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer whitespace-nowrap ${
+                  dark
+                    ? "hover:bg-amber-400/16 text-amber-200/80 hover:text-amber-100"
+                    : "hover:bg-amber-600/14 text-amber-900/75 hover:text-amber-950"
+                }`}
+              >
+                <X className="w-3 h-3 shrink-0" />
+                <span>Ẩn</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Scrollable Workspace */}
         <main className="flex-1 overflow-y-auto px-4 py-3.5 md:px-5 md:py-3.5 select-text">
           <ViewErrorBoundary
@@ -13182,6 +9774,9 @@ export default function App() {
                 onOpenPlayer={handleOpenPlayer}
                 onLoadViewed={handleLoadViewed}
                 onRunQuickAction={handleQuickActionSimple}
+                wagePeriod={wagePeriod}
+                injuryCatalog={injuryCatalog.injuries}
+                onOpenInjuryDictionary={handleOpenInjuryDictionary}
                 dark={dark}
               />
             )}
@@ -13199,9 +9794,26 @@ export default function App() {
                 squad={squad}
                 loading={loadingSquad}
                 connected={isReady}
-                saveGuid={sessionSaveGuid || undefined}
+                saveGuid={currentSaveGuid || undefined}
                 currencySymbol={currencySymbol}
-                presets={presets}
+                wagePeriod={wagePeriod}
+                heightUnit={heightUnit}
+                injuryCatalog={injuryCatalog.injuries}
+                onOpenInjuryDictionary={handleOpenInjuryDictionary}
+                devSnapshots={presetsTemplates.devSnapshots}
+                gameDate={status?.gameDate}
+                autoSnapshotEnabled={autoSnapshotEnabled}
+                onToggleAutoSnapshot={setAutoSnapshotEnabled}
+                onCaptureSquadSnapshotNow={() => {
+                  void handleCaptureSquadSnapshotNow();
+                }}
+                capturingSquadSnapshot={capturingSquadSnapshot}
+                presets={presetsTemplates.presets}
+                customWeightProfile={activeWeightProfile}
+                onOpenRoleWeightEditor={() => setRoleWeightModalOpen(true)}
+                onOpenClub={(refKey, name, uid) => {
+                  void handleOpenRef(refKey, "club", name, uid);
+                }}
                 search={squadSearch}
                 onSearchChange={setSquadSearch}
                 tier={squadTier}
@@ -13264,14 +9876,18 @@ export default function App() {
                       ca: p.ca,
                       pa: p.pa,
                       isFemale: p.isFemale,
+                      age: p.age,
+                      isNewgen: p.isNewgen,
+                      condition: p.condition,
+                      sharpness: p.sharpness,
+                      fatigue: p.fatigue,
+                      morale: p.morale,
+                      isGoalkeeper: p.isGoalkeeper,
                     }))
                   );
                   setBulkStudioOpen(true);
                 }}
-                onOpenTemplateEditor={() => {
-                  setTemplateInitial(null);
-                  setTemplateModalOpen(true);
-                }}
+                onOpenTemplateEditor={handleOpenTemplateEditor}
                 dark={dark}
               />
             )}
@@ -13291,6 +9907,12 @@ export default function App() {
                 entityVaultMap={entityVaultMap}
                 entityFreezeMap={entityFreezeMap}
                 currencySymbol={currencySymbol}
+                wagePeriod={wagePeriod}
+                heightUnit={heightUnit}
+                weightUnit={weightUnit}
+                injuryCatalog={injuryCatalog.injuries}
+                onOpenInjuryDictionary={handleOpenInjuryDictionary}
+                squad={dashboardSquad}
                 onChangeField={handleChangeField}
                 onBatchChangeFields={handleBatchChangeFields}
                 onDiscardSingleDraft={handleDiscardSingleDraft}
@@ -13400,10 +10022,7 @@ export default function App() {
                 myClubName={status?.club?.name}
                 readOnlyMode={readOnlyMode}
                 onToast={pushToast}
-                onOpenTemplateFromEntity={(ent) => {
-                  setTemplateInitial(extractTemplateFromEntity(ent));
-                  setTemplateModalOpen(true);
-                }}
+                onOpenTemplateFromEntity={handleOpenTemplateFromEntity}
                 selectedBasketRefKeys={selectedBasket.refKeySet}
                 onToggleBasketPlayer={(p) => {
                   selectedBasket.togglePlayer({
@@ -13439,6 +10058,8 @@ export default function App() {
                     }
                   }
                 }}
+                customWeightProfile={activeWeightProfile}
+                onOpenRoleWeightEditor={() => setRoleWeightModalOpen(true)}
                 dark={dark}
               />
             )}
@@ -13449,7 +10070,12 @@ export default function App() {
                 connected={isReady}
                 saveGuid={sessionSaveGuid || undefined}
                 currencySymbol={currencySymbol}
-                presets={presets}
+                wagePeriod={wagePeriod}
+                gameDate={status?.gameDate}
+                readOnlyMode={readOnlyMode}
+                presets={presetsTemplates.presets}
+                customWeightProfile={activeWeightProfile}
+                onOpenRoleWeightEditor={() => setRoleWeightModalOpen(true)}
                 scanKind={scanKind}
                 onScanKindChange={setScanKind}
                 startIdx={scanStartIdx}
@@ -13475,10 +10101,7 @@ export default function App() {
                   setBulkStudioOverrideTargets(null);
                   setBulkStudioOpen(true);
                 }}
-                onOpenTemplateEditor={() => {
-                  setTemplateInitial(null);
-                  setTemplateModalOpen(true);
-                }}
+                onOpenTemplateEditor={handleOpenTemplateEditor}
                 onAddTargetsToBasket={(targets) => {
                   selectedBasket.addMany(
                     targets.map((t) => ({
@@ -13504,6 +10127,9 @@ export default function App() {
                       ca: t.ca,
                       pa: t.pa,
                       isFemale: t.isFemale,
+                      age: t.age,
+                      isNewgen: t.isNewgen,
+                      attrValues: t.attrValues,
                     }))
                   );
                   setBulkStudioOpen(true);
@@ -13522,9 +10148,17 @@ export default function App() {
                 onGlobalSearch={handleSearchComparePlayers}
                 scoutedPlayers={scanItems}
                 cacheVersion={compareCacheVersion}
+                currencySymbol={currencySymbol}
+                wagePeriod={wagePeriod}
+                heightUnit={heightUnit}
+                weightUnit={weightUnit}
+                onOpenRelatedEntity={handleOpenRef}
                 onOpenPlayer={handleOpenPlayer}
                 onCloneAttributes={handleCloneAttributes}
                 onToast={pushToast}
+                customWeightProfile={activeWeightProfile}
+                onOpenRoleWeightEditor={() => setRoleWeightModalOpen(true)}
+                squadPool={dashboardSquad}
                 dark={dark}
               />
             )}
@@ -13536,8 +10170,17 @@ export default function App() {
                 clubName={status?.club?.name}
                 squad={dashboardSquad}
                 bridgeVersion={status?.version}
+                currentGameDate={status?.gameDate}
+                currencySymbol={currencySymbol}
+                wagePeriod={wagePeriod}
+                customWeightProfile={activeWeightProfile}
+                onOpenRoleWeightEditor={() => setRoleWeightModalOpen(true)}
+                readOnlyMode={readOnlyMode}
                 onFetchTactics={handleFetchTactics}
                 onOpenEntity={(rk, nm) => handleOpenAnalyticsEntity(rk, nm, "person")}
+                onOpenRef={(refKey, name, uid) => {
+                  void handleOpenRef(refKey, "person", name, uid);
+                }}
                 renderAvatar={renderGameAvatar}
               />
             )}
@@ -13550,6 +10193,7 @@ export default function App() {
                 gameDate={status?.gameDate}
                 squad={dashboardSquad}
                 bridgeVersion={status?.version}
+                currencySymbol={currencySymbol}
                 onFetchDataHub={handleFetchDataHub}
                 onOpenEntity={handleOpenAnalyticsEntity}
                 renderAvatar={renderGameAvatar}
@@ -13579,6 +10223,10 @@ export default function App() {
                 gameDate={status?.gameDate}
                 scanItems={scanItems}
                 bridgeVersion={status?.version}
+                currencySymbol={currencySymbol}
+                wagePeriod={wagePeriod}
+                customWeightProfile={activeWeightProfile}
+                onOpenRoleWeightEditor={() => setRoleWeightModalOpen(true)}
                 onFetchBargains={handleFetchBargains}
                 onSearchExtendedDb={handleSearchExtendedDb}
                 onOpenEntity={handleOpenAnalyticsEntity}
@@ -13595,8 +10243,18 @@ export default function App() {
                 gameDate={status?.gameDate}
                 squad={dashboardSquad}
                 bridgeVersion={status?.version}
+                currencySymbol={currencySymbol}
+                wagePeriod={wagePeriod}
+                myClubUid={status?.club?.uid}
+                myClubRefKey={
+                  status?.club?.uid ? `c_${status.club.uid}` : undefined
+                }
+                myClubName={status?.club?.name}
                 onFetchFinances={handleFetchFinances}
                 onOpenEntity={handleOpenAnalyticsEntity}
+                onOpenClub={(refKey, name, uid) => {
+                  void handleOpenRef(refKey, "club", name, uid);
+                }}
                 onOpenClubEditor={() => handleNavigate("club")}
                 renderAvatar={renderGameAvatar}
               />
@@ -13647,6 +10305,24 @@ export default function App() {
                 onOpenPlayer={handleOpenOppositionPlayer}
                 onOpenClub={handleOpenOppositionClub}
                 onComparePlayer={handleCompareOppositionPlayer}
+              />
+            )}
+
+            {tab === "chronicle" && (
+              <CareerChronicleView
+                dark={dark}
+                connected={isReady}
+                saveGuid={currentSaveGuid}
+                gameDate={status?.gameDate}
+                clubName={status?.club?.name}
+                clubUid={status?.club?.uid}
+                managerName={status?.manager?.name}
+                squad={dashboardSquad}
+                clubBalance={status?.club?.balance}
+                transferBudget={status?.club?.transferBudget}
+                currencySymbol={currencySymbol}
+                wagePeriod={wagePeriod}
+                onToast={pushToast}
               />
             )}
 
@@ -13842,6 +10518,7 @@ export default function App() {
             open={bulkStudioOpen}
             dark={dark}
             targets={effectiveBulkTargets}
+            presets={presetsTemplates.presets}
             onClose={() => {
               setBulkStudioOpen(false);
               setBulkStudioOverrideTargets(null);
@@ -13914,19 +10591,9 @@ export default function App() {
             open={templateModalOpen}
             dark={dark}
             initialTemplate={templateInitial}
-            onClose={() => {
-              setTemplateModalOpen(false);
-              setTemplateInitial(null);
-            }}
+            onClose={handleCloseTemplateModal}
             onSave={(tpl) => {
-              upsertPlayerTemplate(tpl);
-              setTemplateModalOpen(false);
-              setTemplateInitial(null);
-              pushToast(
-                "Đã lưu Mẫu cầu thủ",
-                `"${tpl.name}" đã sẵn sàng trong Bulk Edit Studio`,
-                "success"
-              );
+              handleSaveTemplate(tpl);
             }}
             onSearchPlayers={async (q) => {
               const all = await handleGlobalSearch(q, { scope: "person" });
@@ -13939,6 +10606,50 @@ export default function App() {
                 return null;
               }
             }}
+          />
+        </Suspense>
+      )}
+
+      {/* Keyboard Shortcuts Help Modal */}
+      {shortcutsModalOpen && (
+        <Suspense fallback={null}>
+          <ShortcutsModal
+            open={shortcutsModalOpen}
+            onClose={() => setShortcutsModalOpen(false)}
+            dark={dark}
+          />
+        </Suspense>
+      )}
+
+      {/* RAM Injury Dictionary Modal */}
+      {injuryDictState.open && (
+        <Suspense fallback={null}>
+          <InjuryDictionaryModal
+            open={injuryDictState.open}
+            onClose={handleCloseInjuryDictionary}
+            injuries={injuryCatalog.injuries}
+            loading={injuryCatalog.loading}
+            onRefresh={() => {
+              void injuryCatalog.refresh();
+            }}
+            dark={dark}
+            initialQuery={injuryDictState.initialQuery}
+          />
+        </Suspense>
+      )}
+
+      {/* Custom Role Weighting Profile Editor Modal */}
+      {roleWeightModalOpen && (
+        <Suspense fallback={null}>
+          <RoleWeightEditorModal
+            open={roleWeightModalOpen}
+            onClose={() => setRoleWeightModalOpen(false)}
+            dark={dark}
+            profiles={customWeightProfiles}
+            activeProfileId={activeWeightProfileId}
+            onSelectProfile={handleSelectWeightProfile}
+            onSaveProfile={handleSaveWeightProfile}
+            onDeleteProfile={handleDeleteWeightProfile}
           />
         </Suspense>
       )}

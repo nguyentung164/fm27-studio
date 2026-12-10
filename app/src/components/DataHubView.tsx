@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Search,
   Share2,
+  SlidersHorizontal,
   Sparkles,
   Target,
   TrendingDown,
@@ -21,12 +22,14 @@ import {
 import type { RamDirectBatchEdit, SquadPlayer } from "../types";
 import { bridgeApi } from "../api";
 import { ClubCrest, GameAvatar } from "./GameAvatar";
+import { CustomScatterLab } from "./charts/CustomScatterLab";
 import {
   MultiSortChainBar,
   MultiSortToggleButton,
   SortHeaderIndicator,
 } from "./MultiSortBar";
 import { usePersistedMultiSort, type SortRule } from "../utils/tableSort";
+import { extractCurrencySymbol } from "../utils/text";
 import {
   buildFallbackDataHubFromSquad,
   classifyPositionLine,
@@ -54,6 +57,7 @@ export interface DataHubViewProps {
   gameDate?: string;
   squad: SquadPlayer[];
   bridgeVersion?: string;
+  currencySymbol?: string;
   onFetchDataHub: (force?: boolean) => Promise<DataHubResponse | null>;
   onOpenEntity: (refKey: string, name: string, kind?: "person" | "club") => void;
   renderAvatar?: (
@@ -65,9 +69,10 @@ export interface DataHubViewProps {
 
 type ShotFilterMode = "all" | "for" | "against" | "goals";
 type LineFilterMode = "ALL" | TacticalLine;
+type LocalDataHubSubTab = DataHubSubTab | "custom_scatter";
 
 const SUB_TABS: Array<{
-  id: DataHubSubTab;
+  id: LocalDataHubSubTab;
   label: string;
   shortLabel: string;
   icon: React.ComponentType<{ className?: string }>;
@@ -78,6 +83,12 @@ const SUB_TABS: Array<{
     label: "Hiệu suất Cầu thủ (xG / xA)",
     shortLabel: "xG / xA Cầu thủ",
     icon: Crosshair,
+  },
+  {
+    id: "custom_scatter",
+    label: "Xưởng Scatter X vs Y",
+    shortLabel: "Scatter X vs Y",
+    icon: SlidersHorizontal,
   },
   {
     id: "shot_heat",
@@ -191,11 +202,12 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
   gameDate,
   squad,
   bridgeVersion,
+  currencySymbol,
   onFetchDataHub,
   onOpenEntity,
   renderAvatar,
 }) => {
-  const [subTab, setSubTab] = useState<DataHubSubTab>("xg_table");
+  const [subTab, setSubTab] = useState<LocalDataHubSubTab>("xg_table");
   const [liveData, setLiveData] = useState<DataHubResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
@@ -637,6 +649,94 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
     return { points: outfield, axisMax };
   }, [data.playerAnalytics]);
 
+  const effectiveCurrencySymbol = useMemo(() => {
+    if (currencySymbol && currencySymbol.trim()) return currencySymbol;
+    for (const p of squad) {
+      if (typeof p.wage === "string" && p.wage.trim()) {
+        return extractCurrencySymbol(p.wage);
+      }
+    }
+    return "£";
+  }, [currencySymbol, squad]);
+
+  const customScatterPlayers = useMemo<Array<Record<string, unknown>>>(() => {
+    const squadByRef = new Map<string, SquadPlayer>();
+    const squadByUid = new Map<number, SquadPlayer>();
+    for (const sq of squad) {
+      if (sq.refKey) squadByRef.set(sq.refKey, sq);
+      if (sq.uid > 0) squadByUid.set(sq.uid, sq);
+    }
+
+    const seenRefs = new Set<string>();
+    const seenUids = new Set<number>();
+    const merged: Array<Record<string, unknown>> = [];
+
+    for (const p of data.playerAnalytics) {
+      const sq =
+        (p.refKey ? squadByRef.get(p.refKey) : undefined) ??
+        (p.uid > 0 ? squadByUid.get(p.uid) : undefined);
+      const refKey = p.refKey || sq?.refKey || (p.uid > 0 ? `person:${p.uid}` : "");
+      if (refKey) seenRefs.add(refKey);
+      if (p.uid > 0) seenUids.add(p.uid);
+
+      const pos = p.position || sq?.position || "";
+      const isGoalkeeper =
+        sq?.isGoalkeeper ?? classifyPositionLine(pos) === "GK";
+      const mins =
+        p.minutes > 0 ? p.minutes : p.appearances > 0 ? p.appearances * 75 : 0;
+      const tackles =
+        mins > 0 ? Math.round((p.tacklesPer90 * mins) / 90) : 0;
+      const interceptions =
+        mins > 0 ? Math.round((p.interceptionsPer90 * mins) / 90) : 0;
+
+      merged.push({
+        refKey,
+        uid: p.uid > 0 ? p.uid : sq?.uid,
+        name: p.name || sq?.name || "",
+        position: pos,
+        isGoalkeeper,
+        ca: p.ca > 0 ? p.ca : (sq?.ca ?? 0),
+        pa: sq?.pa ?? 0,
+        age: sq?.age,
+        wage: sq?.wage,
+        appearances: p.appearances,
+        minutes: mins,
+        goals: p.goals,
+        xg: p.xg,
+        assists: p.assists,
+        xa: p.xa,
+        shots: p.shots,
+        keyPasses: p.keyPasses,
+        tackles,
+        interceptions,
+        tacklesPer90: p.tacklesPer90,
+        interceptionsPer90: p.interceptionsPer90,
+        passPct: p.passCompletionPct,
+        passCompletionPct: p.passCompletionPct,
+        avgRating: p.avgRating,
+      });
+    }
+
+    // Include remaining squad players (e.g., pre-season raw mode) so CA/PA/Age/Wage presets always work
+    for (const sq of squad) {
+      if (sq.refKey && seenRefs.has(sq.refKey)) continue;
+      if (sq.uid > 0 && seenUids.has(sq.uid)) continue;
+      merged.push({
+        refKey: sq.refKey,
+        uid: sq.uid,
+        name: sq.name,
+        position: sq.position || "",
+        isGoalkeeper: sq.isGoalkeeper ?? classifyPositionLine(sq.position || "") === "GK",
+        ca: sq.ca,
+        pa: sq.pa,
+        age: sq.age,
+        wage: sq.wage,
+      });
+    }
+
+    return merged;
+  }, [data.playerAnalytics, squad]);
+
   return (
     <div className="space-y-4 pb-6 animate-enter">
       {/* ==================== Hero Header ==================== */}
@@ -757,7 +857,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
           </div>
         )}
 
-        {/* 4 Sub-Tab Pills */}
+        {/* 5 Sub-Tab Pills */}
         <div className="mt-4 surface-well p-1.5 rounded-2xl flex flex-wrap gap-1.5">
           {SUB_TABS.map((tab) => {
             const Icon = tab.icon;
@@ -2801,6 +2901,18 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* ==================== SUB-TAB 5: XƯỞNG SCATTER X VS Y ==================== */}
+      {subTab === "custom_scatter" && (
+        <div className="space-y-4">
+          <CustomScatterLab
+            players={customScatterPlayers}
+            dark={dark}
+            currencySymbol={effectiveCurrencySymbol}
+            onOpenPlayer={(refKey, name) => onOpenEntity(refKey, name, "person")}
+          />
         </div>
       )}
     </div>

@@ -14,6 +14,7 @@ export type NavTab =
   | "database"
   | "compare"
   | "opposition"
+  | "chronicle"
   | "vault"
   | "freeze"
   | "actions";
@@ -181,6 +182,7 @@ export interface SquadPlayer {
   isGoalkeeper?: boolean;
   isNewgen?: boolean;
   isFemale?: boolean;
+  languages?: SpokenLanguageItem[];
 }
 
 export interface TeamSummary {
@@ -379,6 +381,7 @@ export interface ScanItem {
   isFemale?: boolean;
   isNewgen?: boolean;
   attrValues?: Record<string, number>;
+  languages?: SpokenLanguageItem[];
 }
 
 export type DatabaseScanItem = ScanItem;
@@ -539,6 +542,10 @@ export interface FreezeRule {
   lastEnforcedAt?: string;
 }
 
+export type WagePeriod = "weekly" | "monthly" | "yearly";
+export type HeightUnit = "cm" | "ft";
+export type WeightUnit = "kg" | "lbs";
+
 export interface AppSettings {
   dark: boolean;
   accent: ThemeAccent;
@@ -547,6 +554,10 @@ export interface AppSettings {
   freezeIntervalSec: number;
   readOnlyMode?: boolean;
   ramWritesDisabled?: boolean;
+  wagePeriod?: WagePeriod;
+  heightUnit?: HeightUnit;
+  weightUnit?: WeightUnit;
+  autoSnapshotEnabled?: boolean;
 }
 
 export interface SetFieldResponse {
@@ -656,6 +667,16 @@ export interface TableRowMutationRequest {
   recordRefKey?: string;
   dbTableType?: number;
   dbIndex?: number;
+}
+
+export interface TableRowMutationResult {
+  ok: boolean;
+  op?: TableRowOp | string;
+  tableId?: string;
+  beforeRowCount?: number;
+  rowCount?: number;
+  code?: string;
+  error?: string;
 }
 
 export interface DbSearchResult {
@@ -1553,4 +1574,326 @@ export interface RamClubTeamActionResponse {
   injuriesCleared?: boolean;
   teamDbIndex?: number;
   error?: string;
+}
+
+export interface SpokenLanguageItem {
+  dbIndex: number;
+  uid: number;
+  name: string;
+  refKey: string;
+  proficiency: number;
+  cannotSpeak: boolean;
+}
+
+export interface RamLanguageEntry {
+  dbIndex: number;
+  uid: number;
+  name: string;
+  refKey: string;
+}
+
+export interface RamLanguagesResponse {
+  ok: boolean;
+  source?: string;
+  count: number;
+  languages: RamLanguageEntry[];
+  error?: string;
+}
+
+export interface RamPersonLanguagesItem {
+  uid: number;
+  dbIndex: number;
+  refKey: string;
+  primaryLanguageIndex: number;
+  primaryLanguageName: string;
+  languages: SpokenLanguageItem[];
+  error?: string;
+}
+
+export interface RamPersonLanguagesResponse {
+  ok: boolean;
+  source?: string;
+  count: number;
+  elapsedMs?: number;
+  items: RamPersonLanguagesItem[];
+  error?: string;
+}
+
+export interface BulkAddLanguageRequest {
+  refKeys: string[];
+  languageRefKey?: string;
+  languageDbIndex?: number;
+  proficiency?: number;
+}
+
+export interface BulkAddLanguageResultItem {
+  refKey: string;
+  name?: string;
+  status: "added" | "skipped" | "failed" | string;
+  reason?: string;
+  error?: string;
+}
+
+export interface BulkAddLanguageResponse {
+  ok: boolean;
+  languageRefKey?: string;
+  languageDbIndex?: number;
+  proficiency?: number;
+  total: number;
+  added: number;
+  skipped: number;
+  failed: number;
+  cancelled?: boolean;
+  elapsedMs?: number;
+  results: BulkAddLanguageResultItem[];
+  code?: string;
+  error?: string;
+}
+
+export interface RamInjuryEntry {
+  dbIndex: number;
+  uid: number;
+  name: string;
+  shortName?: string;
+  minDays?: number;
+  extraDays?: number;
+  maxDays?: number;
+  category?: number;
+  seriousness?: number;
+  severity?: number;
+  contagious?: boolean;
+  isRecurring?: boolean;
+  refKey: string;
+}
+
+export interface RamInjuriesResponse {
+  ok: boolean;
+  source?: string;
+  elapsedMs?: number;
+  count: number;
+  injuries: RamInjuryEntry[];
+  error?: string;
+}
+
+export interface RamClubFinancesResponse {
+  ok: boolean;
+  source?: string;
+  clubUid?: number;
+  clubDbIndex?: number;
+  elapsedMs?: number;
+  balance?: number;
+  transferBudget?: number;
+  wageBudget?: number;
+  sugarDaddy?: number;
+  transferEmbargoType?: number;
+  inAdministration?: boolean;
+  avgTicketPrice?: number;
+  avgSeasonTicketPrice?: number;
+  corporateFacilities?: number;
+  trainingFacilities?: number;
+  youthFacilities?: number;
+  juniorCoaching?: number;
+  youthRecruitment?: number;
+  youthImportance?: number;
+  clubMorale?: number;
+  seasonTicketHolders?: number;
+  socialMediaFollowers?: number;
+  avgAttendance?: number;
+  minAttendance?: number;
+  maxAttendance?: number;
+  worldReputation?: number;
+  reputation?: number;
+  error?: string;
+}
+
+export interface RamPersonContractSnapshot {
+  contractKind?: string;
+  clubUid?: number;
+  clubDbIndex?: number;
+  clubRefKey?: string;
+  weeklyWage?: number;
+  annualWage?: number;
+  isRolling?: boolean;
+  startDateIso?: string;
+  expiryDateIso?: string;
+  transferType?: number;
+  squadNumber?: number | null;
+  job?: number | null;
+  squadStatus?: number | null;
+  bonusCount?: number | null;
+  clauseCount?: number | null;
+  [key: string]: unknown;
+}
+
+export interface RamPersonRelationshipEntry {
+  targetKind?: number;
+  relationshipType?: number;
+  entityKind?: string;
+  targetDbIndex?: number;
+  targetUid?: number;
+  targetRefKey?: string;
+  [key: string]: unknown;
+}
+
+export interface RamPersonIntelResponse {
+  ok: boolean;
+  source?: string;
+  uid?: number;
+  dbIndex?: number;
+  refKey?: string;
+  ramClass?: string;
+  isNewgen?: boolean;
+  elapsedMs?: number;
+  primaryLanguageName?: string;
+  languages?: SpokenLanguageItem[];
+  extended?: Record<string, unknown>;
+  contract?: RamPersonContractSnapshot | null;
+  secondaryContract?: RamPersonContractSnapshot | null;
+  relationships?: {
+    count: number;
+    entries: RamPersonRelationshipEntry[];
+  };
+  error?: string;
+}
+
+// ---------------------------------------------------------------------------
+// FM27 Studio v7.2 — Pro Analytics, Custom Weights, Saved Scout & Chronicle
+// ---------------------------------------------------------------------------
+
+export type StudioStoreName =
+  | "chronicle.json"
+  | "scout_filters.json"
+  | "role_weights.json";
+
+export interface CustomWeightProfile {
+  id: string;
+  name: string;
+  description?: string;
+  positionGroup: "ALL" | "GK" | "DEF" | "MID" | "ATT";
+  /** Attribute key (e.g. "pace", "acceleration", "passing") -> weight 0..5 */
+  weights: Record<string, number>;
+  updatedAt: string;
+}
+
+export type ScoutRuleField =
+  | "age"
+  | "ca"
+  | "pa"
+  | "headroom"
+  | "wage"
+  | "metaScore"
+  | "position"
+  | "nationality"
+  | "club"
+  | "isNewgen"
+  | "contractMonths"
+  | "attr";
+
+export type ScoutRuleOp =
+  | "gte"
+  | "lte"
+  | "eq"
+  | "neq"
+  | "contains"
+  | "is_true"
+  | "is_false";
+
+export interface ScoutQueryRule {
+  id: string;
+  field: ScoutRuleField;
+  attrKey?: string;
+  op: ScoutRuleOp;
+  value: string;
+}
+
+export interface ScoutQueryGroup {
+  logic: "AND" | "OR";
+  rules: ScoutQueryRule[];
+}
+
+export interface SavedScoutFilter {
+  id: string;
+  name: string;
+  description?: string;
+  createdAt: string;
+  updatedAt: string;
+  /** Standard ScoutFilters snapshot (nullable/partial for forward compatibility) */
+  baseFilters?: Record<string, unknown>;
+  /** Optional custom AND/OR rule group evaluated on scan results */
+  queryGroup?: ScoutQueryGroup;
+  /** Optional relationship filter (e.g. likes user's club or manager UID) */
+  favorsClubUid?: number;
+  favorsPersonUid?: number;
+}
+
+export interface SeasonArchiveTopPlayer {
+  uid: number;
+  refKey: string;
+  name: string;
+  position: string;
+  age?: number;
+  ca: number;
+  pa: number;
+  goals?: number;
+  assists?: number;
+  avgRating?: number;
+}
+
+export interface SeasonArchiveRecord {
+  id: string;
+  saveGuid: number;
+  seasonLabel: string;
+  capturedDate: string;
+  capturedAt: string;
+  clubName: string;
+  clubUid?: number;
+  managerName?: string;
+  squadCount: number;
+  avgCa: number;
+  avgPa: number;
+  avgAge: number;
+  totalWeeklyWage?: number;
+  clubBalance?: number;
+  transferBudget?: number;
+  leaguePosition?: string;
+  topPlayers: SeasonArchiveTopPlayer[];
+  notes?: string;
+}
+
+export interface TrophyEntry {
+  id: string;
+  saveGuid: number;
+  seasonLabel: string;
+  competitionName: string;
+  clubName: string;
+  tier: "continental" | "domestic_league" | "domestic_cup" | "super_cup" | "international" | "other";
+  wonDate?: string;
+  notes?: string;
+}
+
+export interface SaveDiaryEntry {
+  id: string;
+  saveGuid: number;
+  gameDate: string;
+  createdAt: string;
+  title: string;
+  category: "milestone" | "transfer" | "tactics" | "youth" | "match" | "note";
+  body: string;
+}
+
+export interface SaveChallengeItem {
+  id: string;
+  saveGuid: number;
+  templateId: string;
+  title: string;
+  description: string;
+  completed: boolean;
+  completedDate?: string;
+}
+
+export interface CareerChronicleStore {
+  seasons: SeasonArchiveRecord[];
+  trophies: TrophyEntry[];
+  diary: SaveDiaryEntry[];
+  challenges: SaveChallengeItem[];
 }

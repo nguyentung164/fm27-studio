@@ -4,28 +4,38 @@ import {
   AlertTriangle,
   ArrowLeftRight,
   ArrowUpRight,
+  BarChart3,
   Check,
   ChevronDown,
   Copy,
+  Flame,
   Globe,
   Layers,
   Loader2,
   RefreshCw,
   Scale,
   Search,
+  SlidersHorizontal,
   Sparkles,
+  TrendingUp,
   User,
   Users,
   X,
+  Zap,
 } from "lucide-react";
 import { bridgeApi } from "../api";
 import type {
+  CustomWeightProfile,
+  EntityKind,
   EntityResponse,
   FieldItem,
   GlobalSearchResult,
+  HeightUnit,
   ScanItem,
   SquadPlayer,
   ToastMsg,
+  WagePeriod,
+  WeightUnit,
 } from "../types";
 import {
   classifyEditorTab,
@@ -36,7 +46,17 @@ import {
   isCorePlayerAttr20,
   isGoalkeeperEntity,
 } from "../utils/fieldMeta";
-import { cleanPathLabel, matchesQuery, normalizeSearch } from "../utils/text";
+import {
+  cleanPathLabel,
+  extractCurrencySymbol,
+  matchesQuery,
+  normalizeSearch,
+} from "../utils/text";
+import {
+  formatHeightByUnit,
+  formatWageByPeriod,
+  formatWeightByUnit,
+} from "../utils/displayUnits";
 import {
   getWomenBadgeClass,
   inferIsWomenEntity,
@@ -48,7 +68,21 @@ import {
   AttributePizzaChart,
   computePizzaData,
 } from "./charts/AttributePizzaChart";
+import { PercentileProfileCard } from "./charts/PercentileProfileCard";
 import { GameAvatar } from "./GameAvatar";
+import { PeakCaProjectionCard } from "./entity/PeakCaProjectionCard";
+import { PersonIntelCard } from "./entity/PersonIntelCard";
+import {
+  computePlayerPercentileProfile,
+  parseWageNumeric,
+  resolvePercentilePeers,
+  type PercentilePlayerInput,
+} from "../utils/customAnalytics";
+import {
+  computePlayerMetaScore,
+  extractNumericAttrsFromFields,
+  getMetaVerdictBadgeClass,
+} from "../utils/metaScore";
 
 export interface CompareViewProps {
   squad: SquadPlayer[];
@@ -66,6 +100,19 @@ export interface CompareViewProps {
   onGlobalSearch?: (query: string) => Promise<GlobalSearchResult[]>;
   scoutedPlayers?: ScanItem[];
   cacheVersion?: number;
+  currencySymbol?: string;
+  wagePeriod?: WagePeriod;
+  heightUnit?: HeightUnit;
+  weightUnit?: WeightUnit;
+  onOpenRelatedEntity?: (
+    refKey: string,
+    kind: EntityKind,
+    name: string,
+    uid?: number
+  ) => void;
+  customWeightProfile?: CustomWeightProfile | null;
+  onOpenRoleWeightEditor?: () => void;
+  squadPool?: SquadPlayer[];
 }
 
 type CompareCategory = "core" | "hidden" | "positions" | "fitness" | "diff";
@@ -209,7 +256,38 @@ function inferMaxScale(f: FieldItem, a: number, b: number): number {
   return Math.max(20, Math.abs(a), Math.abs(b));
 }
 
-function formatNumericVal(v: number, f: FieldItem): string {
+interface CompareDisplayUnits {
+  wagePeriod: WagePeriod;
+  heightUnit: HeightUnit;
+  weightUnit: WeightUnit;
+  currencySymbol: string;
+}
+
+function formatNumericVal(
+  v: number,
+  f: FieldItem,
+  units?: CompareDisplayUnits
+): string {
+  if (units) {
+    if (f.semanticType === "wage") {
+      const formatted = formatWageByPeriod(
+        v,
+        units.currencySymbol,
+        units.wagePeriod
+      );
+      if (formatted) return formatted;
+    }
+    if (f.semanticType === "measurement") {
+      const unitLower = (f.unit || "").toLowerCase();
+      const normName = normalizeSearch(f.name);
+      if (unitLower === "cm" || /\b(chieu cao|height)\b/i.test(normName)) {
+        return formatHeightByUnit(v, units.heightUnit);
+      }
+      if (unitLower === "kg" || /\b(can nang|weight)\b/i.test(normName)) {
+        return formatWeightByUnit(v, units.weightUnit);
+      }
+    }
+  }
   if (Math.abs(v) >= 1000) return v.toLocaleString("en-US");
   if (f.semanticType === "percentage") return `${v}%`;
   return String(v);
@@ -221,9 +299,81 @@ function formatDeltaNum(n: number): string {
   return Number.isInteger(abs) ? String(abs) : abs.toFixed(1);
 }
 
+function extractEntityWeightKg(entity: EntityResponse | null): number {
+  if (!entity) return 0;
+  for (const f of entity.fields) {
+    const isWeight =
+      (f.semanticType === "measurement" &&
+        (f.unit || "").toLowerCase() === "kg") ||
+      /\b(can nang|weight)\b/i.test(normalizeSearch(f.name));
+    if (!isWeight) continue;
+    const n = Number(f.value);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return 0;
+}
+
+function extractEntityWeeklyWage(
+  entity: EntityResponse | null,
+  fallbackWage?: string | number
+): string | number | undefined {
+  if (entity) {
+    for (const f of entity.fields) {
+      const norm = normalizeSearch(f.name);
+      if (
+        f.semanticType === "wage" ||
+        /^(luong|muc luong|luong tuan|luong co ban|wage|weekly wage|salary)$/i.test(
+          norm
+        )
+      ) {
+        const raw = f.value?.trim() || f.displayValue?.trim();
+        if (raw) return raw;
+      }
+    }
+  }
+  return fallbackWage;
+}
+
+function extractEntityAge(
+  entity: EntityResponse | null,
+  fallbackAge?: number
+): number | undefined {
+  if (
+    typeof fallbackAge === "number" &&
+    Number.isFinite(fallbackAge) &&
+    fallbackAge > 0
+  ) {
+    return Math.round(fallbackAge);
+  }
+  if (!entity) return undefined;
+  for (const f of entity.fields) {
+    const norm = normalizeSearch(f.name);
+    if (/^(age|tuoi)$/i.test(norm)) {
+      const val = Number(f.value);
+      if (Number.isFinite(val) && val >= 14 && val <= 60) {
+        return Math.round(val);
+      }
+    }
+  }
+  return undefined;
+}
+
+function toCleanAttrRecord(
+  attrs: Partial<Record<string, number>>
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(attrs)) {
+    if (typeof v === "number" && Number.isFinite(v)) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
 function buildComparisonRows(
   entityA: EntityResponse,
-  entityB: EntityResponse
+  entityB: EntityResponse,
+  units?: CompareDisplayUnits
 ): CompareRow[] {
   const isGkA = isGoalkeeperEntity(entityA);
 
@@ -292,13 +442,13 @@ function buildComparisonRows(
       displayA: isPaField
         ? paBadgeA?.isDynamic
           ? String(rawValA)
-          : paBadgeA?.label ?? formatNumericVal(rawValA, fa)
-        : formatNumericVal(rawValA, fa),
+          : paBadgeA?.label ?? formatNumericVal(rawValA, fa, units)
+        : formatNumericVal(rawValA, fa, units),
       displayB: isPaField
         ? paBadgeB?.isDynamic
           ? String(rawValB)
-          : paBadgeB?.label ?? formatNumericVal(rawValB, fb)
-        : formatNumericVal(rawValB, fb),
+          : paBadgeB?.label ?? formatNumericVal(rawValB, fb, units)
+        : formatNumericVal(rawValB, fb, units),
       subDisplayA: paBadgeA?.isDynamic ? paBadgeA.rangeText : undefined,
       subDisplayB: paBadgeB?.isDynamic ? paBadgeB.rangeText : undefined,
       tooltipA: paBadgeA?.isDynamic ? `PA động ${paBadgeA.label}` : undefined,
@@ -378,6 +528,7 @@ function scanItemToComparePlayer(
     position: item.position ?? "",
     age: item.age,
     nationality: item.nationality,
+    wage: item.wage,
     clubName: item.clubName,
     isFemale: item.isFemale,
   };
@@ -1016,7 +1167,21 @@ export const CompareView: React.FC<CompareViewProps> = ({
   onGlobalSearch,
   scoutedPlayers = [],
   cacheVersion,
+  currencySymbol,
+  wagePeriod,
+  heightUnit,
+  weightUnit,
+  onOpenRelatedEntity,
+  customWeightProfile = null,
+  onOpenRoleWeightEditor,
+  squadPool,
 }) => {
+  const activeWagePeriod: WagePeriod = wagePeriod ?? "weekly";
+  const activeHeightUnit: HeightUnit = heightUnit ?? "cm";
+  const activeWeightUnit: WeightUnit = weightUnit ?? "kg";
+  const [showRamIntel, setShowRamIntel] = useState(true);
+  const [showPeakProjection, setShowPeakProjection] = useState(true);
+  const [showPercentiles, setShowPercentiles] = useState(true);
   const [externalPlayers, setExternalPlayers] = useState<
     Array<SquadPlayer & { clubName?: string }>
   >([]);
@@ -1569,13 +1734,240 @@ export const CompareView: React.FC<CompareViewProps> = ({
     [entityB, radarRole, pizzaCohort]
   );
 
+  const effectiveCurrencySymbol = useMemo(() => {
+    if (currencySymbol && currencySymbol.trim()) return currencySymbol;
+    const rawA = typeof playerA?.wage === "string" ? playerA.wage : "";
+    if (rawA) return extractCurrencySymbol(rawA);
+    const rawB = typeof playerB?.wage === "string" ? playerB.wage : "";
+    if (rawB) return extractCurrencySymbol(rawB);
+    return "£";
+  }, [currencySymbol, playerA?.wage, playerB?.wage]);
+
+  const displayUnits = useMemo<CompareDisplayUnits>(
+    () => ({
+      wagePeriod: activeWagePeriod,
+      heightUnit: activeHeightUnit,
+      weightUnit: activeWeightUnit,
+      currencySymbol: effectiveCurrencySymbol,
+    }),
+    [activeWagePeriod, activeHeightUnit, activeWeightUnit, effectiveCurrencySymbol]
+  );
+
   const avgA = useMemo(() => computeCoreAverage(entityA), [entityA]);
   const avgB = useMemo(() => computeCoreAverage(entityB), [entityB]);
 
+  const attrsA = useMemo(
+    () => (entityA ? extractNumericAttrsFromFields(entityA.fields) : {}),
+    [entityA]
+  );
+  const attrsB = useMemo(
+    () => (entityB ? extractNumericAttrsFromFields(entityB.fields) : {}),
+    [entityB]
+  );
+
+  const resolvedCaA = entityA?.ca ?? playerA?.ca ?? 0;
+  const resolvedPaA = entityA?.pa ?? playerA?.pa ?? 0;
+  const resolvedAgeA = useMemo(
+    () => extractEntityAge(entityA, playerA?.age),
+    [entityA, playerA?.age]
+  );
+  const resolvedPosA = useMemo(
+    () =>
+      isGkA
+        ? "Thủ môn"
+        : inferEntityPosition(entityA, playerA?.position) || "Cầu thủ sân",
+    [isGkA, entityA, playerA?.position]
+  );
+  const resolvedWageRawA = useMemo(
+    () => extractEntityWeeklyWage(entityA, playerA?.wage),
+    [entityA, playerA?.wage]
+  );
+  const resolvedWageNumA = useMemo(
+    () => parseWageNumeric(resolvedWageRawA) ?? undefined,
+    [resolvedWageRawA]
+  );
+
+  const resolvedCaB = entityB?.ca ?? playerB?.ca ?? 0;
+  const resolvedPaB = entityB?.pa ?? playerB?.pa ?? 0;
+  const resolvedAgeB = useMemo(
+    () => extractEntityAge(entityB, playerB?.age),
+    [entityB, playerB?.age]
+  );
+  const resolvedPosB = useMemo(
+    () =>
+      isGkB
+        ? "Thủ môn"
+        : inferEntityPosition(entityB, playerB?.position) || "Cầu thủ sân",
+    [isGkB, entityB, playerB?.position]
+  );
+  const resolvedWageRawB = useMemo(
+    () => extractEntityWeeklyWage(entityB, playerB?.wage),
+    [entityB, playerB?.wage]
+  );
+  const resolvedWageNumB = useMemo(
+    () => parseWageNumeric(resolvedWageRawB) ?? undefined,
+    [resolvedWageRawB]
+  );
+
+  const metaA = useMemo(
+    () =>
+      entityA
+        ? computePlayerMetaScore(
+            {
+              ca: resolvedCaA,
+              pa: resolvedPaA,
+              age: resolvedAgeA,
+              position: resolvedPosA,
+              isGoalkeeper: isGkA,
+              attrs: attrsA,
+            },
+            customWeightProfile
+          )
+        : null,
+    [
+      entityA,
+      resolvedCaA,
+      resolvedPaA,
+      resolvedAgeA,
+      resolvedPosA,
+      isGkA,
+      attrsA,
+      customWeightProfile,
+    ]
+  );
+
+  const metaB = useMemo(
+    () =>
+      entityB
+        ? computePlayerMetaScore(
+            {
+              ca: resolvedCaB,
+              pa: resolvedPaB,
+              age: resolvedAgeB,
+              position: resolvedPosB,
+              isGoalkeeper: isGkB,
+              attrs: attrsB,
+            },
+            customWeightProfile
+          )
+        : null,
+    [
+      entityB,
+      resolvedCaB,
+      resolvedPaB,
+      resolvedAgeB,
+      resolvedPosB,
+      isGkB,
+      attrsB,
+      customWeightProfile,
+    ]
+  );
+
+  const effectivePercentilePool = useMemo(
+    () => squadPool ?? squad,
+    [squadPool, squad]
+  );
+
+  const percentileComparison = useMemo(() => {
+    if (!entityA || !entityB || effectivePercentilePool.length < 4) {
+      return null;
+    }
+
+    const scoutAttrByRef = new Map<string, Record<string, number>>();
+    const scoutAttrByUid = new Map<number, Record<string, number>>();
+    for (const item of scoutedPlayers ?? []) {
+      if (!item.attrValues) continue;
+      if (item.refKey) scoutAttrByRef.set(item.refKey, item.attrValues);
+      if (item.uid > 0) scoutAttrByUid.set(item.uid, item.attrValues);
+    }
+
+    const cleanAttrsA = toCleanAttrRecord(attrsA);
+    const cleanAttrsB = toCleanAttrRecord(attrsB);
+
+    const peerInputs: PercentilePlayerInput[] = effectivePercentilePool.map(
+      (p) => {
+        const isA =
+          p.refKey === entityA.refKey || (p.uid > 0 && p.uid === entityA.uid);
+        const isB =
+          p.refKey === entityB.refKey || (p.uid > 0 && p.uid === entityB.uid);
+        const scoutAttrs =
+          (p.refKey ? scoutAttrByRef.get(p.refKey) : undefined) ??
+          (p.uid > 0 ? scoutAttrByUid.get(p.uid) : undefined);
+
+        return {
+          uid: p.uid,
+          refKey: p.refKey,
+          ca: p.ca,
+          pa: p.pa,
+          age: p.age,
+          position: p.position,
+          isGoalkeeper: p.isGoalkeeper,
+          wage: p.wage,
+          attrs: isA ? cleanAttrsA : isB ? cleanAttrsB : undefined,
+          attrValues: scoutAttrs,
+        };
+      }
+    );
+
+    const targetA: PercentilePlayerInput = {
+      uid: entityA.uid,
+      refKey: entityA.refKey,
+      ca: resolvedCaA,
+      pa: resolvedPaA,
+      age: resolvedAgeA,
+      position: resolvedPosA,
+      isGoalkeeper: isGkA,
+      wage: resolvedWageRawA,
+      attrs: cleanAttrsA,
+    };
+    const targetB: PercentilePlayerInput = {
+      uid: entityB.uid,
+      refKey: entityB.refKey,
+      ca: resolvedCaB,
+      pa: resolvedPaB,
+      age: resolvedAgeB,
+      position: resolvedPosB,
+      isGoalkeeper: isGkB,
+      wage: resolvedWageRawB,
+      attrs: cleanAttrsB,
+    };
+
+    const peersInfoA = resolvePercentilePeers(targetA, peerInputs);
+    const peersInfoB = resolvePercentilePeers(targetB, peerInputs);
+
+    return {
+      metricsA: computePlayerPercentileProfile(targetA, peerInputs),
+      poolLabelA: peersInfoA.poolLabel,
+      poolSizeA: peersInfoA.peers.length,
+      metricsB: computePlayerPercentileProfile(targetB, peerInputs),
+      poolLabelB: peersInfoB.poolLabel,
+      poolSizeB: peersInfoB.peers.length,
+    };
+  }, [
+    entityA,
+    entityB,
+    effectivePercentilePool,
+    scoutedPlayers,
+    attrsA,
+    attrsB,
+    resolvedCaA,
+    resolvedPaA,
+    resolvedAgeA,
+    resolvedPosA,
+    isGkA,
+    resolvedWageRawA,
+    resolvedCaB,
+    resolvedPaB,
+    resolvedAgeB,
+    resolvedPosB,
+    isGkB,
+    resolvedWageRawB,
+  ]);
+
   const allCompareRows = useMemo(() => {
     if (!entityA || !entityB) return [];
-    return buildComparisonRows(entityA, entityB);
-  }, [entityA, entityB]);
+    return buildComparisonRows(entityA, entityB, displayUnits);
+  }, [entityA, entityB, displayUnits]);
 
   const tabCounts = useMemo(() => {
     const counts: Record<CompareCategory, number> = {
@@ -1747,6 +2139,12 @@ export const CompareView: React.FC<CompareViewProps> = ({
 
   const caA = entityA?.ca ?? playerA?.ca ?? 0;
   const heightA = entityA?.height ?? playerA?.height ?? 0;
+  const weightA = extractEntityWeightKg(entityA);
+  const wageDisplayA = formatWageByPeriod(
+    extractEntityWeeklyWage(entityA, playerA?.wage),
+    effectiveCurrencySymbol,
+    activeWagePeriod
+  );
   const posA = isGkA
     ? "Thủ môn"
     : inferEntityPosition(entityA, playerA?.position) || "Cầu thủ sân";
@@ -1754,6 +2152,12 @@ export const CompareView: React.FC<CompareViewProps> = ({
 
   const caB = entityB?.ca ?? playerB?.ca ?? 0;
   const heightB = entityB?.height ?? playerB?.height ?? 0;
+  const weightB = extractEntityWeightKg(entityB);
+  const wageDisplayB = formatWageByPeriod(
+    extractEntityWeeklyWage(entityB, playerB?.wage),
+    effectiveCurrencySymbol,
+    activeWagePeriod
+  );
   const posB = isGkB
     ? "Thủ môn"
     : inferEntityPosition(entityB, playerB?.position) || "Cầu thủ sân";
@@ -1981,7 +2385,23 @@ export const CompareView: React.FC<CompareViewProps> = ({
                       <>
                         <span className="ink-muted opacity-45">·</span>
                         <span className="font-mono-code ink-secondary tabular-nums">
-                          {heightA} cm
+                          {formatHeightByUnit(heightA, activeHeightUnit)}
+                        </span>
+                      </>
+                    )}
+                    {weightA > 0 && (
+                      <>
+                        <span className="ink-muted opacity-45">·</span>
+                        <span className="font-mono-code ink-secondary tabular-nums">
+                          {formatWeightByUnit(weightA, activeWeightUnit)}
+                        </span>
+                      </>
+                    )}
+                    {wageDisplayA && (
+                      <>
+                        <span className="ink-muted opacity-45">·</span>
+                        <span className="font-mono-code ink-secondary tabular-nums">
+                          {wageDisplayA}
                         </span>
                       </>
                     )}
@@ -2055,11 +2475,27 @@ export const CompareView: React.FC<CompareViewProps> = ({
                         </span>
                       </>
                     )}
+                    {wageDisplayB && (
+                      <>
+                        <span className="ink-muted opacity-45">·</span>
+                        <span className="font-mono-code ink-secondary tabular-nums">
+                          {wageDisplayB}
+                        </span>
+                      </>
+                    )}
+                    {weightB > 0 && (
+                      <>
+                        <span className="ink-muted opacity-45">·</span>
+                        <span className="font-mono-code ink-secondary tabular-nums">
+                          {formatWeightByUnit(weightB, activeWeightUnit)}
+                        </span>
+                      </>
+                    )}
                     {heightB > 0 && (
                       <>
                         <span className="ink-muted opacity-45">·</span>
                         <span className="font-mono-code ink-secondary tabular-nums">
-                          {heightB} cm
+                          {formatHeightByUnit(heightB, activeHeightUnit)}
                         </span>
                       </>
                     )}
@@ -2614,6 +3050,552 @@ export const CompareView: React.FC<CompareViewProps> = ({
           </div>
         )}
       </div>
+
+      {/* FM-Arena Meta Score & Hiệu suất CA Strip */}
+      {!isLoadingEither && entityA && entityB && metaA && metaB && (() => {
+        const useCustom = Boolean(
+          customWeightProfile &&
+            metaA.customScore !== undefined &&
+            metaB.customScore !== undefined
+        );
+        const primaryA = useCustom ? (metaA.customScore ?? metaA.metaScore) : metaA.metaScore;
+        const primaryB = useCustom ? (metaB.customScore ?? metaB.metaScore) : metaB.metaScore;
+        const scoreDiff = primaryA - primaryB;
+        const aWinsMeta = scoreDiff > 0.05;
+        const bWinsMeta = scoreDiff < -0.05;
+
+        const fmtGap = (gap: number) =>
+          `${gap > 0.04 ? "+" : gap < -0.04 ? "−" : ""}${Math.abs(gap).toFixed(1)}`;
+        const gapTone = (gap: number) =>
+          gap >= 3
+            ? dark
+              ? "text-emerald-400"
+              : "text-emerald-600"
+            : gap <= -3
+            ? dark
+              ? "text-rose-400"
+              : "text-rose-600"
+            : "ink-secondary";
+
+        return (
+          <section className="surface-card rounded-xl p-3 space-y-2.5 min-w-0 animate-enter">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-accent-soft text-accent shrink-0">
+                  <Flame className="w-3.5 h-3.5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <h3 className="text-[12.5px] font-bold ink-primary tracking-tight">
+                      FM-Arena Meta Score &amp; Hiệu suất CA
+                    </h3>
+                    {customWeightProfile && (
+                      <span className="px-2 py-0.5 rounded-md bg-accent-soft text-accent text-[10px] font-bold truncate max-w-[200px]">
+                        Trọng số: {customWeightProfile.name}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] ink-muted truncate">
+                    Đánh giá sức mạnh thực chiến Match Engine so với mức kỳ vọng từ chỉ số CA
+                  </p>
+                </div>
+              </div>
+
+              {onOpenRoleWeightEditor && (
+                <button
+                  type="button"
+                  onClick={onOpenRoleWeightEditor}
+                  className="btn-tonal h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                >
+                  <SlidersHorizontal className="w-3 h-3 text-accent" />
+                  <span>Bộ trọng số</span>
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] gap-2.5 items-stretch min-w-0">
+              {/* Player A Meta Tile */}
+              <div
+                className={`rounded-xl p-2.5 space-y-2 min-w-0 transition-colors ${
+                  aWinsMeta
+                    ? dark
+                      ? "bg-emerald-500/[0.08]"
+                      : "bg-emerald-500/[0.07]"
+                    : "surface-well"
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-accent-soft text-accent text-[10px] font-bold uppercase tracking-wider shrink-0">
+                      <span className="w-1.5 h-1.5 rounded-full bg-accent" />
+                      A
+                    </span>
+                    <span className="text-[12px] font-bold ink-primary truncate" title={nameA}>
+                      {shortA}
+                    </span>
+                    {aWinsMeta && (
+                      <span className={`px-1.5 py-0.5 rounded-md text-[9.5px] font-bold uppercase shrink-0 ${emeraldBadge}`}>
+                        Vượt trội
+                      </span>
+                    )}
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${getMetaVerdictBadgeClass(
+                      metaA.verdict,
+                      dark
+                    )}`}
+                  >
+                    {metaA.verdictLabel}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-baseline justify-between gap-2 font-mono-code tabular-nums">
+                  <div className="flex items-baseline gap-1.5">
+                    <span
+                      className={`text-[22px] font-extrabold leading-none tracking-tight ${
+                        aWinsMeta
+                          ? dark
+                            ? "text-emerald-400"
+                            : "text-emerald-600"
+                          : "ink-primary"
+                      }`}
+                    >
+                      {metaA.metaScore.toFixed(1)}
+                    </span>
+                    <span className="text-[10.5px] ink-muted font-semibold">/100 Meta</span>
+                    {useCustom && metaA.customScore !== undefined && (
+                      <span className="px-1.5 py-0.5 rounded-md bg-accent-soft text-accent text-[10.5px] font-bold">
+                        Custom {metaA.customScore.toFixed(1)}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2 text-[11px]">
+                    <span className="ink-muted">
+                      Hiệu suất CA:{" "}
+                      <b className={gapTone(metaA.efficiencyGap)}>
+                        {fmtGap(metaA.efficiencyGap)}
+                      </b>
+                    </span>
+                    <span className="ink-muted opacity-40">·</span>
+                    <span className="ink-muted">
+                      Thể chất:{" "}
+                      <b className="ink-primary">{metaA.physicalIndex.toFixed(1)}</b>
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
+                  <div className="flex flex-wrap items-center gap-1 min-w-0">
+                    {metaA.topStrengths.slice(0, 3).map((st) => (
+                      <span
+                        key={st.key}
+                        className="px-1.5 py-0.5 rounded-md surface-elevated ink-secondary font-medium tabular-nums"
+                      >
+                        {st.labelVi} <b className="ink-primary">{st.value}</b>
+                      </span>
+                    ))}
+                  </div>
+                  {metaA.thresholdWarnings.length > 0 && (
+                    <span
+                      title={`Chỉ số dưới ngưỡng 11: ${metaA.thresholdWarnings
+                        .map((w) => `${w.labelVi} (${w.value})`)
+                        .join(", ")}`}
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md font-semibold shrink-0 ${
+                        dark
+                          ? "bg-amber-500/16 text-amber-300"
+                          : "bg-amber-500/14 text-amber-700"
+                      }`}
+                    >
+                      <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+                      {metaA.thresholdWarnings.length} ngưỡng thấp
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Center Meta Delta Pill */}
+              <div className="surface-well rounded-xl px-3 py-2 flex md:flex-col items-center justify-center gap-1 shrink-0 font-mono-code tabular-nums">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider ink-muted">
+                  {useCustom ? "TRỌNG SỐ" : "META"}
+                </span>
+                {aWinsMeta ? (
+                  <span className={`px-2 py-0.5 rounded-md text-[12px] font-extrabold ${emeraldStrong}`}>
+                    A +{scoreDiff.toFixed(1)}
+                  </span>
+                ) : bWinsMeta ? (
+                  <span className={`px-2 py-0.5 rounded-md text-[12px] font-extrabold ${skyStrong}`}>
+                    B +{Math.abs(scoreDiff).toFixed(1)}
+                  </span>
+                ) : (
+                  <span className="surface-elevated px-2 py-0.5 rounded-md text-[11px] font-bold ink-muted">
+                    Hòa
+                  </span>
+                )}
+                <span className="text-[10px] ink-muted">
+                  Kỳ vọng {metaA.caExpectedScore.toFixed(0)} / {metaB.caExpectedScore.toFixed(0)}
+                </span>
+              </div>
+
+              {/* Player B Meta Tile (Mirror) */}
+              <div
+                className={`rounded-xl p-2.5 space-y-2 min-w-0 transition-colors ${
+                  bWinsMeta
+                    ? dark
+                      ? "bg-sky-500/[0.09]"
+                      : "bg-sky-500/[0.08]"
+                    : "surface-well"
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${getMetaVerdictBadgeClass(
+                      metaB.verdict,
+                      dark
+                    )}`}
+                  >
+                    {metaB.verdictLabel}
+                  </span>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    {bWinsMeta && (
+                      <span className={`px-1.5 py-0.5 rounded-md text-[9.5px] font-bold uppercase shrink-0 ${skyBadge}`}>
+                        Vượt trội
+                      </span>
+                    )}
+                    <span className="text-[12px] font-bold ink-primary truncate" title={nameB}>
+                      {shortB}
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider shrink-0 ${skyBadge}`}
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
+                      B
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-baseline justify-between gap-2 font-mono-code tabular-nums">
+                  <div className="flex items-center gap-2 text-[11px]">
+                    <span className="ink-muted">
+                      Thể chất:{" "}
+                      <b className="ink-primary">{metaB.physicalIndex.toFixed(1)}</b>
+                    </span>
+                    <span className="ink-muted opacity-40">·</span>
+                    <span className="ink-muted">
+                      Hiệu suất CA:{" "}
+                      <b className={gapTone(metaB.efficiencyGap)}>
+                        {fmtGap(metaB.efficiencyGap)}
+                      </b>
+                    </span>
+                  </div>
+
+                  <div className="flex items-baseline gap-1.5">
+                    {useCustom && metaB.customScore !== undefined && (
+                      <span className={`px-1.5 py-0.5 rounded-md text-[10.5px] font-bold ${skyBadge}`}>
+                        Custom {metaB.customScore.toFixed(1)}
+                      </span>
+                    )}
+                    <span className="text-[10.5px] ink-muted font-semibold">Meta</span>
+                    <span
+                      className={`text-[22px] font-extrabold leading-none tracking-tight ${
+                        bWinsMeta
+                          ? dark
+                            ? "text-sky-400"
+                            : "text-sky-600"
+                          : "ink-primary"
+                      }`}
+                    >
+                      {metaB.metaScore.toFixed(1)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
+                  {metaB.thresholdWarnings.length > 0 ? (
+                    <span
+                      title={`Chỉ số dưới ngưỡng 11: ${metaB.thresholdWarnings
+                        .map((w) => `${w.labelVi} (${w.value})`)
+                        .join(", ")}`}
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md font-semibold shrink-0 ${
+                        dark
+                          ? "bg-amber-500/16 text-amber-300"
+                          : "bg-amber-500/14 text-amber-700"
+                      }`}
+                    >
+                      <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+                      {metaB.thresholdWarnings.length} ngưỡng thấp
+                    </span>
+                  ) : (
+                    <span />
+                  )}
+                  <div className="flex flex-wrap items-center justify-end gap-1 min-w-0">
+                    {metaB.topStrengths.slice(0, 3).map((st) => (
+                      <span
+                        key={st.key}
+                        className="px-1.5 py-0.5 rounded-md surface-elevated ink-secondary font-medium tabular-nums"
+                      >
+                        {st.labelVi} <b className="ink-primary">{st.value}</b>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        );
+      })()}
+
+      {/* Collapsible 2-Column Peak CA Projection & Growth Curves */}
+      {!isLoadingEither && entityA && entityB && (
+        <section className="surface-card rounded-xl p-3 space-y-2.5 min-w-0 animate-enter">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-accent-soft text-accent shrink-0">
+                <TrendingUp className="w-3.5 h-3.5" />
+              </span>
+              <div className="min-w-0">
+                <h3 className="text-[12.5px] font-bold ink-primary tracking-tight">
+                  Dự báo Đỉnh CA &amp; Đường cong phát triển
+                </h3>
+                <p className="text-[11px] ink-muted truncate">
+                  So sánh đỉnh CA thực tế, xác suất chạm trần PA, độ tuổi đỉnh/tụt dốc và giá trị Moneyball
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowPeakProjection((v) => !v)}
+              className="btn-ghost h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+            >
+              <span>{showPeakProjection ? "Thu gọn" : "Hiển thị"}</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 transition-transform ${
+                  showPeakProjection ? "rotate-180" : ""
+                }`}
+              />
+            </button>
+          </div>
+
+          {showPeakProjection && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5 items-start min-w-0">
+              <div className="space-y-1.5 min-w-0">
+                <div className="flex items-center gap-1.5 px-1 text-[11px] min-w-0">
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-accent-soft text-accent text-[10px] font-bold uppercase tracking-wider shrink-0">
+                    <span className="w-1.5 h-1.5 rounded-full bg-accent" />
+                    A
+                  </span>
+                  <span className="font-bold ink-primary truncate" title={nameA}>
+                    {nameA}
+                  </span>
+                </div>
+                <PeakCaProjectionCard
+                  compact
+                  age={resolvedAgeA}
+                  ca={resolvedCaA}
+                  pa={resolvedPaA}
+                  isGoalkeeper={isGkA}
+                  naturalFitness={attrsA.naturalFitness}
+                  determination={attrsA.determination}
+                  weeklyWage={resolvedWageNumA}
+                  currencySymbol={effectiveCurrencySymbol}
+                  dark={dark}
+                />
+              </div>
+
+              <div className="space-y-1.5 min-w-0">
+                <div className="flex items-center gap-1.5 px-1 text-[11px] min-w-0">
+                  <span
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider shrink-0 ${skyBadge}`}
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
+                    B
+                  </span>
+                  <span className="font-bold ink-primary truncate" title={nameB}>
+                    {nameB}
+                  </span>
+                </div>
+                <PeakCaProjectionCard
+                  compact
+                  age={resolvedAgeB}
+                  ca={resolvedCaB}
+                  pa={resolvedPaB}
+                  isGoalkeeper={isGkB}
+                  naturalFitness={attrsB.naturalFitness}
+                  determination={attrsB.determination}
+                  weeklyWage={resolvedWageNumB}
+                  currencySymbol={effectiveCurrencySymbol}
+                  dark={dark}
+                />
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Collapsible 2-Column FBref Percentile Comparison (when peer pool >= 4) */}
+      {!isLoadingEither && entityA && entityB && percentileComparison && (
+        <section className="surface-card rounded-xl p-3 space-y-2.5 min-w-0 animate-enter">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-accent-soft text-accent shrink-0">
+                <BarChart3 className="w-3.5 h-3.5" />
+              </span>
+              <div className="min-w-0">
+                <h3 className="text-[12.5px] font-bold ink-primary tracking-tight">
+                  Bách phân vị FBref (Percentile)
+                </h3>
+                <p className="text-[11px] ink-muted truncate">
+                  Xếp hạng phân vị 0–99th so với đồng đội cùng tuyến ({effectivePercentilePool.length} cầu thủ trong nhóm so sánh)
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowPercentiles((v) => !v)}
+              className="btn-ghost h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+            >
+              <span>{showPercentiles ? "Thu gọn" : "Hiển thị"}</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 transition-transform ${
+                  showPercentiles ? "rotate-180" : ""
+                }`}
+              />
+            </button>
+          </div>
+
+          {showPercentiles && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5 items-start min-w-0">
+              <div className="space-y-1.5 min-w-0">
+                <div className="flex items-center gap-1.5 px-1 text-[11px] min-w-0">
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-accent-soft text-accent text-[10px] font-bold uppercase tracking-wider shrink-0">
+                    <span className="w-1.5 h-1.5 rounded-full bg-accent" />
+                    A
+                  </span>
+                  <span className="font-bold ink-primary truncate" title={nameA}>
+                    {nameA}
+                  </span>
+                </div>
+                <PercentileProfileCard
+                  playerName={nameA}
+                  position={resolvedPosA}
+                  metrics={percentileComparison.metricsA}
+                  poolLabel={percentileComparison.poolLabelA}
+                  poolSize={percentileComparison.poolSizeA}
+                  dark={dark}
+                />
+              </div>
+
+              <div className="space-y-1.5 min-w-0">
+                <div className="flex items-center gap-1.5 px-1 text-[11px] min-w-0">
+                  <span
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider shrink-0 ${skyBadge}`}
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
+                    B
+                  </span>
+                  <span className="font-bold ink-primary truncate" title={nameB}>
+                    {nameB}
+                  </span>
+                </div>
+                <PercentileProfileCard
+                  playerName={nameB}
+                  position={resolvedPosB}
+                  metrics={percentileComparison.metricsB}
+                  poolLabel={percentileComparison.poolLabelB}
+                  poolSize={percentileComparison.poolSizeB}
+                  dark={dark}
+                />
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Side-by-Side Intel RAM Hợp đồng & Quan hệ Strip */}
+      {connected && !isLoadingEither && entityA && entityB && (
+        <section className="surface-card rounded-xl p-3 space-y-2.5 min-w-0 animate-enter">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-accent-soft text-accent shrink-0">
+                <Zap className="w-3.5 h-3.5" />
+              </span>
+              <div className="min-w-0">
+                <h3 className="text-[12.5px] font-bold ink-primary tracking-tight">
+                  Intel RAM Hợp đồng &amp; Quan hệ
+                </h3>
+                <p className="text-[11px] ink-muted truncate">
+                  So sánh trực tiếp điều khoản hợp đồng, thưởng/điều khoản, chỉ số ẩn &amp; mối quan hệ từ RAM
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowRamIntel((v) => !v)}
+              className="btn-ghost h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+            >
+              <span>{showRamIntel ? "Thu gọn" : "Hiển thị"}</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 transition-transform ${
+                  showRamIntel ? "rotate-180" : ""
+                }`}
+              />
+            </button>
+          </div>
+
+          {showRamIntel && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5 items-start min-w-0">
+              <div className="space-y-1.5 min-w-0">
+                <div className="flex items-center gap-1.5 px-1 text-[11px] min-w-0">
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-accent-soft text-accent text-[10px] font-bold uppercase tracking-wider shrink-0">
+                    <span className="w-1.5 h-1.5 rounded-full bg-accent" />
+                    A
+                  </span>
+                  <span className="font-bold ink-primary truncate" title={nameA}>
+                    {nameA}
+                  </span>
+                </div>
+                <PersonIntelCard
+                  compact
+                  refKey={entityA.refKey}
+                  uid={entityA.uid}
+                  dark={dark}
+                  connected={connected}
+                  currencySymbol={effectiveCurrencySymbol}
+                  wagePeriod={activeWagePeriod}
+                  onOpenRelatedEntity={onOpenRelatedEntity}
+                />
+              </div>
+
+              <div className="space-y-1.5 min-w-0">
+                <div className="flex items-center gap-1.5 px-1 text-[11px] min-w-0">
+                  <span
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider shrink-0 ${skyBadge}`}
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
+                    B
+                  </span>
+                  <span className="font-bold ink-primary truncate" title={nameB}>
+                    {nameB}
+                  </span>
+                </div>
+                <PersonIntelCard
+                  compact
+                  refKey={entityB.refKey}
+                  uid={entityB.uid}
+                  dark={dark}
+                  connected={connected}
+                  currencySymbol={effectiveCurrencySymbol}
+                  wagePeriod={activeWagePeriod}
+                  onOpenRelatedEntity={onOpenRelatedEntity}
+                />
+              </div>
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Unified Filter Tabs + Interactive Winner Score + Tug-of-War Strip */}
       <div className="surface-card rounded-xl px-3 py-2 space-y-2 min-w-0">

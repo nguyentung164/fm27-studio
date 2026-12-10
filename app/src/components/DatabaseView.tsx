@@ -17,8 +17,10 @@ import {
   Flag,
   Flame,
   Globe,
+  GraduationCap,
   HeartPulse,
   Info,
+  Languages,
   Loader2,
   Minus,
   Plus,
@@ -39,27 +41,35 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { bridgeApi, formatMoney } from "../api";
+import { bridgeApi, desktopApi, formatMoney } from "../api";
 import { GameAvatar } from "./GameAvatar";
+import { SavedScoutFiltersBar } from "./SavedScoutFiltersBar";
 import type {
   AttrFilterRule,
+  CustomWeightProfile,
   EntityKind,
   GlobalSearchResult,
   MassEditTarget,
   PresetItem,
+  RamLanguageEntry,
+  SavedScoutFilter,
   ScanEntityType,
   ScanItem,
+  ScoutQueryGroup,
   ShortlistResponse,
   ShortlistSummary,
+  SpokenLanguageItem,
   ToastMsg,
+  WagePeriod,
 } from "../types";
 import {
   effectivePotential,
   formatIsoDateDisplay,
   formatPotentialBadge,
-  formatWeeklyWage,
   isValidIsoDate,
 } from "../utils/fieldMeta";
+import { formatWageByPeriod } from "../utils/displayUnits";
+import { YouthIntakeHubPanel } from "./YouthIntakeHubPanel";
 import { BUILT_IN_PRESETS, normalizePresetCategory } from "../utils/presets";
 import {
   getScoutAttrOption,
@@ -68,6 +78,16 @@ import {
   serializeAttrRules,
   type ScoutAttrCategory,
 } from "../utils/scoutQuery";
+import {
+  evaluateScoutQueryGroup,
+  isBuiltInSavedFilter,
+  isScoutRuleActive,
+} from "../utils/scoutQueryBuilder";
+import {
+  computePlayerMetaScore,
+  getMetaVerdictBadgeClass,
+  type MetaScoreResult,
+} from "../utils/metaScore";
 import { matchesQuery, normalizeSearch } from "../utils/text";
 import {
   getWomenBadgeClass,
@@ -93,12 +113,15 @@ import {
   clearAdvancedSearchFilter,
   countActiveAdvancedFilters,
   DEFAULT_ADVANCED_SEARCH_FILTER,
+  findMatchingSpokenLanguage,
   isLikelyNewgen,
   loadAdvancedSearchFilter,
   matchesAdvancedPlayerFilter,
+  matchesItemSpokenLanguage,
   saveAdvancedSearchFilter,
   type AdvancedSearchFilter,
 } from "../utils/advancedSearch";
+import { useVirtualRows } from "../hooks/useVirtualRows";
 
 export type DatabaseMassEditMode =
   | { type: "boost_ca_pa"; delta: number }
@@ -114,6 +137,9 @@ export interface DatabaseViewProps {
   saveGuid?: number;
   bridgeVersion: string;
   currencySymbol?: string;
+  wagePeriod?: WagePeriod;
+  gameDate?: string;
+  readOnlyMode?: boolean;
   scanKind: ScanEntityType;
   onScanKindChange: (k: ScanEntityType) => void;
   startIdx: number;
@@ -129,7 +155,7 @@ export interface DatabaseViewProps {
     uid?: number
   ) => void;
   onLoadViewed: () => void;
-  onToast: (title: string, detail?: string, tone?: ToastMsg["tone"]) => void;
+  onToast?: (title: string, detail?: string, tone?: ToastMsg["tone"]) => void;
   dark: boolean;
   lastSearchedQuery?: string;
   onLastSearchedQueryChange?: (q: string) => void;
@@ -137,6 +163,8 @@ export interface DatabaseViewProps {
   onLastScannedEndChange?: (v: number | null) => void;
   onGlobalSearch?: (query: string) => Promise<GlobalSearchResult[]>;
   presets?: PresetItem[];
+  customWeightProfile?: CustomWeightProfile | null;
+  onOpenRoleWeightEditor?: () => void;
   onLoadShortlists?: (
     kind: "player" | "staff",
     index?: number
@@ -164,6 +192,8 @@ export interface DatabaseViewProps {
       pa?: number;
       age?: number;
       isFemale?: boolean;
+      isNewgen?: boolean;
+      attrValues?: Record<string, number>;
     }>
   ) => void;
   onOpenBulkEditTargets?: (
@@ -177,11 +207,14 @@ export interface DatabaseViewProps {
       pa?: number;
       age?: number;
       isFemale?: boolean;
+      isNewgen?: boolean;
+      attrValues?: Record<string, number>;
     }>
   ) => void;
 }
 
-type ViewMode = "global" | "scan" | "shortlist";
+type ViewMode = "global" | "scan" | "shortlist" | "youth_intake";
+const NOOP_TOAST = () => {};
 type ShortlistKind = "player" | "staff";
 type ChipFilter = "all" | "player" | "staff" | "pa160" | "rep7000";
 type GlobalCategoryFilter = "all" | EntityKind;
@@ -199,10 +232,12 @@ interface ScoutFilters {
   maxWage: string;
   contractExpiringMonths: string;
   nationality: string;
+  language: string;
   gender: ScoutGender;
   position: string;
   role: ScoutRole;
   freeAgent: boolean;
+  newgenOnly: boolean;
   minConsistency: string;
   minImportantMatches: string;
   minProfessionalism: string;
@@ -274,6 +309,8 @@ interface PersistedDatabaseUiState {
   globalCat: GlobalCategoryFilter;
   globalGender: GenderFilter;
   scoutFilters: ScoutFilters;
+  queryGroup: ScoutQueryGroup;
+  activeSavedFilterId: string | null;
   nlQuery: string;
   advancedOpen: boolean;
   smartMeta: SmartScoutMeta | null;
@@ -364,10 +401,12 @@ const EMPTY_SCOUT_FILTERS: ScoutFilters = {
   maxWage: "",
   contractExpiringMonths: "",
   nationality: "",
+  language: "",
   gender: "all",
   position: "",
   role: "",
   freeAgent: false,
+  newgenOnly: false,
   minConsistency: "",
   minImportantMatches: "",
   minProfessionalism: "",
@@ -378,8 +417,91 @@ const EMPTY_SCOUT_FILTERS: ScoutFilters = {
 function cloneScoutFilters(f: ScoutFilters): ScoutFilters {
   return {
     ...f,
+    language: f.language ?? "",
+    newgenOnly: Boolean(f.newgenOnly),
     attrRules: f.attrRules.map((r) => ({ ...r })),
   };
+}
+
+const EMPTY_SCOUT_QUERY_GROUP: ScoutQueryGroup = {
+  logic: "AND",
+  rules: [],
+};
+
+function cloneScoutQueryGroup(
+  group?: ScoutQueryGroup | null
+): ScoutQueryGroup {
+  if (!group || !Array.isArray(group.rules)) {
+    return { logic: "AND", rules: [] };
+  }
+  return {
+    logic: group.logic === "OR" ? "OR" : "AND",
+    rules: group.rules.map((r) => ({ ...r })),
+  };
+}
+
+function getScanItemKey(it: ScanItem): string {
+  return it.refKey || `${it.kind}::${it.uid}::${it.index}`;
+}
+
+function parseSavedBaseFilters(
+  raw?: Record<string, unknown>
+): ScoutFilters | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const readStr = (key: string): string => {
+    const v = raw[key];
+    if (typeof v === "string") return v;
+    if (typeof v === "number" && Number.isFinite(v)) return String(v);
+    return "";
+  };
+  const rawGender = raw.gender;
+  const gender: ScoutGender =
+    rawGender === "male" || rawGender === "female" ? rawGender : "all";
+  const rawRole = raw.role;
+  const role: ScoutRole =
+    rawRole === "player" || rawRole === "staff" || rawRole === "gk"
+      ? rawRole
+      : "";
+  const rawRules = Array.isArray(raw.attrRules) ? raw.attrRules : [];
+  const attrRules: AttrFilterRule[] = [];
+  for (const r of rawRules) {
+    if (
+      r &&
+      typeof r === "object" &&
+      typeof (r as { attrKey?: unknown }).attrKey === "string" &&
+      typeof (r as { min?: unknown }).min === "number" &&
+      Number.isFinite((r as { min: number }).min)
+    ) {
+      attrRules.push({
+        attrKey: (r as { attrKey: string }).attrKey,
+        min: (r as { min: number }).min,
+      });
+    }
+  }
+  return normalizeScoutFilters({
+    ...EMPTY_SCOUT_FILTERS,
+    minAge: readStr("minAge"),
+    maxAge: readStr("maxAge"),
+    minCa: readStr("minCa"),
+    maxCa: readStr("maxCa"),
+    minPa: readStr("minPa"),
+    maxPa: readStr("maxPa"),
+    minGap: readStr("minGap"),
+    maxWage: readStr("maxWage"),
+    contractExpiringMonths: readStr("contractExpiringMonths"),
+    nationality: readStr("nationality"),
+    language: readStr("language"),
+    gender,
+    position: readStr("position"),
+    role,
+    freeAgent: Boolean(raw.freeAgent),
+    newgenOnly: Boolean(raw.newgenOnly),
+    minConsistency: readStr("minConsistency"),
+    minImportantMatches: readStr("minImportantMatches"),
+    minProfessionalism: readStr("minProfessionalism"),
+    maxInjuryProneness: readStr("maxInjuryProneness"),
+    attrRules,
+  });
 }
 
 interface ScoutPresetChip {
@@ -649,10 +771,12 @@ function normalizeScoutFilters(f: ScoutFilters): ScoutFilters {
         ? String(contractExpiringMonths)
         : "",
     nationality: f.nationality.trim(),
+    language: (f.language ?? "").trim(),
     gender: f.gender === "male" || f.gender === "female" ? f.gender : "all",
     position: f.position.trim(),
     role: f.role,
     freeAgent: Boolean(f.freeAgent),
+    newgenOnly: Boolean(f.newgenOnly),
     minConsistency: minConsistency !== undefined ? String(minConsistency) : "",
     minImportantMatches:
       minImportantMatches !== undefined ? String(minImportantMatches) : "",
@@ -676,10 +800,12 @@ function hasActiveScoutFilters(f: ScoutFilters): boolean {
       parseOptionalBound(f.maxWage, 1, 50_000_000) !== undefined ||
       parseOptionalBound(f.contractExpiringMonths, 1, 60) !== undefined ||
       f.nationality.trim() !== "" ||
+      (f.language ?? "").trim() !== "" ||
       f.gender !== "all" ||
       f.position.trim() !== "" ||
       f.role !== "" ||
       f.freeAgent ||
+      Boolean(f.newgenOnly) ||
       parseOptionalBound(f.minConsistency, 1, 20) !== undefined ||
       parseOptionalBound(f.minImportantMatches, 1, 20) !== undefined ||
       parseOptionalBound(f.minProfessionalism, 1, 20) !== undefined ||
@@ -693,6 +819,7 @@ function countAdvancedScoutFilters(f: ScoutFilters): number {
   if (parseOptionalBound(f.contractExpiringMonths, 1, 60) !== undefined) count += 1;
   if (parseOptionalBound(f.maxWage, 1, 50_000_000) !== undefined) count += 1;
   if (f.nationality.trim() !== "") count += 1;
+  if ((f.language ?? "").trim() !== "") count += 1;
   if (parseOptionalBound(f.minConsistency, 1, 20) !== undefined) count += 1;
   if (parseOptionalBound(f.minImportantMatches, 1, 20) !== undefined) count += 1;
   if (parseOptionalBound(f.minProfessionalism, 1, 20) !== undefined) count += 1;
@@ -713,10 +840,13 @@ function scoutFiltersEqual(a: ScoutFilters, b: ScoutFilters): boolean {
     a.maxWage.trim() === b.maxWage.trim() &&
     a.contractExpiringMonths.trim() === b.contractExpiringMonths.trim() &&
     a.nationality.trim().toLowerCase() === b.nationality.trim().toLowerCase() &&
+    (a.language ?? "").trim().toLowerCase() ===
+      (b.language ?? "").trim().toLowerCase() &&
     a.gender === b.gender &&
     a.position.trim().toLowerCase() === b.position.trim().toLowerCase() &&
     a.role === b.role &&
     a.freeAgent === b.freeAgent &&
+    Boolean(a.newgenOnly) === Boolean(b.newgenOnly) &&
     a.minConsistency.trim() === b.minConsistency.trim() &&
     a.minImportantMatches.trim() === b.minImportantMatches.trim() &&
     a.minProfessionalism.trim() === b.minProfessionalism.trim() &&
@@ -749,10 +879,12 @@ function buildSearchSignature(
     maxWage: norm.maxWage,
     exp: norm.contractExpiringMonths,
     nat: norm.nationality.toLowerCase(),
+    lang: norm.language.toLowerCase(),
     gen: norm.gender,
     pos: norm.position.toLowerCase(),
     role: norm.role,
     fa: norm.freeAgent,
+    ng: norm.newgenOnly,
     cons: norm.minConsistency,
     imp: norm.minImportantMatches,
     prof: norm.minProfessionalism,
@@ -773,6 +905,7 @@ type PersonColId =
   | "ca"
   | "pa"
   | "gap"
+  | "metaScore"
   | "value"
   | "wageContract"
   | "nationality"
@@ -844,6 +977,13 @@ const PERSON_TABLE_COLUMNS: readonly TableColumnDef<PersonColId>[] = [
   {
     id: "gap",
     label: "Gap",
+    group: "core",
+    defaultVisible: true,
+    minimal: true,
+  },
+  {
+    id: "metaScore",
+    label: "Meta",
     group: "core",
     defaultVisible: true,
     minimal: true,
@@ -1136,7 +1276,44 @@ function collectDynamicAttrKeys(
   return ordered;
 }
 
-function sortScanItems(list: ScanItem[], sort: TableSortState): ScanItem[] {
+function computeScanItemMetaScore(
+  item: ScanItem,
+  customWeightProfile?: CustomWeightProfile | null
+): MetaScoreResult | null {
+  const isStaffOnly =
+    item.kind === "staff" ||
+    (Boolean(item.isNonPlayer) && !Boolean(item.isPlayer));
+  if (isStaffOnly || item.kind !== "player") return null;
+  const hasCa =
+    typeof item.ca === "number" && Number.isFinite(item.ca) && item.ca > 0;
+  const hasAttrs = Boolean(
+    item.attrValues && Object.keys(item.attrValues).length > 0
+  );
+  if (!hasCa && !hasAttrs) return null;
+  const posLine = getPositionLine(item.position);
+  return computePlayerMetaScore(
+    {
+      ca: hasCa ? item.ca! : 0,
+      pa:
+        typeof item.pa === "number" &&
+        Number.isFinite(item.pa) &&
+        item.pa !== 0
+          ? effectivePotential(item.pa)
+          : undefined,
+      age: item.age,
+      position: item.position,
+      isGoalkeeper: posLine === "gk" ? true : undefined,
+      attrs: item.attrValues,
+    },
+    customWeightProfile
+  );
+}
+
+function sortScanItems(
+  list: ScanItem[],
+  sort: TableSortState,
+  getMetaScore?: (item: ScanItem) => number | null
+): ScanItem[] {
   const { key, dir } = sort;
   if (!key || list.length <= 1) return list;
   const mult = dir === "desc" ? -1 : 1;
@@ -1233,6 +1410,12 @@ function sortScanItems(list: ScanItem[], sort: TableSortState): ScanItem[] {
             ? Math.max(0, effectivePotential(b.pa ?? 0) - (b.ca ?? 0))
             : null;
           diff = compareNullableNum(aGap, bGap);
+          break;
+        }
+        case "metaScore": {
+          const aMeta = getMetaScore ? getMetaScore(a) : null;
+          const bMeta = getMetaScore ? getMetaScore(b) : null;
+          diff = compareNullableNum(aMeta, bMeta);
           break;
         }
         case "value": {
@@ -1342,6 +1525,9 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   saveGuid,
   bridgeVersion,
   currencySymbol = "£",
+  wagePeriod = "weekly",
+  gameDate,
+  readOnlyMode = false,
   scanKind,
   onScanKindChange,
   startIdx,
@@ -1352,7 +1538,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   onItemsChange,
   onOpenRef,
   onLoadViewed,
-  onToast,
+  onToast = NOOP_TOAST,
   dark,
   lastSearchedQuery,
   onLastSearchedQueryChange,
@@ -1360,6 +1546,8 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   onLastScannedEndChange,
   onGlobalSearch,
   presets = [],
+  customWeightProfile = null,
+  onOpenRoleWeightEditor,
   onLoadShortlists,
   onMassEditTargets,
   massBusy = false,
@@ -1387,7 +1575,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
       : viewMode === "shortlist" && !onLoadShortlists
       ? "scan"
       : viewMode;
-  const showModeSwitcher = Boolean(onGlobalSearch || onLoadShortlists);
+  const showModeSwitcher = true;
 
   // Advanced Search & Tri-State filter state (persisted)
   const [advModalOpen, setAdvModalOpen] = useState(false);
@@ -1434,8 +1622,22 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   const [scoutFilters, setScoutFilters] = useState<ScoutFilters>(() =>
     initialCached
       ? cloneScoutFilters(initialCached.scoutFilters)
+      : advFilter.target !== "club" && advFilter.language.trim()
+      ? { ...EMPTY_SCOUT_FILTERS, language: advFilter.language.trim() }
       : EMPTY_SCOUT_FILTERS
   );
+  const [languagesCatalog, setLanguagesCatalog] = useState<RamLanguageEntry[]>(
+    []
+  );
+  const languagesCatalogKeyRef = useRef<string | null>(null);
+  const [personLanguagesMap, setPersonLanguagesMap] = useState<
+    Record<string, SpokenLanguageItem[]>
+  >({});
+  const personLanguagesMapRef = useRef<Record<string, SpokenLanguageItem[]>>({});
+  personLanguagesMapRef.current = personLanguagesMap;
+  const [personLanguagesLoading, setPersonLanguagesLoading] = useState(false);
+  const [personLanguagesFailed, setPersonLanguagesFailed] = useState(false);
+  const personLangSeqRef = useRef(0);
   const [nlQuery, setNlQuery] = useState(
     () => initialCached?.nlQuery ?? (scanKind === "person" ? query : "")
   );
@@ -1447,6 +1649,17 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   );
   const [attrPickerKey, setAttrPickerKey] = useState<string>("AttributePace");
   const [attrPickerMin, setAttrPickerMin] = useState<string>("15");
+
+  // Saved Scout Filters & Visual AND/OR Query Builder state
+  const [savedScoutFilters, setSavedScoutFilters] = useState<
+    SavedScoutFilter[]
+  >([]);
+  const [activeSavedFilterId, setActiveSavedFilterId] = useState<string | null>(
+    () => initialCached?.activeSavedFilterId ?? null
+  );
+  const [queryGroup, setQueryGroup] = useState<ScoutQueryGroup>(() =>
+    cloneScoutQueryGroup(initialCached?.queryGroup)
+  );
 
   const _initialLastSearchedSig =
     initialCached?.lastSearchedSignature ??
@@ -1610,6 +1823,36 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
       scanSeqRef.current += 1;
       globalSeqRef.current += 1;
       shortlistSeqRef.current += 1;
+      personLangSeqRef.current += 1;
+    };
+  }, []);
+
+  // Hydrate user-saved scout filters from studio store on mount
+  useEffect(() => {
+    let cancelled = false;
+    desktopApi
+      .loadStudioStore<SavedScoutFilter[]>("scout_filters.json", [])
+      .then((loaded) => {
+        if (cancelled || !mountedRef.current) return;
+        if (Array.isArray(loaded)) {
+          setSavedScoutFilters(
+            loaded.filter(
+              (f): f is SavedScoutFilter =>
+                Boolean(
+                  f &&
+                    typeof f === "object" &&
+                    typeof f.id === "string" &&
+                    typeof f.name === "string"
+                )
+            )
+          );
+        }
+      })
+      .catch(() => {
+        // Ignore store read error
+      });
+    return () => {
+      cancelled = true;
     };
   }, []);
 
@@ -1624,6 +1867,8 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
       globalCat,
       globalGender,
       scoutFilters: cloneScoutFilters(scoutFilters),
+      queryGroup: cloneScoutQueryGroup(queryGroup),
+      activeSavedFilterId,
       nlQuery,
       advancedOpen,
       smartMeta,
@@ -1644,6 +1889,8 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
     globalCat,
     globalGender,
     scoutFilters,
+    queryGroup,
+    activeSavedFilterId,
     nlQuery,
     advancedOpen,
     smartMeta,
@@ -1665,6 +1912,11 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
       scanSeqRef.current += 1;
       globalSeqRef.current += 1;
       shortlistSeqRef.current += 1;
+      personLangSeqRef.current += 1;
+      languagesCatalogKeyRef.current = null;
+      setPersonLanguagesMap({});
+      setPersonLanguagesLoading(false);
+      setPersonLanguagesFailed(false);
       setLoading(false);
       setSmartScanning(false);
       setSmartMeta(null);
@@ -1672,6 +1924,8 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
       setChipFilter("all");
       setIndexDraftDirty(false);
       setScoutFilters(EMPTY_SCOUT_FILTERS);
+      setQueryGroup(EMPTY_SCOUT_QUERY_GROUP);
+      setActiveSavedFilterId(null);
       setNlQuery("");
       lastAppliedNlRef.current = "";
       setAdvancedOpen(false);
@@ -1859,6 +2113,210 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
     () => (scanKind === "person" ? countAdvancedScoutFilters(scoutFilters) : 0),
     [scanKind, scoutFilters]
   );
+
+  // Active spoken language filter (shared seamlessly between Line A Scout input & Advanced Search Modal)
+  const activeLanguageFilter = useMemo(() => {
+    if (scanKind !== "person") return "";
+    const fromScout = (scoutFilters.language ?? "").trim();
+    if (fromScout) return fromScout;
+    if (advFilter.target !== "club") {
+      return (advFilter.language ?? "").trim();
+    }
+    return "";
+  }, [scanKind, scoutFilters.language, advFilter.target, advFilter.language]);
+  const hasActiveLanguageFilter = activeLanguageFilter.length > 0;
+
+  // Load full FM27 RAM language catalog once per connected session/save (silent fallback)
+  useEffect(() => {
+    if (!connected) return;
+    const catalogKey = String(saveGuid ?? "connected");
+    if (languagesCatalogKeyRef.current === catalogKey) return;
+    let cancelled = false;
+    bridgeApi
+      .getRamLanguages()
+      .then((res) => {
+        if (cancelled || !mountedRef.current) return;
+        if (res.ok && Array.isArray(res.languages) && res.languages.length > 0) {
+          const seen = new Set<string>();
+          const clean: RamLanguageEntry[] = [];
+          for (const lang of res.languages) {
+            const name = (lang?.name ?? "").trim();
+            if (!name) continue;
+            const key = name.toLowerCase();
+            if (seen.has(key)) continue;
+            seen.add(key);
+            clean.push({ ...lang, name });
+          }
+          clean.sort((a, b) => a.name.localeCompare(b.name));
+          languagesCatalogKeyRef.current = catalogKey;
+          setLanguagesCatalog(clean);
+        }
+      })
+      .catch(() => {
+        // Graceful silent fallback if Bridge lacks /api/ram/languages
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [connected, saveGuid]);
+
+  const unhydratedLanguageRefKeys = useMemo(() => {
+    if (!connected || scanKind !== "person" || !hasActiveLanguageFilter) {
+      return [] as string[];
+    }
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const it of items) {
+      if (!it.refKey || seen.has(it.refKey)) continue;
+      if (it.kind !== "player" && it.kind !== "staff") continue;
+      if (Array.isArray(it.languages)) continue;
+      if (Object.prototype.hasOwnProperty.call(personLanguagesMap, it.refKey)) {
+        continue;
+      }
+      seen.add(it.refKey);
+      out.push(it.refKey);
+    }
+    return out;
+  }, [connected, scanKind, hasActiveLanguageFilter, items, personLanguagesMap]);
+
+  const hasPendingLanguageLookup =
+    hasActiveLanguageFilter &&
+    connected &&
+    scanKind === "person" &&
+    (personLanguagesLoading ||
+      (!personLanguagesFailed && unhydratedLanguageRefKeys.length > 0));
+
+  // Batch-hydrate spoken languages from RAM (<5ms) when language filter is active on person results
+  useEffect(() => {
+    if (!connected || scanKind !== "person" || !hasActiveLanguageFilter) {
+      personLangSeqRef.current += 1;
+      setPersonLanguagesLoading(false);
+      setPersonLanguagesFailed(false);
+      return;
+    }
+
+    const currentMap = personLanguagesMapRef.current;
+    const missingRefKeys: string[] = [];
+    const seen = new Set<string>();
+    const uidToRefKey = new Map<number, string>();
+
+    for (const it of items) {
+      if (!it.refKey || seen.has(it.refKey)) continue;
+      if (it.kind !== "player" && it.kind !== "staff") continue;
+      if (Array.isArray(it.languages)) continue;
+      if (Object.prototype.hasOwnProperty.call(currentMap, it.refKey)) {
+        continue;
+      }
+      seen.add(it.refKey);
+      missingRefKeys.push(it.refKey);
+      if (typeof it.uid === "number" && it.uid > 0) {
+        uidToRefKey.set(it.uid, it.refKey);
+      }
+    }
+
+    if (missingRefKeys.length === 0) {
+      setPersonLanguagesLoading(false);
+      setPersonLanguagesFailed(false);
+      return;
+    }
+
+    let cancelled = false;
+    const seq = ++personLangSeqRef.current;
+    setPersonLanguagesFailed(false);
+    setPersonLanguagesLoading(true);
+
+    bridgeApi
+      .getRamPersonLanguages({ refKeys: missingRefKeys })
+      .then((res) => {
+        if (
+          cancelled ||
+          !mountedRef.current ||
+          personLangSeqRef.current !== seq
+        ) {
+          return;
+        }
+        if (!res.ok && (!Array.isArray(res.items) || res.items.length === 0)) {
+          setPersonLanguagesFailed(true);
+          return;
+        }
+        const patch: Record<string, SpokenLanguageItem[]> = {};
+        for (const rk of missingRefKeys) {
+          patch[rk] = [];
+        }
+        if (Array.isArray(res.items)) {
+          for (const entry of res.items) {
+            if (!entry) continue;
+            const targetKey =
+              entry.refKey && seen.has(entry.refKey)
+                ? entry.refKey
+                : uidToRefKey.get(entry.uid) ?? entry.refKey;
+            if (!targetKey) continue;
+            patch[targetKey] = Array.isArray(entry.languages)
+              ? entry.languages
+              : [];
+          }
+        }
+        setPersonLanguagesMap((prev) => {
+          const merged = { ...prev, ...patch };
+          const keys = Object.keys(merged);
+          if (keys.length <= 2400) return merged;
+          const keepSet = new Set(items.map((it) => it.refKey).filter(Boolean));
+          const trimmed: Record<string, SpokenLanguageItem[]> = {};
+          for (const k of keys.slice(-1600)) {
+            trimmed[k] = merged[k];
+          }
+          for (const k of keepSet) {
+            if (merged[k]) trimmed[k] = merged[k];
+          }
+          return trimmed;
+        });
+      })
+      .catch(() => {
+        if (
+          cancelled ||
+          !mountedRef.current ||
+          personLangSeqRef.current !== seq
+        ) {
+          return;
+        }
+        setPersonLanguagesFailed(true);
+      })
+      .finally(() => {
+        if (!cancelled && mountedRef.current && personLangSeqRef.current === seq) {
+          setPersonLanguagesLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      personLangSeqRef.current += 1;
+    };
+  }, [connected, scanKind, hasActiveLanguageFilter, items]);
+
+  const handleLanguageFilterChange = useCallback((nextVal: string) => {
+    setScoutFilters((prev) => ({
+      ...prev,
+      language: nextVal,
+    }));
+    setAdvFilter((prev) => {
+      if (!prev.language || prev.language === nextVal) return prev;
+      const updated = { ...prev, language: nextVal };
+      saveAdvancedSearchFilter(updated);
+      return updated;
+    });
+  }, []);
+
+  const clearLanguageFilter = useCallback(() => {
+    setScoutFilters((prev) =>
+      prev.language ? { ...prev, language: "" } : prev
+    );
+    setAdvFilter((prev) => {
+      if (!prev.language) return prev;
+      const updated = { ...prev, language: "" };
+      saveAdvancedSearchFilter(updated);
+      return updated;
+    });
+  }, []);
   const nlParsed = useMemo(() => parseNaturalScoutQuery(nlQuery), [nlQuery]);
   const isMultiPageMode = hasUnifiedInput || scoutFiltersActive;
   const pageStep = isMultiPageMode
@@ -2042,16 +2500,72 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
     }
   };
 
+  // FM-Arena Meta Score cache for player rows (Scan + Shortlist)
+  const metaScoreMap = useMemo(() => {
+    const map = new Map<string, MetaScoreResult>();
+    const addList = (list: ScanItem[]) => {
+      for (const it of list) {
+        const key = getScanItemKey(it);
+        if (map.has(key)) continue;
+        const res = computeScanItemMetaScore(it, customWeightProfile);
+        if (res) {
+          map.set(key, res);
+        }
+      }
+    };
+    if (scanKind === "person") addList(items);
+    if (shortlistItems.length > 0) addList(shortlistItems);
+    return map;
+  }, [items, shortlistItems, scanKind, customWeightProfile]);
+
+  const getEffectiveMetaScore = useCallback(
+    (item: ScanItem): number | null => {
+      const res = metaScoreMap.get(getScanItemKey(item));
+      if (!res) return null;
+      return customWeightProfile && typeof res.customScore === "number"
+        ? res.customScore
+        : res.metaScore;
+    },
+    [metaScoreMap, customWeightProfile]
+  );
+
+  const hasActiveQueryGroupRules = useMemo(
+    () => queryGroup.rules.some(isScoutRuleActive),
+    [queryGroup.rules]
+  );
+
   const filteredShortlistItems = useMemo(() => {
+    let base = shortlistItems;
     const trimmed = shortlistQuery.trim();
-    if (!trimmed) return shortlistItems;
-    return shortlistItems.filter((it) => {
-      const haystack = `${it.name} ${it.uid} ${it.nationality ?? ""} ${
-        it.position ?? ""
-      } ${it.clubName ?? ""}`;
-      return matchesQuery(haystack, trimmed);
-    });
-  }, [shortlistItems, shortlistQuery]);
+    if (trimmed) {
+      base = base.filter((it) => {
+        const haystack = `${it.name} ${it.uid} ${it.nationality ?? ""} ${
+          it.position ?? ""
+        } ${it.clubName ?? ""}`;
+        return matchesQuery(haystack, trimmed);
+      });
+    }
+    if (hasActiveQueryGroupRules) {
+      base = base.filter((it) => {
+        const effectiveMeta = getEffectiveMetaScore(it);
+        return evaluateScoutQueryGroup(
+          {
+            ...it,
+            isNewgen: isLikelyNewgen(it.uid, it.isNewgen),
+            metaScore: effectiveMeta ?? undefined,
+          },
+          queryGroup
+        );
+      });
+    }
+    return base;
+  }, [
+    shortlistItems,
+    shortlistQuery,
+    hasActiveQueryGroupRules,
+    queryGroup,
+    getEffectiveMetaScore,
+  ]);
 
   // ---------------- Database Scan & Advanced Genie Scout ----------------
 
@@ -2103,6 +2617,8 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
     closeDockMenus();
     if (nextKind !== "person") {
       setScoutFilters(EMPTY_SCOUT_FILTERS);
+      setQueryGroup(EMPTY_SCOUT_QUERY_GROUP);
+      setActiveSavedFilterId(null);
       setNlQuery("");
       lastAppliedNlRef.current = "";
       setAdvancedOpen(false);
@@ -2191,6 +2707,11 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
             normalizedFilters.gender !== "all"
               ? normalizedFilters.gender
               : undefined,
+          newgen: normalizedFilters.newgenOnly
+            ? ("only" as const)
+            : triNewgen === "only" || triNewgen === "exclude"
+            ? triNewgen
+            : undefined,
           freeAgent: normalizedFilters.freeAgent || undefined,
           role: normalizedFilters.role || undefined,
           position: normalizedFilters.position.trim() || undefined,
@@ -2242,10 +2763,13 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
 
         let needFallback = false;
         try {
+          const effectiveScoutLimit = normalizedFilters.language
+            ? Math.max(SMART_SCOUT_LIMIT, 180)
+            : SMART_SCOUT_LIMIT;
           const res = await bridgeApi.scoutSmart({
             ...filterParams,
             query: trimmed || undefined,
-            limit: SMART_SCOUT_LIMIT,
+            limit: effectiveScoutLimit,
           });
           if (
             !mountedRef.current ||
@@ -2789,6 +3313,13 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
       ? EMPTY_SCOUT_FILTERS
       : cloneScoutFilters(preset.filters);
     setScoutFilters(nextFilters);
+    if (advFilter.language) {
+      setAdvFilter((prev) => {
+        const updated = { ...prev, language: "" };
+        saveAdvancedSearchFilter(updated);
+        return updated;
+      });
+    }
     setNlQuery("");
     lastAppliedNlRef.current = "";
     onQueryChange("");
@@ -2812,6 +3343,25 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
 
   const resetScoutFilters = () => {
     setScoutFilters(EMPTY_SCOUT_FILTERS);
+    setQueryGroup(EMPTY_SCOUT_QUERY_GROUP);
+    setActiveSavedFilterId(null);
+    if (advFilter.language || scoutFilters.newgenOnly || triNewgen === "only") {
+      if (scoutFilters.newgenOnly || triNewgen === "only") {
+        setTriNewgen("any");
+      }
+      setAdvFilter((prev) => {
+        const updated: AdvancedSearchFilter = {
+          ...prev,
+          language: "",
+          newgen:
+            scoutFilters.newgenOnly || triNewgen === "only"
+              ? "any"
+              : prev.newgen,
+        };
+        saveAdvancedSearchFilter(updated);
+        return updated;
+      });
+    }
     setNlQuery("");
     lastAppliedNlRef.current = "";
     onQueryChange("");
@@ -2824,6 +3374,141 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
     onStartIdxChange(0);
     setIndexDraft("0");
     onItemsChange([]);
+  };
+
+  const handleApplySavedFilter = (filter: SavedScoutFilter) => {
+    if (activeSavedFilterId === filter.id) {
+      setActiveSavedFilterId(null);
+      setQueryGroup(EMPTY_SCOUT_QUERY_GROUP);
+      return;
+    }
+
+    if (effectiveMode === "scan" && scanKind !== "person") {
+      handleKindSwitch("person");
+    }
+
+    const nextGroup = cloneScoutQueryGroup(filter.queryGroup);
+    setActiveSavedFilterId(filter.id);
+    setQueryGroup(nextGroup);
+
+    const parsedBase = parseSavedBaseFilters(filter.baseFilters);
+    if (parsedBase && effectiveMode === "scan") {
+      const hasBase = hasActiveScoutFilters(parsedBase);
+      if (hasBase) {
+        setScoutFilters(parsedBase);
+        setTriNewgen(parsedBase.newgenOnly ? "only" : "any");
+        if (countAdvancedScoutFilters(parsedBase) > 0) {
+          setAdvancedOpen(true);
+        }
+        if (
+          connected &&
+          !loading &&
+          !scanBlocked &&
+          (!scoutFiltersEqual(scoutFilters, parsedBase) || items.length === 0)
+        ) {
+          void runScan(0, "person", query, parsedBase);
+        }
+      }
+    }
+
+    onToast("Đã áp dụng bộ lọc Scout", filter.name, "info");
+  };
+
+  const handleSaveCurrentFilter = (name: string, description?: string) => {
+    const trimmedName = name.trim();
+    if (!trimmedName) return;
+    const now = new Date().toISOString();
+    const newFilter: SavedScoutFilter = {
+      id: `user_filter_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      name: trimmedName,
+      ...(description?.trim() ? { description: description.trim() } : {}),
+      createdAt: now,
+      updatedAt: now,
+      baseFilters: { ...cloneScoutFilters(scoutFilters) },
+      queryGroup: cloneScoutQueryGroup(queryGroup),
+    };
+    setSavedScoutFilters((prev) => {
+      const next = [newFilter, ...prev];
+      void desktopApi.saveStudioStore("scout_filters.json", next);
+      return next;
+    });
+    setActiveSavedFilterId(newFilter.id);
+    onToast(
+      "Đã lưu bộ lọc Scout",
+      `Đã lưu "${trimmedName}" vào danh sách bộ lọc cá nhân.`,
+      "success"
+    );
+  };
+
+  const handleDeleteSavedFilter = (id: string) => {
+    if (isBuiltInSavedFilter(id)) return;
+    let deletedName: string | undefined;
+    setSavedScoutFilters((prev) => {
+      const found = prev.find((f) => f.id === id);
+      deletedName = found?.name;
+      const next = prev.filter((f) => f.id !== id);
+      void desktopApi.saveStudioStore("scout_filters.json", next);
+      return next;
+    });
+    if (activeSavedFilterId === id) {
+      setActiveSavedFilterId(null);
+    }
+    onToast(
+      "Đã xóa bộ lọc Scout",
+      deletedName ? `Đã xóa "${deletedName}".` : undefined,
+      "info"
+    );
+  };
+
+  const handleChangeQueryGroup = (next: ScoutQueryGroup) => {
+    if (effectiveMode === "scan" && scanKind !== "person") {
+      handleKindSwitch("person");
+    }
+    setQueryGroup(next);
+    setActiveSavedFilterId(null);
+  };
+
+  const handleClearQueryGroup = () => {
+    setQueryGroup(EMPTY_SCOUT_QUERY_GROUP);
+    setActiveSavedFilterId(null);
+  };
+
+  const handleQuickScanNewgens = (nation?: string) => {
+    const trimmedNation = (nation ?? "").trim();
+    const nextFilters = normalizeScoutFilters({
+      ...EMPTY_SCOUT_FILTERS,
+      maxAge: "21",
+      role: "player",
+      nationality: trimmedNation,
+      newgenOnly: true,
+    });
+    if (viewMode !== "scan") {
+      handleSwitchViewMode("scan");
+    }
+    if (scanKind !== "person") {
+      onScanKindChange("person");
+    }
+    setScoutFilters(nextFilters);
+    setTriNewgen("only");
+    setAdvFilter((prev) => {
+      const updated: AdvancedSearchFilter = {
+        ...prev,
+        language: "",
+        newgen: "only",
+      };
+      saveAdvancedSearchFilter(updated);
+      return updated;
+    });
+    setNlQuery("");
+    lastAppliedNlRef.current = "";
+    onQueryChange("");
+    setIndexDraftDirty(false);
+    if (trimmedNation) {
+      setAdvancedOpen(true);
+    }
+    if (connected) {
+      void runScan(0, "person", "", nextFilters);
+    }
   };
 
   const handleAddAttrRule = () => {
@@ -3000,9 +3685,37 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
         );
       }
       if (activeAdvCount > 0 && advFilter.target !== "club") {
-        base = base.filter((i) =>
-          matchesAdvancedPlayerFilter(i as ScanItem & Record<string, unknown>, advFilter)
-        );
+        base = base.filter((i) => {
+          const hydratedLangs = personLanguagesMap[i.refKey] ?? i.languages;
+          const candidate =
+            hydratedLangs !== undefined && hydratedLangs !== i.languages
+              ? ({ ...i, languages: hydratedLangs } as ScanItem &
+                  Record<string, unknown>)
+              : (i as ScanItem & Record<string, unknown>);
+          return matchesAdvancedPlayerFilter(candidate, advFilter);
+        });
+      }
+      if (activeLanguageFilter) {
+        base = base.filter((i) => {
+          const langs = personLanguagesMap[i.refKey] ?? i.languages;
+          if (langs === undefined) {
+            return hasPendingLanguageLookup;
+          }
+          return matchesItemSpokenLanguage(langs, activeLanguageFilter);
+        });
+      }
+      if (hasActiveQueryGroupRules) {
+        base = base.filter((i) => {
+          const effectiveMeta = getEffectiveMetaScore(i);
+          return evaluateScoutQueryGroup(
+            {
+              ...i,
+              isNewgen: isLikelyNewgen(i.uid, i.isNewgen),
+              metaScore: effectiveMeta ?? undefined,
+            },
+            queryGroup
+          );
+        });
       }
     }
 
@@ -3026,6 +3739,12 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
     triNewgen,
     activeAdvCount,
     advFilter,
+    personLanguagesMap,
+    activeLanguageFilter,
+    hasPendingLanguageLookup,
+    hasActiveQueryGroupRules,
+    queryGroup,
+    getEffectiveMetaScore,
   ]);
 
   // ---------------- Universal Mass Edit Selection & Presets ----------------
@@ -3088,6 +3807,43 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
     return out;
   }, [canMassEdit, selectedKeys, activeSourceItems]);
 
+  const selectedExtendedTargets = useMemo(() => {
+    if (!canMassEdit || selectedKeys.size === 0) return [];
+    const seen = new Set<string>();
+    const out: Array<{
+      refKey: string;
+      uid: number;
+      name: string;
+      position?: string;
+      clubName?: string;
+      ca?: number;
+      pa?: number;
+      age?: number;
+      isFemale?: boolean;
+      isNewgen?: boolean;
+      attrValues?: Record<string, number>;
+    }> = [];
+    for (const it of activeSourceItems) {
+      if (!selectedKeys.has(it.refKey) || seen.has(it.refKey)) continue;
+      if (!isSelectableScanItem(it) || it.kind === "club") continue;
+      seen.add(it.refKey);
+      out.push({
+        refKey: it.refKey,
+        uid: it.uid ?? 0,
+        name: it.name,
+        position: it.position,
+        clubName: it.clubName,
+        ca: it.ca,
+        pa: it.pa,
+        age: it.age,
+        isFemale: inferIsWomenEntity(it),
+        isNewgen: isLikelyNewgen(it.uid, it.isNewgen),
+        attrValues: it.attrValues,
+      });
+    }
+    return out;
+  }, [canMassEdit, selectedKeys, activeSourceItems]);
+
   const visibleSelectedCount = useMemo(
     () =>
       visibleSelectableItems.filter((it) => selectedKeys.has(it.refKey)).length,
@@ -3126,8 +3882,8 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
     ) {
       return filteredItems;
     }
-    return sortScanItems(filteredItems, tableSort);
-  }, [filteredItems, tableSort, scanDynamicAttrKeys]);
+    return sortScanItems(filteredItems, tableSort, getEffectiveMetaScore);
+  }, [filteredItems, tableSort, scanDynamicAttrKeys, getEffectiveMetaScore]);
 
   const sortedShortlistItems = useMemo(() => {
     if (!tableSort.key) return filteredShortlistItems;
@@ -3137,8 +3893,49 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
     ) {
       return filteredShortlistItems;
     }
-    return sortScanItems(filteredShortlistItems, tableSort);
-  }, [filteredShortlistItems, tableSort, shortlistDynamicAttrKeys]);
+    return sortScanItems(
+      filteredShortlistItems,
+      tableSort,
+      getEffectiveMetaScore
+    );
+  }, [
+    filteredShortlistItems,
+    tableSort,
+    shortlistDynamicAttrKeys,
+    getEffectiveMetaScore,
+  ]);
+
+  const activeTableRowCount =
+    effectiveMode === "shortlist"
+      ? sortedShortlistItems.length
+      : effectiveMode === "scan"
+      ? sortedScanItems.length
+      : 0;
+  const activeTableRowHeight =
+    effectiveMode === "shortlist" || scanKind === "person"
+      ? 52
+      : scanKind === "club"
+      ? 48
+      : 44;
+  const dbVirtual = useVirtualRows({
+    totalCount: activeTableRowCount,
+    rowHeight: activeTableRowHeight,
+    overscan: 10,
+    threshold: 60,
+    enabled: effectiveMode === "scan" || effectiveMode === "shortlist",
+  });
+
+  useEffect(() => {
+    if (dbVirtual.containerRef.current) {
+      dbVirtual.containerRef.current.scrollTop = 0;
+    }
+  }, [
+    effectiveMode,
+    scanKind,
+    shortlistKind,
+    shortlistSelectedIndex,
+    dbVirtual.containerRef,
+  ]);
 
   const isClubMassSelection =
     selectedTargets.length > 0 &&
@@ -3537,10 +4334,22 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   ) => {
     const vis = personCols.visibleSet;
     const showCheckboxCol = canMassEdit && visibleSelectableItems.length > 0;
+    const personColSpan =
+      (showCheckboxCol ? 1 : 0) +
+      PERSON_TABLE_COLUMNS.filter((c) => c.id === "name" || vis.has(c.id))
+        .length +
+      dynamicAttrKeys.length +
+      1;
 
     return (
       <div className="surface-card rounded-xl overflow-hidden min-w-0">
-        <div className="overflow-x-auto">
+        <div
+          ref={dbVirtual.containerRef}
+          onScroll={dbVirtual.onScroll}
+          className={
+            rows.length > 60 ? "overflow-auto max-h-[70vh]" : "overflow-x-auto"
+          }
+        >
           <table className="w-full text-left">
             <thead className="sticky top-0 z-10">
               <tr className="surface-well text-[10.5px] font-bold uppercase tracking-wider ink-muted whitespace-nowrap">
@@ -3578,6 +4387,14 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                     align: "right",
                     className: "w-16",
                     title: "Dư địa phát triển (PA ước tính − CA)",
+                  })}
+                {vis.has("metaScore") &&
+                  renderSortableTh("metaScore", "Meta", {
+                    align: "right",
+                    className: "w-16",
+                    title: customWeightProfile
+                      ? `Điểm Meta theo bộ trọng số "${customWeightProfile.name}" (0–100)`
+                      : "Điểm FM-Arena Meta Score (0–100)",
                   })}
                 {dynamicAttrKeys.map((attrKey) => {
                   const opt = getScoutAttrOption(attrKey);
@@ -3624,9 +4441,17 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                     align: "right",
                   })}
                 {vis.has("wage") &&
-                  renderSortableTh("wage", "Lương tuần", {
-                    align: "right",
-                  })}
+                  renderSortableTh(
+                    "wage",
+                    wagePeriod === "monthly"
+                      ? "Lương tháng"
+                      : wagePeriod === "yearly"
+                      ? "Lương năm"
+                      : "Lương tuần",
+                    {
+                      align: "right",
+                    }
+                  )}
                 {vis.has("contractExpiry") &&
                   renderSortableTh("contractExpiry", "Hạn HĐ", {
                     align: "right",
@@ -3644,7 +4469,18 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
             </thead>
 
             <tbody>
-              {rows.map((it) => {
+              {dbVirtual.topSpacerHeight > 0 && (
+                <tr
+                  aria-hidden="true"
+                  style={{ height: dbVirtual.topSpacerHeight }}
+                >
+                  <td
+                    colSpan={personColSpan}
+                    style={{ padding: 0, border: 0 }}
+                  />
+                </tr>
+              )}
+              {rows.slice(dbVirtual.startIndex, dbVirtual.endIndex).map((it) => {
                 const selectable = canMassEdit && isSelectableScanItem(it);
                 const isSelected = selectable && selectedKeys.has(it.refKey);
                 const isStaff =
@@ -3657,7 +4493,27 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                 const paBadge = hasPa ? formatPotentialBadge(paRaw) : null;
                 const hasGapData = hasPa || caVal > 0;
                 const gap = hasGapData ? Math.max(0, effPa - caVal) : null;
-                const formattedWage = formatWeeklyWage(it.wage, currencySymbol);
+                const metaRes = metaScoreMap.get(getScanItemKey(it)) ?? null;
+                const effectiveMeta = metaRes
+                  ? customWeightProfile &&
+                    typeof metaRes.customScore === "number"
+                    ? metaRes.customScore
+                    : metaRes.metaScore
+                  : null;
+                const metaTooltip =
+                  metaRes && effectiveMeta !== null
+                    ? `FM-Arena Meta: ${metaRes.metaScore.toFixed(1)} (${metaRes.verdictLabel}) · Thể chất: ${metaRes.physicalIndex.toFixed(1)}${
+                        customWeightProfile &&
+                        typeof metaRes.customScore === "number"
+                          ? ` · ${customWeightProfile.name}: ${metaRes.customScore.toFixed(1)}`
+                          : ""
+                      }${metaRes.isEstimated ? " · Ước tính từ CA" : ""}`
+                    : undefined;
+                const formattedWage = formatWageByPeriod(
+                  it.wage,
+                  currencySymbol,
+                  wagePeriod ?? "weekly"
+                );
                 const formattedExpiry = formatContractExpiry(it.contractExpiry);
                 const posLine = getPositionLine(it.position);
                 const showSubIndex =
@@ -3665,6 +4521,33 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                   it.index >= 0 &&
                   !vis.has("index");
                 const showSubUid = !vis.has("uid");
+                const rowLanguages =
+                  keyPrefix === "scan-person"
+                    ? personLanguagesMap[it.refKey] ?? it.languages
+                    : undefined;
+                const matchedLanguage =
+                  keyPrefix === "scan-person" &&
+                  activeLanguageFilter &&
+                  rowLanguages &&
+                  rowLanguages.length > 0
+                    ? findMatchingSpokenLanguage(
+                        rowLanguages,
+                        activeLanguageFilter
+                      )
+                    : null;
+                const spokenSummaryTitle =
+                  matchedLanguage && rowLanguages
+                    ? `Ngôn ngữ: ${rowLanguages
+                        .filter((l) => l && !l.cannotSpeak && l.name)
+                        .map((l) =>
+                          l.proficiency >= 10
+                            ? `${l.name} (Thông thạo)`
+                            : l.proficiency > 0
+                            ? `${l.name} (${l.proficiency}/10)`
+                            : l.name
+                        )
+                        .join(", ")}`
+                    : undefined;
 
                 const openEntity = () => {
                   if (!connected || effectiveMassBusy) return;
@@ -3787,6 +4670,19 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                             Nữ
                           </span>
                         )}
+                        {!vis.has("metaScore") &&
+                          metaRes &&
+                          effectiveMeta !== null && (
+                            <span
+                              title={metaTooltip}
+                              className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-bold tabular-nums leading-none shrink-0 whitespace-nowrap ${getMetaVerdictBadgeClass(
+                                metaRes.verdict,
+                                dark
+                              )}`}
+                            >
+                              Meta {Math.round(effectiveMeta)}
+                            </span>
+                          )}
                         {!it.clubName && it.isUnemployed && !vis.has("clubName") && (
                           <span
                             className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-semibold leading-none shrink-0 whitespace-nowrap ${
@@ -3796,6 +4692,19 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                             }`}
                           >
                             Tự do
+                          </span>
+                        )}
+                        {matchedLanguage && !vis.has("nationality") && (
+                          <span
+                            title={spokenSummaryTitle}
+                            className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-semibold leading-none shrink-0 whitespace-nowrap ${
+                              dark
+                                ? "bg-teal-500/16 text-teal-300"
+                                : "bg-teal-600/12 text-teal-700"
+                            }`}
+                          >
+                            <Languages className="w-2.5 h-2.5 shrink-0" />
+                            <span>{matchedLanguage.name}</span>
                           </span>
                         )}
                       </div>
@@ -3964,6 +4873,25 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                       </td>
                     )}
 
+                    {/* FM-Arena Meta Score */}
+                    {vis.has("metaScore") && (
+                      <td className="py-2 px-2.5 text-right whitespace-nowrap">
+                        {metaRes && effectiveMeta !== null ? (
+                          <span
+                            title={metaTooltip}
+                            className={`inline-flex items-center justify-center min-w-[34px] px-1.5 py-0.5 rounded-[5px] text-[10.5px] font-bold tabular-nums leading-none ${getMetaVerdictBadgeClass(
+                              metaRes.verdict,
+                              dark
+                            )}`}
+                          >
+                            {Math.round(effectiveMeta)}
+                          </span>
+                        ) : (
+                          <span className="text-[11.5px] ink-muted">—</span>
+                        )}
+                      </td>
+                    )}
+
                     {/* Dynamic Filtered Attribute Columns (right after Gap) */}
                     {dynamicAttrKeys.map((attrKey) => {
                       const val = it.attrValues?.[attrKey];
@@ -4019,15 +4947,30 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                       </td>
                     )}
 
-                    {/* Extra: Nationality */}
+                    {/* Extra: Nationality (+ Matched Language Pill when active) */}
                     {vis.has("nationality") && (
                       <td className="py-2 px-2.5 whitespace-nowrap">
-                        <span
-                          className="text-[11.5px] ink-secondary truncate block max-w-[130px]"
-                          title={it.nationality || undefined}
-                        >
-                          {it.nationality || "—"}
-                        </span>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className="text-[11.5px] ink-secondary truncate block max-w-[130px]"
+                            title={it.nationality || undefined}
+                          >
+                            {it.nationality || "—"}
+                          </span>
+                          {matchedLanguage && (
+                            <span
+                              title={spokenSummaryTitle}
+                              className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-semibold leading-none shrink-0 whitespace-nowrap ${
+                                dark
+                                  ? "bg-teal-500/16 text-teal-300"
+                                  : "bg-teal-600/12 text-teal-700"
+                              }`}
+                            >
+                              <Languages className="w-2.5 h-2.5 shrink-0" />
+                              <span>{matchedLanguage.name}</span>
+                            </span>
+                          )}
+                        </div>
                       </td>
                     )}
 
@@ -4161,6 +5104,17 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                   </tr>
                 );
               })}
+              {dbVirtual.bottomSpacerHeight > 0 && (
+                <tr
+                  aria-hidden="true"
+                  style={{ height: dbVirtual.bottomSpacerHeight }}
+                >
+                  <td
+                    colSpan={personColSpan}
+                    style={{ padding: 0, border: 0 }}
+                  />
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
@@ -4171,10 +5125,21 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   const renderClubTable = (rows: ScanItem[], keyPrefix: string) => {
     const vis = clubCols.visibleSet;
     const showCheckboxCol = canMassEdit && visibleSelectableItems.length > 0;
+    const clubColSpan =
+      (showCheckboxCol ? 1 : 0) +
+      CLUB_TABLE_COLUMNS.filter((c) => c.id === "name" || vis.has(c.id))
+        .length +
+      1;
 
     return (
       <div className="surface-card rounded-xl overflow-hidden min-w-0">
-        <div className="overflow-x-auto">
+        <div
+          ref={dbVirtual.containerRef}
+          onScroll={dbVirtual.onScroll}
+          className={
+            rows.length > 60 ? "overflow-auto max-h-[70vh]" : "overflow-x-auto"
+          }
+        >
           <table className="w-full text-left">
             <thead className="sticky top-0 z-10">
               <tr className="surface-well text-[10.5px] font-bold uppercase tracking-wider ink-muted whitespace-nowrap">
@@ -4209,7 +5174,15 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
             </thead>
 
             <tbody>
-              {rows.map((it) => {
+              {dbVirtual.topSpacerHeight > 0 && (
+                <tr
+                  aria-hidden="true"
+                  style={{ height: dbVirtual.topSpacerHeight }}
+                >
+                  <td colSpan={clubColSpan} style={{ padding: 0, border: 0 }} />
+                </tr>
+              )}
+              {rows.slice(dbVirtual.startIndex, dbVirtual.endIndex).map((it) => {
                 const selectable = canMassEdit && isSelectableScanItem(it);
                 const isSelected = selectable && selectedKeys.has(it.refKey);
                 const showSubIndex =
@@ -4358,6 +5331,14 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                   </tr>
                 );
               })}
+              {dbVirtual.bottomSpacerHeight > 0 && (
+                <tr
+                  aria-hidden="true"
+                  style={{ height: dbVirtual.bottomSpacerHeight }}
+                >
+                  <td colSpan={clubColSpan} style={{ padding: 0, border: 0 }} />
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
@@ -4368,10 +5349,22 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   const renderOtherTable = (rows: ScanItem[], keyPrefix: string) => {
     const vis = otherCols.visibleSet;
     const showReputation = scanKind !== "nation" && vis.has("reputation");
+    const otherColSpan =
+      1 +
+      (showReputation ? 1 : 0) +
+      (vis.has("uid") ? 1 : 0) +
+      (vis.has("index") ? 1 : 0) +
+      1;
 
     return (
       <div className="surface-card rounded-xl overflow-hidden min-w-0">
-        <div className="overflow-x-auto">
+        <div
+          ref={dbVirtual.containerRef}
+          onScroll={dbVirtual.onScroll}
+          className={
+            rows.length > 60 ? "overflow-auto max-h-[70vh]" : "overflow-x-auto"
+          }
+        >
           <table className="w-full text-left">
             <thead className="sticky top-0 z-10">
               <tr className="surface-well text-[10.5px] font-bold uppercase tracking-wider ink-muted whitespace-nowrap">
@@ -4395,7 +5388,18 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
             </thead>
 
             <tbody>
-              {rows.map((it) => {
+              {dbVirtual.topSpacerHeight > 0 && (
+                <tr
+                  aria-hidden="true"
+                  style={{ height: dbVirtual.topSpacerHeight }}
+                >
+                  <td
+                    colSpan={otherColSpan}
+                    style={{ padding: 0, border: 0 }}
+                  />
+                </tr>
+              )}
+              {rows.slice(dbVirtual.startIndex, dbVirtual.endIndex).map((it) => {
                 const badge = getKindBadge(it.kind, dark);
                 const showSubIndex =
                   typeof it.index === "number" &&
@@ -4509,6 +5513,17 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                   </tr>
                 );
               })}
+              {dbVirtual.bottomSpacerHeight > 0 && (
+                <tr
+                  aria-hidden="true"
+                  style={{ height: dbVirtual.bottomSpacerHeight }}
+                >
+                  <td
+                    colSpan={otherColSpan}
+                    style={{ padding: 0, border: 0 }}
+                  />
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
@@ -4586,6 +5601,22 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                   Shortlist
                 </button>
               )}
+
+              <button
+                type="button"
+                title="Trung tâm Youth Intake CLB, Lịch ra lò Newgen toàn cầu & Radar Wonderkid đã quét"
+                onClick={() => handleSwitchViewMode("youth_intake")}
+                className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                  effectiveMode === "youth_intake"
+                    ? dark
+                      ? "surface-elevated text-accent"
+                      : "surface-card text-accent"
+                    : "ink-secondary hover:ink-primary"
+                }`}
+              >
+                <GraduationCap className="w-3.5 h-3.5" />
+                Youth Intake &amp; Newgen
+              </button>
             </nav>
           )}
         </div>
@@ -4624,6 +5655,10 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                 value={triNewgen}
                 onChange={(next) => {
                   setTriNewgen(next);
+                  setScoutFilters((prev) => ({
+                    ...prev,
+                    newgenOnly: next === "only",
+                  }));
                   setAdvFilter((prev) => {
                     const updated = { ...prev, newgen: next };
                     saveAdvancedSearchFilter(updated);
@@ -4671,6 +5706,31 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
             </button>
           )}
 
+          {onOpenRoleWeightEditor && (
+            <button
+              type="button"
+              onClick={onOpenRoleWeightEditor}
+              title={
+                customWeightProfile
+                  ? `Đang dùng bộ trọng số: ${customWeightProfile.name} — Nhấn để tùy chỉnh Trọng số Meta`
+                  : "Tùy chỉnh Trọng số FM-Arena Meta & Vai trò"
+              }
+              className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                customWeightProfile
+                  ? "bg-accent-soft text-accent"
+                  : "btn-tonal ink-secondary hover:ink-primary"
+              }`}
+            >
+              <Flame className="w-3.5 h-3.5 shrink-0 text-accent" />
+              <span>Trọng số Meta</span>
+              {customWeightProfile && (
+                <span className="max-w-[96px] truncate opacity-85 text-[10.5px] font-medium">
+                  · {customWeightProfile.name}
+                </span>
+              )}
+            </button>
+          )}
+
           {onOpenTemplateEditor && (
             <button
               type="button"
@@ -4686,6 +5746,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
       </header>
 
       {/* Compact Search & Category Strip */}
+      {effectiveMode !== "youth_intake" && (
       <div className="surface-card rounded-xl px-3 py-2 space-y-2 min-w-0">
         {effectiveMode === "global" ? (
           /* ================= GLOBAL ENGINE SEARCH MODE ================= */
@@ -5409,6 +6470,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                     </button>
 
                     {(scoutFiltersActive ||
+                      hasActiveQueryGroupRules ||
                       nlQuery.trim().length > 0 ||
                       query.trim().length > 0) && (
                       <button
@@ -5767,6 +6829,31 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                   </div>
 
                   {/* Range bounds populated via NL query (dismissible) */}
+                  {scoutFilters.newgenOnly && (
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => {
+                        setScoutFilters((prev) => ({
+                          ...prev,
+                          newgenOnly: false,
+                        }));
+                        setTriNewgen("any");
+                        setAdvFilter((prev) => {
+                          const updated: AdvancedSearchFilter = {
+                            ...prev,
+                            newgen: "any",
+                          };
+                          saveAdvancedSearchFilter(updated);
+                          return updated;
+                        });
+                      }}
+                      className="inline-flex items-center gap-1 h-6.5 px-2 rounded-full bg-accent-soft text-accent text-[10.5px] font-semibold cursor-pointer"
+                    >
+                      Chỉ Newgen
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
                   {scoutFilters.minAge && (
                     <button
                       type="button"
@@ -5807,7 +6894,20 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                     </button>
                   )}
 
-                  {/* Compact active attribute rules summary when Advanced drawer is collapsed */}
+                  {/* Compact active language & attribute rules summary when Advanced drawer is collapsed */}
+                  {!advancedOpen && scoutFilters.language.trim() && (
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={clearLanguageFilter}
+                      title="Xóa điều kiện ngôn ngữ"
+                      className="inline-flex items-center gap-1 h-6.5 px-2 rounded-full bg-accent-soft text-accent text-[10.5px] font-semibold cursor-pointer"
+                    >
+                      <Languages className="w-3 h-3 shrink-0" />
+                      <span>Ngôn ngữ: {scoutFilters.language.trim()}</span>
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
                   {!advancedOpen &&
                     scoutFilters.attrRules.map((rule) => {
                       const opt = getScoutAttrOption(rule.attrKey);
@@ -5969,6 +7069,57 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                           placeholder="Brazil, Anh..."
                           className="w-24 bg-transparent outline-none text-[11.5px] font-semibold ink-primary placeholder:text-[var(--ink-muted)] placeholder:opacity-55"
                         />
+                      </div>
+
+                      <div className="surface-well flex items-center gap-1.5 h-8 px-2.5 rounded-lg">
+                        <Languages className="w-3 h-3 ink-muted shrink-0" />
+                        <span className="text-[10.5px] font-medium ink-muted whitespace-nowrap">
+                          Ngôn ngữ
+                        </span>
+                        <input
+                          type="text"
+                          list="fm27-scout-languages-list"
+                          disabled={loading}
+                          value={scoutFilters.language}
+                          onChange={(e) =>
+                            handleLanguageFilterChange(e.target.value)
+                          }
+                          onKeyDown={(e) => {
+                            if (
+                              e.nativeEvent.isComposing ||
+                              e.keyCode === 229
+                            ) {
+                              return;
+                            }
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              commitIndexAndScan();
+                            }
+                          }}
+                          placeholder="Tiếng Anh, Tây Ban Nha..."
+                          aria-label="Lọc theo ngôn ngữ nói"
+                          className="w-32 bg-transparent outline-none text-[11.5px] font-semibold ink-primary placeholder:text-[var(--ink-muted)] placeholder:opacity-55"
+                        />
+                        {scoutFilters.language && (
+                          <button
+                            type="button"
+                            disabled={loading}
+                            onClick={clearLanguageFilter}
+                            title="Xóa ngôn ngữ"
+                            aria-label="Xóa ngôn ngữ"
+                            className="ink-muted hover:text-[var(--ink-primary)] cursor-pointer shrink-0 disabled:opacity-40"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                        <datalist id="fm27-scout-languages-list">
+                          {languagesCatalog.map((lang) => (
+                            <option
+                              key={lang.refKey || `${lang.dbIndex}-${lang.uid}`}
+                              value={lang.name}
+                            />
+                          ))}
+                        </datalist>
                       </div>
                     </div>
 
@@ -6290,6 +7441,18 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                           : `Smart Scout · ${smartMeta.eliteClubsScanned.toLocaleString("en-US")} CLB lớn · ${smartMeta.bandsScanned} dải · ${smartMeta.scanned.toLocaleString("en-US")} hồ sơ`}
                       </span>
                     ))}
+                  {hasPendingLanguageLookup && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10.5px] font-semibold leading-none">
+                      <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                      <span>Đang đọc ngôn ngữ RAM...</span>
+                    </span>
+                  )}
+                  {!hasPendingLanguageLookup && activeLanguageFilter && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full surface-well ink-secondary text-[10.5px] font-semibold leading-none">
+                      <Languages className="w-3 h-3 text-accent shrink-0" />
+                      <span>Ngôn ngữ: {activeLanguageFilter}</span>
+                    </span>
+                  )}
                   <span>
                     {filteredItems.length} / {items.length} kết quả
                     {!smartMeta ? ` · Từ #${startIdx}` : ""}
@@ -6308,6 +7471,40 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
           </>
         )}
       </div>
+      )}
+
+      {/* Saved Scout Filters & Visual AND/OR Query Builder Bar */}
+      {(effectiveMode === "scan" || effectiveMode === "shortlist") && (
+        <SavedScoutFiltersBar
+          dark={dark}
+          savedFilters={savedScoutFilters}
+          activeFilterId={activeSavedFilterId}
+          queryGroup={queryGroup}
+          onApplySavedFilter={handleApplySavedFilter}
+          onSaveCurrentFilter={handleSaveCurrentFilter}
+          onDeleteSavedFilter={handleDeleteSavedFilter}
+          onChangeQueryGroup={handleChangeQueryGroup}
+          onClearQueryGroup={handleClearQueryGroup}
+          matchedCount={
+            effectiveMode === "shortlist"
+              ? shortlistItems.length > 0
+                ? filteredShortlistItems.length
+                : undefined
+              : scanKind === "person" && items.length > 0
+              ? filteredItems.length
+              : undefined
+          }
+          totalCount={
+            effectiveMode === "shortlist"
+              ? shortlistItems.length > 0
+                ? shortlistItems.length
+                : undefined
+              : scanKind === "person" && items.length > 0
+              ? items.length
+              : undefined
+          }
+        />
+      )}
 
       {/* Bridge Version Notice for Competition / Nation / National Team */}
       {effectiveMode === "scan" && versionNotice && (
@@ -6352,7 +7549,21 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
       )}
 
       {/* Dense Results Area */}
-      {effectiveMode === "global" ? (
+      {effectiveMode === "youth_intake" ? (
+        <YouthIntakeHubPanel
+          dark={dark}
+          connected={connected}
+          readOnlyMode={readOnlyMode}
+          gameDate={gameDate}
+          scannedItems={items}
+          onOpenRef={(refKey, name, uid) => {
+            if (!connected) return;
+            onOpenRef(refKey, "person", name, uid);
+          }}
+          onQuickScanNewgens={handleQuickScanNewgens}
+          onToast={onToast}
+        />
+      ) : effectiveMode === "global" ? (
         <div className="surface-card rounded-xl p-2.5 min-w-0">
           {filteredGlobalResults.length > 0 ? (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
@@ -6490,7 +7701,11 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                   : shortlistError
                   ? shortlistError
                   : shortlistItems.length > 0
-                  ? `Không có bản ghi nào khớp "${shortlistQuery.trim()}" trong Shortlist hiện tại.`
+                  ? shortlistQuery.trim()
+                    ? `Không có bản ghi nào khớp "${shortlistQuery.trim()}"${
+                        hasActiveQueryGroupRules ? " và điều kiện Query Builder" : ""
+                      } trong Shortlist hiện tại.`
+                    : "Không có bản ghi nào khớp điều kiện Query Builder hiện tại trong Shortlist."
                   : shortlistList.length === 0
                   ? `Chưa tìm thấy Shortlist ${
                       shortlistKind === "staff" ? "Nhân sự / HLV" : "Cầu thủ"
@@ -6500,14 +7715,27 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
 
               {!shortlistLoading &&
                 shortlistItems.length > 0 &&
-                shortlistQuery.trim() && (
-                  <button
-                    type="button"
-                    onClick={() => setShortlistQuery("")}
-                    className="btn-tonal h-7.5 px-3 rounded-lg text-[11.5px] cursor-pointer"
-                  >
-                    Hiện tất cả ({shortlistItems.length})
-                  </button>
+                (shortlistQuery.trim() || hasActiveQueryGroupRules) && (
+                  <div className="flex flex-wrap items-center justify-center gap-1.5">
+                    {hasActiveQueryGroupRules && (
+                      <button
+                        type="button"
+                        onClick={handleClearQueryGroup}
+                        className="btn-tonal h-7.5 px-3 rounded-lg text-[11.5px] cursor-pointer"
+                      >
+                        Xóa Query Builder
+                      </button>
+                    )}
+                    {shortlistQuery.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => setShortlistQuery("")}
+                        className="btn-tonal h-7.5 px-3 rounded-lg text-[11.5px] cursor-pointer"
+                      >
+                        Hiện tất cả ({shortlistItems.length})
+                      </button>
+                    )}
+                  </div>
                 )}
 
               {!shortlistLoading &&
@@ -6545,8 +7773,17 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                     ? `Đang quét đa dải #${progress.scannedFrom.toLocaleString("en-US")}..#${progress.scannedTo.toLocaleString("en-US")}...`
                     : `Đang quét tự động #${progress.scannedFrom.toLocaleString("en-US")}..#${progress.scannedTo.toLocaleString("en-US")}...`
                   : "Đang đọc trực tiếp từ nhân C++ FM27..."
+                : hasPendingLanguageLookup
+                ? (
+                  <span className="inline-flex items-center gap-2">
+                    <Loader2 className="w-3.5 h-3.5 text-accent animate-spin shrink-0" />
+                    <span>Đang kiểm tra ngôn ngữ cầu thủ trong RAM FM27...</span>
+                  </span>
+                )
                 : !connected
                 ? "Chưa kết nối FM27 — hãy mở game và Load Save để quét Database."
+                : items.length > 0 && activeLanguageFilter
+                ? `Không có bản ghi nào nói ngôn ngữ khớp "${activeLanguageFilter}" trong ${items.length} kết quả đã tải.`
                 : items.length > 0
                 ? "Không có bản ghi nào khớp bộ lọc nhanh hiện tại."
                 : scanKind === "person" &&
@@ -6556,15 +7793,42 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                 ? `Bấm "Quét Scout" hoặc nhấn Enter để quét tự động ${pageStep} bản ghi khớp điều kiện hiện tại.`
                 : `Bấm "Quét ${BROWSE_PAGE_SIZE} bản ghi" hoặc dùng "Đọc màn hình" để mở bất kỳ đối tượng nào trong save.`}
             </div>
-            {!loading && items.length > 0 && chipFilter !== "all" && (
-              <button
-                type="button"
-                onClick={() => setChipFilter("all")}
-                className="btn-tonal h-7.5 px-3 rounded-lg text-[11.5px] cursor-pointer"
-              >
-                Hiện tất cả ({items.length})
-              </button>
-            )}
+            {!loading &&
+              !hasPendingLanguageLookup &&
+              items.length > 0 &&
+              (chipFilter !== "all" ||
+                activeLanguageFilter ||
+                hasActiveQueryGroupRules) && (
+                <div className="flex flex-wrap items-center justify-center gap-1.5">
+                  {hasActiveQueryGroupRules && (
+                    <button
+                      type="button"
+                      onClick={handleClearQueryGroup}
+                      className="btn-tonal h-7.5 px-3 rounded-lg text-[11.5px] cursor-pointer"
+                    >
+                      Xóa Query Builder
+                    </button>
+                  )}
+                  {activeLanguageFilter && (
+                    <button
+                      type="button"
+                      onClick={clearLanguageFilter}
+                      className="btn-tonal h-7.5 px-3 rounded-lg text-[11.5px] cursor-pointer"
+                    >
+                      Xóa lọc ngôn ngữ
+                    </button>
+                  )}
+                  {chipFilter !== "all" && (
+                    <button
+                      type="button"
+                      onClick={() => setChipFilter("all")}
+                      className="btn-tonal h-7.5 px-3 rounded-lg text-[11.5px] cursor-pointer"
+                    >
+                      Hiện tất cả ({items.length})
+                    </button>
+                  )}
+                </div>
+              )}
           </div>
         </div>
       )}
@@ -6755,17 +8019,11 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                           disabled={massDisabled}
                           title="Gom các cầu thủ đang chọn vào Giỏ xuyên tìm kiếm (Selected Basket)"
                           onClick={() => {
-                            const mapped = selectedTargets.map((t) => ({
-                              refKey: t.refKey,
-                              uid: t.uid ?? 0,
-                              name: t.name,
-                              ca: t.ca,
-                              pa: t.pa,
-                            }));
-                            onAddTargetsToBasket(mapped);
+                            if (selectedExtendedTargets.length === 0) return;
+                            onAddTargetsToBasket(selectedExtendedTargets);
                             onToast(
                               "Đã thêm vào Giỏ đã chọn",
-                              `Đã gom ${mapped.length} cầu thủ vào Giỏ xuyên tìm kiếm`,
+                              `Đã gom ${selectedExtendedTargets.length} cầu thủ vào Giỏ xuyên tìm kiếm`,
                               "success"
                             );
                           }}
@@ -6782,14 +8040,8 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                           disabled={massDisabled}
                           title="Mở Bulk Edit Studio (Sửa chỉ số chọn lọc, Clone từ cầu thủ khác, Áp dụng Mẫu)"
                           onClick={() => {
-                            const mapped = selectedTargets.map((t) => ({
-                              refKey: t.refKey,
-                              uid: t.uid ?? 0,
-                              name: t.name,
-                              ca: t.ca,
-                              pa: t.pa,
-                            }));
-                            onOpenBulkEditTargets(mapped);
+                            if (selectedExtendedTargets.length === 0) return;
+                            onOpenBulkEditTargets(selectedExtendedTargets);
                           }}
                           className="bg-accent-soft text-accent inline-flex items-center gap-1 h-8 px-2.5 rounded-[9px] text-[12px] font-bold cursor-pointer whitespace-nowrap disabled:opacity-50"
                         >
@@ -7269,6 +8521,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
         dark={dark}
         filter={advFilter}
         currencySymbol={currencySymbol}
+        languagesCatalog={languagesCatalog}
         onClose={() => setAdvModalOpen(false)}
         onClear={() => {
           const cleared: AdvancedSearchFilter = {
@@ -7282,6 +8535,11 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
           setTriFemale("any");
           setTriStaff("any");
           setTriNewgen("any");
+          setScoutFilters((prev) =>
+            prev.language || prev.newgenOnly
+              ? { ...prev, language: "", newgenOnly: false }
+              : prev
+          );
           clearAdvancedSearchFilter();
         }}
         onApply={async (next) => {
@@ -7303,13 +8561,25 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
             return;
           }
           onScanKindChange("person");
+          const nextLang = (next.language ?? "").trim();
+          setScoutFilters((prev) => ({
+            ...prev,
+            language: nextLang,
+            newgenOnly: next.newgen === "only",
+          }));
+          if (nextLang) {
+            setAdvancedOpen(true);
+          }
           if (next.name.trim()) onQueryChange(next.name.trim());
-          const scoutParams = buildScoutParamsFromAdvanced(next);
+          const { language: _advLang, ...smartParams } =
+            buildScoutParamsFromAdvanced(next);
           setSmartScanning(true);
           try {
             const res = await bridgeApi.scoutSmart({
-              ...scoutParams,
-              limit: SMART_SCOUT_LIMIT,
+              ...smartParams,
+              limit: nextLang
+                ? Math.max(SMART_SCOUT_LIMIT, 180)
+                : SMART_SCOUT_LIMIT,
             });
             if (res.ok !== false && !res.error) {
               const deduped = dedupeScanItems(res.items ?? []);
@@ -7324,7 +8594,9 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
               });
               onToast(
                 "⚡ Lọc nâng cao hoàn tất",
-                `Tìm thấy ${deduped.length} hồ sơ từ ${(res.scanned ?? 0).toLocaleString("en-US")} nhân sự`,
+                nextLang
+                  ? `Đã tải ${deduped.length} ứng viên từ ${(res.scanned ?? 0).toLocaleString("en-US")} nhân sự · Đang lọc ngôn ngữ "${nextLang}"`
+                  : `Tìm thấy ${deduped.length} hồ sơ từ ${(res.scanned ?? 0).toLocaleString("en-US")} nhân sự`,
                 "success"
               );
             } else {

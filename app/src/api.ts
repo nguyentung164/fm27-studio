@@ -5,6 +5,8 @@ import type {
   BatchSetFieldResultItem,
   BatchSetFieldsResponse,
   BridgeLogResponse,
+  BulkAddLanguageRequest,
+  BulkAddLanguageResponse,
   ClientBridgeTelemetryEntry,
   ClubAuditPlayer,
   ClubAuditResponse,
@@ -36,12 +38,18 @@ import type {
   RamClubTeamActionOp,
   RamClubTeamActionResponse,
   RamClubTeamsResponse,
+  RamClubFinancesResponse,
   RamDiagnosticsResponse,
   RamDirectBatchEdit,
   RamDirectBatchItemResult,
   RamDirectBatchMode,
   RamDirectBatchResponse,
   RamEntitySearchResponse,
+  RamInjuriesResponse,
+  RamLanguagesResponse,
+  RamPersonIntelResponse,
+  RamPersonLanguagesItem,
+  RamPersonLanguagesResponse,
   RamStadiumDetailResponse,
   RamStadiumStandsWriteRequest,
   RamStadiumStandsWriteResponse,
@@ -67,6 +75,7 @@ import type {
   SwapPlayersRequest,
   SwapPlayersResponse,
   TableRowMutationRequest,
+  TableRowMutationResult,
   TeamsResponse,
   ThemeAccent,
   TransferActionOp,
@@ -215,6 +224,8 @@ const DEDUP_GET_ENDPOINTS = new Set<string>([
   "/api/fixtures",
   "/api/db-tables",
   "/api/image/status",
+  "/api/ram/languages",
+  "/api/ram/injuries",
 ]);
 const inFlightGetMap = new Map<string, Promise<unknown>>();
 
@@ -714,6 +725,22 @@ const VALID_ACCENTS = new Set<ThemeAccent>([
   "crimson",
 ]);
 
+const VALID_WAGE_PERIODS = new Set<NonNullable<AppSettings["wagePeriod"]>>([
+  "weekly",
+  "monthly",
+  "yearly",
+]);
+
+const VALID_HEIGHT_UNITS = new Set<NonNullable<AppSettings["heightUnit"]>>([
+  "cm",
+  "ft",
+]);
+
+const VALID_WEIGHT_UNITS = new Set<NonNullable<AppSettings["weightUnit"]>>([
+  "kg",
+  "lbs",
+]);
+
 export const DEFAULT_SETTINGS: AppSettings = {
   dark: true,
   accent: "emerald",
@@ -722,6 +749,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   freezeIntervalSec: 30,
   readOnlyMode: false,
   ramWritesDisabled: false,
+  wagePeriod: "weekly",
+  heightUnit: "cm",
+  weightUnit: "kg",
+  autoSnapshotEnabled: true,
 };
 
 function isTauriEnv(): boolean {
@@ -2464,7 +2495,7 @@ export const bridgeApi = {
 
   mutateTableRow: async (
     req: TableRowMutationRequest
-  ): Promise<{ ok: boolean; code?: string; error?: string }> => {
+  ): Promise<TableRowMutationResult> => {
     if (clientReadOnlyMode) {
       return {
         ok: false,
@@ -2472,21 +2503,19 @@ export const bridgeApi = {
         error: READ_ONLY_BLOCK_ERROR,
       };
     }
-    return fetchJson<{ ok: boolean; code?: string; error?: string }>(
-      "/api/table/row",
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(withExpectedSaveGuid(req)),
-      }
-    );
+    return fetchJson<TableRowMutationResult>("/api/table/row", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(withExpectedSaveGuid(req)),
+    });
   },
 
   searchDbRecords: async (
     tableType: number,
     query: string,
     limit?: number,
-    shouldAbort?: () => boolean
+    shouldAbort?: () => boolean,
+    contextMode?: "move_club" | "comp_team" | string
   ): Promise<DbSearchResponse> => {
     if (shouldAbort?.()) {
       throw new EntityLoadAbortedError();
@@ -2497,6 +2526,9 @@ export const bridgeApi = {
     });
     if (limit !== undefined && Number.isFinite(limit)) {
       qs.set("limit", String(limit));
+    }
+    if (contextMode && contextMode.trim()) {
+      qs.set("contextMode", contextMode.trim());
     }
     const url = `/api/db-search?${qs.toString()}`;
     let res = await fetchJson<DbSearchResponse>(url);
@@ -3690,6 +3722,194 @@ export const bridgeApi = {
     });
   },
 
+  getRamLanguages: async (): Promise<RamLanguagesResponse> => {
+    const raw = await fetchJson<RamLanguagesResponse>("/api/ram/languages");
+    return {
+      ok: raw.ok ?? !raw.error,
+      source: raw.source,
+      count: typeof raw.count === "number" ? raw.count : (raw.languages?.length ?? 0),
+      languages: Array.isArray(raw.languages) ? raw.languages : [],
+      error: raw.error,
+    };
+  },
+
+  getRamInjuries: async (): Promise<RamInjuriesResponse> => {
+    const raw = await fetchJson<RamInjuriesResponse>("/api/ram/injuries");
+    return {
+      ok: raw.ok ?? !raw.error,
+      source: raw.source,
+      elapsedMs: raw.elapsedMs,
+      count: typeof raw.count === "number" ? raw.count : (raw.injuries?.length ?? 0),
+      injuries: Array.isArray(raw.injuries) ? raw.injuries : [],
+      error: raw.error,
+    };
+  },
+
+  getRamClubFinances: async (params: {
+    uid?: number;
+    dbIndex?: number;
+    clubRefKey?: string;
+  }): Promise<RamClubFinancesResponse> => {
+    const qs = new URLSearchParams();
+    if (params.uid !== undefined && params.uid > 0) qs.set("uid", String(params.uid));
+    if (params.dbIndex !== undefined && params.dbIndex >= 0) qs.set("dbIndex", String(params.dbIndex));
+    if (params.clubRefKey) qs.set("clubRefKey", params.clubRefKey);
+    return fetchJson<RamClubFinancesResponse>(`/api/ram/club/finances?${qs.toString()}`);
+  },
+
+  getRamPersonIntel: async (params: {
+    refKey?: string;
+    uid?: number;
+    dbIndex?: number;
+  }): Promise<RamPersonIntelResponse> => {
+    const qs = new URLSearchParams();
+    if (params.refKey) qs.set("refKey", params.refKey);
+    if (params.uid !== undefined && params.uid > 0) qs.set("uid", String(params.uid));
+    if (params.dbIndex !== undefined && params.dbIndex >= 0) qs.set("dbIndex", String(params.dbIndex));
+    return fetchJson<RamPersonIntelResponse>(`/api/ram/person/intel?${qs.toString()}`);
+  },
+
+  getRamPersonLanguages: async (params: {
+    refKeys?: string[];
+    uids?: number[];
+  }): Promise<RamPersonLanguagesResponse> => {
+    const cleanRefKeys = Array.isArray(params.refKeys)
+      ? Array.from(new Set(params.refKeys.map((k) => String(k || "").trim()).filter(Boolean)))
+      : [];
+    const cleanUids = Array.isArray(params.uids)
+      ? Array.from(new Set(params.uids.filter((u) => Number.isFinite(u) && u > 0).map((u) => Math.trunc(u))))
+      : [];
+    if (cleanRefKeys.length === 0 && cleanUids.length === 0) {
+      return { ok: true, source: "ram", count: 0, elapsedMs: 0, items: [] };
+    }
+
+    const CHUNK = 180;
+    const allItems: RamPersonLanguagesItem[] = [];
+    let totalElapsed = 0;
+    let lastSource: string | undefined = "ram";
+    let firstError: string | undefined;
+
+    if (cleanRefKeys.length > 0) {
+      for (let i = 0; i < cleanRefKeys.length; i += CHUNK) {
+        const chunk = cleanRefKeys.slice(i, i + CHUNK);
+        const qs = new URLSearchParams({ refKeys: chunk.join(",") });
+        const res = await fetchJson<RamPersonLanguagesResponse>(
+          `/api/ram/person/languages?${qs.toString()}`
+        );
+        if (res.source) lastSource = res.source;
+        if (typeof res.elapsedMs === "number") totalElapsed += res.elapsedMs;
+        if (Array.isArray(res.items)) allItems.push(...res.items);
+        if (!res.ok && res.error && !firstError) firstError = res.error;
+      }
+    } else {
+      for (let i = 0; i < cleanUids.length; i += CHUNK) {
+        const chunk = cleanUids.slice(i, i + CHUNK);
+        const qs = new URLSearchParams({ uids: chunk.join(",") });
+        const res = await fetchJson<RamPersonLanguagesResponse>(
+          `/api/ram/person/languages?${qs.toString()}`
+        );
+        if (res.source) lastSource = res.source;
+        if (typeof res.elapsedMs === "number") totalElapsed += res.elapsedMs;
+        if (Array.isArray(res.items)) allItems.push(...res.items);
+        if (!res.ok && res.error && !firstError) firstError = res.error;
+      }
+    }
+
+    return {
+      ok: allItems.length > 0 || !firstError,
+      source: lastSource,
+      count: allItems.length,
+      elapsedMs: totalElapsed,
+      items: allItems,
+      ...(firstError ? { error: firstError } : {}),
+    };
+  },
+
+  bulkAddLanguage: async (
+    req: BulkAddLanguageRequest
+  ): Promise<BulkAddLanguageResponse> => {
+    if (clientReadOnlyMode) {
+      return {
+        ok: false,
+        total: req.refKeys.length,
+        added: 0,
+        skipped: 0,
+        failed: req.refKeys.length,
+        results: [],
+        code: "read_only_mode",
+        error: READ_ONLY_BLOCK_ERROR,
+      };
+    }
+    const cleanRefKeys = Array.from(
+      new Set(req.refKeys.map((k) => String(k || "").trim()).filter(Boolean))
+    );
+    if (cleanRefKeys.length === 0) {
+      return {
+        ok: false,
+        total: 0,
+        added: 0,
+        skipped: 0,
+        failed: 0,
+        results: [],
+        error: "Không có đối tượng nào được chọn.",
+      };
+    }
+
+    // Bridge caps each request at 40 persons — chunk cleanly for larger squads/selections!
+    const CHUNK = 40;
+    const allResults: BulkAddLanguageResponse["results"] = [];
+    let added = 0;
+    let skipped = 0;
+    let failed = 0;
+    let elapsedMs = 0;
+    let firstError: string | undefined;
+    let anyOk = false;
+
+    for (let i = 0; i < cleanRefKeys.length; i += CHUNK) {
+      const chunk = cleanRefKeys.slice(i, i + CHUNK);
+      const res = await fetchJson<BulkAddLanguageResponse>(
+        "/api/bulk/add-language",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(
+            withExpectedSaveGuid({
+              refKeys: chunk,
+              ...(req.languageRefKey ? { languageRefKey: req.languageRefKey } : {}),
+              ...(req.languageDbIndex !== undefined
+                ? { languageDbIndex: req.languageDbIndex }
+                : {}),
+              ...(req.proficiency !== undefined
+                ? { proficiency: req.proficiency }
+                : {}),
+            })
+          ),
+        }
+      );
+      if (res.ok) anyOk = true;
+      added += res.added ?? 0;
+      skipped += res.skipped ?? 0;
+      failed += res.failed ?? 0;
+      elapsedMs += res.elapsedMs ?? 0;
+      if (Array.isArray(res.results)) allResults.push(...res.results);
+      if (!res.ok && res.error && !firstError) firstError = res.error;
+    }
+
+    return {
+      ok: anyOk || (failed === 0 && (added > 0 || skipped > 0)),
+      languageRefKey: req.languageRefKey,
+      languageDbIndex: req.languageDbIndex,
+      proficiency: req.proficiency,
+      total: cleanRefKeys.length,
+      added,
+      skipped,
+      failed,
+      elapsedMs,
+      results: allResults,
+      ...(firstError ? { error: firstError } : {}),
+    };
+  },
+
   releaseOnFree: async (refKey: string): Promise<NativeActionBatchResponse> => {
     return fetchJson<NativeActionBatchResponse>("/api/transfers/action", {
       method: "POST",
@@ -3854,6 +4074,31 @@ function sanitizeSettings(raw: unknown): AppSettings {
       typeof obj.ramWritesDisabled === "boolean"
         ? obj.ramWritesDisabled
         : DEFAULT_SETTINGS.ramWritesDisabled,
+    wagePeriod:
+      typeof obj.wagePeriod === "string" &&
+      VALID_WAGE_PERIODS.has(
+        obj.wagePeriod as NonNullable<AppSettings["wagePeriod"]>
+      )
+        ? (obj.wagePeriod as NonNullable<AppSettings["wagePeriod"]>)
+        : DEFAULT_SETTINGS.wagePeriod,
+    heightUnit:
+      typeof obj.heightUnit === "string" &&
+      VALID_HEIGHT_UNITS.has(
+        obj.heightUnit as NonNullable<AppSettings["heightUnit"]>
+      )
+        ? (obj.heightUnit as NonNullable<AppSettings["heightUnit"]>)
+        : DEFAULT_SETTINGS.heightUnit,
+    weightUnit:
+      typeof obj.weightUnit === "string" &&
+      VALID_WEIGHT_UNITS.has(
+        obj.weightUnit as NonNullable<AppSettings["weightUnit"]>
+      )
+        ? (obj.weightUnit as NonNullable<AppSettings["weightUnit"]>)
+        : DEFAULT_SETTINGS.weightUnit,
+    autoSnapshotEnabled:
+      typeof obj.autoSnapshotEnabled === "boolean"
+        ? obj.autoSnapshotEnabled
+        : DEFAULT_SETTINGS.autoSnapshotEnabled,
   };
 }
 
@@ -4085,7 +4330,8 @@ export const desktopApi = {
 
   async setHudWindowMode(
     enabled: boolean,
-    restoreAlwaysOnTop?: boolean
+    restoreAlwaysOnTop?: boolean,
+    opts?: { width?: number; height?: number }
   ): Promise<void> {
     if (!isTauriEnv()) return;
     try {
@@ -4093,9 +4339,49 @@ export const desktopApi = {
       await invoke<void>("set_hud_window_mode", {
         enabled,
         ...(restoreAlwaysOnTop !== undefined ? { restoreAlwaysOnTop } : {}),
+        ...(opts?.width !== undefined ? { customWidth: opts.width } : {}),
+        ...(opts?.height !== undefined ? { customHeight: opts.height } : {}),
       });
     } catch {
       // Ignore if running on older native shell
+    }
+  },
+
+  async loadStudioStore<T>(
+    storeName: "chronicle.json" | "scout_filters.json" | "role_weights.json",
+    fallback: T
+  ): Promise<T> {
+    const localKey = `fm27_studio_${storeName.replace(/\.json$/i, "")}`;
+    if (isTauriEnv()) {
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        const raw = await invoke<string>("load_studio_store", { storeName });
+        if (typeof raw === "string" && raw.trim()) {
+          return JSON.parse(raw) as T;
+        }
+      } catch {
+        // Fallback to localStorage below
+      }
+    }
+    return readLocalJson<T>(localKey, fallback);
+  },
+
+  async saveStudioStore(
+    storeName: "chronicle.json" | "scout_filters.json" | "role_weights.json",
+    data: unknown
+  ): Promise<void> {
+    const localKey = `fm27_studio_${storeName.replace(/\.json$/i, "")}`;
+    writeLocalJson(localKey, data);
+    if (isTauriEnv()) {
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        await invoke<void>("save_studio_store", {
+          storeName,
+          json: JSON.stringify(data),
+        });
+      } catch {
+        // Already mirrored in localStorage
+      }
     }
   },
 

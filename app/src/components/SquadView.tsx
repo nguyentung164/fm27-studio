@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowLeftRight,
   Ban,
+  BookOpen,
   Briefcase,
   CalendarPlus,
   Check,
@@ -14,8 +15,10 @@ import {
   GitCompareArrows,
   GraduationCap,
   HeartPulse,
+  Languages,
   Loader2,
   Minus,
+  Radar,
   RefreshCw,
   Search,
   SearchX,
@@ -46,11 +49,18 @@ import {
   type SortRule,
 } from "../utils/tableSort";
 import type {
+  CustomWeightProfile,
+  DevSnapshot,
+  HeightUnit,
   PresetItem,
+  RamInjuryEntry,
+  RamLanguageEntry,
+  SpokenLanguageItem,
   SquadPlayer,
   StaffCoachingAttrs,
   StaffMember,
   TeamSummary,
+  WagePeriod,
 } from "../types";
 import {
   formatCoachingStars,
@@ -63,12 +73,37 @@ import {
   effectivePotential,
   formatIsoDateDisplay,
   formatPotentialBadge,
-  formatWeeklyWage,
   isValidIsoDate,
   normalizeFitnessPct,
 } from "../utils/fieldMeta";
+import {
+  formatHeightByUnit,
+  formatWageByPeriod,
+  getWagePeriodLabel,
+  getWagePeriodSuffix,
+} from "../utils/displayUnits";
+import {
+  classifyInjurySeverity,
+  formatInjuryDaysRange,
+  matchInjuryEntry,
+} from "../utils/injuryCatalog";
+import { normalizeSaveGuid } from "../utils/squadGrowth";
+import { SquadGrowthBoard } from "./SquadGrowthBoard";
+import { LoanArmyPanel } from "./LoanArmyPanel";
+import {
+  computePlayerMetaScore,
+  getMetaVerdictBadgeClass,
+  type MetaScoreResult,
+} from "../utils/metaScore";
 import { BUILT_IN_PRESETS } from "../utils/presets";
+import {
+  extractUniqueSquadLanguageNames,
+  formatProficiencyLabel,
+  matchesSpokenLanguage,
+  sortSpokenLanguages,
+} from "../utils/languageHelpers";
 import { matchesQuery, normalizeSearch } from "../utils/text";
+import { BulkLanguageModal } from "./BulkLanguageModal";
 import {
   TableColumnPicker,
   usePersistedColumns,
@@ -78,6 +113,7 @@ import {
   type TableColumnDef,
 } from "./TableColumnPicker";
 import { SquadAgeCurveChart } from "./charts/SquadAgeCurveChart";
+import { useVirtualRows } from "../hooks/useVirtualRows";
 
 export type TeamScopeState = {
   scope: "first" | "loaned" | "youth" | "staff";
@@ -103,8 +139,11 @@ export interface SquadViewProps {
   squad: SquadPlayer[];
   loading: boolean;
   connected: boolean;
-  saveGuid?: number;
-  presets: PresetItem[];
+  saveGuid?: string | number;
+  presets?: PresetItem[];
+  customWeightProfile?: CustomWeightProfile | null;
+  onOpenRoleWeightEditor?: () => void;
+  onOpenClub?: (refKey: string, name: string, uid?: number) => void;
   search: string;
   onSearchChange: (v: string) => void;
   tier: "all" | "elite" | "upside" | "wonderkid";
@@ -118,6 +157,16 @@ export interface SquadViewProps {
   onMassEditStaff?(members: StaffMember[], mode: StaffMassEditMode): Promise<void>;
   dark: boolean;
   currencySymbol?: string;
+  wagePeriod?: WagePeriod;
+  heightUnit?: HeightUnit;
+  injuryCatalog?: RamInjuryEntry[];
+  onOpenInjuryDictionary?: (initialQuery?: string) => void;
+  devSnapshots?: DevSnapshot[];
+  gameDate?: string;
+  autoSnapshotEnabled?: boolean;
+  onToggleAutoSnapshot?: (next: boolean) => void;
+  onCaptureSquadSnapshotNow?: () => void;
+  capturingSquadSnapshot?: boolean;
   teams?: TeamSummary[];
   activeTeamScope?: TeamScopeState;
   onChangeTeamScope?: (next: TeamScopeState) => void;
@@ -146,11 +195,13 @@ type PlayerColId =
   | "age"
   | "ca"
   | "pa"
+  | "metaScore"
   | "gap"
   | "fitness"
   | "wageContract"
   | "position"
   | "nationality"
+  | "languages"
   | "height"
   | "value"
   | "reputation"
@@ -197,6 +248,7 @@ const PLAYER_COLUMNS: readonly TableColumnDef<PlayerColId>[] = [
   { id: "age", label: "Tuổi", group: "core", defaultVisible: true, minimal: true },
   { id: "ca", label: "CA", group: "core", defaultVisible: true, minimal: true },
   { id: "pa", label: "PA", group: "core", defaultVisible: true, minimal: true },
+  { id: "metaScore", label: "Điểm Meta", shortLabel: "Meta", group: "core", defaultVisible: true, minimal: false },
   { id: "gap", label: "Phát triển", group: "core", defaultVisible: true, minimal: true },
   { id: "fitness", label: "Thể lực", group: "core", defaultVisible: true, minimal: false },
   { id: "morale", label: "Tinh thần", group: "core", defaultVisible: true, minimal: false },
@@ -204,6 +256,7 @@ const PLAYER_COLUMNS: readonly TableColumnDef<PlayerColId>[] = [
   // Extra data columns
   { id: "position", label: "Vị trí", group: "extra", defaultVisible: false },
   { id: "nationality", label: "Quốc tịch", group: "extra", defaultVisible: false },
+  { id: "languages", label: "Ngôn ngữ", group: "extra", defaultVisible: false },
   { id: "height", label: "Chiều cao", group: "extra", defaultVisible: false },
   { id: "value", label: "Giá trị", group: "extra", defaultVisible: false },
   { id: "reputation", label: "Danh tiếng", group: "extra", defaultVisible: false },
@@ -454,6 +507,38 @@ function getFatigueLabel(fatigue: number): { label: string; cls: (dark: boolean)
   };
 }
 
+function buildSquadInjuryTooltip(
+  injuryText: string | undefined,
+  entry: RamInjuryEntry | null,
+  canOpenDict: boolean
+): string {
+  const raw = injuryText?.trim();
+  if (!entry) {
+    const base = raw || "Đang chấn thương";
+    return canOpenDict ? `${base} • Bấm để tra từ điển chấn thương` : base;
+  }
+  const severity = classifyInjurySeverity(entry);
+  const daysRange = formatInjuryDaysRange(entry);
+  const parts: string[] = [entry.name || raw || "Đang chấn thương"];
+  if (daysRange && daysRange !== "—") {
+    parts.push(daysRange);
+  }
+  parts.push(`Mức độ: ${severity.label}`);
+  const flags: string[] = [];
+  if (entry.isRecurring) flags.push("Dễ tái phát");
+  if (entry.contagious) flags.push("Lây nhiễm");
+  if (flags.length > 0) {
+    parts.push(flags.join(" / "));
+  }
+  if (raw && raw.toLowerCase() !== (entry.name || "").toLowerCase()) {
+    parts.push(raw);
+  }
+  if (canOpenDict) {
+    parts.push("Bấm để mở từ điển chấn thương");
+  }
+  return parts.join(" • ");
+}
+
 interface FitnessCompactCellProps {
   playerName: string;
   condPct: number | null;
@@ -461,6 +546,7 @@ interface FitnessCompactCellProps {
   fatigue?: number;
   injured?: boolean;
   injuryText?: string;
+  matchedInjury?: RamInjuryEntry | null;
   dark: boolean;
 }
 
@@ -471,6 +557,7 @@ const FitnessCompactCell: React.FC<FitnessCompactCellProps> = ({
   fatigue,
   injured,
   injuryText,
+  matchedInjury,
   dark,
 }) => {
   const triggerRef = useRef<HTMLDivElement | null>(null);
@@ -520,6 +607,15 @@ const FitnessCompactCell: React.FC<FitnessCompactCellProps> = ({
     sharpPct !== null ? getSharpnessStrokeColor(sharpPct, dark) : trackStroke;
   const hasFatigue = typeof fatigue === "number" && Number.isFinite(fatigue);
   const fatigueMeta = hasFatigue ? getFatigueLabel(fatigue) : null;
+  const matchedSeverity = matchedInjury ? classifyInjurySeverity(matchedInjury) : null;
+  const matchedDaysRange = matchedInjury ? formatInjuryDaysRange(matchedInjury) : null;
+  const injuryBadgeCls = matchedSeverity
+    ? dark
+      ? matchedSeverity.darkClass
+      : matchedSeverity.lightClass
+    : dark
+    ? "bg-rose-500/18 text-rose-300"
+    : "bg-rose-500/14 text-rose-700";
 
   return (
     <>
@@ -602,13 +698,9 @@ const FitnessCompactCell: React.FC<FitnessCompactCellProps> = ({
               </span>
               {injured && (
                 <span
-                  className={`px-1.5 py-0.5 rounded-md text-[9.5px] font-bold shrink-0 ${
-                    dark
-                      ? "bg-rose-500/18 text-rose-300"
-                      : "bg-rose-500/14 text-rose-700"
-                  }`}
+                  className={`px-1.5 py-0.5 rounded-md text-[9.5px] font-bold shrink-0 ${injuryBadgeCls}`}
                 >
-                  Chấn thương
+                  {matchedSeverity ? `CT · ${matchedSeverity.label}` : "Chấn thương"}
                 </span>
               )}
             </div>
@@ -659,15 +751,22 @@ const FitnessCompactCell: React.FC<FitnessCompactCellProps> = ({
               </div>
             )}
 
-            {injured && injuryText?.trim() && (
+            {injured && (injuryText?.trim() || matchedInjury) && (
               <div
-                className={`rounded-lg px-2 py-1 text-[10.5px] font-medium leading-snug ${
-                  dark
-                    ? "bg-rose-500/14 text-rose-300"
-                    : "bg-rose-500/12 text-rose-700"
-                }`}
+                className={`rounded-lg px-2 py-1.5 text-[10.5px] font-medium leading-snug space-y-1 ${injuryBadgeCls}`}
               >
-                {injuryText.trim()}
+                <div>{matchedInjury?.name || injuryText?.trim()}</div>
+                {(matchedDaysRange && matchedDaysRange !== "—") ||
+                matchedInjury?.isRecurring ||
+                matchedInjury?.contagious ? (
+                  <div className="flex flex-wrap items-center gap-1 text-[9.5px] font-bold opacity-90">
+                    {matchedDaysRange && matchedDaysRange !== "—" && (
+                      <span>Nghỉ: {matchedDaysRange}</span>
+                    )}
+                    {matchedInjury?.isRecurring && <span>· Dễ tái phát</span>}
+                    {matchedInjury?.contagious && <span>· Lây nhiễm</span>}
+                  </div>
+                ) : null}
               </div>
             )}
           </div>,
@@ -1040,7 +1139,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
   loading,
   connected,
   saveGuid,
-  presets,
+  presets = [],
+  customWeightProfile,
+  onOpenRoleWeightEditor,
+  onOpenClub,
   search,
   onSearchChange,
   tier,
@@ -1054,6 +1156,16 @@ export const SquadView: React.FC<SquadViewProps> = ({
   onMassEditStaff,
   dark,
   currencySymbol = "£",
+  wagePeriod,
+  heightUnit,
+  injuryCatalog,
+  onOpenInjuryDictionary,
+  devSnapshots,
+  gameDate,
+  autoSnapshotEnabled,
+  onToggleAutoSnapshot,
+  onCaptureSquadSnapshotNow,
+  capturingSquadSnapshot,
   teams,
   activeTeamScope,
   onChangeTeamScope,
@@ -1076,6 +1188,15 @@ export const SquadView: React.FC<SquadViewProps> = ({
     defaultAscKeys: PLAYER_DEFAULT_ASC_KEYS,
   });
   const [quickRoleFilter, setQuickRoleFilter] = useState<QuickRoleFilter>("none");
+  const [languageFilter, setLanguageFilter] = useState<string>("");
+  const [personLanguagesMap, setPersonLanguagesMap] = useState<
+    Record<string, SpokenLanguageItem[]>
+  >({});
+  const [languagesCatalog, setLanguagesCatalog] = useState<RamLanguageEntry[]>([]);
+  const [bulkLanguageModal, setBulkLanguageModal] = useState<{
+    open: boolean;
+    defaultScope: "selected" | "all";
+  }>({ open: false, defaultScope: "selected" });
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
   const [runningActions, setRunningActions] = useState<Record<string, boolean>>({});
   const [runningMass, setRunningMass] = useState(false);
@@ -1086,7 +1207,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
 
   // Persisted column customization for Players & Staff tables
   const playerCols = usePersistedColumns<PlayerColId>(
-    "fm27.cols.squad.players.v2",
+    "fm27.cols.squad.players.v3",
     PLAYER_COLUMNS
   );
   const staffCols = usePersistedColumns<StaffColId>(
@@ -1125,6 +1246,105 @@ export const SquadView: React.FC<SquadViewProps> = ({
   const staffDockDropdownRef = useRef<HTMLDivElement | null>(null);
   const runningMassRef = useRef(false);
   const runningActionsRef = useRef<Record<string, boolean>>({});
+  const squadRef = useRef(squad);
+  squadRef.current = squad;
+  const personLangFetchSeqRef = useRef(0);
+
+  const activeWagePeriod: WagePeriod = wagePeriod ?? "weekly";
+  const activeHeightUnit: HeightUnit = heightUnit ?? "cm";
+  const wagePeriodSuffix = getWagePeriodSuffix(activeWagePeriod);
+  const wagePeriodLabel = getWagePeriodLabel(activeWagePeriod);
+  const injuryCatalogList = useMemo(() => injuryCatalog ?? [], [injuryCatalog]);
+
+  const playerColumnDefs = useMemo<readonly TableColumnDef<PlayerColId>[]>(
+    () =>
+      PLAYER_COLUMNS.map((c) => {
+        if (c.id === "wageContract") {
+          return { ...c, label: `Lương (${wagePeriodLabel}) / HĐ` };
+        }
+        if (c.id === "wage") {
+          return { ...c, label: `Lương (${wagePeriodLabel})` };
+        }
+        return c;
+      }),
+    [wagePeriodLabel]
+  );
+
+  const staffColumnDefs = useMemo<readonly TableColumnDef<StaffColId>[]>(
+    () =>
+      STAFF_COLUMNS.map((c) =>
+        c.id === "wage" ? { ...c, label: `Lương (${wagePeriodLabel})` } : c
+      ),
+    [wagePeriodLabel]
+  );
+
+  const playerSortLabels = useMemo<Record<SortKey, string>>(
+    () => ({
+      ...PLAYER_SORT_LABELS,
+      wageContract: `Lương ${wagePeriodSuffix} · HĐ`,
+      wage: `Lương (${wagePeriodLabel})`,
+    }),
+    [wagePeriodLabel, wagePeriodSuffix]
+  );
+
+  const staffSortLabels = useMemo<Record<StaffSortKey, string>>(
+    () => ({
+      ...STAFF_SORT_LABELS,
+      wage: `Lương (${wagePeriodLabel})`,
+    }),
+    [wagePeriodLabel]
+  );
+
+  const [viewMode, setViewMode] = useState<"scope" | "growth" | "loan_army">("scope");
+  const isGrowthMode = viewMode === "growth";
+  const isLoanArmyMode = viewMode === "loan_army";
+  const isSpecialMode = isGrowthMode || isLoanArmyMode;
+  const skipNextScopeGrowthResetRef = useRef(false);
+
+  // Loan Army Hub state (reuses `squad` when scope === "loaned", otherwise fetches once per save)
+  const [fetchedLoanees, setFetchedLoanees] = useState<SquadPlayer[]>([]);
+  const [loadingLoanees, setLoadingLoanees] = useState(false);
+  const [loaneeFetchError, setLoaneeFetchError] = useState<string | null>(null);
+  const loaneeLoadedSaveKeyRef = useRef<string | null>(null);
+  const loaneeFetchSeqRef = useRef(0);
+
+  // FM-Arena Meta Score cache per player for fast sorting & rendering
+  const playerMetaScoreMap = useMemo(() => {
+    const map = new Map<string, MetaScoreResult>();
+    for (const p of squad) {
+      map.set(
+        p.refKey,
+        computePlayerMetaScore(
+          {
+            ca: p.ca,
+            pa: p.pa,
+            age: p.age,
+            position: p.position,
+            isGoalkeeper: p.isGoalkeeper,
+          },
+          customWeightProfile
+        )
+      );
+    }
+    return map;
+  }, [squad, customWeightProfile]);
+
+  const growthTrackedCount = useMemo(() => {
+    if (!devSnapshots || devSnapshots.length === 0 || squad.length === 0) return 0;
+    const targetGuid = normalizeSaveGuid(saveGuid);
+    const squadUidSet = new Set(squad.filter((p) => p.uid > 0).map((p) => p.uid));
+    const squadRefSet = new Set(squad.filter((p) => Boolean(p.refKey)).map((p) => p.refKey));
+    const matchedPlayers = new Set<string>();
+    for (const snap of devSnapshots) {
+      if (targetGuid > 0 && snap.saveGuid !== targetGuid) continue;
+      if (snap.uid > 0 && squadUidSet.has(snap.uid)) {
+        matchedPlayers.add(`u:${snap.uid}`);
+      } else if (snap.refKey && squadRefSet.has(snap.refKey)) {
+        matchedPlayers.add(`r:${snap.refKey}`);
+      }
+    }
+    return matchedPlayers.size;
+  }, [devSnapshots, squad, saveGuid]);
 
   const currentScope: TeamScopeState = activeTeamScope ?? { scope: "first", teamIndex: 0 };
   const isStaffScope = currentScope.scope === "staff";
@@ -1169,9 +1389,76 @@ export const SquadView: React.FC<SquadViewProps> = ({
     setActiveStaffDockMenu(null);
     setTeamMenuOpen(false);
     setQuickRoleFilter("none");
+    setLanguageFilter("");
+    setPersonLanguagesMap({});
+    setLanguagesCatalog([]);
+    setBulkLanguageModal({ open: false, defaultScope: "selected" });
     setStaffSearch("");
     setStaffRoleFilter("all");
+    setFetchedLoanees([]);
+    setLoaneeFetchError(null);
+    loaneeLoadedSaveKeyRef.current = null;
   }, [saveGuid]);
+
+  // Keep Loan Army cache warm when user visits the "Cho mượn" scope directly
+  useEffect(() => {
+    if (currentScope.scope === "loaned" && !loading) {
+      setFetchedLoanees(squad);
+      setLoaneeFetchError(null);
+      loaneeLoadedSaveKeyRef.current = String(saveGuid ?? "");
+    }
+  }, [currentScope.scope, loading, squad, saveGuid]);
+
+  const fetchLoanArmyList = useCallback(
+    async (force = false) => {
+      if (!connected) return;
+      const saveKey = String(saveGuid ?? "");
+      if (!force && loaneeLoadedSaveKeyRef.current === saveKey) return;
+      const seq = ++loaneeFetchSeqRef.current;
+      setLoadingLoanees(true);
+      setLoaneeFetchError(null);
+      try {
+        const players = await bridgeApi.getSquad({ scope: "loaned" });
+        if (loaneeFetchSeqRef.current !== seq) return;
+        setFetchedLoanees(players);
+        loaneeLoadedSaveKeyRef.current = saveKey;
+      } catch (err) {
+        if (loaneeFetchSeqRef.current !== seq) return;
+        setLoaneeFetchError(
+          err instanceof Error
+            ? err.message
+            : "Không thể tải danh sách cầu thủ đang cho mượn."
+        );
+      } finally {
+        if (loaneeFetchSeqRef.current === seq) {
+          setLoadingLoanees(false);
+        }
+      }
+    },
+    [connected, saveGuid]
+  );
+
+  useEffect(() => {
+    if (!isLoanArmyMode || !connected) return;
+    if (currentScope.scope === "loaned") return;
+    void fetchLoanArmyList(false);
+  }, [isLoanArmyMode, connected, currentScope.scope, fetchLoanArmyList]);
+
+  const loaneeList = currentScope.scope === "loaned" ? squad : fetchedLoanees;
+  const loanArmyBadgeCount =
+    loaneeList.length > 0
+      ? loaneeList.length
+      : typeof loanedOutCount === "number"
+      ? loanedOutCount
+      : 0;
+
+  const handleRefreshLoanArmy = useCallback(() => {
+    if (currentScope.scope === "loaned") {
+      onRefresh();
+    } else {
+      void fetchLoanArmyList(true);
+    }
+  }, [currentScope.scope, onRefresh, fetchLoanArmyList]);
 
   // Reset selection and menus when switching team/staff scope
   useEffect(() => {
@@ -1181,21 +1468,156 @@ export const SquadView: React.FC<SquadViewProps> = ({
     setActiveStaffDockMenu(null);
     setTeamMenuOpen(false);
     setQuickRoleFilter("none");
+    setLanguageFilter("");
+    setBulkLanguageModal({ open: false, defaultScope: "selected" });
+    if (skipNextScopeGrowthResetRef.current) {
+      skipNextScopeGrowthResetRef.current = false;
+    } else {
+      setViewMode("scope");
+    }
   }, [scopeSignature]);
 
-  // Close player dock popovers when selection clears, disconnected, staff scope, or mass edit busy
+  // Fetch RAM languages catalog safely when connected or save changes
   useEffect(() => {
-    if (selectedKeys.size === 0 || !connected || isStaffScope || massBusy) {
+    if (!connected) return;
+    let cancelled = false;
+    bridgeApi
+      .getRamLanguages()
+      .then((res) => {
+        if (cancelled) return;
+        if (res.ok && Array.isArray(res.languages) && res.languages.length > 0) {
+          setLanguagesCatalog(res.languages);
+        }
+      })
+      .catch(() => {
+        // Silently degrade if Bridge doesn't support RAM languages yet
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [connected, saveGuid]);
+
+  const squadRefKeysSignature = useMemo(
+    () => squad.map((p) => p.refKey).filter(Boolean).join(","),
+    [squad]
+  );
+
+  const refreshSquadLanguages = useCallback(
+    async (isCancelled?: () => boolean) => {
+      const seq = ++personLangFetchSeqRef.current;
+      const currentSquad = squadRef.current;
+      if (!connected || isStaffScope || currentSquad.length === 0) {
+        if (currentSquad.length === 0) {
+          setPersonLanguagesMap({});
+        }
+        return;
+      }
+
+      const refKeys = Array.from(
+        new Set(currentSquad.map((p) => p.refKey).filter(Boolean))
+      );
+      if (refKeys.length === 0) {
+        setPersonLanguagesMap({});
+        return;
+      }
+
+      const refKeySet = new Set(refKeys);
+      const uidToRefKey = new Map<number, string>();
+      for (const p of currentSquad) {
+        if (p.uid > 0 && p.refKey) {
+          uidToRefKey.set(p.uid, p.refKey);
+        }
+      }
+
+      try {
+        const res = await bridgeApi.getRamPersonLanguages({ refKeys });
+        if (isCancelled?.() || personLangFetchSeqRef.current !== seq) return;
+        if (res.ok && Array.isArray(res.items)) {
+          const nextMap: Record<string, SpokenLanguageItem[]> = {};
+          for (const item of res.items) {
+            if (!item) continue;
+            const key =
+              item.refKey && refKeySet.has(item.refKey)
+                ? item.refKey
+                : uidToRefKey.get(item.uid) ?? item.refKey;
+            if (key) {
+              nextMap[key] = Array.isArray(item.languages) ? item.languages : [];
+            }
+          }
+          setPersonLanguagesMap(nextMap);
+        }
+      } catch {
+        // Silently degrade with empty map if Bridge doesn't support RAM person languages yet
+      }
+    },
+    [connected, isStaffScope, squadRefKeysSignature, saveGuid]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    void refreshSquadLanguages(() => cancelled);
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshSquadLanguages]);
+
+  const effectivePersonLanguagesMap = useMemo(() => {
+    const merged: Record<string, SpokenLanguageItem[]> = { ...personLanguagesMap };
+    for (const p of squad) {
+      if (
+        !(p.refKey in merged) &&
+        Array.isArray(p.languages) &&
+        p.languages.length > 0
+      ) {
+        merged[p.refKey] = p.languages;
+      }
+    }
+    return merged;
+  }, [personLanguagesMap, squad]);
+
+  const squadLanguageNames = useMemo(
+    () => extractUniqueSquadLanguageNames(effectivePersonLanguagesMap),
+    [effectivePersonLanguagesMap]
+  );
+
+  const languageFilterOptions = useMemo(() => {
+    const base =
+      squadLanguageNames.length > 0
+        ? squadLanguageNames
+        : (() => {
+            const seen = new Set<string>();
+            const names: string[] = [];
+            for (const entry of languagesCatalog) {
+              const name = (entry.name ?? "").trim();
+              if (!name) continue;
+              const norm = normalizeSearch(name);
+              if (!norm || seen.has(norm)) continue;
+              seen.add(norm);
+              names.push(name);
+            }
+            return names.sort((a, b) =>
+              a.localeCompare(b, "vi", { sensitivity: "base" })
+            );
+          })();
+    if (languageFilter && !base.includes(languageFilter)) {
+      return [languageFilter, ...base];
+    }
+    return base;
+  }, [squadLanguageNames, languagesCatalog, languageFilter]);
+
+  // Close player dock popovers when selection clears, disconnected, staff/special mode, or mass edit busy
+  useEffect(() => {
+    if (selectedKeys.size === 0 || !connected || isStaffScope || isSpecialMode || massBusy) {
       setActivePlayerDockMenu(null);
     }
-  }, [selectedKeys.size, connected, isStaffScope, massBusy]);
+  }, [selectedKeys.size, connected, isStaffScope, isSpecialMode, massBusy]);
 
-  // Close team quick-actions menu when disconnected, staff scope, or mass edit busy
+  // Close team quick-actions menu when disconnected, staff/special mode, or mass edit busy
   useEffect(() => {
-    if (!connected || isStaffScope || massBusy) {
+    if (!connected || isStaffScope || isSpecialMode || massBusy) {
       setTeamMenuOpen(false);
     }
-  }, [connected, isStaffScope, massBusy]);
+  }, [connected, isStaffScope, isSpecialMode, massBusy]);
 
   // Close team quick-actions dropdown on outside click / Escape
   useEffect(() => {
@@ -1231,12 +1653,13 @@ export const SquadView: React.FC<SquadViewProps> = ({
     [onStaffViewModeChange]
   );
 
-  // Close staff dock popovers when staff selection clears, disconnected, non-staff scope, optimizer mode, or busy
+  // Close staff dock popovers when staff selection clears, disconnected, non-staff/special mode, optimizer mode, or busy
   useEffect(() => {
     if (
       selectedStaffKeys.size === 0 ||
       !connected ||
       !isStaffScope ||
+      isSpecialMode ||
       staffViewMode !== "list" ||
       !staffSelectable ||
       massBusy
@@ -1247,6 +1670,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
     selectedStaffKeys.size,
     connected,
     isStaffScope,
+    isSpecialMode,
     staffViewMode,
     staffSelectable,
     massBusy,
@@ -1484,13 +1908,31 @@ export const SquadView: React.FC<SquadViewProps> = ({
         if (tier === "wonderkid" && effPa < 170) return false;
       }
 
+      if (
+        languageFilter &&
+        !matchesSpokenLanguage(effectivePersonLanguagesMap[p.refKey], languageFilter)
+      ) {
+        return false;
+      }
+
       if (!search.trim()) return true;
-      const formattedWage = formatWeeklyWage(p.wage, currencySymbol);
+      const formattedWage = formatWageByPeriod(
+        p.wage,
+        currencySymbol,
+        activeWagePeriod
+      );
+      const spokenLangText = sortSpokenLanguages(
+        effectivePersonLanguagesMap[p.refKey]
+      )
+        .filter((l) => !l.cannotSpeak)
+        .map((l) => l.name)
+        .join(" ");
       const haystack = [
         p.name,
         p.sortName,
         p.position || "",
         p.nationality || "",
+        spokenLangText,
         p.injuryText || "",
         p.moraleText || "",
         formattedWage || (p.wage != null ? String(p.wage) : ""),
@@ -1529,6 +1971,21 @@ export const SquadView: React.FC<SquadViewProps> = ({
           return (a.ca - b.ca) * sign;
         case "pa":
           return (aEffPa - bEffPa) * sign;
+        case "metaScore": {
+          const aMeta = playerMetaScoreMap.get(a.refKey);
+          const bMeta = playerMetaScoreMap.get(b.refKey);
+          const aVal = aMeta
+            ? customWeightProfile && aMeta.customScore !== undefined
+              ? aMeta.customScore
+              : aMeta.metaScore
+            : null;
+          const bVal = bMeta
+            ? customWeightProfile && bMeta.customScore !== undefined
+              ? bMeta.customScore
+              : bMeta.metaScore
+            : null;
+          return compareNullableNumber(aVal, bVal, dir);
+        }
         case "gap":
           return (Math.max(0, aEffPa - a.ca) - Math.max(0, bEffPa - b.ca)) * sign;
         case "fitness": {
@@ -1597,6 +2054,24 @@ export const SquadView: React.FC<SquadViewProps> = ({
         }
         case "nationality":
           return compareNullableString(a.nationality, b.nationality, dir);
+        case "languages": {
+          const aSpoken = sortSpokenLanguages(
+            effectivePersonLanguagesMap[a.refKey]
+          ).filter((l) => !l.cannotSpeak);
+          const bSpoken = sortSpokenLanguages(
+            effectivePersonLanguagesMap[b.refKey]
+          ).filter((l) => !l.cannotSpeak);
+          if (aSpoken.length === 0 && bSpoken.length === 0) return 0;
+          if (aSpoken.length === 0) return 1;
+          if (bSpoken.length === 0) return -1;
+          const countDiff = aSpoken.length - bSpoken.length;
+          if (countDiff !== 0) return countDiff * sign;
+          const aPrimary = aSpoken[0]?.name ?? "";
+          const bPrimary = bSpoken[0]?.name ?? "";
+          return (
+            aPrimary.localeCompare(bPrimary, "vi", { sensitivity: "base" }) * sign
+          );
+        }
         case "height":
           return compareNullableNumber(
             typeof a.height === "number" && a.height > 0 ? a.height : null,
@@ -1651,7 +2126,19 @@ export const SquadView: React.FC<SquadViewProps> = ({
         return yEffPa - xEffPa || y.ca - x.ca || x.name.localeCompare(y.name, "vi");
       })
     );
-  }, [squad, search, tier, quickRoleFilter, playerSort.rules, currencySymbol]);
+  }, [
+    squad,
+    search,
+    tier,
+    quickRoleFilter,
+    languageFilter,
+    effectivePersonLanguagesMap,
+    playerSort.rules,
+    playerMetaScoreMap,
+    customWeightProfile,
+    currencySymbol,
+    activeWagePeriod,
+  ]);
 
   // Staff directory calculations
   const staffList = useMemo(() => staff ?? [], [staff]);
@@ -1756,7 +2243,11 @@ export const SquadView: React.FC<SquadViewProps> = ({
       if (staffRoleFilter === "coaching" && m.isBoard) return false;
       if (staffRoleFilter === "board" && !m.isBoard) return false;
       if (!staffSearch.trim()) return true;
-      const formattedWage = formatWeeklyWage(m.wage, currencySymbol);
+      const formattedWage = formatWageByPeriod(
+        m.wage,
+        currencySymbol,
+        activeWagePeriod
+      );
       const haystack = [
         m.name,
         m.job || "",
@@ -1853,7 +2344,14 @@ export const SquadView: React.FC<SquadViewProps> = ({
           x.name.localeCompare(y.name, "vi")
       )
     );
-  }, [staffList, staffRoleFilter, staffSearch, staffSort.rules, currencySymbol]);
+  }, [
+    staffList,
+    staffRoleFilter,
+    staffSearch,
+    staffSort.rules,
+    currencySymbol,
+    activeWagePeriod,
+  ]);
 
   const { customPlayerPresets, builtInPlayerPresets } = useMemo(() => {
     const builtInIds = new Set(
@@ -1914,6 +2412,16 @@ export const SquadView: React.FC<SquadViewProps> = ({
   const selectedPlayers = useMemo(
     () => squad.filter((p) => selectedKeys.has(p.refKey)),
     [squad, selectedKeys]
+  );
+
+  const selectedLanguageTargets = useMemo(
+    () => selectedPlayers.map((p) => ({ refKey: p.refKey, name: p.name })),
+    [selectedPlayers]
+  );
+
+  const allLanguageTargets = useMemo(
+    () => squad.map((p) => ({ refKey: p.refKey, name: p.name })),
+    [squad]
   );
 
   const visibleSelectedCount = useMemo(
@@ -2178,7 +2686,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
   );
 
   const isFiltered =
-    Boolean(search.trim()) || tier !== "all" || quickRoleFilter !== "none";
+    Boolean(search.trim()) ||
+    tier !== "all" ||
+    quickRoleFilter !== "none" ||
+    Boolean(languageFilter);
   const isStaffFiltered = Boolean(staffSearch.trim()) || staffRoleFilter !== "all";
 
   const squadColSpan =
@@ -2188,171 +2699,345 @@ export const SquadView: React.FC<SquadViewProps> = ({
     STAFF_COLUMNS.filter((c) => staffCols.visibleSet.has(c.id)).length +
     1;
 
+  const playerVirtual = useVirtualRows({
+    totalCount: rows.length,
+    rowHeight: 46,
+    overscan: 10,
+    threshold: 60,
+    enabled: !isSpecialMode && !isStaffScope,
+  });
+
+  const staffVirtual = useVirtualRows({
+    totalCount: staffRows.length,
+    rowHeight: 46,
+    overscan: 10,
+    threshold: 60,
+    enabled: !isSpecialMode && isStaffScope && staffViewMode === "list",
+  });
+
   return (
     <div className="space-y-2.5 animate-enter pb-5">
-      {/* Multi-Squad & Club Staff Switcher Bar (Compact Single-Row Pill Strip) */}
-      {onChangeTeamScope && (
-        <section
-          aria-label="Chuyển đổi đội hình và nhân sự CLB"
-          className="surface-card rounded-xl p-1.5 flex items-center gap-1 overflow-x-auto no-scrollbar"
-        >
-          {/* Đội 1 */}
-          {(() => {
-            const active =
-              currentScope.scope === "first" && (currentScope.teamIndex ?? 0) === 0;
-            return (
-              <button
-                type="button"
-                disabled={massBusy}
-                onClick={() => onChangeTeamScope({ scope: "first", teamIndex: 0 })}
-                className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
-                  active
-                    ? "bg-accent-soft text-accent"
-                    : "btn-ghost ink-secondary hover:ink-primary"
-                }`}
-              >
-                <Shield className="w-3.5 h-3.5 shrink-0" />
-                <span>Đội 1</span>
-                {typeof firstTeamCount === "number" && (
-                  <span
-                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums leading-none ${
-                      active ? "bg-accent text-[var(--accent-fg)]" : "surface-well ink-muted"
-                    }`}
-                  >
-                    {firstTeamCount}
-                  </span>
-                )}
-              </button>
-            );
-          })()}
-
-          {/* Additional Club Teams (U21, U18, Dự bị...) */}
-          {extraTeams.map((t) => {
-            const active =
-              currentScope.scope === "first" && currentScope.teamIndex === t.index;
-            return (
-              <button
-                key={`team-${t.uid || t.index}`}
-                type="button"
-                disabled={massBusy}
-                onClick={() =>
-                  onChangeTeamScope({ scope: "first", teamIndex: t.index })
-                }
-                className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
-                  active
-                    ? "bg-accent-soft text-accent"
-                    : "btn-ghost ink-secondary hover:ink-primary"
-                }`}
-              >
-                <Users className="w-3.5 h-3.5 shrink-0 opacity-80" />
-                <span>{t.name}</span>
-                <span
-                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums leading-none ${
-                    active ? "bg-accent text-[var(--accent-fg)]" : "surface-well ink-muted"
+      {/* Multi-Squad, Club Staff & Growth Board Switcher Bar (Compact Single-Row Pill Strip) */}
+      <section
+        aria-label="Chuyển đổi đội hình, nhân sự CLB và bảng tăng trưởng"
+        className="surface-card rounded-xl p-1.5 flex items-center gap-1 overflow-x-auto no-scrollbar"
+      >
+        {onChangeTeamScope ? (
+          <>
+            {/* Đội 1 */}
+            {(() => {
+              const active =
+                !isSpecialMode &&
+                currentScope.scope === "first" &&
+                (currentScope.teamIndex ?? 0) === 0;
+              return (
+                <button
+                  type="button"
+                  disabled={massBusy}
+                  onClick={() => {
+                    setViewMode("scope");
+                    onChangeTeamScope({ scope: "first", teamIndex: 0 });
+                  }}
+                  className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
+                    active
+                      ? "bg-accent-soft text-accent"
+                      : "btn-ghost ink-secondary hover:ink-primary"
                   }`}
                 >
-                  {t.playerCount}
-                </span>
-              </button>
-            );
-          })}
-
-          {/* Cho mượn */}
-          {(() => {
-            const active = currentScope.scope === "loaned";
-            return (
-              <button
-                type="button"
-                disabled={massBusy}
-                onClick={() => onChangeTeamScope({ scope: "loaned" })}
-                className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
-                  active
-                    ? "bg-accent-soft text-accent"
-                    : "btn-ghost ink-secondary hover:ink-primary"
-                }`}
-              >
-                <ArrowLeftRight className="w-3.5 h-3.5 shrink-0 opacity-80" />
-                <span>Cho mượn</span>
-                {typeof loanedOutCount === "number" && loanedOutCount > 0 && (
-                  <span
-                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums leading-none ${
-                      active ? "bg-accent text-[var(--accent-fg)]" : "surface-well ink-muted"
-                    }`}
-                  >
-                    {loanedOutCount}
-                  </span>
-                )}
-              </button>
-            );
-          })()}
-
-          {/* Học viện */}
-          {(() => {
-            const active = currentScope.scope === "youth";
-            return (
-              <button
-                type="button"
-                disabled={massBusy}
-                onClick={() => onChangeTeamScope({ scope: "youth" })}
-                className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
-                  active
-                    ? "bg-accent-soft text-accent"
-                    : "btn-ghost ink-secondary hover:ink-primary"
-                }`}
-              >
-                <GraduationCap className="w-3.5 h-3.5 shrink-0 opacity-80" />
-                <span>Học viện</span>
-                {typeof youthCandidatesCount === "number" &&
-                  youthCandidatesCount > 0 && (
+                  <Shield className="w-3.5 h-3.5 shrink-0" />
+                  <span>Đội 1</span>
+                  {typeof firstTeamCount === "number" && (
                     <span
                       className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums leading-none ${
-                        active
-                          ? "bg-accent text-[var(--accent-fg)]"
-                          : "surface-well ink-muted"
+                        active ? "bg-accent text-[var(--accent-fg)]" : "surface-well ink-muted"
                       }`}
                     >
-                      {youthCandidatesCount}
+                      {firstTeamCount}
                     </span>
                   )}
-              </button>
-            );
-          })()}
+                </button>
+              );
+            })()}
 
-          {/* Ban huấn luyện & BLD */}
-          {(() => {
-            const active = currentScope.scope === "staff";
-            return (
-              <button
-                type="button"
-                disabled={massBusy}
-                onClick={() => onChangeTeamScope({ scope: "staff" })}
-                className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
-                  active
-                    ? "bg-accent-soft text-accent"
-                    : "btn-ghost ink-secondary hover:ink-primary"
-                }`}
-              >
-                <Briefcase className="w-3.5 h-3.5 shrink-0 opacity-80" />
-                <span>Ban huấn luyện &amp; BLD</span>
-                {staff !== undefined && (
+            {/* Additional Club Teams (U21, U18, Dự bị...) */}
+            {extraTeams.map((t) => {
+              const active =
+                !isSpecialMode &&
+                currentScope.scope === "first" &&
+                currentScope.teamIndex === t.index;
+              return (
+                <button
+                  key={`team-${t.uid || t.index}`}
+                  type="button"
+                  disabled={massBusy}
+                  onClick={() => {
+                    setViewMode("scope");
+                    onChangeTeamScope({ scope: "first", teamIndex: t.index });
+                  }}
+                  className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
+                    active
+                      ? "bg-accent-soft text-accent"
+                      : "btn-ghost ink-secondary hover:ink-primary"
+                  }`}
+                >
+                  <Users className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                  <span>{t.name}</span>
                   <span
                     className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums leading-none ${
                       active ? "bg-accent text-[var(--accent-fg)]" : "surface-well ink-muted"
                     }`}
                   >
-                    {staff.length}
+                    {t.playerCount}
                   </span>
-                )}
-              </button>
-            );
-          })()}
-        </section>
-      )}
+                </button>
+              );
+            })}
+
+            {/* Cho mượn */}
+            {(() => {
+              const active = !isSpecialMode && currentScope.scope === "loaned";
+              return (
+                <button
+                  type="button"
+                  disabled={massBusy}
+                  onClick={() => {
+                    setViewMode("scope");
+                    onChangeTeamScope({ scope: "loaned" });
+                  }}
+                  className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
+                    active
+                      ? "bg-accent-soft text-accent"
+                      : "btn-ghost ink-secondary hover:ink-primary"
+                  }`}
+                >
+                  <ArrowLeftRight className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                  <span>Cho mượn</span>
+                  {typeof loanedOutCount === "number" && loanedOutCount > 0 && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums leading-none ${
+                        active ? "bg-accent text-[var(--accent-fg)]" : "surface-well ink-muted"
+                      }`}
+                    >
+                      {loanedOutCount}
+                    </span>
+                  )}
+                </button>
+              );
+            })()}
+
+            {/* Học viện */}
+            {(() => {
+              const active = !isSpecialMode && currentScope.scope === "youth";
+              return (
+                <button
+                  type="button"
+                  disabled={massBusy}
+                  onClick={() => {
+                    setViewMode("scope");
+                    onChangeTeamScope({ scope: "youth" });
+                  }}
+                  className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
+                    active
+                      ? "bg-accent-soft text-accent"
+                      : "btn-ghost ink-secondary hover:ink-primary"
+                  }`}
+                >
+                  <GraduationCap className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                  <span>Học viện</span>
+                  {typeof youthCandidatesCount === "number" &&
+                    youthCandidatesCount > 0 && (
+                      <span
+                        className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums leading-none ${
+                          active
+                            ? "bg-accent text-[var(--accent-fg)]"
+                            : "surface-well ink-muted"
+                        }`}
+                      >
+                        {youthCandidatesCount}
+                      </span>
+                    )}
+                </button>
+              );
+            })()}
+
+            {/* Ban huấn luyện & BLD */}
+            {(() => {
+              const active = !isSpecialMode && currentScope.scope === "staff";
+              return (
+                <button
+                  type="button"
+                  disabled={massBusy}
+                  onClick={() => {
+                    setViewMode("scope");
+                    onChangeTeamScope({ scope: "staff" });
+                  }}
+                  className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
+                    active
+                      ? "bg-accent-soft text-accent"
+                      : "btn-ghost ink-secondary hover:ink-primary"
+                  }`}
+                >
+                  <Briefcase className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                  <span>Ban huấn luyện &amp; BLD</span>
+                  {staff !== undefined && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums leading-none ${
+                        active ? "bg-accent text-[var(--accent-fg)]" : "surface-well ink-muted"
+                      }`}
+                    >
+                      {staff.length}
+                    </span>
+                  )}
+                </button>
+              );
+            })()}
+          </>
+        ) : (
+          <button
+            type="button"
+            disabled={massBusy}
+            onClick={() => setViewMode("scope")}
+            className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
+              !isSpecialMode
+                ? "bg-accent-soft text-accent"
+                : "btn-ghost ink-secondary hover:ink-primary"
+            }`}
+          >
+            <Shield className="w-3.5 h-3.5 shrink-0" />
+            <span>Đội hình</span>
+            <span
+              className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums leading-none ${
+                !isSpecialMode
+                  ? "bg-accent text-[var(--accent-fg)]"
+                  : "surface-well ink-muted"
+              }`}
+            >
+              {squad.length}
+            </span>
+          </button>
+        )}
+
+        {/* Tăng trưởng (Squad Growth Board) */}
+        <button
+          type="button"
+          disabled={massBusy}
+          onClick={() => {
+            setViewMode("growth");
+            if (isStaffScope && squad.length === 0 && onChangeTeamScope) {
+              skipNextScopeGrowthResetRef.current = true;
+              onChangeTeamScope({ scope: "first", teamIndex: 0 });
+            }
+          }}
+          className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
+            isGrowthMode
+              ? "bg-accent-soft text-accent"
+              : "btn-ghost ink-secondary hover:ink-primary"
+          }`}
+        >
+          <TrendingUp className="w-3.5 h-3.5 shrink-0 opacity-85" />
+          <span>Tăng trưởng</span>
+          {growthTrackedCount > 0 && (
+            <span
+              className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums leading-none ${
+                isGrowthMode
+                  ? "bg-accent text-[var(--accent-fg)]"
+                  : "surface-well ink-muted"
+              }`}
+            >
+              {growthTrackedCount}
+            </span>
+          )}
+        </button>
+
+        {/* Loan Army Hub */}
+        <button
+          type="button"
+          disabled={massBusy}
+          onClick={() => {
+            setViewMode("loan_army");
+          }}
+          className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
+            isLoanArmyMode
+              ? "bg-accent-soft text-accent"
+              : "btn-ghost ink-secondary hover:ink-primary"
+          }`}
+        >
+          <Radar className="w-3.5 h-3.5 shrink-0 opacity-85" />
+          <span>Loan Army</span>
+          {loanArmyBadgeCount > 0 && (
+            <span
+              className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums leading-none ${
+                isLoanArmyMode
+                  ? "bg-accent text-[var(--accent-fg)]"
+                  : "surface-well ink-muted"
+              }`}
+            >
+              {loanArmyBadgeCount}
+            </span>
+          )}
+        </button>
+      </section>
 
       {/* =================================================================== */}
-      {/* STAFF & BOARD DIRECTORY SCOPE                                       */}
+      {/* SQUAD GROWTH BOARD & LOAN ARMY HUB MODES                            */}
       {/* =================================================================== */}
-      {isStaffScope ? (
+      {isGrowthMode ? (
+        <SquadGrowthBoard
+          squad={squad}
+          devSnapshots={devSnapshots ?? []}
+          saveGuid={saveGuid ?? ""}
+          gameDate={gameDate}
+          dark={dark}
+          connected={connected}
+          autoSnapshotEnabled={Boolean(autoSnapshotEnabled)}
+          onToggleAutoSnapshot={onToggleAutoSnapshot ?? (() => {})}
+          onCaptureSquadNow={onCaptureSquadSnapshotNow ?? (() => {})}
+          capturing={capturingSquadSnapshot}
+          onOpenPlayer={onOpenPlayer}
+        />
+      ) : isLoanArmyMode ? (
+        <div className="space-y-2.5">
+          {loadingLoanees && loaneeList.length === 0 && (
+            <div className="surface-card rounded-2xl px-4 py-3 flex items-center gap-2 text-[12px] ink-secondary">
+              <Loader2 className="w-4 h-4 animate-spin text-accent shrink-0" />
+              <span>Đang tải danh sách cầu thủ đang cho mượn từ Bridge...</span>
+            </div>
+          )}
+          {loaneeFetchError && (
+            <div
+              className={`rounded-xl px-3.5 py-2.5 text-[12px] flex items-center justify-between gap-2 ${
+                dark
+                  ? "bg-rose-500/15 text-rose-300"
+                  : "bg-rose-500/12 text-rose-700"
+              }`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span className="truncate">{loaneeFetchError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={handleRefreshLoanArmy}
+                className="btn-tonal h-7 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer shrink-0"
+              >
+                Thử lại
+              </button>
+            </div>
+          )}
+          <LoanArmyPanel
+            loanees={loaneeList}
+            devSnapshots={devSnapshots ?? []}
+            saveGuid={saveGuid ?? ""}
+            dark={dark}
+            connected={connected}
+            currencySymbol={currencySymbol}
+            wagePeriod={activeWagePeriod}
+            onOpenPlayer={onOpenPlayer}
+            onOpenClub={onOpenClub}
+            onRefreshLoanees={handleRefreshLoanArmy}
+          />
+        </div>
+      ) : isStaffScope ? (
         <>
           {/* Staff Sub-mode Segmented Switcher (Directory vs Coaching 5★ Optimizer) */}
           <section className="flex flex-wrap items-center justify-between gap-2">
@@ -3044,7 +3729,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
               <MultiSortToggleButton sort={staffSort} compact />
 
               <TableColumnPicker
-                columns={STAFF_COLUMNS}
+                columns={staffColumnDefs}
                 visibleSet={staffCols.visibleSet}
                 onToggle={staffCols.toggleColumn}
                 onResetDefaults={staffCols.setDefaults}
@@ -3097,10 +3782,18 @@ export const SquadView: React.FC<SquadViewProps> = ({
 
           {/* Denser Clean Tonal Staff & Board Directory Table */}
           <section className="surface-card rounded-2xl overflow-hidden">
-            <MultiSortChainBar sort={staffSort} labels={STAFF_SORT_LABELS} />
-            <div className="overflow-x-auto">
+            <MultiSortChainBar sort={staffSort} labels={staffSortLabels} />
+            <div
+              ref={staffVirtual.containerRef}
+              onScroll={staffVirtual.onScroll}
+              className={
+                staffRows.length > 60
+                  ? "overflow-auto max-h-[70vh]"
+                  : "overflow-x-auto"
+              }
+            >
               <table className="w-full text-left">
-                <thead>
+                <thead className="sticky top-0 z-10">
                   <tr className="surface-elevated text-[10.5px] font-semibold uppercase tracking-[0.04em] ink-muted">
                     {staffSelectable && (
                       <th className="py-2 pl-3 pr-1.5 w-9">
@@ -3284,7 +3977,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                               : "hover:text-[var(--ink-primary)]"
                           }`}
                         >
-                          <span>Lương tuần</span>
+                          <span>Lương {wagePeriodSuffix}</span>
                           {renderStaffSortIcon("wage")}
                         </button>
                       </th>
@@ -3478,7 +4171,20 @@ export const SquadView: React.FC<SquadViewProps> = ({
                 </thead>
 
                 <tbody>
-                  {staffRows.map((m) => {
+                  {staffVirtual.topSpacerHeight > 0 && (
+                    <tr
+                      aria-hidden="true"
+                      style={{ height: staffVirtual.topSpacerHeight }}
+                    >
+                      <td
+                        colSpan={staffColSpan}
+                        style={{ padding: 0, border: 0 }}
+                      />
+                    </tr>
+                  )}
+                  {staffRows
+                    .slice(staffVirtual.startIndex, staffVirtual.endIndex)
+                    .map((m) => {
                     const effPa = effectivePotential(m.pa);
                     const paBadge = formatPotentialBadge(m.pa);
                     const staffGap =
@@ -3693,7 +4399,11 @@ export const SquadView: React.FC<SquadViewProps> = ({
                         {/* Wage */}
                         {showStaffCol("wage") && (
                           <td className="py-1.5 px-2 text-right text-[11.5px] tabular-nums ink-muted whitespace-nowrap">
-                            {formatWeeklyWage(m.wage, currencySymbol) || "—"}
+                            {formatWageByPeriod(
+                              m.wage,
+                              currencySymbol,
+                              activeWagePeriod
+                            ) || "—"}
                           </td>
                         )}
 
@@ -3821,6 +4531,18 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       </tr>
                     );
                   })}
+
+                  {staffVirtual.bottomSpacerHeight > 0 && (
+                    <tr
+                      aria-hidden="true"
+                      style={{ height: staffVirtual.bottomSpacerHeight }}
+                    >
+                      <td
+                        colSpan={staffColSpan}
+                        style={{ padding: 0, border: 0 }}
+                      />
+                    </tr>
+                  )}
 
                   {/* Empty / Loading / Disconnected States */}
                   {staffRows.length === 0 && (
@@ -4318,7 +5040,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                 <input
                   value={search}
                   onChange={(e) => onSearchChange(e.target.value)}
-                  placeholder="Tìm tên, vị trí, quốc tịch..."
+                  placeholder="Tìm tên, vị trí, quốc tịch, ngôn ngữ..."
                   className="flex-1 min-w-0 bg-transparent outline-none text-[12px] ink-primary placeholder:opacity-55"
                 />
                 {search.length > 0 && (
@@ -4442,6 +5164,57 @@ export const SquadView: React.FC<SquadViewProps> = ({
                           );
                         })}
 
+                        {onOpenBulkEditPlayers && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={!connected || massBusy || squad.length === 0}
+                            onClick={() => {
+                              setTeamMenuOpen(false);
+                              onOpenBulkEditPlayers(rows.length > 0 ? rows : squad);
+                            }}
+                            className={`w-full text-left px-2.5 py-2 rounded-[10px] row-interactive ink-primary transition cursor-pointer disabled:opacity-50 ${
+                              massBusy
+                                ? "disabled:cursor-wait"
+                                : "disabled:cursor-not-allowed"
+                            }`}
+                          >
+                            <div className="flex items-center gap-1.5 text-[12px] font-semibold">
+                              <Sparkles className="w-3.5 h-3.5 shrink-0 text-accent" />
+                              <span className="truncate">Sửa nâng cao cả đội...</span>
+                            </div>
+                            <div className="text-[10.5px] ink-muted mt-0.5 leading-snug">
+                              Mass Edit 2.0: Áp Preset hàng loạt, lọc điều kiện &amp; Dry-Run
+                            </div>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          disabled={!connected || massBusy || squad.length === 0}
+                          onClick={() => {
+                            setTeamMenuOpen(false);
+                            setBulkLanguageModal({
+                              open: true,
+                              defaultScope: "all",
+                            });
+                          }}
+                          className={`w-full text-left px-2.5 py-2 rounded-[10px] row-interactive ink-primary transition cursor-pointer disabled:opacity-50 ${
+                            massBusy
+                              ? "disabled:cursor-wait"
+                              : "disabled:cursor-not-allowed"
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5 text-[12px] font-semibold">
+                            <Languages className="w-3.5 h-3.5 shrink-0 text-accent" />
+                            <span className="truncate">Học ngôn ngữ cả đội...</span>
+                          </div>
+                          <div className="text-[10.5px] ink-muted mt-0.5 leading-snug">
+                            Thêm ngôn ngữ hàng loạt cho đội hình hiện tại
+                          </div>
+                        </button>
+
                         <div className="px-2.5 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider ink-muted">
                           Đăng ký, Số áo &amp; Tập luyện
                         </div>
@@ -4506,12 +5279,38 @@ export const SquadView: React.FC<SquadViewProps> = ({
                   )}
                 </div>
 
+                {/* Role Weight Editor Button (FM-Arena Meta) */}
+                {onOpenRoleWeightEditor && (
+                  <button
+                    type="button"
+                    onClick={onOpenRoleWeightEditor}
+                    title={
+                      customWeightProfile
+                        ? `Hồ sơ trọng số đang dùng: ${customWeightProfile.name} — Nhấn để chỉnh sửa`
+                        : "Tùy chỉnh trọng số FM-Arena Meta theo vai trò"
+                    }
+                    className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                      customWeightProfile
+                        ? "bg-accent-soft text-accent"
+                        : "btn-tonal"
+                    }`}
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                    <span>Trọng số Meta</span>
+                    {customWeightProfile && (
+                      <span className="max-w-[84px] truncate text-[10px] opacity-85 font-medium">
+                        · {customWeightProfile.name}
+                      </span>
+                    )}
+                  </button>
+                )}
+
                 {/* Multi-Sort Toggle */}
                 <MultiSortToggleButton sort={playerSort} />
 
                 {/* Column Picker */}
                 <TableColumnPicker
-                  columns={PLAYER_COLUMNS}
+                  columns={playerColumnDefs}
                   visibleSet={playerCols.visibleSet}
                   onToggle={playerCols.toggleColumn}
                   onResetDefaults={playerCols.setDefaults}
@@ -4536,91 +5335,147 @@ export const SquadView: React.FC<SquadViewProps> = ({
               </div>
             </div>
 
-            {/* Row 2: Segmented Tier + Position + Injury Filter Chips */}
+            {/* Row 2: Segmented Tier + Position + Injury Filter Chips + Language Filter */}
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="surface-well p-0.5 rounded-lg inline-flex flex-wrap items-center gap-0.5">
-                {TIER_FILTERS.map((t) => {
-                  const active = quickRoleFilter === "none" && tier === t.id;
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => {
-                        setQuickRoleFilter("none");
-                        onTierChange(t.id);
-                      }}
-                      className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center ${
-                        active
-                          ? dark
-                            ? "surface-elevated ink-primary"
-                            : "surface-card ink-primary"
-                          : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
-                      }`}
-                    >
-                      {t.label}
-                    </button>
-                  );
-                })}
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="surface-well p-0.5 rounded-lg inline-flex flex-wrap items-center gap-0.5">
+                  {TIER_FILTERS.map((t) => {
+                    const active = quickRoleFilter === "none" && tier === t.id;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => {
+                          setQuickRoleFilter("none");
+                          onTierChange(t.id);
+                        }}
+                        className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center ${
+                          active
+                            ? dark
+                              ? "surface-elevated ink-primary"
+                              : "surface-card ink-primary"
+                            : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                        }`}
+                      >
+                        {t.label}
+                      </button>
+                    );
+                  })}
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = quickRoleFilter === "gk" ? "none" : "gk";
-                    setQuickRoleFilter(next);
-                    if (next !== "none" && tier !== "all") onTierChange("all");
-                  }}
-                  className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center ${
-                    quickRoleFilter === "gk"
-                      ? dark
-                        ? "surface-elevated text-amber-300"
-                        : "surface-card text-amber-700"
-                      : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
-                  }`}
-                >
-                  Thủ môn
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = quickRoleFilter === "outfield" ? "none" : "outfield";
-                    setQuickRoleFilter(next);
-                    if (next !== "none" && tier !== "all") onTierChange("all");
-                  }}
-                  className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center ${
-                    quickRoleFilter === "outfield"
-                      ? dark
-                        ? "surface-elevated ink-primary"
-                        : "surface-card ink-primary"
-                      : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
-                  }`}
-                >
-                  Cầu thủ sân
-                </button>
-
-                {injuredCount > 0 && (
                   <button
                     type="button"
                     onClick={() => {
-                      const next = quickRoleFilter === "injured" ? "none" : "injured";
+                      const next = quickRoleFilter === "gk" ? "none" : "gk";
                       setQuickRoleFilter(next);
                       if (next !== "none" && tier !== "all") onTierChange("all");
                     }}
-                    className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1 ${
-                      quickRoleFilter === "injured"
+                    className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center ${
+                      quickRoleFilter === "gk"
                         ? dark
-                          ? "bg-rose-400/20 text-rose-300"
-                          : "bg-rose-500/18 text-rose-700"
-                        : dark
-                        ? "text-rose-300/85 hover:text-rose-300"
-                        : "text-rose-600/90 hover:text-rose-700"
+                          ? "surface-elevated text-amber-300"
+                          : "surface-card text-amber-700"
+                        : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
                     }`}
                   >
-                    <HeartPulse className="w-3 h-3 shrink-0" />
-                    <span>Chấn thương</span>
-                    <span className="text-[10px] font-bold tabular-nums opacity-85">
-                      {injuredCount}
-                    </span>
+                    Thủ môn
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = quickRoleFilter === "outfield" ? "none" : "outfield";
+                      setQuickRoleFilter(next);
+                      if (next !== "none" && tier !== "all") onTierChange("all");
+                    }}
+                    className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center ${
+                      quickRoleFilter === "outfield"
+                        ? dark
+                          ? "surface-elevated ink-primary"
+                          : "surface-card ink-primary"
+                        : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                    }`}
+                  >
+                    Cầu thủ sân
+                  </button>
+
+                  {injuredCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = quickRoleFilter === "injured" ? "none" : "injured";
+                        setQuickRoleFilter(next);
+                        if (next !== "none" && tier !== "all") onTierChange("all");
+                      }}
+                      className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1 ${
+                        quickRoleFilter === "injured"
+                          ? dark
+                            ? "bg-rose-400/20 text-rose-300"
+                            : "bg-rose-500/18 text-rose-700"
+                          : dark
+                          ? "text-rose-300/85 hover:text-rose-300"
+                          : "text-rose-600/90 hover:text-rose-700"
+                      }`}
+                    >
+                      <HeartPulse className="w-3 h-3 shrink-0" />
+                      <span>Chấn thương</span>
+                      <span className="text-[10px] font-bold tabular-nums opacity-85">
+                        {injuredCount}
+                      </span>
+                    </button>
+                  )}
+                </div>
+
+                {/* Compact Spoken Language Filter Dropdown */}
+                <div
+                  className={`h-8 px-2 rounded-lg inline-flex items-center gap-1.5 transition ${
+                    languageFilter
+                      ? "bg-accent-soft text-accent"
+                      : "surface-well ink-secondary"
+                  }`}
+                  title="Lọc cầu thủ theo ngôn ngữ đang nói"
+                >
+                  <Languages className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                  <select
+                    aria-label="Lọc theo ngôn ngữ"
+                    value={languageFilter}
+                    onChange={(e) => setLanguageFilter(e.target.value)}
+                    disabled={languageFilterOptions.length === 0 && !languageFilter}
+                    className={`bg-transparent outline-none text-[11.5px] font-semibold cursor-pointer max-w-[165px] truncate disabled:opacity-55 disabled:cursor-not-allowed ${
+                      languageFilter ? "text-accent" : "ink-primary"
+                    }`}
+                  >
+                    <option value="">Ngôn ngữ: Tất cả</option>
+                    {languageFilterOptions.map((langName) => (
+                      <option key={langName} value={langName}>
+                        {langName}
+                      </option>
+                    ))}
+                  </select>
+                  {languageFilter && (
+                    <button
+                      type="button"
+                      onClick={() => setLanguageFilter("")}
+                      aria-label="Xóa lọc ngôn ngữ"
+                      className="w-4 h-4 rounded-full flex items-center justify-center btn-ghost cursor-pointer shrink-0"
+                    >
+                      <X className="w-2.5 h-2.5" />
+                    </button>
+                  )}
+                </div>
+
+                {onOpenInjuryDictionary && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenInjuryDictionary()}
+                    title="Tra cứu danh mục chấn thương, khung ngày nghỉ và mức độ tái phát từ FM27"
+                    className="btn-tonal inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[11.5px] font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    <BookOpen
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        dark ? "text-rose-300" : "text-rose-600"
+                      }`}
+                    />
+                    <span>Từ điển chấn thương</span>
                   </button>
                 )}
               </div>
@@ -4636,6 +5491,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       onSearchChange("");
                       onTierChange("all");
                       setQuickRoleFilter("none");
+                      setLanguageFilter("");
                     }}
                     className="btn-ghost h-8 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                   >
@@ -4675,10 +5531,18 @@ export const SquadView: React.FC<SquadViewProps> = ({
 
           {/* Denser Crisp Player Table */}
           <section className="surface-card rounded-2xl overflow-hidden">
-            <MultiSortChainBar sort={playerSort} labels={PLAYER_SORT_LABELS} />
-            <div className="overflow-x-auto">
+            <MultiSortChainBar sort={playerSort} labels={playerSortLabels} />
+            <div
+              ref={playerVirtual.containerRef}
+              onScroll={playerVirtual.onScroll}
+              className={
+                rows.length > 60
+                  ? "overflow-auto max-h-[70vh]"
+                  : "overflow-x-auto"
+              }
+            >
               <table className="w-full text-left">
-                <thead>
+                <thead className="sticky top-0 z-10">
                   <tr className="surface-elevated text-[10.5px] font-semibold uppercase tracking-[0.04em] ink-muted">
                     <th className="py-2 pl-3 pr-1.5 w-9">
                       <button
@@ -4776,6 +5640,24 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       </th>
                     )}
 
+                    {showPlayerCol("languages") && (
+                      <th className="py-2 px-2 whitespace-nowrap">
+                        <button
+                          type="button"
+                          title={sortHeaderTooltip}
+                          onClick={(e) => toggleSort("languages", e)}
+                          className={`group/sort inline-flex items-center gap-0.5 cursor-pointer transition ${
+                            isPlayerColSorted("languages")
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Ngôn ngữ</span>
+                          {renderSortIcon("languages")}
+                        </button>
+                      </th>
+                    )}
+
                     {showPlayerCol("age") && (
                       <th className="py-2 px-1.5 w-12 text-right whitespace-nowrap">
                         <button
@@ -4844,6 +5726,28 @@ export const SquadView: React.FC<SquadViewProps> = ({
                         >
                           <span>PA</span>
                           {renderSortIcon("pa")}
+                        </button>
+                      </th>
+                    )}
+
+                    {showPlayerCol("metaScore") && (
+                      <th className="py-2 px-1.5 w-16 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          title={
+                            customWeightProfile
+                              ? `FM-Arena Meta (${customWeightProfile.name}) · ${sortHeaderTooltip}`
+                              : `FM-Arena Meta Score · ${sortHeaderTooltip}`
+                          }
+                          onClick={(e) => toggleSort("metaScore", e)}
+                          className={`group/sort inline-flex items-center justify-end gap-0.5 cursor-pointer transition ${
+                            isPlayerColSorted("metaScore")
+                              ? "text-accent"
+                              : "hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <span>Meta</span>
+                          {renderSortIcon("metaScore")}
                         </button>
                       </th>
                     )}
@@ -4993,7 +5897,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                     )}
 
                     {showPlayerCol("wageContract") && (
-                      <th className="py-2 px-2 w-24 text-right whitespace-nowrap">
+                      <th className="py-2 px-2 min-w-[110px] text-right whitespace-nowrap">
                         <button
                           type="button"
                           title={sortHeaderTooltip}
@@ -5004,7 +5908,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                               : "hover:text-[var(--ink-primary)]"
                           }`}
                         >
-                          <span>Lương / HĐ</span>
+                          <span>Lương {wagePeriodSuffix} · HĐ</span>
                           {renderSortIcon("wageContract")}
                         </button>
                       </th>
@@ -5022,7 +5926,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                               : "hover:text-[var(--ink-primary)]"
                           }`}
                         >
-                          <span>Lương tuần</span>
+                          <span>Lương {wagePeriodSuffix}</span>
                           {renderSortIcon("wage")}
                         </button>
                       </th>
@@ -5069,7 +5973,20 @@ export const SquadView: React.FC<SquadViewProps> = ({
                 </thead>
 
                 <tbody>
-                  {rows.map((p) => {
+                  {playerVirtual.topSpacerHeight > 0 && (
+                    <tr
+                      aria-hidden="true"
+                      style={{ height: playerVirtual.topSpacerHeight }}
+                    >
+                      <td
+                        colSpan={squadColSpan}
+                        style={{ padding: 0, border: 0 }}
+                      />
+                    </tr>
+                  )}
+                  {rows
+                    .slice(playerVirtual.startIndex, playerVirtual.endIndex)
+                    .map((p) => {
                     const effPa = effectivePotential(p.pa);
                     const paBadge = formatPotentialBadge(p.pa);
                     const gap = Math.max(0, effPa - p.ca);
@@ -5078,6 +5995,29 @@ export const SquadView: React.FC<SquadViewProps> = ({
                     const isSelected = selectedKeys.has(p.refKey);
                     const posLine = getPositionLine(p.position, p.isGoalkeeper);
                     const injured = isPlayerInjured(p);
+                    const matchedInjury = injured
+                      ? matchInjuryEntry(p.injuryText, injuryCatalogList)
+                      : null;
+                    const injurySeverity = matchedInjury
+                      ? classifyInjurySeverity(matchedInjury)
+                      : null;
+                    const injuryDaysRange = matchedInjury
+                      ? formatInjuryDaysRange(matchedInjury)
+                      : null;
+                    const injuryToneCls = injurySeverity
+                      ? dark
+                        ? injurySeverity.darkClass
+                        : injurySeverity.lightClass
+                      : dark
+                      ? "bg-rose-400/16 text-rose-300"
+                      : "bg-rose-500/15 text-rose-700";
+                    const injuryTooltip = injured
+                      ? buildSquadInjuryTooltip(
+                          p.injuryText,
+                          matchedInjury,
+                          Boolean(onOpenInjuryDictionary)
+                        )
+                      : "";
                     const suspended =
                       typeof p.suspensions === "number" && p.suspensions > 0;
                     const isZeroFitnessSentinel =
@@ -5090,7 +6030,11 @@ export const SquadView: React.FC<SquadViewProps> = ({
                     const sharpPct = isZeroFitnessSentinel
                       ? null
                       : normalizeFitnessPct(p.sharpness);
-                    const formattedWage = formatWeeklyWage(p.wage, currencySymbol);
+                    const formattedWage = formatWageByPeriod(
+                      p.wage,
+                      currencySymbol,
+                      activeWagePeriod
+                    );
                     const contractExp = formatContractDate(p.contractExpiry);
                     const safeValueStr =
                       typeof p.value === "string"
@@ -5222,17 +6166,52 @@ export const SquadView: React.FC<SquadViewProps> = ({
                             )}
 
                             {injured && (
-                              <span
-                                title={p.injuryText?.trim() || "Đang chấn thương"}
-                                className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-semibold leading-none shrink-0 ${
-                                  dark
-                                    ? "bg-rose-400/16 text-rose-300"
-                                    : "bg-rose-500/15 text-rose-700"
-                                }`}
-                              >
-                                <HeartPulse className="w-2.5 h-2.5 shrink-0" />
-                                CT
-                              </span>
+                              <>
+                                {onOpenInjuryDictionary ? (
+                                  <button
+                                    type="button"
+                                    title={injuryTooltip}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onOpenInjuryDictionary(p.injuryText);
+                                    }}
+                                    className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-semibold leading-none shrink-0 cursor-pointer transition hover:brightness-115 ${injuryToneCls}`}
+                                  >
+                                    <HeartPulse className="w-2.5 h-2.5 shrink-0" />
+                                    <span>CT</span>
+                                    {injurySeverity && (
+                                      <span className="opacity-85">
+                                        · {injurySeverity.label}
+                                      </span>
+                                    )}
+                                  </button>
+                                ) : (
+                                  <span
+                                    title={injuryTooltip}
+                                    className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-semibold leading-none shrink-0 ${injuryToneCls}`}
+                                  >
+                                    <HeartPulse className="w-2.5 h-2.5 shrink-0" />
+                                    <span>CT</span>
+                                    {injurySeverity && (
+                                      <span className="opacity-85">
+                                        · {injurySeverity.label}
+                                      </span>
+                                    )}
+                                  </span>
+                                )}
+                                {matchedInjury?.isRecurring && (
+                                  <span
+                                    title={`Chấn thương dễ tái phát (${matchedInjury.name})`}
+                                    className={`inline-flex items-center px-1.5 py-0.5 rounded-[5px] text-[9px] font-bold leading-none shrink-0 ${
+                                      dark
+                                        ? "bg-amber-500/20 text-amber-300"
+                                        : "bg-amber-500/16 text-amber-800"
+                                    }`}
+                                  >
+                                    Tái phát
+                                  </span>
+                                )}
+                              </>
                             )}
 
                             {suspended && (
@@ -5282,7 +6261,9 @@ export const SquadView: React.FC<SquadViewProps> = ({
                               <span className="truncate">· {p.nationality}</span>
                             )}
                             {!showPlayerCol("height") && p.height > 0 && (
-                              <span className="shrink-0">· {p.height}cm</span>
+                              <span className="shrink-0">
+                                · {formatHeightByUnit(p.height, activeHeightUnit)}
+                              </span>
                             )}
                           </div>
                         </td>
@@ -5315,6 +6296,75 @@ export const SquadView: React.FC<SquadViewProps> = ({
                           </td>
                         )}
 
+                        {/* Standalone Spoken Languages */}
+                        {showPlayerCol("languages") && (() => {
+                          const sortedLangs = sortSpokenLanguages(
+                            effectivePersonLanguagesMap[p.refKey]
+                          );
+                          const spokenLangs = sortedLangs.filter(
+                            (l) => !l.cannotSpeak
+                          );
+                          const visibleLangs = spokenLangs.slice(0, 2);
+                          const extraCount = spokenLangs.length - visibleLangs.length;
+                          const allTooltip = sortedLangs
+                            .map((l) =>
+                              l.cannotSpeak
+                                ? `${l.name} (${formatProficiencyLabel(l.proficiency, true)})`
+                                : `${l.name} (${formatProficiencyLabel(l.proficiency, false)} · ${l.proficiency}/10)`
+                            )
+                            .join(" · ");
+
+                          return (
+                            <td
+                              className="py-1.5 px-2 whitespace-nowrap"
+                              title={allTooltip || undefined}
+                            >
+                              {spokenLangs.length === 0 ? (
+                                <span className="text-[11.5px] ink-muted">—</span>
+                              ) : (
+                                <div className="inline-flex items-center gap-1 max-w-[220px]">
+                                  {visibleLangs.map((lang) => {
+                                    const isFilterMatch =
+                                      Boolean(languageFilter) &&
+                                      matchesSpokenLanguage([lang], languageFilter);
+                                    const pillCls = isFilterMatch
+                                      ? "bg-accent-soft text-accent"
+                                      : lang.proficiency >= 10
+                                      ? dark
+                                        ? "bg-emerald-400/16 text-emerald-300"
+                                        : "bg-emerald-500/15 text-emerald-700"
+                                      : lang.proficiency >= 7
+                                      ? dark
+                                        ? "bg-sky-400/16 text-sky-300"
+                                        : "bg-sky-500/14 text-sky-700"
+                                      : "surface-well ink-secondary";
+                                    return (
+                                      <span
+                                        key={`${lang.refKey || lang.dbIndex}-${lang.name}`}
+                                        title={`${lang.name} — ${formatProficiencyLabel(
+                                          lang.proficiency,
+                                          lang.cannotSpeak
+                                        )} (${lang.proficiency}/10)`}
+                                        className={`inline-flex items-center px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold leading-none max-w-[92px] truncate ${pillCls}`}
+                                      >
+                                        {lang.name}
+                                      </span>
+                                    );
+                                  })}
+                                  {extraCount > 0 && (
+                                    <span
+                                      title={allTooltip}
+                                      className="inline-flex items-center px-1.5 py-0.5 rounded-[5px] text-[10px] font-bold leading-none tabular-nums surface-elevated ink-secondary shrink-0"
+                                    >
+                                      +{extraCount}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </td>
+                          );
+                        })()}
+
                         {/* Age */}
                         {showPlayerCol("age") && (
                           <td className="py-1.5 px-1.5 text-right text-[12px] font-medium tabular-nums ink-secondary whitespace-nowrap">
@@ -5325,7 +6375,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                         {/* Standalone Height */}
                         {showPlayerCol("height") && (
                           <td className="py-1.5 px-2 text-right text-[11.5px] tabular-nums ink-secondary whitespace-nowrap">
-                            {p.height > 0 ? `${p.height} cm` : "—"}
+                            {formatHeightByUnit(p.height, activeHeightUnit)}
                           </td>
                         )}
 
@@ -5377,6 +6427,51 @@ export const SquadView: React.FC<SquadViewProps> = ({
                             )}
                           </td>
                         )}
+
+                        {/* FM-Arena Meta Score */}
+                        {showPlayerCol("metaScore") && (() => {
+                          const metaRes = playerMetaScoreMap.get(p.refKey);
+                          const displayScore = metaRes
+                            ? customWeightProfile && metaRes.customScore !== undefined
+                              ? metaRes.customScore
+                              : metaRes.metaScore
+                            : null;
+                          const verdictCls = metaRes
+                            ? getMetaVerdictBadgeClass(metaRes.verdict, dark)
+                            : dark
+                            ? "bg-white/[0.06] text-slate-400"
+                            : "bg-slate-900/[0.06] text-slate-500";
+                          const metaTooltip = metaRes
+                            ? [
+                                `FM-Arena Meta: ${metaRes.metaScore.toFixed(1)}/100 (${metaRes.verdictLabel})`,
+                                customWeightProfile && metaRes.customScore !== undefined
+                                  ? `Hồ sơ "${customWeightProfile.name}": ${metaRes.customScore.toFixed(1)}/100`
+                                  : null,
+                                `Thể chất: ${metaRes.physicalIndex.toFixed(1)} · So với CA: ${
+                                  metaRes.efficiencyGap >= 0 ? "+" : ""
+                                }${metaRes.efficiencyGap.toFixed(1)}`,
+                                metaRes.isEstimated
+                                  ? "Ước tính từ CA/PA/Tuổi (mở hồ sơ cầu thủ để tính theo đủ chỉ số)"
+                                  : null,
+                              ]
+                                .filter(Boolean)
+                                .join("\n")
+                            : "Chưa đủ dữ liệu tính Meta";
+                          return (
+                            <td className="py-1.5 px-1.5 text-right whitespace-nowrap">
+                              {displayScore !== null ? (
+                                <span
+                                  title={metaTooltip}
+                                  className={`inline-flex items-center justify-center px-1.5 py-0.5 rounded-[5px] text-[11px] font-bold tabular-nums leading-none ${verdictCls}`}
+                                >
+                                  {displayScore.toFixed(1)}
+                                </span>
+                              ) : (
+                                <span className="text-[11.5px] ink-muted">—</span>
+                              )}
+                            </td>
+                          );
+                        })()}
 
                         {/* Development Dual Bar */}
                         {showPlayerCol("gap") && (
@@ -5466,6 +6561,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                                 fatigue={p.fatigue}
                                 injured={injured}
                                 injuryText={p.injuryText}
+                                matchedInjury={matchedInjury}
                                 dark={dark}
                               />
                             )}
@@ -5570,19 +6666,56 @@ export const SquadView: React.FC<SquadViewProps> = ({
                             {injured || suspended || p.isLoanIn ? (
                               <div className="inline-flex items-center gap-1">
                                 {injured && (
-                                  <span
-                                    title={p.injuryText?.trim() || "Đang chấn thương"}
-                                    className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold leading-none max-w-[120px] ${
-                                      dark
-                                        ? "bg-rose-400/16 text-rose-300"
-                                        : "bg-rose-500/15 text-rose-700"
-                                    }`}
-                                  >
-                                    <HeartPulse className="w-2.5 h-2.5 shrink-0" />
-                                    <span className="truncate">
-                                      {p.injuryText?.trim() || "CT"}
-                                    </span>
-                                  </span>
+                                  <>
+                                    {onOpenInjuryDictionary ? (
+                                      <button
+                                        type="button"
+                                        title={injuryTooltip}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          onOpenInjuryDictionary(p.injuryText);
+                                        }}
+                                        className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold leading-none max-w-[160px] cursor-pointer transition hover:brightness-115 ${injuryToneCls}`}
+                                      >
+                                        <HeartPulse className="w-2.5 h-2.5 shrink-0" />
+                                        <span className="truncate">
+                                          {p.injuryText?.trim() || "CT"}
+                                        </span>
+                                        {injuryDaysRange && injuryDaysRange !== "—" && (
+                                          <span className="opacity-85 tabular-nums shrink-0">
+                                            · {injuryDaysRange}
+                                          </span>
+                                        )}
+                                      </button>
+                                    ) : (
+                                      <span
+                                        title={injuryTooltip}
+                                        className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold leading-none max-w-[160px] ${injuryToneCls}`}
+                                      >
+                                        <HeartPulse className="w-2.5 h-2.5 shrink-0" />
+                                        <span className="truncate">
+                                          {p.injuryText?.trim() || "CT"}
+                                        </span>
+                                        {injuryDaysRange && injuryDaysRange !== "—" && (
+                                          <span className="opacity-85 tabular-nums shrink-0">
+                                            · {injuryDaysRange}
+                                          </span>
+                                        )}
+                                      </span>
+                                    )}
+                                    {matchedInjury?.isRecurring && (
+                                      <span
+                                        title={`Chấn thương dễ tái phát (${matchedInjury.name})`}
+                                        className={`inline-flex items-center px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-bold leading-none shrink-0 ${
+                                          dark
+                                            ? "bg-amber-500/20 text-amber-300"
+                                            : "bg-amber-500/16 text-amber-800"
+                                        }`}
+                                      >
+                                        Tái phát
+                                      </span>
+                                    )}
+                                  </>
                                 )}
                                 {suspended && (
                                   <span
@@ -5671,6 +6804,18 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       </tr>
                     );
                   })}
+
+                  {playerVirtual.bottomSpacerHeight > 0 && (
+                    <tr
+                      aria-hidden="true"
+                      style={{ height: playerVirtual.bottomSpacerHeight }}
+                    >
+                      <td
+                        colSpan={squadColSpan}
+                        style={{ padding: 0, border: 0 }}
+                      />
+                    </tr>
+                  )}
 
                   {/* Empty States: Loading vs Disconnected vs Empty Squad vs 0 Search Matches */}
                   {rows.length === 0 && (
@@ -5772,6 +6917,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                                 onSearchChange("");
                                 onTierChange("all");
                                 setQuickRoleFilter("none");
+                                setLanguageFilter("");
                               }}
                               className="btn-tonal mt-1 inline-flex items-center gap-1.5 h-8 px-3.5 rounded-[9px] text-[12px] cursor-pointer"
                             >
@@ -5835,7 +6981,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                       setActivePlayerDockMenu(null);
                       onOpenBulkEditPlayers(selectedPlayers);
                     }}
-                    title="Mở Bulk Edit Studio (Sửa chỉ số chọn lọc, Clone từ cầu thủ khác, Áp dụng Mẫu)"
+                    title="Mở Bulk Edit Studio (Mass Edit 2.0: Áp Preset hàng loạt, Dry-Run, Sửa chỉ số chọn lọc, Clone, Mẫu)"
                     className="bg-accent-soft text-accent inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[9px] text-[12px] font-bold whitespace-nowrap cursor-pointer disabled:opacity-50"
                   >
                     <Sparkles className="w-3.5 h-3.5 shrink-0" />
@@ -5857,6 +7003,24 @@ export const SquadView: React.FC<SquadViewProps> = ({
                     <span>+ Giỏ</span>
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  disabled={massDisabled}
+                  onClick={() => {
+                    setActivePlayerDockMenu(null);
+                    setBulkLanguageModal({ open: true, defaultScope: "selected" });
+                  }}
+                  title={
+                    !connected
+                      ? "Chưa kết nối FM27"
+                      : `Thêm ngôn ngữ cho ${selectedPlayers.length} cầu thủ đang chọn`
+                  }
+                  className="btn-tonal inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[9px] text-[12px] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50"
+                >
+                  <Languages className="w-3.5 h-3.5 text-accent shrink-0" />
+                  <span>Học ngôn ngữ</span>
+                </button>
 
                 {selectedPlayers.length >= 2 && (
                   <button
@@ -6333,6 +7497,24 @@ export const SquadView: React.FC<SquadViewProps> = ({
               </div>
             </div>
           )}
+          {/* Bulk Add Language Modal */}
+          <BulkLanguageModal
+            open={bulkLanguageModal.open}
+            dark={dark}
+            connected={connected}
+            selectedTargets={selectedLanguageTargets}
+            allTargets={allLanguageTargets}
+            defaultScope={bulkLanguageModal.defaultScope}
+            languagesCatalog={languagesCatalog}
+            onClose={() =>
+              setBulkLanguageModal((prev) => ({ ...prev, open: false }))
+            }
+            onCompleted={(res) => {
+              if (res.added > 0) {
+                void refreshSquadLanguages();
+              }
+            }}
+          />
         </>
       )}
     </div>

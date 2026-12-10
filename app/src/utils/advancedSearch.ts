@@ -1,4 +1,4 @@
-import type { ScanItem } from "../types";
+import type { ScanItem, SpokenLanguageItem } from "../types";
 import { inferIsWomenEntity } from "./gender";
 import {
   SCOUT_ATTR_OPTIONS,
@@ -58,6 +58,7 @@ export interface AdvancedSearchFilter {
   minAge: string;
   maxAge: string;
   nationality: string;
+  language: string;
   minHeight: string;
   maxHeight: string;
   female: TriStateFilter;
@@ -131,6 +132,7 @@ export const DEFAULT_ADVANCED_SEARCH_FILTER: AdvancedSearchFilter = {
   minAge: "",
   maxAge: "",
   nationality: "",
+  language: "",
   minHeight: "",
   maxHeight: "",
   female: "any",
@@ -189,6 +191,19 @@ export const DEFAULT_ADVANCED_SEARCH_FILTER: AdvancedSearchFilter = {
   minBudget: "",
   maxBudget: "",
 };
+
+export function createEmptyAdvancedFilter(
+  target: AdvancedSearchTarget = "player"
+): AdvancedSearchFilter {
+  return {
+    ...DEFAULT_ADVANCED_SEARCH_FILTER,
+    target,
+    positions: [],
+    attrMin: {},
+    attrMax: {},
+    traits: [],
+  };
+}
 
 export const NEWGEN_UID_THRESHOLD = 2_000_000_000;
 export const ADVANCED_SEARCH_STORAGE_KEY = "fm27_advanced_search_filter_v1";
@@ -703,6 +718,82 @@ function readAttrValue(
   return readNumericProp(item, candidates);
 }
 
+/**
+ * Find the highest-proficiency spoken language matching `filterQuery`.
+ * Excludes entries where `cannotSpeak === true`.
+ * Supports case- & diacritic-insensitive matching against `name`, exact `refKey`,
+ * or exact numeric `dbIndex` (with optional leading `#`).
+ */
+export function findMatchingSpokenLanguage(
+  languages: SpokenLanguageItem[] | undefined,
+  filterQuery: string
+): SpokenLanguageItem | null {
+  const rawTrimmed = (filterQuery ?? "").trim();
+  if (!rawTrimmed || !Array.isArray(languages) || languages.length === 0) {
+    return null;
+  }
+
+  const normQuery = normalizeSearch(rawTrimmed);
+  if (!normQuery) return null;
+
+  const strippedIndexQuery = rawTrimmed.startsWith("#")
+    ? rawTrimmed.slice(1).trim()
+    : rawTrimmed;
+
+  let bestMatch: SpokenLanguageItem | null = null;
+
+  for (const lang of languages) {
+    if (!lang || lang.cannotSpeak) continue;
+
+    let matched = false;
+    if (
+      typeof lang.name === "string" &&
+      lang.name.trim() &&
+      matchesQuery(lang.name, rawTrimmed)
+    ) {
+      matched = true;
+    } else if (
+      typeof lang.refKey === "string" &&
+      lang.refKey.trim() &&
+      normalizeSearch(lang.refKey) === normQuery
+    ) {
+      matched = true;
+    } else if (
+      typeof lang.dbIndex === "number" &&
+      Number.isFinite(lang.dbIndex) &&
+      strippedIndexQuery !== "" &&
+      strippedIndexQuery === String(lang.dbIndex)
+    ) {
+      matched = true;
+    }
+
+    if (matched) {
+      if (
+        !bestMatch ||
+        (lang.proficiency ?? 0) > (bestMatch.proficiency ?? 0)
+      ) {
+        bestMatch = lang;
+      }
+    }
+  }
+
+  return bestMatch;
+}
+
+/**
+ * Pure helper checking whether a person's spoken languages satisfy `filterQuery`.
+ * Returns `true` when `filterQuery` is blank; otherwise matches against spoken
+ * languages (`!cannotSpeak`) by `name` (case/diacritic-insensitive), `refKey`, or `dbIndex`.
+ */
+export function matchesItemSpokenLanguage(
+  languages: SpokenLanguageItem[] | undefined,
+  filterQuery: string
+): boolean {
+  const rawTrimmed = (filterQuery ?? "").trim();
+  if (!rawTrimmed) return true;
+  return findMatchingSpokenLanguage(languages, rawTrimmed) !== null;
+}
+
 // ---------------------------------------------------------------------------
 // Active Filter Counter
 // ---------------------------------------------------------------------------
@@ -728,6 +819,7 @@ export function countActiveAdvancedFilters(f: AdvancedSearchFilter): number {
   }
 
   // Personal
+  if (hasText(f.language)) count += 1;
   if (hasText(f.minAge) || hasText(f.maxAge)) count += 1;
   if (hasText(f.minHeight) || hasText(f.maxHeight)) count += 1;
   if (f.female !== "any") count += 1;
@@ -860,6 +952,9 @@ export function matchesAdvancedPlayerFilter(
   }
 
   // 5. Personal details
+  if (hasText(f.language) && Array.isArray(item.languages)) {
+    if (!matchesItemSpokenLanguage(item.languages, f.language)) return false;
+  }
   if (!matchesNumericRange(readNumericProp(item, ["age"]), f.minAge, f.maxAge)) {
     return false;
   }
@@ -1074,6 +1169,7 @@ export interface AdvancedScoutParams {
   maxWage?: number;
   contractExpiringMonths?: number;
   nationality?: string;
+  language?: string;
   gender?: "male" | "female";
   newgen?: "only" | "exclude";
   freeAgent?: boolean;
@@ -1122,6 +1218,10 @@ export function buildScoutParamsFromAdvanced(
 
   if (hasText(f.nationality)) {
     params.nationality = f.nationality.trim();
+  }
+
+  if (hasText(f.language)) {
+    params.language = f.language.trim();
   }
 
   if (f.female === "only") {
@@ -1276,6 +1376,7 @@ export function sanitizeAdvancedSearchFilter(raw: unknown): AdvancedSearchFilter
     minAge: str("minAge"),
     maxAge: str("maxAge"),
     nationality: str("nationality"),
+    language: str("language"),
     minHeight: str("minHeight"),
     maxHeight: str("maxHeight"),
     female: tri("female"),

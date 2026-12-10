@@ -8,6 +8,7 @@ import {
   ArrowUpDown,
   ArrowUpRight,
   Ban,
+  BookOpen,
   Brain,
   Briefcase,
   Building2,
@@ -45,6 +46,16 @@ import {
   isValidIsoDate,
 } from "../utils/fieldMeta";
 import {
+  formatWageByPeriod,
+  getWagePeriodLabel,
+  getWagePeriodSuffix,
+} from "../utils/displayUnits";
+import {
+  classifyInjurySeverity,
+  formatInjuryDaysRange,
+  matchInjuryEntry,
+} from "../utils/injuryCatalog";
+import {
   AUDIT_CATEGORY_LABELS,
   computeClubAuditReport,
   type AuditIssueCategory,
@@ -57,8 +68,10 @@ import type {
   ClubAuditPlayer,
   ClubAuditResponse,
   NavTab,
+  RamInjuryEntry,
   SquadPlayer,
   StatusResponse,
+  WagePeriod,
 } from "../types";
 import { AbilityRing } from "./AbilityRing";
 import {
@@ -93,6 +106,9 @@ export interface DashboardViewProps {
     onProgress?: (done: number, total: number, currentLabel: string) => void
   ) => Promise<void>;
   onOpenCoachingOptimizer?: () => void;
+  wagePeriod?: WagePeriod;
+  injuryCatalog?: RamInjuryEntry[];
+  onOpenInjuryDictionary?: (initialQuery?: string) => void;
 }
 
 function getPositionBadgeClass(position?: string, isGk?: boolean, dark?: boolean): string {
@@ -254,6 +270,40 @@ interface AuditPlayerMeta {
   wage: number;
   contractExpiry: string;
   isGoalkeeper?: boolean;
+  isInjured?: boolean;
+  injuryText?: string;
+}
+
+function buildDashboardInjuryTooltip(
+  injuryText: string | undefined,
+  entry: RamInjuryEntry | null,
+  canOpenDict: boolean
+): string {
+  const raw = injuryText?.trim();
+  if (!entry) {
+    const base = raw || "Đang chấn thương";
+    return canOpenDict ? `${base} • Bấm để tra từ điển chấn thương` : base;
+  }
+  const severity = classifyInjurySeverity(entry);
+  const daysRange = formatInjuryDaysRange(entry);
+  const parts: string[] = [entry.name || raw || "Đang chấn thương"];
+  if (daysRange && daysRange !== "—") {
+    parts.push(daysRange);
+  }
+  parts.push(`Mức độ: ${severity.label}`);
+  const flags: string[] = [];
+  if (entry.isRecurring) flags.push("Dễ tái phát");
+  if (entry.contagious) flags.push("Lây nhiễm");
+  if (flags.length > 0) {
+    parts.push(flags.join(" / "));
+  }
+  if (raw && raw.toLowerCase() !== (entry.name || "").toLowerCase()) {
+    parts.push(raw);
+  }
+  if (canOpenDict) {
+    parts.push("Bấm để mở từ điển chấn thương");
+  }
+  return parts.join(" • ");
 }
 
 function getHealthScoreTone(score: number, dark: boolean): {
@@ -392,6 +442,7 @@ interface AuditIssueTooltipCellProps {
   categoryLabel: string;
   actionMeta: ReturnType<typeof getAuditQuickActionMeta>;
   isGoalkeeper?: boolean;
+  matchedInjury?: RamInjuryEntry | null;
   dark: boolean;
 }
 
@@ -401,6 +452,7 @@ const AuditIssueTooltipCell: React.FC<AuditIssueTooltipCellProps> = ({
   categoryLabel,
   actionMeta,
   isGoalkeeper,
+  matchedInjury,
   dark,
 }) => {
   const triggerRef = useRef<HTMLDivElement | null>(null);
@@ -574,6 +626,29 @@ const AuditIssueTooltipCell: React.FC<AuditIssueTooltipCellProps> = ({
               )}
             </div>
 
+            {matchedInjury &&
+              (() => {
+                const injSev = classifyInjurySeverity(matchedInjury);
+                const injDays = formatInjuryDaysRange(matchedInjury);
+                return (
+                  <div
+                    className={`rounded-lg px-2.5 py-1.5 text-[10.5px] leading-snug space-y-1 ${
+                      dark ? injSev.darkClass : injSev.lightClass
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 font-bold">
+                      <span className="truncate">{matchedInjury.name}</span>
+                      <span className="shrink-0">{injSev.label}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 opacity-90 font-semibold">
+                      {injDays !== "—" && <span>Khung nghỉ: {injDays}</span>}
+                      {matchedInjury.isRecurring && <span>· Dễ tái phát</span>}
+                      {matchedInjury.contagious && <span>· Lây nhiễm</span>}
+                    </div>
+                  </div>
+                );
+              })()}
+
             {/* Suggested quick action footer */}
             <div className="surface-well rounded-lg px-2.5 py-1.5 flex items-start gap-2 text-[11px]">
               <ActionIcon
@@ -678,7 +753,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onAuditQuickFix,
   onAuditQuickFixAll,
   onOpenCoachingOptimizer,
+  wagePeriod,
+  injuryCatalog,
+  onOpenInjuryDictionary,
 }) => {
+  const activeWagePeriod: WagePeriod = wagePeriod ?? "weekly";
+  const wagePeriodLabel = getWagePeriodLabel(activeWagePeriod);
+  const wagePeriodSuffix = getWagePeriodSuffix(activeWagePeriod);
+  const injuryCatalogList = useMemo(() => injuryCatalog ?? [], [injuryCatalog]);
+  const auditTableColumns = useMemo<readonly TableColumnDef<AuditColumnId>[]>(
+    () =>
+      AUDIT_TABLE_COLUMNS.map((c) =>
+        c.id === "wage" ? { ...c, label: `Lương (${wagePeriodLabel})` } : c
+      ),
+    [wagePeriodLabel]
+  );
   const [runningActions, setRunningActions] = useState<Record<string, boolean>>({});
   const runningActionsRef = useRef<Record<string, boolean>>({});
   const [severityFilter, setSeverityFilter] = useState<"all" | AuditIssueSeverity>("all");
@@ -850,6 +939,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         wage: parseWageSortValue(p.wage),
         contractExpiry: p.contractExpiry ?? "",
         isGoalkeeper: p.isGoalkeeper,
+        isInjured: Boolean(p.isInjured || p.injuryText?.trim()),
+        injuryText: p.injuryText?.trim() || "",
       });
     }
 
@@ -863,6 +954,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         wage: p.wage > 0 ? p.wage : existing?.wage ?? -1,
         contractExpiry: p.contractExpiry?.trim() || existing?.contractExpiry || "",
         isGoalkeeper: existing?.isGoalkeeper,
+        isInjured: Boolean(
+          p.isInjured || p.injuryText?.trim() || existing?.isInjured
+        ),
+        injuryText: p.injuryText?.trim() || existing?.injuryText || "",
       });
     }
 
@@ -1809,6 +1904,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </button>
               )}
 
+            {onOpenInjuryDictionary && (
+              <button
+                type="button"
+                onClick={() => onOpenInjuryDictionary()}
+                className="btn-tonal inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[11.5px] font-semibold cursor-pointer whitespace-nowrap"
+                title="Tra cứu danh mục chấn thương, khung ngày nghỉ và mức độ tái phát từ FM27"
+              >
+                <BookOpen
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    dark ? "text-rose-300" : "text-rose-600"
+                  }`}
+                />
+                <span>Từ điển chấn thương</span>
+              </button>
+            )}
+
             {onOpenCoachingOptimizer && (
               <button
                 type="button"
@@ -2040,7 +2151,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               )}
 
               <TableColumnPicker
-                columns={AUDIT_TABLE_COLUMNS}
+                columns={auditTableColumns}
                 visibleSet={auditCols.visibleSet}
                 onToggle={auditCols.toggleColumn}
                 onResetDefaults={auditCols.setDefaults}
@@ -2269,7 +2380,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                                 : "hover:text-[var(--ink-primary)]"
                             }`}
                           >
-                            <span>Lương tuần</span>
+                            <span>Lương {wagePeriodSuffix}</span>
                             {renderAuditSortIcon("wage")}
                           </button>
                         </th>
@@ -2325,6 +2436,33 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         ? isValidIsoDate(expiryRaw)
                           ? formatIsoDateDisplay(expiryRaw)
                           : expiryRaw
+                        : "";
+                      const isInjuryIssue =
+                        issue.category === "medical" &&
+                        (issue.quickAction === "heal_injury" ||
+                          Boolean(meta?.isInjured || meta?.injuryText?.trim()));
+                      const matchedAuditInjury = isInjuryIssue
+                        ? matchInjuryEntry(meta?.injuryText, injuryCatalogList)
+                        : null;
+                      const auditInjurySeverity = matchedAuditInjury
+                        ? classifyInjurySeverity(matchedAuditInjury)
+                        : null;
+                      const auditInjuryDays = matchedAuditInjury
+                        ? formatInjuryDaysRange(matchedAuditInjury)
+                        : null;
+                      const auditInjuryToneCls = auditInjurySeverity
+                        ? dark
+                          ? auditInjurySeverity.darkClass
+                          : auditInjurySeverity.lightClass
+                        : dark
+                        ? "bg-rose-400/16 text-rose-300"
+                        : "bg-rose-500/15 text-rose-700";
+                      const auditInjuryTooltip = isInjuryIssue
+                        ? buildDashboardInjuryTooltip(
+                            meta?.injuryText,
+                            matchedAuditInjury,
+                            Boolean(onOpenInjuryDictionary)
+                          )
                         : "";
 
                       return (
@@ -2398,14 +2536,74 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           )}
 
                           <td className="py-1.5 px-2.5 max-w-0 align-middle">
-                            <AuditIssueTooltipCell
-                              issue={issue}
-                              sev={sev}
-                              categoryLabel={AUDIT_CATEGORY_LABELS[issue.category]}
-                              actionMeta={actionMeta}
-                              isGoalkeeper={meta?.isGoalkeeper}
-                              dark={dark}
-                            />
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <div className="min-w-0 flex-1">
+                                <AuditIssueTooltipCell
+                                  issue={issue}
+                                  sev={sev}
+                                  categoryLabel={AUDIT_CATEGORY_LABELS[issue.category]}
+                                  actionMeta={actionMeta}
+                                  isGoalkeeper={meta?.isGoalkeeper}
+                                  matchedInjury={matchedAuditInjury}
+                                  dark={dark}
+                                />
+                              </div>
+                              {isInjuryIssue &&
+                                (matchedAuditInjury || onOpenInjuryDictionary) && (
+                                  <div className="inline-flex items-center gap-1 shrink-0">
+                                    {onOpenInjuryDictionary ? (
+                                      <button
+                                        type="button"
+                                        title={auditInjuryTooltip}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          onOpenInjuryDictionary(meta?.injuryText);
+                                        }}
+                                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-semibold leading-none shrink-0 cursor-pointer transition hover:brightness-115 ${auditInjuryToneCls}`}
+                                      >
+                                        <HeartPulse className="w-2.5 h-2.5 shrink-0" />
+                                        <span>
+                                          {auditInjurySeverity
+                                            ? auditInjurySeverity.label
+                                            : "Tra từ điển"}
+                                        </span>
+                                        {auditInjuryDays && auditInjuryDays !== "—" && (
+                                          <span className="opacity-85 tabular-nums">
+                                            · {auditInjuryDays}
+                                          </span>
+                                        )}
+                                      </button>
+                                    ) : (
+                                      <span
+                                        title={auditInjuryTooltip}
+                                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-semibold leading-none shrink-0 ${auditInjuryToneCls}`}
+                                      >
+                                        <HeartPulse className="w-2.5 h-2.5 shrink-0" />
+                                        <span>
+                                          {auditInjurySeverity?.label || "Chấn thương"}
+                                        </span>
+                                        {auditInjuryDays && auditInjuryDays !== "—" && (
+                                          <span className="opacity-85 tabular-nums">
+                                            · {auditInjuryDays}
+                                          </span>
+                                        )}
+                                      </span>
+                                    )}
+                                    {matchedAuditInjury?.isRecurring && (
+                                      <span
+                                        title={`Chấn thương dễ tái phát (${matchedAuditInjury.name})`}
+                                        className={`inline-flex items-center px-1.5 py-0.5 rounded-[5px] text-[9px] font-bold leading-none shrink-0 ${
+                                          dark
+                                            ? "bg-amber-500/20 text-amber-300"
+                                            : "bg-amber-500/16 text-amber-800"
+                                        }`}
+                                      >
+                                        Tái phát
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                            </div>
                           </td>
 
                           {showAuditCol("ca") && (
@@ -2465,7 +2663,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             <td className="py-1.5 px-2 text-right whitespace-nowrap align-middle tabular-nums">
                               <span className="text-[11.5px] font-medium ink-secondary">
                                 {meta && meta.wage > 0
-                                  ? `${formatMoney(meta.wage, currency)}/w`
+                                  ? formatWageByPeriod(
+                                      meta.wage,
+                                      currency,
+                                      activeWagePeriod
+                                    ) || "—"
                                   : "—"}
                               </span>
                             </td>
@@ -2671,12 +2873,48 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               const gap = Math.max(0, effPa - p.ca);
               const caWidth = Math.min(100, Math.max(0, (p.ca / 200) * 100));
               const paWidth = Math.min(100, Math.max(0, (effPa / 200) * 100));
+              const injured = Boolean(p.isInjured || p.injuryText?.trim());
+              const matchedInjury = injured
+                ? matchInjuryEntry(p.injuryText, injuryCatalogList)
+                : null;
+              const injurySeverity = matchedInjury
+                ? classifyInjurySeverity(matchedInjury)
+                : null;
+              const injuryDaysRange = matchedInjury
+                ? formatInjuryDaysRange(matchedInjury)
+                : null;
+              const injuryToneCls = injurySeverity
+                ? dark
+                  ? injurySeverity.darkClass
+                  : injurySeverity.lightClass
+                : dark
+                ? "bg-rose-400/16 text-rose-300"
+                : "bg-rose-500/15 text-rose-700";
+              const injuryTooltip = injured
+                ? buildDashboardInjuryTooltip(
+                    p.injuryText,
+                    matchedInjury,
+                    Boolean(onOpenInjuryDictionary)
+                  )
+                : "";
+              const formattedWage = formatWageByPeriod(
+                p.wage,
+                currency,
+                activeWagePeriod
+              );
 
               return (
-                <button
+                <div
                   key={p.refKey}
-                  type="button"
+                  role="button"
+                  tabIndex={0}
                   onClick={() => onOpenPlayer(p)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      onOpenPlayer(p);
+                    }
+                  }}
                   className="row-zebra row-interactive group w-full px-3 py-2 rounded-xl flex items-center justify-between gap-3 cursor-pointer text-left"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
@@ -2709,23 +2947,66 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             {p.position}
                           </span>
                         )}
-                        {(p.isInjured || p.injuryText?.trim()) && (
-                          <span
-                            title={p.injuryText?.trim() || "Đang chấn thương"}
-                            className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-semibold leading-none shrink-0 ${
-                              dark
-                                ? "bg-rose-400/16 text-rose-300"
-                                : "bg-rose-500/15 text-rose-700"
-                            }`}
-                          >
-                            <HeartPulse className="w-2.5 h-2.5 shrink-0" />
-                            Chấn thương
-                          </span>
+                        {injured && (
+                          <>
+                            {onOpenInjuryDictionary ? (
+                              <button
+                                type="button"
+                                title={injuryTooltip}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onOpenInjuryDictionary(p.injuryText);
+                                }}
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-semibold leading-none shrink-0 cursor-pointer transition hover:brightness-115 ${injuryToneCls}`}
+                              >
+                                <HeartPulse className="w-2.5 h-2.5 shrink-0" />
+                                <span>
+                                  {injurySeverity
+                                    ? injurySeverity.label
+                                    : "Chấn thương"}
+                                </span>
+                                {injuryDaysRange && injuryDaysRange !== "—" && (
+                                  <span className="opacity-85 tabular-nums">
+                                    · {injuryDaysRange}
+                                  </span>
+                                )}
+                              </button>
+                            ) : (
+                              <span
+                                title={injuryTooltip}
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-semibold leading-none shrink-0 ${injuryToneCls}`}
+                              >
+                                <HeartPulse className="w-2.5 h-2.5 shrink-0" />
+                                <span>
+                                  {injurySeverity
+                                    ? injurySeverity.label
+                                    : "Chấn thương"}
+                                </span>
+                                {injuryDaysRange && injuryDaysRange !== "—" && (
+                                  <span className="opacity-85 tabular-nums">
+                                    · {injuryDaysRange}
+                                  </span>
+                                )}
+                              </span>
+                            )}
+                            {matchedInjury?.isRecurring && (
+                              <span
+                                title={`Chấn thương dễ tái phát (${matchedInjury.name})`}
+                                className={`inline-flex items-center px-1.5 py-0.5 rounded-[5px] text-[9px] font-bold leading-none shrink-0 ${
+                                  dark
+                                    ? "bg-amber-500/20 text-amber-300"
+                                    : "bg-amber-500/16 text-amber-800"
+                                }`}
+                              >
+                                Tái phát
+                              </span>
+                            )}
+                          </>
                         )}
                       </div>
 
                       <div className="flex items-center gap-2 mt-1">
-                        <div className="w-28 h-[3.5px] rounded-full surface-well overflow-hidden relative">
+                        <div className="w-28 h-[3.5px] rounded-full surface-well overflow-hidden relative shrink-0">
                           <div
                             className={`absolute inset-y-0 left-0 rounded-full ${
                               paBadge.isDynamic
@@ -2753,7 +3034,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                                 ? `Tiềm năng động: ${paBadge.rangeText}`
                                 : `PA động ${p.pa}`
                             }
-                            className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-semibold leading-none ${
+                            className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-semibold leading-none shrink-0 ${
                               dark
                                 ? "bg-violet-400/14 text-violet-300"
                                 : "bg-violet-500/12 text-violet-700"
@@ -2763,11 +3044,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           </span>
                         ) : (
                           <span
-                            className={`text-[10px] font-medium tabular-nums ${
+                            className={`text-[10px] font-medium tabular-nums shrink-0 ${
                               gap > 0 ? "ink-muted" : "text-accent"
                             }`}
                           >
                             {gap > 0 ? `+${gap} PA` : "Max"}
+                          </span>
+                        )}
+                        {formattedWage && (
+                          <span className="text-[10px] font-medium ink-muted tabular-nums truncate">
+                            · {formattedWage}
                           </span>
                         )}
                       </div>
@@ -2814,7 +3100,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     </div>
                     <ChevronRight className="w-3.5 h-3.5 text-[var(--ink-muted)] group-hover:text-[var(--accent)] group-hover:translate-x-0.5 transition" />
                   </div>
-                </button>
+                </div>
               );
             })}
 
