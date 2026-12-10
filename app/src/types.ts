@@ -15,6 +15,8 @@ export type NavTab =
   | "compare"
   | "opposition"
   | "chronicle"
+  | "copilot"
+  | "sandbox"
   | "vault"
   | "freeze"
   | "actions";
@@ -1706,6 +1708,66 @@ export interface RamClubFinancesResponse {
   error?: string;
 }
 
+export type RamContractClauseCategory =
+  | "release_clause"
+  | "wage_clause"
+  | "extension"
+  | "sell_on"
+  | "bonus"
+  | "other";
+
+export interface RamContractClauseEntry {
+  typeId: number;
+  code: string;
+  category: RamContractClauseCategory;
+  label: string;
+  value: number;
+  subValue?: number | null;
+  flags: number;
+  isReleaseClause: boolean;
+}
+
+export interface RamReleaseClauseHit {
+  refKey: string;
+  uid: number;
+  dbIndex: number;
+  name: string;
+  age: number;
+  dobIso?: string;
+  ca: number;
+  pa: number;
+  headroom: number;
+  clubUid: number;
+  clubDbIndex: number;
+  clubRefKey: string;
+  clubName: string;
+  weeklyWage: number;
+  expiryDateIso: string;
+  isNewgen: boolean;
+  isFemale?: boolean;
+  clauseTypeId: number;
+  clauseCode: string;
+  clauseLabel: string;
+  releaseFee: number;
+  flags: number;
+  professionalism?: number;
+  ambition?: number;
+  consistency?: number;
+  importantMatches?: number;
+  injuryProneness?: number;
+}
+
+export interface RamReleaseClausesResponse {
+  ok: boolean;
+  source?: string;
+  elapsedMs?: number;
+  scannedPersons?: number;
+  matchedTotal?: number;
+  count: number;
+  items: RamReleaseClauseHit[];
+  error?: string;
+}
+
 export interface RamPersonContractSnapshot {
   contractKind?: string;
   clubUid?: number;
@@ -1722,6 +1784,10 @@ export interface RamPersonContractSnapshot {
   squadStatus?: number | null;
   bonusCount?: number | null;
   clauseCount?: number | null;
+  minReleaseFee?: number | null;
+  clauses?: RamContractClauseEntry[];
+  bonuses?: RamContractClauseEntry[];
+  releaseClauses?: RamContractClauseEntry[];
   [key: string]: unknown;
 }
 
@@ -1763,7 +1829,10 @@ export interface RamPersonIntelResponse {
 export type StudioStoreName =
   | "chronicle.json"
   | "scout_filters.json"
-  | "role_weights.json";
+  | "role_weights.json"
+  | "alerts.json"
+  | "copilot.json"
+  | "scenario.json";
 
 export interface CustomWeightProfile {
   id: string;
@@ -1896,4 +1965,156 @@ export interface CareerChronicleStore {
   trophies: TrophyEntry[];
   diary: SaveDiaryEntry[];
   challenges: SaveChallengeItem[];
+}
+
+// ---------------------------------------------------------------------------
+// FM27 Studio v7.3 — AI Sporting Director Co-Pilot, Live Alerts & Sandbox
+// ---------------------------------------------------------------------------
+
+export type AiProviderId = "anthropic" | "openai" | "google" | "offline";
+export type AiAuthMode = "subscription_cli" | "api_key" | "offline";
+
+export interface AiCliToolStatus {
+  provider: "anthropic" | "openai" | "google";
+  cliName: string;
+  installed: boolean;
+  path?: string | null;
+  version?: string | null;
+  subscriptionLabel: string;
+  installCommand: string;
+  loginCommand: string;
+}
+
+export interface AiSubscriptionCheckResponse {
+  ok: boolean;
+  providers: AiCliToolStatus[];
+  recommendedProvider: AiProviderId;
+  checkedAt?: string;
+}
+
+export interface AiCoPilotRequest {
+  provider: AiProviderId;
+  authMode: AiAuthMode;
+  model?: string;
+  apiKey?: string;
+  systemPrompt: string;
+  userPrompt: string;
+  contextSummary: string;
+  history?: Array<{ role: "user" | "assistant"; content: string }>;
+  timeoutSec?: number;
+}
+
+export interface AiCoPilotResponse {
+  ok: boolean;
+  provider: AiProviderId;
+  authMode: AiAuthMode;
+  modelUsed?: string;
+  reply: string;
+  elapsedMs: number;
+  error?: string;
+  hint?: string;
+}
+
+export interface AiChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  createdAt: string;
+  provider?: AiProviderId;
+  authMode?: AiAuthMode;
+  modelUsed?: string;
+  elapsedMs?: number;
+}
+
+export interface AiCoPilotStore {
+  preferredProvider: AiProviderId;
+  preferredAuthMode: AiAuthMode;
+  models: Partial<Record<"anthropic" | "openai" | "google", string>>;
+  apiKeys: Partial<Record<"anthropic" | "openai" | "google", string>>;
+  threadsBySave: Record<string, AiChatMessage[]>;
+}
+
+export type LiveAlertCategory =
+  | "contract"
+  | "development"
+  | "intake"
+  | "release_clause"
+  | "injury";
+
+export type LiveAlertSeverity = "critical" | "warning" | "info" | "opportunity";
+
+export interface LiveAlertItem {
+  id: string;
+  category: LiveAlertCategory;
+  severity: LiveAlertSeverity;
+  title: string;
+  detail: string;
+  badge?: string;
+  createdAt: string;
+  entityRefKey?: string;
+  entityName?: string;
+  entityKind?: EntityKind;
+  targetTab?: NavTab;
+}
+
+export interface LiveAlertPrefs {
+  enabled: boolean;
+  categories: Record<LiveAlertCategory, boolean>;
+  maxReleaseFee: number;
+  minReleaseClausePa: number;
+  dismissedIds: string[];
+  readIds: string[];
+}
+
+export interface LegendBlueprint {
+  id: string;
+  name: string;
+  era: string;
+  archetype: string;
+  primaryPosition: string;
+  isGoalkeeper?: boolean;
+  recommendedAge: number;
+  ca: number;
+  pa: number;
+  description: string;
+  highlights: string[];
+  /** Canonical RAM / field attribute keys mapped to target 1..20 values */
+  attributes: Record<string, number>;
+  /** Hidden mental/consistency keys (1..20) */
+  hidden: {
+    professionalism: number;
+    ambition: number;
+    pressure: number;
+    consistency: number;
+    importantMatches: number;
+    injuryProneness: number;
+    loyalty: number;
+    temperament: number;
+  };
+  recommendedLanguages: string[];
+}
+
+export interface BuildANationSnapshot {
+  id: string;
+  saveGuid: number;
+  nationUid: number;
+  nationRefKey: string;
+  nationName: string;
+  capturedDate: string;
+  capturedAt: string;
+  clubsTracked: number;
+  avgTrainingFacilities: number;
+  avgYouthFacilities: number;
+  avgJuniorCoaching: number;
+  avgYouthRecruitment: number;
+  domesticNewgenCount: number;
+  avgTopNewgenPa: number;
+  notes?: string;
+}
+
+export interface ScenarioStore {
+  targetNationRefKey?: string;
+  targetNationName?: string;
+  targetNationUid?: number;
+  snapshots: BuildANationSnapshot[];
 }

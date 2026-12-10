@@ -50,6 +50,7 @@ import {
 import { TacticsEditBar } from "./TacticsEditBar";
 import { SquadPlannerPanel } from "./SquadPlannerPanel";
 import { SetPieceLabPanel } from "./SetPieceLabPanel";
+import { TacticalSynergyPanel } from "./TacticalSynergyPanel";
 
 export interface TacticalFitViewProps {
   dark: boolean;
@@ -74,7 +75,7 @@ export interface TacticalFitViewProps {
   readOnlyMode?: boolean;
 }
 
-type TacticalViewMode = "tactics" | "set_pieces" | "planner";
+type TacticalViewMode = "tactics" | "synergy" | "set_pieces" | "planner";
 type DepthSortKey = "slot" | "score_asc" | "severity";
 type DepthFilterKey = "all" | "gaps";
 
@@ -548,10 +549,10 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
 
   return (
     <div className="space-y-4 pb-8">
-      {/* ==================== 3-Mode Pill Switcher ==================== */}
+      {/* ==================== 4-Mode Pill Switcher ==================== */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <nav
-          aria-label="Chế độ Chiến thuật, Cố định & Quy hoạch 3 mùa"
+          aria-label="Chế độ Chiến thuật, Cân bằng & Ăn ý, Cố định & Quy hoạch 3 mùa"
           className="surface-well inline-flex flex-wrap items-center p-1 rounded-xl gap-1"
         >
           <button
@@ -567,6 +568,21 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
           >
             <Compass className="w-3.5 h-3.5" />
             <span>Best XI &amp; Chiến thuật</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setViewMode("synergy")}
+            className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg text-[12px] font-bold transition cursor-pointer whitespace-nowrap ${
+              viewMode === "synergy"
+                ? dark
+                  ? "surface-elevated text-accent shadow-sm"
+                  : "surface-card text-accent shadow-sm"
+                : "ink-secondary hover:ink-primary"
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Cân bằng &amp; Ăn ý</span>
           </button>
 
           <button
@@ -663,6 +679,15 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
               ? handleAutoAssignSetPiecesInGame
               : undefined
           }
+        />
+      ) : viewMode === "synergy" ? (
+        <TacticalSynergyPanel
+          dark={dark}
+          connected={connected}
+          formationId={formationId}
+          assignments={bestXI.slots}
+          allPlayers={activeData.players}
+          onOpenEntity={onOpenEntity}
         />
       ) : (
         <>

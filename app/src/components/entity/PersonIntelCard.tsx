@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   AlertTriangle,
   ArrowUpRight,
+  Award,
   Briefcase,
   Building2,
   Calendar,
@@ -14,12 +15,14 @@ import {
   RefreshCw,
   ScrollText,
   Sparkles,
+  Tag,
   Users,
   Zap,
 } from "lucide-react";
 import { bridgeApi } from "../../api";
 import type {
   EntityKind,
+  RamContractClauseEntry,
   RamPersonContractSnapshot,
   RamPersonIntelResponse,
   WagePeriod,
@@ -34,6 +37,8 @@ import {
   getEntityKindShortLabel,
   getRelationshipMeta,
 } from "../../utils/personIntel";
+import { formatClauseSummaryVi } from "../../utils/releaseClauseScanner";
+import { formatMoney } from "../../utils/text";
 
 export interface PersonIntelCardProps {
   refKey: string;
@@ -121,6 +126,57 @@ const ContractBlock: React.FC<ContractBlockProps> = ({
     contract.clubRefKey && contract.clubRefKey.trim() && onOpenRelatedEntity
   );
 
+  // Partition decoded Phase 4 contract clauses & bonuses without duplicating release clauses
+  const decodedGroups = useMemo(() => {
+    const rawRelease = Array.isArray(contract.releaseClauses)
+      ? contract.releaseClauses
+      : [];
+    const rawClauses = Array.isArray(contract.clauses) ? contract.clauses : [];
+    const rawBonuses = Array.isArray(contract.bonuses) ? contract.bonuses : [];
+
+    const releaseClauses: RamContractClauseEntry[] =
+      rawRelease.length > 0
+        ? rawRelease
+        : rawClauses.filter(
+            (c) => c.isReleaseClause || c.category === "release_clause"
+          );
+
+    const otherClauses: RamContractClauseEntry[] = rawClauses.filter(
+      (c) =>
+        !c.isReleaseClause &&
+        c.category !== "release_clause" &&
+        c.category !== "bonus"
+    );
+
+    const bonuses: RamContractClauseEntry[] =
+      rawBonuses.length > 0
+        ? rawBonuses
+        : rawClauses.filter((c) => c.category === "bonus");
+
+    return {
+      releaseClauses,
+      otherClauses,
+      bonuses,
+      totalCount: releaseClauses.length + otherClauses.length + bonuses.length,
+    };
+  }, [contract.releaseClauses, contract.clauses, contract.bonuses]);
+
+  const hasDecodedDetails = decodedGroups.totalCount > 0;
+  const hasMinReleaseFee =
+    typeof contract.minReleaseFee === "number" &&
+    Number.isFinite(contract.minReleaseFee) &&
+    contract.minReleaseFee > 0;
+
+  const [expandedDetails, setExpandedDetails] = useState<boolean>(
+    () => !compact && decodedGroups.totalCount > 0 && decodedGroups.totalCount <= 6
+  );
+
+  useEffect(() => {
+    setExpandedDetails(
+      !compact && decodedGroups.totalCount > 0 && decodedGroups.totalCount <= 6
+    );
+  }, [compact, decodedGroups.totalCount, contract.clubUid, contract.expiryDateIso]);
+
   return (
     <div
       className={`surface-elevated rounded-lg ${
@@ -180,6 +236,18 @@ const ContractBlock: React.FC<ContractBlockProps> = ({
                 #{contract.squadNumber}
               </span>
             )}
+          {hasMinReleaseFee && (
+            <span
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-bold tabular-nums ${
+                dark
+                  ? "bg-rose-500/20 text-rose-300"
+                  : "bg-rose-500/14 text-rose-700"
+              }`}
+            >
+              <Tag className="w-2.5 h-2.5 shrink-0" />
+              Phá vỡ HĐ: {formatMoney(contract.minReleaseFee!, currencySymbol)}
+            </span>
+          )}
         </div>
 
         {canOpenClub && (
@@ -218,21 +286,115 @@ const ContractBlock: React.FC<ContractBlockProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          {typeof contract.bonusCount === "number" &&
-            contract.bonusCount >= 0 && (
-              <span className="px-1.5 py-0.5 rounded-md text-[10px] font-medium tabular-nums surface-well ink-secondary">
-                Thưởng: <strong className="ink-primary">{contract.bonusCount}</strong>
+          {hasDecodedDetails ? (
+            <button
+              type="button"
+              onClick={() => setExpandedDetails((v) => !v)}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-semibold surface-well text-accent hover:brightness-110 transition-all cursor-pointer"
+            >
+              <span>
+                Chi tiết điều khoản &amp; thưởng ({decodedGroups.totalCount})
               </span>
-            )}
-          {typeof contract.clauseCount === "number" &&
-            contract.clauseCount >= 0 && (
-              <span className="px-1.5 py-0.5 rounded-md text-[10px] font-medium tabular-nums surface-well ink-secondary">
-                Điều khoản:{" "}
-                <strong className="ink-primary">{contract.clauseCount}</strong>
-              </span>
-            )}
+              {expandedDetails ? (
+                <ChevronUp className="w-3 h-3 shrink-0" />
+              ) : (
+                <ChevronDown className="w-3 h-3 shrink-0" />
+              )}
+            </button>
+          ) : (
+            <>
+              {typeof contract.bonusCount === "number" &&
+                contract.bonusCount >= 0 && (
+                  <span className="px-1.5 py-0.5 rounded-md text-[10px] font-medium tabular-nums surface-well ink-secondary">
+                    Thưởng:{" "}
+                    <strong className="ink-primary">{contract.bonusCount}</strong>
+                  </span>
+                )}
+              {typeof contract.clauseCount === "number" &&
+                contract.clauseCount >= 0 && (
+                  <span className="px-1.5 py-0.5 rounded-md text-[10px] font-medium tabular-nums surface-well ink-secondary">
+                    Điều khoản:{" "}
+                    <strong className="ink-primary">
+                      {contract.clauseCount}
+                    </strong>
+                  </span>
+                )}
+            </>
+          )}
         </div>
       </div>
+
+      {hasDecodedDetails && expandedDetails && (
+        <div className="surface-well rounded-lg p-2 space-y-1.5">
+          {decodedGroups.releaseClauses.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] font-semibold uppercase tracking-wider ink-muted mr-0.5">
+                Phá vỡ HĐ
+              </span>
+              {decodedGroups.releaseClauses.map((entry, idx) => (
+                <span
+                  key={`rc_${entry.typeId}_${entry.code}_${idx}`}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-semibold tabular-nums ${
+                    dark
+                      ? "bg-rose-500/18 text-rose-300"
+                      : "bg-rose-500/13 text-rose-700"
+                  }`}
+                >
+                  <Tag className="w-2.5 h-2.5 shrink-0 opacity-85" />
+                  {formatClauseSummaryVi(entry, currencySymbol)}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {decodedGroups.otherClauses.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] font-semibold uppercase tracking-wider ink-muted mr-0.5">
+                Điều khoản
+              </span>
+              {decodedGroups.otherClauses.map((entry, idx) => {
+                const toneClass =
+                  entry.category === "sell_on"
+                    ? dark
+                      ? "bg-amber-500/16 text-amber-300"
+                      : "bg-amber-500/14 text-amber-800"
+                    : entry.category === "extension"
+                    ? dark
+                      ? "bg-emerald-500/16 text-emerald-300"
+                      : "bg-emerald-500/14 text-emerald-700"
+                    : dark
+                    ? "bg-sky-500/16 text-sky-300"
+                    : "bg-sky-500/13 text-sky-700";
+                return (
+                  <span
+                    key={`cl_${entry.typeId}_${entry.code}_${idx}`}
+                    className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10.5px] font-medium tabular-nums ${toneClass}`}
+                  >
+                    {formatClauseSummaryVi(entry, currencySymbol)}
+                  </span>
+                );
+              })}
+            </div>
+          )}
+
+          {decodedGroups.bonuses.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] font-semibold uppercase tracking-wider ink-muted mr-0.5">
+                Thưởng
+              </span>
+              {decodedGroups.bonuses.map((entry, idx) => (
+                <span
+                  key={`bn_${entry.typeId}_${entry.code}_${idx}`}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-medium tabular-nums surface-elevated ink-primary"
+                >
+                  <Award className="w-2.5 h-2.5 shrink-0 text-accent" />
+                  {formatClauseSummaryVi(entry, currencySymbol)}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };

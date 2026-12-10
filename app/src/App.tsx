@@ -13,6 +13,7 @@ import {
   AlertTriangle,
   ArchiveRestore,
   BarChart3,
+  Bot,
   Building2,
   CalendarRange,
   Check,
@@ -48,6 +49,7 @@ import {
   User,
   Users,
   Wallet,
+  Wand2,
   X,
   Zap,
 } from "lucide-react";
@@ -77,6 +79,7 @@ import type {
 } from "./components/ChangeConfirmModal";
 import { DashboardView } from "./components/DashboardView";
 import { TitlebarQuickSearch } from "./components/TitlebarQuickSearch";
+import { LiveAlertCenter } from "./components/LiveAlertCenter";
 import { UnitPrefsPopover } from "./components/UnitPrefsPopover";
 import { GameAvatar, ClubCrest } from "./components/GameAvatar";
 import { EntityTabBar } from "./components/EntityTabBar";
@@ -92,6 +95,7 @@ import { useDynamicTableHandlers } from "./hooks/useDynamicTableHandlers";
 import { useFreezeEngine } from "./hooks/useFreezeEngine";
 import { useGlobalShortcuts } from "./hooks/useGlobalShortcuts";
 import { useInjuryCatalog } from "./hooks/useInjuryCatalog";
+import { useLiveAlerts } from "./hooks/useLiveAlerts";
 import { usePresetsAndTemplates } from "./hooks/usePresetsAndTemplates";
 import { useToastQueue } from "./hooks/useToastQueue";
 import {
@@ -117,6 +121,7 @@ import type {
   OppositionScoutResponse,
   PresetItem,
   RamDirectBatchEdit,
+  RamReleaseClauseHit,
   ScanEntityType,
   ScanItem,
   SetFieldResponse,
@@ -301,6 +306,16 @@ const InjuryDictionaryModal = lazy(() =>
 const CareerChronicleView = lazy(() =>
   import("./components/CareerChronicleView").then((m) => ({
     default: m.CareerChronicleView,
+  }))
+);
+const AiCoPilotView = lazy(() =>
+  import("./components/AiCoPilotView").then((m) => ({
+    default: m.AiCoPilotView,
+  }))
+);
+const LegendForgeSandboxView = lazy(() =>
+  import("./components/LegendForgeSandboxView").then((m) => ({
+    default: m.LegendForgeSandboxView,
   }))
 );
 const ScoutOverlayHud = lazy(() =>
@@ -2252,6 +2267,25 @@ export default function App() {
     onAppendSnapshots: async (snapshots) => {
       await presetsTemplates.appendMergedDevSnapshots(snapshots);
     },
+  });
+
+  // 7. Cached RAM Release Clauses (shared between BargainHunterView & AiCoPilotView)
+  const [cachedReleaseClauses, setCachedReleaseClauses] = useState<
+    RamReleaseClauseHit[]
+  >([]);
+
+  useEffect(() => {
+    setCachedReleaseClauses([]);
+  }, [currentSaveGuid]);
+
+  // 8. Live Alert Center Hook (contract, development, intake, release_clause, injury)
+  const liveAlerts = useLiveAlerts({
+    connected: isReady,
+    saveGuid: currentSaveGuid,
+    currentGameDate: status?.gameDate,
+    currencySymbol,
+    squad: dashboardSquad,
+    devSnapshots: presetsTemplates.devSnapshots,
   });
 
   const handleOpenInjuryDictionary = useCallback((initialQuery?: string) => {
@@ -8919,6 +8953,7 @@ export default function App() {
     { id: "finances", label: "Radar Tài chính", icon: Wallet },
     { id: "dynamics", label: "Phòng thay đồ", icon: HeartHandshake },
     { id: "fixtures", label: "Lịch & Xoay tua", icon: CalendarRange },
+    { id: "copilot", label: "Trợ lý AI Giám đốc", icon: Bot },
   ];
 
   const navTools: Array<{
@@ -8932,6 +8967,7 @@ export default function App() {
     { id: "compare", label: "So sánh", icon: GitCompareArrows },
     { id: "opposition", label: "Soi đối thủ", icon: Crosshair },
     { id: "chronicle", label: "Sự nghiệp & Kỷ niệm", icon: Trophy },
+    { id: "sandbox", label: "Xưởng Huyền thoại", icon: Wand2 },
     {
       id: "vault",
       label: "Kho gốc",
@@ -9450,6 +9486,27 @@ export default function App() {
               >
                 <Pin className="w-3.5 h-3.5" />
               </button>
+
+              {/* Live Transfer & Development Alert Center */}
+              <LiveAlertCenter
+                alerts={liveAlerts.alerts}
+                unreadCount={liveAlerts.unreadCount}
+                prefs={liveAlerts.prefs}
+                loadingClauses={liveAlerts.loadingClauses}
+                connected={isReady}
+                currencySymbol={currencySymbol}
+                onMarkRead={liveAlerts.markRead}
+                onMarkAllRead={liveAlerts.markAllRead}
+                onDismiss={liveAlerts.dismissAlert}
+                onResetDismissed={liveAlerts.resetDismissed}
+                onUpdatePrefs={liveAlerts.updatePrefs}
+                onToggleCategory={liveAlerts.toggleCategory}
+                onRefreshClauses={liveAlerts.refreshReleaseClauseAlerts}
+                onOpenEntity={(refKey, kind, name) => {
+                  void handleOpenRef(refKey, kind, name);
+                }}
+                onNavigate={handleNavigate}
+              />
 
               {/* Keyboard Shortcuts Help Modal */}
               <button
@@ -10231,6 +10288,8 @@ export default function App() {
                 onSearchExtendedDb={handleSearchExtendedDb}
                 onOpenEntity={handleOpenAnalyticsEntity}
                 onComparePlayers={handleCompareBargainPlayer}
+                onToast={pushToast}
+                onClausesLoaded={setCachedReleaseClauses}
                 renderAvatar={renderGameAvatar}
               />
             )}
@@ -10323,6 +10382,46 @@ export default function App() {
                 currencySymbol={currencySymbol}
                 wagePeriod={wagePeriod}
                 onToast={pushToast}
+              />
+            )}
+
+            {tab === "copilot" && (
+              <AiCoPilotView
+                dark={dark}
+                connected={isReady}
+                saveGuid={currentSaveGuid}
+                clubName={status?.club?.name || ""}
+                managerName={status?.manager?.name}
+                gameDate={status?.gameDate}
+                currencySymbol={currencySymbol}
+                squad={dashboardSquad}
+                clubBalance={status?.club?.balance}
+                transferBudget={status?.club?.transferBudget}
+                wageBudget={status?.club?.wageBudget}
+                releaseClauses={cachedReleaseClauses}
+                onOpenEntity={(refKey, name, kind) => {
+                  void handleOpenRef(refKey, kind ?? "person", name);
+                }}
+                onToast={pushToast}
+              />
+            )}
+
+            {tab === "sandbox" && (
+              <LegendForgeSandboxView
+                dark={dark}
+                connected={isReady}
+                readOnlyMode={readOnlyMode}
+                squad={dashboardSquad}
+                saveGuid={currentSaveGuid}
+                currentGameDate={status?.gameDate}
+                currencySymbol={currencySymbol}
+                onOpenEntity={(refKey, name, kind) => {
+                  void handleOpenRef(refKey, kind ?? "person", name);
+                }}
+                onToast={pushToast}
+                onAfterApply={() => {
+                  void refreshFirstTeamSquadBackground();
+                }}
               />
             )}
 

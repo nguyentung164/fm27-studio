@@ -1,6 +1,9 @@
 import type {
   ActionLogEntry,
   ActionResponse,
+  AiCoPilotRequest,
+  AiCoPilotResponse,
+  AiSubscriptionCheckResponse,
   AppSettings,
   BatchSetFieldResultItem,
   BatchSetFieldsResponse,
@@ -50,6 +53,7 @@ import type {
   RamPersonIntelResponse,
   RamPersonLanguagesItem,
   RamPersonLanguagesResponse,
+  RamReleaseClausesResponse,
   RamStadiumDetailResponse,
   RamStadiumStandsWriteRequest,
   RamStadiumStandsWriteResponse,
@@ -72,6 +76,7 @@ import type {
   StatusResponse,
   StorageHealthResponse,
   StoreItemsResponse,
+  StudioStoreName,
   SwapPlayersRequest,
   SwapPlayersResponse,
   TableRowMutationRequest,
@@ -3769,6 +3774,47 @@ export const bridgeApi = {
     return fetchJson<RamPersonIntelResponse>(`/api/ram/person/intel?${qs.toString()}`);
   },
 
+  getRamReleaseClauses: async (params?: {
+    maxFee?: number;
+    minFee?: number;
+    minCa?: number;
+    minPa?: number;
+    maxAge?: number;
+    clauseType?: string;
+    newgenOnly?: boolean;
+    limit?: number;
+  }): Promise<RamReleaseClausesResponse> => {
+    const qs = new URLSearchParams();
+    if (params?.maxFee !== undefined && Number.isFinite(params.maxFee) && params.maxFee > 0) {
+      qs.set("maxFee", String(Math.trunc(params.maxFee)));
+    }
+    if (params?.minFee !== undefined && Number.isFinite(params.minFee) && params.minFee > 0) {
+      qs.set("minFee", String(Math.trunc(params.minFee)));
+    }
+    if (params?.minCa !== undefined && Number.isFinite(params.minCa) && params.minCa > 0) {
+      qs.set("minCa", String(Math.trunc(params.minCa)));
+    }
+    if (params?.minPa !== undefined && Number.isFinite(params.minPa) && params.minPa > 0) {
+      qs.set("minPa", String(Math.trunc(params.minPa)));
+    }
+    if (params?.maxAge !== undefined && Number.isFinite(params.maxAge) && params.maxAge > 0) {
+      qs.set("maxAge", String(Math.trunc(params.maxAge)));
+    }
+    if (params?.clauseType && params.clauseType !== "all") {
+      qs.set("clauseType", params.clauseType);
+    }
+    if (params?.newgenOnly) {
+      qs.set("newgenOnly", "1");
+    }
+    if (params?.limit !== undefined && Number.isFinite(params.limit) && params.limit > 0) {
+      qs.set("limit", String(Math.trunc(params.limit)));
+    }
+    const suffix = qs.toString();
+    return fetchJson<RamReleaseClausesResponse>(
+      suffix ? `/api/ram/release-clauses?${suffix}` : "/api/ram/release-clauses"
+    );
+  },
+
   getRamPersonLanguages: async (params: {
     refKeys?: string[];
     uids?: number[];
@@ -4348,7 +4394,7 @@ export const desktopApi = {
   },
 
   async loadStudioStore<T>(
-    storeName: "chronicle.json" | "scout_filters.json" | "role_weights.json",
+    storeName: StudioStoreName,
     fallback: T
   ): Promise<T> {
     const localKey = `fm27_studio_${storeName.replace(/\.json$/i, "")}`;
@@ -4367,7 +4413,7 @@ export const desktopApi = {
   },
 
   async saveStudioStore(
-    storeName: "chronicle.json" | "scout_filters.json" | "role_weights.json",
+    storeName: StudioStoreName,
     data: unknown
   ): Promise<void> {
     const localKey = `fm27_studio_${storeName.replace(/\.json$/i, "")}`;
@@ -4383,6 +4429,87 @@ export const desktopApi = {
         // Already mirrored in localStorage
       }
     }
+  },
+
+  // ---- v7.3 AI Sporting Director Co-Pilot (Anthropic / OpenAI / Google Subscriptions) ----
+  async checkAiSubscriptionClis(): Promise<AiSubscriptionCheckResponse> {
+    if (isTauriEnv()) {
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        return await invoke<AiSubscriptionCheckResponse>(
+          "check_ai_subscription_clis"
+        );
+      } catch {
+        // Fall through to structured unavailable response
+      }
+    }
+    return {
+      ok: true,
+      recommendedProvider: "offline",
+      checkedAt: new Date().toISOString(),
+      providers: [
+        {
+          provider: "anthropic",
+          cliName: "claude",
+          installed: false,
+          path: null,
+          version: null,
+          subscriptionLabel: "Claude Pro / Max (Claude Code CLI)",
+          installCommand: "npm i -g @anthropic-ai/claude-code",
+          loginCommand: "claude login",
+        },
+        {
+          provider: "openai",
+          cliName: "codex",
+          installed: false,
+          path: null,
+          version: null,
+          subscriptionLabel: "ChatGPT Plus / Pro (Codex CLI)",
+          installCommand: "npm i -g @openai/codex",
+          loginCommand: "codex login",
+        },
+        {
+          provider: "google",
+          cliName: "gemini",
+          installed: false,
+          path: null,
+          version: null,
+          subscriptionLabel: "Google AI Pro / Gemini CLI",
+          installCommand: "npm i -g @google/gemini-cli",
+          loginCommand: "gemini",
+        },
+      ],
+    };
+  },
+
+  async askAiCoPilot(req: AiCoPilotRequest): Promise<AiCoPilotResponse> {
+    if (isTauriEnv()) {
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        return await invoke<AiCoPilotResponse>("ask_ai_copilot", {
+          request: req,
+        });
+      } catch (err) {
+        return {
+          ok: false,
+          provider: req.provider,
+          authMode: req.authMode,
+          reply: "",
+          elapsedMs: 0,
+          error: err instanceof Error ? err.message : String(err),
+          hint: "Kiểm tra lại ứng dụng Tauri desktop hoặc chuyển sang chế độ Trợ lý Offline tức thì.",
+        };
+      }
+    }
+    return {
+      ok: false,
+      provider: req.provider,
+      authMode: req.authMode,
+      reply: "",
+      elapsedMs: 0,
+      error: "Chế độ gọi CLI gói đăng ký (Claude / Codex / Gemini) chỉ chạy trong ứng dụng FM27 Studio Desktop (.exe).",
+      hint: "Đang chạy ở trình duyệt web — bạn có thể dùng Trợ lý Offline tức thì ngay lập tức.",
+    };
   },
 
   // ---- v6.3.0 Rust Transport Telemetry & Storage Health ----

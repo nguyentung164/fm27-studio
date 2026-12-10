@@ -38,7 +38,12 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import type { CustomWeightProfile, ScanItem, WagePeriod } from "../types";
+import type {
+  CustomWeightProfile,
+  RamReleaseClauseHit,
+  ScanItem,
+  WagePeriod,
+} from "../types";
 import { formatIsoDateDisplay } from "../utils/fieldMeta";
 import { formatWageByPeriod, getWagePeriodLabel } from "../utils/displayUnits";
 import { formatMoney } from "../utils/text";
@@ -83,6 +88,7 @@ import {
   type ExtendedDbTableMeta,
 } from "../utils/bargains";
 import { BargainScatterChart } from "./charts/BargainScatterChart";
+import { ReleaseClauseScannerPanel } from "./ReleaseClauseScannerPanel";
 
 export interface BargainHunterViewProps {
   dark: boolean;
@@ -123,6 +129,12 @@ export interface BargainHunterViewProps {
     keepTeam?: boolean
   ) => void;
   onComparePlayers?: (refKey: string) => void;
+  onToast?: (
+    title: string,
+    detail?: string,
+    tone?: "success" | "error" | "info" | "warning"
+  ) => void;
+  onClausesLoaded?: (items: RamReleaseClauseHit[]) => void;
   renderAvatar?: (
     uid: number,
     name: string,
@@ -130,7 +142,7 @@ export interface BargainHunterViewProps {
   ) => React.ReactNode;
 }
 
-type SubViewTab = "hunter" | "extended_db";
+type SubViewTab = "hunter" | "release_clauses" | "extended_db";
 type ExtendedDbCategoryFilter = "all" | "extended" | "core" | "history";
 
 interface ModeOption {
@@ -292,6 +304,8 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
   onSearchExtendedDb,
   onOpenEntity,
   onComparePlayers,
+  onToast,
+  onClausesLoaded,
   renderAvatar,
 }) => {
   const activeCurrency = currencySymbol || "£";
@@ -697,7 +711,7 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
           </div>
 
           {/* Sub-mode Switcher */}
-          <div className="surface-well p-1 rounded-xl flex items-center gap-1 shrink-0">
+          <div className="surface-well p-1 rounded-xl flex flex-wrap items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={() => setSubView("hunter")}
@@ -709,6 +723,18 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
             >
               <Tag className="w-3.5 h-3.5 shrink-0" />
               Thợ săn Hàng Hời
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubView("release_clauses")}
+              className={`h-8 px-3.5 rounded-lg text-xs font-semibold leading-none inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
+                subView === "release_clauses"
+                  ? "bg-accent"
+                  : "ink-secondary hover:ink-primary"
+              }`}
+            >
+              <Zap className="w-3.5 h-3.5 shrink-0" />
+              Phá vỡ HĐ (RAM &lt;50ms)
             </button>
             <button
               type="button"
@@ -1961,6 +1987,18 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
             )}
           </div>
         </>
+      ) : subView === "release_clauses" ? (
+        <ReleaseClauseScannerPanel
+          dark={dark}
+          connected={connected}
+          currencySymbol={currencySymbol || "£"}
+          wagePeriod={wagePeriod}
+          onOpenEntity={(refKey, name, kind) =>
+            onOpenEntity(refKey, name, kind === "club" ? "club" : "person")
+          }
+          onToast={onToast}
+          onClausesLoaded={onClausesLoaded}
+        />
       ) : (
         /* ================= EXTENDED DATABASE TABLES (16 TABLES) ================= */
         <div className="space-y-4">
