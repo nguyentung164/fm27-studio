@@ -422,15 +422,23 @@ function analyzeSaveData(input: SaveContextInput): AnalyzedSquad {
   const avgWeeklyWage =
     wageList.length > 0 ? totalWeeklyWage / wageList.length : 0;
 
-  // Overpaid / sale candidates: aging or below-average CA earning high wages
+  // Overpaid / sale candidates: aging or below-average CA earning high wages.
+  // Protect elite superstars (CA >= 165 or CA >= avgCa + 14 under age 35) from clearout suggestions.
   const overpaidCandidates = topEarners
     .filter(({ player, weeklyWage }) => {
       const age = player.age ?? 25;
       const ca = player.ca || 0;
+      const isEliteStar =
+        age < 35 && (ca >= 165 || (avgCa > 0 && ca >= avgCa + 14));
+      if (isEliteStar) return false;
       const highWage = avgWeeklyWage > 0 && weeklyWage >= avgWeeklyWage * 1.1;
       const belowAvgCa = avgCa > 0 && ca < avgCa - 4;
       const agingDecline = age >= 30 && ca <= avgCa + 4;
-      return (highWage && belowAvgCa) || (highWage && agingDecline) || (age >= 31 && weeklyWage > 0);
+      return (
+        (highWage && belowAvgCa) ||
+        (highWage && agingDecline) ||
+        (age >= 31 && ca <= avgCa + 6 && weeklyWage > 0)
+      );
     })
     .map(({ player, weeklyWage }) => {
       const age = player.age ?? 0;
@@ -542,6 +550,35 @@ function formatWageShort(
   return "—";
 }
 
+function formatPositionShort(raw: string | undefined, maxLen = 22): string {
+  const clean = (raw || "").trim().replace(/\s+/g, " ");
+  if (!clean) return "?";
+  if (clean.length <= maxLen) return clean;
+  const parts = clean
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (parts.length > 1) {
+    let acc = parts[0];
+    for (let i = 1; i < parts.length; i++) {
+      const candidate = `${acc}, ${parts[i]}`;
+      if (candidate.length <= maxLen) {
+        acc = candidate;
+      } else {
+        break;
+      }
+    }
+    if (acc.length <= maxLen) return acc;
+  }
+  let cut = clean.slice(0, maxLen).trim();
+  const openIdx = cut.lastIndexOf("(");
+  const closeIdx = cut.lastIndexOf(")");
+  if (openIdx > closeIdx) {
+    cut = cut.slice(0, openIdx).replace(/[,/\s]+$/, "");
+  }
+  return cut || clean.slice(0, maxLen);
+}
+
 function clampContextLength(lines: string[], maxChars: number): string {
   const joined = lines.join("\n").trim();
   if (joined.length <= maxChars) return joined;
@@ -628,7 +665,7 @@ export function buildCompactSaveContext(input: SaveContextInput): string {
     lines.push("[TOP 8 TRỤ CỘT THEO CA]");
     for (const p of analysis.topByCa.slice(0, 8)) {
       const name = (p.name || "Unknown").slice(0, 32);
-      const pos = (p.position || "?").slice(0, 14);
+      const pos = formatPositionShort(p.position, 22);
       const ageTxt = p.age ? `${p.age}t` : "?t";
       const wageTxt = formatWageShort(p.wage, currency);
       const expTxt = p.contractExpiry ? `, HĐ:${p.contractExpiry}` : "";
@@ -645,7 +682,7 @@ export function buildCompactSaveContext(input: SaveContextInput): string {
       lines.push("[TOP 5 WONDERKID <=21T]");
       for (const w of analysis.wonderkids.slice(0, 5)) {
         const name = (w.name || "Unknown").slice(0, 30);
-        const pos = (w.position || "?").slice(0, 12);
+        const pos = formatPositionShort(w.position, 20);
         lines.push(
           `- ${name} (${pos}, ${w.age}t) CA ${w.ca}→PA ${w.pa} (+${w.headroom})`
         );

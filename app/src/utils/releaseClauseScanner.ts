@@ -27,28 +27,45 @@ export const CLAUSE_TYPE_LABELS_VI: Record<string, string> = {
   // Wage clauses
   yearly_wage_rise: "Tăng lương hằng năm",
   promotion_wage_rise: "Tăng lương khi thăng hạng",
+  promotion_wage_rise_alt: "Tăng lương khi thăng hạng",
   relegation_wage_drop: "Giảm lương khi xuống hạng",
+  relegation_wage_drop_alt: "Giảm lương khi xuống hạng",
+  wage_rise_league_games: "Tăng lương sau số trận VĐQG",
+  wage_rise_intl_caps: "Tăng lương sau số trận ĐTQG",
   wage_after_league_games: "Tăng lương sau số trận VĐQG",
   wage_after_intl_apps: "Tăng lương sau số trận ĐTQG",
+  sponsor_wage_pct: "% Lương do nhà tài trợ trả",
+  gate_receipts_pct: "% Doanh thu bán vé cho cầu thủ",
   match_highest_earner: "Bằng lương người cao nhất CLB",
   top_earner_clause: "Bằng lương người cao nhất CLB",
   signing_on_fee: "Phí lót tay ký HĐ",
   loyalty_bonus: "Thưởng trung thành",
   agent_fee: "Phí môi giới",
 
-  // Sell-on clauses
+  // Sell-on & compensation clauses
   sell_on_fee_pct: "% Phí bán lại",
   sell_on_profit_pct: "% Lợi nhuận bán lại",
   sell_on_fee_percentage: "% Phí bán lại",
   sell_on_profit_percentage: "% Lợi nhuận bán lại",
+  compensation_leave_pct: "% Bồi thường khi rời CLB",
 
   // Extension clauses
   club_option_ext: "CLB có quyền gia hạn",
   one_year_ext_games: "Gia hạn 1 năm sau đủ trận",
+  one_year_ext_promoted: "Gia hạn 1 năm nếu thăng hạng",
+  one_year_ext_avoid_rel: "Gia hạn 1 năm nếu trụ hạng",
+  auto_ext_promoted: "Tự động gia hạn khi thăng hạng",
   ext_after_league_games: "Tự động gia hạn sau số trận",
   ext_after_promotion: "Tự động gia hạn khi thăng hạng",
   ext_avoid_relegation: "Tự động gia hạn khi trụ hạng",
   optional_contract_extension: "Quyền gia hạn hợp đồng",
+
+  // Special / other clauses
+  non_playing_job_release: "Giải phóng nếu nhận việc HLV/BHL",
+  release_any_time: "Được phép ra đi bất cứ lúc nào",
+  waive_manager_comp: "Miễn bồi thường nếu nhận ghế HLV",
+  mls_guaranteed: "Hợp đồng đảm bảo MLS",
+  injury_release: "Giải phóng hợp đồng khi chấn thương",
 
   // Match & landmark bonuses
   appearance_bonus: "Thưởng ra sân",
@@ -59,6 +76,9 @@ export const CLAUSE_TYPE_LABELS_VI: Record<string, string> = {
   intl_cap_bonus: "Thưởng khoác áo ĐTQG",
   goal_landmark_bonus: "Thưởng mốc bàn thắng",
   assist_landmark_bonus: "Thưởng mốc kiến tạo",
+  ga_landmark_bonus: "Thưởng mốc bàn thắng & kiến tạo",
+  season_bonus_35: "Thưởng mốc mùa giải",
+  season_bonus_36: "Thưởng thành tích giải đấu",
   clean_sheet_landmark_bonus: "Thưởng mốc giữ sạch lưới",
   apps_landmark_bonus: "Thưởng mốc ra sân",
   seasonal_landmark_goals: "Thưởng mốc bàn thắng mùa giải",
@@ -110,7 +130,12 @@ export const RELEASE_CLAUSE_TYPE_OPTIONS: ReadonlyArray<{
 const PERCENTAGE_CLAUSE_CODES = new Set<string>([
   "yearly_wage_rise",
   "promotion_wage_rise",
+  "promotion_wage_rise_alt",
   "relegation_wage_drop",
+  "relegation_wage_drop_alt",
+  "sponsor_wage_pct",
+  "gate_receipts_pct",
+  "compensation_leave_pct",
   "sell_on_fee_pct",
   "sell_on_profit_pct",
   "sell_on_fee_percentage",
@@ -142,6 +167,9 @@ export function getClauseLabelVi(
 }
 
 function getLandmarkUnitVi(code: string): string {
+  if (code === "ga_landmark_bonus" || code.startsWith("ga_")) {
+    return "bàn + kiến tạo";
+  }
   if (code.includes("clean_sheet")) return "trận sạch lưới";
   if (code.includes("goal")) return "bàn";
   if (code.includes("assist")) return "kiến tạo";
@@ -217,7 +245,11 @@ export function formatClauseSummaryVi(
     code.includes("extension")
   ) {
     const isGameTriggered =
-      code.includes("game") || code.includes("app") || code.includes("match");
+      code.includes("game") ||
+      code.includes("app") ||
+      code.includes("match") ||
+      code === "one_year_ext_promoted" ||
+      code === "one_year_ext_avoid_rel";
 
     if (isGameTriggered) {
       const games =
@@ -252,7 +284,12 @@ export function formatClauseSummaryVi(
   }
 
   // Wage increase after X games / caps
-  if (code === "wage_after_league_games" || code === "wage_after_intl_apps") {
+  if (
+    code === "wage_after_league_games" ||
+    code === "wage_after_intl_apps" ||
+    code === "wage_rise_league_games" ||
+    code === "wage_rise_intl_caps"
+  ) {
     const parts: string[] = [];
     if (value > 0) parts.push(`${formatMoney(value, currencySymbol)}/tuần`);
     if (subValue !== null && subValue > 0) {
@@ -683,9 +720,11 @@ export function filterAndSortReleaseClauses(
 export interface ReleaseClauseSummary {
   total: number;
   stealCount: number;
+  bargainCount: number;
   wonderkidCount: number;
   cheapestEliteFee: number | null;
   avgDiscountPct: number;
+  avgBargainDiscountPct: number;
 }
 
 /**
@@ -698,19 +737,27 @@ export function summarizeReleaseClauses(
     return {
       total: 0,
       stealCount: 0,
+      bargainCount: 0,
       wonderkidCount: 0,
       cheapestEliteFee: null,
       avgDiscountPct: 0,
+      avgBargainDiscountPct: 0,
     };
   }
 
   let stealCount = 0;
+  let bargainCount = 0;
+  let bargainDiscountSum = 0;
   let wonderkidCount = 0;
   let cheapestEliteFee: number | null = null;
   let discountSum = 0;
 
   for (const item of items) {
     if (item.verdict === "steal") stealCount += 1;
+    if (item.verdict === "steal" || item.verdict === "bargain") {
+      bargainCount += 1;
+      bargainDiscountSum += item.discountPct;
+    }
     if (item.age > 0 && item.age <= 21 && item.pa >= 145) {
       wonderkidCount += 1;
     }
@@ -725,8 +772,11 @@ export function summarizeReleaseClauses(
   return {
     total: items.length,
     stealCount,
+    bargainCount,
     wonderkidCount,
     cheapestEliteFee,
     avgDiscountPct: Math.round(discountSum / items.length),
+    avgBargainDiscountPct:
+      bargainCount > 0 ? Math.round(bargainDiscountSum / bargainCount) : 0,
   };
 }

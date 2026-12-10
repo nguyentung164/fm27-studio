@@ -52,9 +52,13 @@ namespace FM27StudioBridge
         public const int ActualPersonCommonNameEntryPtrOffset = 0x38;
         public const int ClubFullNamePtrOffset = 0xC0;
         public const int ClubShortNamePtrOffset = 0xC8;
+        // Verified from game_plugin.dll @ 0x18112CDE0 (`mov rax, [rcx+0xD8]; ret`), 0x182424600 & 0x1841875D1 (`[CLUB+0xD8] = db::NATION*`, `[NATION+0x0C] = NationUid`)
+        public const int ClubNationPtrOffset = 0xD8;
 
         public const int DefaultScanLimit = 200;
         public const int MaxScanLimit = 500;
+        public const int DefaultNationClubsLimit = 60;
+        public const int MaxNationClubsLimit = 200;
     }
 
     internal sealed class RamContractClauseEntry
@@ -121,6 +125,41 @@ namespace FM27StudioBridge
         public int ScannedPersons;
         public int MatchedTotal;
         public List<RamReleaseClauseHit> Items = new List<RamReleaseClauseHit>();
+        public string Error = "";
+    }
+
+    internal sealed class RamNationClubItem
+    {
+        public string RefKey = "";
+        public long Uid;
+        public int DbIndex = -1;
+        public string Name = "";
+        public string ShortName = "";
+        public long NationUid;
+        public bool IsFemale;
+        public int Reputation;
+        public int WorldReputation;
+        public int? Balance;
+        public int? TransferBudget;
+        public int? WageBudget;
+        public int? TrainingFacilities;
+        public int? YouthFacilities;
+        public int? JuniorCoaching;
+        public int? YouthRecruitment;
+    }
+
+    internal sealed class RamNationClubsResult
+    {
+        public bool Ok;
+        public string Source = "ram";
+        public long NationUid;
+        public string GenderFilter = "all";
+        public long ElapsedMs;
+        public int ScannedClubs;
+        public int TotalMatched;
+        public int MaleCount;
+        public int FemaleCount;
+        public List<RamNationClubItem> Clubs = new List<RamNationClubItem>();
         public string Error = "";
     }
 
@@ -223,6 +262,37 @@ namespace FM27StudioBridge
             if (requested <= 0) return RamPhase4ClauseOffsets.DefaultScanLimit;
             if (requested > RamPhase4ClauseOffsets.MaxScanLimit) return RamPhase4ClauseOffsets.MaxScanLimit;
             return requested;
+        }
+
+        public static int ClampNationClubsLimit(int requested)
+        {
+            if (requested <= 0) return RamPhase4ClauseOffsets.DefaultNationClubsLimit;
+            if (requested > RamPhase4ClauseOffsets.MaxNationClubsLimit) return RamPhase4ClauseOffsets.MaxNationClubsLimit;
+            return requested;
+        }
+
+        public static string NormalizeGenderFilter(string gender)
+        {
+            if (string.IsNullOrWhiteSpace(gender)) return "all";
+            string norm = gender.Trim().ToLowerInvariant();
+            if (norm == "male" || norm == "men" || norm == "nam") return "male";
+            if (norm == "female" || norm == "women" || norm == "nu") return "female";
+            return "all";
+        }
+
+        public static int CompareNationClubs(RamNationClubItem a, RamNationClubItem b)
+        {
+            if (ReferenceEquals(a, b)) return 0;
+            if (a == null) return 1;
+            if (b == null) return -1;
+
+            int cmp = b.Reputation.CompareTo(a.Reputation);
+            if (cmp != 0) return cmp;
+            cmp = b.WorldReputation.CompareTo(a.WorldReputation);
+            if (cmp != 0) return cmp;
+            cmp = string.Compare(a.Name ?? "", b.Name ?? "", StringComparison.OrdinalIgnoreCase);
+            if (cmp != 0) return cmp;
+            return a.Uid.CompareTo(b.Uid);
         }
 
         // Returns false when clauseType is "all"/empty (no filter).
@@ -582,6 +652,68 @@ namespace FM27StudioBridge
                     sb.Append($"\"consistency\":{MiniJson.Num(h.Consistency)},");
                     sb.Append($"\"importantMatches\":{MiniJson.Num(h.ImportantMatches)},");
                     sb.Append($"\"injuryProneness\":{MiniJson.Num(h.InjuryProneness)}");
+                    sb.Append("}");
+                }
+            }
+            sb.Append("]}");
+            return sb.ToString();
+        }
+
+        private static void AppendNullableInt(StringBuilder sb, string key, int? val)
+        {
+            sb.Append($"\"{key}\":");
+            if (val.HasValue) sb.Append(MiniJson.Num(val.Value));
+            else sb.Append("null");
+        }
+
+        public static string SerializeNationClubsJson(RamNationClubsResult result)
+        {
+            if (result == null || !result.Ok)
+            {
+                string err = result?.Error ?? "nation_clubs_scan_unavailable";
+                string src = string.IsNullOrEmpty(result?.Source) ? "unavailable" : result.Source;
+                long natUid = result?.NationUid ?? 0L;
+                string gFilter = NormalizeGenderFilter(result?.GenderFilter);
+                return $"{{\"ok\":false,\"source\":{MiniJson.Esc(src)},\"nationUid\":{MiniJson.Num(natUid)},\"gender\":{MiniJson.Esc(gFilter)},\"elapsedMs\":{MiniJson.Num(result?.ElapsedMs ?? 0)},\"scannedClubs\":{MiniJson.Num(result?.ScannedClubs ?? 0)},\"totalMatched\":0,\"maleCount\":0,\"femaleCount\":0,\"count\":0,\"clubs\":[],\"error\":{MiniJson.Esc(err)}}}";
+            }
+
+            int count = result.Clubs?.Count ?? 0;
+            var sb = new StringBuilder(256 + count * 300);
+            sb.Append("{");
+            sb.Append("\"ok\":true,");
+            sb.Append($"\"source\":{MiniJson.Esc(string.IsNullOrEmpty(result.Source) ? "ram" : result.Source)},");
+            sb.Append($"\"nationUid\":{MiniJson.Num(result.NationUid)},");
+            sb.Append($"\"gender\":{MiniJson.Esc(NormalizeGenderFilter(result.GenderFilter))},");
+            sb.Append($"\"elapsedMs\":{MiniJson.Num(result.ElapsedMs)},");
+            sb.Append($"\"scannedClubs\":{MiniJson.Num(result.ScannedClubs)},");
+            sb.Append($"\"totalMatched\":{MiniJson.Num(result.TotalMatched)},");
+            sb.Append($"\"maleCount\":{MiniJson.Num(result.MaleCount)},");
+            sb.Append($"\"femaleCount\":{MiniJson.Num(result.FemaleCount)},");
+            sb.Append($"\"count\":{MiniJson.Num(count)},");
+            sb.Append("\"clubs\":[");
+            if (result.Clubs != null)
+            {
+                for (int i = 0; i < result.Clubs.Count; i++)
+                {
+                    if (i > 0) sb.Append(",");
+                    var c = result.Clubs[i];
+                    sb.Append("{");
+                    sb.Append($"\"refKey\":{MiniJson.Esc(c.RefKey ?? "")},");
+                    sb.Append($"\"uid\":{MiniJson.Num(c.Uid)},");
+                    sb.Append($"\"dbIndex\":{MiniJson.Num(c.DbIndex)},");
+                    sb.Append($"\"name\":{MiniJson.Esc(c.Name ?? "")},");
+                    sb.Append($"\"shortName\":{MiniJson.Esc(c.ShortName ?? "")},");
+                    sb.Append($"\"nationUid\":{MiniJson.Num(c.NationUid)},");
+                    sb.Append($"\"isFemale\":{(c.IsFemale ? "true" : "false")},");
+                    sb.Append($"\"reputation\":{MiniJson.Num(c.Reputation)},");
+                    sb.Append($"\"worldReputation\":{MiniJson.Num(c.WorldReputation)},");
+                    AppendNullableInt(sb, "balance", c.Balance); sb.Append(",");
+                    AppendNullableInt(sb, "transferBudget", c.TransferBudget); sb.Append(",");
+                    AppendNullableInt(sb, "wageBudget", c.WageBudget); sb.Append(",");
+                    AppendNullableInt(sb, "trainingFacilities", c.TrainingFacilities); sb.Append(",");
+                    AppendNullableInt(sb, "youthFacilities", c.YouthFacilities); sb.Append(",");
+                    AppendNullableInt(sb, "juniorCoaching", c.JuniorCoaching); sb.Append(",");
+                    AppendNullableInt(sb, "youthRecruitment", c.YouthRecruitment);
                     sb.Append("}");
                 }
             }
@@ -1059,6 +1191,232 @@ namespace FM27StudioBridge
             sw.Stop();
             result.Ok = false;
             result.Error = "person_vec_reallocated_mid_scan";
+            result.ElapsedMs = sw.ElapsedMilliseconds;
+            return result;
+        }
+
+        // Strictly READ-ONLY <5ms scan of db::DATABASE_TABLE<db::CLUB> filtered by [CLUB + 0xD8] -> db::NATION* -> [NATION + 0x0C] == nationUid.
+        // Hydrates full name, gender (+0xB9), reputation, finances (+0x150), and facilities (+0x100) in a single RAM pass!
+        public RamNationClubsResult ScanNationClubsInRam(long nationUid, string genderFilter = "all", int limit = RamPhase4ClauseOffsets.DefaultNationClubsLimit)
+        {
+            var sw = Stopwatch.StartNew();
+            string normGender = RamPhase4ClauseHelper.NormalizeGenderFilter(genderFilter);
+            int cap = RamPhase4ClauseHelper.ClampNationClubsLimit(limit);
+            var result = new RamNationClubsResult
+            {
+                Source = "ram",
+                NationUid = nationUid,
+                GenderFilter = normGender
+            };
+
+            if (nationUid <= 0)
+            {
+                result.Error = "invalid_nation_uid";
+                result.ElapsedMs = sw.ElapsedMilliseconds;
+                return result;
+            }
+
+            if (!IsReady)
+            {
+                result.Error = _circuitOpen ? ("circuit_open:" + CircuitReason) : (_layout?.Error ?? "ram_engine_not_ready");
+                result.ElapsedMs = sw.ElapsedMilliseconds;
+                return result;
+            }
+
+            uint clubTd = _layout != null ? _layout.ClubTypeDescRva : 0U;
+            uint nationTd = _layout != null ? _layout.NationTypeDescRva : 0U;
+            uint finTd = _layout != null ? _layout.ClubFinanceTypeDescRva : 0U;
+
+            var clubRttiCache = new Dictionary<IntPtr, bool>(16);
+            var nationRttiCache = new Dictionary<IntPtr, bool>(16);
+            var finRttiCache = new Dictionary<IntPtr, bool>(16);
+            byte[] strBuf = new byte[256];
+
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                if (!TryGetEntityVector(ExtendedRamEntityKind.Club, out IntPtr beginPtr, out int count, out string vecErr))
+                {
+                    result.Error = vecErr;
+                    result.ElapsedMs = sw.ElapsedMilliseconds;
+                    return result;
+                }
+
+                var mem = new RamReadRegionCache(_mem);
+                long beginAddr = beginPtr.ToInt64();
+                bool wholeVecReadable = count > 0 && count <= 500_000 && mem.IsReadable(beginPtr, count * 8);
+
+                var matched = new List<RamNationClubItem>(Math.Min(cap * 2, 256));
+                int maleCount = 0;
+                int femaleCount = 0;
+
+                for (int i = 0; i < count; i++)
+                {
+                    IntPtr slotAddr = new IntPtr(beginAddr + (long)i * 8L);
+                    if (!wholeVecReadable && !mem.IsReadable(slotAddr, 8))
+                        continue;
+
+                    IntPtr clubPtr = mem.ReadPtr(slotAddr);
+                    if (clubPtr == IntPtr.Zero || !mem.IsReadable(clubPtr, RamPhase4ClauseOffsets.ClubNationPtrOffset + 8))
+                        continue;
+
+                    long clubAddr = clubPtr.ToInt64();
+
+                    // Fast reject: read [CLUB + 0xD8] -> db::NATION* -> [NATION + 0x0C] == nationUid
+                    IntPtr nationPtr = mem.ReadPtr(new IntPtr(clubAddr + RamPhase4ClauseOffsets.ClubNationPtrOffset));
+                    if (nationPtr == IntPtr.Zero || !mem.IsReadable(nationPtr, 0x10))
+                        continue;
+
+                    long cNationUid = mem.ReadUInt32(new IntPtr(nationPtr.ToInt64() + ExtendedRamFieldRegistry.RecordUniqueIdOffset));
+                    if (cNationUid != nationUid)
+                        continue;
+
+                    if (nationTd != 0 && !VerifyObjectRttiCached(mem, nationTd, nationRttiCache, nationPtr))
+                        continue;
+                    if (clubTd != 0 && !VerifyObjectRttiCached(mem, clubTd, clubRttiCache, clubPtr))
+                        continue;
+
+                    int liveDbIdx = mem.ReadInt32(new IntPtr(clubAddr + ExtendedRamFieldRegistry.RecordDbIndexOffset));
+                    if (liveDbIdx != i || liveDbIdx < 0 || liveDbIdx > RefKeyHelper.MaxDbIndex)
+                        continue;
+
+                    long liveUid = mem.ReadUInt32(new IntPtr(clubAddr + ExtendedRamFieldRegistry.RecordUniqueIdOffset));
+                    if (liveUid <= 0)
+                        continue;
+
+                    bool isFemale = mem.ReadByte(new IntPtr(clubAddr + RamPhase3Offsets.ClubGenderByteOffset)) == 1;
+                    if (isFemale) femaleCount++;
+                    else maleCount++;
+
+                    if (normGender == "male" && isFemale) continue;
+                    if (normGender == "female" && !isFemale) continue;
+
+                    TryReadSiCoreString(mem, new IntPtr(clubAddr + RamPhase4ClauseOffsets.ClubFullNamePtrOffset), strBuf, out string fullName);
+                    TryReadSiCoreString(mem, new IntPtr(clubAddr + RamPhase4ClauseOffsets.ClubShortNamePtrOffset), strBuf, out string shortName);
+                    string displayName = !string.IsNullOrWhiteSpace(fullName)
+                        ? fullName
+                        : (!string.IsNullOrWhiteSpace(shortName) ? shortName : $"Club #{liveUid}");
+                    string displayShort = !string.IsNullOrWhiteSpace(shortName) ? shortName : displayName;
+
+                    int worldRep = 0;
+                    IntPtr worldRepAddr = new IntPtr(clubAddr + RamPhase3Offsets.ClubWorldReputationOffset);
+                    if (mem.IsReadable(worldRepAddr, 2))
+                    {
+                        int rawWRep = mem.ReadInt16(worldRepAddr);
+                        if (rawWRep > 0 && rawWRep <= 10000) worldRep = rawWRep;
+                    }
+
+                    int mainTeamRep = 0;
+                    IntPtr teamsVecSlot = new IntPtr(clubAddr + ExtendedRamFieldRegistry.EntityTeamsVecBeginOffset);
+                    if (mem.IsReadable(teamsVecSlot, 16))
+                    {
+                        IntPtr vecBegin = mem.ReadPtr(teamsVecSlot);
+                        IntPtr vecEnd = mem.ReadPtr(new IntPtr(clubAddr + ExtendedRamFieldRegistry.EntityTeamsVecEndOffset));
+                        long span = vecEnd.ToInt64() - vecBegin.ToInt64();
+                        if (vecBegin != IntPtr.Zero && span >= 8 && (span & 7L) == 0 && span <= 64 * 8 && mem.IsReadable(vecBegin, 8))
+                        {
+                            IntPtr mainTeamPtr = mem.ReadPtr(vecBegin);
+                            if (mainTeamPtr != IntPtr.Zero)
+                            {
+                                IntPtr repAddr = new IntPtr(mainTeamPtr.ToInt64() + ExtendedRamFieldRegistry.TeamReputationOffset);
+                                if (mem.IsReadable(repAddr, 2))
+                                {
+                                    int rawTRep = mem.ReadInt16(repAddr);
+                                    if (rawTRep > 0 && rawTRep <= 10000) mainTeamRep = rawTRep;
+                                }
+                            }
+                        }
+                    }
+
+                    int effectiveRep = mainTeamRep > 0 ? mainTeamRep : worldRep;
+
+                    int? balance = null;
+                    int? transferBudget = null;
+                    int? wageBudget = null;
+                    IntPtr finSlot = new IntPtr(clubAddr + ExtendedRamFieldRegistry.ClubFinancePtrOffset);
+                    if (mem.IsReadable(finSlot, 8))
+                    {
+                        IntPtr finPtr = mem.ReadPtr(finSlot);
+                        if (finPtr != IntPtr.Zero
+                            && mem.IsReadable(finPtr, RamPhase3Offsets.ClubFinanceMinReadableBytes)
+                            && (finTd == 0 || VerifyObjectRttiCached(mem, finTd, finRttiCache, finPtr)))
+                        {
+                            long finAddr = finPtr.ToInt64();
+                            balance = mem.ReadInt32(new IntPtr(finAddr + RamPhase3Offsets.ClubBalanceOffset));
+                            transferBudget = mem.ReadInt32(new IntPtr(finAddr + RamPhase3Offsets.ClubTransferBudgetOffset));
+                            wageBudget = mem.ReadInt32(new IntPtr(finAddr + RamPhase3Offsets.ClubWageBudgetOffset));
+                        }
+                    }
+
+                    int? trainingFac = null;
+                    int? youthFac = null;
+                    int? juniorCoaching = null;
+                    int? youthRecruitment = null;
+                    IntPtr extraSlot = new IntPtr(clubAddr + ExtendedRamFieldRegistry.ClubExtraPtrOffset);
+                    if (mem.IsReadable(extraSlot, 8))
+                    {
+                        IntPtr extraPtr = mem.ReadPtr(extraSlot);
+                        if (extraPtr != IntPtr.Zero && mem.IsReadable(extraPtr, 0x130))
+                        {
+                            long extraAddr = extraPtr.ToInt64();
+                            sbyte tr = (sbyte)mem.ReadByte(new IntPtr(extraAddr + RamPhase3Offsets.ClubTrainingFacilitiesOffset));
+                            sbyte yf = (sbyte)mem.ReadByte(new IntPtr(extraAddr + RamPhase3Offsets.ClubYouthFacilitiesOffset));
+                            sbyte jc = (sbyte)mem.ReadByte(new IntPtr(extraAddr + RamPhase3Offsets.ClubJuniorCoachingOffset));
+                            sbyte yr = (sbyte)mem.ReadByte(new IntPtr(extraAddr + RamPhase3Offsets.ClubYouthRecruitmentOffset));
+                            if (tr >= -1 && tr <= 25 && yf >= -1 && yf <= 25 && jc >= -1 && jc <= 25 && yr >= -1 && yr <= 25)
+                            {
+                                if (tr > 0) trainingFac = tr;
+                                if (yf > 0) youthFac = yf;
+                                if (jc > 0) juniorCoaching = jc;
+                                if (yr > 0) youthRecruitment = yr;
+                            }
+                        }
+                    }
+
+                    matched.Add(new RamNationClubItem
+                    {
+                        RefKey = RefKeyHelper.BuildRefKey(EntityCategory.Club, liveUid, liveDbIdx),
+                        Uid = liveUid,
+                        DbIndex = liveDbIdx,
+                        Name = displayName,
+                        ShortName = displayShort,
+                        NationUid = nationUid,
+                        IsFemale = isFemale,
+                        Reputation = effectiveRep,
+                        WorldReputation = worldRep,
+                        Balance = balance,
+                        TransferBudget = transferBudget,
+                        WageBudget = wageBudget,
+                        TrainingFacilities = trainingFac,
+                        YouthFacilities = youthFac,
+                        JuniorCoaching = juniorCoaching,
+                        YouthRecruitment = youthRecruitment
+                    });
+                }
+
+                if (TryGetEntityVector(ExtendedRamEntityKind.Club, out IntPtr postBegin, out int postCount, out _)
+                    && postBegin == beginPtr
+                    && postCount >= count)
+                {
+                    int totalMatched = matched.Count;
+                    matched.Sort(RamPhase4ClauseHelper.CompareNationClubs);
+                    if (matched.Count > cap)
+                        matched.RemoveRange(cap, matched.Count - cap);
+
+                    sw.Stop();
+                    result.Ok = true;
+                    result.ElapsedMs = sw.ElapsedMilliseconds;
+                    result.ScannedClubs = count;
+                    result.TotalMatched = totalMatched;
+                    result.MaleCount = maleCount;
+                    result.FemaleCount = femaleCount;
+                    result.Clubs = matched;
+                    return result;
+                }
+            }
+
+            sw.Stop();
+            result.Ok = false;
+            result.Error = "club_vec_reallocated_mid_scan";
             result.ElapsedMs = sw.ElapsedMilliseconds;
             return result;
         }

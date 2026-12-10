@@ -382,6 +382,39 @@ describe("liveAlerts — Release clause gems filtering & sorting", () => {
     expect(alerts[0].severity).toBe("opportunity");
     expect(alerts[0].targetTab).toBe("bargains");
     expect(alerts[0].title).toContain("€");
+
+    // Verify Vietnamese clause translation + women's football indicator
+    const femaleHit = makeClauseHit({
+      uid: 500,
+      refKey: "p_500",
+      name: "Aitana Bonmati",
+      pa: 185,
+      releaseFee: 15_000_000,
+      clubName: "Barcelona",
+      clauseCode: "min_fee_release_domestic",
+      clauseLabel: "Min Fee Release (Domestic Clubs)",
+      isFemale: true,
+    });
+    const femaleAlerts = evaluateLiveAlerts({
+      saveGuid: 777,
+      currentGameDate: "2027-06-15",
+      currencySymbol: "£",
+      squad: [],
+      releaseClauses: [femaleHit],
+      prefs: {
+        ...DEFAULT_LIVE_ALERT_PREFS,
+        categories: {
+          contract: false,
+          development: false,
+          intake: false,
+          release_clause: true,
+          injury: false,
+        },
+      },
+    });
+    expect(femaleAlerts).toHaveLength(1);
+    expect(femaleAlerts[0].detail).toContain("Phá vỡ (CLB trong nước)");
+    expect(femaleAlerts[0].detail).toContain("· Nữ");
   });
 });
 

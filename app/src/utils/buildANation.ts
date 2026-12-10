@@ -115,6 +115,7 @@ export interface BuildANationClubRow {
   uid: number;
   dbIndex?: number;
   name: string;
+  isFemale?: boolean;
   reputation?: number;
   balance?: number;
   transferBudget?: number;

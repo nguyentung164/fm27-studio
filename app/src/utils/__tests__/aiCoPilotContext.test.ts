@@ -498,4 +498,68 @@ describe("aiCoPilotContext", () => {
     expect(offlineForced.preferredProvider).toBe("offline");
     expect(offlineForced.preferredAuthMode).toBe("offline");
   });
+
+  it("protects elite superstars (CA >= 165) from FFP clearout suggestions and never clips positions mid-parenthesis", () => {
+    const squad: SquadPlayer[] = [
+      makePlayer({
+        uid: 101,
+        name: "Bruno Fernandes",
+        position: "M (C), AM (RLC), ST (C)",
+        age: 31,
+        ca: 178,
+        pa: 180,
+        wage: 300_000,
+      }),
+      makePlayer({
+        uid: 102,
+        name: "Aging Rotation Defender",
+        position: "D (C)",
+        age: 33,
+        ca: 142,
+        pa: 145,
+        wage: 200_000,
+      }),
+      makePlayer({
+        uid: 103,
+        name: "Squad Depth Mid",
+        position: "DM, M (C)",
+        age: 25,
+        ca: 138,
+        pa: 148,
+        wage: 140_000,
+      }),
+      makePlayer({
+        uid: 104,
+        name: "Young Starter",
+        position: "D (RLC), WB (RL), DM, M (C)",
+        age: 20,
+        ca: 148,
+        pa: 174,
+        wage: 60_000,
+      }),
+    ];
+
+    const ffpReply = runOfflineSportingDirector(
+      "Phân tích quỹ lương & FFP, cầu thủ nào nên bán",
+      {
+        clubName: "Man Utd",
+        gameDate: "2026-07-26",
+        currencySymbol: "£",
+        squad,
+        wageBudget: 650_000,
+      }
+    );
+    expect(ffpReply).not.toContain("Bruno Fernandes** (31t");
+    expect(ffpReply).toContain("Aging Rotation Defender");
+
+    const ctx = buildCompactSaveContext({
+      clubName: "Man Utd",
+      gameDate: "2026-07-26",
+      currencySymbol: "£",
+      squad,
+    });
+    // Ensure zero unclosed parentheses in truncated position strings
+    expect(ctx).not.toMatch(/ST \(,/);
+    expect(ctx).not.toMatch(/\([^)]*,\s*\d+t\)/);
+  });
 });

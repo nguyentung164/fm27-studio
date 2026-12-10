@@ -470,6 +470,12 @@ namespace FM27StudioBridge
                                     int rcLimit = int.TryParse(qs["limit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int rclim) && rclim > 0 ? rclim : RamPhase4ClauseOffsets.DefaultScanLimit;
                                     HandleRamReleaseClauses(rcMaxFee, rcMinFee, rcMinCa, rcMinPa, rcMaxAge, rcClauseType, rcNewgenOnly, rcLimit, done);
                                     break;
+                                case "/api/ram/nation/clubs":
+                                    long ncNatUid = long.TryParse(qs["nationUid"] ?? qs["uid"], NumberStyles.Integer, CultureInfo.InvariantCulture, out long ncu) ? ncu : 0L;
+                                    string ncGender = qs["gender"] ?? "all";
+                                    int ncLimit = int.TryParse(qs["limit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int nclim) && nclim > 0 ? nclim : RamPhase4ClauseOffsets.DefaultNationClubsLimit;
+                                    HandleRamNationClubs(ncNatUid, ncGender, ncLimit, done);
+                                    break;
                                 case "/api/bulk/add-language":
                                     HandleBulkAddLanguage(body, isCancelled, done);
                                     break;

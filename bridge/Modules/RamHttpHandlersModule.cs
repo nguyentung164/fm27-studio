@@ -1144,5 +1144,21 @@ namespace FM27StudioBridge
             var scanResult = _ramEngine.ScanReleaseClausesInRam(query);
             onDone(RamPhase4ClauseHelper.SerializeReleaseClausesJson(scanResult));
         }
+
+        // ==================== GET /api/ram/nation/clubs (<5ms Domestic Clubs by Nation UID) ====================
+        private void HandleRamNationClubs(long nationUid, string gender, int limit, Action<string> onDone)
+        {
+            if (onDone == null) return;
+            EnsureRamEngineReady();
+            if (_ramEngine == null || !_ramEngine.IsReady)
+            {
+                string err = _ramEngine == null ? "ram_engine_unavailable" : (_ramEngine.Layout?.Error ?? "ram_not_ready");
+                onDone($"{{\"ok\":false,\"source\":\"unavailable\",\"nationUid\":{MiniJson.Num(nationUid)},\"gender\":{MiniJson.Esc(RamPhase4ClauseHelper.NormalizeGenderFilter(gender))},\"elapsedMs\":0,\"scannedClubs\":0,\"totalMatched\":0,\"maleCount\":0,\"femaleCount\":0,\"count\":0,\"clubs\":[],\"error\":{MiniJson.Esc(err)}}}");
+                return;
+            }
+
+            var scanResult = _ramEngine.ScanNationClubsInRam(nationUid, gender, limit);
+            onDone(RamPhase4ClauseHelper.SerializeNationClubsJson(scanResult));
+        }
     }
 }

@@ -48,7 +48,7 @@ namespace FM27StudioBridge
             "person_newgen", "person_interested_clubs", "release_on_free",
             "ram_languages", "bulk_add_language", "contextual_db_search",
             "ram_injuries", "ram_club_finances", "ram_person_intel",
-            "ram_contract_clauses", "ram_release_clauses"
+            "ram_contract_clauses", "ram_release_clauses", "ram_nation_clubs"
         };
         private const long MaxLogFileBytes = 2L * 1024L * 1024L;
         internal static ManualLogSource Logger;

@@ -8,6 +8,7 @@ import type {
   SquadPlayer,
 } from "../types";
 import { effectivePotential } from "./fieldMeta";
+import { getClauseLabelVi } from "./releaseClauseScanner";
 import { formatMoney, normalizeSearch } from "./text";
 import {
   evaluateIntakeCalendar,
@@ -707,7 +708,9 @@ export function evaluateLiveAlerts(
       const effPa = effectivePotential(hit.pa);
       const feeText = formatMoney(hit.releaseFee, currency);
       const clubPart = hit.clubName ? hit.clubName : "CLB tự do";
-      const clausePart = hit.clauseLabel ? ` · ${hit.clauseLabel}` : "";
+      const genderPart = hit.isFemale ? " · Nữ" : "";
+      const clauseVi = getClauseLabelVi(hit.clauseCode, hit.clauseLabel);
+      const clausePart = clauseVi ? ` · ${clauseVi}` : "";
 
       entries.push({
         item: {
@@ -715,7 +718,7 @@ export function evaluateLiveAlerts(
           category: "release_clause",
           severity: "opportunity",
           title: `Phá vỡ HĐ: ${hit.name} (${feeText})`,
-          detail: `CA ${hit.ca} / PA ${effPa} · ${hit.age} tuổi · ${clubPart}${clausePart}`,
+          detail: `CA ${hit.ca} / PA ${effPa} · ${hit.age} tuổi · ${clubPart}${genderPart}${clausePart}`,
           badge: `PA ${effPa} · ${feeText}`,
           createdAt: refIso,
           entityRefKey: hit.refKey,

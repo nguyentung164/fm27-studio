@@ -119,6 +119,7 @@ namespace BridgeTests
             TestLanguageRamBulkContextualAndGuards();
             TestRamPhase3InjuriesClubFinancesAndPersonIntel();
             TestRamPhase4ContractClausesAndReleaseClauseScanner();
+            TestRamNationClubsScanner();
 
             Console.WriteLine($"BridgeTests summary: {_passed} passed, {_failed} failed (total {_passed + _failed})");
             if (_failed > 0)
@@ -139,6 +140,7 @@ namespace BridgeTests
             Check(Plugin.BridgeCapabilities.Contains("ram_person_intel"), "Capabilities include ram_person_intel");
             Check(Plugin.BridgeCapabilities.Contains("ram_contract_clauses"), "Capabilities include ram_contract_clauses");
             Check(Plugin.BridgeCapabilities.Contains("ram_release_clauses"), "Capabilities include ram_release_clauses");
+            Check(Plugin.BridgeCapabilities.Contains("ram_nation_clubs"), "Capabilities include ram_nation_clubs");
             Check(Plugin.BridgeCapabilities.Contains("multi_write_refresh"), "Capabilities include multi_write_refresh");
             Check(Plugin.BridgeCapabilities.Contains("turbo_write_refresh"), "Capabilities include turbo_write_refresh");
             Check(Plugin.BridgeCapabilities.Contains("hybrid_ram_turbo"), "Capabilities include hybrid_ram_turbo");
@@ -5426,6 +5428,181 @@ namespace BridgeTests
             Check(!RamPhase4ClauseHelper.TryReadContractEntries(mem, new IntPtr(0x7FFF00005555L), 64, out _, out _, out _, out _),
                 "Unreadable contract pointer returns false safely");
             Equal(writesBefore, mem.WriteOps, "All Phase 4 readers and scanners performed ZERO RAM writes");
+        }
+
+        private static void TestRamNationClubsScanner()
+        {
+            Equal("male", RamPhase4ClauseHelper.NormalizeGenderFilter("MALE"), "NormalizeGenderFilter male");
+            Equal("female", RamPhase4ClauseHelper.NormalizeGenderFilter("women"), "NormalizeGenderFilter female");
+            Equal("all", RamPhase4ClauseHelper.NormalizeGenderFilter(""), "NormalizeGenderFilter default all");
+            Equal(60, RamPhase4ClauseHelper.ClampNationClubsLimit(0), "ClampNationClubsLimit default 60");
+            Equal(200, RamPhase4ClauseHelper.ClampNationClubsLimit(999), "ClampNationClubsLimit max 200");
+
+            var mem = new SyntheticRamAccessor();
+            long modBase = 0x180000000L;
+            mem.Allocate(modBase, 0x20000, readOnly: true);
+            long heap = 0x220000000L;
+            mem.Allocate(heap, 0x60000, readOnly: false);
+
+            var layout = new ResolvedGamePluginLayout
+            {
+                IsValid = true,
+                ImageBase = (ulong)modBase,
+                SizeOfImage = 0x20000,
+                DatabaseInstanceRva = 0x1000,
+                ClubTableOffset = 0x20,
+                ClubTableVecOffset = 0x10,
+                ClubDbTableVtableRva = 0x2100,
+                ClubTypeDescRva = 0x3100,
+                NationTypeDescRva = 0x3200,
+                ClubFinanceTypeDescRva = 0x3300
+            };
+
+            long clubVt = modBase + 0x5000, clubCol = modBase + 0x5100;
+            mem.PutInt32(new IntPtr(clubCol + 0), 1);
+            mem.PutInt32(new IntPtr(clubCol + 12), (int)layout.ClubTypeDescRva);
+            mem.PutInt64(new IntPtr(clubVt - 8), clubCol);
+
+            long natVt = modBase + 0x5200, natCol = modBase + 0x5300;
+            mem.PutInt32(new IntPtr(natCol + 0), 1);
+            mem.PutInt32(new IntPtr(natCol + 12), (int)layout.NationTypeDescRva);
+            mem.PutInt64(new IntPtr(natVt - 8), natCol);
+
+            long finVt = modBase + 0x5400, finCol = modBase + 0x5500;
+            mem.PutInt32(new IntPtr(finCol + 0), 1);
+            mem.PutInt32(new IntPtr(finCol + 12), (int)layout.ClubFinanceTypeDescRva);
+            mem.PutInt64(new IntPtr(finVt - 8), finCol);
+
+            long nextHeap = heap + 0x1000;
+            long Alloc(int size)
+            {
+                long p = nextHeap;
+                nextHeap += (size + 0xF) & ~0xFL;
+                return p;
+            }
+            void WriteSiStr(long ptrSlot, string s)
+            {
+                if (string.IsNullOrEmpty(s)) return;
+                byte[] utf8 = System.Text.Encoding.UTF8.GetBytes(s);
+                long bufBase = Alloc(utf8.Length + 16);
+                mem.PutInt32(new IntPtr(bufBase), 1);
+                mem.PutInt32(new IntPtr(bufBase + 4), utf8.Length);
+                for (int k = 0; k < utf8.Length; k++)
+                    mem.PutByteRaw(new IntPtr(bufBase + 8 + k), utf8[k]);
+                mem.PutByteRaw(new IntPtr(bufBase + 8 + utf8.Length), 0);
+                mem.PutInt64(new IntPtr(ptrSlot), bufBase + 4);
+            }
+
+            // Two nations: Vietnam (UID 145) & Argentina (UID 1649)
+            long natVn = Alloc(0x40);
+            mem.PutInt64(new IntPtr(natVn), natVt);
+            mem.PutInt32(new IntPtr(natVn + 0x08), 10);
+            mem.PutInt32(new IntPtr(natVn + 0x0C), 145);
+
+            long natArg = Alloc(0x40);
+            mem.PutInt64(new IntPtr(natArg), natVt);
+            mem.PutInt32(new IntPtr(natArg + 0x08), 11);
+            mem.PutInt32(new IntPtr(natArg + 0x0C), 1649);
+
+            long MakeClub(int dbIdx, long uid, string fullName, string shortName, long natPtr, bool isFemale, short mainRep, short worldRep, int balance, int tb, int wb, sbyte trn, sbyte yth, sbyte jc, sbyte yr)
+            {
+                long c = Alloc(0x200);
+                mem.PutInt64(new IntPtr(c), clubVt);
+                mem.PutInt32(new IntPtr(c + 0x08), dbIdx);
+                mem.PutInt32(new IntPtr(c + 0x0C), (int)uid);
+                mem.WriteByte(new IntPtr(c + RamPhase3Offsets.ClubGenderByteOffset), (byte)(isFemale ? 1 : 0));
+                WriteSiStr(c + RamPhase4ClauseOffsets.ClubFullNamePtrOffset, fullName);
+                WriteSiStr(c + RamPhase4ClauseOffsets.ClubShortNamePtrOffset, shortName);
+                mem.PutInt64(new IntPtr(c + RamPhase4ClauseOffsets.ClubNationPtrOffset), natPtr);
+                mem.WriteInt16(new IntPtr(c + RamPhase3Offsets.ClubWorldReputationOffset), worldRep);
+
+                if (mainRep > 0)
+                {
+                    long team = Alloc(0x100);
+                    mem.WriteInt16(new IntPtr(team + ExtendedRamFieldRegistry.TeamReputationOffset), mainRep);
+                    long tVec = Alloc(16);
+                    mem.PutInt64(new IntPtr(tVec), team);
+                    mem.PutInt64(new IntPtr(c + ExtendedRamFieldRegistry.EntityTeamsVecBeginOffset), tVec);
+                    mem.PutInt64(new IntPtr(c + ExtendedRamFieldRegistry.EntityTeamsVecEndOffset), tVec + 8);
+                }
+
+                long fin = Alloc(0x900);
+                mem.PutInt64(new IntPtr(fin), finVt);
+                mem.PutInt32(new IntPtr(fin + RamPhase3Offsets.ClubBalanceOffset), balance);
+                mem.PutInt32(new IntPtr(fin + RamPhase3Offsets.ClubTransferBudgetOffset), tb);
+                mem.PutInt32(new IntPtr(fin + RamPhase3Offsets.ClubWageBudgetOffset), wb);
+                mem.PutInt64(new IntPtr(c + ExtendedRamFieldRegistry.ClubFinancePtrOffset), fin);
+
+                long extra = Alloc(0x160);
+                mem.WriteByte(new IntPtr(extra + RamPhase3Offsets.ClubTrainingFacilitiesOffset), (byte)trn);
+                mem.WriteByte(new IntPtr(extra + RamPhase3Offsets.ClubYouthFacilitiesOffset), (byte)yth);
+                mem.WriteByte(new IntPtr(extra + RamPhase3Offsets.ClubJuniorCoachingOffset), (byte)jc);
+                mem.WriteByte(new IntPtr(extra + RamPhase3Offsets.ClubYouthRecruitmentOffset), (byte)yr);
+                mem.PutInt64(new IntPtr(c + ExtendedRamFieldRegistry.ClubExtraPtrOffset), extra);
+                return c;
+            }
+
+            long c0 = MakeClub(0, 8801, "Club Atlético River Plate", "River Plate", natArg, false, 7800, 7700, 30_000_000, 10_000_000, 200_000, 16, 17, 18, 17);
+            long c1 = MakeClub(1, 5601, "Hà Nội FC", "Hà Nội", natVn, false, 4500, 4400, 2_500_000, 800_000, 35_000, 11, 12, 13, 12);
+            long c2 = MakeClub(2, 5602, "Công An Hà Nội", "CAHN", natVn, false, 4900, 4800, 4_200_000, 1_500_000, 50_000, 12, 10, 11, 11);
+            long c3 = MakeClub(3, 5603, "TP.HCM Nữ", "TP.HCM W", natVn, true, 0, 3100, 900_000, 150_000, 12_000, 9, 10, 11, 10);
+
+            long clubTable = heap + 0x100, clubVec = heap + 0x200, clubArr = heap + 0x300;
+            mem.PutInt64(new IntPtr(modBase + layout.DatabaseInstanceRva + layout.ClubTableOffset), clubTable);
+            mem.PutInt64(new IntPtr(clubTable), modBase + layout.ClubDbTableVtableRva);
+            mem.PutInt64(new IntPtr(clubTable + layout.ClubTableVecOffset), clubVec);
+            mem.PutInt64(new IntPtr(clubVec), clubArr);
+            mem.PutInt64(new IntPtr(clubVec + 8), clubArr + 32);
+            mem.PutInt64(new IntPtr(clubArr + 0), c0);
+            mem.PutInt64(new IntPtr(clubArr + 8), c1);
+            mem.PutInt64(new IntPtr(clubArr + 16), c2);
+            mem.PutInt64(new IntPtr(clubArr + 24), c3);
+
+            var engine = new HybridRamEngine(mem);
+            engine.InjectResolvedLayoutForTests(new IntPtr(modBase), layout);
+            int writesBefore = mem.WriteOps;
+
+            // Scan Vietnam (all genders) -> must exclude River Plate (Argentina) & sort by Reputation desc!
+            var vnAll = engine.ScanNationClubsInRam(145, "all", 60);
+            Check(vnAll.Ok && string.IsNullOrEmpty(vnAll.Error), "ScanNationClubsInRam Vietnam succeeds", vnAll.Error);
+            Equal(4, vnAll.ScannedClubs, "ScannedClubs == 4");
+            Equal(3, vnAll.TotalMatched, "Vietnam has 3 total clubs (River Plate excluded)");
+            Equal(2, vnAll.MaleCount, "Vietnam MaleCount == 2");
+            Equal(1, vnAll.FemaleCount, "Vietnam FemaleCount == 1");
+            Equal("Công An Hà Nội", vnAll.Clubs[0].Name, "Highest reputation Vietnam club first (4900)");
+            Equal(4900, vnAll.Clubs[0].Reputation, "Club[0] Reputation from MainTeamPtr == 4900");
+            Equal(4_200_000, vnAll.Clubs[0].Balance ?? 0, "Club[0] Balance hydrated");
+            Equal(12, vnAll.Clubs[0].TrainingFacilities ?? 0, "Club[0] TrainingFacilities hydrated");
+            Equal("Hà Nội FC", vnAll.Clubs[1].Name, "Second Vietnam club is Hà Nội FC (4500)");
+            Equal("TP.HCM Nữ", vnAll.Clubs[2].Name, "Third Vietnam club is TP.HCM Nữ (worldRep fallback 3100)");
+            Equal(true, vnAll.Clubs[2].IsFemale, "Club[2] isFemale == true");
+            Equal(3100, vnAll.Clubs[2].Reputation, "Club[2] Reputation falls back to WorldReputation 3100");
+
+            // Gender filters preserve total maleCount/femaleCount while filtering clubs list
+            var vnMale = engine.ScanNationClubsInRam(145, "male", 60);
+            Equal(2, vnMale.Clubs.Count, "gender=male returns 2 men's clubs");
+            Equal(1, vnMale.FemaleCount, "gender=male still reports femaleCount == 1");
+            var vnFemale = engine.ScanNationClubsInRam(145, "female", 60);
+            Equal(1, vnFemale.Clubs.Count, "gender=female returns 1 women's club");
+            Equal("TP.HCM Nữ", vnFemale.Clubs[0].Name, "gender=female matches TP.HCM Nữ");
+
+            // Limit capping
+            var vnCap = engine.ScanNationClubsInRam(145, "all", 1);
+            Equal(3, vnCap.TotalMatched, "TotalMatched tracks pre-cap count == 3");
+            Equal(1, vnCap.Clubs.Count, "Limit=1 caps returned Clubs to 1");
+
+            // JSON serialization schema check
+            string json = RamPhase4ClauseHelper.SerializeNationClubsJson(vnAll);
+            Check(json.Contains("\"ok\":true")
+                && json.Contains("\"nationUid\":145")
+                && json.Contains("\"maleCount\":2")
+                && json.Contains("\"femaleCount\":1")
+                && json.Contains("\"trainingFacilities\":12")
+                && json.Contains("\"isFemale\":true")
+                && !json.Contains("River Plate"),
+                "SerializeNationClubsJson emits valid schema and excludes foreign clubs", json);
+
+            Equal(writesBefore, mem.WriteOps, "ScanNationClubsInRam performed ZERO RAM writes");
         }
     }
 }

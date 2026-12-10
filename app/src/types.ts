@@ -1768,6 +1768,40 @@ export interface RamReleaseClausesResponse {
   error?: string;
 }
 
+export interface RamNationClubItem {
+  refKey: string;
+  uid: number;
+  dbIndex: number;
+  name: string;
+  shortName: string;
+  nationUid: number;
+  isFemale: boolean;
+  reputation: number;
+  worldReputation: number;
+  balance: number | null;
+  transferBudget: number | null;
+  wageBudget: number | null;
+  trainingFacilities: number | null;
+  youthFacilities: number | null;
+  juniorCoaching: number | null;
+  youthRecruitment: number | null;
+}
+
+export interface RamNationClubsResponse {
+  ok: boolean;
+  source?: string;
+  nationUid: number;
+  gender?: "all" | "male" | "female";
+  elapsedMs?: number;
+  scannedClubs?: number;
+  totalMatched?: number;
+  maleCount?: number;
+  femaleCount?: number;
+  count: number;
+  clubs: RamNationClubItem[];
+  error?: string;
+}
+
 export interface RamPersonContractSnapshot {
   contractKind?: string;
   clubUid?: number;

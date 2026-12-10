@@ -423,14 +423,21 @@ export const ReleaseClauseScannerPanel: React.FC<
               {summary.stealCount.toLocaleString("en-US")}
             </div>
             <div className="text-[11px] ink-secondary tabular-nums">
-              Chênh lệch TB:{" "}
-              <strong className="ink-primary">
-                {summary.avgDiscountPct > 0
-                  ? `-${summary.avgDiscountPct}%`
-                  : summary.avgDiscountPct < 0
-                  ? `+${Math.abs(summary.avgDiscountPct)}%`
-                  : "0%"}
-              </strong>
+              {summary.bargainCount > 0 ? (
+                <>
+                  Tiết kiệm TB nhóm hời:{" "}
+                  <strong className="ink-primary">
+                    {summary.avgBargainDiscountPct > 0
+                      ? `-${summary.avgBargainDiscountPct}%`
+                      : "0%"}
+                  </strong>
+                  {summary.bargainCount > summary.stealCount
+                    ? ` (${summary.bargainCount} kèo)`
+                    : ""}
+                </>
+              ) : (
+                "Chưa có kèo hời trong danh sách lọc"
+              )}
             </div>
           </div>
 

@@ -50,6 +50,7 @@ import type {
   RamEntitySearchResponse,
   RamInjuriesResponse,
   RamLanguagesResponse,
+  RamNationClubsResponse,
   RamPersonIntelResponse,
   RamPersonLanguagesItem,
   RamPersonLanguagesResponse,
@@ -3812,6 +3813,24 @@ export const bridgeApi = {
     const suffix = qs.toString();
     return fetchJson<RamReleaseClausesResponse>(
       suffix ? `/api/ram/release-clauses?${suffix}` : "/api/ram/release-clauses"
+    );
+  },
+
+  getRamNationClubs: async (params: {
+    nationUid: number;
+    gender?: "all" | "male" | "female";
+    limit?: number;
+  }): Promise<RamNationClubsResponse> => {
+    const qs = new URLSearchParams();
+    qs.set("nationUid", String(Math.trunc(params.nationUid)));
+    if (params.gender && params.gender !== "all") {
+      qs.set("gender", params.gender);
+    }
+    if (params.limit !== undefined && Number.isFinite(params.limit) && params.limit > 0) {
+      qs.set("limit", String(Math.trunc(params.limit)));
+    }
+    return fetchJson<RamNationClubsResponse>(
+      `/api/ram/nation/clubs?${qs.toString()}`
     );
   },
 

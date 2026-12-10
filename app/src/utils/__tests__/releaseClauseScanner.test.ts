@@ -112,6 +112,58 @@ describe("releaseClauseScanner — Vietnamese Clause Formatting, Valuation & Fil
       expect(
         formatClauseSummaryVi(
           makeClause({
+            code: "relegation_wage_drop_alt",
+            category: "wage_clause",
+            isReleaseClause: false,
+            value: 0,
+            subValue: 25,
+          }),
+          "£"
+        )
+      ).toBe("Giảm lương khi xuống hạng: -25%");
+
+      expect(
+        formatClauseSummaryVi(
+          makeClause({
+            code: "promotion_wage_rise_alt",
+            category: "wage_clause",
+            isReleaseClause: false,
+            value: 0,
+            subValue: 20,
+          }),
+          "£"
+        )
+      ).toBe("Tăng lương khi thăng hạng: +20%");
+
+      expect(
+        formatClauseSummaryVi(
+          makeClause({
+            code: "ga_landmark_bonus",
+            category: "bonus",
+            isReleaseClause: false,
+            value: 500_000,
+            subValue: 20,
+          }),
+          "£"
+        )
+      ).toBe("Thưởng mốc bàn thắng & kiến tạo: £500K (20 bàn + kiến tạo)");
+
+      expect(
+        formatClauseSummaryVi(
+          makeClause({
+            code: "one_year_ext_avoid_rel",
+            category: "extension",
+            isReleaseClause: false,
+            value: 0,
+            subValue: 15,
+          }),
+          "£"
+        )
+      ).toBe("Gia hạn 1 năm nếu trụ hạng: 15 trận");
+
+      expect(
+        formatClauseSummaryVi(
+          makeClause({
             code: "appearance_bonus",
             category: "bonus",
             isReleaseClause: false,
@@ -541,18 +593,22 @@ describe("releaseClauseScanner — Vietnamese Clause Formatting, Valuation & Fil
       const summary = summarizeReleaseClauses(scored);
       expect(summary.total).toBe(3);
       expect(summary.stealCount).toBe(2);
+      expect(summary.bargainCount).toBe(2);
       expect(summary.wonderkidCount).toBe(2);
       expect(summary.cheapestEliteFee).toBe(9_000_000);
       expect(Number.isFinite(summary.avgDiscountPct)).toBe(true);
+      expect(summary.avgBargainDiscountPct).toBeGreaterThan(35);
     });
 
     it("handles empty list and lists without PA >= 155 players safely", () => {
       expect(summarizeReleaseClauses([])).toEqual({
         total: 0,
         stealCount: 0,
+        bargainCount: 0,
         wonderkidCount: 0,
         cheapestEliteFee: null,
         avgDiscountPct: 0,
+        avgBargainDiscountPct: 0,
       });
 
       const nonElite = filterAndSortReleaseClauses(

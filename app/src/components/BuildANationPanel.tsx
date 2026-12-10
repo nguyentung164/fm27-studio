@@ -215,6 +215,13 @@ export const BuildANationPanel: React.FC<BuildANationPanelProps> = ({
   // Domestic clubs & RAM enrichment state
   const [clubs, setClubs] = useState<BuildANationClubRow[]>([]);
   const [loadingClubs, setLoadingClubs] = useState(false);
+  const [clubGenderFilter, setClubGenderFilter] = useState<"all" | "male" | "female">("male");
+  const [clubScanMeta, setClubScanMeta] = useState<{
+    maleCount: number;
+    femaleCount: number;
+    totalMatched: number;
+    elapsedMs: number | null;
+  }>({ maleCount: 0, femaleCount: 0, totalMatched: 0, elapsedMs: null });
   const [enrichProgress, setEnrichProgress] = useState<{
     done: number;
     total: number;
@@ -397,12 +404,16 @@ export const BuildANationPanel: React.FC<BuildANationPanelProps> = ({
     []
   );
 
-  // Load domestic clubs for a chosen nation
+  // Load domestic clubs for a chosen nation directly via <5ms RAM scan ([CLUB + 0xD8] -> db::NATION*)
   const loadDomesticClubs = useCallback(
-    async (nation: NationEntry) => {
+    async (
+      nation: NationEntry,
+      genderOverride?: "all" | "male" | "female"
+    ) => {
       if (!connected) return;
       const runId = loadRunIdRef.current + 1;
       loadRunIdRef.current = runId;
+      const requestedGender = genderOverride ?? clubGenderFilter;
 
       setLoadingClubs(true);
       setEnrichProgress(null);
@@ -410,39 +421,83 @@ export const BuildANationPanel: React.FC<BuildANationPanelProps> = ({
       setNewgenStats(null);
 
       try {
-        const res = await bridgeApi.scanDatabase({
-          type: "club",
-          start: 0,
-          count: 60,
-          nationality: nation.name,
+        let res = await bridgeApi.getRamNationClubs({
+          nationUid: nation.uid,
+          gender: requestedGender,
+          limit: 60,
         });
         if (loadRunIdRef.current !== runId) return;
 
+        // If default "male" has 0 clubs but nation has women's clubs, auto-switch to "all"
+        if (
+          res.ok &&
+          requestedGender === "male" &&
+          (res.clubs?.length ?? 0) === 0 &&
+          (res.femaleCount ?? 0) > 0
+        ) {
+          setClubGenderFilter("all");
+          res = await bridgeApi.getRamNationClubs({
+            nationUid: nation.uid,
+            gender: "all",
+            limit: 60,
+          });
+          if (loadRunIdRef.current !== runId) return;
+        }
+
+        if (!res.ok) {
+          throw new Error(res.error || "Không thể quét danh sách CLB quốc nội từ RAM");
+        }
+
         const seen = new Set<number>();
         const mapped: BuildANationClubRow[] = [];
-        for (const item of res.items ?? []) {
+        for (const item of res.clubs ?? []) {
           if (!item || !item.uid || seen.has(item.uid)) continue;
           seen.add(item.uid);
           mapped.push({
             refKey: item.refKey,
             uid: item.uid,
-            dbIndex: item.index,
+            dbIndex: item.dbIndex,
             name: item.name,
-            reputation: item.reputation,
-            balance: item.balance,
-            transferBudget: item.transferBudget,
-            loadedRam: false,
+            isFemale: Boolean(item.isFemale),
+            reputation: item.reputation > 0 ? item.reputation : undefined,
+            balance: typeof item.balance === "number" ? item.balance : undefined,
+            transferBudget:
+              typeof item.transferBudget === "number"
+                ? item.transferBudget
+                : undefined,
+            trainingFacilities:
+              typeof item.trainingFacilities === "number" &&
+              item.trainingFacilities > 0
+                ? item.trainingFacilities
+                : undefined,
+            youthFacilities:
+              typeof item.youthFacilities === "number" &&
+              item.youthFacilities > 0
+                ? item.youthFacilities
+                : undefined,
+            juniorCoaching:
+              typeof item.juniorCoaching === "number" && item.juniorCoaching > 0
+                ? item.juniorCoaching
+                : undefined,
+            youthRecruitment:
+              typeof item.youthRecruitment === "number" &&
+              item.youthRecruitment > 0
+                ? item.youthRecruitment
+                : undefined,
+            loadedRam: true,
           });
         }
 
         mapped.sort((a, b) => (b.reputation ?? 0) - (a.reputation ?? 0));
+        setClubScanMeta({
+          maleCount: res.maleCount ?? mapped.filter((c) => !c.isFemale).length,
+          femaleCount: res.femaleCount ?? mapped.filter((c) => c.isFemale).length,
+          totalMatched: res.totalMatched ?? mapped.length,
+          elapsedMs: typeof res.elapsedMs === "number" ? res.elapsedMs : null,
+        });
         setClubs(mapped);
         setSelectedUids(new Set(mapped.map((c) => c.uid)));
         setLoadingClubs(false);
-
-        if (mapped.length > 0) {
-          await enrichClubsRam(mapped, runId);
-        }
       } catch (err) {
         if (loadRunIdRef.current !== runId) return;
         setLoadingClubs(false);
@@ -453,7 +508,7 @@ export const BuildANationPanel: React.FC<BuildANationPanelProps> = ({
         );
       }
     },
-    [connected, enrichClubsRam, onToast]
+    [clubGenderFilter, connected, onToast]
   );
 
   const handleSelectNation = useCallback(
@@ -1479,8 +1534,53 @@ export const BuildANationPanel: React.FC<BuildANationPanelProps> = ({
               {selectedNation ? `— ${selectedNation.name}` : ""}
             </h3>
             <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold surface-elevated ink-secondary tabular-nums">
-              {visibleClubs.length} CLB
+              {visibleClubs.length}
+              {clubScanMeta.totalMatched > clubs.length
+                ? ` / ${clubScanMeta.totalMatched}`
+                : ""}{" "}
+              CLB
             </span>
+            {clubScanMeta.elapsedMs !== null && (
+              <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-emerald-500/14 text-emerald-400 tabular-nums">
+                RAM {clubScanMeta.elapsedMs}ms
+              </span>
+            )}
+            {(clubScanMeta.maleCount > 0 || clubScanMeta.femaleCount > 0) && (
+              <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg surface-well">
+                {(
+                  [
+                    { id: "male", label: `Nam (${clubScanMeta.maleCount})` },
+                    { id: "female", label: `Nữ (${clubScanMeta.femaleCount})` },
+                    {
+                      id: "all",
+                      label: `Tất cả (${clubScanMeta.maleCount + clubScanMeta.femaleCount})`,
+                    },
+                  ] as const
+                ).map((g) => {
+                  const active = clubGenderFilter === g.id;
+                  return (
+                    <button
+                      key={g.id}
+                      type="button"
+                      disabled={loadingClubs}
+                      onClick={() => {
+                        setClubGenderFilter(g.id);
+                        if (selectedNation) {
+                          void loadDomesticClubs(selectedNation, g.id);
+                        }
+                      }}
+                      className={`h-6 px-2 rounded-md text-[10.5px] font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
+                        active
+                          ? "bg-accent-soft text-accent"
+                          : "ink-muted hover:ink-primary"
+                      }`}
+                    >
+                      {g.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             {infraSummary.totalBalance !== 0 && (
               <span className="text-[11px] ink-muted tabular-nums">
                 Tổng quỹ: {formatMoney(infraSummary.totalBalance, currencySymbol)} · Rep TB:{" "}
@@ -1639,16 +1739,29 @@ export const BuildANationPanel: React.FC<BuildANationPanelProps> = ({
                           )}
                         </button>
                       </td>
-                      <td className="py-2 px-2.5 max-w-[230px]">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onOpenEntity(club.refKey, club.name, "club")
-                          }
-                          className="font-semibold ink-primary hover:text-accent transition-colors text-left truncate block max-w-full cursor-pointer"
-                        >
-                          {club.name}
-                        </button>
+                      <td className="py-2 px-2.5 max-w-[240px]">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenEntity(club.refKey, club.name, "club")
+                            }
+                            className="font-semibold ink-primary hover:text-accent transition-colors text-left truncate min-w-0 cursor-pointer"
+                          >
+                            {club.name}
+                          </button>
+                          {club.isFemale && (
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold shrink-0 ${
+                                dark
+                                  ? "bg-pink-500/20 text-pink-300"
+                                  : "bg-pink-500/14 text-pink-700"
+                              }`}
+                            >
+                              Nữ
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-2 px-2.5 text-right tabular-nums ink-secondary">
                         {typeof club.reputation === "number" && club.reputation > 0
