@@ -115,6 +115,9 @@ namespace BridgeTests
             TestExtendedMultiTableRamAndNativeActions();
             TestPhase2ExtendedOffsetsStandsDualNationAndClubTeams();
             TestGamePluginRealPeSelfResolution();
+            TestTableRowVerificationAndLanguageBucket();
+            TestLanguageRamBulkContextualAndGuards();
+            TestRamPhase3InjuriesClubFinancesAndPersonIntel();
 
             Console.WriteLine($"BridgeTests summary: {_passed} passed, {_failed} failed (total {_passed + _failed})");
             if (_failed > 0)
@@ -129,7 +132,10 @@ namespace BridgeTests
 
         private static void TestPluginVersionAndCapabilities()
         {
-            Equal("6.3.3", Plugin.BridgeVersion, "Plugin.BridgeVersion is 6.3.3");
+            Equal("7.1.0", Plugin.BridgeVersion, "Plugin.BridgeVersion is 7.1.0");
+            Check(Plugin.BridgeCapabilities.Contains("ram_injuries"), "Capabilities include ram_injuries");
+            Check(Plugin.BridgeCapabilities.Contains("ram_club_finances"), "Capabilities include ram_club_finances");
+            Check(Plugin.BridgeCapabilities.Contains("ram_person_intel"), "Capabilities include ram_person_intel");
             Check(Plugin.BridgeCapabilities.Contains("multi_write_refresh"), "Capabilities include multi_write_refresh");
             Check(Plugin.BridgeCapabilities.Contains("turbo_write_refresh"), "Capabilities include turbo_write_refresh");
             Check(Plugin.BridgeCapabilities.Contains("hybrid_ram_turbo"), "Capabilities include hybrid_ram_turbo");
@@ -1475,9 +1481,33 @@ namespace BridgeTests
                 WriteRefreshPathHelper.ResolveSilentDropOutcome(1, false, true, "number", "20", "20", "20"),
                 "No-op write (20->20, readback=20) returns Accepted");
             Equal(
-                WriteRefreshPathHelper.SilentDropResolution.Accepted,
+                WriteRefreshPathHelper.SilentDropResolution.Rejected,
                 WriteRefreshPathHelper.ResolveSilentDropOutcome(1, true, true, "number", "0", "20", "0"),
-                "Table cell skipped from silent-drop rejection");
+                "Table cell silent drop on attempt 1 is honestly Rejected");
+            Equal(
+                WriteRefreshPathHelper.SilentDropResolution.Rejected,
+                WriteRefreshPathHelper.ResolveSilentDropOutcome(0, true, true, "number", "0", "20", "0"),
+                "Table cell silent drop on attempt 0 is immediately Rejected (cannot auto-heal in-place)");
+            Equal(
+                WriteRefreshPathHelper.SilentDropResolution.Rejected,
+                WriteRefreshPathHelper.ResolveSilentDropOutcome(0, true, true, "cash", "50000", "100000", "50000"),
+                "Table cell cash silent drop is honestly Rejected");
+            Equal(
+                WriteRefreshPathHelper.SilentDropResolution.Rejected,
+                WriteRefreshPathHelper.ResolveSilentDropOutcome(0, true, true, "boolean", "false", "true", "false"),
+                "Table cell boolean silent drop is honestly Rejected");
+            Equal(
+                WriteRefreshPathHelper.SilentDropResolution.Accepted,
+                WriteRefreshPathHelper.ResolveSilentDropOutcome(0, true, true, "number", "5", "10", "10"),
+                "Table cell accepted numeric write returns Accepted");
+            Equal(
+                WriteRefreshPathHelper.SilentDropResolution.Accepted,
+                WriteRefreshPathHelper.ResolveSilentDropOutcome(0, true, true, "number", "5", "25", "10"),
+                "Table cell clamped numeric write returns Accepted");
+            Equal(
+                WriteRefreshPathHelper.SilentDropResolution.Accepted,
+                WriteRefreshPathHelper.ResolveSilentDropOutcome(0, true, true, "number", "10", "10", "10"),
+                "Table cell no-op numeric write returns Accepted");
             Equal(
                 WriteRefreshPathHelper.SilentDropResolution.Rejected,
                 WriteRefreshPathHelper.ResolveSilentDropOutcome(1, false, true, "cash", "1000000", "50000000", "1000000"),
@@ -3269,6 +3299,26 @@ namespace BridgeTests
                 Equal(0x80, layout.StadiumTableVecOffset, "StadiumTableVecOffset == 0x80");
                 Equal(0x4DE8E78U, layout.StadiumDbTableVtableRva, "StadiumDbTableVtableRva == 0x4DE8E78");
                 Check(layout.StadiumTypeDescRva > 0, "Resolved STADIUM RTTI TD");
+
+                Console.WriteLine($"[PE Language Table] lang=+0x{layout.LanguageTableOffset:X}(vt=0x{layout.LanguageDbTableVtableRva:X}, idxVec=+0x{layout.LanguageTableIndexVecOffset:X}, uidVec=+0x{layout.LanguageTableVecOffset:X}, td=0x{layout.LanguageTypeDescRva:X})");
+                Check(layout.HasLanguageTable, "Real PE resolved DATABASE_TABLE<LANGUAGE>");
+                Equal(0x50, layout.LanguageTableOffset, "LanguageTableOffset == 0x50");
+                Equal(0x60, layout.LanguageTableIndexVecOffset, "LanguageTableIndexVecOffset == 0x60");
+                Equal(0x80, layout.LanguageTableVecOffset, "LanguageTableVecOffset == 0x80");
+                Equal(0x4DE8BD8U, layout.LanguageDbTableVtableRva, "LanguageDbTableVtableRva == 0x4DE8BD8");
+                Check(layout.LanguageTypeDescRva > 0, "Resolved LANGUAGE RTTI TD");
+
+                Console.WriteLine($"[PE Phase 3 Injury Table] injury=+0x{layout.InjuryTableOffset:X}(vt=0x{layout.InjuryDbTableVtableRva:X}, idxVec=+0x{layout.InjuryTableIndexVecOffset:X}, uidVec=+0x{layout.InjuryTableVecOffset:X}, td=0x{layout.InjuryTypeDescRva:X})");
+                Check(layout.HasInjuryTable, "Real PE resolved DATABASE_TABLE<INJURY>");
+                Equal(0x40, layout.InjuryTableOffset, "InjuryTableOffset == 0x40");
+                Equal(0x60, layout.InjuryTableIndexVecOffset, "InjuryTableIndexVecOffset == 0x60");
+                Equal(0x80, layout.InjuryTableVecOffset, "InjuryTableVecOffset == 0x80");
+                Equal(0x4DE8AF8U, layout.InjuryDbTableVtableRva, "InjuryDbTableVtableRva == 0x4DE8AF8");
+                Check(layout.InjuryTypeDescRva > 0, "Resolved INJURY RTTI TD");
+                Check(layout.ContractTypeDescRva > 0, "Resolved CONTRACT RTTI TD");
+                Check(layout.FullContractTypeDescRva > 0, "Resolved FULL_CONTRACT RTTI TD");
+                Check(layout.BasicContractTypeDescRva > 0, "Resolved BASIC_CONTRACT RTTI TD");
+                Check(layout.LoanContractTypeDescRva > 0, "Resolved LOAN_CONTRACT RTTI TD");
             }
         }
 
@@ -4018,6 +4068,903 @@ namespace BridgeTests
             Equal("u21", ClubTeamRamHelper.RefineCategoryFromTeamName("other", "Đội hình U21", false), "RefineCategory maps 'Đội hình U21' -> u21");
             Equal("u19", ClubTeamRamHelper.RefineCategoryFromTeamName("other", "Đội hình U18", false), "RefineCategory maps 'Đội hình U18' -> u19");
             Equal("women", ClubTeamRamHelper.RefineCategoryFromTeamName("u21", "Đội hình U21", true), "Women's club always stays 'women'");
+        }
+
+        private static void TestTableRowVerificationAndLanguageBucket()
+        {
+            // 1. Direct search bucket for Language (search.Languages from FM27 VTA)
+            Check(DbTableTypeHelper.TryGetDirectSearchBucketProp((int)FM.UI.DatabaseTableType.Language, out string langBucket)
+                && langBucket == "Languages",
+                "DatabaseTableType.Language maps to direct search bucket 'Languages'");
+
+            // 2. NeedsTableHandleRefresh detects stale write, disposed/mismatched scope, and multi-tab g_Editor switch
+            Check(!TableOpHelper.NeedsTableHandleRefresh(false, false, false, 42, 42),
+                "Active, clean table handle needs no refresh");
+            Check(TableOpHelper.NeedsTableHandleRefresh(true, false, false, 42, 42),
+                "NeedsWriteRefresh triggers table handle refresh");
+            Check(TableOpHelper.NeedsTableHandleRefresh(false, true, false, 42, 42),
+                "Missing/disposed OwnerScope triggers table handle refresh");
+            Check(TableOpHelper.NeedsTableHandleRefresh(false, false, true, 42, 42),
+                "Mismatched OwnerScope (CommitScope after leaf edit) triggers table handle refresh");
+            Check(TableOpHelper.NeedsTableHandleRefresh(false, false, false, 42, 99),
+                "Inactive g_Editor session (multi-tab switch) triggers table handle refresh");
+            Check(TableOpHelper.NeedsTableHandleRefresh(false, false, false, 0, 0),
+                "Invalid sessionId triggers table handle refresh");
+
+            // 3. EvaluateTableRowMutationOutcome prevents false-positive ok:true when FM27 ignores/rejects mutation
+            Check(TableOpHelper.EvaluateTableRowMutationOutcome("add_record", 1, 2, true, out string err1) && err1 == null,
+                "add_record succeeds when row count increases (1 -> 2)");
+            Check(!TableOpHelper.EvaluateTableRowMutationOutcome("add_record", 1, 1, true, out string err2) && !string.IsNullOrEmpty(err2),
+                "add_record fails honestly when row count stays unchanged (1 -> 1)");
+            Check(!TableOpHelper.EvaluateTableRowMutationOutcome("add_record", 1, 2, false, out string err3) && !string.IsNullOrEmpty(err3),
+                "add_record fails when DatabaseRecordSearchIsValid == false");
+            Check(TableOpHelper.EvaluateTableRowMutationOutcome("add", 0, 1, null, out _),
+                "add succeeds when row count increases (0 -> 1)");
+            Check(!TableOpHelper.EvaluateTableRowMutationOutcome("add", 1, 1, null, out _),
+                "add fails when row count does not increase");
+            Check(TableOpHelper.EvaluateTableRowMutationOutcome("duplicate", 1, 2, null, out _),
+                "duplicate succeeds when row count increases");
+            Check(!TableOpHelper.EvaluateTableRowMutationOutcome("duplicate", 1, 1, null, out _),
+                "duplicate fails when row count does not increase");
+            Check(TableOpHelper.EvaluateTableRowMutationOutcome("delete", 2, 1, null, out _),
+                "delete succeeds when row count decreases");
+            Check(!TableOpHelper.EvaluateTableRowMutationOutcome("delete", 2, 2, null, out _),
+                "delete fails when row count stays unchanged");
+            Check(TableOpHelper.EvaluateTableRowMutationOutcome("clear", 3, 0, null, out _),
+                "clear succeeds when row count drops to 0");
+            Check(!TableOpHelper.EvaluateTableRowMutationOutcome("clear", 3, 3, null, out _),
+                "clear fails when rows remain after clear");
+            Check(TableOpHelper.EvaluateTableRowMutationOutcome("move_up", 2, 2, null, out _),
+                "move_up succeeds with unchanged row count");
+            Check(TableOpHelper.EvaluateTableRowMutationOutcome("sort", 2, 2, null, out _),
+                "sort succeeds with unchanged row count");
+
+            // 4. IsTableDetailUnhydrated detects frame-0 empty row hydration bug
+            Check(TableOpHelper.IsTableDetailUnhydrated(1, 0, 1),
+                "Detects 1 unhydrated empty row");
+            Check(!TableOpHelper.IsTableDetailUnhydrated(1, 1, 0),
+                "Hydrated row is not flagged as unhydrated");
+            Check(!TableOpHelper.IsTableDetailUnhydrated(0, 0, 0),
+                "Empty table (0 rows) is not flagged as unhydrated");
+        }
+
+        private static void TestLanguageRamBulkContextualAndGuards()
+        {
+            // 1. ShouldFireDebouncedRamUiRefresh multi-tab guard
+            Check(BridgeController.ShouldFireDebouncedRamUiRefresh(42, 42), "Active session fires debounced RAM UI refresh");
+            Check(!BridgeController.ShouldFireDebouncedRamUiRefresh(42, 99), "Inactive background session skips debounced RAM UI refresh");
+            Check(!BridgeController.ShouldFireDebouncedRamUiRefresh(0, 0), "Zero sessionId never fires debounced RAM UI refresh");
+            Check(!BridgeController.ShouldFireDebouncedRamUiRefresh(-5, -5), "Negative sessionId never fires debounced RAM UI refresh");
+            Check(!BridgeController.ShouldFireDebouncedRamUiRefresh(42, 0), "Invalidated activeEditorSessionId=0 suppresses debounced refresh");
+
+            // 2. Contextual VTA search bucket resolution (move_club -> ClubsPlayerCanMoveTo, comp_team -> CompsTeamCanPlayIn)
+            Check(DbTableTypeHelper.TryGetContextualSearchBucketProp((int)FM.UI.DatabaseTableType.Club, "move_club", out string moveBucket)
+                && moveBucket == "ClubsPlayerCanMoveTo",
+                "Club + move_club maps to ClubsPlayerCanMoveTo");
+            Check(DbTableTypeHelper.TryGetContextualSearchBucketProp((int)FM.UI.DatabaseTableType.Club, "  MOVE_CLUB ", out string moveBucketTrim)
+                && moveBucketTrim == "ClubsPlayerCanMoveTo",
+                "Club + trimmed uppercase MOVE_CLUB maps to ClubsPlayerCanMoveTo");
+            Check(DbTableTypeHelper.TryGetContextualSearchBucketProp((int)FM.UI.DatabaseTableType.Comp, "comp_team", out string compBucket)
+                && compBucket == "CompsTeamCanPlayIn",
+                "Comp + comp_team maps to CompsTeamCanPlayIn");
+            Check(DbTableTypeHelper.TryGetContextualSearchBucketProp((int)FM.UI.DatabaseTableType.Comp, "COMP_TEAM", out string compBucketUp)
+                && compBucketUp == "CompsTeamCanPlayIn",
+                "Comp + uppercase COMP_TEAM maps to CompsTeamCanPlayIn");
+            Check(!DbTableTypeHelper.TryGetContextualSearchBucketProp((int)FM.UI.DatabaseTableType.Comp, "move_club", out _),
+                "Comp + move_club rejected");
+            Check(!DbTableTypeHelper.TryGetContextualSearchBucketProp((int)FM.UI.DatabaseTableType.Club, "comp_team", out _),
+                "Club + comp_team rejected");
+            Check(!DbTableTypeHelper.TryGetContextualSearchBucketProp((int)FM.UI.DatabaseTableType.Person, "move_club", out _),
+                "Person + move_club rejected");
+            Check(!DbTableTypeHelper.TryGetContextualSearchBucketProp((int)FM.UI.DatabaseTableType.Club, "", out _),
+                "Empty contextMode returns false");
+            Check(!DbTableTypeHelper.TryGetContextualSearchBucketProp((int)FM.UI.DatabaseTableType.Club, "other_mode", out _),
+                "Unknown contextMode returns false");
+
+            // 3. Capabilities & read/write route classification
+            Check(Plugin.BridgeCapabilities.Contains("ram_languages"), "Capabilities include ram_languages");
+            Check(Plugin.BridgeCapabilities.Contains("bulk_add_language"), "Capabilities include bulk_add_language");
+            Check(Plugin.BridgeCapabilities.Contains("contextual_db_search"), "Capabilities include contextual_db_search");
+            Check(BridgeController.IsNativeReadEndpointPath("/api/ram/languages"), "Read gate covers /api/ram/languages");
+            Check(BridgeController.IsNativeReadEndpointPath("/api/ram/person/languages"), "Read gate covers /api/ram/person/languages");
+            Check(!BridgeController.IsNativeReadEndpointPath("/api/bulk/add-language"), "/api/bulk/add-language is NOT a native read endpoint");
+
+            // 4. BulkAddLanguageHelper input parsing & validation
+            Check(BulkAddLanguageHelper.TryParseBulkAddLanguageBody(
+                "{\"refKeys\":\"p_1001_db_0, p_1002_db_1\",\"languageRefKey\":\"dbr_8_7\",\"proficiency\":8}",
+                out var reqCsv, out string csvErr) && csvErr == null,
+                "Parse bulk add-language with CSV refKeys");
+            Equal(2, reqCsv.RefKeys.Count, "CSV refKeys count == 2");
+            Equal("p_1001_db_0", reqCsv.RefKeys[0], "CSV refKeys[0]");
+            Equal("p_1002_db_1", reqCsv.RefKeys[1], "CSV refKeys[1]");
+            Equal("dbr_8_7", reqCsv.LanguageRefKey, "CSV languageRefKey");
+            Equal(7, reqCsv.LanguageDbIndex, "CSV languageDbIndex parsed from dbr_8_7");
+            Equal(8, reqCsv.Proficiency, "CSV proficiency == 8");
+
+            Check(BulkAddLanguageHelper.TryParseBulkAddLanguageBody(
+                "{\"refKeys\":[\"p_1001_db_0\",\"p_1002_db_1\",\"p_1001_db_0\"],\"languageDbIndex\":3}",
+                out var reqArr, out string arrErr) && arrErr == null,
+                "Parse bulk add-language with JSON array refKeys + languageDbIndex");
+            Equal(2, reqArr.RefKeys.Count, "JSON array refKeys deduplicated to 2");
+            Equal("dbr_8_3", reqArr.LanguageRefKey, "Auto-built languageRefKey from languageDbIndex");
+            Equal(3, reqArr.LanguageDbIndex, "languageDbIndex == 3");
+            Equal(10, reqArr.Proficiency, "Default proficiency == 10");
+
+            Check(BulkAddLanguageHelper.TryParseBulkAddLanguageBody(
+                "{\"refKeys\":[\"p_1\"],\"languageDbIndex\":0,\"proficiency\":99}",
+                out var reqClampHi, out _) && reqClampHi.Proficiency == 10,
+                "Proficiency 99 clamped to 10");
+            Check(BulkAddLanguageHelper.TryParseBulkAddLanguageBody(
+                "{\"refKeys\":[\"p_1\"],\"languageDbIndex\":0,\"proficiency\":-3}",
+                out var reqClampLo, out _) && reqClampLo.Proficiency == 1,
+                "Proficiency -3 clamped to 1");
+
+            Check(!BulkAddLanguageHelper.TryParseBulkAddLanguageBody("{\"languageRefKey\":\"dbr_8_7\"}", out _, out _),
+                "Reject missing refKeys");
+            Check(!BulkAddLanguageHelper.TryParseBulkAddLanguageBody("{\"refKeys\":[\"p_1\"]}", out _, out _),
+                "Reject missing languageRefKey and languageDbIndex");
+            Check(!BulkAddLanguageHelper.TryParseBulkAddLanguageBody("{\"refKeys\":[\"p_1\"],\"languageRefKey\":\"dbr_3_7\"}", out _, out _),
+                "Reject non-Language tableType refKey (Club=3)");
+            Check(!BulkAddLanguageHelper.TryParseBulkAddLanguageBody("{\"refKeys\":[\"p_1\"],\"languageDbIndex\":-1}", out _, out _),
+                "Reject negative languageDbIndex");
+            Check(!BulkAddLanguageHelper.TryParseBulkAddLanguageBody("{\"refKeys\":[\"p_1\"],\"languageDbIndex\":1,\"proficiency\":\"abc\"}", out _, out _),
+                "Reject non-integer proficiency");
+
+            var overCapKeys = string.Join(",", Enumerable.Range(1, BulkAddLanguageHelper.MaxPersonsPerRequest + 1).Select(n => $"p_{n}"));
+            Check(!BulkAddLanguageHelper.TryParseBulkAddLanguageBody($"{{\"refKeys\":\"{overCapKeys}\",\"languageDbIndex\":7}}", out _, out _),
+                "Reject bulk add-language exceeding 40-person cap");
+
+            Check(BulkAddLanguageHelper.TryParsePersonLanguagesQuery("p_1001_db_0,p_1002", null, "1003", out var qTargets, out string qErr) && qErr == null,
+                "TryParsePersonLanguagesQuery parses combined refKeys + uids");
+            Equal(3, qTargets.Count, "Query targets count == 3");
+            Equal(1001L, qTargets[0].uid, "Target[0] uid");
+            Equal(0, qTargets[0].dbIndex, "Target[0] dbIndex");
+            Equal(1002L, qTargets[1].uid, "Target[1] uid");
+            Equal(-1, qTargets[1].dbIndex, "Target[1] dbIndex == -1");
+            Equal(1003L, qTargets[2].uid, "Target[2] uid from uids param");
+            Check(!BulkAddLanguageHelper.TryParsePersonLanguagesQuery("", "", "", out _, out _),
+                "TryParsePersonLanguagesQuery rejects empty query");
+
+            // 5. Synthetic RAM memory tests for LanguageRamModule (strictly READ-ONLY)
+            const long modBase = 0x180000000L;
+            const long heap = 0x220000000L;
+            var mem = new SyntheticRamAccessor();
+            mem.Allocate(modBase, 0x10000, readOnly: true);
+            mem.Allocate(heap, 0x30000, readOnly: false);
+
+            var layout = new ResolvedGamePluginLayout
+            {
+                IsValid = true,
+                ImageBase = (ulong)modBase,
+                SizeOfImage = 0x10000,
+                DatabaseInstanceRva = 0x2000,
+                PersonTableOffset = 0x68,
+                PersonTableVecOffset = 0x80,
+                PersonDbTableVtableRva = 0x1000,
+                PlayingDataVtableRva = 0x1100,
+                ActualPlayerTypeDescRva = 0x3000,
+                ActualNonPlayerTypeDescRva = 0x3010,
+                HumanNonPlayerTypeDescRva = 0x3020,
+                PlayerAndNonPlayerTypeDescRva = 0x3030,
+                NationTableOffset = 0x28,
+                NationTableVecOffset = 0x80,
+                NationDbTableVtableRva = 0x1200,
+                NationTypeDescRva = 0x3100,
+                LanguageTableOffset = 0x50,
+                LanguageTableIndexVecOffset = 0x60,
+                LanguageTableVecOffset = 0x80,
+                LanguageDbTableVtableRva = 0x1300,
+                LanguageTypeDescRva = 0x3200
+            };
+
+            void PutSiCoreStr(long fieldSlotAddr, long bufBaseAddr, string val)
+            {
+                byte[] utf8 = System.Text.Encoding.UTF8.GetBytes(val);
+                mem.PutInt32(new IntPtr(bufBaseAddr), 1);
+                mem.PutInt32(new IntPtr(bufBaseAddr + 4), utf8.Length);
+                for (int bi = 0; bi < utf8.Length; bi++)
+                    mem.PutByteRaw(new IntPtr(bufBaseAddr + 8 + bi), utf8[bi]);
+                mem.PutByteRaw(new IntPtr(bufBaseAddr + 8 + utf8.Length), 0);
+                mem.PutInt64(new IntPtr(fieldSlotAddr), bufBaseAddr + 4);
+            }
+
+            // Wire RTTI COL + vtables for LANGUAGE, NATION, ACTUAL_PLAYER
+            long langVt = modBase + 0x4500;
+            long langCol = modBase + 0x4520;
+            mem.PutInt32(new IntPtr(langCol + 0), 1);
+            mem.PutInt32(new IntPtr(langCol + 12), (int)layout.LanguageTypeDescRva);
+            mem.PutInt64(new IntPtr(langVt - 8), langCol);
+
+            long natVt = modBase + 0x4600;
+            long natCol = modBase + 0x4620;
+            mem.PutInt32(new IntPtr(natCol + 0), 1);
+            mem.PutInt32(new IntPtr(natCol + 12), (int)layout.NationTypeDescRva);
+            mem.PutInt64(new IntPtr(natVt - 8), natCol);
+
+            long personVt = modBase + 0x4700;
+            long personCol = modBase + 0x4720;
+            long vbTable = modBase + 0x4800;
+            mem.PutInt32(new IntPtr(personCol + 0), 1);
+            mem.PutInt32(new IntPtr(personCol + 4), 0x288);
+            mem.PutInt32(new IntPtr(personCol + 12), (int)layout.ActualPlayerTypeDescRva);
+            mem.PutInt64(new IntPtr(personVt - 8), personCol);
+            mem.PutInt32(new IntPtr(vbTable + 8), 0x300 - 0x08);
+
+            // Wire 3 LANGUAGE records: 0=English (uid=1000001), 1=Spanish (uid=1000002), 2=French (uid=1000003)
+            long langTablePtr = heap + 0x0100;
+            long langIdxArr = heap + 0x0300;
+            long langUidVecObj = heap + 0x0400;
+            long langUidArr = heap + 0x0500;
+            long[] langRecAddrs = new[] { heap + 0x1000, heap + 0x1100, heap + 0x1200 };
+            string[] langNames = new[] { "English", "Spanish", "French" };
+            int[] langUids = new[] { 1000001, 1000002, 1000003 };
+
+            mem.PutInt64(new IntPtr(modBase + layout.DatabaseInstanceRva + layout.LanguageTableOffset), langTablePtr);
+            mem.PutInt64(new IntPtr(langTablePtr), modBase + layout.LanguageDbTableVtableRva);
+            mem.PutInt64(new IntPtr(langTablePtr + layout.LanguageTableIndexVecOffset), langIdxArr);
+            mem.PutInt64(new IntPtr(langTablePtr + layout.LanguageTableIndexVecOffset + 8), langIdxArr + 24);
+            mem.PutInt64(new IntPtr(langTablePtr + layout.LanguageTableVecOffset), langUidVecObj);
+            mem.PutInt64(new IntPtr(langUidVecObj), langUidArr);
+            mem.PutInt64(new IntPtr(langUidVecObj + 8), langUidArr + 24);
+
+            for (int li = 0; li < 3; li++)
+            {
+                mem.PutInt64(new IntPtr(langRecAddrs[li]), langVt);
+                mem.PutInt32(new IntPtr(langRecAddrs[li] + 0x08), li);
+                mem.PutInt32(new IntPtr(langRecAddrs[li] + 0x0C), langUids[li]);
+                PutSiCoreStr(langRecAddrs[li] + 0x18, heap + 0x1800 + li * 0x80, langNames[li]);
+                mem.PutInt64(new IntPtr(langIdxArr + li * 8), langRecAddrs[li]);
+                mem.PutInt64(new IntPtr(langUidArr + li * 8), langRecAddrs[li]);
+            }
+
+            // Wire synthetic NATION (French fallback language at nation+0x48..+0x50)
+            long natFrance = heap + 0x2000;
+            long natFranceLangArr = heap + 0x2200;
+            mem.PutInt64(new IntPtr(natFrance), natVt);
+            mem.PutInt64(new IntPtr(natFrance + 0x48), natFranceLangArr);
+            mem.PutInt64(new IntPtr(natFrance + 0x50), natFranceLangArr + 8);
+            mem.PutInt64(new IntPtr(natFranceLangArr), langRecAddrs[2]); // French
+
+            // Wire 3 synthetic ACTUAL_PLAYER records in PERSON table
+            long personTablePtr = heap + 0x3000;
+            long personVecObj = heap + 0x3200;
+            long personArr = heap + 0x3300;
+            mem.PutInt64(new IntPtr(modBase + layout.DatabaseInstanceRva + layout.PersonTableOffset), personTablePtr);
+            mem.PutInt64(new IntPtr(personTablePtr), modBase + layout.PersonDbTableVtableRva);
+            mem.PutInt64(new IntPtr(personTablePtr + layout.PersonTableVecOffset), personVecObj);
+            mem.PutInt64(new IntPtr(personVecObj), personArr);
+            mem.PutInt64(new IntPtr(personVecObj + 8), personArr + 24);
+
+            long BuildPlayer(int dbIdx, int uid, long fullObjAddr)
+            {
+                long pSub = fullObjAddr + 0x288;
+                long apSub = fullObjAddr + 0x300;
+                mem.PutInt64(new IntPtr(fullObjAddr + 0x08), vbTable);
+                mem.PutInt64(new IntPtr(fullObjAddr + 0x148), modBase + layout.PlayingDataVtableRva);
+                mem.PutInt64(new IntPtr(pSub), personVt);
+                mem.PutInt32(new IntPtr(pSub + 0x08), dbIdx);
+                mem.PutInt32(new IntPtr(pSub + 0x0C), uid);
+                mem.PutInt16Raw(new IntPtr(apSub + 0x60), 100);
+                mem.PutInt16Raw(new IntPtr(apSub + 0x62), 1998);
+                mem.PutInt16Raw(new IntPtr(apSub + 0x10C), 12);
+                mem.PutInt64(new IntPtr(personArr + dbIdx * 8), pSub);
+                return apSub;
+            }
+
+            // Person 0 (uid=1001): primary=English (0), +0xC8 vec = [Spanish(7), French(0xFF=cannotSpeak), English(6->dedup to 10), NULL ptr, unmapped bad ptr]
+            long ap0 = BuildPlayer(0, 1001, heap + 0x5000);
+            mem.PutByteRaw(new IntPtr(ap0 + 0x64), 0); // primary English
+            long p0PlVec = heap + 0x6000;
+            long p0Pl0 = heap + 0x6100; // Spanish prof=7
+            long p0Pl1 = heap + 0x6120; // French prof=0xFF (cannotSpeak)
+            long p0Pl2 = heap + 0x6140; // English prof=6 (duplicate of primary)
+            mem.PutInt64(new IntPtr(p0Pl0 + 0x00), langRecAddrs[1]);
+            mem.PutByteRaw(new IntPtr(p0Pl0 + 0x08), 7);
+            mem.PutInt64(new IntPtr(p0Pl1 + 0x00), langRecAddrs[2]);
+            mem.PutByteRaw(new IntPtr(p0Pl1 + 0x08), 0xFF);
+            mem.PutInt64(new IntPtr(p0Pl2 + 0x00), langRecAddrs[0]);
+            mem.PutByteRaw(new IntPtr(p0Pl2 + 0x08), 6);
+            mem.PutInt64(new IntPtr(p0PlVec + 0), p0Pl0);
+            mem.PutInt64(new IntPtr(p0PlVec + 8), p0Pl1);
+            mem.PutInt64(new IntPtr(p0PlVec + 16), p0Pl2);
+            mem.PutInt64(new IntPtr(p0PlVec + 24), 0L);              // NULL pointer test
+            mem.PutInt64(new IntPtr(p0PlVec + 32), 0x7FFF00001234L); // Unreadable pointer test
+            mem.PutInt64(new IntPtr(ap0 + 0xC8), p0PlVec);
+            mem.PutInt64(new IntPtr(ap0 + 0xD0), p0PlVec + 40);
+
+            // Person 1 (uid=1002): primary=0xFF -> falls back to Nation (France -> French), empty vector
+            long ap1 = BuildPlayer(1, 1002, heap + 0x7000);
+            mem.PutByteRaw(new IntPtr(ap1 + 0x64), 0xFF);
+            mem.PutInt64(new IntPtr(ap1 + 0x40), natFrance);
+
+            // Person 2 (uid=1003): primary=0xFF, no nation, +0xC8 vec = [Spanish(0xFF cannotSpeak)]
+            long ap2 = BuildPlayer(2, 1003, heap + 0x9000);
+            mem.PutByteRaw(new IntPtr(ap2 + 0x64), 0xFF);
+            long p2PlVec = heap + 0xA000;
+            long p2Pl0 = heap + 0xA100;
+            mem.PutInt64(new IntPtr(p2Pl0 + 0x00), langRecAddrs[1]);
+            mem.PutByteRaw(new IntPtr(p2Pl0 + 0x08), 0xFF);
+            mem.PutInt64(new IntPtr(p2PlVec), p2Pl0);
+            mem.PutInt64(new IntPtr(ap2 + 0xC8), p2PlVec);
+            mem.PutInt64(new IntPtr(ap2 + 0xD0), p2PlVec + 8);
+
+            var engine = new HybridRamEngine(mem);
+            engine.InjectResolvedLayoutForTests(new IntPtr(modBase), layout);
+            int writeOpsBefore = mem.WriteOps;
+
+            // Read full language table
+            Check(engine.TryReadAllLanguagesRam(out var allLangs, out string langErr) && string.IsNullOrEmpty(langErr),
+                "TryReadAllLanguagesRam succeeds on synthetic g_LANGUAGES_TABLE", langErr);
+            Equal(3, allLangs.Count, "All languages count == 3");
+            Equal("English", allLangs[0].Name, "Lang[0] == English");
+            Equal("dbr_8_0", allLangs[0].RefKey, "Lang[0] refKey == dbr_8_0");
+            Equal(1000001L, allLangs[0].Uid, "Lang[0] uid == 1000001");
+            Equal("Spanish", allLangs[1].Name, "Lang[1] == Spanish");
+            Equal("French", allLangs[2].Name, "Lang[2] == French");
+
+            // Read Person 0 languages (dedup + cannotSpeak + bad pointer survival)
+            Check(engine.TryReadPersonLanguagesRam(0, 1001, "p_1001_db_0", out var p0Snap, out string p0Err) && string.IsNullOrEmpty(p0Err),
+                "TryReadPersonLanguagesRam succeeds for Person 0", p0Err);
+            Equal(0, p0Snap.PrimaryLanguageIndex, "Person 0 primaryLanguageIndex == 0");
+            Equal("English", p0Snap.PrimaryLanguageName, "Person 0 primaryLanguageName == English");
+            Equal(3, p0Snap.Languages.Count, "Person 0 deduplicated languages count == 3 (null & bad ptr skipped)");
+            Equal("English", p0Snap.Languages[0].Name, "Person 0 lang[0] is primary English");
+            Equal(10, p0Snap.Languages[0].Proficiency, "Person 0 primary English deduplicated to proficiency 10");
+            Equal(false, p0Snap.Languages[0].CannotSpeak, "Person 0 English cannotSpeak == false");
+            Equal("Spanish", p0Snap.Languages[1].Name, "Person 0 lang[1] is Spanish");
+            Equal(7, p0Snap.Languages[1].Proficiency, "Person 0 Spanish proficiency == 7");
+            Equal(false, p0Snap.Languages[1].CannotSpeak, "Person 0 Spanish cannotSpeak == false");
+            Equal("French", p0Snap.Languages[2].Name, "Person 0 lang[2] is French");
+            Equal(0, p0Snap.Languages[2].Proficiency, "Person 0 French cannotSpeak proficiency == 0");
+            Equal(true, p0Snap.Languages[2].CannotSpeak, "Person 0 French cannotSpeak == true (0xFF)");
+
+            Check(BulkAddLanguageHelper.ShouldSkipAlreadySpoken(p0Snap, 0), "Person 0 already speaks English -> skip");
+            Check(BulkAddLanguageHelper.ShouldSkipAlreadySpoken(p0Snap, 1), "Person 0 already speaks Spanish -> skip");
+            Check(!BulkAddLanguageHelper.ShouldSkipAlreadySpoken(p0Snap, 1, 9), "Person 0 Spanish prof=7 < min=9 -> false");
+            Check(!BulkAddLanguageHelper.ShouldSkipAlreadySpoken(p0Snap, 2), "Person 0 cannotSpeak French (0xFF) -> do NOT skip");
+
+            // Read Person 1 languages (0xFF fallback to Nation -> French)
+            Check(engine.TryReadPersonLanguagesRam(-1, 1002, "p_1002", out var p1Snap, out string p1Err) && string.IsNullOrEmpty(p1Err),
+                "TryReadPersonLanguagesRam resolves Person 1 by UID with nation fallback", p1Err);
+            Equal(2, p1Snap.PrimaryLanguageIndex, "Person 1 fallback primaryLanguageIndex == 2 (French)");
+            Equal("French", p1Snap.PrimaryLanguageName, "Person 1 fallback primaryLanguageName == French");
+            Equal(1, p1Snap.Languages.Count, "Person 1 languages count == 1");
+            Equal(10, p1Snap.Languages[0].Proficiency, "Person 1 French fallback proficiency == 10");
+            Check(BulkAddLanguageHelper.ShouldSkipAlreadySpoken(p1Snap, 2), "Person 1 already speaks fallback French -> skip");
+
+            // Read Person 2 languages (0xFF with no nation + cannotSpeak Spanish)
+            Check(engine.TryReadPersonLanguagesRam(2, 1003, "p_1003_db_2", out var p2Snap, out string p2Err) && string.IsNullOrEmpty(p2Err),
+                "TryReadPersonLanguagesRam resolves Person 2 with no primary language", p2Err);
+            Equal(-1, p2Snap.PrimaryLanguageIndex, "Person 2 primaryLanguageIndex == -1");
+            Equal("", p2Snap.PrimaryLanguageName, "Person 2 primaryLanguageName == empty");
+            Equal(1, p2Snap.Languages.Count, "Person 2 languages count == 1");
+            Equal(true, p2Snap.Languages[0].CannotSpeak, "Person 2 Spanish cannotSpeak == true");
+            Check(!BulkAddLanguageHelper.ShouldSkipAlreadySpoken(p2Snap, 1), "Person 2 cannotSpeak Spanish -> do NOT skip");
+
+            // Batch reader + JSON schema serialization checks
+            var batchTargets = new List<(string refKey, long uid, int dbIndex)>
+            {
+                ("p_1001_db_0", 1001, 0),
+                ("p_1002", 1002, -1),
+                ("p_999999", 999999, -1)
+            };
+            Check(engine.ReadPersonLanguagesBatch(batchTargets, out var batchItems, out _, out string bErr) && string.IsNullOrEmpty(bErr),
+                "ReadPersonLanguagesBatch succeeds for mixed valid/invalid targets");
+            Equal(3, batchItems.Count, "Batch items count == 3");
+            Check(!string.IsNullOrEmpty(batchItems[2].Error), "Missing UID produces per-item error");
+
+            string langsJson = BulkAddLanguageHelper.SerializeLanguagesListJson("ram", allLangs);
+            Check(langsJson.Contains("\"ok\":true") && langsJson.Contains("\"source\":\"ram\"") && langsJson.Contains("\"refKey\":\"dbr_8_0\""),
+                "SerializeLanguagesListJson matches expected schema");
+            string personLangsJson = BulkAddLanguageHelper.SerializePersonLanguagesBatchJson(batchItems, 1);
+            Check(personLangsJson.Contains("\"ok\":true") && personLangsJson.Contains("\"primaryLanguageName\":\"English\"") && personLangsJson.Contains("\"cannotSpeak\":true"),
+                "SerializePersonLanguagesBatchJson matches expected schema");
+            string bulkJson = BulkAddLanguageHelper.SerializeBulkAddLanguageJson(new BulkAddLanguageSummary
+            {
+                Ok = true,
+                LanguageRefKey = "dbr_8_0",
+                LanguageDbIndex = 0,
+                Proficiency = 10,
+                Total = 2,
+                Added = 1,
+                Skipped = 1,
+                Failed = 0,
+                Results = new List<BulkAddLanguageItemResult>
+                {
+                    new BulkAddLanguageItemResult { RefKey = "p_1001_db_0", Name = "", Status = "skipped", Reason = "skippedAlreadySpoken", Error = "" },
+                    new BulkAddLanguageItemResult { RefKey = "p_1002_db_1", Name = "Jean", Status = "added", Reason = "", Error = "" }
+                }
+            });
+            Check(bulkJson.Contains("\"ok\":true") && bulkJson.Contains("\"total\":2") && bulkJson.Contains("\"added\":1") && bulkJson.Contains("\"skipped\":1") && bulkJson.Contains("\"skippedAlreadySpoken\""),
+                "SerializeBulkAddLanguageJson matches expected schema");
+
+            // Confirm strictly READ-ONLY RAM operations (0 writes performed by engine)
+            Equal(writeOpsBefore, mem.WriteOps, "Language RAM reader performed ZERO RAM writes");
+
+            // Corrupted vtable safety check
+            mem.PutInt64(new IntPtr(langTablePtr), modBase + 0x9999);
+            engine.InvalidateLanguageCache();
+            Check(!engine.TryReadAllLanguagesRam(out _, out string vtErr) && vtErr.StartsWith("language_table_vtable_mismatch", StringComparison.Ordinal),
+                "Corrupted language table vtable fails safely without crash");
+        }
+
+        private static void TestRamPhase3InjuriesClubFinancesAndPersonIntel()
+        {
+            // 1. Route classification & date helper
+            Check(BridgeController.IsNativeReadEndpointPath("/api/ram/injuries"), "Read gate covers /api/ram/injuries");
+            Check(BridgeController.IsNativeReadEndpointPath("/api/ram/club/finances"), "Read gate covers /api/ram/club/finances");
+            Check(BridgeController.IsNativeReadEndpointPath("/api/ram/person/intel"), "Read gate covers /api/ram/person/intel");
+
+            Equal("2028-01-01", RamPhase3Helper.FormatGameDateIso(2028, 0), "GameDate day 0 -> Jan 1");
+            Equal("2028-12-31", RamPhase3Helper.FormatGameDateIso(2028, 365), "GameDate leap-year day 365 -> Dec 31");
+            Equal("2027-12-31", RamPhase3Helper.FormatGameDateIso(2027, 365), "GameDate non-leap day 365 clamped -> Dec 31");
+            Equal("", RamPhase3Helper.FormatGameDateIso(0, 10), "GameDate year 0 -> empty");
+            Equal("", RamPhase3Helper.FormatGameDateIso(2028, 500), "GameDate day 500 -> empty");
+
+            // 2. Synthetic RAM environment for Phase 3 (strictly READ-ONLY)
+            const long modBase = 0x180000000L;
+            const long heap = 0x260000000L;
+            var mem = new SyntheticRamAccessor();
+            mem.Allocate(modBase, 0x10000, readOnly: true);
+            mem.Allocate(heap, 0x60000, readOnly: false);
+
+            var layout = new ResolvedGamePluginLayout
+            {
+                IsValid = true,
+                ImageBase = (ulong)modBase,
+                SizeOfImage = 0x10000,
+                DatabaseInstanceRva = 0x2000,
+                PersonTableOffset = 0x68,
+                PersonTableVecOffset = 0x80,
+                PersonDbTableVtableRva = 0x1000,
+                PlayingDataVtableRva = 0x1100,
+                ActualPlayerTypeDescRva = 0x3000,
+                ActualNonPlayerTypeDescRva = 0x3010,
+                HumanNonPlayerTypeDescRva = 0x3020,
+                PlayerAndNonPlayerTypeDescRva = 0x3030,
+                ClubTableOffset = 0x10,
+                ClubTableVecOffset = 0x80,
+                ClubDbTableVtableRva = 0x1180,
+                ClubTypeDescRva = 0x3080,
+                ClubFinanceTypeDescRva = 0x3090,
+                NationTableOffset = 0x28,
+                NationTableVecOffset = 0x80,
+                NationDbTableVtableRva = 0x1200,
+                NationTypeDescRva = 0x3100,
+                LanguageTableOffset = 0x50,
+                LanguageTableIndexVecOffset = 0x60,
+                LanguageTableVecOffset = 0x80,
+                LanguageDbTableVtableRva = 0x1300,
+                LanguageTypeDescRva = 0x3200,
+                InjuryTableOffset = 0x40,
+                InjuryTableIndexVecOffset = 0x60,
+                InjuryTableVecOffset = 0x80,
+                InjuryDbTableVtableRva = 0x1400,
+                InjuryTypeDescRva = 0x3300,
+                ContractTypeDescRva = 0x3400,
+                FullContractTypeDescRva = 0x3410,
+                BasicContractTypeDescRva = 0x3420,
+                LoanContractTypeDescRva = 0x3430
+            };
+
+            void PutSiCoreStr(long fieldSlotAddr, long bufBaseAddr, string val)
+            {
+                byte[] utf8 = System.Text.Encoding.UTF8.GetBytes(val);
+                mem.PutInt32(new IntPtr(bufBaseAddr), 1);
+                mem.PutInt32(new IntPtr(bufBaseAddr + 4), utf8.Length);
+                for (int bi = 0; bi < utf8.Length; bi++)
+                    mem.PutByteRaw(new IntPtr(bufBaseAddr + 8 + bi), utf8[bi]);
+                mem.PutByteRaw(new IntPtr(bufBaseAddr + 8 + utf8.Length), 0);
+                mem.PutInt64(new IntPtr(fieldSlotAddr), bufBaseAddr + 4);
+            }
+
+            long WireRttiVtable(long vtOff, long colOff, uint tdRva, int subObjOffset = 0)
+            {
+                long vt = modBase + vtOff;
+                long col = modBase + colOff;
+                mem.PutInt32(new IntPtr(col + 0), 1);
+                mem.PutInt32(new IntPtr(col + 4), subObjOffset);
+                mem.PutInt32(new IntPtr(col + 12), (int)tdRva);
+                mem.PutInt64(new IntPtr(vt - 8), col);
+                return vt;
+            }
+
+            long injVt = WireRttiVtable(0x4100, 0x4120, layout.InjuryTypeDescRva);
+            long langVt = WireRttiVtable(0x4200, 0x4220, layout.LanguageTypeDescRva);
+            long clubVt = WireRttiVtable(0x4300, 0x4320, layout.ClubTypeDescRva);
+            long clubFinVt = WireRttiVtable(0x4400, 0x4420, layout.ClubFinanceTypeDescRva);
+            long natVt = WireRttiVtable(0x4500, 0x4520, layout.NationTypeDescRva);
+            long personVt = WireRttiVtable(0x4600, 0x4620, layout.ActualPlayerTypeDescRva, subObjOffset: 0x288);
+            long fullConVt = WireRttiVtable(0x4700, 0x4720, layout.FullContractTypeDescRva);
+            long loanConVt = WireRttiVtable(0x4800, 0x4820, layout.LoanContractTypeDescRva);
+            long bogusVt = WireRttiVtable(0x4900, 0x4920, 0x9999U);
+
+            long vbTable = modBase + 0x4A00;
+            mem.PutInt32(new IntPtr(vbTable + 8), 0x300 - 0x08);
+
+            // ---- A. Wire synthetic DATABASE_TABLE<INJURY> (3 slots: 0=Pulled Hamstring, 1=Deleted 0xFE, 2=Torn ACL, 3=Bad RTTI, 4=NULL) ----
+            long injTablePtr = heap + 0x0100;
+            long injIdxArr = heap + 0x0300;
+            long injRec0 = heap + 0x0500;
+            long injRec1 = heap + 0x0600;
+            long injRec2 = heap + 0x0700;
+            long injRecBad = heap + 0x0800;
+
+            mem.PutInt64(new IntPtr(modBase + layout.DatabaseInstanceRva + layout.InjuryTableOffset), injTablePtr);
+            mem.PutInt64(new IntPtr(injTablePtr), modBase + layout.InjuryDbTableVtableRva);
+            mem.PutInt64(new IntPtr(injTablePtr + layout.InjuryTableIndexVecOffset), injIdxArr);
+            mem.PutInt64(new IntPtr(injTablePtr + layout.InjuryTableIndexVecOffset + 8), injIdxArr + 40);
+
+            // Injury 0: Pulled Hamstring (min=14, extra=10 => max=24, recurring=true, contagious=false)
+            mem.PutInt64(new IntPtr(injRec0), injVt);
+            mem.PutInt32(new IntPtr(injRec0 + 0x08), 0);
+            mem.PutInt32(new IntPtr(injRec0 + 0x0C), 500001);
+            PutSiCoreStr(injRec0 + 0x18, heap + 0x0A00, "Pulled Hamstring");
+            PutSiCoreStr(injRec0 + 0x20, heap + 0x0A80, "a pulled hamstring");
+            mem.PutInt16Raw(new IntPtr(injRec0 + 0x38), 14);
+            mem.PutInt16Raw(new IntPtr(injRec0 + 0x3A), 10);
+            mem.PutByteRaw(new IntPtr(injRec0 + 0x64), 2);
+            mem.PutByteRaw(new IntPtr(injRec0 + 0x65), 3);
+            mem.PutByteRaw(new IntPtr(injRec0 + 0x6B), 0);
+            mem.PutByteRaw(new IntPtr(injRec0 + 0x6C), 4);
+            mem.PutByteRaw(new IntPtr(injRec0 + 0x71), 1);
+
+            // Injury 1: Deleted sentinel (category = 0xFE -> must be skipped!)
+            mem.PutInt64(new IntPtr(injRec1), injVt);
+            mem.PutInt32(new IntPtr(injRec1 + 0x08), 1);
+            mem.PutInt32(new IntPtr(injRec1 + 0x0C), 500002);
+            PutSiCoreStr(injRec1 + 0x18, heap + 0x0B00, "Deleted Injury");
+            mem.PutByteRaw(new IntPtr(injRec1 + 0x64), 0xFE);
+
+            // Injury 2: Viral Infection (min=5, extra=3 => max=8, contagious=true)
+            mem.PutInt64(new IntPtr(injRec2), injVt);
+            mem.PutInt32(new IntPtr(injRec2 + 0x08), 2);
+            mem.PutInt32(new IntPtr(injRec2 + 0x0C), 500003);
+            PutSiCoreStr(injRec2 + 0x18, heap + 0x0B80, "Viral Infection");
+            mem.PutInt16Raw(new IntPtr(injRec2 + 0x38), 5);
+            mem.PutInt16Raw(new IntPtr(injRec2 + 0x3A), 3);
+            mem.PutByteRaw(new IntPtr(injRec2 + 0x64), 1);
+            mem.PutByteRaw(new IntPtr(injRec2 + 0x65), 2);
+            mem.PutByteRaw(new IntPtr(injRec2 + 0x6B), 1);
+            mem.PutByteRaw(new IntPtr(injRec2 + 0x6C), 2);
+            mem.PutByteRaw(new IntPtr(injRec2 + 0x71), 0);
+
+            // Injury 3: Wrong RTTI vtable -> must be skipped!
+            mem.PutInt64(new IntPtr(injRecBad), bogusVt);
+            mem.PutInt32(new IntPtr(injRecBad + 0x08), 3);
+            mem.PutInt32(new IntPtr(injRecBad + 0x0C), 500004);
+            PutSiCoreStr(injRecBad + 0x18, heap + 0x0C00, "Corrupt Entry");
+
+            mem.PutInt64(new IntPtr(injIdxArr + 0), injRec0);
+            mem.PutInt64(new IntPtr(injIdxArr + 8), injRec1);
+            mem.PutInt64(new IntPtr(injIdxArr + 16), injRec2);
+            mem.PutInt64(new IntPtr(injIdxArr + 24), injRecBad);
+            mem.PutInt64(new IntPtr(injIdxArr + 32), 0L);
+
+            // ---- B. Wire synthetic CLUB + CLUB_FINANCE + CLUB_EXTRA + ATTENDANCE + MAIN TEAM ----
+            long clubTablePtr = heap + 0x2000;
+            long clubVecObj = heap + 0x2100;
+            long clubArr = heap + 0x2200;
+            long club0 = heap + 0x3000;
+            long clubFin = heap + 0x4000;
+            long clubExtra = heap + 0x5000;
+            long clubAtt = heap + 0x5500;
+            long clubTeamsArr = heap + 0x5600;
+            long mainTeam = heap + 0x5700;
+
+            mem.PutInt64(new IntPtr(modBase + layout.DatabaseInstanceRva + layout.ClubTableOffset), clubTablePtr);
+            mem.PutInt64(new IntPtr(clubTablePtr), modBase + layout.ClubDbTableVtableRva);
+            mem.PutInt64(new IntPtr(clubTablePtr + layout.ClubTableVecOffset), clubVecObj);
+            mem.PutInt64(new IntPtr(clubVecObj), clubArr);
+            mem.PutInt64(new IntPtr(clubVecObj + 8), clubArr + 8);
+            mem.PutInt64(new IntPtr(clubArr), club0);
+
+            mem.PutInt64(new IntPtr(club0), clubVt);
+            mem.PutInt32(new IntPtr(club0 + 0x08), 0);
+            mem.PutInt32(new IntPtr(club0 + 0x0C), 680);
+            mem.PutInt64(new IntPtr(club0 + 0x18), clubTeamsArr);
+            mem.PutInt64(new IntPtr(club0 + 0x20), clubTeamsArr + 8);
+            mem.PutInt64(new IntPtr(club0 + 0xB0), clubAtt);
+            mem.PutInt64(new IntPtr(club0 + 0x100), clubExtra);
+            mem.PutInt64(new IntPtr(club0 + 0x150), clubFin);
+            mem.PutInt16Raw(new IntPtr(club0 + 0x166), 9400); // worldReputation
+
+            mem.PutInt64(new IntPtr(clubTeamsArr), mainTeam);
+            mem.PutInt16Raw(new IntPtr(mainTeam + 0xA8), 9250); // reputation
+
+            // CLUB_FINANCE fields
+            mem.PutInt64(new IntPtr(clubFin), clubFinVt);
+            mem.PutInt32(new IntPtr(clubFin + 0x0C), 125_000_000); // balance
+            mem.PutInt32(new IntPtr(clubFin + 0x10), Float32CodecHelper.FloatToInt32Bits(54.5f)); // avgTicketPrice
+            mem.PutInt32(new IntPtr(clubFin + 0x14), Float32CodecHelper.FloatToInt32Bits(890.25f)); // avgSeasonTicketPrice
+            mem.PutByteRaw(new IntPtr(clubFin + 0x30), 0); // transferEmbargoType
+            mem.PutByteRaw(new IntPtr(clubFin + 0x33), 0x02); // inAdministration = true
+            mem.PutByteRaw(new IntPtr(clubFin + 0x34), 2); // sugarDaddy = 2
+            mem.PutInt32(new IntPtr(clubFin + 0x7C4), 85_000_000); // transferBudget
+            mem.PutInt32(new IntPtr(clubFin + 0x808), 4_200_000); // wageBudget
+            mem.PutByteRaw(new IntPtr(clubFin + 0x8AD), 18); // corporateFacilities
+
+            // CLUB_EXTRA fields
+            mem.PutInt32(new IntPtr(clubExtra + 0xC0), 53000); // seasonTicketHolders
+            mem.PutInt32(new IntPtr(clubExtra + 0xF8), 82_000_000); // socialMediaFollowers
+            mem.PutByteRaw(new IntPtr(clubExtra + 0x120), 20); // trainingFacilities
+            mem.PutByteRaw(new IntPtr(clubExtra + 0x121), 17); // clubMorale
+            mem.PutByteRaw(new IntPtr(clubExtra + 0x126), 16); // youthImportance
+            mem.PutByteRaw(new IntPtr(clubExtra + 0x12B), 19); // youthFacilities
+            mem.PutByteRaw(new IntPtr(clubExtra + 0x12C), 18); // juniorCoaching
+            mem.PutByteRaw(new IntPtr(clubExtra + 0x12D), 17); // youthRecruitment
+
+            // CLUB_ATTENDANCE fields
+            mem.PutInt32(new IntPtr(clubAtt + 0x68), 73200);
+            mem.PutInt32(new IntPtr(clubAtt + 0x6C), 68000);
+            mem.PutInt32(new IntPtr(clubAtt + 0x70), 74879);
+
+            // ---- C. Wire synthetic LANGUAGE + NATION + PERSON (with FullContract, LoanContract, Relationships) ----
+            long langTablePtr = heap + 0x7000;
+            long langIdxArr = heap + 0x7100;
+            long langRec0 = heap + 0x7200;
+            mem.PutInt64(new IntPtr(modBase + layout.DatabaseInstanceRva + layout.LanguageTableOffset), langTablePtr);
+            mem.PutInt64(new IntPtr(langTablePtr), modBase + layout.LanguageDbTableVtableRva);
+            mem.PutInt64(new IntPtr(langTablePtr + layout.LanguageTableIndexVecOffset), langIdxArr);
+            mem.PutInt64(new IntPtr(langTablePtr + layout.LanguageTableIndexVecOffset + 8), langIdxArr + 8);
+            mem.PutInt64(new IntPtr(langIdxArr), langRec0);
+            mem.PutInt64(new IntPtr(langRec0), langVt);
+            mem.PutInt32(new IntPtr(langRec0 + 0x08), 0);
+            mem.PutInt32(new IntPtr(langRec0 + 0x0C), 1000001);
+            PutSiCoreStr(langRec0 + 0x18, heap + 0x7300, "English");
+
+            long nat0 = heap + 0x8000;
+            mem.PutInt64(new IntPtr(nat0), natVt);
+            mem.PutInt32(new IntPtr(nat0 + 0x08), 5);
+            mem.PutInt32(new IntPtr(nat0 + 0x0C), 765);
+
+            long personTablePtr = heap + 0x9000;
+            long personVecObj = heap + 0x9100;
+            long personArr = heap + 0x9200;
+            long fullPlayer = heap + 0xA000;
+            long pSub = fullPlayer + 0x288;
+            long apSub = fullPlayer + 0x300;
+            long mainContract = heap + 0xB000;
+            long secContract = heap + 0xB200;
+            long relVecObj = heap + 0xB400;
+            long relArr = heap + 0xB500;
+
+            mem.PutInt64(new IntPtr(modBase + layout.DatabaseInstanceRva + layout.PersonTableOffset), personTablePtr);
+            mem.PutInt64(new IntPtr(personTablePtr), modBase + layout.PersonDbTableVtableRva);
+            mem.PutInt64(new IntPtr(personTablePtr + layout.PersonTableVecOffset), personVecObj);
+            mem.PutInt64(new IntPtr(personVecObj), personArr);
+            mem.PutInt64(new IntPtr(personVecObj + 8), personArr + 8);
+            mem.PutInt64(new IntPtr(personArr), pSub);
+
+            // ACTUAL_PLAYER fields
+            mem.PutInt64(new IntPtr(fullPlayer + 0x08), vbTable);
+            mem.PutInt64(new IntPtr(fullPlayer + 0x148), modBase + layout.PlayingDataVtableRva);
+            mem.PutByteRaw(new IntPtr(fullPlayer + 0x278), 0x80); // PlayerScaled = true (< 0 as sbyte)
+            mem.PutByteRaw(new IntPtr(fullPlayer + 0x150 + 56), 55); // dirtiness = 11
+            mem.PutByteRaw(new IntPtr(fullPlayer + 0x150 + 59), 80); // consistency = 16
+            mem.PutByteRaw(new IntPtr(fullPlayer + 0x150 + 62), 85); // importantMatches = 17
+            mem.PutByteRaw(new IntPtr(fullPlayer + 0x150 + 63), 30); // injuryProneness = 6
+            mem.PutByteRaw(new IntPtr(fullPlayer + 0x150 + 64), 70); // versatility = 14
+            mem.PutInt16Raw(new IntPtr(fullPlayer + 0x22E), 184); // height
+            mem.PutInt16Raw(new IntPtr(fullPlayer + 0x258), 9600); // sharpness
+            mem.PutInt16Raw(new IntPtr(fullPlayer + 0x25A), 120); // fatigue
+            mem.PutInt16Raw(new IntPtr(fullPlayer + 0x25C), 9800); // condition
+            mem.PutInt16Raw(new IntPtr(fullPlayer + 0x25E), 8400); // homeRep
+            mem.PutInt16Raw(new IntPtr(fullPlayer + 0x260), 8700); // currentRep
+            mem.PutInt16Raw(new IntPtr(fullPlayer + 0x262), 8200); // worldRep
+            mem.PutInt16Raw(new IntPtr(fullPlayer + 0x264), 172); // CA
+            mem.PutInt16Raw(new IntPtr(fullPlayer + 0x266), 188); // PA
+            mem.PutByteRaw(new IntPtr(fullPlayer + 0x26C), 19); // morale
+
+            // PERSON fields
+            mem.PutInt64(new IntPtr(pSub), personVt);
+            mem.PutInt32(new IntPtr(pSub + 0x08), 0);
+            mem.PutInt32(new IntPtr(pSub + 0x0C), 20001234);
+            mem.PutByteRaw(new IntPtr(pSub + 0x18), ExtendedRamFieldRegistry.PersonNewgenBitMask); // isNewgen = true
+            mem.PutByteRaw(new IntPtr(pSub + 0x70), 15); // adaptability
+            mem.PutByteRaw(new IntPtr(pSub + 0x71), 18); // ambition
+            mem.PutByteRaw(new IntPtr(pSub + 0x72), 14); // loyalty
+            mem.PutByteRaw(new IntPtr(pSub + 0x73), 16); // pressure
+            mem.PutByteRaw(new IntPtr(pSub + 0x74), 19); // professionalism
+            mem.PutByteRaw(new IntPtr(pSub + 0x75), 13); // sportsmanship
+            mem.PutByteRaw(new IntPtr(pSub + 0x76), 12); // temperament
+            mem.PutByteRaw(new IntPtr(pSub + 0x77), 5);  // controversy
+
+            // ACTUAL_PERSON subobject
+            mem.PutInt64(new IntPtr(apSub + 0x50), relVecObj);
+            mem.PutInt16Raw(new IntPtr(apSub + 0x60), 15);   // Jan 16
+            mem.PutInt16Raw(new IntPtr(apSub + 0x62), 2004); // 2004-01-16
+            mem.PutByteRaw(new IntPtr(apSub + 0x64), 0);     // English primary
+            mem.PutInt64(new IntPtr(apSub + 0x80), mainContract);
+            mem.PutInt64(new IntPtr(apSub + 0x88), secContract);
+            mem.PutInt16Raw(new IntPtr(apSub + 0x10C), 24);  // intlCaps
+            mem.PutInt16Raw(new IntPtr(apSub + 0x10E), 9);   // intlGoals
+            mem.PutByteRaw(new IntPtr(apSub + 0x110), 11);   // u21Caps
+            mem.PutByteRaw(new IntPtr(apSub + 0x111), 4);    // u21Goals
+
+            // FULL_CONTRACT at mainContract
+            mem.PutInt64(new IntPtr(mainContract), fullConVt);
+            mem.PutInt64(new IntPtr(mainContract + 0x10), club0);
+            mem.PutInt32(new IntPtr(mainContract + 0x20), 250_000); // £250k/wk -> £13M/yr
+            mem.PutByteRaw(new IntPtr(mainContract + 0x2B), 0x00);  // not rolling
+            mem.PutInt16Raw(new IntPtr(mainContract + 0x44), 182);  // start day
+            mem.PutInt16Raw(new IntPtr(mainContract + 0x46), 2025);
+            mem.PutInt16Raw(new IntPtr(mainContract + 0x48), 180);  // expiry day
+            mem.PutInt16Raw(new IntPtr(mainContract + 0x4A), 2030);
+            mem.PutByteRaw(new IntPtr(mainContract + 0x58), 1);     // transferType
+            mem.PutByteRaw(new IntPtr(mainContract + 0x5D), 10);    // squadNumber #10
+            mem.PutInt64(new IntPtr(mainContract + 0x68), heap + 0xC000);
+            mem.PutInt64(new IntPtr(mainContract + 0x70), heap + 0xC000 + 24); // 3 bonuses (3*8)
+            mem.PutInt64(new IntPtr(mainContract + 0x80), heap + 0xC100);
+            mem.PutInt64(new IntPtr(mainContract + 0x88), heap + 0xC100 + 64); // 2 clauses (2*32)
+            mem.PutByteRaw(new IntPtr(mainContract + 0xC2), 1);     // job
+            mem.PutByteRaw(new IntPtr(mainContract + 0xC4), 2);     // squadStatus
+
+            // LOAN_CONTRACT at secContract
+            mem.PutInt64(new IntPtr(secContract), loanConVt);
+            mem.PutInt64(new IntPtr(secContract + 0x10), club0);
+            mem.PutInt32(new IntPtr(secContract + 0x20), 50_000);
+            mem.PutByteRaw(new IntPtr(secContract + 0x2B), 0x08);   // rolling flag
+            mem.PutInt16Raw(new IntPtr(secContract + 0x48), 150);
+            mem.PutInt16Raw(new IntPtr(secContract + 0x4A), 2027);
+            mem.PutByteRaw(new IntPtr(secContract + 0x5D), 0xFF);   // unset squad number
+
+            // Relationships vector: [0]=Club (club0), [1]=Nation (nat0), [2]=Unreadable pointer (must survive safely!)
+            mem.PutInt64(new IntPtr(relVecObj), relArr);
+            mem.PutInt64(new IntPtr(relVecObj + 8), relArr + 48); // 3 * 16 bytes
+            mem.PutInt64(new IntPtr(relArr + 0x00), club0);
+            mem.PutByteRaw(new IntPtr(relArr + 0x0A), 2);
+            mem.PutByteRaw(new IntPtr(relArr + 0x0B), 9);
+            mem.PutInt64(new IntPtr(relArr + 0x10), nat0);
+            mem.PutByteRaw(new IntPtr(relArr + 0x1A), 8);
+            mem.PutByteRaw(new IntPtr(relArr + 0x1B), 5);
+            mem.PutInt64(new IntPtr(relArr + 0x20), 0x7FFF00009999L); // unmapped bad ptr
+            mem.PutByteRaw(new IntPtr(relArr + 0x2A), 1);
+            mem.PutByteRaw(new IntPtr(relArr + 0x2B), 4);
+
+            var engine = new HybridRamEngine(mem);
+            engine.InjectResolvedLayoutForTests(new IntPtr(modBase), layout);
+            int writesBefore = mem.WriteOps;
+
+            // ---- Verify BuildExtendedTablesStatusJson includes "injury" ----
+            string statusJson = engine.BuildExtendedTablesStatusJson();
+            Check(statusJson.Contains("\"injury\":{\"ready\":true,\"count\":5"), "Tables status exposes injury table metadata", statusJson);
+
+            // ---- Verify TryReadAllInjuriesRam ----
+            Check(engine.TryReadAllInjuriesRam(out var injuries, out string injErr) && string.IsNullOrEmpty(injErr),
+                "TryReadAllInjuriesRam succeeds", injErr);
+            Equal(2, injuries.Count, "Injury list skips deleted (0xFE), bad RTTI, and NULL entries (2 valid remain)");
+            Equal(0, injuries[0].DbIndex, "Injury[0] dbIndex == 0");
+            Equal(500001L, injuries[0].Uid, "Injury[0] uid == 500001");
+            Equal("Pulled Hamstring", injuries[0].Name, "Injury[0] name");
+            Equal("a pulled hamstring", injuries[0].ShortName, "Injury[0] shortName");
+            Equal(14, injuries[0].MinDays, "Injury[0] minDays == 14");
+            Equal(10, injuries[0].ExtraDays, "Injury[0] extraDays == 10");
+            Equal(24, injuries[0].MaxDays, "Injury[0] maxDays == 24");
+            Equal(4, injuries[0].Severity, "Injury[0] severity == 4");
+            Equal(true, injuries[0].IsRecurring, "Injury[0] isRecurring == true");
+            Equal(false, injuries[0].Contagious, "Injury[0] contagious == false");
+            Equal("dbr_6_0", injuries[0].RefKey, "Injury[0] refKey == dbr_6_0");
+            Equal("Viral Infection", injuries[1].Name, "Injury[1] name");
+            Equal(true, injuries[1].Contagious, "Injury[1] contagious == true");
+            Equal("dbr_6_2", injuries[1].RefKey, "Injury[1] refKey == dbr_6_2");
+
+            string injJson = RamPhase3Helper.SerializeInjuriesJson(injuries, 1);
+            Check(injJson.Contains("\"ok\":true") && injJson.Contains("\"source\":\"ram\"") && injJson.Contains("\"count\":2")
+                && injJson.Contains("\"refKey\":\"dbr_6_0\"") && injJson.Contains("\"minDays\":14") && injJson.Contains("\"maxDays\":24"),
+                "SerializeInjuriesJson matches expected schema");
+
+            // ---- Verify TryReadClubFinancesSnapshotRam ----
+            Check(engine.TryReadClubFinancesSnapshotRam(680, 0, out var clubSnap, out string cfErr) && string.IsNullOrEmpty(cfErr),
+                "TryReadClubFinancesSnapshotRam succeeds", cfErr);
+            Equal(680L, clubSnap.ClubUid, "Club finances clubUid == 680");
+            Equal(0, clubSnap.ClubDbIndex, "Club finances clubDbIndex == 0");
+            Equal(125_000_000, clubSnap.Balance ?? 0, "Club balance");
+            Equal(85_000_000, clubSnap.TransferBudget ?? 0, "Club transferBudget");
+            Equal(4_200_000, clubSnap.WageBudget ?? 0, "Club wageBudget");
+            Equal(2, clubSnap.SugarDaddy ?? -1, "Club sugarDaddy");
+            Equal(0, clubSnap.TransferEmbargoType ?? -1, "Club transferEmbargoType");
+            Equal(true, clubSnap.InAdministration ?? false, "Club inAdministration");
+            Check(clubSnap.AvgTicketPrice.HasValue && Math.Abs(clubSnap.AvgTicketPrice.Value - 54.5f) < 0.01f, "Club avgTicketPrice == 54.5");
+            Check(clubSnap.AvgSeasonTicketPrice.HasValue && Math.Abs(clubSnap.AvgSeasonTicketPrice.Value - 890.25f) < 0.01f, "Club avgSeasonTicketPrice == 890.25");
+            Equal(18, clubSnap.CorporateFacilities ?? 0, "Club corporateFacilities");
+            Equal(20, clubSnap.TrainingFacilities ?? 0, "Club trainingFacilities");
+            Equal(19, clubSnap.YouthFacilities ?? 0, "Club youthFacilities");
+            Equal(18, clubSnap.JuniorCoaching ?? 0, "Club juniorCoaching");
+            Equal(17, clubSnap.YouthRecruitment ?? 0, "Club youthRecruitment");
+            Equal(16, clubSnap.YouthImportance ?? 0, "Club youthImportance");
+            Equal(17, clubSnap.ClubMorale ?? 0, "Club clubMorale");
+            Equal(53000, clubSnap.SeasonTicketHolders ?? 0, "Club seasonTicketHolders");
+            Equal(82_000_000, clubSnap.SocialMediaFollowers ?? 0, "Club socialMediaFollowers");
+            Equal(73200, clubSnap.AvgAttendance ?? 0, "Club avgAttendance");
+            Equal(68000, clubSnap.MinAttendance ?? 0, "Club minAttendance");
+            Equal(74879, clubSnap.MaxAttendance ?? 0, "Club maxAttendance");
+            Equal(9400, clubSnap.WorldReputation ?? 0, "Club worldReputation");
+            Equal(9250, clubSnap.Reputation ?? 0, "Club reputation");
+
+            string cfJson = RamPhase3Helper.SerializeClubFinancesJson(clubSnap);
+            Check(cfJson.Contains("\"ok\":true") && cfJson.Contains("\"source\":\"ram\"")
+                && cfJson.Contains("\"balance\":125000000") && cfJson.Contains("\"transferBudget\":85000000")
+                && cfJson.Contains("\"wageBudget\":4200000") && cfJson.Contains("\"inAdministration\":true")
+                && cfJson.Contains("\"trainingFacilities\":20") && cfJson.Contains("\"avgAttendance\":73200")
+                && cfJson.Contains("\"worldReputation\":9400") && cfJson.Contains("\"reputation\":9250"),
+                "SerializeClubFinancesJson matches expected schema");
+
+            // ---- Verify TryReadPersonIntelRam ----
+            Check(engine.TryReadPersonIntelRam(0, 20001234, "p_20001234_db_0", out var pIntel, out string piErr) && string.IsNullOrEmpty(piErr),
+                "TryReadPersonIntelRam succeeds", piErr);
+            Equal(20001234L, pIntel.Uid, "PersonIntel uid");
+            Equal(0, pIntel.DbIndex, "PersonIntel dbIndex");
+            Equal("ActualPlayer", pIntel.RamClass, "PersonIntel ramClass");
+            Equal(true, pIntel.IsNewgen, "PersonIntel isNewgen");
+            Equal("English", pIntel.PrimaryLanguageName, "PersonIntel primaryLanguageName");
+            Equal(1, pIntel.Languages.Count, "PersonIntel languages count");
+            Equal(true, pIntel.HasActualPerson, "PersonIntel hasActualPerson");
+            Equal(2004, pIntel.DobYear, "PersonIntel dobYear");
+            Equal("2004-01-16", pIntel.DobIso, "PersonIntel dobIso");
+            Equal(24, pIntel.IntlCaps, "PersonIntel intlCaps");
+            Equal(9, pIntel.IntlGoals, "PersonIntel intlGoals");
+            Equal(11, pIntel.U21Caps, "PersonIntel u21Caps");
+            Equal(4, pIntel.U21Goals, "PersonIntel u21Goals");
+            Equal(19, pIntel.Professionalism, "PersonIntel professionalism");
+            Equal(172, pIntel.PlayerCa, "PersonIntel playerCa");
+            Equal(188, pIntel.PlayerPa, "PersonIntel playerPa");
+            Equal(16, pIntel.PlayerConsistency, "PersonIntel decoded scaled consistency == 16");
+            Equal(17, pIntel.PlayerImportantMatches, "PersonIntel decoded scaled importantMatches == 17");
+            Equal(6, pIntel.PlayerInjuryProneness, "PersonIntel decoded scaled injuryProneness == 6");
+            Check(pIntel.Contract != null, "PersonIntel main contract resolved");
+            Equal("full", pIntel.Contract.ContractKind, "Main contract kind == full");
+            Equal(680L, pIntel.Contract.ClubUid, "Main contract clubUid == 680");
+            Equal(0, pIntel.Contract.ClubDbIndex, "Main contract clubDbIndex == 0");
+            Equal(250_000, pIntel.Contract.WeeklyWage, "Main contract weeklyWage == 250000");
+            Equal(13_000_000L, pIntel.Contract.AnnualWage, "Main contract annualWage == 13000000");
+            Equal(false, pIntel.Contract.IsRolling, "Main contract isRolling == false");
+            Equal("2030-06-30", pIntel.Contract.ExpiryDateIso, "Main contract expiryDateIso == 2030-06-30");
+            Equal(10, pIntel.Contract.SquadNumber ?? -1, "Main contract squadNumber == 10");
+            Equal(3, pIntel.Contract.BonusCount ?? -1, "Main contract bonusCount == 3");
+            Equal(2, pIntel.Contract.ClauseCount ?? -1, "Main contract clauseCount == 2");
+            Check(pIntel.SecondaryContract != null && pIntel.SecondaryContract.ContractKind == "loan" && pIntel.SecondaryContract.IsRolling,
+                "Secondary loan contract resolved with isRolling=true");
+            Equal(3, pIntel.Relationships.Count, "Relationships count == 3 (unreadable target handled gracefully)");
+            Equal("club", pIntel.Relationships[0].EntityKind, "Relationship[0] entityKind == club");
+            Equal(680L, pIntel.Relationships[0].TargetUid, "Relationship[0] club targetUid == 680");
+            Equal("nation", pIntel.Relationships[1].EntityKind, "Relationship[1] entityKind == nation");
+            Equal(765L, pIntel.Relationships[1].TargetUid, "Relationship[1] nation targetUid == 765");
+            Equal("unknown", pIntel.Relationships[2].EntityKind, "Relationship[2] unreadable target degrades safely to unknown");
+
+            string piJson = RamPhase3Helper.SerializePersonIntelJson(pIntel);
+            Check(piJson.Contains("\"ok\":true") && piJson.Contains("\"source\":\"ram\"")
+                && piJson.Contains("\"ramClass\":\"ActualPlayer\"") && piJson.Contains("\"primaryLanguageName\":\"English\"")
+                && piJson.Contains("\"weeklyWage\":250000") && piJson.Contains("\"expiryDateIso\":\"2030-06-30\"")
+                && piJson.Contains("\"relationships\":{\"count\":3"),
+                "SerializePersonIntelJson matches expected schema");
+
+            // ---- Confirm STRICTLY READ-ONLY: ZERO RAM writes performed by any Phase 3 reader! ----
+            Equal(writesBefore, mem.WriteOps, "All Phase 3 RAM readers performed ZERO RAM writes");
+
+            // ---- Corrupted pointer & bad vtable safety checks ----
+            // 1. Corrupted CLUB_FINANCE RTTI -> omits finance fields safely without crashing, keeps extra/attendance/rep!
+            mem.PutInt64(new IntPtr(clubFin), bogusVt);
+            Check(engine.TryReadClubFinancesSnapshotRam(680, 0, out var partialClub, out _)
+                && partialClub.Ok && !partialClub.Balance.HasValue && partialClub.TrainingFacilities == 20,
+                "Corrupted CLUB_FINANCE RTTI safely omits finance sub-struct while preserving valid sections");
+
+            // 2. Corrupted contract RTTI -> omits contract safely without crashing person intel!
+            mem.PutInt64(new IntPtr(mainContract), bogusVt);
+            mem.PutInt64(new IntPtr(apSub + 0x50), 0x7FFF0000AAAAL); // corrupted relationships ptr
+            Check(engine.TryReadPersonIntelRam(0, 20001234, "p_20001234_db_0", out var partialPerson, out _)
+                && partialPerson.Ok && partialPerson.Contract == null && partialPerson.Relationships.Count == 0,
+                "Corrupted contract RTTI & bad relationships ptr fail safely without crashing person intel");
+
+            // 3. Corrupted INJURY table vtable -> fails cleanly with mismatch error
+            mem.PutInt64(new IntPtr(injTablePtr), modBase + 0x9999);
+            engine.InvalidateInjuryCache();
+            Check(!engine.TryReadAllInjuriesRam(out _, out string injVtErr)
+                && injVtErr.StartsWith("injury_table_vtable_mismatch", StringComparison.Ordinal),
+                "Corrupted injury table vtable fails safely without crash");
+
+            // Confirm still ZERO RAM writes!
+            Equal(writesBefore, mem.WriteOps, "Phase 3 error/corruption paths performed ZERO RAM writes");
         }
     }
 }

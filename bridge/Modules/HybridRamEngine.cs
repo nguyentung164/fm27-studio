@@ -765,10 +765,32 @@ namespace FM27StudioBridge
         public uint StadiumDbTableVtableRva;
         public uint StadiumTypeDescRva;
 
+        public int LanguageTableOffset;
+        public int LanguageTableVecOffset;
+        public int LanguageTableIndexVecOffset;
+        public uint LanguageDbTableVtableRva;
+        public uint LanguageTypeDescRva;
+
+        // Phase 3 RAM tables & person intel RTTI (v7.1 — INJURY, CONTRACT hierarchy)
+        public int InjuryTableOffset = -1;
+        public int InjuryTableVecOffset;
+        public int InjuryTableIndexVecOffset;
+        public uint InjuryDbTableVtableRva;
+        public uint InjuryTypeDescRva;
+
+        public uint ContractTypeDescRva;
+        public uint FullContractTypeDescRva;
+        public uint BasicContractTypeDescRva;
+        public uint LoanContractTypeDescRva;
+
         public bool HasClubTable => ClubDbTableVtableRva != 0 && ClubTableOffset >= 0 && ClubTableVecOffset > 0;
         public bool HasCompTable => CompDbTableVtableRva != 0 && CompTableOffset >= 0 && CompTableVecOffset > 0;
         public bool HasNationTable => NationDbTableVtableRva != 0 && NationTableOffset >= 0 && NationTableVecOffset > 0;
         public bool HasStadiumTable => StadiumDbTableVtableRva != 0 && StadiumTableOffset >= 0 && StadiumTableVecOffset > 0;
+        public bool HasLanguageTable => LanguageDbTableVtableRva != 0 && LanguageTableOffset >= 0
+            && (LanguageTableIndexVecOffset > 0 || LanguageTableVecOffset > 0);
+        public bool HasInjuryTable => InjuryDbTableVtableRva != 0 && InjuryTableOffset >= 0
+            && (InjuryTableIndexVecOffset > 0 || InjuryTableVecOffset > 0);
     }
 
     internal static class GamePluginPeResolver
@@ -785,12 +807,20 @@ namespace FM27StudioBridge
         private const string RttiCompTable = ".?AV?$DATABASE_TABLE@VCOMP@db@@@db@@";
         private const string RttiNationTable = ".?AV?$DATABASE_TABLE@VNATION@db@@@db@@";
         private const string RttiStadiumTable = ".?AV?$DATABASE_TABLE@VSTADIUM@db@@@db@@";
+        private const string RttiLanguageTable = ".?AV?$DATABASE_TABLE@VLANGUAGE@db@@@db@@";
+        private const string RttiInjuryTable = ".?AV?$DATABASE_TABLE@VINJURY@db@@@db@@";
         private const string RttiClub = ".?AVCLUB@db@@";
         private const string RttiClubFinance = ".?AVCLUB_FINANCE@db@@";
         private const string RttiComp = ".?AVCOMP@db@@";
         private const string RttiNation = ".?AVNATION@db@@";
         private const string RttiNationalTeamContainer = ".?AVNATIONAL_TEAM_CONTAINER@db@@";
         private const string RttiStadium = ".?AVSTADIUM@db@@";
+        private const string RttiLanguage = ".?AVLANGUAGE@db@@";
+        private const string RttiInjury = ".?AVINJURY@db@@";
+        private const string RttiContract = ".?AVCONTRACT@db@@";
+        private const string RttiFullContract = ".?AVFULL_CONTRACT@db@@";
+        private const string RttiBasicContract = ".?AVBASIC_CONTRACT@db@@";
+        private const string RttiLoanContract = ".?AVLOAN_CONTRACT@db@@";
 
         public static ResolvedGamePluginLayout Resolve(IRamImageSource source)
         {
@@ -930,12 +960,20 @@ namespace FM27StudioBridge
                     RttiCompTable,
                     RttiNationTable,
                     RttiStadiumTable,
+                    RttiLanguageTable,
+                    RttiInjuryTable,
                     RttiClub,
                     RttiClubFinance,
                     RttiComp,
                     RttiNation,
                     RttiNationalTeamContainer,
-                    RttiStadium
+                    RttiStadium,
+                    RttiLanguage,
+                    RttiInjury,
+                    RttiContract,
+                    RttiFullContract,
+                    RttiBasicContract,
+                    RttiLoanContract
                 };
                 var tdRvas = FindTypeDescriptors(source, smallDataSecs, wantedRtti);
                 if (!tdRvas.TryGetValue(RttiPersonTable, out uint personTableTdRva)
@@ -960,6 +998,12 @@ namespace FM27StudioBridge
                 tdRvas.TryGetValue(RttiNation, out layout.NationTypeDescRva);
                 tdRvas.TryGetValue(RttiNationalTeamContainer, out layout.NationalTeamContainerTypeDescRva);
                 tdRvas.TryGetValue(RttiStadium, out layout.StadiumTypeDescRva);
+                tdRvas.TryGetValue(RttiLanguage, out layout.LanguageTypeDescRva);
+                tdRvas.TryGetValue(RttiInjury, out layout.InjuryTypeDescRva);
+                tdRvas.TryGetValue(RttiContract, out layout.ContractTypeDescRva);
+                tdRvas.TryGetValue(RttiFullContract, out layout.FullContractTypeDescRva);
+                tdRvas.TryGetValue(RttiBasicContract, out layout.BasicContractTypeDescRva);
+                tdRvas.TryGetValue(RttiLoanContract, out layout.LoanContractTypeDescRva);
 
                 // Step 2: Locate CompleteObjectLocators (offset==0) & vtable RVAs for DATABASE_TABLE<PERSON> and PLAYING_DATA
                 var rdataCandidates = new List<PeSectionInfo>();
@@ -1321,7 +1365,15 @@ namespace FM27StudioBridge
 
             TryResolveSingleTableInInitFn(
                 source, rdataCandidates, peImageBase, fnBuf, fn1Start, tdRvas, RttiStadiumTable,
-                out layout.StadiumDbTableVtableRva, out layout.StadiumTableOffset, out layout.StadiumTableVecOffset);
+                out layout.StadiumDbTableVtableRva, out layout.StadiumTableOffset, out layout.StadiumTableVecOffset, out _);
+
+            TryResolveSingleTableInInitFn(
+                source, rdataCandidates, peImageBase, fnBuf, fn1Start, tdRvas, RttiLanguageTable,
+                out layout.LanguageDbTableVtableRva, out layout.LanguageTableOffset, out layout.LanguageTableVecOffset, out layout.LanguageTableIndexVecOffset);
+
+            TryResolveSingleTableInInitFn(
+                source, rdataCandidates, peImageBase, fnBuf, fn1Start, tdRvas, RttiInjuryTable,
+                out layout.InjuryDbTableVtableRva, out layout.InjuryTableOffset, out layout.InjuryTableVecOffset, out layout.InjuryTableIndexVecOffset);
         }
 
         private static void TryResolveSingleTableInInitFn(
@@ -1336,9 +1388,28 @@ namespace FM27StudioBridge
             out int tableOff,
             out int vecOff)
         {
+            TryResolveSingleTableInInitFn(
+                source, rdataCandidates, peImageBase, fnBuf, fnStartRva, tdRvas, rttiName,
+                out vtRva, out tableOff, out vecOff, out _);
+        }
+
+        private static void TryResolveSingleTableInInitFn(
+            IRamImageSource source,
+            List<PeSectionInfo> rdataCandidates,
+            ulong peImageBase,
+            byte[] fnBuf,
+            uint fnStartRva,
+            Dictionary<string, uint> tdRvas,
+            string rttiName,
+            out uint vtRva,
+            out int tableOff,
+            out int vecOff,
+            out int indexVecOff)
+        {
             vtRva = 0;
             tableOff = -1;
             vecOff = 0;
+            indexVecOff = 0;
 
             if (!tdRvas.TryGetValue(rttiName, out uint tdRva) || tdRva == 0) return;
             uint colRva = FindPrimaryColRva(source, rdataCandidates, tdRva);
@@ -1359,11 +1430,28 @@ namespace FM27StudioBridge
                 if ((long)curRva + 7L + disp != (long)foundVt) continue;
 
                 int foundVec = 0;
+                int foundIndexVec = 0;
                 int foundTbl = -1;
                 int winEnd = Math.Min(fnBuf.Length - 8, i + 0x1A0);
                 for (int j = i + 7; j < winEnd; j++)
                 {
                     byte b0 = fnBuf[j];
+                    if (foundIndexVec == 0 && (b0 == 0x48 || b0 == 0x4C) && fnBuf[j + 1] == 0x8D)
+                    {
+                        byte modrm = fnBuf[j + 2];
+                        // lea reg, [rdi + disp8] (mod=01, rm=111 -> (modrm & 0xC7) == 0x47)
+                        if ((modrm & 0xC7) == 0x47)
+                        {
+                            sbyte d = (sbyte)fnBuf[j + 3];
+                            if (d >= 0x40 && d <= 0x7F) foundIndexVec = d;
+                        }
+                        // lea reg, [rdi + disp32] (mod=10, rm=111 -> (modrm & 0xC7) == 0x87)
+                        else if ((modrm & 0xC7) == 0x87)
+                        {
+                            int d = BitConverter.ToInt32(fnBuf, j + 3);
+                            if (d >= 0x40 && d <= 0x200) foundIndexVec = d;
+                        }
+                    }
                     if ((b0 == 0x48 || b0 == 0x4C) && fnBuf[j + 1] == 0x89)
                     {
                         byte modrm = fnBuf[j + 2];
@@ -1398,11 +1486,12 @@ namespace FM27StudioBridge
                     }
                 }
 
-                if (foundVec > 0 && foundTbl >= 0)
+                if ((foundVec > 0 || foundIndexVec > 0) && foundTbl >= 0)
                 {
                     vtRva = foundVt;
                     tableOff = foundTbl;
                     vecOff = foundVec;
+                    indexVecOff = foundIndexVec;
                     return;
                 }
             }

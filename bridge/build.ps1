@@ -1,5 +1,6 @@
 ﻿param(
     [switch]$Deploy,
+    [switch]$Test,
     [string]$FmRoot = "B:\_AntiDenuvo\Football Manager 27",
     [string]$CscPath = ""
 )
@@ -117,6 +118,17 @@ Write-Host "Compiling FM27StudioBridge.dll using $csc..."
 & $csc @argsList
 if ($LASTEXITCODE -ne 0) { throw "Compilation failed ($LASTEXITCODE)" }
 Write-Host "SUCCESS: Built $outDll ($((Get-Item $outDll).Length) bytes)"
+
+if ($Test) {
+    $testScript = Join-Path $PSScriptRoot "test.ps1"
+    if (-not (Test-Path $testScript)) { throw "Test runner script not found: $testScript" }
+    $testParams = @{ FmRoot = $fmRootClean; SkipBuild = $true }
+    if (-not [string]::IsNullOrWhiteSpace($CscPath)) {
+        $testParams["CscPath"] = $CscPath
+    }
+    & $testScript @testParams
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
 
 if ($Deploy) {
     $pluginDir  = Join-Path $fmRootClean "BepInEx\plugins\FM27StudioBridge"

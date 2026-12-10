@@ -1,0 +1,113 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      fm27_root:
+        description: "Optional path to Football Manager 27 installation (BepInEx/interop) for C# Bridge tests"
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  version-sync:
+    name: Version Sync Verification
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify synchronized SemVer across App, Tauri, and Bridge
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/check-versions.ps1
+
+  frontend:
+    name: Frontend TypeScript, Tests & Vite Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Vitest unit, component, and mock-bridge E2E suite
+        run: npm test
+
+      - name: Type-check and build production frontend bundle
+        run: npm run build
+
+  rust-tauri:
+    name: Rust / Tauri Check & Unit Tests
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry and target directory
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri -> target
+
+      - name: Ensure frontendDist directory exists for tauri-build
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "app/dist" | Out-Null
+          if (-not (Test-Path "app/dist/index.html")) {
+            Set-Content -Path "app/dist/index.html" -Value "<!doctype html><html><body></body></html>" -Encoding utf8
+          }
+
+      - name: Run cargo check
+        working-directory: app/src-tauri
+        run: cargo check --all-targets
+
+      - name: Run cargo test
+        working-directory: app/src-tauri
+        run: cargo test
+
+  bridge:
+    name: C# Bridge Unit Tests (FM27 Interop Runner)
+    # FM27StudioBridge compiles against Football Manager 27's local BepInEx/interop
+    # assemblies (proprietary game binaries not committed to Git). To enable this job:
+    #   1. Run on a self-hosted Windows runner with FM27 + BepInEx installed, OR
+    #   2. Set repository variable FM27_ROOT (or pass workflow_dispatch input fm27_root).
+    # Note: bridge/test.ps1 compiles FM27StudioBridge.dll and runs BridgeTests.cs
+    # strictly in isolation without deploying into the game directory.
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.fm27_root != '') || vars.FM27_ROOT != '' }}
+    runs-on: windows-latest
+    env:
+      FM27_ROOT: ${{ inputs.fm27_root || vars.FM27_ROOT }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Compile C# Bridge and run BridgeTests (no deploy)
+        if: ${{ env.FM27_ROOT != '' }}
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -ExecutionPolicy Bypass -File bridge/test.ps1 -FmRoot "$env:FM27_ROOT"
