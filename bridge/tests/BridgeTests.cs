@@ -118,6 +118,7 @@ namespace BridgeTests
             TestTableRowVerificationAndLanguageBucket();
             TestLanguageRamBulkContextualAndGuards();
             TestRamPhase3InjuriesClubFinancesAndPersonIntel();
+            TestRamPhase4ContractClausesAndReleaseClauseScanner();
 
             Console.WriteLine($"BridgeTests summary: {_passed} passed, {_failed} failed (total {_passed + _failed})");
             if (_failed > 0)
@@ -136,6 +137,8 @@ namespace BridgeTests
             Check(Plugin.BridgeCapabilities.Contains("ram_injuries"), "Capabilities include ram_injuries");
             Check(Plugin.BridgeCapabilities.Contains("ram_club_finances"), "Capabilities include ram_club_finances");
             Check(Plugin.BridgeCapabilities.Contains("ram_person_intel"), "Capabilities include ram_person_intel");
+            Check(Plugin.BridgeCapabilities.Contains("ram_contract_clauses"), "Capabilities include ram_contract_clauses");
+            Check(Plugin.BridgeCapabilities.Contains("ram_release_clauses"), "Capabilities include ram_release_clauses");
             Check(Plugin.BridgeCapabilities.Contains("multi_write_refresh"), "Capabilities include multi_write_refresh");
             Check(Plugin.BridgeCapabilities.Contains("turbo_write_refresh"), "Capabilities include turbo_write_refresh");
             Check(Plugin.BridgeCapabilities.Contains("hybrid_ram_turbo"), "Capabilities include hybrid_ram_turbo");
@@ -4965,6 +4968,464 @@ namespace BridgeTests
 
             // Confirm still ZERO RAM writes!
             Equal(writesBefore, mem.WriteOps, "Phase 3 error/corruption paths performed ZERO RAM writes");
+        }
+
+        private static void TestRamPhase4ContractClausesAndReleaseClauseScanner()
+        {
+            // 1. Verify all 8 release clause types & exact non-release classification across 0..41
+            var expectedReleaseTypes = new Dictionary<byte, (string code, string label)>
+            {
+                [0] = ("min_fee_release", "Min Fee Release Clause"),
+                [1] = ("relegation_release", "Relegation Release Clause"),
+                [2] = ("non_promotion_release", "Non-Promotion Release Clause"),
+                [16] = ("min_fee_release_foreign", "Min Fee Release (Foreign Clubs)"),
+                [17] = ("min_fee_release_higher_div", "Min Fee Release (Higher Division)"),
+                [18] = ("min_fee_release_domestic", "Min Fee Release (Domestic Clubs)"),
+                [27] = ("min_fee_release_main_cont", "Min Fee Release (Main Continental)"),
+                [31] = ("min_fee_release_any_cont", "Min Fee Release (Any Continental)")
+            };
+
+            int releaseCount = 0;
+            int bonusCount = 0;
+            for (byte t = 0; t <= 41; t++)
+            {
+                bool isRel = RamPhase4ClauseHelper.IsReleaseClauseType(t);
+                Equal(expectedReleaseTypes.ContainsKey(t), isRel, $"IsReleaseClauseType({t})");
+                var entry = RamPhase4ClauseHelper.DecodeEntry(12_500_000, 15, t, 3);
+                Equal((int)t, entry.TypeId, $"DecodeEntry({t}).TypeId");
+                Equal(3, entry.Flags, $"DecodeEntry({t}).Flags");
+                Equal(isRel, entry.IsReleaseClause, $"DecodeEntry({t}).IsReleaseClause");
+                if (isRel)
+                {
+                    releaseCount++;
+                    var exp = expectedReleaseTypes[t];
+                    Equal(exp.code, entry.Code, $"Release clause {t} code");
+                    Equal(exp.label, entry.Label, $"Release clause {t} label");
+                    Equal("release_clause", entry.Category, $"Release clause {t} category");
+                    Equal(12_500_000, entry.Value, $"Release clause {t} preserves Value");
+                    Check(!entry.SubValue.HasValue, $"Release clause {t} strips SubValue per HasSubValueMask");
+                }
+                if (entry.Category == "bonus") bonusCount++;
+            }
+            Equal(8, releaseCount, "Exactly 8 release clause types verified");
+            Equal(11, bonusCount, "Exactly 11 bonus types verified (10 + 32..41)");
+            Equal(false, RamPhase4ClauseHelper.IsReleaseClauseType(42), "Out-of-range typeId 42 is not release clause");
+
+            // 2. Verify HasValue & HasSubValue bitmask handling on representative clauses/bonuses
+            var wageRise = RamPhase4ClauseHelper.DecodeEntry(999_999, 10, 3, 1);
+            Equal("yearly_wage_rise", wageRise.Code, "Type 3 code");
+            Equal("wage_clause", wageRise.Category, "Type 3 category");
+            Equal(0, wageRise.Value, "Type 3 masks out unused Value");
+            Equal(10, wageRise.SubValue ?? -1, "Type 3 preserves SubValue %");
+
+            var wageRiseUnset = RamPhase4ClauseHelper.DecodeEntry(0, -1, 3, 0);
+            Check(!wageRiseUnset.SubValue.HasValue, "Negative rawSubValue (-1) decodes to null SubValue");
+
+            var goalLandmark = RamPhase4ClauseHelper.DecodeEntry(500_000, 20, 10, 2);
+            Equal("goal_landmark_bonus", goalLandmark.Code, "Type 10 code");
+            Equal("bonus", goalLandmark.Category, "Type 10 category");
+            Equal(500_000, goalLandmark.Value, "Type 10 Value");
+            Equal(20, goalLandmark.SubValue ?? -1, "Type 10 SubValue goals");
+
+            var matchHighest = RamPhase4ClauseHelper.DecodeEntry(12345, 7, 12, 0);
+            Equal("match_highest_earner", matchHighest.Code, "Type 12 code");
+            Equal(0, matchHighest.Value, "Type 12 Value masked to 0");
+            Check(!matchHighest.SubValue.HasValue, "Type 12 SubValue masked to null");
+
+            var sellOn = RamPhase4ClauseHelper.DecodeEntry(0, 25, 9, 0);
+            Equal("sell_on_profit_pct", sellOn.Code, "Type 9 code");
+            Equal("sell_on", sellOn.Category, "Type 9 category");
+            Equal(25, sellOn.SubValue ?? -1, "Type 9 SubValue %");
+
+            var clubOpt = RamPhase4ClauseHelper.DecodeEntry(0, 2, 22, 0);
+            Equal("club_option_ext", clubOpt.Code, "Type 22 code");
+            Equal("extension", clubOpt.Category, "Type 22 category");
+            Equal(2, clubOpt.SubValue ?? -1, "Type 22 SubValue years");
+
+            var appBonus = RamPhase4ClauseHelper.DecodeEntry(25_000, 99, 32, 0);
+            Equal("appearance_bonus", appBonus.Code, "Type 32 code");
+            Equal("bonus", appBonus.Category, "Type 32 category");
+            Equal(25_000, appBonus.Value, "Type 32 Value");
+            Check(!appBonus.SubValue.HasValue, "Type 32 masks out unused SubValue");
+
+            var gaLandmark = RamPhase4ClauseHelper.DecodeEntry(1_000_000, 30, 41, 1);
+            Equal("ga_landmark_bonus", gaLandmark.Code, "Type 41 code");
+            Equal("bonus", gaLandmark.Category, "Type 41 category");
+            Equal(1_000_000, gaLandmark.Value, "Type 41 Value");
+            Equal(30, gaLandmark.SubValue ?? -1, "Type 41 SubValue G+A");
+
+            string entryJson = RamPhase4ClauseHelper.SerializeClauseEntryJson(goalLandmark);
+            Check(entryJson.Contains("\"typeId\":10") && entryJson.Contains("\"code\":\"goal_landmark_bonus\"")
+                && entryJson.Contains("\"category\":\"bonus\"") && entryJson.Contains("\"value\":500000")
+                && entryJson.Contains("\"subValue\":20") && entryJson.Contains("\"isReleaseClause\":false"),
+                "SerializeClauseEntryJson exact schema", entryJson);
+
+            // 3. Synthetic RAM end-to-end test: FULL_CONTRACT decoding + PersonIntel JSON + Global Release Clause Scanner
+            const long modBase = 0x180000000L;
+            const long heap = 0x280000000L;
+            var mem = new SyntheticRamAccessor();
+            mem.Allocate(modBase, 0x10000, readOnly: true);
+            mem.Allocate(heap, 0x80000, readOnly: false);
+
+            var layout = new ResolvedGamePluginLayout
+            {
+                IsValid = true,
+                ImageBase = (ulong)modBase,
+                SizeOfImage = 0x10000,
+                DatabaseInstanceRva = 0x2000,
+                PersonTableOffset = 0x68,
+                PersonTableVecOffset = 0x80,
+                PersonDbTableVtableRva = 0x1000,
+                PlayingDataVtableRva = 0x1100,
+                ActualPlayerTypeDescRva = 0x3000,
+                ActualNonPlayerTypeDescRva = 0x3010,
+                HumanNonPlayerTypeDescRva = 0x3020,
+                PlayerAndNonPlayerTypeDescRva = 0x3030,
+                ClubTableOffset = 0x10,
+                ClubTableVecOffset = 0x80,
+                ClubDbTableVtableRva = 0x1180,
+                ClubTypeDescRva = 0x3080,
+                ContractTypeDescRva = 0x3400,
+                FullContractTypeDescRva = 0x3410,
+                BasicContractTypeDescRva = 0x3420,
+                LoanContractTypeDescRva = 0x3430
+            };
+
+            long nextStrAddr = heap + 0x50000;
+            void PutSiCoreStr(long fieldSlotAddr, string val)
+            {
+                long bufBase = nextStrAddr;
+                byte[] utf8 = System.Text.Encoding.UTF8.GetBytes(val);
+                mem.PutInt32(new IntPtr(bufBase), 1);
+                mem.PutInt32(new IntPtr(bufBase + 4), utf8.Length);
+                for (int bi = 0; bi < utf8.Length; bi++)
+                    mem.PutByteRaw(new IntPtr(bufBase + 8 + bi), utf8[bi]);
+                mem.PutByteRaw(new IntPtr(bufBase + 8 + utf8.Length), 0);
+                mem.PutInt64(new IntPtr(fieldSlotAddr), bufBase + 4);
+                nextStrAddr += ((utf8.Length + 16) + 7) & ~7;
+            }
+
+            long PutNameEntry(string val)
+            {
+                long entryAddr = nextStrAddr;
+                nextStrAddr += 16;
+                PutSiCoreStr(entryAddr, val);
+                return entryAddr;
+            }
+
+            void PutClause8B(long addr, int val, short subVal, byte typeId, byte flags)
+            {
+                mem.PutInt32(new IntPtr(addr + 0x00), val);
+                mem.PutInt16Raw(new IntPtr(addr + 0x04), subVal);
+                mem.PutByteRaw(new IntPtr(addr + 0x06), typeId);
+                mem.PutByteRaw(new IntPtr(addr + 0x07), flags);
+            }
+
+            long WireRttiVtable(long vtOff, long colOff, uint tdRva, int subObjOffset = 0)
+            {
+                long vt = modBase + vtOff;
+                long col = modBase + colOff;
+                mem.PutInt32(new IntPtr(col + 0), 1);
+                mem.PutInt32(new IntPtr(col + 4), subObjOffset);
+                mem.PutInt32(new IntPtr(col + 12), (int)tdRva);
+                mem.PutInt64(new IntPtr(vt - 8), col);
+                return vt;
+            }
+
+            long clubVt = WireRttiVtable(0x4100, 0x4120, layout.ClubTypeDescRva);
+            long playerVt = WireRttiVtable(0x4200, 0x4220, layout.ActualPlayerTypeDescRva, subObjOffset: 0x288);
+            long staffVt = WireRttiVtable(0x4300, 0x4320, layout.ActualNonPlayerTypeDescRva, subObjOffset: 0x100);
+            long fullConVt = WireRttiVtable(0x4400, 0x4420, layout.FullContractTypeDescRva);
+            long vbTable = modBase + 0x4A00;
+            mem.PutInt32(new IntPtr(vbTable + 8), 0x300 - 0x08);
+
+            // Wire 2 synthetic clubs
+            long clubA = heap + 0x1000;
+            mem.PutInt64(new IntPtr(clubA), clubVt);
+            mem.PutInt32(new IntPtr(clubA + 0x08), 10);
+            mem.PutInt32(new IntPtr(clubA + 0x0C), 680);
+            PutSiCoreStr(clubA + RamPhase4ClauseOffsets.ClubFullNamePtrOffset, "Sporting CP");
+
+            long clubB = heap + 0x1400;
+            mem.PutInt64(new IntPtr(clubB), clubVt);
+            mem.PutInt32(new IntPtr(clubB + 0x08), 11);
+            mem.PutInt32(new IntPtr(clubB + 0x0C), 720);
+            mem.PutByteRaw(new IntPtr(clubB + RamPhase3Offsets.ClubGenderByteOffset), 1); // Women's Football club
+            PutSiCoreStr(clubB + RamPhase4ClauseOffsets.ClubShortNamePtrOffset, "Real Sociedad");
+
+            // Wrap clubB inside a realistic FM27 db::TEAM* ([TEAM + 0x2F] == 0 -> [TEAM + 0x30] = db::CLUB*)
+            long teamBVt = heap + 0x3900;
+            long teamB = heap + 0x3980;
+            mem.PutInt64(new IntPtr(teamB), teamBVt);
+            mem.PutByteRaw(new IntPtr(teamB + RamPhase3Offsets.TeamIsNationalFlagOffset), 0);
+            mem.PutInt64(new IntPtr(teamB + RamPhase3Offsets.TeamClubPtrOffset), clubB);
+
+            // Helper to wire a synthetic player with contract entries
+            long nextObj = heap + 0x4000;
+            long WirePlayer(
+                int dbIdx, int uid, string first, string second, string common, string nick,
+                int dobYear, int dobDay, short ca, short pa, bool isNewgen,
+                byte prof, byte amb, byte rawCons, byte rawImp, byte rawInj,
+                long clubPtr, int wage, int expiryYear, int expiryDay,
+                (int val, short sub, byte type, byte fl)[] entries)
+            {
+                long full = nextObj;
+                nextObj += 0x500;
+                long pSub = full + 0x288;
+                long apSub = full + 0x300;
+
+                mem.PutInt64(new IntPtr(full + 0x08), vbTable);
+                mem.PutInt64(new IntPtr(full + 0x148), modBase + layout.PlayingDataVtableRva);
+                mem.PutByteRaw(new IntPtr(full + 0x278), 0x80); // scaled = true
+                mem.PutByteRaw(new IntPtr(full + 0x150 + 59), rawCons);
+                mem.PutByteRaw(new IntPtr(full + 0x150 + 62), rawImp);
+                mem.PutByteRaw(new IntPtr(full + 0x150 + 63), rawInj);
+                mem.PutInt16Raw(new IntPtr(full + 0x264), ca);
+                mem.PutInt16Raw(new IntPtr(full + 0x266), pa);
+
+                mem.PutInt64(new IntPtr(pSub), playerVt);
+                mem.PutInt32(new IntPtr(pSub + 0x08), dbIdx);
+                mem.PutInt32(new IntPtr(pSub + 0x0C), uid);
+                if (isNewgen) mem.PutByteRaw(new IntPtr(pSub + 0x18), ExtendedRamFieldRegistry.PersonNewgenBitMask);
+                mem.PutByteRaw(new IntPtr(pSub + 0x71), amb);
+                mem.PutByteRaw(new IntPtr(pSub + 0x74), prof);
+
+                if (!string.IsNullOrEmpty(nick)) PutSiCoreStr(apSub + RamPhase4ClauseOffsets.ActualPersonNicknamePtrOffset, nick);
+                if (!string.IsNullOrEmpty(first)) mem.PutInt64(new IntPtr(apSub + RamPhase4ClauseOffsets.ActualPersonFirstNameEntryPtrOffset), PutNameEntry(first));
+                if (!string.IsNullOrEmpty(second)) mem.PutInt64(new IntPtr(apSub + RamPhase4ClauseOffsets.ActualPersonSecondNameEntryPtrOffset), PutNameEntry(second));
+                if (!string.IsNullOrEmpty(common)) mem.PutInt64(new IntPtr(apSub + RamPhase4ClauseOffsets.ActualPersonCommonNameEntryPtrOffset), PutNameEntry(common));
+                mem.PutInt16Raw(new IntPtr(apSub + ExtendedRamFieldRegistry.ActualPersonDobDayOffset), (short)dobDay);
+                mem.PutInt16Raw(new IntPtr(apSub + ExtendedRamFieldRegistry.ActualPersonDobYearOffset), (short)dobYear);
+
+                if (entries != null)
+                {
+                    long conPtr = nextObj;
+                    nextObj += 0x100;
+                    long arrPtr = nextObj;
+                    nextObj += Math.Max(64, entries.Length * 8 + 16);
+
+                    mem.PutInt64(new IntPtr(apSub + RamPhase3Offsets.ActualPersonMainContractPtrOffset), conPtr);
+                    mem.PutInt64(new IntPtr(conPtr), fullConVt);
+                    mem.PutInt64(new IntPtr(conPtr + RamPhase3Offsets.ContractClubPtrOffset), clubPtr);
+                    mem.PutInt32(new IntPtr(conPtr + RamPhase3Offsets.ContractWeeklyWageOffset), wage);
+                    mem.PutInt16Raw(new IntPtr(conPtr + RamPhase3Offsets.ContractExpiryDayOffset), (short)expiryDay);
+                    mem.PutInt16Raw(new IntPtr(conPtr + RamPhase3Offsets.ContractExpiryYearOffset), (short)expiryYear);
+                    mem.PutInt64(new IntPtr(conPtr + RamPhase4ClauseOffsets.FullContractEntriesBeginOffset), arrPtr);
+                    mem.PutInt64(new IntPtr(conPtr + RamPhase4ClauseOffsets.FullContractEntriesEndOffset), arrPtr + entries.Length * 8L);
+
+                    for (int ei = 0; ei < entries.Length; ei++)
+                        PutClause8B(arrPtr + ei * 8L, entries[ei].val, entries[ei].sub, entries[ei].type, entries[ei].fl);
+                }
+
+                return pSub;
+            }
+
+            // Player 0: Wonderkid Newgen (PA 185, CA 142, age 19 in 2027) with TWO release clauses (50M min_fee + 22M relegation) + bonus + sell_on
+            long p0 = WirePlayer(
+                0, 9001001, "Joao", "Neves", "", "",
+                2008, 45, 142, 185, true,
+                19, 17, 80, 85, 25,
+                clubA, 45_000, 2031, 180,
+                new[]
+                {
+                    (50_000_000, (short)-1, (byte)0, (byte)1),   // min_fee_release = 50M
+                    (22_000_000, (short)-1, (byte)1, (byte)0),   // relegation_release = 22M
+                    (15_000,     (short)-1, (byte)32, (byte)0),  // appearance_bonus = 15k
+                    (0,          (short)15, (byte)8, (byte)0),   // sell_on_fee_pct = 15%
+                    (0,          (short)10, (byte)3, (byte)0)    // yearly_wage_rise = 10%
+                });
+
+            // Player 1: Elite Star (PA 185, CA 175, age 25 in 2027) with 35M foreign release clause via TEAM* -> CLUB* indirection
+            long p1 = WirePlayer(
+                1, 9001002, "Martin", "Zubimendi", "Zubimendi", "",
+                2002, 30, 175, 185, false,
+                18, 16, 90, 80, 35,
+                teamB, 140_000, 2029, 180,
+                new[]
+                {
+                    (35_000_000, (short)-1, (byte)16, (byte)2),  // min_fee_release_foreign = 35M
+                    (750_000,    (short)15, (byte)10, (byte)0)   // goal_landmark_bonus = 750k (15 goals)
+                });
+
+            // Player 2: Veteran (PA 160, CA 156, age 31 in 2027) with 12M UCL release clause (uses Nickname)
+            long p2 = WirePlayer(
+                2, 9001003, "Carlos", "Soler", "", "El Capitan",
+                1996, 10, 156, 160, false,
+                16, 15, 75, 70, 40,
+                clubA, 95_000, 2028, 180,
+                new[]
+                {
+                    (12_000_000, (short)-1, (byte)27, (byte)0)   // min_fee_release_main_cont = 12M
+                });
+
+            // Player 3: No release clauses (only bonuses) -> must NOT appear in release clause scan!
+            long p3 = WirePlayer(
+                3, 9001004, "No", "Clause", "", "",
+                2004, 100, 150, 170, false,
+                15, 15, 70, 70, 50,
+                clubB, 60_000, 2029, 180,
+                new[]
+                {
+                    (10_000, (short)-1, (byte)32, (byte)0),
+                    (20_000, (short)-1, (byte)33, (byte)0)
+                });
+
+            // Person 4: Non-player staff -> must be skipped by player scanner!
+            long staffObj = nextObj;
+            nextObj += 0x300;
+            long p4 = staffObj + 0x100;
+            mem.PutInt64(new IntPtr(p4), staffVt);
+            mem.PutInt32(new IntPtr(p4 + 0x08), 4);
+            mem.PutInt32(new IntPtr(p4 + 0x0C), 9001005);
+
+            // Wire PERSON table with 5 entries
+            long personTablePtr = heap + 0x0100;
+            long personVecObj = heap + 0x0200;
+            long personArr = heap + 0x0300;
+            mem.PutInt64(new IntPtr(modBase + layout.DatabaseInstanceRva + layout.PersonTableOffset), personTablePtr);
+            mem.PutInt64(new IntPtr(personTablePtr), modBase + layout.PersonDbTableVtableRva);
+            mem.PutInt64(new IntPtr(personTablePtr + layout.PersonTableVecOffset), personVecObj);
+            mem.PutInt64(new IntPtr(personVecObj), personArr);
+            mem.PutInt64(new IntPtr(personVecObj + 8), personArr + 40);
+            mem.PutInt64(new IntPtr(personArr + 0), p0);
+            mem.PutInt64(new IntPtr(personArr + 8), p1);
+            mem.PutInt64(new IntPtr(personArr + 16), p2);
+            mem.PutInt64(new IntPtr(personArr + 24), p3);
+            mem.PutInt64(new IntPtr(personArr + 32), p4);
+
+            var engine = new HybridRamEngine(mem);
+            engine.InjectResolvedLayoutForTests(new IntPtr(modBase), layout);
+            int writesBefore = mem.WriteOps;
+
+            // ---- Verify TryReadPersonIntelRam decodes clauses, bonuses, releaseClauses & minReleaseFee ----
+            Check(engine.TryReadPersonIntelRam(0, 9001001, "p_9001001_db_0", out var intel0, out string intelErr) && string.IsNullOrEmpty(intelErr),
+                "Phase 4 TryReadPersonIntelRam succeeds", intelErr);
+            Check(intel0.Contract != null, "Phase 4 intel contract resolved");
+            Equal(22_000_000, intel0.Contract.MinReleaseFee ?? 0, "minReleaseFee picks lowest positive release clause (22M vs 50M)");
+            Equal(2, intel0.Contract.ReleaseClauses.Count, "Contract.ReleaseClauses count == 2");
+            Equal(4, intel0.Contract.Clauses.Count, "Contract.Clauses count == 4 (2 release + sell_on + yearly_wage_rise)");
+            Equal(1, intel0.Contract.Bonuses.Count, "Contract.Bonuses count == 1 (appearance_bonus)");
+            Equal("appearance_bonus", intel0.Contract.Bonuses[0].Code, "Contract.Bonuses[0] == appearance_bonus");
+
+            string intelJson = RamPhase3Helper.SerializePersonIntelJson(intel0);
+            Check(intelJson.Contains("\"minReleaseFee\":22000000")
+                && intelJson.Contains("\"clauses\":[")
+                && intelJson.Contains("\"bonuses\":[{\"typeId\":32")
+                && intelJson.Contains("\"releaseClauses\":[")
+                && intelJson.Contains("\"code\":\"relegation_release\""),
+                "SerializePersonIntelJson includes minReleaseFee, clauses, bonuses, and releaseClauses", intelJson);
+
+            // ---- Verify ScanReleaseClausesInRam unfiltered (4 hits: p0 relegation 22M, p1 foreign 35M, p0 min_fee 50M, p2 ucl 12M) ----
+            var refDate = new DateTime(2027, 7, 1, 0, 0, 0, DateTimeKind.Utc);
+            var fullScan = engine.ScanReleaseClausesInRam(new RamReleaseClauseScanQuery { ReferenceDateUtc = refDate });
+            Check(fullScan.Ok && string.IsNullOrEmpty(fullScan.Error), "ScanReleaseClausesInRam unfiltered succeeds", fullScan.Error);
+            Equal(5, fullScan.ScannedPersons, "ScannedPersons == 5");
+            Equal(4, fullScan.MatchedTotal, "MatchedTotal == 4 active release clauses");
+            Equal(4, fullScan.Items.Count, "Items.Count == 4");
+
+            // Verify exact PA desc / Fee asc sort order:
+            // [0]: PA 185, Fee 22M (Joao Neves, relegation_release)
+            // [1]: PA 185, Fee 35M (Zubimendi, min_fee_release_foreign)
+            // [2]: PA 185, Fee 50M (Joao Neves, min_fee_release)
+            // [3]: PA 160, Fee 12M (El Capitan, min_fee_release_main_cont)
+            Equal("Joao Neves", fullScan.Items[0].Name, "Hit[0] First+Second name");
+            Equal(22_000_000, fullScan.Items[0].ReleaseFee, "Hit[0] PA 185 lowest fee 22M first");
+            Equal("relegation_release", fullScan.Items[0].ClauseCode, "Hit[0] clauseCode");
+            Equal("Sporting CP", fullScan.Items[0].ClubName, "Hit[0] club full name");
+            Equal(19, fullScan.Items[0].Age, "Hit[0] exact age == 19");
+            Equal(43, fullScan.Items[0].Headroom, "Hit[0] headroom == 185-142 == 43");
+            Equal(true, fullScan.Items[0].IsNewgen, "Hit[0] isNewgen == true");
+            Equal(19, fullScan.Items[0].Professionalism, "Hit[0] professionalism == 19");
+            Equal(17, fullScan.Items[0].Ambition, "Hit[0] ambition == 17");
+            Equal(16, fullScan.Items[0].Consistency, "Hit[0] consistency == 16");
+            Equal(17, fullScan.Items[0].ImportantMatches, "Hit[0] importantMatches == 17");
+            Equal(5, fullScan.Items[0].InjuryProneness, "Hit[0] injuryProneness == 5");
+
+            Equal("Zubimendi", fullScan.Items[1].Name, "Hit[1] CommonName takes priority over First+Second");
+            Equal(35_000_000, fullScan.Items[1].ReleaseFee, "Hit[1] PA 185 second fee 35M");
+            Equal("Real Sociedad", fullScan.Items[1].ClubName, "Hit[1] club short name resolved via TEAM* -> CLUB* indirection");
+            Equal(720L, fullScan.Items[1].ClubUid, "Hit[1] ClubUid resolved via TEAM* -> CLUB*");
+            Equal(11, fullScan.Items[1].ClubDbIndex, "Hit[1] ClubDbIndex resolved via TEAM* -> CLUB*");
+            Equal(false, fullScan.Items[0].IsFemale, "Hit[0] Men's club isFemale == false");
+            Equal(true, fullScan.Items[1].IsFemale, "Hit[1] Women's club (+0xB9==1) isFemale == true");
+
+            // Also verify TryReadPersonIntelRam resolves TEAM* -> CLUB* indirection on contract!
+            Check(engine.TryReadPersonIntelRam(1, 9001002, "p_9001002_db_1", out var intel1, out string intel1Err) && string.IsNullOrEmpty(intel1Err),
+                "Phase 4 TryReadPersonIntelRam resolves TEAM* -> CLUB*", intel1Err);
+            Check(intel1.Contract != null, "intel1 contract resolved");
+            Equal(720L, intel1.Contract.ClubUid, "intel1 contract ClubUid resolved via TEAM* -> CLUB*");
+            Equal(11, intel1.Contract.ClubDbIndex, "intel1 contract ClubDbIndex resolved via TEAM* -> CLUB*");
+
+            Equal(50_000_000, fullScan.Items[2].ReleaseFee, "Hit[2] PA 185 third fee 50M");
+            Equal("El Capitan", fullScan.Items[3].Name, "Hit[3] Nickname takes top priority");
+            Equal(12_000_000, fullScan.Items[3].ReleaseFee, "Hit[3] PA 160 fee 12M last");
+
+            // ---- Verify query filters: maxFee, minFee, minCa, minPa, maxAge, clauseType (code + numeric), newgenOnly, limit ----
+            var qNewgen = engine.ScanReleaseClausesInRam(new RamReleaseClauseScanQuery
+            {
+                NewgenOnly = true,
+                MaxFee = 30_000_000,
+                MaxAge = 21,
+                ReferenceDateUtc = refDate
+            });
+            Equal(1, qNewgen.Items.Count, "Newgen + maxFee 30M + maxAge 21 -> 1 hit (22M relegation)");
+            Equal("relegation_release", qNewgen.Items[0].ClauseCode, "Filtered hit is relegation_release");
+
+            var qByCode = engine.ScanReleaseClausesInRam(new RamReleaseClauseScanQuery
+            {
+                ClauseType = "min_fee_release_foreign",
+                MinFee = 30_000_000,
+                MinCa = 170,
+                ReferenceDateUtc = refDate
+            });
+            Equal(1, qByCode.Items.Count, "clauseType by code 'min_fee_release_foreign' + minFee + minCa -> 1 hit");
+            Equal(9001002L, qByCode.Items[0].Uid, "Matched Zubimendi");
+
+            var qByNumeric = engine.ScanReleaseClausesInRam(new RamReleaseClauseScanQuery
+            {
+                ClauseType = "27",
+                ReferenceDateUtc = refDate
+            });
+            Equal(1, qByNumeric.Items.Count, "clauseType by numeric typeId '27' -> 1 hit");
+            Equal("min_fee_release_main_cont", qByNumeric.Items[0].ClauseCode, "Numeric 27 resolved to min_fee_release_main_cont");
+
+            var qLimited = engine.ScanReleaseClausesInRam(new RamReleaseClauseScanQuery
+            {
+                MinPa = 160,
+                Limit = 2,
+                ReferenceDateUtc = refDate
+            });
+            Equal(4, qLimited.MatchedTotal, "MatchedTotal tracks full pre-cap count == 4");
+            Equal(2, qLimited.Items.Count, "Items capped at Limit == 2");
+
+            // ---- Verify SerializeReleaseClausesJson exact schema ----
+            string scanJson = RamPhase4ClauseHelper.SerializeReleaseClausesJson(qLimited);
+            Check(scanJson.Contains("\"ok\":true")
+                && scanJson.Contains("\"source\":\"ram\"")
+                && scanJson.Contains("\"scannedPersons\":5")
+                && scanJson.Contains("\"matchedTotal\":4")
+                && scanJson.Contains("\"count\":2")
+                && scanJson.Contains("\"clubName\":\"Sporting CP\"")
+                && scanJson.Contains("\"clauseTypeId\":1")
+                && scanJson.Contains("\"clauseCode\":\"relegation_release\"")
+                && scanJson.Contains("\"releaseFee\":22000000")
+                && scanJson.Contains("\"professionalism\":19")
+                && scanJson.Contains("\"injuryProneness\":5"),
+                "SerializeReleaseClausesJson matches RamReleaseClausesResponse schema", scanJson);
+
+            // ---- Verify FilterSortAndCapHits pure helper ----
+            var pureFiltered = RamPhase4ClauseHelper.FilterSortAndCapHits(
+                fullScan.Items,
+                new RamReleaseClauseScanQuery { MinFee = 20_000_000, MaxFee = 40_000_000, Limit = 1 },
+                out int pureMatched);
+            Equal(2, pureMatched, "Pure FilterSortAndCapHits matchedTotal == 2 (22M & 35M)");
+            Equal(1, pureFiltered.Count, "Pure FilterSortAndCapHits capped to 1");
+            Equal(22_000_000, pureFiltered[0].ReleaseFee, "Pure sort puts 22M ahead of 35M at equal PA");
+
+            // ---- Verify corrupted / unreadable contract vector fails safely with ZERO writes ----
+            Check(!RamPhase4ClauseHelper.TryReadContractEntries(mem, new IntPtr(0x7FFF00005555L), 64, out _, out _, out _, out _),
+                "Unreadable contract pointer returns false safely");
+            Equal(writesBefore, mem.WriteOps, "All Phase 4 readers and scanners performed ZERO RAM writes");
         }
     }
 }

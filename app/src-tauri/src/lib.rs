@@ -1,3 +1,4 @@
+mod ai_copilot;
 mod bridge_http;
 mod game_assets;
 mod storage;
@@ -642,6 +643,9 @@ fn resolve_allowed_studio_store(store_name: &str) -> Result<(&'static str, &'sta
         "chronicle.json" => Ok(("chronicle.json", "{}")),
         "scout_filters.json" => Ok(("scout_filters.json", "[]")),
         "role_weights.json" => Ok(("role_weights.json", "[]")),
+        "alerts.json" => Ok(("alerts.json", "{}")),
+        "copilot.json" => Ok(("copilot.json", "{}")),
+        "scenario.json" => Ok(("scenario.json", "{}")),
         other => Err(format!("Unsupported studio store: {other}")),
     }
 }
@@ -707,6 +711,24 @@ async fn pick_folder_dialog(
 ) -> Result<Option<String>, String> {
     run_blocking("Pick folder dialog", move || {
         win32::pick_folder_dialog_sync(title, initial_dir)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn check_ai_subscription_clis() -> Result<ai_copilot::AiSubscriptionCheckResponse, String> {
+    run_blocking("Check AI subscription CLIs", || {
+        Ok(ai_copilot::check_ai_subscription_clis_sync())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn ask_ai_copilot(
+    request: ai_copilot::AiCoPilotRequest,
+) -> Result<ai_copilot::AiCoPilotResponse, String> {
+    run_blocking("Ask AI Co-Pilot", move || {
+        Ok(ai_copilot::ask_ai_copilot_sync(request))
     })
     .await
 }
@@ -813,7 +835,9 @@ pub fn run() {
             load_dev_snapshots,
             save_dev_snapshots,
             load_studio_store,
-            save_studio_store
+            save_studio_store,
+            check_ai_subscription_clis,
+            ask_ai_copilot
         ])
         .run(tauri::generate_context!())
         .expect("error while running FM27 Studio");
@@ -1239,5 +1263,41 @@ mod tests {
         assert!(err_missing_gfx.contains("không tồn tại"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_allowed_studio_store_accepts_known_stores_and_rejects_unknown() {
+        assert_eq!(
+            resolve_allowed_studio_store("chronicle.json"),
+            Ok(("chronicle.json", "{}"))
+        );
+        assert_eq!(
+            resolve_allowed_studio_store("scout_filters.json"),
+            Ok(("scout_filters.json", "[]"))
+        );
+        assert_eq!(
+            resolve_allowed_studio_store("role_weights.json"),
+            Ok(("role_weights.json", "[]"))
+        );
+        assert_eq!(
+            resolve_allowed_studio_store("alerts.json"),
+            Ok(("alerts.json", "{}"))
+        );
+        assert_eq!(
+            resolve_allowed_studio_store("copilot.json"),
+            Ok(("copilot.json", "{}"))
+        );
+        assert_eq!(
+            resolve_allowed_studio_store("scenario.json"),
+            Ok(("scenario.json", "{}"))
+        );
+        assert_eq!(
+            resolve_allowed_studio_store("  copilot.json  "),
+            Ok(("copilot.json", "{}"))
+        );
+
+        assert!(resolve_allowed_studio_store("unknown.json").is_err());
+        assert!(resolve_allowed_studio_store("../settings.json").is_err());
+        assert!(resolve_allowed_studio_store("").is_err());
     }
 }

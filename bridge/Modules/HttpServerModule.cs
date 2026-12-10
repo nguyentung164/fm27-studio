@@ -455,6 +455,21 @@ namespace FM27StudioBridge
                                     int piDbIdx = int.TryParse(qs["dbIndex"] ?? qs["dbIdx"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int pidi) ? pidi : -1;
                                     HandleRamPersonIntel(qs["refKey"] ?? qs["personRefKey"] ?? "", piUid, piDbIdx, done);
                                     break;
+                                case "/api/ram/release-clauses":
+                                    int? rcMaxFee = long.TryParse(qs["maxFee"], NumberStyles.Integer, CultureInfo.InvariantCulture, out long rcmxf) && rcmxf > 0
+                                        ? (int)Math.Min(rcmxf, int.MaxValue)
+                                        : (int?)null;
+                                    int? rcMinFee = long.TryParse(qs["minFee"], NumberStyles.Integer, CultureInfo.InvariantCulture, out long rcmnf) && rcmnf > 0
+                                        ? (int)Math.Min(rcmnf, int.MaxValue)
+                                        : (int?)null;
+                                    int? rcMinCa = int.TryParse(qs["minCa"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int rcmca) && rcmca > 0 ? rcmca : (int?)null;
+                                    int? rcMinPa = int.TryParse(qs["minPa"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int rcmpa) && rcmpa > 0 ? rcmpa : (int?)null;
+                                    int? rcMaxAge = int.TryParse(qs["maxAge"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int rcma) && rcma > 0 ? rcma : (int?)null;
+                                    string rcClauseType = qs["clauseType"] ?? "all";
+                                    bool rcNewgenOnly = ScoutFilterHelper.ParseBoolFlag(qs["newgenOnly"]);
+                                    int rcLimit = int.TryParse(qs["limit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int rclim) && rclim > 0 ? rclim : RamPhase4ClauseOffsets.DefaultScanLimit;
+                                    HandleRamReleaseClauses(rcMaxFee, rcMinFee, rcMinCa, rcMinPa, rcMaxAge, rcClauseType, rcNewgenOnly, rcLimit, done);
+                                    break;
                                 case "/api/bulk/add-language":
                                     HandleBulkAddLanguage(body, isCancelled, done);
                                     break;

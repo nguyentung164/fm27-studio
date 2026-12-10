@@ -76,6 +76,9 @@ namespace FM27StudioBridge
         //      +0xC2: byte Job (4CC 'Sjob' @ 0x18240FE3B)
         //      +0xC4: sbyte SquadStatus (4CC 'PMsq' @ 0x18240FCF2)
         public const int ContractClubPtrOffset = 0x10;
+        public const int TeamIsNationalFlagOffset = 0x2F;
+        public const int TeamClubPtrOffset = 0x30;
+        public const int ClubGenderByteOffset = 0xB9;
         public const int ContractWeeklyWageOffset = 0x20;
         public const int ContractFlagsByteOffset = 0x2B;
         public const byte ContractRollingFlagMask = 0x08;
@@ -189,6 +192,10 @@ namespace FM27StudioBridge
         public int? SquadStatus;
         public int? BonusCount;
         public int? ClauseCount;
+        public int? MinReleaseFee;
+        public List<RamContractClauseEntry> Clauses = new List<RamContractClauseEntry>();
+        public List<RamContractClauseEntry> Bonuses = new List<RamContractClauseEntry>();
+        public List<RamContractClauseEntry> ReleaseClauses = new List<RamContractClauseEntry>();
     }
 
     internal sealed class RamPersonRelationshipEntry
@@ -518,7 +525,14 @@ namespace FM27StudioBridge
             AppendNullableInt(sb, "job", c.Job, true);
             AppendNullableInt(sb, "squadStatus", c.SquadStatus, true);
             AppendNullableInt(sb, "bonusCount", c.BonusCount, true);
-            AppendNullableInt(sb, "clauseCount", c.ClauseCount, false);
+            AppendNullableInt(sb, "clauseCount", c.ClauseCount, true);
+            AppendNullableInt(sb, "minReleaseFee", c.MinReleaseFee, true);
+            sb.Append("\"clauses\":");
+            RamPhase4ClauseHelper.AppendClauseListJson(sb, c.Clauses);
+            sb.Append(",\"bonuses\":");
+            RamPhase4ClauseHelper.AppendClauseListJson(sb, c.Bonuses);
+            sb.Append(",\"releaseClauses\":");
+            RamPhase4ClauseHelper.AppendClauseListJson(sb, c.ReleaseClauses);
             sb.Append("}");
         }
 
@@ -1015,20 +1029,40 @@ namespace FM27StudioBridge
             long clubUid = 0;
             int clubDbIdx = -1;
             string clubRefKey = "";
-            IntPtr clubPtr = _mem.ReadPtr(new IntPtr(cAddr + RamPhase3Offsets.ContractClubPtrOffset));
-            if (clubPtr != IntPtr.Zero && _mem.IsReadable(clubPtr, 0x10))
+            IntPtr rawTeamOrClubPtr = _mem.ReadPtr(new IntPtr(cAddr + RamPhase3Offsets.ContractClubPtrOffset));
+            IntPtr clubPtr = IntPtr.Zero;
+            if (rawTeamOrClubPtr != IntPtr.Zero && _mem.IsReadable(rawTeamOrClubPtr, 0x10))
             {
-                bool clubRttiOk = _layout == null || _layout.ClubTypeDescRva == 0 || TryVerifyObjectRtti(clubPtr, _layout.ClubTypeDescRva);
-                if (clubRttiOk)
+                bool directClubOk = _layout == null || _layout.ClubTypeDescRva == 0 || TryVerifyObjectRtti(rawTeamOrClubPtr, _layout.ClubTypeDescRva);
+                if (directClubOk)
                 {
-                    int cDb = _mem.ReadInt32(new IntPtr(clubPtr.ToInt64() + ExtendedRamFieldRegistry.RecordDbIndexOffset));
-                    long cUid = _mem.ReadUInt32(new IntPtr(clubPtr.ToInt64() + ExtendedRamFieldRegistry.RecordUniqueIdOffset));
-                    if (cDb >= 0 && cDb <= RefKeyHelper.MaxDbIndex && cUid > 0)
+                    clubPtr = rawTeamOrClubPtr;
+                }
+                else if (_mem.IsReadable(rawTeamOrClubPtr, RamPhase3Offsets.TeamClubPtrOffset + 8))
+                {
+                    // FM27 FULL_CONTRACT +0x10 points to db::TEAM*; [TEAM +0x2F]==0 -> [TEAM +0x30] = db::CLUB*
+                    byte isNational = _mem.ReadByte(new IntPtr(rawTeamOrClubPtr.ToInt64() + RamPhase3Offsets.TeamIsNationalFlagOffset));
+                    if (isNational == 0)
                     {
-                        clubDbIdx = cDb;
-                        clubUid = cUid;
-                        clubRefKey = RefKeyHelper.BuildRefKey(EntityCategory.Club, cUid, cDb);
+                        IntPtr candidateClub = _mem.ReadPtr(new IntPtr(rawTeamOrClubPtr.ToInt64() + RamPhase3Offsets.TeamClubPtrOffset));
+                        if (candidateClub != IntPtr.Zero
+                            && _mem.IsReadable(candidateClub, 0x10)
+                            && (_layout == null || _layout.ClubTypeDescRva == 0 || TryVerifyObjectRtti(candidateClub, _layout.ClubTypeDescRva)))
+                        {
+                            clubPtr = candidateClub;
+                        }
                     }
+                }
+            }
+            if (clubPtr != IntPtr.Zero)
+            {
+                int cDb = _mem.ReadInt32(new IntPtr(clubPtr.ToInt64() + ExtendedRamFieldRegistry.RecordDbIndexOffset));
+                long cUid = _mem.ReadUInt32(new IntPtr(clubPtr.ToInt64() + ExtendedRamFieldRegistry.RecordUniqueIdOffset));
+                if (cDb >= 0 && cDb <= RefKeyHelper.MaxDbIndex && cUid > 0)
+                {
+                    clubDbIdx = cDb;
+                    clubUid = cUid;
+                    clubRefKey = RefKeyHelper.BuildRefKey(EntityCategory.Club, cUid, cDb);
                 }
             }
 
@@ -1036,6 +1070,10 @@ namespace FM27StudioBridge
             int? squadStatus = null;
             int? bonusCount = null;
             int? clauseCount = null;
+            int? minReleaseFee = null;
+            List<RamContractClauseEntry> decodedClauses = null;
+            List<RamContractClauseEntry> decodedBonuses = null;
+            List<RamContractClauseEntry> decodedReleaseClauses = null;
             if (isFullContract && _mem.IsReadable(contractPtr, RamPhase3Offsets.FullContractMinReadableBytes))
             {
                 job = _mem.ReadByte(new IntPtr(cAddr + RamPhase3Offsets.FullContractJobOffset));
@@ -1049,6 +1087,21 @@ namespace FM27StudioBridge
                     bonusCount = 0;
                 else if (bonBegin != IntPtr.Zero && bonSpan >= 0 && (bonSpan & 7L) == 0 && bonSpan <= 64 * 8)
                     bonusCount = (int)(bonSpan / 8L);
+
+                if (RamPhase4ClauseHelper.TryReadContractEntries(
+                    _mem,
+                    contractPtr,
+                    RamPhase4ClauseOffsets.MaxEntriesPerContract,
+                    out var cList,
+                    out var bList,
+                    out var rList,
+                    out int? minFee))
+                {
+                    decodedClauses = cList;
+                    decodedBonuses = bList;
+                    decodedReleaseClauses = rList;
+                    minReleaseFee = minFee;
+                }
 
                 IntPtr clBegin = _mem.ReadPtr(new IntPtr(cAddr + RamPhase3Offsets.FullContractClausesBeginOffset));
                 IntPtr clEnd = _mem.ReadPtr(new IntPtr(cAddr + RamPhase3Offsets.FullContractClausesEndOffset));
@@ -1075,7 +1128,11 @@ namespace FM27StudioBridge
                 Job = job,
                 SquadStatus = squadStatus,
                 BonusCount = bonusCount,
-                ClauseCount = clauseCount
+                ClauseCount = clauseCount,
+                MinReleaseFee = minReleaseFee,
+                Clauses = decodedClauses ?? new List<RamContractClauseEntry>(),
+                Bonuses = decodedBonuses ?? new List<RamContractClauseEntry>(),
+                ReleaseClauses = decodedReleaseClauses ?? new List<RamContractClauseEntry>()
             };
             return true;
         }

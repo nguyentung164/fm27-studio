@@ -47,7 +47,8 @@ namespace FM27StudioBridge
             "ram_stadium_stands", "ram_club_teams", "nation_dual_football",
             "person_newgen", "person_interested_clubs", "release_on_free",
             "ram_languages", "bulk_add_language", "contextual_db_search",
-            "ram_injuries", "ram_club_finances", "ram_person_intel"
+            "ram_injuries", "ram_club_finances", "ram_person_intel",
+            "ram_contract_clauses", "ram_release_clauses"
         };
         private const long MaxLogFileBytes = 2L * 1024L * 1024L;
         internal static ManualLogSource Logger;

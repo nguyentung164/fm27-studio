@@ -1094,5 +1094,55 @@ namespace FM27StudioBridge
                 });
             });
         }
+
+        // ==================== GET /api/ram/release-clauses (Phase 4 <50ms Global Release Clause Scanner) ====================
+        private void HandleRamReleaseClauses(
+            int? maxFee,
+            int? minFee,
+            int? minCa,
+            int? minPa,
+            int? maxAge,
+            string clauseType,
+            bool newgenOnly,
+            int limit,
+            Action<string> onDone)
+        {
+            if (onDone == null) return;
+            EnsureRamEngineReady();
+            if (_ramEngine == null || !_ramEngine.IsReady)
+            {
+                string err = _ramEngine == null ? "ram_engine_unavailable" : (_ramEngine.Layout?.Error ?? "ram_not_ready");
+                onDone($"{{\"ok\":false,\"source\":\"unavailable\",\"elapsedMs\":0,\"scannedPersons\":0,\"matchedTotal\":0,\"count\":0,\"items\":[],\"error\":{MiniJson.Esc(err)}}}");
+                return;
+            }
+
+            System.DateTime? refDate = null;
+            if (!string.IsNullOrWhiteSpace(_cachedGameDateIso)
+                && System.DateTime.TryParseExact(
+                    _cachedGameDateIso.Trim(),
+                    "yyyy-MM-dd",
+                    CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                    out System.DateTime parsedGameDate))
+            {
+                refDate = parsedGameDate;
+            }
+
+            var query = new RamReleaseClauseScanQuery
+            {
+                MaxFee = maxFee,
+                MinFee = minFee,
+                MinCa = minCa,
+                MinPa = minPa,
+                MaxAge = maxAge,
+                ClauseType = string.IsNullOrWhiteSpace(clauseType) ? "all" : clauseType.Trim(),
+                NewgenOnly = newgenOnly,
+                Limit = RamPhase4ClauseHelper.ClampLimit(limit),
+                ReferenceDateUtc = refDate
+            };
+
+            var scanResult = _ramEngine.ScanReleaseClausesInRam(query);
+            onDone(RamPhase4ClauseHelper.SerializeReleaseClausesJson(scanResult));
+        }
     }
 }
