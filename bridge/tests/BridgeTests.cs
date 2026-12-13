@@ -120,6 +120,9 @@ namespace BridgeTests
             TestRamPhase3InjuriesClubFinancesAndPersonIntel();
             TestRamPhase4ContractClausesAndReleaseClauseScanner();
             TestRamNationClubsScanner();
+            TestTrainingCoachReadback();
+            TestClubAuditUnhappiness();
+            TestRecordEventHelper();
 
             Console.WriteLine($"BridgeTests summary: {_passed} passed, {_failed} failed (total {_passed + _failed})");
             if (_failed > 0)
@@ -130,6 +133,47 @@ namespace BridgeTests
                 return 1;
             }
             return 0;
+        }
+
+        private static void TestRecordEventHelper()
+        {
+            Check(RecordEventHelper.TryParseFields("indx=117841, catg=8", out var f, out _), "Parses FourCC int fields");
+            Equal(2, f.Count, "Two record fields");
+            Equal(0x696E6478u, f[0].Key, "indx FourCC id");
+            Equal(8, f[1].Value, "catg value");
+            Check(!RecordEventHelper.TryParseFields("index=1", out _, out _), "Rejects non-FourCC keys");
+            Check(!RecordEventHelper.TryParseFields("", out _, out _), "Rejects empty fields");
+            Check(RecordEventHelper.TryParseDbIndex("p_2002087937_db_117841", out int db) && db == 117841, "Parses db index from refKey");
+            Check(!RecordEventHelper.TryParseDbIndex("p_2002087937", out _), "No db index in refKey");
+        }
+
+        private static void TestClubAuditUnhappiness()
+        {
+            Check(!ClubAuditHelper.ComputeIsUnhappy(80, 1, 15), "A minor negative with very good morale is not unhappiness");
+            Check(!ClubAuditHelper.ComputeIsUnhappy(80, 3, 18), "Negatives with superb morale are not unhappiness");
+            Check(ClubAuditHelper.ComputeIsUnhappy(80, 1, 9), "A negative with low morale is unhappiness");
+            Check(ClubAuditHelper.ComputeIsUnhappy(-10, 0, 15), "Negative hierarchy happiness is unhappiness");
+            Check(ClubAuditHelper.ComputeIsUnhappy(null, 0, 4), "Very low morale is unhappiness");
+            Check(!ClubAuditHelper.ComputeIsUnhappy(null, 2, 0), "Unknown morale does not turn negatives into unhappiness");
+        }
+
+        private static void TestTrainingCoachReadback()
+        {
+            Equal(9, TrainingCoachReadback.Categories.Length, "Training table exposes nine game columns");
+            Equal(9, TrainingCoachReadback.Categories.Select(category => category.Id).Distinct().Count(), "Training table IDs are distinct");
+            Equal(9, TrainingCoachReadback.Categories.Select(category => category.GameCategory).Distinct().Count(), "Game category codes are distinct");
+            Check(TrainingCoachReadback.Categories.All(category => category.GameCategory >= 0 && category.GameCategory <= 8), "Game category codes are 0-8");
+            Equal("light", TrainingCoachReadback.ParseWorkload(1), "Workload code 1 is light");
+            Equal("average", TrainingCoachReadback.ParseWorkload(2), "Workload code 2 is average");
+            Equal("very_heavy", TrainingCoachReadback.ParseWorkload(4), "Workload code 4 is very heavy");
+            Equal<string>(null, TrainingCoachReadback.ParseWorkload(0), "Unknown workload code");
+            Equal<string>(null, TrainingCoachReadback.ParseWorkload(null), "Missing workload");
+            Equal<int?>(18, TrainingCoachReadback.ParseRating(18, 18), "Exact lead coach rating");
+            Equal<int?>(null, TrainingCoachReadback.ParseRating(16, 20), "Rating range stays unknown");
+            Equal<int?>(null, TrainingCoachReadback.ParseRating(21, 21), "Out-of-scale rating is rejected");
+            Equal(4.5, TrainingCoachReadback.StarsFromRating(18), "18/20 is 4.5 stars");
+            Equal(4.5, TrainingCoachReadback.StarsFromRating(19), "19/20 is still 4.5 stars");
+            Equal(5.0, TrainingCoachReadback.StarsFromRating(20), "20/20 is 5 stars");
         }
 
         private static void TestPluginVersionAndCapabilities()

@@ -245,13 +245,16 @@ namespace FM27StudioBridge
             int idx = 0;
             int dispatched = 0;
             int failed = 0;
+            string firstError = null;
+            string firstCode = null;
 
             Action step = null;
             step = () =>
             {
                 if (idx >= total)
                 {
-                    onDone($"{{\"ok\":{(dispatched > 0 ? "true" : "false")},\"action\":{MiniJson.Esc(actionId.ToString())},\"dispatched\":{MiniJson.Num(dispatched)},\"failed\":{MiniJson.Num(failed)},\"total\":{MiniJson.Num(total)}}}");
+                    string errPart = firstError == null ? "" : $",\"code\":{MiniJson.Esc(firstCode ?? "")},\"error\":{MiniJson.Esc(firstError)}";
+                    onDone($"{{\"ok\":{(dispatched > 0 ? "true" : "false")},\"action\":{MiniJson.Esc(actionId.ToString())},\"dispatched\":{MiniJson.Num(dispatched)},\"failed\":{MiniJson.Num(failed)},\"total\":{MiniJson.Num(total)}{errPart}}}");
                     return;
                 }
 
@@ -261,7 +264,17 @@ namespace FM27StudioBridge
                     if (!string.IsNullOrEmpty(respJson) && respJson.IndexOf("\"ok\":true", StringComparison.OrdinalIgnoreCase) >= 0)
                         dispatched++;
                     else
+                    {
                         failed++;
+                        if (firstError == null)
+                        {
+                            var parsed = MiniJson.ParseFlatObject(respJson ?? "");
+                            firstError = parsed.GetValueOrDefault("error") ?? "";
+                            firstCode = parsed.GetValueOrDefault("code") ?? "";
+                            // A conversation action can't run for anyone; stop early.
+                            if (firstCode == "action_conversation") idx = total;
+                        }
+                    }
                     RunDelayed(20, step);
                 });
             };

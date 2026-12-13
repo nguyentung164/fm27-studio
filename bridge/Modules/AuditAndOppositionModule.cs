@@ -26,7 +26,7 @@ namespace FM27StudioBridge
             "Morale", "MoraleString",
             "IsInjured", "CurrentInjury", "SuspensionsCount", "InjuryProneness",
             "ContextContractWeeklyWage", "TransferValueRange", "FullContract",
-            "HierarchyOverallHappinessLevel", "HappinessNegativesCount"
+            "HierarchyOverallHappinessLevel", "HappinessNegativesCount", "IsUnhappy"
         };
 
         public static readonly string[] AuditContractProps = new[]
@@ -177,11 +177,18 @@ namespace FM27StudioBridge
             return isExpiringSoonFallback ? 6 : -1;
         }
 
+        /// <summary>
+        /// Morale below this (on FM27's 0-20 scale, 13 = "Tốt") plus a negative happiness factor counts as unhappy.
+        /// Nearly every player has at least one minor negative factor, so a negative alone is not unhappiness:
+        /// FM27 itself disables "Remove all unhappiness" for those players.
+        /// </summary>
+        public const long NegativesUnhappyMoraleCeiling = 9;
+
         public static bool ComputeIsUnhappy(long? hierarchyHappinessLevel, long happinessNegativesCount, long morale)
         {
-            if (happinessNegativesCount > 0) return true;
             if (hierarchyHappinessLevel.HasValue && hierarchyHappinessLevel.Value < 0) return true;
             if (morale > 0 && morale <= 5) return true;
+            if (happinessNegativesCount > 0 && morale > 0 && morale <= NegativesUnhappyMoraleCeiling) return true;
             return false;
         }
     }
@@ -382,7 +389,8 @@ namespace FM27StudioBridge
 
                                                     long? hierHappiness = TvToLongOrDyn(vals.GetValueOrDefault("HierarchyOverallHappinessLevel"));
                                                     long negCount = TvToLongOrDyn(vals.GetValueOrDefault("HappinessNegativesCount")) ?? 0;
-                                                    bool unhappy = ClubAuditHelper.ComputeIsUnhappy(hierHappiness, negCount, morale);
+                                                    bool unhappy = TvToBool(vals.GetValueOrDefault("IsUnhappy"))
+                                                        || ClubAuditHelper.ComputeIsUnhappy(hierHappiness, negCount, morale);
 
                                                     var contractRef = vals.GetValueOrDefault("FullContract")?.Get()?.TryCast<InteropReference>();
                                                     InteropReference injuryRef = null;
@@ -418,6 +426,7 @@ namespace FM27StudioBridge
                                                         sb.Append($"\"contractExpiry\":{MiniJson.Esc(contractExpiry ?? "")},");
                                                         sb.Append($"\"contractMonthsLeft\":{MiniJson.Num(contractMonthsLeft)},");
                                                         sb.Append($"\"willLeave\":{(willLeave ? "true" : "false")},");
+                                                        sb.Append($"\"happinessNegatives\":{MiniJson.Num(negCount)},");
                                                         sb.Append($"\"unhappy\":{(unhappy ? "true" : "false")}");
                                                         sb.Append("}");
                                                         items[idx] = sb.ToString();

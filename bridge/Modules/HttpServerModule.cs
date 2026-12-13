@@ -391,6 +391,18 @@ namespace FM27StudioBridge
                                 case "/api/dynamics":
                                     HandleDynamics(qs["clubRefKey"] ?? qs["refKey"], done);
                                     break;
+                                case "/api/diag/event-record":
+                                    HandleDiagEventRecord(body, done);
+                                    break;
+                                case "/api/training/coach-assign":
+                                    HandleCoachAssign(body, done);
+                                    break;
+                                case "/api/diag/bind":
+                                    HandleDiagBind(qs["path"], qs["index"], qs["props"], done);
+                                    break;
+                                case "/api/training/coaches":
+                                    HandleTrainingCoaches(qs["clubUid"], done);
+                                    break;
                                 case "/api/fixtures":
                                     int fixLim = int.TryParse(qs["limit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int fl) ? fl : 15;
                                     HandleFixtures(qs["clubRefKey"] ?? qs["refKey"], fixLim, done);

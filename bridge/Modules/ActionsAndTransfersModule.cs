@@ -38,6 +38,33 @@ namespace FM27StudioBridge
             }
         }
 
+        private const uint ActionChildListPropId = 0x34453354; // '4E3T'
+        private const uint ActionRowPropId = 0x526F7744;       // 'RowD'
+        private const uint ActionTransitionPropId = 0x43547256; // 'CTrV'
+
+        /// <summary>Submenu items of an FM27 action menu entry.</summary>
+        private Il2CppSystem.Collections.Generic.List<TypedValue> ReadActionChildItems(DynamicReference item)
+        {
+            try { return ReadDynamicProp(item, "ChildList", ActionChildListPropId)?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>(); }
+            catch { return null; }
+        }
+
+        /// <summary>FM27 wraps submenu entries as { RowD: item }.</summary>
+        private DynamicReference UnwrapActionRow(DynamicReference row)
+        {
+            if (row == null) return null;
+            try
+            {
+                if (row.TryGetValue(ActionRowPropId, out var inner))
+                {
+                    var innerDyn = inner?.Get()?.TryCast<DynamicReference>();
+                    if (innerDyn != null) return innerDyn;
+                }
+            }
+            catch { }
+            return row;
+        }
+
         // ==================== /api/action (1-Click FMRTE + Canonical Actions!) ====================
         private void HandleAction(string body, Action<string> onDone)
         {
@@ -70,6 +97,10 @@ namespace FM27StudioBridge
                 return;
             }
             bool useCanonical = CanonicalActionHelper.ShouldUseCanonicalExecution(actionId, explicitCanonical);
+
+            // inspect=true returns the action's menu items without executing anything.
+            bool inspectOnly = string.Equals((dict.GetValueOrDefault("inspect") ?? "").Trim(), "true", StringComparison.OrdinalIgnoreCase);
+            if (inspectOnly) useCanonical = true;
 
             int choiceIndex = 0;
             if (dict.TryGetValue("choiceIndex", out string ciRaw) && !string.IsNullOrWhiteSpace(ciRaw)
@@ -160,7 +191,7 @@ namespace FM27StudioBridge
                                     if (actionRef == null)
                                     {
                                         actionScope.Dispose(_bindings);
-                                        failCanonical("action_unavailable", "FM27 did not return an ActionReference for this target");
+                                        failCanonical("action_unavailable", "FM27 hiện không cung cấp lệnh này cho đối tượng (thường vì không có gì cần xử lý lúc này).");
                                         return;
                                     }
 
@@ -187,7 +218,20 @@ namespace FM27StudioBridge
                                                 if (itemsList == null || itemsList.Count == 0)
                                                 {
                                                     actionScope.Dispose(_bindings);
-                                                    failCanonical("action_unavailable", "Action is not available for this target in FM27");
+                                                    failCanonical("action_unavailable", "FM27 hiện không cung cấp lệnh này cho đối tượng (thường vì không có gì cần xử lý lúc này).");
+                                                    return;
+                                                }
+
+                                                if (inspectOnly)
+                                                {
+                                                    var tree = new StringBuilder();
+                                                    for (int ii = 0; ii < itemsList.Count && ii < 40; ii++)
+                                                    {
+                                                        if (ii > 0) tree.Append(',');
+                                                        tree.Append(DescribeDynamicTree(itemsList[ii], 0));
+                                                    }
+                                                    actionScope.Dispose(_bindings);
+                                                    onDone($"{{\"ok\":true,\"inspect\":true,\"action\":{MiniJson.Esc(actionName)},\"items\":[{tree}]}}");
                                                     return;
                                                 }
 
@@ -200,7 +244,7 @@ namespace FM27StudioBridge
                                                     if (dyn == null) continue;
                                                     if (selectedRoot == null) selectedRoot = dyn;
                                                     var candidateEv = TvToLong(ReadDynamicProp(dyn, "Event", 0x6576656Eu));
-                                                    var candidateChildren = ReadDynamicProp(dyn, "ChildList")?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>();
+                                                    var candidateChildren = ReadActionChildItems(dyn);
                                                     bool candidateDisabled = TvToBool(ReadDynamicProp(dyn, "Disabled", 0x3732366Au));
                                                     if (!candidateDisabled && ((candidateEv.HasValue && candidateEv.Value > 0) || (candidateChildren != null && candidateChildren.Count > 0)))
                                                     {
@@ -217,12 +261,11 @@ namespace FM27StudioBridge
                                                 }
 
                                                 DynamicReference activeItem = selectedRoot;
-                                                var childListTv = ReadDynamicProp(selectedRoot, "ChildList");
-                                                var childList = childListTv?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>();
+                                                var childList = ReadActionChildItems(selectedRoot);
                                                 if (childList != null && childList.Count > 0)
                                                 {
                                                     int cIdx = Math.Min(Math.Max(0, choiceIndex), childList.Count - 1);
-                                                    var childDyn = childList[cIdx]?.Get()?.TryCast<DynamicReference>();
+                                                    var childDyn = UnwrapActionRow(childList[cIdx]?.Get()?.TryCast<DynamicReference>());
                                                     if (childDyn != null) activeItem = childDyn;
                                                 }
 
@@ -231,7 +274,7 @@ namespace FM27StudioBridge
                                                 {
                                                     string hint = TvToStr(ReadDynamicProp(activeItem, "Hint", 0x68696E74u));
                                                     actionScope.Dispose(_bindings);
-                                                    string msg = !string.IsNullOrEmpty(hint) ? hint : "Action currently disabled by FM27";
+                                                    string msg = !string.IsNullOrEmpty(hint) ? hint : "FM27 đang khóa lệnh này lúc này (nút tương ứng trong game cũng đang mờ).";
                                                     failCanonical("action_disabled", msg);
                                                     return;
                                                 }
@@ -242,7 +285,14 @@ namespace FM27StudioBridge
                                                 if (itemEvent == 0u)
                                                 {
                                                     actionScope.Dispose(_bindings);
-                                                    failCanonical("action_no_event", "FM27 returned no executable event for this action");
+                                                    // Items without an event but with a screen transition open an in-game conversation.
+                                                    long? transition = TvToLong(ReadDynamicProp(activeItem, "CTrV", ActionTransitionPropId));
+                                                    if (transition.HasValue && transition.Value > 0)
+                                                    {
+                                                        failCanonical("action_conversation", "Lệnh này mở màn hội thoại trong FM27 (cần chọn câu nói), nên Studio không tự chạy được. Hãy thực hiện trong game.");
+                                                        return;
+                                                    }
+                                                    failCanonical("action_no_event", "FM27 không trả về lệnh thực thi được cho thao tác này.");
                                                     return;
                                                 }
 
