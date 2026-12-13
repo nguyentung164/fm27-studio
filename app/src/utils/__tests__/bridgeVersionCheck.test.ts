@@ -56,13 +56,13 @@ describe("bridgeVersionCheck — Semver parsing, comparison & live drift detecti
     it("returns 'ok' on exact version match with all required v7.1.0 capabilities", () => {
       const res = evaluateBridgeVersionDrift({
         connected: true,
-        bridgeVersion: "7.1.0",
+        bridgeVersion: "7.2.0",
         capabilities: [...REQUIRED_V710_CAPABILITIES, "ram_turbo"],
       });
 
       expect(res.status).toBe("ok");
       expect(res.isOutdated).toBe(false);
-      expect(res.bridgeVersion).toBe("7.1.0");
+      expect(res.bridgeVersion).toBe("7.2.0");
       expect(res.expectedVersion).toBe(EXPECTED_BRIDGE_VERSION);
       expect(res.missingCapabilities).toEqual([]);
       expect(res.deployCommand).toBe(BRIDGE_DEPLOY_COMMAND);
@@ -71,12 +71,12 @@ describe("bridgeVersionCheck — Semver parsing, comparison & live drift detecti
     it("returns 'ok' on exact version match when capabilities list is omitted", () => {
       const res = evaluateBridgeVersionDrift({
         connected: true,
-        bridgeVersion: "v7.1.0",
+        bridgeVersion: "v7.2.0",
       });
 
       expect(res.status).toBe("ok");
       expect(res.isOutdated).toBe(false);
-      expect(res.bridgeVersion).toBe("7.1.0");
+      expect(res.bridgeVersion).toBe("7.2.0");
       expect(res.missingCapabilities).toEqual([]);
     });
 
@@ -117,14 +117,14 @@ describe("bridgeVersionCheck — Semver parsing, comparison & live drift detecti
         ...REQUIRED_V710_CAPABILITIES,
       ]);
       expect(outdatedMajor.message).toContain("v6.3.3");
-      expect(outdatedMajor.message).toContain("v7.1.0");
+      expect(outdatedMajor.message).toContain("v7.2.0");
       expect(outdatedMajor.deployCommand).toBe(BRIDGE_DEPLOY_COMMAND);
     });
 
-    it("flags 'outdated' when Bridge reports 7.1.0 but is missing required v7.1.0 capabilities", () => {
+    it("flags 'outdated' when Bridge reports 7.2.0 but is missing required v7.1.0 capabilities", () => {
       const res = evaluateBridgeVersionDrift({
         connected: true,
-        bridgeVersion: "7.1.0",
+        bridgeVersion: "7.2.0",
         capabilities: ["ram_injuries", "ram_club_finances", "ram_person_intel"],
       });
 
@@ -142,13 +142,13 @@ describe("bridgeVersionCheck — Semver parsing, comparison & live drift detecti
     it("returns 'ahead' when live Bridge version is newer than expected version", () => {
       const res = evaluateBridgeVersionDrift({
         connected: true,
-        bridgeVersion: "7.2.0",
+        bridgeVersion: "7.3.0",
         capabilities: [...REQUIRED_V710_CAPABILITIES],
       });
 
       expect(res.status).toBe("ahead");
       expect(res.isOutdated).toBe(false);
-      expect(res.bridgeVersion).toBe("7.2.0");
+      expect(res.bridgeVersion).toBe("7.3.0");
       expect(res.missingCapabilities).toEqual([]);
     });
 

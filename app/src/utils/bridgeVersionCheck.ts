@@ -1,4 +1,4 @@
-export const EXPECTED_BRIDGE_VERSION = "7.1.0";
+export const EXPECTED_BRIDGE_VERSION = "7.2.0";
 
 export const BRIDGE_DEPLOY_COMMAND =
   "powershell -ExecutionPolicy Bypass -File bridge\\build.ps1 -Deploy";

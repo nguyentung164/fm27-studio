@@ -23,10 +23,10 @@ using UnityEngine;
 
 namespace FM27StudioBridge
 {
-    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "7.1.0")]
+    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "7.2.0")]
     public class Plugin : BasePlugin
     {
-        internal const string BridgeVersion = "7.1.0";
+        internal const string BridgeVersion = "7.2.0";
         internal static readonly string[] BridgeCapabilities = new[]
         {
             "date", "color", "dynamic_ref", "batch_set", "reactive_readback",
