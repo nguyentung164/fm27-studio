@@ -129,6 +129,8 @@ import {
 } from "./entity/EntityStageStrips";
 import { PeakCaProjectionCard } from "./entity/PeakCaProjectionCard";
 import { PersonIntelCard } from "./entity/PersonIntelCard";
+import { TraitSuggestionsPanel } from "./entity/TraitSuggestionsPanel";
+import { isTraitField } from "../utils/traitSuggestions";
 import { WorldClubFinancePanel } from "./entity/WorldClubFinancePanel";
 import {
   MANAGER_EXTENDED_ACTIONS,
@@ -624,7 +626,6 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   const [savingPreset, setSavingPreset] = useState(false);
   const [showPresetModal, setShowPresetModal] = useState(false);
   const [showBoostMenu, setShowBoostMenu] = useState(false);
-  const [showTransferMenu, setShowTransferMenu] = useState(false);
   const [showMoreActions, setShowMoreActions] = useState(false);
   const [moreActionsQuery, setMoreActionsQuery] = useState("");
   const [moreActionsGroupFilter, setMoreActionsGroupFilter] = useState<
@@ -971,7 +972,6 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   }, [gameDate]);
 
   const boostMenuRef = useRef<HTMLDivElement | null>(null);
-  const transferMenuRef = useRef<HTMLDivElement | null>(null);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const rolePickerRef = useRef<HTMLDivElement | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1043,7 +1043,6 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     setFilter("");
     setShowPresetModal(false);
     setShowBoostMenu(false);
-    setShowTransferMenu(false);
     setShowMoreActions(false);
     setMoreActionsQuery("");
     setMoreActionsGroupFilter("all");
@@ -1137,12 +1136,11 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   }, [isPlayer, subTab]);
 
   useEffect(() => {
-    if (!connected && (showMoreActions || showTransferMenu)) {
+    if (!connected && showMoreActions) {
       setShowMoreActions(false);
-      setShowTransferMenu(false);
       setConfirmDangerAction(null);
     }
-  }, [connected, showMoreActions, showTransferMenu]);
+  }, [connected, showMoreActions]);
 
   useEffect(() => {
     editedInSessionRef.current.clear();
@@ -1218,7 +1216,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
 
   // Dismiss Hero action popovers & Role Picker on outside click or Escape
   const hasHeroPopoverOpen =
-    showBoostMenu || showTransferMenu || showMoreActions || showRolePicker;
+    showBoostMenu || showMoreActions || showRolePicker;
   useEffect(() => {
     if (!hasHeroPopoverOpen) return;
     const onMouseDown = (e: MouseEvent) => {
@@ -1229,13 +1227,6 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         !boostMenuRef.current.contains(target)
       ) {
         setShowBoostMenu(false);
-      }
-      if (
-        showTransferMenu &&
-        transferMenuRef.current &&
-        !transferMenuRef.current.contains(target)
-      ) {
-        setShowTransferMenu(false);
       }
       if (
         showMoreActions &&
@@ -1257,7 +1248,6 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       if (e.isComposing || e.keyCode === 229) return;
       if (e.key === "Escape") {
         setShowBoostMenu(false);
-        setShowTransferMenu(false);
         setShowMoreActions(false);
         setShowRolePicker(false);
         setConfirmDangerAction(null);
@@ -1272,7 +1262,6 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   }, [
     hasHeroPopoverOpen,
     showBoostMenu,
-    showTransferMenu,
     showMoreActions,
     showRolePicker,
   ]);
@@ -1844,6 +1833,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         position: "",
         clubName: undefined as string | undefined,
         nationality: undefined as string | undefined,
+        nationalTeam: undefined as string | undefined,
         valueText: undefined as string | undefined,
         weeklyWageNumeric: undefined as number | undefined,
         naturalFitness: undefined as number | undefined,
@@ -1861,6 +1851,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     let positionFromField: string | undefined;
     let clubFromField: string | undefined;
     let nationalityFromField: string | undefined;
+    let nationalTeamFromField: string | undefined;
+    let youthNationalTeam: string | undefined;
+    let declaredForNation: boolean | undefined;
     let valueFromField: string | undefined;
     let wageFromField: number | undefined;
 
@@ -1917,8 +1910,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       }
       if (
         !clubFromField &&
-        (f.dbTableType === 3 ||
-          /^(cau lac bo|clb|club|current club|clb hien tai)$/i.test(n))
+        /^(cau lac bo|clb|club|current club|clb hien tai|cau lac bo hien tai)$/i.test(n)
       ) {
         const txt = (f.displayValue || "").trim();
         if (txt && txt !== "—" && !/^(?:db_\d+_\d+|c_\d+|ref_)/i.test(txt)) {
@@ -1932,6 +1924,19 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         const txt = (f.displayValue || "").trim();
         if (txt && txt !== "—" && !/^(?:db_\d+_\d+|n_\d+|ref_)/i.test(txt)) {
           nationalityFromField = txt;
+        }
+      }
+      if (/^(da chon doi tuyen quoc gia|declared for nation)$/i.test(n)) {
+        const value = f.value.trim().toLowerCase();
+        if (value === "true" || value === "false") declaredForNation = value === "true";
+      }
+      const isSeniorTeam = /^(doi tuyen quoc gia|doi tuyen quoc gia da chon|national team|declared nation)$/i.test(n);
+      const isYouthTeam = /^(doi tuyen quoc gia da chon o cap do tre|declared nation at youth level|youth declared nation)$/i.test(n);
+      if (isSeniorTeam || isYouthTeam) {
+        const name = (f.displayValue || f.value).trim();
+        if (name && !/^(?:tim kiem|search|—|-|none|null|0|true|false|(?:db|dbr|n|nat|ntc|ref)_.*)$/i.test(normalizeSearch(name))) {
+          if (isSeniorTeam) nationalTeamFromField = name;
+          else youthNationalTeam = name;
         }
       }
       if (
@@ -2048,13 +2053,18 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       .sort((a, b) => b.value - a.value)
       .slice(0, 6);
 
+    const nationality = nationalityFromField || matchedSquadPlayer?.nationality;
     return {
       ca: caVal,
       pa: paVal,
       age: resolvedAge,
       position: resolvedPosition,
       clubName: clubFromField || (matchedSquadPlayer ? myClubName : undefined),
-      nationality: matchedSquadPlayer?.nationality || nationalityFromField,
+      nationality,
+      nationalTeam: nationalTeamFromField ??
+        (declaredForNation ? nationality : undefined) ??
+        (youthNationalTeam ? `${youthNationalTeam} (tuyển trẻ)` : undefined) ??
+        (declaredForNation === false ? "Chưa chọn" : undefined),
       valueText: matchedSquadPlayer?.value || valueFromField,
       weeklyWageNumeric: resolvedWage,
       naturalFitness,
@@ -3385,7 +3395,6 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
 
   const closeHeroPopovers = () => {
     setShowBoostMenu(false);
-    setShowTransferMenu(false);
     setShowMoreActions(false);
     setMoreActionsQuery("");
     setMoreActionsGroupFilter("all");
@@ -3433,6 +3442,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
 
   const extendedActionsMenu = (
     <EntityExtendedActionsMenu
+      embedded={isPlayer}
       moreMenuRef={moreMenuRef}
       connected={connected}
       dark={dark}
@@ -3440,7 +3450,6 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       onToggleOpen={() => {
         if (!connected) return;
         setShowBoostMenu(false);
-        setShowTransferMenu(false);
         setShowPresetModal(false);
         setShowMoreActions((o) => {
           if (o) {
@@ -3519,12 +3528,9 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         setShowPresetModal={setShowPresetModal}
         showBoostMenu={showBoostMenu}
         setShowBoostMenu={setShowBoostMenu}
-        showTransferMenu={showTransferMenu}
-        setShowTransferMenu={setShowTransferMenu}
         setShowMoreActions={setShowMoreActions}
         setConfirmDangerAction={setConfirmDangerAction}
         boostMenuRef={boostMenuRef}
-        transferMenuRef={transferMenuRef}
         closeHeroPopovers={closeHeroPopovers}
         presetName={presetName}
         setPresetName={setPresetName}
@@ -3580,6 +3586,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         metaResult={metaResult}
         customWeightProfile={customWeightProfile}
         onOpenRoleWeightEditor={onOpenRoleWeightEditor}
+        nationalTeam={personProfileMeta.nationalTeam}
         shareCardMeta={
           isPerson
             ? {
@@ -4124,6 +4131,17 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                 onReloadYouthIntake={() => loadYouthIntake(entity.refKey)}
               />
             )}
+
+          {isPlayer && !isSearching && visibleFields.some(isTraitField) && (
+            <TraitSuggestionsPanel
+              fields={entity.fields}
+              getValue={getValue}
+              isGk={isGk}
+              readOnly={readOnlyMode}
+              playerKey={entity.uid ?? entity.refKey}
+              onApply={commitBatchChanges}
+            />
+          )}
 
           {visibleFields.length > 0 ? (
             renderCompactFieldPanels(

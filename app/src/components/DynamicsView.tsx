@@ -26,6 +26,7 @@ import {
   UserCheck,
   Users,
   WifiOff,
+  Wand2,
 } from "lucide-react";
 import { ClubCrest } from "./GameAvatar";
 import { PersonalityScatterChart } from "./charts/PersonalityScatterChart";
@@ -61,7 +62,20 @@ export interface DynamicsViewProps {
   renderAvatar?: (uid: number, name: string, kind: "person" | "club") => React.ReactNode;
 }
 
-type SubTabId = "mentoring" | "matrix" | "promises";
+type SubTabId = "overview" | "matrix" | "mentoring" | "promises" | "actions";
+
+const DYNAMICS_TAB_STORAGE_KEY = "fm27studio.dynamics.activeTab";
+const DYNAMICS_TAB_IDS: readonly SubTabId[] = ["overview", "matrix", "mentoring", "promises", "actions"];
+
+function readStoredDynamicsTab(): SubTabId {
+  try {
+    const raw = localStorage.getItem(DYNAMICS_TAB_STORAGE_KEY);
+    if (raw && (DYNAMICS_TAB_IDS as readonly string[]).includes(raw)) return raw as SubTabId;
+  } catch {
+    // storage unavailable — fall back to the overview tab
+  }
+  return "overview";
+}
 type MatrixSortKey =
   | "name"
   | "personality"
@@ -310,7 +324,15 @@ export function DynamicsView({
   onRunQuickAction,
   renderAvatar,
 }: DynamicsViewProps) {
-  const [activeTab, setActiveTab] = useState<SubTabId>("mentoring");
+  const [activeTab, setActiveTab] = useState<SubTabId>(readStoredDynamicsTab);
+  const selectTab = useCallback((tab: SubTabId) => {
+    setActiveTab(tab);
+    try {
+      localStorage.setItem(DYNAMICS_TAB_STORAGE_KEY, tab);
+    } catch {
+      // ignore storage failures
+    }
+  }, []);
   const [loading, setLoading] = useState(false);
   const [fixingUnhappy, setFixingUnhappy] = useState(false);
   const [liveData, setLiveData] = useState<DynamicsResponse | null>(null);
@@ -506,6 +528,32 @@ export function DynamicsView({
   const toxicCount = toxicWarnings.length;
   const toxicHasIssue = toxicCount > 0 || unhappyCount > 0;
 
+  const dynamicsTabs: Array<{
+    id: SubTabId;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge?: React.ReactNode;
+    alert?: boolean;
+  }> = [
+    {
+      id: "overview",
+      label: "Tổng quan",
+      icon: Radar,
+      badge: toxicHasIssue ? toxicCount + unhappyCount : undefined,
+      alert: toxicHasIssue,
+    },
+    { id: "matrix", label: "Tính cách & Bản đồ", icon: Crown, badge: data.players.length },
+    { id: "mentoring", label: "Mentoring", icon: GraduationCap, badge: optimalGroups.length },
+    {
+      id: "promises",
+      label: "Lời hứa & BLĐ",
+      icon: Clock,
+      badge: promiseCounts.critical > 0 ? `${promiseCounts.critical} gấp` : promiseCounts.total,
+      alert: promiseCounts.critical > 0,
+    },
+    { id: "actions", label: "Hành động", icon: Wand2 },
+  ];
+
   return (
     <div className="flex flex-col gap-5 pb-10">
       {/* ==================== TOP DRESSING ROOM PULSE BAR ==================== */}
@@ -611,7 +659,47 @@ export function DynamicsView({
             </span>
           </div>
         )}
+      </section>
 
+      {/* ==================== SUB-TABS SWITCHER ==================== */}
+      <div className="surface-well rounded-2xl p-1.5 flex flex-wrap gap-1" role="tablist">
+        {dynamicsTabs.map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => selectTab(tab.id)}
+              className={`flex-1 min-w-[150px] h-9 inline-flex items-center justify-center gap-2 rounded-xl px-3 text-xs font-semibold transition-all cursor-pointer ${
+                active ? "surface-card ink-primary" : "btn-ghost"
+              }`}
+            >
+              <Icon className={`h-4 w-4 ${active ? "text-accent" : ""}`} />
+              <span>{tab.label}</span>
+              {tab.badge !== undefined && (
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums ${
+                    tab.alert
+                      ? dark
+                        ? "bg-rose-500/22 text-rose-300"
+                        : "bg-rose-500/15 text-rose-700"
+                      : "surface-elevated ink-secondary"
+                  }`}
+                >
+                  {tab.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* ==================== TAB 0: OVERVIEW (KPI + TOXIC WARNINGS) ==================== */}
+      {activeTab === "overview" && (
+        <div className="flex flex-col gap-5">
         {/* 4 Metric Gauges */}
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
           {/* Gauge 1: Atmosphere */}
@@ -742,84 +830,149 @@ export function DynamicsView({
             </div>
           </div>
         </div>
-      </section>
 
-      {/* ==================== INTERACTIVE DRESSING ROOM, MENTORING & PERSONALITY RAM EDITOR ==================== */}
-      <DynamicsEditBar
-        dark={dark}
-        connected={connected}
-        players={data.players}
-        mentoringGroupCount={data.mentoringGroups.length}
-        onAfterEdit={() => void loadDynamics(true)}
-      />
-
-      {/* ==================== PERSONALITY & DRESSING ROOM SCATTER MAP ==================== */}
-      <PersonalityScatterChart
-        players={data.players}
-        dark={dark}
-        onOpenPlayer={onOpenEntity}
-      />
-
-      {/* ==================== 3 SUB-TABS SWITCHER ==================== */}
-      <div className="surface-well rounded-2xl p-1.5 flex flex-wrap gap-1.5">
-        <button
-          type="button"
-          onClick={() => setActiveTab("mentoring")}
-          className={`flex-1 min-w-[200px] h-10 inline-flex items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold transition-all cursor-pointer ${
-            activeTab === "mentoring"
-              ? "surface-card ink-primary"
-              : "btn-ghost"
-          }`}
-        >
-          <GraduationCap className={`h-4 w-4 ${activeTab === "mentoring" ? "text-accent" : ""}`} />
-          <span>Tối ưu Nhóm Mentoring 5★</span>
-          <span className="rounded-full surface-elevated px-2 py-0.5 text-[10px] font-bold tabular-nums ink-secondary">
-            {optimalGroups.length}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab("matrix")}
-          className={`flex-1 min-w-[200px] h-10 inline-flex items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold transition-all cursor-pointer ${
-            activeTab === "matrix"
-              ? "surface-card ink-primary"
-              : "btn-ghost"
-          }`}
-        >
-          <Crown className={`h-4 w-4 ${activeTab === "matrix" ? "text-accent" : ""}`} />
-          <span>Ma trận Tính cách Ẩn &amp; Nhóm Xã hội</span>
-          <span className="rounded-full surface-elevated px-2 py-0.5 text-[10px] font-bold tabular-nums ink-secondary">
-            {data.players.length}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab("promises")}
-          className={`flex-1 min-w-[200px] h-10 inline-flex items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold transition-all cursor-pointer ${
-            activeTab === "promises"
-              ? "surface-card ink-primary"
-              : "btn-ghost"
-          }`}
-        >
-          <Clock className={`h-4 w-4 ${activeTab === "promises" ? "text-accent" : ""}`} />
-          <span>Đếm ngược Lời hứa &amp; Mục tiêu BLĐ</span>
-          {promiseCounts.critical > 0 ? (
+        {/* Toxic Influence Alert Panel */}
+        <section className="surface-card rounded-2xl p-5 flex flex-col gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div
+                className={`h-9 w-9 rounded-xl flex items-center justify-center ${
+                  toxicWarnings.length > 0
+                    ? dark
+                      ? "bg-rose-500/20 text-rose-300"
+                      : "bg-rose-500/14 text-rose-700"
+                    : dark
+                    ? "bg-emerald-500/18 text-emerald-300"
+                    : "bg-emerald-500/14 text-emerald-700"
+                }`}
+              >
+                {toxicWarnings.length > 0 ? (
+                  <Flame className="h-4 w-4" />
+                ) : (
+                  <ShieldCheck className="h-4 w-4" />
+                )}
+              </div>
+              <div>
+                <h2 className="text-sm font-bold ink-primary">
+                  Cảnh báo Táo thối (Không nên cho kèm trẻ)
+                </h2>
+                <p className="text-xs ink-secondary">
+                  Phát hiện tự động các cầu thủ có Chuyên nghiệp ≤ 8, Tranh cãi ≥ 15, Tính khí ≤ 7 hoặc đang bất mãn.
+                </p>
+              </div>
+            </div>
             <span
-              className={`rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums ${
-                dark ? "bg-rose-500/22 text-rose-300" : "bg-rose-500/15 text-rose-700"
+              className={`rounded-full px-3 py-1 text-xs font-bold tabular-nums ${
+                toxicWarnings.length > 0
+                  ? dark
+                    ? "bg-rose-500/20 text-rose-300"
+                    : "bg-rose-500/14 text-rose-700"
+                  : dark
+                  ? "bg-emerald-500/18 text-emerald-300"
+                  : "bg-emerald-500/14 text-emerald-700"
               }`}
             >
-              {promiseCounts.critical} gấp
+              {toxicWarnings.length > 0
+                ? `${toxicWarnings.length} cầu thủ rủi ro`
+                : "Phòng thay đồ trong sạch"}
             </span>
+          </div>
+
+          {toxicWarnings.length === 0 ? (
+            <div className="surface-well rounded-xl p-4 text-xs ink-secondary flex items-center gap-2.5">
+              <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+              <span>
+                Không phát hiện cầu thủ độc hại hay bất mãn nào có nguy cơ làm hỏng quá trình Mentoring cầu thủ trẻ.
+              </span>
+            </div>
           ) : (
-            <span className="rounded-full surface-elevated px-2 py-0.5 text-[10px] font-bold tabular-nums ink-secondary">
-              {promiseCounts.total}
-            </span>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+              {toxicWarnings.map((w) => {
+                const sev = getSeverityMeta(w.severity, dark);
+                return (
+                  <div
+                    key={w.player.refKey}
+                    className="surface-well rounded-xl p-4 flex flex-col gap-3"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <button
+                        type="button"
+                        onClick={() => onOpenEntity(w.player.refKey, w.player.name)}
+                        className="flex items-center gap-2.5 text-left group cursor-pointer min-w-0"
+                      >
+                        <PlayerAvatarSlot
+                          uid={w.player.uid}
+                          name={w.player.name}
+                          renderAvatar={renderAvatar}
+                        />
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold ink-primary group-hover:text-accent transition-colors truncate">
+                            {w.player.name}
+                          </div>
+                          <div className="text-[11px] ink-muted flex items-center gap-1.5">
+                            <span>{w.player.position || "—"}</span>
+                            <span>•</span>
+                            <span className="tabular-nums">{w.player.age} tuổi</span>
+                            {w.player.hierarchyTier && (
+                              <>
+                                <span>•</span>
+                                <span className="truncate">{w.player.hierarchyTier}</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </button>
+
+                      <div className="flex flex-col items-end gap-1 shrink-0">
+                        <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${sev.badge}`}>
+                          {sev.label} ({w.riskScore})
+                        </span>
+                        <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${getTierBadgeClass(w.archetype.tier, dark)}`}>
+                          {w.archetype.viLabel}
+                        </span>
+                      </div>
+                    </div>
+
+                    <ul className="flex flex-col gap-1">
+                      {w.reasons.map((r, idx) => (
+                        <li key={idx} className="text-[11px] ink-secondary flex items-start gap-1.5">
+                          <AlertTriangle className="h-3.5 w-3.5 text-amber-400 shrink-0 mt-0.5" />
+                          <span>{r}</span>
+                        </li>
+                      ))}
+                    </ul>
+
+                    <div className="surface-elevated rounded-lg px-3 py-2 text-[11px] ink-primary font-medium">
+                      Khuyến nghị: <span className="ink-secondary font-normal">{w.recommendation}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           )}
-        </button>
-      </div>
+        </section>
+        </div>
+      )}
+
+      {/* ==================== ACTIONS TAB: DRESSING ROOM, MENTORING & PERSONALITY RAM EDITOR ==================== */}
+      {activeTab === "actions" && (
+        <DynamicsEditBar
+          dark={dark}
+          connected={connected}
+          players={data.players}
+          mentoringGroupCount={data.mentoringGroups.length}
+          onAfterEdit={() => void loadDynamics(true)}
+        />
+      )}
+
+      {/* ==================== PERSONALITY & DRESSING ROOM SCATTER MAP ==================== */}
+      {activeTab === "matrix" && (
+        <PersonalityScatterChart
+          players={data.players}
+          dark={dark}
+          onOpenPlayer={onOpenEntity}
+        />
+      )}
 
       {/* ==================== TAB 1: OPTIMAL MENTORING 5★ ==================== */}
       {activeTab === "mentoring" && (
@@ -940,127 +1093,6 @@ export function DynamicsView({
               </div>
             </div>
           )}
-
-          {/* Toxic Influence Alert Panel */}
-          <section className="surface-card rounded-2xl p-5 flex flex-col gap-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <div
-                  className={`h-9 w-9 rounded-xl flex items-center justify-center ${
-                    toxicWarnings.length > 0
-                      ? dark
-                        ? "bg-rose-500/20 text-rose-300"
-                        : "bg-rose-500/14 text-rose-700"
-                      : dark
-                      ? "bg-emerald-500/18 text-emerald-300"
-                      : "bg-emerald-500/14 text-emerald-700"
-                  }`}
-                >
-                  {toxicWarnings.length > 0 ? (
-                    <Flame className="h-4 w-4" />
-                  ) : (
-                    <ShieldCheck className="h-4 w-4" />
-                  )}
-                </div>
-                <div>
-                  <h2 className="text-sm font-bold ink-primary">
-                    Cảnh báo Táo thối (Không nên cho kèm trẻ)
-                  </h2>
-                  <p className="text-xs ink-secondary">
-                    Phát hiện tự động các cầu thủ có Chuyên nghiệp ≤ 8, Tranh cãi ≥ 15, Tính khí ≤ 7 hoặc đang bất mãn.
-                  </p>
-                </div>
-              </div>
-              <span
-                className={`rounded-full px-3 py-1 text-xs font-bold tabular-nums ${
-                  toxicWarnings.length > 0
-                    ? dark
-                      ? "bg-rose-500/20 text-rose-300"
-                      : "bg-rose-500/14 text-rose-700"
-                    : dark
-                    ? "bg-emerald-500/18 text-emerald-300"
-                    : "bg-emerald-500/14 text-emerald-700"
-                }`}
-              >
-                {toxicWarnings.length > 0
-                  ? `${toxicWarnings.length} cầu thủ rủi ro`
-                  : "Phòng thay đồ trong sạch"}
-              </span>
-            </div>
-
-            {toxicWarnings.length === 0 ? (
-              <div className="surface-well rounded-xl p-4 text-xs ink-secondary flex items-center gap-2.5">
-                <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
-                <span>
-                  Không phát hiện cầu thủ độc hại hay bất mãn nào có nguy cơ làm hỏng quá trình Mentoring cầu thủ trẻ.
-                </span>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                {toxicWarnings.map((w) => {
-                  const sev = getSeverityMeta(w.severity, dark);
-                  return (
-                    <div
-                      key={w.player.refKey}
-                      className="surface-well rounded-xl p-4 flex flex-col gap-3"
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <button
-                          type="button"
-                          onClick={() => onOpenEntity(w.player.refKey, w.player.name)}
-                          className="flex items-center gap-2.5 text-left group cursor-pointer min-w-0"
-                        >
-                          <PlayerAvatarSlot
-                            uid={w.player.uid}
-                            name={w.player.name}
-                            renderAvatar={renderAvatar}
-                          />
-                          <div className="min-w-0">
-                            <div className="text-xs font-bold ink-primary group-hover:text-accent transition-colors truncate">
-                              {w.player.name}
-                            </div>
-                            <div className="text-[11px] ink-muted flex items-center gap-1.5">
-                              <span>{w.player.position || "—"}</span>
-                              <span>•</span>
-                              <span className="tabular-nums">{w.player.age} tuổi</span>
-                              {w.player.hierarchyTier && (
-                                <>
-                                  <span>•</span>
-                                  <span className="truncate">{w.player.hierarchyTier}</span>
-                                </>
-                              )}
-                            </div>
-                          </div>
-                        </button>
-
-                        <div className="flex flex-col items-end gap-1 shrink-0">
-                          <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${sev.badge}`}>
-                            {sev.label} ({w.riskScore})
-                          </span>
-                          <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${getTierBadgeClass(w.archetype.tier, dark)}`}>
-                            {w.archetype.viLabel}
-                          </span>
-                        </div>
-                      </div>
-
-                      <ul className="flex flex-col gap-1">
-                        {w.reasons.map((r, idx) => (
-                          <li key={idx} className="text-[11px] ink-secondary flex items-start gap-1.5">
-                            <AlertTriangle className="h-3.5 w-3.5 text-amber-400 shrink-0 mt-0.5" />
-                            <span>{r}</span>
-                          </li>
-                        ))}
-                      </ul>
-
-                      <div className="surface-elevated rounded-lg px-3 py-2 text-[11px] ink-primary font-medium">
-                        Khuyến nghị: <span className="ink-secondary font-normal">{w.recommendation}</span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
         </div>
       )}
 

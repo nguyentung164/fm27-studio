@@ -111,6 +111,11 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
         icon: Monitor,
         items: [
           {
+            id: "reload-data",
+            description: "Tải lại toàn bộ dữ liệu từ FM27",
+            combos: [{ keys: [mod, shift, "R"] }],
+          },
+          {
             id: "matchday-hud",
             description: "Bật/tắt chế độ Matchday HUD nhỏ gọn",
             combos: [{ keys: [mod, shift, "H"] }],

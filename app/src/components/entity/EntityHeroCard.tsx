@@ -13,6 +13,7 @@ import {
   ImageDown,
   Loader2,
   Minus,
+  MoreHorizontal,
   PieChart,
   Plus,
   RefreshCw,
@@ -20,6 +21,7 @@ import {
   RotateCcw,
   ScanSearch,
   ShieldAlert,
+  SlidersHorizontal,
   Sparkles,
   UserMinus,
   UserPlus,
@@ -53,6 +55,7 @@ import {
   formatPotentialBadge,
   getDynamicPaCeiling,
 } from "../../utils/fieldMeta";
+import { extractActiveLoanContract } from "../../utils/loanArmy";
 import {
   getWomenBadgeClass,
   getWomenBadgeLabel,
@@ -74,6 +77,10 @@ import {
 import { AttributeRadar } from "../AttributeRadar";
 import { AttributePizzaChart } from "../charts/AttributePizzaChart";
 import { GameAvatar } from "../GameAvatar";
+import { extractFootAbility } from "../../utils/footAbility";
+import { EntityHeroAffiliations } from "./EntityHeroAffiliations";
+import { EntityHeroMenu, EntityHeroMenuItem } from "./EntityHeroMenu";
+import { EntityHeroDrawer, EntityHeroDrawerItem, EntityHeroDrawerSection } from "./EntityHeroDrawer";
 import { PersonIntelCard } from "./PersonIntelCard";
 import { extractEntityHeroMetrics, InjuryCatalogBadge } from "./entityHelpers";
 
@@ -133,12 +140,9 @@ export interface EntityHeroCardProps {
   setShowPresetModal: React.Dispatch<React.SetStateAction<boolean>>;
   showBoostMenu: boolean;
   setShowBoostMenu: React.Dispatch<React.SetStateAction<boolean>>;
-  showTransferMenu: boolean;
-  setShowTransferMenu: React.Dispatch<React.SetStateAction<boolean>>;
   setShowMoreActions: React.Dispatch<React.SetStateAction<boolean>>;
   setConfirmDangerAction: (v: string | null) => void;
   boostMenuRef: React.RefObject<HTMLDivElement | null>;
-  transferMenuRef: React.RefObject<HTMLDivElement | null>;
   closeHeroPopovers: () => void;
 
   // Presets
@@ -215,6 +219,7 @@ export interface EntityHeroCardProps {
   metaResult?: MetaScoreResult | null;
   customWeightProfile?: CustomWeightProfile | null;
   onOpenRoleWeightEditor?: () => void;
+  nationalTeam?: string;
   shareCardMeta?: {
     position: string;
     age?: number;
@@ -274,12 +279,9 @@ export const EntityHeroCard: React.FC<EntityHeroCardProps> = ({
   setShowPresetModal,
   showBoostMenu,
   setShowBoostMenu,
-  showTransferMenu,
-  setShowTransferMenu,
   setShowMoreActions,
   setConfirmDangerAction,
   boostMenuRef,
-  transferMenuRef,
   closeHeroPopovers,
   presetName,
   setPresetName,
@@ -335,9 +337,90 @@ export const EntityHeroCard: React.FC<EntityHeroCardProps> = ({
   metaResult = null,
   customWeightProfile = null,
   onOpenRoleWeightEditor,
+  nationalTeam,
   shareCardMeta,
 }) => {
+  const [activeHeroMenu, setActiveHeroMenu] = React.useState<"utilities" | "player" | null>(null);
   const [exportingPng, setExportingPng] = React.useState(false);
+  const [loadedClub, setLoadedClub] = React.useState<{
+    source: EntityResponse;
+    name: string;
+    refKey?: string;
+    uid?: number;
+  }>();
+  const profileClubName = shareCardMeta?.clubName;
+  const currentClub = connected && loadedClub?.source === entity ? loadedClub : undefined;
+  const clubName = currentClub?.name ?? profileClubName;
+  const clubRefKey = currentClub?.refKey;
+  const nationality = shareCardMeta?.nationality;
+
+  React.useEffect(() => setActiveHeroMenu(null), [entity.refKey]);
+
+  const toggleHeroMenu = (menu: "utilities" | "player", open: boolean) => {
+    closeHeroPopovers();
+    setActiveHeroMenu((current) => open ? menu : current === menu ? null : current);
+  };
+
+  const runHeroMenuAction = (action: () => void) => {
+    setActiveHeroMenu(null);
+    closeHeroPopovers();
+    action();
+  };
+
+  const movePlayerToMyClub = async (movePerson: NonNullable<EntityHeroCardProps["onMovePerson"]>, refKey: string) => {
+    setQuickContractBusy("move_my_club");
+    try {
+      const moved = await movePerson({ personRefKey: entity.refKey, clubRefKey: refKey, mode: "permanent", fee: 0 });
+      if (moved) onReload();
+    } finally {
+      setQuickContractBusy(null);
+    }
+  };
+
+  const releasePlayer = async () => {
+    setQuickContractBusy("release_free");
+    try {
+      const result = await bridgeApi.releaseOnFree(entity.refKey);
+      if (result.ok) {
+        onToast?.("Đã giải phóng hợp đồng tự do", `${entity.name} đã thành cầu thủ tự do`, "success");
+        onReload();
+      } else {
+        onToast?.("Không thể giải phóng hợp đồng", result.error || "FM27 từ chối thao tác này cho cầu thủ hiện tại.", "error");
+      }
+    } catch (error) {
+      onToast?.("Lỗi giải phóng hợp đồng", error instanceof Error ? error.message : String(error), "error");
+    } finally {
+      setQuickContractBusy(null);
+    }
+  };
+
+  React.useEffect(() => {
+    if (!isPerson || !connected || profileClubName) return;
+    let cancelled = false;
+
+    async function loadClub() {
+      const intel = await bridgeApi.getRamPersonIntel({ refKey: entity.refKey, uid: entity.uid });
+      const contract = extractActiveLoanContract(intel);
+      if (cancelled || !contract) return;
+
+      const name = contract.clubName?.trim();
+      if (name) {
+        setLoadedClub({ source: entity, name, refKey: contract.clubRefKey, uid: contract.clubUid });
+        return;
+      }
+
+      const { clubDbIndex, clubUid, clubRefKey } = contract;
+      if (clubDbIndex === undefined || clubDbIndex < 0 || !clubUid) return;
+      const result = await bridgeApi.scanDatabase({ type: "club", start: clubDbIndex, count: 1 });
+      const club = result.items.find((item) => item.uid === clubUid);
+      if (!cancelled && club?.name) {
+        setLoadedClub({ source: entity, name: club.name, refKey: club.refKey || clubRefKey, uid: clubUid });
+      }
+    }
+
+    void loadClub().catch(() => {});
+    return () => { cancelled = true; };
+  }, [entity, isPerson, connected, profileClubName]);
 
   const heroMetrics = extractEntityHeroMetrics(entity, getValue, matchedSquadPlayer);
   const formattedHeight =
@@ -378,7 +461,7 @@ export const EntityHeroCard: React.FC<EntityHeroCardProps> = ({
             }));
       const blob = await renderPlayerShareCardPng({
         name: entity.name,
-        clubName: shareCardMeta?.clubName,
+        clubName,
         position:
           shareCardMeta?.position || (isGk ? "GK" : isPlayer ? "PLAYER" : "STAFF"),
         age: shareCardMeta?.age,
@@ -457,8 +540,8 @@ export const EntityHeroCard: React.FC<EntityHeroCardProps> = ({
           {/* Entity Identity + Inline CA/PA or Reputation Pills + Action Bar */}
           <div className="min-w-0 flex-1 space-y-1.5">
             {/* Top Meta Row: Identity Left + System Utilities (Intel, Pizza, History, Preset & Reload) Right */}
-            <div className="flex items-center justify-between gap-2 min-w-0">
-              <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] font-medium ink-secondary min-w-0">
+            <div className="flex flex-col md:flex-row items-start justify-between gap-2 min-w-0">
+              <div className="flex flex-wrap items-center min-h-6 gap-1.5 text-[10.5px] font-medium ink-secondary min-w-0">
                 <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent font-semibold">
                   {entityKindLabel}
                 </span>
@@ -708,123 +791,224 @@ export const EntityHeroCard: React.FC<EntityHeroCardProps> = ({
                 )}
               </div>
 
-              {/* Universal Utility Controls: Intel RAM Toggle, Pizza Toggle, Edit History Split, Preset & Reload */}
-              <div className="flex items-center gap-1 shrink-0">
-                {isPerson && !isProfileOrAllTab && connected && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      closeHeroPopovers();
-                      setShowPersonIntelDrawer((o) => !o);
-                    }}
-                    title={
-                      showPersonIntelDrawer
-                        ? "Ẩn thẻ Intel RAM (Hợp đồng, Chỉ số ẩn & Mối quan hệ)"
-                        : "Xem nhanh Intel RAM (Hợp đồng, Chỉ số ẩn & Mối quan hệ)"
-                    }
-                    aria-label="Intel RAM nhân sự"
-                    aria-pressed={showPersonIntelDrawer}
-                    className={`inline-flex items-center gap-1 h-6 px-2 rounded-md text-[10.5px] font-medium whitespace-nowrap transition cursor-pointer shrink-0 ${
-                      showPersonIntelDrawer
-                        ? "bg-accent-soft text-accent font-semibold"
-                        : "btn-tonal ink-secondary hover:ink-primary"
-                    }`}
-                  >
-                    <Zap className="w-3 h-3 text-accent" />
-                    <span>Intel</span>
-                  </button>
-                )}
-
-                {isPlayer && radarAxes.length >= 3 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      closeHeroPopovers();
-                      setShowPizzaPanel((o) => !o);
-                    }}
-                    title={
-                      showPizzaPanel
-                        ? "Ẩn biểu đồ Pizza 12 chỉ số phân vị"
-                        : "Hiện biểu đồ Pizza 12 chỉ số phân vị"
-                    }
-                    aria-label="Biểu đồ Pizza 12 chỉ số"
-                    aria-pressed={showPizzaPanel}
-                    className={`w-6 h-6 rounded-md flex items-center justify-center transition cursor-pointer shrink-0 ${
-                      showPizzaPanel
-                        ? "bg-accent-soft text-accent"
-                        : "btn-tonal ink-secondary hover:ink-primary"
-                    }`}
-                  >
-                    <PieChart className="w-3.5 h-3.5" />
-                  </button>
-                )}
-
-                {isPerson && (
-                  <button
-                    type="button"
-                    disabled={exportingPng}
-                    onClick={() => void handleExportShareCardPng()}
-                    title="Xuất thẻ hồ sơ cầu thủ dạng ảnh PNG độ phân giải cao (2x Retina)"
-                    className="btn-tonal inline-flex items-center gap-1 h-6 px-2 rounded-md text-[10.5px] font-medium whitespace-nowrap transition cursor-pointer ink-secondary hover:ink-primary disabled:opacity-50"
-                  >
-                    {exportingPng ? (
-                      <Loader2 className="w-3 h-3 animate-spin text-accent" />
-                    ) : (
-                      <ImageDown className="w-3 h-3 text-accent" />
-                    )}
-                    <span>Thẻ PNG</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    closeHeroPopovers();
-                    setShowEditHistoryModal(true);
-                  }}
-                  title="Lịch sử sửa 2 cột: Đã áp dụng (Hoàn tác ↩) vs Chờ ghi (Bỏ ×)"
-                  className={`inline-flex items-center gap-1 h-6 px-2 rounded-md text-[10.5px] font-medium whitespace-nowrap transition cursor-pointer ${
-                    pendingCount > 0 || activeVaultCount > 0
-                      ? "bg-accent-soft text-accent font-semibold"
-                      : "btn-tonal ink-secondary hover:ink-primary"
-                  }`}
+              <div className="flex shrink-0 items-center gap-1">
+                <EntityHeroMenu
+                  label="Tiện ích hồ sơ"
+                  icon={<SlidersHorizontal className="size-4" />}
+                  open={activeHeroMenu === "utilities"}
+                  onOpenChange={(open) => toggleHeroMenu("utilities", open)}
+                  align="end"
+                  highlighted={pendingCount > 0 || activeVaultCount > 0}
                 >
-                  <History className="w-3 h-3" />
-                  <span>Lịch sử</span>
-                  {(pendingCount > 0 || activeVaultCount > 0) && (
-                    <span className="tabular-nums font-bold">
-                      ({activeVaultCount}/{pendingCount})
-                    </span>
+                  {isPerson && !isProfileOrAllTab && connected && (
+                    <EntityHeroMenuItem
+                      icon={<Zap className="size-4" />}
+                      active={showPersonIntelDrawer}
+                      onClick={() => runHeroMenuAction(() => setShowPersonIntelDrawer((open) => !open))}
+                    >
+                      Intel RAM
+                    </EntityHeroMenuItem>
                   )}
-                </button>
+                  {isPlayer && radarAxes.length >= 3 && (
+                    <EntityHeroMenuItem
+                      icon={<PieChart className="size-4" />}
+                      active={showPizzaPanel}
+                      onClick={() => runHeroMenuAction(() => setShowPizzaPanel((open) => !open))}
+                    >
+                      Biểu đồ Pizza
+                    </EntityHeroMenuItem>
+                  )}
+                  {isPerson && (
+                    <EntityHeroMenuItem
+                      icon={exportingPng
+                        ? <Loader2 className="size-4 animate-spin" />
+                        : <ImageDown className="size-4" />}
+                      disabled={exportingPng}
+                      onClick={() => runHeroMenuAction(() => void handleExportShareCardPng())}
+                    >
+                      Xuất thẻ PNG
+                    </EntityHeroMenuItem>
+                  )}
+                  <EntityHeroMenuItem
+                    icon={<History className="size-4" />}
+                    onClick={() => runHeroMenuAction(() => setShowEditHistoryModal(true))}
+                  >
+                    Lịch sử
+                    {(pendingCount > 0 || activeVaultCount > 0) && (
+                      <span className="ml-auto text-accent tabular-nums">{activeVaultCount}/{pendingCount}</span>
+                    )}
+                  </EntityHeroMenuItem>
+                  <EntityHeroMenuItem
+                    icon={<BookmarkPlus className="size-4" />}
+                    onClick={() => runHeroMenuAction(() => setShowPresetModal((open) => !open))}
+                  >
+                    Kho Preset
+                  </EntityHeroMenuItem>
+                  <EntityHeroMenuItem
+                    icon={<RefreshCw className="size-4" />}
+                    onClick={() => runHeroMenuAction(handleReloadClick)}
+                  >
+                    Tải lại dữ liệu từ FM27
+                  </EntityHeroMenuItem>
+                </EntityHeroMenu>
+                {isPlayer && (
+                  <EntityHeroDrawer
+                    label="Thao tác cầu thủ"
+                    subtitle={entity.name}
+                    icon={<MoreHorizontal className="size-4" />}
+                    open={activeHeroMenu === "player"}
+                    onOpenChange={(open) => toggleHeroMenu("player", open)}
+                  >
+                    <EntityHeroDrawerSection
+                      title="Chỉ số nhanh"
+                      description="Đưa thay đổi vào bản nháp — kiểm tra rồi bấm Lưu để ghi vào FM27."
+                    >
+                      <EntityHeroDrawerItem
+                        icon={<Wand2 className="size-4" />}
+                        hint="CA 195 · PA 200, chỉ số kỹ năng 18, chỉ số tiêu cực về 1."
+                        onClick={() => runHeroMenuAction(applyPlayerSuperstar)}
+                      >
+                        Siêu sao 195/200
+                      </EntityHeroDrawerItem>
+                      <EntityHeroDrawerItem
+                        icon={<Sparkles className="size-4" />}
+                        hint="Đặt 20 cho mọi chỉ số 1–20 đang hiển thị ở tab hiện tại."
+                        disabled={visibleCorePlayerAttrs.length === 0}
+                        onClick={() => runHeroMenuAction(applyPlayerMax20Visible)}
+                      >
+                        Max 20 chỉ số đang xem
+                      </EntityHeroDrawerItem>
+                      {visibleCorePlayerAttrs.length > 0 && (
+                        <>
+                          <EntityHeroDrawerItem
+                            icon={<Minus className="size-4" />}
+                            hint="Trừ 1 điểm cho các chỉ số đang xem (bấm nhiều lần được)."
+                            onClick={() => applyPlayerDeltaVisible(-1)}
+                          >
+                            Giảm 1 chỉ số đang xem
+                          </EntityHeroDrawerItem>
+                          <EntityHeroDrawerItem
+                            icon={<Plus className="size-4" />}
+                            hint="Cộng 1 điểm cho các chỉ số đang xem (bấm nhiều lần được)."
+                            onClick={() => applyPlayerDeltaVisible(1)}
+                          >
+                            Tăng 1 chỉ số đang xem
+                          </EntityHeroDrawerItem>
+                        </>
+                      )}
+                    </EntityHeroDrawerSection>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    closeHeroPopovers();
-                    setShowPresetModal((o) => !o);
-                  }}
-                  title="Mở kho mẫu Preset dựng sẵn & Preset đã lưu"
-                  aria-expanded={showPresetModal}
-                  className={`inline-flex items-center gap-1 h-6 px-2 rounded-md text-[10.5px] font-medium whitespace-nowrap transition cursor-pointer ${
-                    showPresetModal
-                      ? "bg-accent-soft text-accent font-semibold"
-                      : "btn-tonal ink-secondary hover:ink-primary"
-                  }`}
-                >
-                  <BookmarkPlus className="w-3 h-3" />
-                  <span>Preset</span>
-                </button>
+                    <EntityHeroDrawerSection
+                      title="Thể trạng"
+                      description="Lệnh chạy trực tiếp trong FM27."
+                    >
+                      <EntityHeroDrawerItem
+                        icon={runningAction === "PlayerRemoveAllInjuries"
+                          ? <Loader2 className="size-4 animate-spin" />
+                          : <HeartPulse className="size-4" />}
+                        hint="Xóa toàn bộ chấn thương hiện tại của cầu thủ."
+                        disabled={!connected || runningAction !== null}
+                        onClick={() => runHeroMenuAction(() => void executeEntityAction(
+                          "PlayerRemoveAllInjuries", "Chữa chấn thương cầu thủ",
+                        ))}
+                      >
+                        Chữa chấn thương
+                      </EntityHeroDrawerItem>
+                    </EntityHeroDrawerSection>
 
-                <button
-                  type="button"
-                  onClick={handleReloadClick}
-                  className="btn-tonal w-6 h-6 rounded-md flex items-center justify-center cursor-pointer shrink-0 ink-secondary hover:ink-primary"
-                  title="Tải lại dữ liệu từ FM27"
-                  aria-label="Tải lại dữ liệu từ FM27"
-                >
-                  <RefreshCw className="w-3 h-3" />
-                </button>
+                    {Boolean(onGlobalSearch) && (onMovePerson || Boolean(onSwapPlayers)) && (
+                      <EntityHeroDrawerSection
+                        title="Chuyển nhượng & hợp đồng"
+                        description={readOnlyMode
+                          ? "Chế độ chỉ đọc: các lệnh ghi hợp đồng đang bị khóa."
+                          : "Thay đổi CLB của cầu thủ ngay trong save đang chơi."}
+                      >
+                        {onMovePerson && (
+                          <EntityHeroDrawerItem
+                            icon={<ArrowLeftRight className="size-4" />}
+                            hint="Chọn CLB đích, bán đứt hoặc cho mượn kèm phí."
+                            disabled={!connected}
+                            onClick={() => runHeroMenuAction(openTransferModal)}
+                          >
+                            Chuyển CLB / Cho mượn
+                          </EntityHeroDrawerItem>
+                        )}
+                        {Boolean(onSwapPlayers) && (
+                          <EntityHeroDrawerItem
+                            icon={<Repeat className="size-4" />}
+                            hint="Hoán đổi CLB giữa cầu thủ này và một cầu thủ khác."
+                            disabled={!connected}
+                            onClick={() => runHeroMenuAction(openSwapModal)}
+                          >
+                            Đổi cầu thủ
+                          </EntityHeroDrawerItem>
+                        )}
+                        {onMovePerson && Boolean(onSwapPlayers) && myClubRefKey && (
+                          <EntityHeroDrawerItem
+                            icon={<UserPlus className="size-4" />}
+                            hint="Chuyển ngay về CLB bạn dẫn dắt, phí 0."
+                            disabled={!connected || readOnlyMode || quickContractBusy !== null}
+                            onClick={() => runHeroMenuAction(() => void movePlayerToMyClub(onMovePerson, myClubRefKey))}
+                          >
+                            Kéo về {myClubName || "CLB của tôi"} (miễn phí)
+                          </EntityHeroDrawerItem>
+                        )}
+                        {onMovePerson && Boolean(onSwapPlayers) && (
+                          <EntityHeroDrawerItem
+                            icon={<UserMinus className="size-4" />}
+                            hint="Chấm dứt hợp đồng, cầu thủ thành tự do."
+                            danger
+                            disabled={!connected || readOnlyMode || quickContractBusy !== null}
+                            onClick={() => runHeroMenuAction(() => void releasePlayer())}
+                          >
+                            Giải phóng tự do
+                          </EntityHeroDrawerItem>
+                        )}
+                      </EntityHeroDrawerSection>
+                    )}
+
+                    <EntityHeroDrawerSection
+                      title="Sao chép & tìm kiếm"
+                      description="Dùng hồ sơ này làm nguồn cho cầu thủ khác."
+                    >
+                      <EntityHeroDrawerItem
+                        icon={<Copy className="size-4" />}
+                        hint="Chép chỉ số sang một cầu thủ khác."
+                        disabled={cloneDisabled}
+                        title={cloneTooltip}
+                        onClick={() => runHeroMenuAction(onOpenCloneModal)}
+                      >
+                        Sao chép chỉ số…
+                      </EntityHeroDrawerItem>
+                      {onOpenTemplateFromEntity && (
+                        <EntityHeroDrawerItem
+                          icon={<FileCode2 className="size-4" />}
+                          hint="Lưu chỉ số hiện tại thành mẫu để áp cho cầu thủ khác."
+                          onClick={() => runHeroMenuAction(() => onOpenTemplateFromEntity(entity))}
+                        >
+                          Tạo mẫu từ cầu thủ
+                        </EntityHeroDrawerItem>
+                      )}
+                      {Boolean(onFindSimilarPlayers) && (
+                        <EntityHeroDrawerItem
+                          icon={<ScanSearch className="size-4" />}
+                          hint="Tìm cầu thủ có hồ sơ chỉ số tương đồng (truyền nhân / bản sao)."
+                          disabled={!connected}
+                          onClick={() => runHeroMenuAction(onOpenSimilarModal)}
+                        >
+                          Tìm truyền nhân
+                        </EntityHeroDrawerItem>
+                      )}
+                    </EntityHeroDrawerSection>
+
+                    <EntityHeroDrawerSection
+                      title="Lệnh FM27 mở rộng"
+                      description="Lệnh native của FM27 (khen/chê, agent, tuyển trạch, ĐTQG…). Lệnh nguy hiểm cần bấm 2 lần."
+                    >
+                      {extendedActionsMenu}
+                    </EntityHeroDrawerSection>
+                  </EntityHeroDrawer>
+                )}
               </div>
             </div>
 
@@ -969,320 +1153,197 @@ export const EntityHeroCard: React.FC<EntityHeroCardProps> = ({
                 )}
             </div>
 
+            {isPerson && (
+              <EntityHeroAffiliations
+                clubName={clubName}
+                clubUid={currentClub?.uid}
+                clubRefKey={clubRefKey ?? (clubName && clubName === myClubName ? myClubRefKey : undefined)}
+                nationalTeam={nationalTeam}
+                nationality={nationality}
+                dark={dark}
+                connected={connected}
+                isFemale={entity.isFemale}
+                feet={isPlayer ? extractFootAbility(entity.fields, getValue) : undefined}
+                onOpenRelatedEntity={onOpenRelatedEntity}
+              />
+            )}
+
             {/* Single-Row Grouped Entity Action Bar */}
-            <div className="flex flex-wrap items-center gap-1">
-              {/* PLAYER ACTIONS: Split Boost + Heal + Transfer Menu + Clone + Template + Similar + More */}
-              {isPlayer && (
-                <>
-                  {/* Split Primary CTA: 1-Click Superstar | Caret -> Max 20 */}
-                  <div ref={boostMenuRef} className="relative shrink-0">
-                    <div className="inline-flex items-stretch h-7 rounded-lg overflow-hidden">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          closeHeroPopovers();
-                          applyPlayerSuperstar();
-                        }}
-                        title="Đặt CA 195 · PA 200 và tối ưu bộ chỉ số cầu thủ"
-                        className="btn-primary rounded-none inline-flex items-center gap-1 h-full px-2 text-[11.5px] whitespace-nowrap cursor-pointer"
-                      >
-                        <Wand2 className="w-3.5 h-3.5" />
-                        <span>Siêu sao 195/200</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowTransferMenu(false);
-                          setShowMoreActions(false);
-                          setShowPresetModal(false);
-                          setConfirmDangerAction(null);
-                          setShowBoostMenu((o) => !o);
-                        }}
-                        title="Tùy chọn tăng lực nhanh (Max 20 chỉ số đang xem)"
-                        aria-label="Mở tùy chọn tăng lực cầu thủ"
-                        aria-haspopup="menu"
-                        aria-expanded={showBoostMenu}
-                        className="bg-accent relative inline-flex items-center justify-center w-6 h-full cursor-pointer transition hover:opacity-95"
-                      >
-                        <span
-                          className={`absolute inset-0 pointer-events-none transition ${
-                            showBoostMenu
-                              ? "bg-black/26"
-                              : "bg-black/14 hover:bg-black/20"
-                          }`}
-                        />
-                        <ChevronDown
-                          className={`w-3 h-3 relative z-10 transition-transform ${
-                            showBoostMenu ? "rotate-180" : ""
-                          }`}
-                        />
-                      </button>
-                    </div>
-
-                    {showBoostMenu && (
-                      <div className="surface-modal absolute left-0 top-8.5 z-40 w-[264px] max-w-[calc(100vw-2rem)] rounded-2xl p-1.5 animate-enter">
-                        <div className="px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
-                          Tăng lực nhanh
-                        </div>
-                        <div className="space-y-0.5">
-                          <button
-                            type="button"
-                            disabled={visibleCorePlayerAttrs.length === 0}
-                            onClick={() => {
-                              setShowBoostMenu(false);
-                              applyPlayerMax20Visible();
-                            }}
-                            className="w-full text-left px-2.5 py-2 rounded-[10px] row-interactive ink-primary transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-                          >
-                            <div className="flex items-center justify-between gap-2 text-[12px] font-semibold">
-                              <span className="inline-flex items-center gap-1.5">
-                                <Sparkles
-                                  className={`w-3.5 h-3.5 shrink-0 ${
-                                    dark ? "text-sky-400" : "text-sky-600"
-                                  }`}
-                                />
-                                Max 20 chỉ số đang xem
-                              </span>
-                              {visibleCorePlayerAttrs.length > 0 && (
-                                <span className="text-[10.5px] font-semibold tabular-nums ink-muted">
-                                  {visibleCorePlayerAttrs.length}
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-[10.5px] ink-muted mt-0.5 leading-snug">
-                              {visibleCorePlayerAttrs.length > 0
-                                ? "Nâng toàn bộ chỉ số cốt lõi đang mở lên 20 (giữ an toàn chỉ số ẩn tiêu cực)"
-                                : "Mở tab Chỉ số để áp dụng Max 20 nhanh"}
-                            </div>
-                          </button>
-
-                          {visibleCorePlayerAttrs.length > 0 && (
-                            <div className="grid grid-cols-2 gap-1 px-1 py-1">
-                              <button
-                                type="button"
-                                onClick={() => applyPlayerDeltaVisible(-1)}
-                                title="Giảm -1 toàn bộ chỉ số cốt lõi đang xem"
-                                className="btn-tonal h-7 rounded-lg text-[11.5px] font-bold tabular-nums inline-flex items-center justify-center gap-1 cursor-pointer"
-                              >
-                                <Minus className="w-3 h-3" />1 tất cả
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => applyPlayerDeltaVisible(1)}
-                                title="Tăng +1 toàn bộ chỉ số cốt lõi đang xem"
-                                className="btn-tonal h-7 rounded-lg text-[11.5px] font-bold tabular-nums text-accent inline-flex items-center justify-center gap-1 cursor-pointer"
-                              >
-                                <Plus className="w-3 h-3" />1 tất cả
-                              </button>
-                            </div>
-                          )}
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setShowBoostMenu(false);
-                              applyPlayerSuperstar();
-                            }}
-                            className="w-full text-left px-2.5 py-2 rounded-[10px] row-interactive ink-primary transition cursor-pointer"
-                          >
-                            <div className="flex items-center gap-1.5 text-[12px] font-semibold">
-                              <Wand2 className="w-3.5 h-3.5 text-accent shrink-0" />
-                              Siêu sao 195/200
-                            </div>
-                            <div className="text-[10.5px] ink-muted mt-0.5 leading-snug">
-                              Nâng CA 195 · PA 200 và chuẩn hóa thể lực đỉnh cao
-                            </div>
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* 1-Click Heal Injury (Unified neutral tonal pill with emerald icon) */}
-                  <button
-                    type="button"
-                    disabled={!connected || runningAction !== null}
-                    title={
-                      !connected ? "Chưa kết nối FM27" : "Chữa sạch mọi chấn thương hiện tại"
-                    }
-                    onClick={() => {
-                      closeHeroPopovers();
-                      void executeEntityAction(
-                        "PlayerRemoveAllInjuries",
-                        "Chữa chấn thương cầu thủ"
-                      );
-                    }}
-                    className="btn-tonal inline-flex items-center gap-1 h-7 px-2 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-                  >
-                    {runningAction === "PlayerRemoveAllInjuries" ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-accent" />
-                    ) : (
-                      <HeartPulse
+            {!isPlayer && (
+              <div className="flex flex-wrap items-center gap-1">
+                {/* CLUB ACTIONS: 3 crisp direct actions on 1 clean row */}
+                {isClub && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={clubBudgetTargetFields.length === 0}
+                      onClick={applyClubMoneyBoost}
+                      title={`Cộng +${currencySymbol}100M vào Số dư & Ngân sách chuyển nhượng (tối đa ${currencySymbol}2B)`}
+                      className="btn-primary inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-40"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> +{currencySymbol}100M Ngân sách
+                    </button>
+                    <button
+                      type="button"
+                      disabled={clubFacilityFields.length === 0}
+                      onClick={applyClubFacilitiesMax20}
+                      title={`Đặt toàn bộ ${clubFacilityFields.length} hạng mục cơ sở vật chất lên 20/20`}
+                      className="btn-tonal inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-40"
+                    >
+                      <Sparkles
                         className={`w-3.5 h-3.5 ${
-                          dark ? "text-emerald-400" : "text-emerald-600"
+                          dark ? "text-sky-400" : "text-sky-600"
                         }`}
-                      />
-                    )}
-                    <span>Chữa chấn thương</span>
-                  </button>
-
-                  {/* Grouped Transfer Menu (Transfer/Loan + Swap Player) */}
-                  {Boolean(onGlobalSearch) &&
-                    (Boolean(onMovePerson) || Boolean(onSwapPlayers)) &&
-                    (onMovePerson && onSwapPlayers ? (
-                      <div ref={transferMenuRef} className="relative shrink-0">
+                      />{" "}
+                      Max 20 Cơ sở vật chất
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!connected || runningAction !== null}
+                      title={!connected ? "Chưa kết nối FM27" : undefined}
+                      onClick={() =>
+                        void executeEntityAction(
+                          "ClubRemoveBoardObjective",
+                          "Xóa mục tiêu Ban lãnh đạo"
+                        )
+                      }
+                      className="btn-tonal inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                    >
+                      {runningAction === "ClubRemoveBoardObjective" ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-accent" />
+                      ) : (
+                        <ShieldAlert
+                          className={`w-3.5 h-3.5 ${
+                            dark ? "text-amber-400" : "text-amber-600"
+                          }`}
+                        />
+                      )}
+                      Xóa mục tiêu BLĐ
+                    </button>
+                  </>
+                )}
+                {/* STAFF / MANAGER ACTIONS: Unified Split Primary + Transfer + Clone + Compact More */}
+                {isStaff && (
+                  <>
+                    <div ref={boostMenuRef} className="relative shrink-0">
+                      <div className="inline-flex items-stretch h-7 rounded-lg overflow-hidden">
                         <button
                           type="button"
-                          disabled={!connected}
-                          title={
-                            !connected
-                              ? "Chưa kết nối FM27"
-                              : "Chuyển CLB, cho mượn hoặc hoán đổi cầu thủ"
-                          }
-                          aria-haspopup="menu"
-                          aria-expanded={showTransferMenu}
                           onClick={() => {
-                            if (!connected) return;
-                            setShowBoostMenu(false);
+                            closeHeroPopovers();
+                            applyStaffWorldClass();
+                          }}
+                          title="Đặt CA 195 · PA 200 và tối ưu bộ chỉ số huấn luyện"
+                          className="btn-primary rounded-none inline-flex items-center gap-1.5 h-full px-2.5 text-[11.5px] whitespace-nowrap cursor-pointer"
+                        >
+                          <Wand2 className="w-3.5 h-3.5" />
+                          <span>HLV Thế giới (195/200)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
                             setShowMoreActions(false);
                             setShowPresetModal(false);
                             setConfirmDangerAction(null);
-                            setShowTransferMenu((o) => !o);
+                            setShowBoostMenu((o) => !o);
                           }}
-                          className={`inline-flex items-center gap-1 h-7 px-2 rounded-lg text-[11.5px] font-medium whitespace-nowrap transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                            showTransferMenu
-                              ? "bg-accent-soft text-accent font-semibold"
-                              : "btn-tonal"
-                          }`}
+                          title="Tùy chọn tăng lực nhân sự (Max 20 chỉ số đang xem)"
+                          aria-label="Mở tùy chọn tăng lực nhân sự"
+                          aria-haspopup="menu"
+                          aria-expanded={showBoostMenu}
+                          className="bg-accent relative inline-flex items-center justify-center w-6 h-full cursor-pointer transition hover:opacity-95"
                         >
-                          <ArrowLeftRight className="w-3.5 h-3.5 text-accent" />
-                          <span>Chuyển nhượng</span>
+                          <span
+                            className={`absolute inset-0 pointer-events-none transition ${
+                              showBoostMenu
+                                ? "bg-black/26"
+                                : "bg-black/14 hover:bg-black/20"
+                            }`}
+                          />
                           <ChevronDown
-                            className={`w-3 h-3 opacity-70 transition-transform ${
-                              showTransferMenu ? "rotate-180" : ""
+                            className={`w-3 h-3 relative z-10 transition-transform ${
+                              showBoostMenu ? "rotate-180" : ""
                             }`}
                           />
                         </button>
-
-                        {showTransferMenu && connected && (
-                          <div className="surface-modal absolute left-0 top-8.5 z-40 w-[256px] max-w-[calc(100vw-2rem)] rounded-2xl p-1.5 animate-enter">
-                            <div className="px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
-                              Chuyển nhượng & Hoán đổi
-                            </div>
-                            <div className="space-y-0.5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setShowTransferMenu(false);
-                                  openTransferModal();
-                                }}
-                                className="w-full text-left px-2.5 py-2 rounded-[10px] row-interactive ink-primary transition cursor-pointer"
-                              >
-                                <div className="flex items-center gap-1.5 text-[12px] font-semibold">
-                                  <ArrowLeftRight className="w-3.5 h-3.5 text-accent shrink-0" />
-                                  Chuyển CLB / Cho mượn
-                                </div>
-                                <div className="text-[10.5px] ink-muted mt-0.5 leading-snug">
-                                  Chuyển nhượng ngay, hẹn ngày hoặc cho mượn kèm điều khoản
-                                </div>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setShowTransferMenu(false);
-                                  openSwapModal();
-                                }}
-                                className="w-full text-left px-2.5 py-2 rounded-[10px] row-interactive ink-primary transition cursor-pointer"
-                              >
-                                <div className="flex items-center gap-1.5 text-[12px] font-semibold">
-                                  <Repeat className="w-3.5 h-3.5 text-accent shrink-0" />
-                                  Đổi cầu thủ
-                                </div>
-                                <div className="text-[10.5px] ink-muted mt-0.5 leading-snug">
-                                  Hoán đổi trực tiếp CLB với một cầu thủ khác
-                                </div>
-                              </button>
-
-                              {myClubRefKey && (
+                      </div>
+                      {showBoostMenu && (
+                        <div className="surface-modal absolute left-0 top-8.5 z-40 w-[256px] max-w-[calc(100vw-2rem)] rounded-2xl p-1.5 animate-enter">
+                          <div className="px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
+                            Tăng lực nhanh
+                          </div>
+                          <div className="space-y-0.5">
+                            <button
+                              type="button"
+                              disabled={visibleStaffAttrs.length === 0}
+                              onClick={() => {
+                                setShowBoostMenu(false);
+                                applyStaffMax20Visible();
+                              }}
+                              className="w-full text-left px-2.5 py-2 rounded-[10px] row-interactive ink-primary transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                            >
+                              <div className="flex items-center justify-between gap-2 text-[12px] font-semibold">
+                                <span className="inline-flex items-center gap-1.5">
+                                  <Sparkles
+                                    className={`w-3.5 h-3.5 shrink-0 ${
+                                      dark ? "text-sky-400" : "text-sky-600"
+                                    }`}
+                                  />
+                                  Max 20 chỉ số đang xem
+                                </span>
+                                {visibleStaffAttrs.length > 0 && (
+                                  <span className="text-[10.5px] font-semibold tabular-nums ink-muted">
+                                    {visibleStaffAttrs.length}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[10.5px] ink-muted mt-0.5 leading-snug">
+                                {visibleStaffAttrs.length > 0
+                                  ? "Nâng toàn bộ chỉ số huấn luyện đang mở lên 20"
+                                  : "Mở tab Huấn luyện để áp dụng Max 20 nhanh"}
+                              </div>
+                            </button>
+                            {visibleStaffAttrs.length > 0 && (
+                              <div className="grid grid-cols-2 gap-1 px-1 py-1">
                                 <button
                                   type="button"
-                                  disabled={readOnlyMode || quickContractBusy !== null}
-                                  onClick={async () => {
-                                    setShowTransferMenu(false);
-                                    setQuickContractBusy("move_my_club");
-                                    try {
-                                      const ok = await onMovePerson({
-                                        personRefKey: entity.refKey,
-                                        clubRefKey: myClubRefKey,
-                                        mode: "permanent",
-                                        fee: 0,
-                                      });
-                                      if (ok) onReload();
-                                    } finally {
-                                      setQuickContractBusy(null);
-                                    }
-                                  }}
-                                  className="w-full text-left px-2.5 py-2 rounded-[10px] row-interactive ink-primary transition cursor-pointer disabled:opacity-45"
+                                  onClick={() => applyStaffDeltaVisible(-1)}
+                                  title="Giảm -1 toàn bộ chỉ số huấn luyện đang xem"
+                                  className="btn-tonal h-7 rounded-lg text-[11.5px] font-bold tabular-nums inline-flex items-center justify-center gap-1 cursor-pointer"
                                 >
-                                  <div className="flex items-center gap-1.5 text-[12px] font-semibold">
-                                    <UserPlus className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                                    Kéo về {myClubName || "CLB của tôi"} (Miễn phí)
-                                  </div>
-                                  <div className="text-[10.5px] ink-muted mt-0.5 leading-snug">
-                                    Chuyển nhượng tức thì 1-click về đội bóng bạn đang dẫn dắt
-                                  </div>
+                                  <Minus className="w-3 h-3" />1 tất cả
                                 </button>
-                              )}
-
-                              <button
-                                type="button"
-                                disabled={readOnlyMode || quickContractBusy !== null}
-                                onClick={async () => {
-                                  setShowTransferMenu(false);
-                                  setQuickContractBusy("release_free");
-                                  try {
-                                    const res = await bridgeApi.releaseOnFree(entity.refKey);
-                                    if (res.ok) {
-                                      onToast?.(
-                                        "Đã giải phóng hợp đồng tự do",
-                                        `${entity.name} đã thành cầu thủ tự do (PersonTerminateContract)`,
-                                        "success"
-                                      );
-                                      onReload();
-                                    } else {
-                                      onToast?.(
-                                        "Không thể giải phóng hợp đồng",
-                                        res.error ||
-                                          "FM27 từ chối thao tác này cho cầu thủ hiện tại.",
-                                        "error"
-                                      );
-                                    }
-                                  } catch (err) {
-                                    onToast?.(
-                                      "Lỗi giải phóng hợp đồng",
-                                      err instanceof Error ? err.message : String(err),
-                                      "error"
-                                    );
-                                  } finally {
-                                    setQuickContractBusy(null);
-                                  }
-                                }}
-                                className="w-full text-left px-2.5 py-2 rounded-[10px] row-interactive text-rose-400 transition cursor-pointer disabled:opacity-45"
-                              >
-                                <div className="flex items-center gap-1.5 text-[12px] font-semibold">
-                                  <UserMinus className="w-3.5 h-3.5 shrink-0" />
-                                  Giải phóng tự do (Release on a Free)
-                                </div>
-                                <div className="text-[10.5px] ink-muted mt-0.5 leading-snug">
-                                  Chấm dứt hợp đồng ngay lập tức qua Native Action FM27
-                                </div>
-                              </button>
-                            </div>
+                                <button
+                                  type="button"
+                                  onClick={() => applyStaffDeltaVisible(1)}
+                                  title="Tăng +1 toàn bộ chỉ số huấn luyện đang xem"
+                                  className="btn-tonal h-7 rounded-lg text-[11.5px] font-bold tabular-nums text-accent inline-flex items-center justify-center gap-1 cursor-pointer"
+                                >
+                                  <Plus className="w-3 h-3" />1 tất cả
+                                </button>
+                              </div>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowBoostMenu(false);
+                                applyStaffWorldClass();
+                              }}
+                              className="w-full text-left px-2.5 py-2 rounded-[10px] row-interactive ink-primary transition cursor-pointer"
+                            >
+                              <div className="flex items-center gap-1.5 text-[12px] font-semibold">
+                                <Wand2 className="w-3.5 h-3.5 text-accent shrink-0" />
+                                HLV Thế giới (195/200)
+                              </div>
+                              <div className="text-[10.5px] ink-muted mt-0.5 leading-snug">
+                                Nâng CA 195 · PA 200 & tối ưu năng lực huấn luyện
+                              </div>
+                            </button>
                           </div>
-                        )}
-                      </div>
-                    ) : onMovePerson ? (
+                        </div>
+                      )}
+                    </div>
+                    {Boolean(onMovePerson) && Boolean(onGlobalSearch) && (
                       <button
                         type="button"
                         disabled={!connected}
@@ -1294,341 +1355,65 @@ export const EntityHeroCard: React.FC<EntityHeroCardProps> = ({
                         className="btn-tonal inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                       >
                         <ArrowLeftRight className="w-3.5 h-3.5 text-accent" />
-                        <span>Chuyển CLB</span>
+                        {isManager ? "Chuyển CLB / ĐTQG" : "Chuyển CLB"}
                       </button>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={!connected}
-                        title={
-                          !connected
-                            ? "Chưa kết nối FM27"
-                            : "Hoán đổi cầu thủ này với cầu thủ khác"
-                        }
-                        onClick={() => {
-                          if (!connected) return;
-                          closeHeroPopovers();
-                          openSwapModal();
-                        }}
-                        className="btn-tonal inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-                      >
-                        <Repeat className="w-3.5 h-3.5 text-accent" />
-                        <span>Đổi cầu thủ</span>
-                      </button>
-                    ))}
-
-                  {/* Direct Player Cloner (RAM) */}
-                  <button
-                    type="button"
-                    disabled={cloneDisabled}
-                    title={cloneTooltip}
-                    onClick={() => {
-                      if (cloneDisabled) return;
-                      closeHeroPopovers();
-                      onOpenCloneModal();
-                    }}
-                    className="btn-tonal inline-flex items-center gap-1 h-7 px-2 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-                  >
-                    <Copy className="w-3.5 h-3.5 text-accent" />
-                    <span>Sao chép chỉ số...</span>
-                  </button>
-
-                  {/* 1-Click Save as Player Template */}
-                  {onOpenTemplateFromEntity && (
+                    )}
+                    {/* Direct Cloner button for Staff / Manager person entities */}
                     <button
                       type="button"
+                      disabled={cloneDisabled}
+                      title={cloneTooltip}
                       onClick={() => {
+                        if (cloneDisabled) return;
                         closeHeroPopovers();
-                        onOpenTemplateFromEntity(entity);
-                      }}
-                      title="Mở Trình tạo Mẫu (Template) khởi tạo từ chỉ số của cầu thủ này"
-                      className="btn-tonal inline-flex items-center gap-1 h-7 px-2 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer"
-                    >
-                      <FileCode2 className="w-3.5 h-3.5 text-accent" />
-                      <span>Mẫu (Template)</span>
-                    </button>
-                  )}
-
-                  {/* 1-Click Find Similar / Wonderkid Heir */}
-                  {Boolean(onFindSimilarPlayers) && (
-                    <button
-                      type="button"
-                      disabled={!connected}
-                      title={
-                        !connected
-                          ? "Chưa kết nối FM27"
-                          : "Tìm truyền nhân / bản sao có chỉ số tương đồng nhất"
-                      }
-                      onClick={() => {
-                        if (!connected) return;
-                        closeHeroPopovers();
-                        onOpenSimilarModal();
+                        onOpenCloneModal();
                       }}
                       className="btn-tonal inline-flex items-center gap-1 h-7 px-2 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                     >
-                      <ScanSearch className="w-3.5 h-3.5 text-accent" />
-                      <span>Truyền nhân</span>
+                      <Copy className="w-3.5 h-3.5 text-accent" />
+                      <span>Sao chép chỉ số...</span>
                     </button>
-                  )}
-
-                  {/* Compact Icon-Only Extended FM27 Actions Trigger */}
-                  {extendedActionsMenu}
-                </>
-              )}
-
-              {/* CLUB ACTIONS: 3 crisp direct actions on 1 clean row */}
-              {isClub && (
-                <>
-                  <button
-                    type="button"
-                    disabled={clubBudgetTargetFields.length === 0}
-                    onClick={applyClubMoneyBoost}
-                    title={`Cộng +${currencySymbol}100M vào Số dư & Ngân sách chuyển nhượng (tối đa ${currencySymbol}2B)`}
-                    className="btn-primary inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-40"
-                  >
-                    <Plus className="w-3.5 h-3.5" /> +{currencySymbol}100M Ngân sách
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={clubFacilityFields.length === 0}
-                    onClick={applyClubFacilitiesMax20}
-                    title={`Đặt toàn bộ ${clubFacilityFields.length} hạng mục cơ sở vật chất lên 20/20`}
-                    className="btn-tonal inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-40"
-                  >
-                    <Sparkles
-                      className={`w-3.5 h-3.5 ${
-                        dark ? "text-sky-400" : "text-sky-600"
-                      }`}
-                    />{" "}
-                    Max 20 Cơ sở vật chất
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={!connected || runningAction !== null}
-                    title={!connected ? "Chưa kết nối FM27" : undefined}
-                    onClick={() =>
-                      void executeEntityAction(
-                        "ClubRemoveBoardObjective",
-                        "Xóa mục tiêu Ban lãnh đạo"
-                      )
-                    }
-                    className="btn-tonal inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-                  >
-                    {runningAction === "ClubRemoveBoardObjective" ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-accent" />
-                    ) : (
-                      <ShieldAlert
-                        className={`w-3.5 h-3.5 ${
-                          dark ? "text-amber-400" : "text-amber-600"
-                        }`}
-                      />
-                    )}
-                    Xóa mục tiêu BLĐ
-                  </button>
-                </>
-              )}
-
-              {/* STAFF / MANAGER ACTIONS: Unified Split Primary + Transfer + Clone + Compact More */}
-              {isStaff && (
-                <>
-                  <div ref={boostMenuRef} className="relative shrink-0">
-                    <div className="inline-flex items-stretch h-7 rounded-lg overflow-hidden">
+                    {extendedActionsMenu}
+                  </>
+                )}
+                {/* COMPETITION / NATION / NATIONAL TEAM ACTIONS */}
+                {(isCompetition || isNationLike) && (
+                  <>
+                    {editableRepFields.length > 0 && (
                       <button
                         type="button"
-                        onClick={() => {
-                          closeHeroPopovers();
-                          applyStaffWorldClass();
-                        }}
-                        title="Đặt CA 195 · PA 200 và tối ưu bộ chỉ số huấn luyện"
-                        className="btn-primary rounded-none inline-flex items-center gap-1.5 h-full px-2.5 text-[11.5px] whitespace-nowrap cursor-pointer"
+                        onClick={applyMaxReputation}
+                        className="btn-primary inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer"
                       >
-                        <Wand2 className="w-3.5 h-3.5" />
-                        <span>HLV Thế giới (195/200)</span>
+                        <Sparkles className="w-3.5 h-3.5" /> Danh tiếng Max (
+                        {(editableRepFields[0]?.max ?? 10000).toLocaleString("en-US")})
                       </button>
+                    )}
+                    {nationYouthRatingField && (
                       <button
                         type="button"
-                        onClick={() => {
-                          setShowTransferMenu(false);
-                          setShowMoreActions(false);
-                          setShowPresetModal(false);
-                          setConfirmDangerAction(null);
-                          setShowBoostMenu((o) => !o);
-                        }}
-                        title="Tùy chọn tăng lực nhân sự (Max 20 chỉ số đang xem)"
-                        aria-label="Mở tùy chọn tăng lực nhân sự"
-                        aria-haspopup="menu"
-                        aria-expanded={showBoostMenu}
-                        className="bg-accent relative inline-flex items-center justify-center w-6 h-full cursor-pointer transition hover:opacity-95"
+                        onClick={() =>
+                          commitBatchChanges([
+                            {
+                              field: nationYouthRatingField,
+                              value: String(nationYouthRatingField.max ?? 200),
+                            },
+                          ])
+                        }
+                        className="btn-tonal inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer"
                       >
-                        <span
-                          className={`absolute inset-0 pointer-events-none transition ${
-                            showBoostMenu
-                              ? "bg-black/26"
-                              : "bg-black/14 hover:bg-black/20"
+                        <Wand2
+                          className={`w-3.5 h-3.5 ${
+                            dark ? "text-sky-400" : "text-sky-600"
                           }`}
-                        />
-                        <ChevronDown
-                          className={`w-3 h-3 relative z-10 transition-transform ${
-                            showBoostMenu ? "rotate-180" : ""
-                          }`}
-                        />
+                        />{" "}
+                        Youth Rating Max ({nationYouthRatingField.max ?? 200})
                       </button>
-                    </div>
-
-                    {showBoostMenu && (
-                      <div className="surface-modal absolute left-0 top-8.5 z-40 w-[256px] max-w-[calc(100vw-2rem)] rounded-2xl p-1.5 animate-enter">
-                        <div className="px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
-                          Tăng lực nhanh
-                        </div>
-                        <div className="space-y-0.5">
-                          <button
-                            type="button"
-                            disabled={visibleStaffAttrs.length === 0}
-                            onClick={() => {
-                              setShowBoostMenu(false);
-                              applyStaffMax20Visible();
-                            }}
-                            className="w-full text-left px-2.5 py-2 rounded-[10px] row-interactive ink-primary transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-                          >
-                            <div className="flex items-center justify-between gap-2 text-[12px] font-semibold">
-                              <span className="inline-flex items-center gap-1.5">
-                                <Sparkles
-                                  className={`w-3.5 h-3.5 shrink-0 ${
-                                    dark ? "text-sky-400" : "text-sky-600"
-                                  }`}
-                                />
-                                Max 20 chỉ số đang xem
-                              </span>
-                              {visibleStaffAttrs.length > 0 && (
-                                <span className="text-[10.5px] font-semibold tabular-nums ink-muted">
-                                  {visibleStaffAttrs.length}
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-[10.5px] ink-muted mt-0.5 leading-snug">
-                              {visibleStaffAttrs.length > 0
-                                ? "Nâng toàn bộ chỉ số huấn luyện đang mở lên 20"
-                                : "Mở tab Huấn luyện để áp dụng Max 20 nhanh"}
-                            </div>
-                          </button>
-
-                          {visibleStaffAttrs.length > 0 && (
-                            <div className="grid grid-cols-2 gap-1 px-1 py-1">
-                              <button
-                                type="button"
-                                onClick={() => applyStaffDeltaVisible(-1)}
-                                title="Giảm -1 toàn bộ chỉ số huấn luyện đang xem"
-                                className="btn-tonal h-7 rounded-lg text-[11.5px] font-bold tabular-nums inline-flex items-center justify-center gap-1 cursor-pointer"
-                              >
-                                <Minus className="w-3 h-3" />1 tất cả
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => applyStaffDeltaVisible(1)}
-                                title="Tăng +1 toàn bộ chỉ số huấn luyện đang xem"
-                                className="btn-tonal h-7 rounded-lg text-[11.5px] font-bold tabular-nums text-accent inline-flex items-center justify-center gap-1 cursor-pointer"
-                              >
-                                <Plus className="w-3 h-3" />1 tất cả
-                              </button>
-                            </div>
-                          )}
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setShowBoostMenu(false);
-                              applyStaffWorldClass();
-                            }}
-                            className="w-full text-left px-2.5 py-2 rounded-[10px] row-interactive ink-primary transition cursor-pointer"
-                          >
-                            <div className="flex items-center gap-1.5 text-[12px] font-semibold">
-                              <Wand2 className="w-3.5 h-3.5 text-accent shrink-0" />
-                              HLV Thế giới (195/200)
-                            </div>
-                            <div className="text-[10.5px] ink-muted mt-0.5 leading-snug">
-                              Nâng CA 195 · PA 200 & tối ưu năng lực huấn luyện
-                            </div>
-                          </button>
-                        </div>
-                      </div>
                     )}
-                  </div>
-
-                  {Boolean(onMovePerson) && Boolean(onGlobalSearch) && (
-                    <button
-                      type="button"
-                      disabled={!connected}
-                      title={!connected ? "Chưa kết nối FM27" : undefined}
-                      onClick={() => {
-                        closeHeroPopovers();
-                        openTransferModal();
-                      }}
-                      className="btn-tonal inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-                    >
-                      <ArrowLeftRight className="w-3.5 h-3.5 text-accent" />
-                      {isManager ? "Chuyển CLB / ĐTQG" : "Chuyển CLB"}
-                    </button>
-                  )}
-
-                  {/* Direct Cloner button for Staff / Manager person entities */}
-                  <button
-                    type="button"
-                    disabled={cloneDisabled}
-                    title={cloneTooltip}
-                    onClick={() => {
-                      if (cloneDisabled) return;
-                      closeHeroPopovers();
-                      onOpenCloneModal();
-                    }}
-                    className="btn-tonal inline-flex items-center gap-1 h-7 px-2 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-                  >
-                    <Copy className="w-3.5 h-3.5 text-accent" />
-                    <span>Sao chép chỉ số...</span>
-                  </button>
-
-                  {extendedActionsMenu}
-                </>
-              )}
-
-              {/* COMPETITION / NATION / NATIONAL TEAM ACTIONS */}
-              {(isCompetition || isNationLike) && (
-                <>
-                  {editableRepFields.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={applyMaxReputation}
-                      className="btn-primary inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer"
-                    >
-                      <Sparkles className="w-3.5 h-3.5" /> Danh tiếng Max (
-                      {(editableRepFields[0]?.max ?? 10000).toLocaleString("en-US")})
-                    </button>
-                  )}
-                  {nationYouthRatingField && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        commitBatchChanges([
-                          {
-                            field: nationYouthRatingField,
-                            value: String(nationYouthRatingField.max ?? 200),
-                          },
-                        ])
-                      }
-                      className="btn-tonal inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] whitespace-nowrap cursor-pointer"
-                    >
-                      <Wand2
-                        className={`w-3.5 h-3.5 ${
-                          dark ? "text-sky-400" : "text-sky-600"
-                        }`}
-                      />{" "}
-                      Youth Rating Max ({nationYouthRatingField.max ?? 200})
-                    </button>
-                  )}
-                </>
-              )}
-            </div>
+                  </>
+                )}
+              </div>
+            )}
           </div>
         </div>
 

@@ -744,12 +744,12 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-accent-soft text-accent">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11.5px] font-semibold bg-accent-soft text-accent">
                 <BarChart3 className="w-3.5 h-3.5" />
                 Data Hub 2.0
               </span>
               <span
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold ${statusBadge.cls}`}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11.5px] font-semibold ${statusBadge.cls}`}
               >
                 {!connected ? (
                   <WifiOff className="w-3.5 h-3.5" />
@@ -761,13 +761,13 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
                 {statusBadge.label}
               </span>
               {data.gameDate && (
-                <span className="px-2.5 py-1 rounded-full text-xs font-medium surface-elevated ink-secondary tabular-nums">
+                <span className="px-2.5 py-1 rounded-full text-[11.5px] font-medium surface-elevated ink-secondary tabular-nums">
                   {data.gameDate}
                 </span>
               )}
             </div>
 
-            <h1 className="text-xl sm:text-2xl font-bold ink-primary tracking-tight flex flex-wrap items-center gap-2.5">
+            <h1 className="text-[15.5px] font-bold ink-primary tracking-tight flex flex-wrap items-center gap-2.5">
               <ClubCrest
                 name={data.clubName || clubName || "FM27"}
                 size="md"
@@ -776,7 +776,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
               />
               <span>{data.clubName || clubName || "Trung tâm Phân tích Dữ liệu"}</span>
               {data.competitionName ? (
-                <span className="inline-flex items-center gap-1.5 text-sm sm:text-base font-medium ink-secondary">
+                <span className="inline-flex items-center gap-1.5 text-[12px] font-medium ink-secondary">
                   <GameAvatar
                     name={data.competitionName}
                     kind="competition"
@@ -788,7 +788,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
                 </span>
               ) : null}
             </h1>
-            <p className="text-xs sm:text-sm ink-secondary max-w-2xl">
+            <p className="text-[11.5px] sm:text-[12.5px] ink-secondary max-w-2xl">
               Phân tích chuyên sâu bảng xG Giải đấu, hiệu suất dứt điểm xG/xA từng cầu thủ, bản đồ cú sút nửa sân, vùng nhiệt 6×4 và mạng lưới chuyền bóng chiến thuật.
             </p>
           </div>
@@ -799,7 +799,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
               <button
                 type="button"
                 onClick={() => setUseProjectionWhenPreSeason((v) => !v)}
-                className="btn-tonal h-9 px-3 rounded-xl text-xs inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                className="btn-tonal h-9 px-3 rounded-xl text-[11.5px] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
                 <Sparkles className="w-3.5 h-3.5 text-accent" />
                 {useProjectionWhenPreSeason
@@ -811,7 +811,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
               type="button"
               onClick={() => void loadDataHub(true)}
               disabled={loading || !connected}
-              className="btn-primary h-9 px-3.5 rounded-xl text-xs inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-50"
+              className="btn-primary h-9 px-3.5 rounded-xl text-[11.5px] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-50"
             >
               {loading ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -825,7 +825,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
 
         {/* Honest advisory banner when in Pre-Season or v5.3 projection */}
         {resolved.mode !== "live_active" && (
-          <div className="mt-4 surface-well rounded-xl px-3.5 py-2.5 flex items-start gap-2.5 text-xs ink-secondary">
+          <div className="mt-4 surface-well rounded-xl px-3.5 py-2.5 flex items-start gap-2.5 text-[11.5px] ink-secondary">
             <Info className="w-4 h-4 text-accent shrink-0 mt-0.5" />
             <div className="leading-relaxed">
               {resolved.mode === "v5_fallback" ? (
@@ -867,7 +867,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setSubTab(tab.id)}
-                className={`flex-1 min-w-[140px] h-9 px-3.5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
+                className={`flex-1 min-w-[140px] h-9 px-3.5 rounded-xl text-[11.5px] sm:text-[12.5px] font-semibold inline-flex items-center justify-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
                   active
                     ? "bg-accent shadow-sm"
                     : "btn-ghost ink-secondary"
@@ -890,7 +890,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
             {/* Luckiest Team */}
             <div className="surface-card h-full rounded-2xl p-4 space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider ink-muted">
+                <span className="text-[11.5px] font-semibold uppercase tracking-wider ink-muted">
                   Đội ăn may nhất
                 </span>
                 <span
@@ -906,18 +906,18 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
               {overUnder.luckiest ? (
                 <>
                   <div className="flex items-baseline justify-between gap-2">
-                    <div className="text-base font-bold ink-primary truncate">
+                    <div className="text-[13.5px] font-bold ink-primary truncate">
                       {overUnder.luckiest.row.name}
                     </div>
                     <div
-                      className={`text-lg font-extrabold tabular-nums ${
+                      className={`text-[15px] font-extrabold tabular-nums ${
                         dark ? "text-rose-400" : "text-rose-600"
                       }`}
                     >
                       {fmtSigned(overUnder.luckiest.pointsDelta, 1)} đ
                     </div>
                   </div>
-                  <div className="text-xs ink-secondary flex items-center justify-between tabular-nums">
+                  <div className="text-[11.5px] ink-secondary flex items-center justify-between tabular-nums">
                     <span>
                       Thực tế: <b className="ink-primary">{overUnder.luckiest.row.points}</b> đ (Hạng #{overUnder.luckiest.row.position})
                     </span>
@@ -927,14 +927,14 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
                   </div>
                 </>
               ) : (
-                <div className="text-xs ink-muted py-2">Chưa có dữ liệu bảng xếp hạng</div>
+                <div className="text-[11.5px] ink-muted py-2">Chưa có dữ liệu bảng xếp hạng</div>
               )}
             </div>
 
             {/* Unluckiest Team */}
             <div className="surface-card h-full rounded-2xl p-4 space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider ink-muted">
+                <span className="text-[11.5px] font-semibold uppercase tracking-wider ink-muted">
                   Đội đen đủi nhất
                 </span>
                 <span
@@ -950,18 +950,18 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
               {overUnder.unluckiest ? (
                 <>
                   <div className="flex items-baseline justify-between gap-2">
-                    <div className="text-base font-bold ink-primary truncate">
+                    <div className="text-[13.5px] font-bold ink-primary truncate">
                       {overUnder.unluckiest.row.name}
                     </div>
                     <div
-                      className={`text-lg font-extrabold tabular-nums ${
+                      className={`text-[15px] font-extrabold tabular-nums ${
                         dark ? "text-emerald-400" : "text-emerald-600"
                       }`}
                     >
                       {fmtSigned(overUnder.unluckiest.pointsDelta, 1)} đ
                     </div>
                   </div>
-                  <div className="text-xs ink-secondary flex items-center justify-between tabular-nums">
+                  <div className="text-[11.5px] ink-secondary flex items-center justify-between tabular-nums">
                     <span>
                       Thực tế: <b className="ink-primary">{overUnder.unluckiest.row.points}</b> đ (Hạng #{overUnder.unluckiest.row.position})
                     </span>
@@ -971,14 +971,14 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
                   </div>
                 </>
               ) : (
-                <div className="text-xs ink-muted py-2">Chưa có dữ liệu bảng xếp hạng</div>
+                <div className="text-[11.5px] ink-muted py-2">Chưa có dữ liệu bảng xếp hạng</div>
               )}
             </div>
 
             {/* Managed Club xG Performance */}
             <div className="surface-card h-full rounded-2xl p-4 space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider ink-muted">
+                <span className="text-[11.5px] font-semibold uppercase tracking-wider ink-muted">
                   Hiệu suất xG CLB
                 </span>
                 <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-accent-soft text-accent">
@@ -990,14 +990,14 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
               {overUnder.managedClub ? (
                 <>
                   <div className="flex items-baseline justify-between gap-2">
-                    <div className="text-base font-bold ink-primary truncate">
+                    <div className="text-[13.5px] font-bold ink-primary truncate">
                       {overUnder.managedClub.row.name}
                     </div>
-                    <div className="text-lg font-extrabold text-accent tabular-nums">
+                    <div className="text-[15px] font-extrabold text-accent tabular-nums">
                       xGD {fmtSigned(overUnder.managedClub.xgDiff, 2)}
                     </div>
                   </div>
-                  <div className="text-xs ink-secondary flex items-center justify-between tabular-nums">
+                  <div className="text-[11.5px] ink-secondary flex items-center justify-between tabular-nums">
                     <span>
                       xG: <b className="ink-primary">{overUnder.managedClub.row.xgFor.toFixed(2)}</b> · xGA:{" "}
                       <b className="ink-primary">{overUnder.managedClub.row.xgAgainst.toFixed(2)}</b>
@@ -1023,7 +1023,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
                   </div>
                 </>
               ) : (
-                <div className="text-xs ink-muted py-2">
+                <div className="text-[11.5px] ink-muted py-2">
                   CLB chưa có mặt trong bảng xG hiện tại
                 </div>
               )}
@@ -1034,20 +1034,20 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
           <div className="surface-card rounded-2xl overflow-hidden">
             <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-sm font-bold ink-primary">
+                <h2 className="text-[12.5px] font-bold ink-primary">
                   Bảng Xếp Hạng Kỳ Vọng (xG League Table)
                 </h2>
-                <p className="text-xs ink-muted">
+                <p className="text-[11.5px] ink-muted">
                   Chênh lệch dương màu đỏ = ghi điểm nhiều hơn xPts (ăn may); âm màu xanh = đá hay hơn vị trí thực tế (đen đủi).
                 </p>
               </div>
-              <span className="text-xs font-medium ink-muted tabular-nums">
+              <span className="text-[11.5px] font-medium ink-muted tabular-nums">
                 {sortedXgRows.length} đội bóng
               </span>
             </div>
 
             {sortedXgRows.length === 0 ? (
-              <div className="px-5 py-12 text-center text-sm ink-muted">
+              <div className="px-5 py-12 text-center text-[12.5px] ink-muted">
                 Chưa có bảng xếp hạng xG cho mùa giải hiện tại.
               </div>
             ) : (
@@ -1059,7 +1059,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
                   <MultiSortToggleButton sort={xgSort} compact />
                 </div>
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
+                  <table className="w-full text-left text-[11.5px]">
                     <thead>
                       <tr className="surface-elevated ink-secondary text-[11px] uppercase tracking-wider">
                         <th className="py-2.5 px-3 font-semibold">
@@ -1345,15 +1345,15 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
                 Tổng Bàn thắng / xG
               </div>
               <div className="mt-1.5 flex items-baseline gap-2 tabular-nums">
-                <span className="text-xl font-extrabold ink-primary">
+                <span className="text-[17px] font-extrabold ink-primary">
                   {playerFinishing.totalGoals}
                 </span>
-                <span className="text-xs ink-secondary">
+                <span className="text-[11.5px] ink-secondary">
                   vs {playerFinishing.totalXg.toFixed(2)} xG
                 </span>
               </div>
               <div
-                className={`mt-1 text-xs font-semibold tabular-nums ${
+                className={`mt-1 text-[11.5px] font-semibold tabular-nums ${
                   playerFinishing.totalGoals - playerFinishing.totalXg >= 0
                     ? dark
                       ? "text-emerald-400"
@@ -1373,11 +1373,11 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
               </div>
               {playerFinishing.mostClinical ? (
                 <>
-                  <div className="mt-1.5 text-sm font-bold ink-primary truncate">
+                  <div className="mt-1.5 text-[12.5px] font-bold ink-primary truncate">
                     {playerFinishing.mostClinical.player.name}
                   </div>
                   <div
-                    className={`mt-1 text-xs font-bold tabular-nums ${
+                    className={`mt-1 text-[11.5px] font-bold tabular-nums ${
                       dark ? "text-emerald-400" : "text-emerald-600"
                     }`}
                   >
@@ -1387,7 +1387,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
                   </div>
                 </>
               ) : (
-                <div className="mt-2 text-xs ink-muted">—</div>
+                <div className="mt-2 text-[11.5px] ink-muted">—</div>
               )}
             </div>
 
@@ -1397,11 +1397,11 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
               </div>
               {playerFinishing.mostWasteful ? (
                 <>
-                  <div className="mt-1.5 text-sm font-bold ink-primary truncate">
+                  <div className="mt-1.5 text-[12.5px] font-bold ink-primary truncate">
                     {playerFinishing.mostWasteful.player.name}
                   </div>
                   <div
-                    className={`mt-1 text-xs font-bold tabular-nums ${
+                    className={`mt-1 text-[11.5px] font-bold tabular-nums ${
                       dark ? "text-rose-400" : "text-rose-600"
                     }`}
                   >
@@ -1411,7 +1411,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
                   </div>
                 </>
               ) : (
-                <div className="mt-2 text-xs ink-muted">—</div>
+                <div className="mt-2 text-[11.5px] ink-muted">—</div>
               )}
             </div>
 
@@ -1421,11 +1421,11 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
               </div>
               {playerFinishing.topCreator ? (
                 <>
-                  <div className="mt-1.5 text-sm font-bold ink-primary truncate">
+                  <div className="mt-1.5 text-[12.5px] font-bold ink-primary truncate">
                     {playerFinishing.topCreator.player.name}
                   </div>
                   <div
-                    className={`mt-1 text-xs font-bold tabular-nums ${
+                    className={`mt-1 text-[11.5px] font-bold tabular-nums ${
                       dark ? "text-sky-400" : "text-sky-600"
                     }`}
                   >
@@ -1435,7 +1435,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
                   </div>
                 </>
               ) : (
-                <div className="mt-2 text-xs ink-muted">—</div>
+                <div className="mt-2 text-[11.5px] ink-muted">—</div>
               )}
             </div>
           </div>
@@ -1486,10 +1486,10 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
           <div className="surface-card rounded-2xl p-5">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <div>
-                <h2 className="text-sm font-bold ink-primary">
+                <h2 className="text-[12.5px] font-bold ink-primary">
                   Biểu đồ Phân tán: Bàn thắng Kỳ vọng (xG) vs Bàn thắng Thực tế
                 </h2>
-                <p className="text-xs ink-muted">
+                <p className="text-[11.5px] ink-muted">
                   Di chuột vào từng chấm để xem chi tiết, nhấp để mở hồ sơ cầu thủ. Phía trên đường chéo = dứt điểm vượt kỳ vọng.
                 </p>
               </div>
@@ -1510,13 +1510,13 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
             </div>
 
             {scatterPlot.points.length === 0 ? (
-              <div className="py-12 text-center text-xs ink-muted">
+              <div className="py-12 text-center text-[11.5px] ink-muted">
                 Chưa có cầu thủ nào ghi nhận xG hoặc bàn thắng.
               </div>
             ) : (
               <div className="relative surface-well rounded-2xl p-3">
                 {hoveredScatterPlayer && (
-                  <div className="surface-modal rounded-xl px-3 py-2 text-xs absolute top-4 right-4 z-10 pointer-events-none space-y-0.5 min-w-[180px]">
+                  <div className="surface-modal rounded-xl px-3 py-2 text-[11.5px] absolute top-4 right-4 z-10 pointer-events-none space-y-0.5 min-w-[180px]">
                     <div className="font-bold ink-primary flex items-center justify-between gap-2">
                       <span>{hoveredScatterPlayer.name}</span>
                       <span className="text-[10px] ink-muted">
@@ -1770,7 +1770,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
                     key={val}
                     type="button"
                     onClick={() => setLineFilter(val)}
-                    className={`h-8 px-3 rounded-xl text-xs font-semibold inline-flex items-center cursor-pointer transition-colors whitespace-nowrap ${
+                    className={`h-8 px-3 rounded-xl text-[11.5px] font-semibold inline-flex items-center cursor-pointer transition-colors whitespace-nowrap ${
                       lineFilter === val ? "bg-accent" : "btn-tonal"
                     }`}
                   >
@@ -1786,7 +1786,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
                   value={playerSearch}
                   onChange={(e) => setPlayerSearch(e.target.value)}
                   placeholder="Tìm cầu thủ hoặc vị trí..."
-                  className="bg-transparent w-full text-xs ink-primary placeholder:text-[var(--ink-muted)] placeholder:opacity-65"
+                  className="bg-transparent w-full text-[11.5px] ink-primary placeholder:text-[var(--ink-muted)] placeholder:opacity-65"
                 />
                 {playerSearch && (
                   <button
@@ -1801,7 +1801,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
             </div>
 
             {filteredSortedPlayers.length === 0 ? (
-              <div className="px-5 py-10 text-center text-xs ink-muted">
+              <div className="px-5 py-10 text-center text-[11.5px] ink-muted">
                 Không tìm thấy cầu thủ phù hợp bộ lọc.
               </div>
             ) : (
@@ -1813,7 +1813,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
                   <MultiSortToggleButton sort={playerMetricSort} compact />
                 </div>
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
+                  <table className="w-full text-left text-[11.5px]">
                     <thead>
                       <tr className="surface-elevated ink-secondary text-[11px] uppercase tracking-wider">
                         <th className="py-2.5 px-3 font-semibold">
@@ -2050,7 +2050,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
                           </td>
                           <td className="py-2.5 px-3 text-right">
                             <span
-                              className={`inline-flex px-2 py-0.5 rounded-lg text-xs font-extrabold ${
+                              className={`inline-flex px-2 py-0.5 rounded-lg text-[11.5px] font-extrabold ${
                                 p.avgRating >= 7.2
                                   ? dark
                                     ? "bg-emerald-500/18 text-emerald-300"
@@ -2086,11 +2086,11 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
           <div className="surface-card rounded-2xl p-5 flex flex-col justify-between space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
-                <h2 className="text-sm font-bold ink-primary flex items-center gap-2">
+                <h2 className="text-[12.5px] font-bold ink-primary flex items-center gap-2">
                   <Target className="w-4 h-4 text-accent" />
                   Bản đồ Cú sút (Shot Map)
                 </h2>
-                <p className="text-xs ink-muted mt-0.5">
+                <p className="text-[11.5px] ink-muted mt-0.5">
                   Kích thước chấm tỷ lệ theo xG · Di chuột để xem cầu thủ & phút dứt điểm.
                 </p>
               </div>
@@ -2119,7 +2119,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
 
             <div className="relative rounded-2xl overflow-hidden surface-well p-2">
               {hoveredShot && (
-                <div className="surface-modal rounded-xl px-3 py-2 text-xs absolute bottom-4 left-4 z-10 pointer-events-none space-y-0.5 min-w-[185px]">
+                <div className="surface-modal rounded-xl px-3 py-2 text-[11.5px] absolute bottom-4 left-4 z-10 pointer-events-none space-y-0.5 min-w-[185px]">
                   <div className="font-bold ink-primary flex items-center justify-between gap-3">
                     <span>{hoveredShot.shot.playerName || "Cầu thủ"}</span>
                     <span className="text-[11px] ink-muted tabular-nums">
@@ -2290,25 +2290,25 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
               <div className="grid grid-cols-4 gap-2 text-center tabular-nums">
                 <div className="surface-elevated rounded-xl py-2 px-2">
                   <div className="text-[10px] ink-muted uppercase">Cú sút</div>
-                  <div className="text-sm font-extrabold ink-primary">
+                  <div className="text-[12.5px] font-extrabold ink-primary">
                     {shotSummary.total}
                   </div>
                 </div>
                 <div className="surface-elevated rounded-xl py-2 px-2">
                   <div className="text-[10px] ink-muted uppercase">Tổng xG</div>
-                  <div className="text-sm font-extrabold text-accent">
+                  <div className="text-[12.5px] font-extrabold text-accent">
                     {shotSummary.totalXg.toFixed(2)}
                   </div>
                 </div>
                 <div className="surface-elevated rounded-xl py-2 px-2">
                   <div className="text-[10px] ink-muted uppercase">xG / Sút</div>
-                  <div className="text-sm font-extrabold ink-primary">
+                  <div className="text-[12.5px] font-extrabold ink-primary">
                     {shotSummary.xgPerShot.toFixed(2)}
                   </div>
                 </div>
                 <div className="surface-elevated rounded-xl py-2 px-2">
                   <div className="text-[10px] ink-muted uppercase">Bàn thắng</div>
-                  <div className="text-sm font-extrabold ink-primary">
+                  <div className="text-[12.5px] font-extrabold ink-primary">
                     {shotSummary.goals}{" "}
                     <span className="text-[10px] font-medium ink-muted">
                       ({shotSummary.convPct.toFixed(0)}%)
@@ -2323,11 +2323,11 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
           <div className="surface-card rounded-2xl p-5 flex flex-col justify-between space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
-                <h2 className="text-sm font-bold ink-primary flex items-center gap-2">
+                <h2 className="text-[12.5px] font-bold ink-primary flex items-center gap-2">
                   <Flame className="w-4 h-4 text-accent" />
                   Bản đồ Vùng nhiệt 6×4 (Action Zones)
                 </h2>
-                <p className="text-xs ink-muted mt-0.5">
+                <p className="text-[11.5px] ink-muted mt-0.5">
                   Mật độ kiểm soát bóng theo 3 khu vực sân & 4 hành lang (Hướng tấn công sang phải →).
                 </p>
               </div>
@@ -2476,7 +2476,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
 
             {/* Channel Threat Breakdown Bars */}
             <div className="space-y-2.5">
-              <div className="text-xs font-semibold ink-secondary">
+              <div className="text-[11.5px] font-semibold ink-secondary">
                 Phân bổ mối đe dọa theo hành lang tấn công
               </div>
               <div className="grid grid-cols-3 gap-2.5 tabular-nums">
@@ -2498,7 +2498,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
                   },
                 ].map((ch) => (
                   <div key={ch.label} className="surface-elevated rounded-xl p-2.5">
-                    <div className="flex items-center justify-between text-xs mb-1.5">
+                    <div className="flex items-center justify-between text-[11.5px] mb-1.5">
                       <span className="ink-secondary font-medium">{ch.label}</span>
                       <span className="font-extrabold ink-primary">{ch.pct}%</span>
                     </div>
@@ -2523,11 +2523,11 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
           <div className="xl:col-span-8 surface-card rounded-2xl p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-sm font-bold ink-primary flex items-center gap-2">
+                <h2 className="text-[12.5px] font-bold ink-primary flex items-center gap-2">
                   <Share2 className="w-4 h-4 text-accent" />
                   Mạng lưới Chuyền bóng & Vị trí Trung bình
                 </h2>
-                <p className="text-xs ink-muted mt-0.5">
+                <p className="text-[11.5px] ink-muted mt-0.5">
                   Độ lớn vòng tròn = số lần chạm bóng · Màu sắc = % chuyền chính xác · Độ dày đường nối = số đường chuyền.
                 </p>
               </div>
@@ -2535,7 +2535,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setSelectedPassNodeId(null)}
-                  className="btn-tonal px-2.5 py-1 rounded-lg text-xs inline-flex items-center gap-1 cursor-pointer"
+                  className="btn-tonal px-2.5 py-1 rounded-lg text-[11.5px] inline-flex items-center gap-1 cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                   Bỏ chọn {shortSurname(selectedPassNode.name)}
@@ -2544,7 +2544,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
             </div>
 
             {data.passNodes.length === 0 ? (
-              <div className="py-16 text-center text-xs ink-muted surface-well rounded-2xl">
+              <div className="py-16 text-center text-[11.5px] ink-muted surface-well rounded-2xl">
                 Chưa có dữ liệu vị trí trung bình và liên kết chuyền bóng.
               </div>
             ) : (
@@ -2775,17 +2775,17 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
           <div className="xl:col-span-4 space-y-4">
             {/* Selected Node Details */}
             <div className="surface-card rounded-2xl p-4 space-y-3">
-              <div className="text-xs font-bold uppercase tracking-wider ink-muted">
+              <div className="text-[11.5px] font-bold uppercase tracking-wider ink-muted">
                 {selectedPassNode ? "Chi tiết Cầu thủ Đang chọn" : "Tổng quan Luân chuyển Bóng"}
               </div>
               {selectedPassNode ? (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <div>
-                      <div className="text-base font-bold ink-primary">
+                      <div className="text-[13.5px] font-bold ink-primary">
                         {selectedPassNode.name}
                       </div>
-                      <div className="text-xs ink-secondary">
+                      <div className="text-[11.5px] ink-secondary">
                         Vị trí: {selectedPassNode.position}
                       </div>
                     </div>
@@ -2799,7 +2799,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
                             "person"
                           )
                         }
-                        className="btn-primary px-2.5 py-1.5 rounded-xl text-xs inline-flex items-center gap-1 cursor-pointer"
+                        className="btn-primary px-2.5 py-1.5 rounded-xl text-[11.5px] inline-flex items-center gap-1 cursor-pointer"
                       >
                         Mở hồ sơ
                         <ArrowUpRight className="w-3.5 h-3.5" />
@@ -2809,13 +2809,13 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
                   <div className="grid grid-cols-2 gap-2 tabular-nums">
                     <div className="surface-elevated rounded-xl p-2.5">
                       <div className="text-[10px] ink-muted uppercase">Chạm bóng</div>
-                      <div className="text-lg font-extrabold ink-primary">
+                      <div className="text-[15px] font-extrabold ink-primary">
                         {selectedPassNode.touches}
                       </div>
                     </div>
                     <div className="surface-elevated rounded-xl p-2.5">
                       <div className="text-[10px] ink-muted uppercase">Chuyền chính xác</div>
-                      <div className="text-lg font-extrabold text-accent">
+                      <div className="text-[15px] font-extrabold text-accent">
                         {selectedPassNode.passPct.toFixed(1)}%
                       </div>
                     </div>
@@ -2825,7 +2825,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
                 <div className="grid grid-cols-2 gap-2.5 tabular-nums">
                   <div className="surface-elevated rounded-xl p-3">
                     <div className="text-[10px] ink-muted uppercase">Chuyền TB đội</div>
-                    <div className="text-lg font-extrabold text-accent">
+                    <div className="text-[15px] font-extrabold text-accent">
                       {data.passNodes.length > 0
                         ? (
                             data.passNodes.reduce((s, n) => s + n.passPct, 0) /
@@ -2837,7 +2837,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
                   </div>
                   <div className="surface-elevated rounded-xl p-3">
                     <div className="text-[10px] ink-muted uppercase">Nhạc trưởng chạm bóng</div>
-                    <div className="text-sm font-bold ink-primary truncate mt-0.5">
+                    <div className="text-[12.5px] font-bold ink-primary truncate mt-0.5">
                       {data.passNodes.length > 0
                         ? shortSurname(
                             [...data.passNodes].sort((a, b) => b.touches - a.touches)[0]
@@ -2853,14 +2853,14 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
             {/* Top Pass Combinations */}
             <div className="surface-card rounded-2xl p-4 space-y-3">
               <div className="flex items-center justify-between">
-                <div className="text-xs font-bold uppercase tracking-wider ink-muted">
+                <div className="text-[11.5px] font-bold uppercase tracking-wider ink-muted">
                   Cặp Chuyền Ăn Ý Nhất
                 </div>
                 <span className="text-[11px] ink-muted">Số đường chuyền</span>
               </div>
 
               {topPassPairs.length === 0 ? (
-                <div className="text-xs ink-muted py-4 text-center">
+                <div className="text-[11.5px] ink-muted py-4 text-center">
                   Chưa có dữ liệu cặp chuyền bóng.
                 </div>
               ) : (
@@ -2880,7 +2880,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
                         onClick={() => setSelectedPassNodeId(pair.from)}
                         className="w-full text-left surface-elevated rounded-xl p-2.5 hover:brightness-105 transition cursor-pointer"
                       >
-                        <div className="flex items-center justify-between text-xs mb-1.5 gap-2">
+                        <div className="flex items-center justify-between text-[11.5px] mb-1.5 gap-2">
                           <span className="font-semibold ink-primary truncate">
                             {shortSurname(a.name)} ↔ {shortSurname(b.name)}
                           </span>

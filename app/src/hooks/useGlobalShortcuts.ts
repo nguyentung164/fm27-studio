@@ -38,6 +38,7 @@ export interface GlobalShortcutContext {
 
 export type GlobalShortcutAction =
   | "block_reload"
+  | "reload_data"
   | "toggle_shortcuts_modal"
   | "close_shortcuts_modal"
   | "exit_scout_overlay"
@@ -108,7 +109,8 @@ export function resolveGlobalShortcutAction(
 
   // Block F5 & Ctrl/Cmd+R accidental reload in desktop shell
   if (key === "F5" || (mod && !alt && lower === "r")) {
-    return "block_reload";
+    // Ctrl/Cmd+Shift+R reloads Studio data from FM27 instead of the webview.
+    return mod && shift ? "reload_data" : "block_reload";
   }
 
   // Escape priority: Shortcuts modal -> Scout Overlay -> Spotlight -> Matchday HUD
@@ -255,6 +257,7 @@ export interface UseGlobalShortcutsOptions {
   onToggleShortcutsModal: () => void;
   onCloseShortcutsModal?: () => void;
   onToggleHudMode: (force?: boolean) => void;
+  onReloadData?: () => void;
   onToggleScoutOverlay?: () => void;
   onExitScoutOverlay?: () => void;
   onLoadViewed: () => void;
@@ -302,6 +305,10 @@ export function useGlobalShortcuts(opts: UseGlobalShortcutsOptions): void {
       switch (action) {
         case "block_reload":
           e.preventDefault();
+          return;
+        case "reload_data":
+          e.preventDefault();
+          current.onReloadData?.();
           return;
         case "toggle_shortcuts_modal":
           e.preventDefault();

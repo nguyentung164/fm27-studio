@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ScanItem } from "../../types";
 import {
   classifyNewgenTier,
+  compareIntakeWindows,
   evaluateIntakeCalendar,
   evaluateIntakeWindow,
   formatIntakeWindowRange,
@@ -378,5 +379,46 @@ describe("youthIntakeCalendar — rankNewgenProspects", () => {
     expect(classifyNewgenTier(174)).toBe("elite");
     expect(classifyNewgenTier(155)).toBe("elite");
     expect(classifyNewgenTier(154)).toBe("promising");
+  });
+});
+
+describe("youthIntakeCalendar — compareIntakeWindows", () => {
+  const evaluated = evaluateIntakeCalendar("2026-03-15");
+
+  it("sorts by days remaining with active windows first (asc)", () => {
+    const sorted = [...evaluated].sort((a, b) =>
+      compareIntakeWindows(a, b, "daysAway", "asc")
+    );
+    const values = sorted.map((w) => (w.status === "active" ? 0 : w.daysAway));
+    for (let i = 1; i < values.length; i++) {
+      expect(values[i]).toBeGreaterThanOrEqual(values[i - 1]);
+    }
+  });
+
+  it("sorts tiers best-first in desc and returns 0 on ties", () => {
+    const sorted = [...evaluated].sort((a, b) =>
+      compareIntakeWindows(a, b, "tier", "desc")
+    );
+    expect(sorted[0].youthRatingTier).toBe("S");
+    expect(sorted[sorted.length - 1].youthRatingTier).toBe("B");
+    const s = evaluated.filter((w) => w.youthRatingTier === "S");
+    if (s.length >= 2) {
+      expect(compareIntakeWindows(s[0], s[1], "tier", "asc")).toBe(0);
+    }
+  });
+
+  it("sorts by window start date and nation name", () => {
+    const byWindow = [...evaluated].sort((a, b) =>
+      compareIntakeWindows(a, b, "window", "asc")
+    );
+    const keys = byWindow.map((w) => w.startMonth * 100 + w.startDay);
+    expect([...keys].sort((x, y) => x - y)).toEqual(keys);
+
+    const byNationDesc = [...evaluated].sort((a, b) =>
+      compareIntakeWindows(a, b, "nation", "desc")
+    );
+    expect(
+      byNationDesc[0].nation.localeCompare(byNationDesc[1].nation, "vi")
+    ).toBeGreaterThanOrEqual(0);
   });
 });

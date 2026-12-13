@@ -1,0 +1,235 @@
+import React, { useEffect, useState } from "react";
+import {
+  Activity,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Image as ImageIcon,
+  Keyboard,
+  LayoutGrid,
+  Moon,
+  Palette,
+  PictureInPicture2,
+  Pin,
+  Radar,
+  Radio,
+  Ruler,
+  Sun,
+} from "lucide-react";
+import type { ThemeAccent } from "../types";
+import { ACCENT_THEMES } from "../utils/appHelpers";
+import { UnitPrefsPanel, type UnitPrefsPopoverProps } from "./UnitPrefsPopover";
+
+export interface TitlebarMenuProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  containerRef: React.RefObject<HTMLDivElement | null>;
+  isMac: boolean;
+  instantMode: boolean;
+  onToggleInstantMode: () => void;
+  hudMode: boolean;
+  onToggleHud: () => void;
+  scoutOverlayOpen: boolean;
+  onToggleScoutOverlay: () => void;
+  alwaysOnTop: boolean;
+  onTogglePin: () => void;
+  diagnosticsWarning: boolean;
+  onOpenDiagnostics: () => void;
+  onOpenAssets: () => void;
+  onOpenShortcuts: () => void;
+  dark: boolean;
+  onSetDark: (dark: boolean) => void;
+  accent: ThemeAccent;
+  onSetAccent: (accent: ThemeAccent) => void;
+  unitPrefs: UnitPrefsPopoverProps;
+}
+
+type View = "main" | "units" | "theme";
+
+/** One titlebar button that holds the less frequent window, mode and display options. */
+export const TitlebarMenu: React.FC<TitlebarMenuProps> = ({
+  open,
+  onOpenChange,
+  containerRef,
+  isMac,
+  instantMode,
+  onToggleInstantMode,
+  hudMode,
+  onToggleHud,
+  scoutOverlayOpen,
+  onToggleScoutOverlay,
+  alwaysOnTop,
+  onTogglePin,
+  diagnosticsWarning,
+  onOpenDiagnostics,
+  onOpenAssets,
+  onOpenShortcuts,
+  dark,
+  onSetDark,
+  accent,
+  onSetAccent,
+  unitPrefs,
+}) => {
+  const [view, setView] = useState<View>("main");
+  useEffect(() => {
+    if (!open) setView("main");
+  }, [open]);
+
+  const mod = isMac ? "⌘⇧" : "Ctrl+Shift+";
+  const run = (action: () => void) => () => {
+    onOpenChange(false);
+    action();
+  };
+
+  const item = (
+    key: string,
+    icon: React.ReactNode,
+    label: string,
+    onClick: () => void,
+    extra?: React.ReactNode
+  ) => (
+    <button
+      key={key}
+      type="button"
+      role="menuitem"
+      onClick={onClick}
+      className="w-full h-8 px-2.5 rounded-lg flex items-center gap-2.5 text-left text-[12px] ink-primary btn-ghost cursor-pointer"
+    >
+      <span className="w-4 flex justify-center ink-secondary shrink-0">{icon}</span>
+      <span className="flex-1 truncate">{label}</span>
+      {extra}
+    </button>
+  );
+  const hint = (text: string) => <span className="text-[10.5px] font-mono-code ink-muted shrink-0">{text}</span>;
+  const state = (on: boolean, onLabel = "Bật", offLabel = "Tắt") => (
+    <span className={`text-[10.5px] font-semibold shrink-0 ${on ? "text-accent" : "ink-muted"}`}>{on ? onLabel : offLabel}</span>
+  );
+  const back = (title: string) => (
+    <button
+      type="button"
+      onClick={() => setView("main")}
+      className="w-full h-8 px-1.5 mb-1 rounded-lg flex items-center gap-1.5 text-[12px] font-semibold ink-primary btn-ghost cursor-pointer"
+    >
+      <ChevronLeft className="w-3.5 h-3.5" />
+      {title}
+    </button>
+  );
+
+  return (
+    <div ref={containerRef} className="relative">
+      <button
+        type="button"
+        data-tauri-drag-region="false"
+        onClick={() => onOpenChange(!open)}
+        className={`relative w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer ${
+          open ? "bg-accent-soft text-accent" : "btn-ghost"
+        }`}
+        title="Chế độ ghi, cửa sổ, công cụ & giao diện"
+        aria-label="Mở menu tùy chọn"
+        aria-haspopup="menu"
+        aria-expanded={open}
+      >
+        <LayoutGrid className="w-3.5 h-3.5" />
+        {diagnosticsWarning && !open && (
+          <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-amber-400" />
+        )}
+      </button>
+
+      {open && (
+        <div
+          role="menu"
+          className="animate-enter surface-modal absolute right-0 top-8 z-50 w-[272px] rounded-2xl p-2"
+        >
+          {view === "main" && (
+            <div className="space-y-0.5">
+              {item(
+                "write-mode",
+                <Radio className={`w-3.5 h-3.5 ${instantMode ? "text-accent" : ""}`} />,
+                "Chế độ ghi",
+                onToggleInstantMode,
+                state(instantMode, "Ghi tức thì", "Ghi hàng loạt")
+              )}
+              <div className="my-1 border-t border-[var(--border-subtle,rgba(127,127,127,0.14))]" />
+              {item("hud", <PictureInPicture2 className="w-3.5 h-3.5" />, "Matchday HUD", run(onToggleHud), hudMode ? state(true) : hint(`${mod}H`))}
+              {item("scout", <Radar className="w-3.5 h-3.5" />, "Scout Overlay nổi trên FM27", run(onToggleScoutOverlay), scoutOverlayOpen ? state(true) : hint(`${mod}O`))}
+              {item("pin", <Pin className="w-3.5 h-3.5" />, "Ghim cửa sổ trên FM27", onTogglePin, state(alwaysOnTop))}
+              <div className="my-1 border-t border-[var(--border-subtle,rgba(127,127,127,0.14))]" />
+              {item(
+                "diagnostics",
+                <Activity className="w-3.5 h-3.5" />,
+                "Chẩn đoán RAM Turbo & Bridge",
+                run(onOpenDiagnostics),
+                diagnosticsWarning ? <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" /> : undefined
+              )}
+              {item("assets", <ImageIcon className="w-3.5 h-3.5" />, "Kho ảnh FM27 & Facepack", run(onOpenAssets))}
+              {item("shortcuts", <Keyboard className="w-3.5 h-3.5" />, "Phím tắt", run(onOpenShortcuts), hint(isMac ? "⌘/" : "Ctrl+/"))}
+              <div className="my-1 border-t border-[var(--border-subtle,rgba(127,127,127,0.14))]" />
+              {item("units", <Ruler className="w-3.5 h-3.5" />, "Đơn vị hiển thị", () => setView("units"), <ChevronRight className="w-3.5 h-3.5 ink-muted" />)}
+              {item("theme", <Palette className="w-3.5 h-3.5" />, "Giao diện & Màu nhấn", () => setView("theme"), <ChevronRight className="w-3.5 h-3.5 ink-muted" />)}
+            </div>
+          )}
+
+          {view === "units" && (
+            <div className="px-1 pb-1">
+              {back("Đơn vị hiển thị")}
+              <UnitPrefsPanel {...unitPrefs} />
+            </div>
+          )}
+
+          {view === "theme" && (
+            <div className="px-1 pb-1 space-y-3">
+              {back("Giao diện & Màu nhấn")}
+              <div className="space-y-1.5">
+                <div className="text-[10px] font-semibold uppercase tracking-wider ink-muted">Chế độ hiển thị</div>
+                <div className="surface-well grid grid-cols-2 p-1 rounded-xl gap-1">
+                  {([
+                    [true, "Tối", <Moon key="m" className="w-3.5 h-3.5" />],
+                    [false, "Sáng", <Sun key="s" className="w-3.5 h-3.5" />],
+                  ] as const).map(([isDark, label, icon]) => (
+                    <button
+                      key={label}
+                      type="button"
+                      onClick={() => onSetDark(isDark)}
+                      className={`h-7 rounded-lg text-[11.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                        dark === isDark ? "surface-card ink-primary" : "ink-secondary hover:text-[var(--ink-primary)]"
+                      }`}
+                    >
+                      {icon}
+                      <span>{label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <div className="text-[10px] font-semibold uppercase tracking-wider ink-muted">Màu nhấn Studio</div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {ACCENT_THEMES.map((t) => {
+                    const selected = accent === t.id;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => onSetAccent(t.id)}
+                        className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left transition cursor-pointer ${
+                          selected ? "surface-elevated ink-primary font-semibold" : "btn-ghost ink-secondary"
+                        }`}
+                      >
+                        <span
+                          className="w-3.5 h-3.5 rounded-full flex items-center justify-center shrink-0"
+                          style={{ backgroundColor: t.swatch }}
+                        >
+                          {selected && <Check className="w-2.5 h-2.5 text-black stroke-[3]" />}
+                        </span>
+                        <span className="text-[11.5px] truncate">{t.label.split(" ")[1] || t.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};

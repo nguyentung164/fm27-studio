@@ -16,7 +16,7 @@ import {
   partitionRamBatchResults,
   resolveFreezeRamBatchMode,
 } from "../api";
-import type { SmartFreezePresetId } from "../components/FreezeView";
+import { canAllowIncreaseOnlyRule, type SmartFreezePresetId } from "../components/FreezeView";
 import type {
   EntityKind,
   EntityResponse,
@@ -623,10 +623,14 @@ export function useFreezeEngine(
             enabled: true,
             createdAt: new Date().toISOString(),
           };
+          // Default to a growth floor: the stat may still rise, it only can't fall below this value.
+          rule.allowIncreaseOnly = canAllowIncreaseOnlyRule(rule);
           next = [rule, ...freezesRef.current.filter((r) => r.id !== id)];
           d.pushToast(
             `Đã đóng băng: ${field.name}`,
-            `Khóa ở mức ${rule.displayValue} (${currentEntity.name})`,
+            rule.allowIncreaseOnly
+              ? `Chỉ chặn giảm dưới ${rule.displayValue}, vẫn cho phép tăng (${currentEntity.name})`
+              : `Khóa ở mức ${rule.displayValue} (${currentEntity.name})`,
             "success"
           );
         }

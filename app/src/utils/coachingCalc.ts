@@ -63,6 +63,23 @@ export interface CoachingOptimizationResult {
   hasCoachingData: boolean;
 }
 
+export interface CoachingAssignmentCandidate {
+  coach: StaffMember;
+  stars: number;
+  score: number;
+  assignedCount: number;
+}
+
+export interface CoachingAssignmentSlot extends CoachingSlotResult {
+  categoryIds: readonly CoachingCategoryId[];
+  candidates: CoachingAssignmentCandidate[];
+  assignedCount: number;
+}
+
+export interface CoachingAssignmentPlan extends CoachingOptimizationResult {
+  slots: CoachingAssignmentSlot[];
+}
+
 export const COACHING_CATEGORIES: readonly CoachingCategoryDef[] = [
   {
     id: "gk_shot",
@@ -444,3 +461,265 @@ export function formatCoachingStars(stars: number): string {
   if (!Number.isFinite(stars) || stars <= 0) return "0★";
   return `${Number.isInteger(stars) ? stars : stars.toFixed(1)}★`;
 }
+
+interface AssignmentCategory {
+  category: CoachingCategoryDef;
+  categoryIds: readonly CoachingCategoryId[];
+}
+
+const ASSIGNMENT_CATEGORIES: readonly AssignmentCategory[] = [
+  ...([
+    "att_tactical", "att_technical", "def_tactical", "def_technical", "pos_tactical", "pos_technical",
+  ] as const).map((id) => ({ category: CATEGORY_MAP[id], categoryIds: [id] })),
+  {
+    category: { ...CATEGORY_MAP.gk_shot, label: "Thủ môn", shortLabel: "Thủ môn", enLabel: "Goalkeeping" },
+    categoryIds: ["gk_shot", "gk_handling"],
+  },
+  {
+    category: { ...CATEGORY_MAP.fit_quickness, label: "Thể lực", shortLabel: "Thể lực", enLabel: "Fitness" },
+    categoryIds: ["fit_quickness", "fit_strength"],
+  },
+  { category: CATEGORY_MAP.set_pieces, categoryIds: ["set_pieces"] },
+];
+
+const FITNESS_COACH_RX = /\b(fitness coach|strength and conditioning coach|huan luyen vien the luc|hlv the luc)\b/i;
+const GOALKEEPING_COACH_RX = /\b(goalkeeping coach|goalkeeper coach|gk coach|huan luyen vien thu mon|hlv thu mon)\b/i;
+const SET_PIECE_COACH_RX = /\b(set pieces? coach|huan luyen vien tinh huong co dinh|hlv tinh huong co dinh)\b/i;
+const MANAGER_JOB_RX = /^(?:u\d+ )?(?:manager|first team manager)$/i;
+
+function getAssignmentGroups(member: StaffMember): "all" | CoachingCategoryGroup | null {
+  if (!isEligibleCoachingStaff(member)) return null;
+  const job = normalizeSearch(member.job ?? "");
+  if (NON_COACH_JOB_RX.test(job)) return null;
+  if (FITNESS_COACH_RX.test(job)) return "fitness";
+  if (GOALKEEPING_COACH_RX.test(job)) return "goalkeeping";
+  if (SET_PIECE_COACH_RX.test(job)) return "set_pieces";
+  return COACH_JOB_RX.test(job) || MANAGER_JOB_RX.test(job) ? "all" : null;
+}
+
+/** Rectangular minimum-cost matching. Each row must have a feasible column. */
+function matchAssignmentCosts(costs: number[][]): number[] {
+  if (costs.length === 0) return [];
+  const columnCount = costs[0].length;
+  const rowPotential = Array<number>(costs.length + 1).fill(0);
+  const columnPotential = Array<number>(columnCount + 1).fill(0);
+  const assignedRow = Array<number>(columnCount + 1).fill(0);
+  const previousColumn = Array<number>(columnCount + 1).fill(0);
+
+  for (let row = 1; row <= costs.length; row++) {
+    assignedRow[0] = row;
+    const bestCosts = Array<number>(columnCount + 1).fill(Infinity);
+    const visited = Array<boolean>(columnCount + 1).fill(false);
+    let column = 0;
+
+    do {
+      visited[column] = true;
+      const currentRow = assignedRow[column];
+      let nextColumn = 0;
+      let delta = Infinity;
+      for (let candidate = 1; candidate <= columnCount; candidate++) {
+        if (visited[candidate]) continue;
+        const cost = costs[currentRow - 1][candidate - 1] - rowPotential[currentRow] - columnPotential[candidate];
+        if (cost < bestCosts[candidate]) {
+          bestCosts[candidate] = cost;
+          previousColumn[candidate] = column;
+        }
+        if (bestCosts[candidate] < delta) {
+          delta = bestCosts[candidate];
+          nextColumn = candidate;
+        }
+      }
+      for (let candidate = 0; candidate <= columnCount; candidate++) {
+        if (visited[candidate]) {
+          rowPotential[assignedRow[candidate]] += delta;
+          columnPotential[candidate] -= delta;
+        } else {
+          bestCosts[candidate] -= delta;
+        }
+      }
+      column = nextColumn;
+    } while (assignedRow[column] !== 0);
+
+    do {
+      const next = previousColumn[column];
+      assignedRow[column] = assignedRow[next];
+      column = next;
+    } while (column !== 0);
+  }
+
+  const assignedColumn = Array<number>(costs.length).fill(-1);
+  for (let column = 1; column <= columnCount; column++) {
+    if (assignedRow[column]) assignedColumn[assignedRow[column] - 1] = column - 1;
+  }
+  return assignedColumn;
+}
+
+/**
+ * Plans the nine columns displayed in FM. Spread head-coach assignments first,
+ * then maximize five-star coverage and the remaining ratings. These counts are
+ * for the proposed leads only; the game calculates the actual workload.
+ */
+export function planCoachingAssignments(
+  staff: StaffMember[],
+  options: { gameAssignableUids?: readonly number[] } = {}
+): CoachingAssignmentPlan {
+  const coachKey = (coach: StaffMember) => coach.uid > 0 ? `uid:${coach.uid}` : coach.refKey;
+  // FM27 lets any coach in its assignment table cover any category; job titles only guess that otherwise.
+  const gameAssignable = options.gameAssignableUids?.length ? new Set(options.gameAssignableUids) : null;
+  const eligible = staff.flatMap((coach) => {
+    const group = gameAssignable
+      ? (gameAssignable.has(coach.uid) ? "all" : null)
+      : getAssignmentGroups(coach);
+    return group && coach.coaching ? [{ coach, group, attrs: coach.coaching }] : [];
+  });
+  const coaches = [...new Map(eligible.map((entry) => [coachKey(entry.coach), entry])).values()]
+    .sort((a, b) => b.coach.ca - a.coach.ca || a.coach.name.localeCompare(b.coach.name, "vi"));
+  const ratings = ASSIGNMENT_CATEGORIES.map(({ category, categoryIds }) =>
+    coaches.map(({ group, attrs }) => {
+      if (group !== "all" && group !== category.group) return undefined;
+      // A combined column is only predicted at 5★ when both underlying skills reach 5★.
+      return categoryIds.map((id) => calcCoachCategoryStars(attrs, id))
+        .reduce((lowest, rating) => rating.score < lowest.score ? rating : lowest);
+    })
+  );
+  const availableSlots = ratings.flatMap((values, index) => values.some(Boolean) ? [index] : []);
+  const slotCount = availableSlots.length;
+  const coachCapacity = coaches.flatMap((_, coachIndex) =>
+    Array.from({ length: slotCount }, (_, repeatIndex) => ({ coachIndex, repeatIndex }))
+  );
+  // Each priority outweighs the largest total difference in the lower priorities.
+  const starTierWeight = slotCount * 100 + 1;
+  const fiveStarWeight = slotCount * (10 * starTierWeight + 100) + 1;
+  const repeatPenalty = slotCount * (fiveStarWeight + 10 * starTierWeight + 100) + 1;
+  const costs = availableSlots.map((slot) => coachCapacity.map(({ coachIndex, repeatIndex }) => {
+    const rating = ratings[slot][coachIndex];
+    if (!rating) return Infinity;
+    return repeatIndex * repeatPenalty - (
+      (rating.stars === 5 ? fiveStarWeight : 0) + 2 * rating.stars * starTierWeight + rating.pct
+    );
+  }));
+  const assignedCoaches = new Map<number, number>();
+  const coachLoads = Array<number>(coaches.length).fill(0);
+  matchAssignmentCosts(costs).forEach((column, row) => {
+    const { coachIndex } = coachCapacity[column];
+    assignedCoaches.set(availableSlots[row], coachIndex);
+    coachLoads[coachIndex]++;
+  });
+
+  const slots = ASSIGNMENT_CATEGORIES.map((assignment, slotIndex): CoachingAssignmentSlot => {
+    const assignedIndex = assignedCoaches.get(slotIndex);
+    const rating = assignedIndex === undefined ? undefined : ratings[slotIndex][assignedIndex];
+    const bestCoach = assignedIndex === undefined ? null : coaches[assignedIndex].coach;
+    const candidates = ratings[slotIndex].flatMap((candidate, coachIndex) => candidate ? [{
+      coach: coaches[coachIndex].coach,
+      stars: candidate.stars,
+      score: candidate.score,
+      assignedCount: coachLoads[coachIndex],
+    }] : []).sort((a, b) => b.stars - a.stars || a.assignedCount - b.assignedCount || b.score - a.score);
+    const runnerUp = candidates.find((candidate) => candidate.coach !== bestCoach) ?? null;
+    return {
+      ...assignment,
+      bestCoach,
+      bestStars: rating?.stars ?? 0,
+      score: rating?.score ?? 0,
+      assignedCount: assignedIndex === undefined ? 0 : coachLoads[assignedIndex],
+      runnerUp,
+      needsUpgrade: (rating?.stars ?? 0) < 5,
+      candidates,
+    };
+  });
+
+  return {
+    slots,
+    avgStars: Math.round(slots.reduce((sum, slot) => sum + slot.bestStars, 0) * 100 / slots.length) / 100,
+    fiveStarCount: slots.filter((slot) => slot.bestStars === 5).length,
+    weakSlotCount: slots.filter((slot) => slot.needsUpgrade).length,
+    hasCoachingData: slotCount > 0,
+  };
+}
+
+/** FM27 coach-table column ids, in the same order as the planner's slots. */
+export const COACH_TABLE_CATEGORY_IDS = [
+  "att_tactical", "att_technical", "def_tactical", "def_technical",
+  "pos_tactical", "pos_technical", "goalkeeping", "fitness", "set_pieces",
+] as const;
+export type CoachTableCategoryId = (typeof COACH_TABLE_CATEGORY_IDS)[number];
+
+/** Coach uids per FM27 column. */
+export type CoachMatrix = Record<CoachTableCategoryId, number[]>;
+
+const emptyMatrix = (): CoachMatrix =>
+  Object.fromEntries(COACH_TABLE_CATEGORY_IDS.map((id) => [id, [] as number[]])) as unknown as CoachMatrix;
+
+/**
+ * Turns the lead plan into a full assignment. FM27 lowers a coach's rating for every
+ * extra category they cover, and a category's workload drops as more coaches share it,
+ * so every remaining coach joins exactly one category: the least-staffed one they suit.
+ */
+export function buildCoachMatrix(plan: CoachingAssignmentPlan): CoachMatrix {
+  const matrix = emptyMatrix();
+  const leads = new Set<number>();
+  plan.slots.forEach((slot, index) => {
+    const uid = slot.bestCoach?.uid;
+    if (uid && uid > 0) {
+      matrix[COACH_TABLE_CATEGORY_IDS[index]].push(uid);
+      leads.add(uid);
+    }
+  });
+
+  const options = new Map<number, Array<{ index: number; stars: number }>>();
+  plan.slots.forEach((slot, index) => {
+    for (const { coach, stars } of slot.candidates) {
+      if (!(coach.uid > 0) || leads.has(coach.uid)) continue;
+      const list = options.get(coach.uid) ?? [];
+      list.push({ index, stars });
+      options.set(coach.uid, list);
+    }
+  });
+
+  // Specialists (fewest valid columns) first so generalists fill what is left.
+  const supporters = [...options.entries()].sort(
+    (a, b) => a[1].length - b[1].length || Math.max(...b[1].map((o) => o.stars)) - Math.max(...a[1].map((o) => o.stars)) || a[0] - b[0]
+  );
+  for (const [uid, choices] of supporters) {
+    const best = [...choices].sort(
+      (a, b) =>
+        matrix[COACH_TABLE_CATEGORY_IDS[a.index]].length - matrix[COACH_TABLE_CATEGORY_IDS[b.index]].length ||
+        b.stars - a.stars ||
+        a.index - b.index
+    )[0];
+    matrix[COACH_TABLE_CATEGORY_IDS[best.index]].push(uid);
+  }
+  return matrix;
+}
+
+export interface CoachAssignmentChange {
+  categoryId: CoachTableCategoryId;
+  uid: number;
+  assign: boolean;
+}
+
+/** Assignments first, then removals, so no column is ever left empty mid-way. */
+export function diffCoachMatrix(current: Partial<CoachMatrix>, target: CoachMatrix): CoachAssignmentChange[] {
+  const adds: CoachAssignmentChange[] = [];
+  const removes: CoachAssignmentChange[] = [];
+  for (const categoryId of COACH_TABLE_CATEGORY_IDS) {
+    const now = new Set(current[categoryId] ?? []);
+    const next = new Set(target[categoryId]);
+    for (const uid of next) if (!now.has(uid)) adds.push({ categoryId, uid, assign: true });
+    for (const uid of now) if (!next.has(uid)) removes.push({ categoryId, uid, assign: false });
+  }
+  return [...adds, ...removes];
+}
+
+export const COACH_TABLE_CATEGORY_LABELS: Readonly<Record<CoachTableCategoryId, string>> = {
+  att_tactical: "Tấn công — Chiến thuật",
+  att_technical: "Tấn công — Kỹ thuật",
+  def_tactical: "Phòng ngự — Chiến thuật",
+  def_technical: "Phòng ngự — Kỹ thuật",
+  pos_tactical: "Kiểm soát — Chiến thuật",
+  pos_technical: "Kiểm soát — Kỹ thuật",
+  goalkeeping: "Thủ môn",
+  fitness: "Thể lực",
+  set_pieces: "Tình huống cố định",
+};

@@ -15,11 +15,46 @@ import {
   Target,
   ThumbsUp,
   Trash2,
+  Undo2,
   Wand2,
 } from "lucide-react";
 import { bridgeApi } from "../api";
-import type { InteractionActionOp, RamDirectBatchEdit } from "../types";
+import type { InteractionActionOp, RamDirectBatchEdit, RamDirectBatchResponse } from "../types";
 import type { DynamicsPlayer } from "../utils/dynamicsOptimizer";
+
+/**
+ * Originals captured from the last "Model Citizen cả đội" RAM batch. Kept at module
+ * level so the undo survives the dressing-room tab being switched away and back.
+ */
+interface ModelCitizenUndoSnapshot {
+  at: number;
+  playerCount: number;
+  edits: RamDirectBatchEdit[];
+}
+let lastModelCitizenSnapshot: ModelCitizenUndoSnapshot | null = null;
+
+/** Builds "set back to previous value" edits for every field the batch actually wrote. */
+function buildModelCitizenUndoEdits(
+  sent: RamDirectBatchEdit[],
+  results: RamDirectBatchResponse["results"] | undefined
+): RamDirectBatchEdit[] {
+  const byKey = new Map(sent.map((e) => [e.key, e]));
+  const undo: RamDirectBatchEdit[] = [];
+  for (const r of results ?? []) {
+    if (!r.written) continue;
+    const orig = byKey.get(r.key);
+    const prev = (r.previousValue ?? "").trim();
+    if (!orig || prev === "") continue;
+    undo.push({
+      ...orig,
+      mode: "set",
+      value: prev,
+      // Only restore when the field still holds what we wrote (skip if FM27 changed it since).
+      ...(r.value !== undefined && r.value !== "" ? { expectedPrev: r.value } : {}),
+    });
+  }
+  return undo;
+}
 
 export interface DynamicsEditBarProps {
   dark: boolean;
@@ -38,6 +73,13 @@ export const DynamicsEditBar: React.FC<DynamicsEditBarProps> = ({
 }) => {
   const [busyOp, setBusyOp] = useState<string | null>(null);
   const [newGroupName, setNewGroupName] = useState("");
+  const [undoSnapshot, setUndoSnapshot] = useState<ModelCitizenUndoSnapshot | null>(
+    () => lastModelCitizenSnapshot
+  );
+  const storeUndoSnapshot = (snap: ModelCitizenUndoSnapshot | null) => {
+    lastModelCitizenSnapshot = snap;
+    setUndoSnapshot(snap);
+  };
   const [feedback, setFeedback] = useState<{
     tone: "ok" | "err";
     text: string;
@@ -99,6 +141,7 @@ export const DynamicsEditBar: React.FC<DynamicsEditBarProps> = ({
     try {
       const res = await bridgeApi.ramDirectBatch(edits);
       if (res.ok && res.applied > 0) {
+        const undoEdits = buildModelCitizenUndoEdits(edits, res.results);
         const writtenCount = new Set(
           (res.results ?? [])
             .filter((r) => r.written)
@@ -108,11 +151,52 @@ export const DynamicsEditBar: React.FC<DynamicsEditBarProps> = ({
           tone: "ok",
           text: `Đã nâng tính cách Model Citizen (Prof ≥18, Det ≥17, Controversy ≤4) cho ${writtenCount || players.length} cầu thủ qua RAM!`,
         });
+        if (undoEdits.length > 0) {
+          storeUndoSnapshot({
+            at: Date.now(),
+            playerCount: new Set(undoEdits.map((e) => e.uid)).size,
+            edits: undoEdits,
+          });
+        }
         onAfterEdit?.();
       } else {
         setFeedback({
           tone: "err",
           text: res.error || "RAM Turbo chưa sẵn sàng hoặc đang ở chế độ Chỉ đọc.",
+        });
+      }
+    } catch (e) {
+      setFeedback({
+        tone: "err",
+        text: e instanceof Error ? e.message : String(e),
+      });
+    } finally {
+      setBusyOp(null);
+    }
+  };
+
+  const handleUndoModelCitizen = async () => {
+    const snap = undoSnapshot;
+    if (!connected || busyOp || !snap || snap.edits.length === 0) return;
+    setBusyOp("model_citizen_undo");
+    setFeedback(null);
+    try {
+      const res = await bridgeApi.ramDirectBatch(snap.edits);
+      if (res.ok) {
+        const restored = (res.results ?? []).filter((r) => r.written || r.skipped).length;
+        const changed = (res.results ?? []).filter((r) => r.code === "fallback_needed").length;
+        storeUndoSnapshot(null);
+        setFeedback({
+          tone: "ok",
+          text:
+            `Đã hoàn tác Model Citizen: khôi phục ${restored}/${snap.edits.length} chỉ số tính cách gốc` +
+            (changed > 0 ? ` (bỏ qua ${changed} chỉ số đã bị FM27 thay đổi từ lúc ghi).` : "."),
+        });
+        onAfterEdit?.();
+      } else {
+        setFeedback({
+          tone: "err",
+          text: res.error || "Không thể hoàn tác — RAM Turbo chưa sẵn sàng hoặc đang ở chế độ Chỉ đọc.",
         });
       }
     } catch (e) {
@@ -209,6 +293,23 @@ export const DynamicsEditBar: React.FC<DynamicsEditBarProps> = ({
           )}
           <span>Model Citizen cả đội (RAM)</span>
         </button>
+
+        {undoSnapshot && (
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => void handleUndoModelCitizen()}
+            title={`Khôi phục giá trị tính cách gốc của ${undoSnapshot.playerCount} cầu thủ (${undoSnapshot.edits.length} chỉ số) trước lần chạy Model Citizen lúc ${new Date(undoSnapshot.at).toLocaleTimeString("vi-VN")}`}
+            className="btn-tonal h-7.5 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
+          >
+            {busyOp === "model_citizen_undo" ? (
+              <Loader2 className="w-3 h-3 animate-spin" />
+            ) : (
+              <Undo2 className="w-3 h-3 text-amber-400" />
+            )}
+            <span>Hoàn tác Model Citizen</span>
+          </button>
+        )}
 
         <button
           type="button"

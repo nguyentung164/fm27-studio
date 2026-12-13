@@ -8,6 +8,7 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  ChevronDown,
   Coins,
   ExternalLink,
   Layers,
@@ -244,6 +245,7 @@ export const SquadPlannerPanel: React.FC<SquadPlannerPanelProps> = ({
     "all" | PlannerLine
   >("all");
   const [showInactive, setShowInactive] = useState(true);
+  const [shortlistOpen, setShortlistOpen] = useState(true);
 
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -849,11 +851,12 @@ export const SquadPlannerPanel: React.FC<SquadPlannerPanelProps> = ({
       )}
 
       {/* =================================================================
-          MAIN WORKSPACE: 4 POSITIONAL LANES + SHORTLIST SIMULATOR
+          MAIN WORKSPACE: 4 POSITIONAL COLUMNS (GK · DEF · MID · ATT)
+          followed by the full-width, collapsible Shortlist simulator.
          ================================================================= */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-3 items-start">
-        {/* LEFT (8 cols): 4 Positional Line Lanes */}
-        <div className="xl:col-span-8 space-y-3 min-w-0">
+      <div className="space-y-3 min-w-0">
+        {/* 4 Positional Line Columns */}
+        <div className="space-y-3 min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-2 px-1">
             <div className="flex items-center gap-2 text-[12px] font-semibold ink-secondary">
               <Calendar className="w-3.5 h-3.5 text-accent" />
@@ -882,12 +885,12 @@ export const SquadPlannerPanel: React.FC<SquadPlannerPanelProps> = ({
               </p>
               <p className="text-[12px] ink-muted max-w-md">
                 {connected
-                  ? "Hãy tải lại đội hình hoặc chọn cầu thủ từ Bộ mô phỏng Shortlist bên phải."
+                  ? "Hãy tải lại đội hình hoặc chọn cầu thủ từ Bộ mô phỏng Shortlist bên dưới."
                   : "Kết nối FM27 Bridge để tự động đồng bộ hợp đồng, độ tuổi và quốc tịch đội hình."}
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 items-start">
               {PLANNER_LINES.map((line) => {
                 const lane = activeSeason.lines[line];
                 const depthMeta = getDepthBadgeMeta(lane.depthStatus, dark);
@@ -902,7 +905,7 @@ export const SquadPlannerPanel: React.FC<SquadPlannerPanelProps> = ({
                     className="surface-card rounded-2xl overflow-hidden flex flex-col min-w-0"
                   >
                     {/* Lane Header */}
-                    <div className="surface-well px-3.5 py-2.5 flex items-center justify-between gap-2">
+                    <div className="surface-well px-3 py-2.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                       <div className="flex items-center gap-2 min-w-0">
                         <span
                           className={`px-2 py-0.5 rounded-md text-[11px] font-extrabold tracking-wide shrink-0 ${getLineAccentBadgeClass(
@@ -953,8 +956,8 @@ export const SquadPlannerPanel: React.FC<SquadPlannerPanelProps> = ({
                       </div>
                     </div>
 
-                    {/* Lane Player Rows */}
-                    <div className="divide-y-0">
+                    {/* Lane Player Rows (scrolls inside the column when long) */}
+                    <div className="max-h-[520px] overflow-y-auto overscroll-contain">
                       {visibleEntries.length === 0 ? (
                         <div className="px-4 py-6 text-center text-[12px] ink-muted">
                           Không còn cầu thủ nào ở tuyến {lane.labelVi.toLowerCase()} trong mùa{" "}
@@ -1077,7 +1080,7 @@ export const SquadPlannerPanel: React.FC<SquadPlannerPanelProps> = ({
                                     }`}
                                   >
                                     <X className="w-3 h-3" />
-                                    Gỡ
+                                    <span className="xl:hidden 2xl:inline">Gỡ</span>
                                   </button>
                                 ) : (
                                   <button
@@ -1099,12 +1102,12 @@ export const SquadPlannerPanel: React.FC<SquadPlannerPanelProps> = ({
                                     {entry.isExcluded ? (
                                       <>
                                         <UserPlus className="w-3 h-3" />
-                                        Giữ
+                                        <span className="xl:hidden 2xl:inline">Giữ</span>
                                       </>
                                     ) : (
                                       <>
                                         <UserMinus className="w-3 h-3" />
-                                        Thử bán
+                                        <span className="xl:hidden 2xl:inline">Thử bán</span>
                                       </>
                                     )}
                                   </button>
@@ -1122,107 +1125,129 @@ export const SquadPlannerPanel: React.FC<SquadPlannerPanelProps> = ({
           )}
         </div>
 
-        {/* RIGHT (4 cols): Built-in Shortlist Simulator */}
-        <div className="xl:col-span-4 surface-card rounded-2xl overflow-hidden flex flex-col min-w-0">
+        {/* FULL-WIDTH (collapsible): Built-in Shortlist Simulator.
+            Data source: the active human manager's in-game FM27 player
+            shortlists, read via GET /api/shortlists?kind=player&index=N
+            (bridgeApi.getShortlists). */}
+        <div className="surface-card rounded-2xl overflow-hidden flex flex-col min-w-0">
           <div className="surface-well px-3.5 py-3 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setShortlistOpen((v) => !v)}
+                aria-expanded={shortlistOpen}
+                className="flex items-center gap-2 min-w-0 text-left cursor-pointer group"
+              >
+                <ChevronDown
+                  className={`w-4 h-4 ink-muted shrink-0 transition-transform ${
+                    shortlistOpen ? "" : "-rotate-90"
+                  }`}
+                />
                 <div className="w-7 h-7 rounded-lg bg-accent-soft text-accent flex items-center justify-center shrink-0">
                   <Bookmark className="w-3.5 h-3.5" />
                 </div>
                 <div className="min-w-0">
-                  <h4 className="text-[13.5px] font-bold ink-primary truncate">
+                  <h4 className="text-[13.5px] font-bold ink-primary truncate group-hover:text-accent transition">
                     Bộ mô phỏng Shortlist
+                    <span className="ml-2 text-[11px] font-semibold ink-muted tabular-nums">
+                      {shortlistItems.length} mục tiêu
+                      {simulatedAdditions.length > 0
+                        ? ` · đã chọn ${simulatedAdditions.length}`
+                        : ""}
+                    </span>
                   </h4>
                   <p className="text-[11px] ink-muted truncate">
-                    Tích chọn mục tiêu để thả vào đội hình 3 mùa
+                    Lấy từ Shortlist cầu thủ trong FM27 — tích chọn mục tiêu để thả vào đội hình 3 mùa
                   </p>
                 </div>
-              </div>
+              </button>
 
               <button
                 type="button"
                 disabled={!connected || loadingShortlist}
                 onClick={() => void loadShortlist(selectedShortlistIdx)}
                 title="Tải lại danh sách Shortlist từ FM27"
-                className="btn-tonal w-7 h-7 rounded-lg inline-flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-45"
+                className="btn-tonal inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] font-semibold shrink-0 cursor-pointer disabled:opacity-45"
               >
                 <RefreshCw
                   className={`w-3.5 h-3.5 ${
                     loadingShortlist ? "animate-spin" : ""
                   }`}
                 />
+                Làm mới
               </button>
             </div>
-
-            {/* Shortlist selector when multiple shortlists exist */}
-            {shortlists.length > 1 && (
-              <select
-                value={selectedShortlistIdx ?? shortlists[0]?.index ?? 0}
-                onChange={(e) => {
-                  const nextIdx = Number(e.target.value);
-                  setSelectedShortlistIdx(nextIdx);
-                  void loadShortlist(nextIdx);
-                }}
-                aria-label="Chọn danh sách Shortlist"
-                className="surface-card w-full h-8 px-2.5 rounded-lg text-[12px] font-semibold ink-primary focus:outline-none cursor-pointer"
-              >
-                {shortlists.map((sl) => (
-                  <option key={sl.index} value={sl.index}>
-                    {sl.name} ({sl.countText || "—"})
-                  </option>
-                ))}
-              </select>
-            )}
-
-            {/* Quick Search + Line Filter */}
-            <div className="space-y-1.5">
-              <div className="surface-card flex items-center h-8 px-2.5 rounded-lg">
-                <Search className="w-3.5 h-3.5 ink-muted shrink-0 mr-2" />
-                <input
-                  type="text"
-                  value={shortlistSearch}
-                  onChange={(e) => setShortlistSearch(e.target.value)}
-                  placeholder="Lọc tên, vị trí, CLB..."
-                  className="w-full bg-transparent text-[12px] ink-primary placeholder:text-[var(--ink-muted)] focus:outline-none"
-                />
-                {shortlistSearch && (
-                  <button
-                    type="button"
-                    onClick={() => setShortlistSearch("")}
-                    aria-label="Xóa lọc Shortlist"
-                    className="ink-muted hover:ink-primary cursor-pointer"
+            {shortlistOpen && (
+              <div className="flex flex-wrap items-center gap-2">
+                {/* Shortlist selector when multiple shortlists exist */}
+                {shortlists.length > 1 && (
+                  <select
+                    value={selectedShortlistIdx ?? shortlists[0]?.index ?? 0}
+                    onChange={(e) => {
+                      const nextIdx = Number(e.target.value);
+                      setSelectedShortlistIdx(nextIdx);
+                      void loadShortlist(nextIdx);
+                    }}
+                    aria-label="Chọn danh sách Shortlist"
+                    className="surface-card h-8 px-2.5 rounded-lg text-[12px] font-semibold ink-primary focus:outline-none cursor-pointer max-w-[260px]"
                   >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
+                    {shortlists.map((sl) => (
+                      <option key={sl.index} value={sl.index}>
+                        {sl.name} ({sl.countText || "—"})
+                      </option>
+                    ))}
+                  </select>
                 )}
-              </div>
 
-              <div className="flex flex-wrap items-center gap-1">
-                {(["all", ...PLANNER_LINES] as const).map((lineOpt) => {
-                  const active = shortlistLineFilter === lineOpt;
-                  return (
+                {/* Quick Search */}
+                <div className="surface-card flex items-center h-8 px-2.5 rounded-lg flex-1 min-w-[200px] max-w-[360px]">
+                  <Search className="w-3.5 h-3.5 ink-muted shrink-0 mr-2" />
+                  <input
+                    type="text"
+                    value={shortlistSearch}
+                    onChange={(e) => setShortlistSearch(e.target.value)}
+                    placeholder="Lọc tên, vị trí, CLB..."
+                    className="w-full bg-transparent text-[12px] ink-primary placeholder:text-[var(--ink-muted)] focus:outline-none"
+                  />
+                  {shortlistSearch && (
                     <button
-                      key={lineOpt}
                       type="button"
-                      onClick={() => setShortlistLineFilter(lineOpt)}
-                      className={`h-6 px-2 rounded-md text-[10.5px] font-bold transition cursor-pointer ${
-                        active
-                          ? "bg-accent-soft text-accent"
-                          : "surface-elevated ink-secondary hover:ink-primary"
-                      }`}
+                      onClick={() => setShortlistSearch("")}
+                      aria-label="Xóa lọc Shortlist"
+                      className="ink-muted hover:ink-primary cursor-pointer"
                     >
-                      {lineOpt === "all"
-                        ? "Tất cả"
-                        : PLANNER_LINE_LABELS_VI[lineOpt]}
+                      <X className="w-3.5 h-3.5" />
                     </button>
-                  );
-                })}
+                  )}
+                </div>
+
+                {/* Line Filter */}
+                <div className="flex flex-wrap items-center gap-1">
+                  {(["all", ...PLANNER_LINES] as const).map((lineOpt) => {
+                    const active = shortlistLineFilter === lineOpt;
+                    return (
+                      <button
+                        key={lineOpt}
+                        type="button"
+                        onClick={() => setShortlistLineFilter(lineOpt)}
+                        className={`h-7 px-2.5 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                          active
+                            ? "bg-accent-soft text-accent"
+                            : "surface-elevated ink-secondary hover:ink-primary"
+                        }`}
+                      >
+                        {lineOpt === "all"
+                          ? "Tất cả"
+                          : PLANNER_LINE_LABELS_VI[lineOpt]}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
-          {/* Active Simulated Shortlist Chips */}
+          {/* Active Simulated Shortlist Chips (always visible, even when collapsed) */}
           {simulatedAdditions.length > 0 && (
             <div className="px-3.5 py-2 bg-accent-soft flex flex-wrap items-center gap-1.5">
               <span className="text-[10.5px] font-bold text-accent uppercase tracking-wider mr-0.5">
@@ -1243,7 +1268,8 @@ export const SquadPlannerPanel: React.FC<SquadPlannerPanelProps> = ({
           )}
 
           {/* Shortlist Candidate List */}
-          <div className="max-h-[540px] overflow-y-auto">
+          {shortlistOpen && (
+          <div className="max-h-[420px] overflow-y-auto overscroll-contain">
             {!connected ? (
               <div className="px-4 py-8 flex flex-col items-center text-center gap-2">
                 <WifiOff className="w-6 h-6 ink-muted opacity-75" />
@@ -1276,21 +1302,38 @@ export const SquadPlannerPanel: React.FC<SquadPlannerPanelProps> = ({
                 </button>
               </div>
             ) : filteredShortlistItems.length === 0 ? (
-              <div className="px-4 py-8 flex flex-col items-center text-center gap-1.5">
+              <div className="px-4 py-7 flex flex-col items-center text-center gap-1.5">
                 <Bookmark className="w-6 h-6 ink-muted opacity-65" />
                 <p className="text-[12.5px] font-bold ink-primary">
                   {shortlistItems.length === 0
-                    ? "Shortlist hiện đang trống"
+                    ? "Shortlist cầu thủ trong FM27 đang trống"
                     : "Không có mục tiêu khớp bộ lọc"}
                 </p>
-                <p className="text-[11.5px] ink-muted">
-                  {shortlistItems.length === 0
-                    ? "Thêm mục tiêu vào Shortlist trong FM27 rồi nhấn làm mới để mô phỏng."
-                    : "Thử xóa từ khóa hoặc chuyển tuyến vị trí để xem thêm mục tiêu."}
-                </p>
+                {shortlistItems.length === 0 ? (
+                  <p className="text-[11.5px] ink-muted max-w-xl">
+                    Danh sách này đọc trực tiếp từ Shortlist cầu thủ của HLV
+                    bạn đang điều khiển trong FM27
+                    {shortlists.length > 0
+                      ? ` (danh sách "${
+                          shortlists.find(
+                            (sl) => sl.index === selectedShortlistIdx
+                          )?.name ?? shortlists[0].name
+                        }")`
+                      : ""}
+                    . Thêm cầu thủ vào Shortlist trong FM27 (hồ sơ cầu thủ →
+                    Theo dõi / Thêm vào Shortlist), sau đó nhấn &ldquo;Làm
+                    mới&rdquo; để mô phỏng họ trong đội hình 3 mùa. Cầu thủ đã
+                    có trong đội hình sẽ được tự động ẩn.
+                  </p>
+                ) : (
+                  <p className="text-[11.5px] ink-muted">
+                    Thử xóa từ khóa hoặc chuyển tuyến vị trí để xem thêm mục
+                    tiêu.
+                  </p>
+                )}
               </div>
             ) : (
-              <div>
+              <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3">
                 {filteredShortlistItems.map((item) => {
                   const itemKey = item.refKey || `uid_${item.uid}`;
                   const isPicked = Boolean(selectedShortlistMap[itemKey]);
@@ -1410,6 +1453,7 @@ export const SquadPlannerPanel: React.FC<SquadPlannerPanelProps> = ({
               </div>
             )}
           </div>
+          )}
         </div>
       </div>
     </div>

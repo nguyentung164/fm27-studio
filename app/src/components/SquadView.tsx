@@ -8,7 +8,6 @@ import {
   Briefcase,
   CalendarPlus,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Flame,
@@ -49,6 +48,7 @@ import {
   type SortRule,
 } from "../utils/tableSort";
 import type {
+  CoachingAssignmentsResponse,
   CustomWeightProfile,
   DevSnapshot,
   HeightUnit,
@@ -57,17 +57,22 @@ import type {
   RamLanguageEntry,
   SpokenLanguageItem,
   SquadPlayer,
-  StaffCoachingAttrs,
   StaffMember,
   TeamSummary,
   WagePeriod,
 } from "../types";
+import { CoachAssignmentTable } from "./CoachAssignmentTable";
 import {
-  formatCoachingStars,
   isEligibleCoachingStaff,
-  optimizeCoachingStaff,
+  planCoachingAssignments,
+  buildCoachMatrix,
+  diffCoachMatrix,
+  COACH_TABLE_CATEGORY_IDS,
+  type CoachAssignmentChange,
+  type CoachMatrix,
+  type CoachTableCategoryId,
+  type CoachingAssignmentPlan,
   type CoachingCategoryId,
-  type CoachingSlotResult,
 } from "../utils/coachingCalc";
 import {
   effectivePotential,
@@ -177,11 +182,20 @@ export interface SquadViewProps {
   onOpenStaff?: (member: StaffMember) => void;
   onOptimizeCoach?: (
     coach: StaffMember,
-    categoryId: CoachingCategoryId
+    categoryIds: readonly CoachingCategoryId[]
   ) => Promise<void>;
   onOptimizeAllWeakCoaches?: (
     assignments: Array<{ coach: StaffMember; categoryId: CoachingCategoryId }>
   ) => Promise<void>;
+  onAutoAssignCoaches?: () => Promise<boolean>;
+  onApplyCoachMatrix?: (params: {
+    title: string;
+    changes: CoachAssignmentChange[];
+    catgById: Partial<Record<CoachTableCategoryId, number>>;
+    staff: StaffMember[];
+  }) => Promise<boolean>;
+  coachingClubUid?: number;
+  coachingSaveGuid?: number;
   initialStaffMode?: "list" | "optimizer";
   onStaffViewModeChange?: (mode: "list" | "optimizer") => void;
   onAddPlayersToBasket?: (players: SquadPlayer[]) => void;
@@ -937,130 +951,9 @@ function renderStaffCoachingStatCell(
   );
 }
 
-const COACHING_GROUP_LABELS: Readonly<Record<string, string>> = {
-  goalkeeping: "Thủ môn",
-  fitness: "Thể lực",
-  defending: "Phòng ngự",
-  possession: "Kiểm soát",
-  attacking: "Tấn công",
-  set_pieces: "Cố định",
-};
-
-const COACHING_ATTR_META: Readonly<
-  Record<keyof StaffCoachingAttrs, { code: string; label: string }>
-> = {
-  attacking: { code: "TC", label: "Tấn công" },
-  defending: { code: "PN", label: "Phòng ngự" },
-  fitness: { code: "TL", label: "Thể lực" },
-  goalkeeping: { code: "TM", label: "Thủ môn" },
-  gkShotStopping: { code: "TM", label: "Thủ môn — Chặn sút" },
-  gkHandling: { code: "TM", label: "Thủ môn — Xử lý bóng" },
-  tactical: { code: "ChTh", label: "Chiến thuật" },
-  technical: { code: "KTh", label: "Kỹ thuật" },
-  possession: { code: "KS", label: "Kiểm soát" },
-  setPieces: { code: "CĐ", label: "Tình huống cố định" },
-  determination: { code: "QT", label: "Quyết tâm (DDM)" },
-  discipline: { code: "KL", label: "Kỷ luật (DDM)" },
-  motivating: { code: "ĐV", label: "Động viên (DDM)" },
-  peopleManagement: { code: "QL", label: "Quản lý nhân sự" },
-  workingWithYoungsters: { code: "ĐT", label: "Đào tạo trẻ" },
-};
-
-function getCoachingGroupPillClass(accent: string, dark: boolean): string {
-  switch (accent) {
-    case "amber":
-      return dark
-        ? "bg-amber-400/16 text-amber-300"
-        : "bg-amber-500/15 text-amber-700";
-    case "emerald":
-      return dark
-        ? "bg-emerald-400/16 text-emerald-300"
-        : "bg-emerald-500/15 text-emerald-700";
-    case "sky":
-      return dark
-        ? "bg-sky-400/16 text-sky-300"
-        : "bg-sky-500/15 text-sky-700";
-    case "violet":
-      return dark
-        ? "bg-violet-400/16 text-violet-300"
-        : "bg-violet-500/15 text-violet-700";
-    case "rose":
-      return dark
-        ? "bg-rose-400/16 text-rose-300"
-        : "bg-rose-500/15 text-rose-700";
-    case "cyan":
-      return dark
-        ? "bg-cyan-400/16 text-cyan-300"
-        : "bg-cyan-500/15 text-cyan-700";
-    default:
-      return "surface-elevated ink-secondary";
-  }
-}
-
 function clampCoachStat(val?: number): number {
   if (typeof val !== "number" || !Number.isFinite(val)) return 0;
   return Math.max(0, Math.min(20, Math.round(val)));
-}
-
-function getSlotAttrPills(
-  slot: CoachingSlotResult
-): Array<{ code: string; label: string; value: number; isCore: boolean }> {
-  const c = slot.bestCoach?.coaching;
-  if (!c) return [];
-
-  const pills: Array<{ code: string; label: string; value: number; isCore: boolean }> =
-    [];
-  const { category } = slot;
-
-  if (category.formulaKind === "goalkeeping") {
-    const spec =
-      category.id === "gk_shot"
-        ? clampCoachStat(c.gkShotStopping)
-        : clampCoachStat(c.gkHandling);
-    const val = spec > 0 ? spec : clampCoachStat(c.goalkeeping);
-    const meta = COACHING_ATTR_META[category.primaryKey];
-    pills.push({ code: meta.code, label: meta.label, value: val, isCore: true });
-  } else {
-    const pMeta = COACHING_ATTR_META[category.primaryKey];
-    pills.push({
-      code: pMeta.code,
-      label: pMeta.label,
-      value: clampCoachStat(c[category.primaryKey]),
-      isCore: true,
-    });
-    if (category.secondaryKey) {
-      const sMeta = COACHING_ATTR_META[category.secondaryKey];
-      pills.push({
-        code: sMeta.code,
-        label: sMeta.label,
-        value: clampCoachStat(c[category.secondaryKey]),
-        isCore: true,
-      });
-    }
-  }
-
-  pills.push(
-    {
-      code: COACHING_ATTR_META.determination.code,
-      label: COACHING_ATTR_META.determination.label,
-      value: clampCoachStat(c.determination),
-      isCore: false,
-    },
-    {
-      code: COACHING_ATTR_META.discipline.code,
-      label: COACHING_ATTR_META.discipline.label,
-      value: clampCoachStat(c.discipline),
-      isCore: false,
-    },
-    {
-      code: COACHING_ATTR_META.motivating.code,
-      label: COACHING_ATTR_META.motivating.label,
-      value: clampCoachStat(c.motivating),
-      isCore: false,
-    }
-  );
-
-  return pills;
 }
 
 function getCoachingAttrPillClass(
@@ -1090,49 +983,8 @@ function getCoachingAttrPillClass(
     : "bg-rose-500/14 text-rose-700";
 }
 
-function getSlotCardTintStyle(slot: CoachingSlotResult, dark: boolean): React.CSSProperties {
-  if (slot.bestStars >= 5) {
-    return {
-      backgroundImage: dark
-        ? "radial-gradient(340px 140px at 100% 0%, rgba(16, 185, 129, 0.14), transparent 72%)"
-        : "radial-gradient(340px 140px at 100% 0%, rgba(16, 185, 129, 0.09), transparent 72%)",
-    };
-  }
-  if (slot.needsUpgrade) {
-    return {
-      backgroundImage: dark
-        ? "radial-gradient(340px 140px at 100% 0%, rgba(244, 63, 94, 0.13), transparent 72%)"
-        : "radial-gradient(340px 140px at 100% 0%, rgba(244, 63, 94, 0.08), transparent 72%)",
-    };
-  }
-  return {
-    backgroundImage: dark
-      ? "radial-gradient(340px 140px at 100% 0%, rgba(245, 158, 11, 0.12), transparent 72%)"
-      : "radial-gradient(340px 140px at 100% 0%, rgba(245, 158, 11, 0.08), transparent 72%)",
-  };
-}
 
-function getSlotBarColorClass(slot: CoachingSlotResult, dark: boolean): string {
-  if (slot.bestStars >= 5) return dark ? "bg-emerald-400" : "bg-emerald-500";
-  if (slot.needsUpgrade) return dark ? "bg-rose-400" : "bg-rose-500";
-  return dark ? "bg-amber-400" : "bg-amber-500";
-}
 
-function getSlotStarBadgeClass(slot: CoachingSlotResult, dark: boolean): string {
-  if (slot.bestStars >= 5) {
-    return dark
-      ? "bg-emerald-400/18 text-emerald-300"
-      : "bg-emerald-500/15 text-emerald-700";
-  }
-  if (slot.needsUpgrade) {
-    return dark
-      ? "bg-rose-400/18 text-rose-300"
-      : "bg-rose-500/15 text-rose-700";
-  }
-  return dark
-    ? "bg-amber-400/18 text-amber-300"
-    : "bg-amber-500/16 text-amber-700";
-}
 
 export const SquadView: React.FC<SquadViewProps> = ({
   squad,
@@ -1176,6 +1028,10 @@ export const SquadView: React.FC<SquadViewProps> = ({
   onOpenStaff,
   onOptimizeCoach,
   onOptimizeAllWeakCoaches,
+  onAutoAssignCoaches,
+  onApplyCoachMatrix,
+  coachingClubUid,
+  coachingSaveGuid,
   initialStaffMode,
   onStaffViewModeChange,
   onAddPlayersToBasket,
@@ -1222,6 +1078,14 @@ export const SquadView: React.FC<SquadViewProps> = ({
     initialStaffMode ?? "list"
   );
   const [optimizingSlotId, setOptimizingSlotId] = useState<string | null>(null);
+  const [autoAssigningCoaches, setAutoAssigningCoaches] = useState(false);
+  const [applyingMatrix, setApplyingMatrix] = useState(false);
+  // Coaches FM27 lists in its assignment table; kept across re-reads so the plan doesn't flicker.
+  const [assignableUids, setAssignableUids] = useState<{ key: string; uids: number[] }>();
+  const [matrixUndo, setMatrixUndo] = useState<{ key: string; matrix: CoachMatrix }>();
+  const [coachReadVersion, setCoachReadVersion] = useState(0);
+  const [coachRead, setCoachRead] = useState<CoachingAssignmentsResponse>();
+  const [coachReading, setCoachReading] = useState(false);
   const [optimizingAll, setOptimizingAll] = useState(false);
   const [staffSearch, setStaffSearch] = useState("");
   const [staffRoleFilter, setStaffRoleFilter] = useState<StaffRoleFilter>("all");
@@ -2143,7 +2007,19 @@ export const SquadView: React.FC<SquadViewProps> = ({
   // Staff directory calculations
   const staffList = useMemo(() => staff ?? [], [staff]);
 
-  const coachingOpt = useMemo(() => optimizeCoachingStaff(staffList), [staffList]);
+  const coachScopeKey = `${coachingSaveGuid ?? 0}:${coachingClubUid ?? 0}`;
+  const plannableStaff = useMemo(() => {
+    if (assignableUids?.key !== coachScopeKey || assignableUids.uids.length === 0) return staffList;
+    const allowed = new Set(assignableUids.uids);
+    return staffList.filter((member) => allowed.has(member.uid));
+  }, [staffList, assignableUids, coachScopeKey]);
+  const coachingOpt = useMemo(
+    () => planCoachingAssignments(plannableStaff, {
+      gameAssignableUids: assignableUids?.key === coachScopeKey ? assignableUids.uids : undefined,
+    }),
+    [plannableStaff, assignableUids, coachScopeKey]
+  );
+  const plannedMatrix = useMemo(() => buildCoachMatrix(coachingOpt), [coachingOpt]);
 
   const eligibleCoachCount = useMemo(
     () => staffList.filter(isEligibleCoachingStaff).length,
@@ -2154,27 +2030,87 @@ export const SquadView: React.FC<SquadViewProps> = ({
     if (!coachingOpt.hasCoachingData) return [];
     const items: Array<{ coach: StaffMember; categoryId: CoachingCategoryId }> = [];
     for (const slot of coachingOpt.slots) {
-      if (slot.bestCoach && slot.bestStars < 4.5) {
-        items.push({ coach: slot.bestCoach, categoryId: slot.category.id });
+      const coach = slot.bestCoach;
+      if (coach && slot.bestStars < 5) {
+        items.push(...slot.categoryIds.map((categoryId) => ({ coach, categoryId })));
       }
     }
     return items;
   }, [coachingOpt]);
 
-  const handleOptimizeSlot = async (slot: CoachingSlotResult) => {
-    if (
-      !onOptimizeCoach ||
-      !slot.bestCoach ||
-      !connected ||
-      optimizingSlotId !== null ||
-      optimizingAll ||
-      massBusy
-    ) {
+  const coachingBusy = optimizingSlotId !== null || optimizingAll || autoAssigningCoaches || applyingMatrix || massBusy;
+
+  useEffect(() => {
+    setCoachRead(undefined);
+    if (!connected || !coachingClubUid || !isStaffScope || staffViewMode !== "optimizer" || coachingBusy) {
+      setCoachReading(false);
       return;
     }
+
+    let current = true;
+    setCoachReading(true);
+    void bridgeApi.getCoachingAssignments(coachingClubUid).then(
+      (result) => {
+        if (!current) return;
+        setCoachRead(result);
+        if (result.ok && result.clubUid === coachingClubUid && result.assignableCoachUids?.length) {
+          setAssignableUids({ key: `${coachingSaveGuid ?? 0}:${coachingClubUid}`, uids: result.assignableCoachUids });
+        }
+      },
+      () => { if (current) setCoachRead({ ok: false }); }
+    ).finally(() => { if (current) setCoachReading(false); });
+    return () => { current = false; };
+  }, [connected, isStaffScope, staffViewMode, coachingBusy, gameDate, coachingClubUid, coachingSaveGuid, coachReadVersion]);
+
+  const actualAssignments = coachRead?.ok && coachRead.clubUid === coachingClubUid ? coachRead.categories ?? [] : [];
+  const verifiedCount = actualAssignments.filter(({ workload, stars }) => workload === "light" && stars === 5).length;
+  const currentMatrix = useMemo(() => {
+    if (actualAssignments.length === 0) return null;
+    const matrix = Object.fromEntries(COACH_TABLE_CATEGORY_IDS.map((id) => [id, [] as number[]])) as unknown as CoachMatrix;
+    for (const category of actualAssignments) {
+      if ((COACH_TABLE_CATEGORY_IDS as readonly string[]).includes(category.id)) {
+        matrix[category.id as CoachTableCategoryId] = category.coachUids ?? [];
+      }
+    }
+    return matrix;
+  }, [actualAssignments]);
+  const catgById = useMemo(() => {
+    const map: Partial<Record<CoachTableCategoryId, number>> = {};
+    for (const category of actualAssignments) {
+      if (typeof category.catg === "number") map[category.id as CoachTableCategoryId] = category.catg;
+    }
+    return map;
+  }, [actualAssignments]);
+  const matrixChanges = useMemo(
+    () => (currentMatrix ? diffCoachMatrix(currentMatrix, plannedMatrix) : []),
+    [currentMatrix, plannedMatrix]
+  );
+  const canApplyMatrix = Boolean(onApplyCoachMatrix) && connected && currentMatrix !== null &&
+    Object.keys(catgById).length === COACH_TABLE_CATEGORY_IDS.length;
+  const undoAvailable = matrixUndo?.key === coachScopeKey && currentMatrix !== null;
+
+  const runMatrixApply = async (title: string, target: CoachMatrix, rememberUndo: boolean) => {
+    if (!onApplyCoachMatrix || !currentMatrix || coachingBusy) return;
+    const before = currentMatrix;
+    setApplyingMatrix(true);
+    try {
+      const sent = await onApplyCoachMatrix({
+        title,
+        changes: diffCoachMatrix(before, target),
+        catgById,
+        staff: staffList,
+      });
+      if (sent) setMatrixUndo(rememberUndo ? { key: coachScopeKey, matrix: before } : undefined);
+    } finally {
+      setApplyingMatrix(false);
+    }
+  };
+
+  const handleOptimizeSlot = async (slot: CoachingAssignmentPlan["slots"][number], coach: StaffMember) => {
+    if (!onOptimizeCoach || !connected || coachingBusy) return;
     setOptimizingSlotId(slot.category.id);
     try {
-      await onOptimizeCoach(slot.bestCoach, slot.category.id);
+      await onOptimizeCoach(coach, slot.categoryIds);
     } finally {
       setOptimizingSlotId(null);
     }
@@ -2185,9 +2121,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
       !onOptimizeAllWeakCoaches ||
       !connected ||
       weakCoachAssignments.length === 0 ||
-      optimizingAll ||
-      optimizingSlotId !== null ||
-      massBusy
+      coachingBusy
     ) {
       return;
     }
@@ -2196,6 +2130,16 @@ export const SquadView: React.FC<SquadViewProps> = ({
       await onOptimizeAllWeakCoaches(weakCoachAssignments);
     } finally {
       setOptimizingAll(false);
+    }
+  };
+
+  const handleAutoAssignCoaches = async () => {
+    if (!connected || !onAutoAssignCoaches || coachingBusy) return;
+    setAutoAssigningCoaches(true);
+    try {
+      await onAutoAssignCoaches();
+    } finally {
+      setAutoAssigningCoaches(false);
     }
   };
 
@@ -3084,25 +3028,11 @@ export const SquadView: React.FC<SquadViewProps> = ({
                     dark ? "text-amber-400 fill-amber-400" : "text-amber-500 fill-amber-500"
                   }`}
                 />
-                <span>Tối ưu HLV 5★</span>
+                <span>Phân công &amp; nâng HLV</span>
                 {coachingOpt.hasCoachingData && (
                   <span
-                    title={
-                      coachingOpt.weakSlotCount > 0
-                        ? `${coachingOpt.fiveStarCount}/${coachingOpt.slots.length} mục đạt 5★ · ${coachingOpt.weakSlotCount} mục dưới 4★`
-                        : `${coachingOpt.fiveStarCount}/${coachingOpt.slots.length} mục đạt 5★`
-                    }
-                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums leading-none ${
-                      coachingOpt.fiveStarCount === coachingOpt.slots.length
-                        ? dark
-                          ? "bg-emerald-400/20 text-emerald-300"
-                          : "bg-emerald-500/18 text-emerald-700"
-                        : coachingOpt.weakSlotCount > 0
-                        ? dark
-                          ? "bg-amber-400/20 text-amber-300"
-                          : "bg-amber-500/18 text-amber-700"
-                        : "bg-accent-soft text-accent"
-                    }`}
+                    title="Số hạng mục có HLV đề xuất đạt 5★ theo chỉ số"
+                    className="px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums leading-none surface-well ink-secondary"
                   >
                     {coachingOpt.fiveStarCount}/{coachingOpt.slots.length}
                   </span>
@@ -3112,7 +3042,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
 
             {staffViewMode === "optimizer" && (
               <div className="text-[11px] ink-muted hidden sm:block">
-                Công thức chuẩn FM27 · 11 hạng mục huấn luyện
+                Đội 1 · 9 hạng mục huấn luyện
               </div>
             )}
           </section>
@@ -3124,21 +3054,21 @@ export const SquadView: React.FC<SquadViewProps> = ({
                 <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                   {[
                     {
-                      label: "TB Sao",
+                      label: "Sao dự kiến TB",
                       value: coachingOpt.hasCoachingData
                         ? `${coachingOpt.avgStars.toFixed(2)}★`
                         : "—",
                       cls: dark ? "text-amber-400" : "text-amber-600",
-                      title: "Điểm sao trung bình toàn 11 hạng mục huấn luyện",
+                      title: "Điểm sao trung bình của phương án đề xuất",
                     },
                     {
-                      label: "Đạt chuẩn 5★",
+                      label: "Dự kiến 5★",
                       value: `${coachingOpt.fiveStarCount}/${coachingOpt.slots.length}`,
-                      cls: dark ? "text-emerald-400" : "text-emerald-600",
-                      title: "Số hạng mục đạt chất lượng tối đa 5★",
+                      cls: "ink-primary",
+                      title: "Số hạng mục có HLV đề xuất đạt 5★ theo chỉ số",
                     },
                     {
-                      label: "Cần nâng",
+                      label: "Dưới 5★ dự kiến",
                       value: coachingOpt.hasCoachingData ? coachingOpt.weakSlotCount : "—",
                       cls: !coachingOpt.hasCoachingData
                         ? "ink-muted"
@@ -3149,7 +3079,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                         : dark
                         ? "text-emerald-400"
                         : "text-emerald-600",
-                      title: "Số hạng mục dưới 4★ cần nâng chỉ số hoặc bổ sung HLV",
+                      title: "Hạng mục có HLV đề xuất dưới 5★ hoặc chưa có HLV phù hợp",
                     },
                     {
                       label: "HLV đủ ĐK",
@@ -3176,15 +3106,52 @@ export const SquadView: React.FC<SquadViewProps> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  {onApplyCoachMatrix && (
+                    <button
+                      type="button"
+                      disabled={!canApplyMatrix || coachingBusy || matrixChanges.length === 0}
+                      onClick={() => void runMatrixApply("Áp dụng phân công đề xuất", plannedMatrix, true)}
+                      title={
+                        !canApplyMatrix
+                          ? "Cần đọc được bảng Phân công HLV từ FM27"
+                          : matrixChanges.length === 0
+                            ? "Phân công trong FM27 đã đúng phương án đề xuất"
+                            : "Mỗi HLV phụ trách một mục để không bị trừ điểm, các HLV còn lại chia đều để giảm tải"
+                      }
+                      className="btn-primary inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[11.5px] cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
+                    >
+                      {applyingMatrix ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
+                      Áp dụng phân công vào FM27{matrixChanges.length > 0 ? ` · ${matrixChanges.length}` : ""}
+                    </button>
+                  )}
+                  {onApplyCoachMatrix && undoAvailable && matrixUndo && (
+                    <button
+                      type="button"
+                      disabled={coachingBusy}
+                      onClick={() => void runMatrixApply("Hoàn tác phân công HLV", matrixUndo.matrix, false)}
+                      className="btn-tonal inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[11.5px] cursor-pointer disabled:opacity-60"
+                    >
+                      Hoàn tác
+                    </button>
+                  )}
+                  {onAutoAssignCoaches && (
+                    <button
+                      type="button"
+                      disabled={!connected || coachingBusy}
+                      onClick={handleAutoAssignCoaches}
+                      className="btn-tonal inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[11.5px] cursor-pointer disabled:opacity-60"
+                    >
+                      {autoAssigningCoaches && <Loader2 className="size-3.5 animate-spin" />}
+                      Trợ lý phân công trong FM27
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={
                       !connected ||
                       !onOptimizeAllWeakCoaches ||
                       weakCoachAssignments.length === 0 ||
-                      optimizingAll ||
-                      optimizingSlotId !== null ||
-                      massBusy
+                      coachingBusy
                     }
                     title={
                       !connected
@@ -3192,8 +3159,8 @@ export const SquadView: React.FC<SquadViewProps> = ({
                         : !onOptimizeAllWeakCoaches
                         ? "Tính năng tối ưu hàng loạt chưa sẵn sàng"
                         : weakCoachAssignments.length === 0
-                        ? "Không có hạng mục nào dưới 4.5★"
-                        : `Nâng các HLV phụ trách ${weakCoachAssignments.length} mục dưới 4.5★ lên chuẩn 5★`
+                        ? "Không có HLV đề xuất nào cần nâng lên 5★"
+                        : "Xem trước các chỉ số cần tăng cho HLV đề xuất dưới 5★"
                     }
                     onClick={handleOptimizeAllWeak}
                     className="btn-primary inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[11.5px] cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
@@ -3206,9 +3173,9 @@ export const SquadView: React.FC<SquadViewProps> = ({
                     <span>
                       {optimizingAll
                         ? "Đang tối ưu..."
-                        : `Tối ưu tất cả (< 4.5★)${
+                        : `Nâng HLV đề xuất dưới 5★${
                             weakCoachAssignments.length > 0
-                              ? ` · ${weakCoachAssignments.length}`
+                              ? ` · ${new Set(weakCoachAssignments.map(({ coach }) => coach.refKey || coach.uid)).size} HLV`
                               : ""
                           }`}
                     </span>
@@ -3216,8 +3183,11 @@ export const SquadView: React.FC<SquadViewProps> = ({
 
                   <button
                     type="button"
-                    onClick={onRefresh}
-                    disabled={staffLoading || optimizingAll || massBusy}
+                    onClick={() => {
+                      setCoachReadVersion((version) => version + 1);
+                      onRefresh?.();
+                    }}
+                    disabled={staffLoading || coachingBusy}
                     className="btn-tonal inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[11.5px] cursor-pointer whitespace-nowrap disabled:opacity-60"
                     title="Làm mới dữ liệu Ban huấn luyện"
                   >
@@ -3228,6 +3198,14 @@ export const SquadView: React.FC<SquadViewProps> = ({
                   </button>
                 </div>
               </section>
+
+              <p className="px-1 text-[11.5px] ink-secondary" role="status">
+                {actualAssignments.length > 0
+                  ? <><strong>{verifiedCount}/{coachingOpt.slots.length}</strong> mục được FM27 xác nhận tải Nhẹ và 5★.</>
+                  : coachReading
+                    ? "Đang đọc phân công trong FM27…"
+                    : <>Chưa xác nhận được tải và sao thực tế qua Bridge. Đối chiếu tại bảng <strong>Phân công HLV</strong> trong FM27.</>}
+              </p>
 
               {/* Inline Progress Bar when Mass Coaching Optimization runs */}
               {massProgress?.active && (
@@ -3255,7 +3233,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                 </section>
               )}
 
-              {/* Empty State vs 11 FM27 Training Category Compact Grid */}
+              {/* Dữ liệu và phương án cho 9 cột huấn luyện */}
               {!coachingOpt.hasCoachingData ? (
                 <section className="surface-card rounded-2xl py-12 px-6 text-center">
                   {staffLoading ? (
@@ -3335,257 +3313,17 @@ export const SquadView: React.FC<SquadViewProps> = ({
                   )}
                 </section>
               ) : (
-                <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
-                  {coachingOpt.slots.map((slot) => {
-                    const pct =
-                      slot.category.maxScore > 0
-                        ? Math.min(
-                            100,
-                            Math.max(
-                              0,
-                              Math.round((slot.score / slot.category.maxScore) * 100)
-                            )
-                          )
-                        : 0;
-                    const attrPills = getSlotAttrPills(slot);
-                    const isOptimizingThis = optimizingSlotId === slot.category.id;
-                    const groupLabel =
-                      COACHING_GROUP_LABELS[slot.category.group] ?? slot.category.group;
-
-                    return (
-                      <article
-                        key={slot.category.id}
-                        style={getSlotCardTintStyle(slot, dark)}
-                        className="surface-card h-full rounded-xl p-3 flex flex-col justify-between gap-2 min-w-0"
-                      >
-                        {/* Row 1: Category Title + Compact Stars & Score */}
-                        <div className="flex items-start justify-between gap-2 min-w-0">
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span
-                                className={`px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-bold tracking-wide leading-none shrink-0 ${getCoachingGroupPillClass(
-                                  slot.category.accent,
-                                  dark
-                                )}`}
-                              >
-                                {groupLabel}
-                              </span>
-                              <h3
-                                className="text-[12.5px] font-bold ink-primary truncate"
-                                title={`${slot.category.label} · ${slot.category.enLabel}`}
-                              >
-                                {slot.category.label.includes(" — ")
-                                  ? slot.category.label.split(" — ").slice(1).join(" — ")
-                                  : slot.category.label}
-                              </h3>
-                            </div>
-                          </div>
-
-                          <div className="shrink-0 flex items-center gap-1.5">
-                            {/* 5 Compact Visual Stars */}
-                            <div
-                              className="flex items-center gap-0.5"
-                              aria-label={`Đánh giá ${formatCoachingStars(slot.bestStars)}`}
-                            >
-                              {[1, 2, 3, 4, 5].map((idx) => {
-                                const isFull = slot.bestStars >= idx;
-                                const isHalf = !isFull && slot.bestStars >= idx - 0.5;
-                                if (isFull) {
-                                  return (
-                                    <Star
-                                      key={idx}
-                                      className={`w-3 h-3 shrink-0 ${
-                                        dark
-                                          ? "text-amber-400 fill-amber-400"
-                                          : "text-amber-500 fill-amber-500"
-                                      }`}
-                                    />
-                                  );
-                                }
-                                if (isHalf) {
-                                  return (
-                                    <span
-                                      key={idx}
-                                      className="relative inline-flex w-3 h-3 shrink-0"
-                                    >
-                                      <Star
-                                        className={`w-3 h-3 ${
-                                          dark ? "text-white/15" : "text-slate-900/15"
-                                        }`}
-                                      />
-                                      <span className="absolute inset-y-0 left-0 w-1/2 overflow-hidden">
-                                        <Star
-                                          className={`w-3 h-3 shrink-0 ${
-                                            dark
-                                              ? "text-amber-400 fill-amber-400"
-                                              : "text-amber-500 fill-amber-500"
-                                          }`}
-                                        />
-                                      </span>
-                                    </span>
-                                  );
-                                }
-                                return (
-                                  <Star
-                                    key={idx}
-                                    className={`w-3 h-3 shrink-0 ${
-                                      dark ? "text-white/15" : "text-slate-900/15"
-                                    }`}
-                                  />
-                                );
-                              })}
-                            </div>
-
-                            <span
-                              className={`px-1.5 py-0.5 rounded-[5px] text-[10px] font-extrabold leading-none tabular-nums ${getSlotStarBadgeClass(
-                                slot,
-                                dark
-                              )}`}
-                              title={`Điểm công thức: ${slot.score}/${slot.category.maxScore}`}
-                            >
-                              {formatCoachingStars(slot.bestStars)}
-                            </span>
-                            <span className="text-[10px] font-medium ink-muted tabular-nums">
-                              {slot.score}/{slot.category.maxScore}
-                            </span>
-                          </div>
-                        </div>
-
-                        {/* Slim Progress Bar */}
-                        <div className="h-1 rounded-full surface-well overflow-hidden">
-                          <div
-                            className={`h-full rounded-full transition-all duration-300 ${getSlotBarColorClass(
-                              slot,
-                              dark
-                            )}`}
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-
-                        {/* Row 2 & 3a: Assigned Coach + Nâng 5★ + 4 Crisp Attribute Chips */}
-                        {slot.bestCoach ? (
-                          <div className="surface-elevated rounded-lg px-2.5 py-2 space-y-1.5 min-w-0">
-                            <div className="flex items-center justify-between gap-2 min-w-0">
-                              <div className="min-w-0 flex-1">
-                                <button
-                                  type="button"
-                                  onClick={() => onOpenStaff?.(slot.bestCoach!)}
-                                  disabled={!onOpenStaff}
-                                  className="text-[12px] font-bold ink-primary hover:text-accent transition truncate block max-w-full text-left cursor-pointer disabled:cursor-default leading-tight"
-                                  title="Mở hồ sơ HLV trong Trình chỉnh sửa"
-                                >
-                                  {slot.bestCoach.name}
-                                </button>
-                                <div className="flex items-center gap-1 text-[10.5px] ink-muted mt-0.5 min-w-0 leading-tight">
-                                  <span className="truncate ink-secondary">
-                                    {slot.bestCoach.job || "Huấn luyện viên"}
-                                  </span>
-                                  <span className="shrink-0">·</span>
-                                  <span className="shrink-0 font-semibold tabular-nums ink-primary">
-                                    CA {slot.bestCoach.ca > 0 ? slot.bestCoach.ca : "—"}
-                                  </span>
-                                </div>
-                              </div>
-
-                              <div className="shrink-0">
-                                {slot.bestStars >= 5 ? (
-                                  <span
-                                    className={`inline-flex items-center gap-1 px-2 h-6.5 rounded-md text-[10.5px] font-bold whitespace-nowrap ${
-                                      dark
-                                        ? "bg-emerald-400/18 text-emerald-300"
-                                        : "bg-emerald-500/16 text-emerald-700"
-                                    }`}
-                                  >
-                                    <CheckCircle2 className="w-3 h-3 shrink-0" />
-                                    <span>Đạt 5★</span>
-                                  </span>
-                                ) : onOptimizeCoach ? (
-                                  <button
-                                    type="button"
-                                    disabled={
-                                      !connected ||
-                                      optimizingSlotId !== null ||
-                                      optimizingAll ||
-                                      massBusy
-                                    }
-                                    title={
-                                      !connected
-                                        ? "Chưa kết nối FM27"
-                                        : `Nâng chỉ số ${slot.bestCoach.name} để đạt 5★ cho mục ${slot.category.label}`
-                                    }
-                                    onClick={() => handleOptimizeSlot(slot)}
-                                    className={`inline-flex items-center gap-1 h-6.5 px-2 rounded-md text-[10.5px] font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed ${
-                                      slot.needsUpgrade
-                                        ? "btn-primary"
-                                        : dark
-                                        ? "bg-amber-400/18 text-amber-200 hover:bg-amber-400/26"
-                                        : "bg-amber-500/18 text-amber-800 hover:bg-amber-500/26"
-                                    }`}
-                                  >
-                                    {isOptimizingThis ? (
-                                      <Loader2 className="w-3 h-3 animate-spin shrink-0" />
-                                    ) : (
-                                      <Sparkles className="w-3 h-3 shrink-0" />
-                                    )}
-                                    <span>{isOptimizingThis ? "Đang nâng..." : "Nâng 5★"}</span>
-                                  </button>
-                                ) : null}
-                              </div>
-                            </div>
-
-                            {/* Crisp Coaching Attribute Chips */}
-                            {attrPills.length > 0 && (
-                              <div className="flex flex-wrap items-center gap-1">
-                                {attrPills.map((pill) => (
-                                  <span
-                                    key={`${slot.category.id}-${pill.code}`}
-                                    title={`${pill.label}: ${pill.value}/20`}
-                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold leading-none tabular-nums ${getCoachingAttrPillClass(
-                                      pill.value,
-                                      pill.isCore,
-                                      dark
-                                    )}`}
-                                  >
-                                    <span className="opacity-80">{pill.code}</span>
-                                    <span className="font-bold">{pill.value}</span>
-                                  </span>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          <div className="surface-well rounded-lg px-2.5 py-2 text-[11px] ink-muted">
-                            Chưa có HLV phù hợp cho hạng mục này.
-                          </div>
-                        )}
-
-                        {/* Row 3b: Compact Backup Coach Footer */}
-                        {slot.runnerUp && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenStaff?.(slot.runnerUp!.coach)}
-                            disabled={!onOpenStaff}
-                            className="group/runner flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg row-interactive text-left min-w-0 cursor-pointer disabled:cursor-default mt-auto"
-                            title="Mở hồ sơ HLV dự bị trong Trình chỉnh sửa"
-                          >
-                            <div className="flex items-center gap-1 text-[10.5px] min-w-0">
-                              <span className="ink-muted shrink-0">Dự bị:</span>
-                              <span className="font-semibold ink-secondary group-hover/runner:text-accent transition truncate">
-                                {slot.runnerUp.coach.name}
-                              </span>
-                              <span className="font-bold tabular-nums ink-muted shrink-0">
-                                ({formatCoachingStars(slot.runnerUp.stars)})
-                              </span>
-                            </div>
-                            {onOpenStaff && (
-                              <ChevronRight className="w-3 h-3 text-[var(--ink-muted)] group-hover/runner:text-[var(--accent)] group-hover/runner:translate-x-0.5 transition shrink-0" />
-                            )}
-                          </button>
-                        )}
-                      </article>
-                    );
-                  })}
-                </section>
+                <CoachAssignmentTable
+                  slots={coachingOpt.slots}
+                  actual={actualAssignments}
+                  staff={staffList}
+                  dark={dark}
+                  canUpgrade={Boolean(onOptimizeCoach) && connected}
+                  busy={coachingBusy}
+                  optimizingSlotId={optimizingSlotId}
+                  planned={plannedMatrix}
+                  onUpgrade={(slot, coach) => void handleOptimizeSlot(slot, coach)}
+                />
               )}
             </>
           ) : (
@@ -5026,7 +4764,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
               currencySymbol={currencySymbol}
               onSelectPlayer={onOpenPlayer}
               collapsible
-              defaultCollapsed={false}
+              defaultCollapsed
             />
           )}
 

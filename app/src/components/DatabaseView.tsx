@@ -70,6 +70,7 @@ import {
 } from "../utils/fieldMeta";
 import { formatWageByPeriod } from "../utils/displayUnits";
 import { YouthIntakeHubPanel } from "./YouthIntakeHubPanel";
+import { GlobalSearchResultsTable } from "./GlobalSearchResultsTable";
 import { BUILT_IN_PRESETS, normalizePresetCategory } from "../utils/presets";
 import {
   getScoutAttrOption,
@@ -7566,78 +7567,16 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
       ) : effectiveMode === "global" ? (
         <div className="surface-card rounded-xl p-2.5 min-w-0">
           {filteredGlobalResults.length > 0 ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
-              {filteredGlobalResults.map((item) => {
-                const badge = getKindBadge(item.kind, dark);
-                return (
-                  <button
-                    key={`${item.kind}-${item.uid}-${item.refKey}`}
-                    type="button"
-                    disabled={!connected}
-                    title={!connected ? "Chưa kết nối FM27" : `${item.name}${item.category ? ` · ${item.category}` : ""}`}
-                    onClick={() => {
-                      if (!connected) return;
-                      onOpenRef(item.refKey, item.kind, item.name, item.uid);
-                    }}
-                    className="surface-elevated hover:bg-[var(--bg-elevated-hover)] h-full rounded-xl px-3 py-2 text-left transition-all duration-150 hover:-translate-y-[1px] cursor-pointer group min-w-0 flex flex-col justify-between gap-1 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:translate-y-0"
-                  >
-                    {/* Row 1: Entity Avatar/Logo + Name + Kind Pill */}
-                    <div className="flex items-center justify-between gap-1.5 min-w-0">
-                      <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                        <GameAvatar
-                          uid={item.uid}
-                          refKey={item.refKey}
-                          name={item.name}
-                          kind={
-                            item.kind === "club"
-                              ? "club"
-                              : item.kind === "competition"
-                              ? "competition"
-                              : item.kind === "nation"
-                              ? "nation"
-                              : "person"
-                          }
-                          size="xs"
-                          dark={dark}
-                          enabled={connected}
-                        />
-                        <span className="text-[12.5px] font-bold ink-primary truncate group-hover:text-accent transition-colors min-w-0 flex-1">
-                          {item.name}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        {inferIsWomenEntity(item) && (
-                          <span
-                            title="Bóng đá nữ (Women's Football)"
-                            className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold shrink-0 whitespace-nowrap ${getWomenBadgeClass(
-                              dark
-                            )}`}
-                          >
-                            {getWomenBadgeLabel(item.kind)}
-                          </span>
-                        )}
-                        <span
-                          className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold shrink-0 ${badge.cls}`}
-                        >
-                          {badge.label}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Row 2: UID + Category/Meta + Open CTA */}
-                    <div className="flex items-center justify-between gap-1.5 text-[10.5px] tabular-nums min-w-0">
-                      <span className="font-mono-code ink-muted truncate min-w-0">
-                        UID #{item.uid}
-                        {item.category ? ` · ${item.category}` : ""}
-                      </span>
-                      <span className="font-semibold text-accent shrink-0 whitespace-nowrap">
-                        Mở Trình sửa →
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+            <GlobalSearchResultsTable
+              results={filteredGlobalResults}
+              dark={dark}
+              connected={connected}
+              getKindBadge={getKindBadge}
+              onOpen={(item) => {
+                if (!connected) return;
+                onOpenRef(item.refKey, item.kind, item.name, item.uid);
+              }}
+            />
           ) : (
             <div className="py-8 text-center space-y-2">
               <div className="w-10 h-10 rounded-xl surface-elevated mx-auto flex items-center justify-center">

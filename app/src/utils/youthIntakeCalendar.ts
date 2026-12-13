@@ -586,6 +586,53 @@ export function evaluateIntakeCalendar(
     });
 }
 
+export type IntakeCalendarSortKey =
+  | "nation"
+  | "region"
+  | "tier"
+  | "window"
+  | "daysAway";
+
+/**
+ * Compares two evaluated intake windows by a single column. Returns `0` on ties
+ * so callers can chain multiple sort rules.
+ * - `tier`: S > A > B (desc = best first).
+ * - `window`: by start month/day within the calendar year.
+ * - `daysAway`: active windows count as 0 days (currently producing newgens).
+ */
+export function compareIntakeWindows(
+  a: EvaluatedYouthIntakeWindow,
+  b: EvaluatedYouthIntakeWindow,
+  key: IntakeCalendarSortKey,
+  dir: "asc" | "desc"
+): number {
+  let d = 0;
+  switch (key) {
+    case "nation":
+      d = a.nation.localeCompare(b.nation, "vi");
+      break;
+    case "region":
+      d = a.region.localeCompare(b.region, "vi");
+      break;
+    case "tier":
+      // Lower TIER_ORDER = better tier, so invert for "desc = best first".
+      d = TIER_ORDER[b.youthRatingTier] - TIER_ORDER[a.youthRatingTier];
+      break;
+    case "window":
+      d =
+        a.startMonth * 100 + a.startDay - (b.startMonth * 100 + b.startDay);
+      break;
+    case "daysAway": {
+      const av = a.status === "active" ? 0 : a.daysAway;
+      const bv = b.status === "active" ? 0 : b.daysAway;
+      d = av - bv;
+      break;
+    }
+  }
+  if (d === 0) return 0;
+  return dir === "desc" ? -d : d;
+}
+
 /**
  * Formats an intake window date range in `DD/MM – DD/MM` style.
  */

@@ -8,6 +8,7 @@ import {
   Bookmark,
   Brain,
   Check,
+  Cpu,
   ChevronRight,
   ClipboardCheck,
   Download,
@@ -37,7 +38,9 @@ import {
   UserSearch,
   Users,
   WifiOff,
+  Wrench,
   X,
+  Zap,
 } from "lucide-react";
 import { bridgeApi, desktopApi } from "../api";
 import type {
@@ -782,6 +785,9 @@ function matchesPresetQuery(p: PresetItem, query: string): boolean {
   return matchesQuery(`${p.name} ${p.category} ${p.description}`, query);
 }
 
+type QuickActionsTab = "commands" | "ram" | "hidden";
+const QUICK_ACTIONS_TAB_KEY = "fm27.quickActions.mainTab";
+
 export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
   onRunQuickAction,
   onRunAction,
@@ -810,6 +816,23 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
   const [confirmAction, setConfirmAction] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [mainTab, setMainTab] = useState<QuickActionsTab>(() => {
+    try {
+      const saved = window.localStorage.getItem(QUICK_ACTIONS_TAB_KEY);
+      if (saved === "commands" || saved === "ram" || saved === "hidden") return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return "commands";
+  });
+  const selectMainTab = (tab: QuickActionsTab) => {
+    setMainTab(tab);
+    try {
+      window.localStorage.setItem(QUICK_ACTIONS_TAB_KEY, tab);
+    } catch {
+      // ignore storage errors
+    }
+  };
   const [previewBeforeRun, setPreviewBeforeRun] = useState<boolean>(() => {
     try {
       const saved = window.localStorage.getItem("fm27.quickActions.previewBeforeRun");
@@ -1627,6 +1650,8 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
           )}
         </div>
 
+        {mainTab === "commands" && (
+        <>
         {/* Category Filter Pills */}
         <nav
           aria-label="Lọc danh mục lệnh"
@@ -1697,7 +1722,48 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
             )}
           </div>
         </div>
+        </>
+        )}
       </header>
+
+      {/* Top-level tabs: quick commands vs. RAM Turbo Studio vs. hidden FM27 tools */}
+      <div
+        role="tablist"
+        aria-label="Nhóm tính năng 1-Click"
+        className="surface-well rounded-2xl p-1 flex flex-wrap gap-1"
+      >
+        {(
+          [
+            { id: "commands", label: "Lệnh nhanh", hint: "Cheat 1-Click & Presets", icon: Zap },
+            { id: "ram", label: "RAM Turbo Studio", hint: "Sửa đa bảng CLB, Quốc gia, SVĐ, Giải đấu", icon: Cpu },
+            { id: "hidden", label: "Tính năng ẩn FM27", hint: "Tua ngày, Store, Giải đấu, Lịch tập, Lứa trẻ", icon: Wrench },
+          ] as const
+        ).map((tab) => {
+          const active = mainTab === tab.id;
+          const Icon = tab.icon;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => selectMainTab(tab.id)}
+              title={tab.hint}
+              className={`flex-1 min-w-[150px] h-9 px-3 rounded-xl text-[12px] font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer transition-all ${
+                active ? "surface-card ink-primary" : "btn-ghost ink-secondary"
+              }`}
+            >
+              <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? "text-accent" : ""}`} />
+              <span>{tab.label}</span>
+              {tab.id === "commands" && (
+                <span className="text-[10.5px] opacity-70 tabular-nums">
+                  {filteredActionsTotal + filteredPresetsTotal}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
 
       {/* Read-Only Lock Banner */}
       {isReadOnly && (
@@ -1734,7 +1800,7 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
       )}
 
       {/* Dense 3-Column Action Sections */}
-      {visibleSections.map((section) => (
+      {mainTab === "commands" && visibleSections.map((section) => (
         <section key={section.id} className="space-y-2 min-w-0">
           <div className="flex items-center justify-between gap-2 px-1">
             <div className="flex items-center gap-1.5">
@@ -1758,9 +1824,7 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
       ))}
 
       {/* Extended C++ RAM Turbo Multi-Table Studio (Club, Nation, Stadium, Comp, PersonExt ~1ms) */}
-      {(activeCategory === "all" ||
-        activeCategory === "admin" ||
-        activeCategory === "game") && (
+      {mainTab === "ram" && (
         <RamTurboStudioPanel
           dark={dark}
           connected={Boolean(connected)}
@@ -1773,9 +1837,7 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
       )}
 
       {/* Hidden FM27 Tools: Run To Date, Store Unlocks, Leagues, Manager, Training & Native Deck A.2-A.5 */}
-      {(activeCategory === "all" ||
-        activeCategory === "admin" ||
-        activeCategory === "game") && (
+      {mainTab === "hidden" && (
         <HiddenToolsSection
           dark={dark}
           connected={Boolean(connected)}
@@ -1786,7 +1848,7 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
       )}
 
       {/* Compact Presets Section */}
-      {showPresetsSection && hasVisiblePresets && (
+      {mainTab === "commands" && showPresetsSection && hasVisiblePresets && (
         <section className="space-y-2.5 min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-2 px-1">
             <div className="flex items-center gap-1.5 min-w-0">
@@ -1977,7 +2039,7 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
       )}
 
       {/* Empty Search State */}
-      {!hasAnyVisibleContent && (
+      {mainTab === "commands" && !hasAnyVisibleContent && (
         <div className="surface-card rounded-2xl px-4 py-8 text-center space-y-2">
           <div className="text-[13px] font-semibold ink-primary">
             Không tìm thấy lệnh hoặc Preset khớp &ldquo;{searchQuery.trim()}&rdquo;

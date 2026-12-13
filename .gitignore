@@ -9,6 +9,7 @@ app/dist-ssr/
 
 # Rust / Tauri build artifacts
 app/src-tauri/target/
+app/src-tauri/target-next/
 app/src-tauri/gen/schemas/
 
 # Bridge & Font Switcher build artifacts & local binaries

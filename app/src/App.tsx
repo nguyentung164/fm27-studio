@@ -8,7 +8,6 @@ import React, {
   useState,
 } from "react";
 import {
-  Activity,
   AlertCircle,
   AlertTriangle,
   ArchiveRestore,
@@ -27,24 +26,16 @@ import {
   Gem,
   GitCompareArrows,
   HeartHandshake,
-  Image as ImageIcon,
   Info,
-  Keyboard,
   LayoutDashboard,
   Lock,
   Minus,
-  Moon,
-  Palette,
-  PictureInPicture2,
-  Pin,
-  Radar,
   Radio,
   RefreshCw,
   Search,
   SlidersHorizontal,
   Snowflake,
   Square,
-  Sun,
   Trophy,
   User,
   Users,
@@ -80,7 +71,7 @@ import type {
 import { DashboardView } from "./components/DashboardView";
 import { TitlebarQuickSearch } from "./components/TitlebarQuickSearch";
 import { LiveAlertCenter } from "./components/LiveAlertCenter";
-import { UnitPrefsPopover } from "./components/UnitPrefsPopover";
+import { TitlebarMenu } from "./components/TitlebarMenu";
 import { GameAvatar, ClubCrest } from "./components/GameAvatar";
 import { EntityTabBar } from "./components/EntityTabBar";
 import { ViewErrorBoundary } from "./components/ViewErrorBoundary";
@@ -128,6 +119,7 @@ import type {
   SimilarPlayerMatch,
   SimilarPlayersResponse,
   SquadPlayer,
+  StaffCoachingAttrs,
   StaffMember,
   StatusResponse,
   TeamSummary,
@@ -137,7 +129,6 @@ import type {
   WeightUnit,
 } from "./types";
 import {
-  ACCENT_THEMES,
   COACH_CATEGORY_BY_ID,
   adaptEntityToSquad,
   adaptOppositionPlayerToSquad,
@@ -171,7 +162,14 @@ import {
   type TeamScopeState,
 } from "./utils/appHelpers";
 import type { ClubAuditIssue } from "./utils/clubAudit";
-import type { CoachingCategoryId } from "./utils/coachingCalc";
+import {
+  calcCoachCategoryStars,
+  COACH_TABLE_CATEGORY_IDS,
+  COACH_TABLE_CATEGORY_LABELS,
+  type CoachAssignmentChange,
+  type CoachingCategoryId,
+  type CoachTableCategoryId,
+} from "./utils/coachingCalc";
 import {
   enrichField,
   formatFieldDisplay,
@@ -409,6 +407,32 @@ function buildCoachRamSpecs(
   }
 
   return Array.from(byKey.values());
+}
+
+/** FM27 disables "remove unhappiness" when the player has no unhappiness to clear. */
+function isNothingToClearResponse(action: string, res: { code?: string; errorCode?: string }): boolean {
+  return action === "PlayerRemoveAllUnhappiness" &&
+    (res.code === "action_disabled" || res.errorCode === "action_disabled");
+}
+
+const NAV_COLLAPSED_STORAGE_KEY = "fm27studio.nav.collapsedGroups";
+
+function getCoachUpgradePreview(
+  coach: StaffMember,
+  categoryIds: CoachingCategoryId[]
+): string[] {
+  const attrs = coach.coaching;
+  return buildCoachRamSpecs(categoryIds).flatMap((spec) => {
+    const attrKey = spec.attrKey === "goalkeepers"
+      ? "goalkeeping"
+      : spec.attrKey === "set_pieces"
+      ? "setPieces"
+      : (spec.attrKey as keyof StaffCoachingAttrs);
+    const before = attrs?.[attrKey];
+    return typeof before === "number" && before >= 20
+      ? []
+      : [`${spec.name} ${before ?? "?"} → 20`];
+  });
 }
 
 function buildPresetRamFieldSpecs(
@@ -881,6 +905,8 @@ export default function App() {
   const massEditingRef = useRef(false);
   const squadLenRef = useRef(0);
   const refreshingSquadRef = useRef(false);
+  const squadRefreshQueuedRef = useRef(false);
+  const refreshSquadRef = useRef<(() => Promise<void>) | null>(null);
   const refreshingTeamsRef = useRef(false);
   const refreshingStaffRef = useRef(false);
   const syncInFlightRef = useRef<Promise<StatusResponse | null> | null>(null);
@@ -1343,6 +1369,7 @@ export default function App() {
       if (res.ok) {
         staffRef.current = res.staff;
         setStaff(res.staff);
+        return res.staff;
       }
     } catch {
       // Silently fallback on Bridge v1/v2
@@ -1388,7 +1415,12 @@ export default function App() {
         return;
       }
 
-      if (refreshingSquadRef.current && !overrideScope) return;
+      if (refreshingSquadRef.current && !overrideScope) {
+        // A write may land while an older read is in flight; re-read once it finishes.
+        squadRefreshQueuedRef.current = true;
+        return;
+      }
+      squadRefreshQueuedRef.current = false;
       const reqSeq = ++squadRequestSeqRef.current;
       refreshingSquadRef.current = true;
       setLoadingSquad(true);
@@ -1437,11 +1469,16 @@ export default function App() {
         if (squadRequestSeqRef.current === reqSeq) {
           refreshingSquadRef.current = false;
           setLoadingSquad(false);
+          if (squadRefreshQueuedRef.current) {
+            squadRefreshQueuedRef.current = false;
+            void refreshSquadRef.current?.();
+          }
         }
       }
     },
     [pushToast, refreshFirstTeamSquadBackground]
   );
+  refreshSquadRef.current = () => refreshSquad();
 
   const refreshActiveSquadOrStaff = useCallback(async () => {
     void refreshTeams();
@@ -7061,6 +7098,15 @@ export default function App() {
             undefined,
             { canonical: true }
           );
+          if (!res.ok && isNothingToClearResponse(action, res)) {
+            pushToast(
+              "Không có bất mãn để xóa",
+              `${player.name}: FM27 xác nhận cầu thủ không bất mãn, nên không cần xử lý.`,
+              "info"
+            );
+            void refreshClubAudit(true);
+            return;
+          }
           if (!res.ok) throw new Error(res.error || "Action failed");
 
           await appendActionLog({
@@ -7301,6 +7347,7 @@ export default function App() {
       let completed = 0;
       let directSucceeded = 0;
       let directFailed = 0;
+      let directNotNeeded = 0;
       const startSaveGuid = getActiveSaveGuid();
 
       if (directItems.length > 0) {
@@ -7326,6 +7373,12 @@ export default function App() {
                 undefined,
                 { canonical: true }
               );
+              if (!res.ok && isNothingToClearResponse(item.actionName, res)) {
+                directNotNeeded += 1;
+                completed += 1;
+                onProgress?.(completed, totalSteps, `${item.label} · ${item.issue.playerName}`);
+                continue;
+              }
               if (!res.ok) throw new Error(res.error || "Action failed");
 
               directSucceeded += 1;
@@ -7419,6 +7472,13 @@ export default function App() {
             "Không thể thực thi lệnh trực tiếp",
             `${directFailed} mục gặp lỗi khi gửi sang FM27 Bridge.`,
             "error"
+          );
+        }
+        if (directNotNeeded > 0) {
+          pushToast(
+            `${directNotNeeded} cầu thủ không có bất mãn để xóa`,
+            "FM27 xác nhận các cầu thủ này không bất mãn, nên không cần xử lý.",
+            "info"
           );
         }
 
@@ -7774,7 +7834,7 @@ export default function App() {
                         reporter?.setItemStatus(
                           grp.coachKey,
                           "saved",
-                          `+${vaultEdits.length} chỉ số (5★)`
+                          `Đã ghi ${vaultEdits.length} chỉ số`
                         );
                       }
                     } else if (rejectedCount > 0) {
@@ -7902,11 +7962,11 @@ export default function App() {
                   reporter?.setItemStatus(
                     coachKey,
                     "saved",
-                    `+${priorRamWritten} chỉ số (5★)`
+                    `Đã ghi ${priorRamWritten} chỉ số`
                   );
                 } else {
                   alreadyMaxedCoaches += 1;
-                  reporter?.setItemStatus(coachKey, "skipped", "Đã đạt 20/20");
+                  reporter?.setItemStatus(coachKey, "skipped", "Không tìm thấy chỉ số cần ghi");
                 }
                 if (isOpenEntity) {
                   adoptFreshOpenEntity(liveEntity);
@@ -7986,7 +8046,7 @@ export default function App() {
                   reporter?.setItemStatus(
                     coachKey,
                     "saved",
-                    `+${combinedSaved} chỉ số (5★)`
+                    `Đã ghi ${combinedSaved} chỉ số`
                   );
                 }
                 if (
@@ -8035,8 +8095,23 @@ export default function App() {
           if (totalFieldsWritten > 0) {
             bumpCompareCache();
           }
-          await refreshStaff(true);
+          const refreshedStaff = await refreshStaff(true);
           refreshStatus();
+
+          const checked =
+            refreshedStaff && !abortedSaveSwitch && !abortedConnection &&
+            (!startSaveGuid || getActiveSaveGuid() === startSaveGuid)
+              ? coachGroups.flatMap(({ coach, categoryIds }) => {
+                  const updated = refreshedStaff.find((member) =>
+                    coach.uid > 0 ? member.uid === coach.uid : member.refKey === coach.refKey
+                  );
+                  const attrs = updated?.coaching;
+                  return attrs ? categoryIds.map((id) => calcCoachCategoryStars(attrs, id).stars) : [];
+                })
+              : [];
+          const recheckText = checked.length > 0
+            ? ` · Tính lại từ chỉ số đã đọc: ${checked.filter((stars) => stars >= 5).length}/${checked.length} mục 5★ dự kiến.`
+            : " · Chưa đọc lại được chỉ số sau khi ghi.";
 
           const isSingle = coachGroups.length === 1;
           const singleCoachName = coachGroups[0]?.coach.name || "HLV";
@@ -8056,19 +8131,19 @@ export default function App() {
           ) {
             pushToast(
               isSingle
-                ? `Đã nâng ${singleCoachName} lên chuẩn 5★`
-                : `Đã tối ưu 5★ cho ${boostedCoaches}/${coachGroups.length} HLV`,
-              isSingle && singleCategoryLabel
+                ? `Đã nâng chỉ số ${singleCoachName}`
+                : `Đã nâng chỉ số cho ${boostedCoaches}/${coachGroups.length} HLV`,
+              (isSingle && singleCategoryLabel
                 ? `${singleCategoryLabel} · Cập nhật ${totalFieldsWritten} chỉ số (đã lưu Kho gốc).`
-                : `Cập nhật ${totalFieldsWritten} chỉ số huấn luyện & DDM · Giá trị gốc đã lưu vào Kho gốc.`,
+                : `Cập nhật ${totalFieldsWritten} chỉ số huấn luyện và DDM · Đã lưu Kho gốc.`) + recheckText,
               "success"
             );
           } else if (totalFieldsWritten > 0) {
             pushToast(
-              `Đã tối ưu ${boostedCoaches}/${coachGroups.length} HLV (có lỗi một phần)`,
+              `Đã nâng chỉ số ${boostedCoaches}/${coachGroups.length} HLV (có lỗi một phần)`,
               `Cập nhật ${totalFieldsWritten} chỉ số${
                 failedCoaches > 0 ? ` · ${failedCoaches} HLV lỗi` : ""
-              }${lastErrorMsg ? ` · ${lastErrorMsg}` : ""}`,
+              }${lastErrorMsg ? ` · ${lastErrorMsg}` : ""}${recheckText}`,
               "warning"
             );
           } else if (failedCoaches > 0 || failedFieldWrites > 0) {
@@ -8081,9 +8156,9 @@ export default function App() {
           } else if (alreadyMaxedCoaches > 0) {
             pushToast(
               isSingle
-                ? `${singleCoachName} đã đạt 20/20 các chỉ số cốt lõi`
-                : "Các HLV đã chọn đều đã đạt mức 20/20",
-              "Không có chỉ số huấn luyện hoặc DDM nào cần nâng thêm.",
+                ? `${singleCoachName}: không có chỉ số nào được thay đổi`
+                : "Không có chỉ số nào được thay đổi ở các HLV đã chọn",
+              `Đã rà soát các trường huấn luyện và DDM có thể ghi.${recheckText}`,
               "info"
             );
           }
@@ -8120,6 +8195,10 @@ export default function App() {
       assignments: Array<{ coach: StaffMember; categoryId: CoachingCategoryId }>,
       singleCategoryLabel?: string
     ): Promise<void> => {
+      if (readOnlyModeRef.current) {
+        pushToast("Chế độ Chỉ Đọc đang bật", "Tắt Chế độ Chỉ Đọc để nâng chỉ số HLV.", "warning");
+        return Promise.resolve();
+      }
       if (!statusRef.current?.ready) {
         pushToast(
           "Chưa kết nối FM27 / Chưa nạp Save",
@@ -8150,19 +8229,25 @@ export default function App() {
       }
 
       const coachGroups = Array.from(grouped.entries());
+      const initialSaveGuid = getActiveSaveGuid();
       const items: ChangeConfirmItem[] = coachGroups.map(
         ([key, { coach, categoryIds }]) => {
           const catLabels = categoryIds
             .map((cid) => COACH_CATEGORY_BY_ID[cid]?.label || cid)
             .join(", ");
+          const changes = getCoachUpgradePreview(coach, categoryIds);
+          const attrs = coach.coaching;
+          const lowestStars = attrs
+            ? Math.min(...categoryIds.map((id) => calcCoachCategoryStars(attrs, id).stars))
+            : undefined;
           return {
             id: key,
-            label: coach.name,
-            subLabel: `${coach.job || "Huấn luyện viên"} · ${catLabels}`,
-            beforeDisplay: coach.ca > 0 ? `CA ${coach.ca} (< 5★)` : "Chưa đạt 5★",
-            afterDisplay: "Đạt chuẩn 5★",
-            deltaText: "5★",
-            deltaTone: "positive",
+            label: `${coach.name} · ${catLabels}`,
+            subLabel: changes.join(" · ") || "Các chỉ số liên quan đang ở mức 20/20",
+            beforeDisplay: lowestStars === undefined ? "Chưa có dữ liệu" : `${lowestStars}★ dự kiến`,
+            afterDisplay: "5★ mục tiêu",
+            deltaText: `${changes.length} chỉ số`,
+            deltaTone: changes.length > 0 ? "positive" : "neutral",
           };
         }
       );
@@ -8172,37 +8257,43 @@ export default function App() {
           eyebrow: "Xác nhận thay đổi",
           modeBadge: "Tối ưu HLV 5★",
           title: singleCategoryLabel
-            ? `Nâng chuẩn 5★ · ${singleCategoryLabel}`
-            : `Tối ưu 5★ cho ${coachGroups.length} HLV`,
+            ? `Nâng chỉ số · ${singleCategoryLabel}`
+            : `Nâng chỉ số cho ${coachGroups.length} HLV`,
           subtitle:
-            "Nâng tối thiểu các chỉ số huấn luyện & tinh thần cần thiết để đạt chuẩn 5★ FM27 (tự động lưu Kho gốc).",
+            "Đưa các chỉ số huấn luyện và tinh thần liên quan lên 20. Studio lưu Kho gốc và tính lại điểm dự kiến sau khi ghi.",
+          note: "Đối chiếu tải và số sao thực tế trong màn Phân công HLV của FM27 sau khi nâng.",
           items,
           onCancel: () => resolve(),
           onConfirm: async (selectedIds, reporter) => {
-            const chosenSet = new Set(selectedIds);
-            const chosenAssignments = assignments.filter((a) =>
-              chosenSet.has(a.coach.refKey || `uid:${a.coach.uid}`)
-            );
-            if (chosenAssignments.length > 0) {
-              await runOptimizeCoachAssignments(
-                chosenAssignments,
-                singleCategoryLabel,
-                reporter
+            try {
+              if (initialSaveGuid > 0 && getActiveSaveGuid() !== initialSaveGuid) {
+                for (const id of selectedIds) reporter.setItemStatus(id, "error", "Đã chuyển file save");
+                return;
+              }
+              const chosenSet = new Set(selectedIds);
+              const chosenAssignments = assignments.filter((a) =>
+                chosenSet.has(a.coach.refKey || `uid:${a.coach.uid}`)
               );
+              if (chosenAssignments.length > 0) {
+                await runOptimizeCoachAssignments(chosenAssignments, singleCategoryLabel, reporter);
+              }
+            } finally {
+              resolve();
             }
-            resolve();
           },
         });
       });
     },
-    [pushToast, runOptimizeCoachAssignments]
+    [getActiveSaveGuid, pushToast, runOptimizeCoachAssignments]
   );
 
   const handleOptimizeCoach = useCallback(
-    async (coach: StaffMember, categoryId: CoachingCategoryId) => {
-      const catLabel = COACH_CATEGORY_BY_ID[categoryId]?.label;
+    async (coach: StaffMember, categoryIds: readonly CoachingCategoryId[]) => {
+      const catLabel = categoryIds.length === 1
+        ? COACH_CATEGORY_BY_ID[categoryIds[0]]?.label
+        : undefined;
       await requestOptimizeCoachesWithConfirm(
-        [{ coach, categoryId }],
+        categoryIds.map((categoryId) => ({ coach, categoryId })),
         catLabel
       );
     },
@@ -8217,6 +8308,145 @@ export default function App() {
     },
     [requestOptimizeCoachesWithConfirm]
   );
+
+  const handleAutoAssignCoaches = useCallback((): Promise<boolean> => {
+    const initial = statusRef.current;
+    const club = initial?.club;
+    const managerUid = initial?.manager?.uid;
+    const saveGuid = initial?.saveGuid;
+    if (readOnlyModeRef.current || initial?.safety?.readOnlyMode) {
+      pushToast("Chế độ Chỉ Đọc đang bật", "Tắt Chế độ Chỉ Đọc để gửi yêu cầu phân công.", "warning");
+      return Promise.resolve(false);
+    }
+    if (!initial?.ready || !club?.uid || !managerUid || !saveGuid) {
+      pushToast("Chưa xác định được đội đang quản lý", "Kết nối FM27 và nạp save trước khi phân công.", "warning");
+      return Promise.resolve(false);
+    }
+    if (massEditingRef.current) return Promise.resolve(false);
+
+    return new Promise<boolean>((resolve) => {
+      setChangeConfirm({
+        eyebrow: "Phân công HLV",
+        title: "Yêu cầu trợ lý FM27 phân công HLV",
+        subtitle: "Trợ lý trong game có thể thay đổi bảng phân công hiện tại theo phương án của FM27.",
+        confirmLabel: "Gửi yêu cầu",
+        items: [{
+          id: "assign-coaches",
+          label: club.name,
+          beforeDisplay: "Phân công hiện tại",
+          afterDisplay: "Trợ lý FM27",
+        }],
+        onCancel: () => resolve(false),
+        onConfirm: async (selectedIds) => {
+          let dispatched = false;
+          try {
+            if (!selectedIds.includes("assign-coaches")) return;
+            dispatched = await runExclusiveBridgeJob(async () => {
+              const current = await bridgeApi.getStatus();
+              if (readOnlyModeRef.current || current.safety?.readOnlyMode) {
+                throw new Error("Chế độ Chỉ Đọc đang bật.");
+              }
+              if (!current.ready || current.saveGuid !== saveGuid ||
+                  current.manager?.uid !== managerUid || current.club?.uid !== club.uid) {
+                throw new Error("Save hoặc đội đang quản lý đã thay đổi. Mở lại bảng phân công rồi thử lại.");
+              }
+              const result = await bridgeApi.runInteractionAction({ op: "auto_assign_coaches" });
+              if (!result.ok) throw new Error(result.error || "FM27 từ chối yêu cầu.");
+              pushToast("Đã gửi yêu cầu phân công", "Mở bảng Phân công HLV trong FM27 để kiểm tra tải và điểm sau khi trợ lý xếp lại.", "info");
+              return true;
+            });
+          } catch (err) {
+            pushToast("Không gửi được yêu cầu phân công", err instanceof Error ? err.message : String(err), "error");
+          } finally {
+            resolve(dispatched);
+          }
+        },
+      });
+    });
+  }, [pushToast, runExclusiveBridgeJob]);
+
+  /** Applies a coach × category matrix in FM27 after confirmation. Resolves true when every change was sent. */
+  const handleApplyCoachMatrix = useCallback((params: {
+    title: string;
+    changes: CoachAssignmentChange[];
+    catgById: Partial<Record<CoachTableCategoryId, number>>;
+    staff: StaffMember[];
+  }): Promise<boolean> => {
+    const initial = statusRef.current;
+    const club = initial?.club;
+    const saveGuid = initial?.saveGuid;
+    if (readOnlyModeRef.current || initial?.safety?.readOnlyMode) {
+      pushToast("Chế độ Chỉ Đọc đang bật", "Tắt Chế độ Chỉ Đọc để thay đổi phân công HLV.", "warning");
+      return Promise.resolve(false);
+    }
+    if (!initial?.ready || !club?.uid || !saveGuid || massEditingRef.current) return Promise.resolve(false);
+    if (params.changes.length === 0) {
+      pushToast("Phân công đã đúng phương án", "Không có thay đổi nào cần gửi sang FM27.", "info");
+      return Promise.resolve(false);
+    }
+    const nameOf = (uid: number) => params.staff.find((m) => m.uid === uid)?.name ?? `#${uid}`;
+    const items: ChangeConfirmItem[] = COACH_TABLE_CATEGORY_IDS.flatMap((categoryId) => {
+      const changes = params.changes.filter((c) => c.categoryId === categoryId);
+      if (changes.length === 0) return [];
+      const added = changes.filter((c) => c.assign).map((c) => nameOf(c.uid));
+      const removed = changes.filter((c) => !c.assign).map((c) => nameOf(c.uid));
+      return [{
+        id: categoryId,
+        label: COACH_TABLE_CATEGORY_LABELS[categoryId],
+        beforeDisplay: removed.length ? `Bỏ: ${removed.join(", ")}` : "Giữ nguyên",
+        afterDisplay: added.length ? `Thêm: ${added.join(", ")}` : "Không thêm",
+      }];
+    });
+
+    return new Promise<boolean>((resolve) => {
+      setChangeConfirm({
+        eyebrow: "Phân công HLV",
+        title: params.title,
+        subtitle: "Studio sẽ gửi từng thay đổi sang bảng Phân công HLV của FM27, rồi đọc lại tải và điểm thực tế.",
+        confirmLabel: "Áp dụng vào FM27",
+        items,
+        onCancel: () => resolve(false),
+        onConfirm: async (selectedIds) => {
+          let allSent = false;
+          try {
+            const chosen = params.changes.filter((c) => selectedIds.includes(c.categoryId));
+            if (chosen.length === 0) return;
+            allSent = await runExclusiveBridgeJob(async () => {
+              const current = await bridgeApi.getStatus();
+              if (!current.ready || current.saveGuid !== saveGuid || current.club?.uid !== club.uid) {
+                throw new Error("Save hoặc đội đang quản lý đã thay đổi. Mở lại bảng phân công rồi thử lại.");
+              }
+              let failed = 0;
+              for (const change of chosen) {
+                const coach = params.staff.find((m) => m.uid === change.uid);
+                const catg = params.catgById[change.categoryId];
+                if (!coach?.refKey || catg === undefined) { failed += 1; continue; }
+                const res = await bridgeApi.setCoachAssignment(coach.refKey, catg, change.assign);
+                if (!res.ok) failed += 1;
+              }
+              await appendActionLog({
+                idPrefix: "act",
+                action: "coach_assignment",
+                label: `${params.title} (${chosen.length - failed}/${chosen.length} thay đổi)`,
+                target: "team",
+                entityName: club.name,
+              });
+              if (failed > 0) {
+                pushToast("Một số thay đổi chưa gửi được", `${failed}/${chosen.length} thay đổi bị FM27 từ chối.`, "warning");
+              } else {
+                pushToast("Đã cập nhật phân công HLV", `Đã gửi ${chosen.length} thay đổi. Studio đang đọc lại tải và điểm từ FM27.`, "success");
+              }
+              return failed === 0;
+            });
+          } catch (err) {
+            pushToast("Không cập nhật được phân công", err instanceof Error ? err.message : String(err), "error");
+          } finally {
+            resolve(allSent);
+          }
+        },
+      });
+    });
+  }, [appendActionLog, pushToast, runExclusiveBridgeJob]);
 
   const handleLoadOppositionScout = useCallback(
     async (
@@ -8486,6 +8716,57 @@ export default function App() {
     [refreshFirstTeamSquadBackground, refreshSquad]
   );
 
+  const [reloadingAll, setReloadingAll] = useState(false);
+  const [collapsedNavGroups, setCollapsedNavGroups] = useState<string[]>(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(NAV_COLLAPSED_STORAGE_KEY) ?? "[]");
+      return Array.isArray(raw) ? raw.filter((t): t is string => typeof t === "string") : [];
+    } catch {
+      return [];
+    }
+  });
+  const [viewReloadNonce, setViewReloadNonce] = useState(0);
+  const reloadingAllRef = useRef(false);
+
+  /** Re-reads everything shown in Studio and remounts the active view so its own data reloads. */
+  const handleReloadAll = useCallback(async () => {
+    if (reloadingAllRef.current) return;
+    reloadingAllRef.current = true;
+    setReloadingAll(true);
+    try {
+      if (!statusRef.current?.ready) {
+        await syncConnectionState(true);
+        return;
+      }
+      const prevGuid = lastSaveGuidRef.current;
+      const s = await syncConnectionState(false);
+      // A different save is fully reset by syncConnectionState itself.
+      if (!s?.ready || (s.saveGuid && s.saveGuid !== prevGuid)) return;
+      const scope = activeTeamScopeRef.current;
+      await Promise.allSettled([
+        refreshTeams(true),
+        scope.scope === "staff" ? refreshStaff(true) : refreshSquad(scope),
+        refreshFirstTeamSquadBackground(),
+        refreshClubAudit(true),
+        refreshOpenEntityIfDirty({ force: true }),
+      ]);
+      setViewReloadNonce((n) => n + 1);
+      pushToast("Đã tải lại dữ liệu", "Đã đọc lại đội hình, ban huấn luyện, CLB và hồ sơ đang mở từ FM27.", "success");
+    } finally {
+      reloadingAllRef.current = false;
+      setReloadingAll(false);
+    }
+  }, [
+    pushToast,
+    refreshClubAudit,
+    refreshFirstTeamSquadBackground,
+    refreshOpenEntityIfDirty,
+    refreshSquad,
+    refreshStaff,
+    refreshTeams,
+    syncConnectionState,
+  ]);
+
   const handleHudRefresh = useCallback(() => {
     void (async () => {
       if (!statusRef.current?.ready) {
@@ -8579,6 +8860,7 @@ export default function App() {
     onToggleShortcutsModal: () => setShortcutsModalOpen((o) => !o),
     onCloseShortcutsModal: () => setShortcutsModalOpen(false),
     onToggleHudMode: handleToggleHudMode,
+    onReloadData: () => void handleReloadAll(),
     onToggleScoutOverlay: toggleScoutOverlay,
     onExitScoutOverlay: exitScoutOverlay,
     onLoadViewed: () => {
@@ -8915,76 +9197,97 @@ export default function App() {
     [dark, isReady]
   );
 
-  const navPrimary: Array<{
+  type NavItem = {
     id: NavTab;
     label: string;
     icon: React.ElementType;
     badge?: string;
     pulse?: boolean;
-  }> = [
-    { id: "dashboard", label: "Tổng quan", icon: LayoutDashboard },
+  };
+
+  const navGroups: Array<{ title: string; items: NavItem[] }> = [
     {
-      id: "squad",
-      label: "Đội hình",
-      icon: Users,
-      badge: dashboardSquad.length ? String(dashboardSquad.length) : undefined,
+      title: "Tổng quan",
+      items: [
+        { id: "dashboard", label: "Tổng quan", icon: LayoutDashboard },
+        { id: "copilot", label: "Trợ lý AI Giám đốc", icon: Bot },
+        { id: "chronicle", label: "Sự nghiệp & Kỷ niệm", icon: Trophy },
+      ],
     },
     {
-      id: "editor",
-      label: "Trình sửa",
-      icon: SlidersHorizontal,
-      badge: draftCount > 0 ? String(draftCount) : undefined,
+      title: "Đội bóng",
+      items: [
+        {
+          id: "squad",
+          label: "Đội hình",
+          icon: Users,
+          badge: dashboardSquad.length ? String(dashboardSquad.length) : undefined,
+        },
+        { id: "dynamics", label: "Phòng thay đồ", icon: HeartHandshake },
+        { id: "club", label: "Câu lạc bộ", icon: Building2 },
+        { id: "finances", label: "Radar Tài chính", icon: Wallet },
+        { id: "manager", label: "HLV của bạn", icon: User },
+      ],
     },
-    { id: "club", label: "Câu lạc bộ", icon: Building2 },
-    { id: "manager", label: "HLV của bạn", icon: User },
+    {
+      title: "Thi đấu",
+      items: [
+        { id: "tactics", label: "Chiến thuật & Best XI", icon: ClipboardList },
+        { id: "fixtures", label: "Lịch & Xoay tua", icon: CalendarRange },
+        { id: "opposition", label: "Soi đối thủ", icon: Crosshair },
+        { id: "livematch", label: "Trực tiếp Trận đấu", icon: Radio },
+        { id: "datahub", label: "Data Hub xG", icon: BarChart3 },
+      ],
+    },
+    {
+      title: "Chuyển nhượng & Dữ liệu",
+      items: [
+        { id: "bargains", label: "Săn Hàng Hời", icon: Gem },
+        { id: "database", label: "Database", icon: Database },
+        { id: "compare", label: "So sánh", icon: GitCompareArrows },
+      ],
+    },
+    {
+      title: "Chỉnh sửa",
+      items: [
+        {
+          id: "editor",
+          label: "Trình sửa",
+          icon: SlidersHorizontal,
+          badge: draftCount > 0 ? String(draftCount) : undefined,
+        },
+        { id: "actions", label: "1-Click Cheats", icon: Zap },
+        { id: "sandbox", label: "Xưởng Huyền thoại", icon: Wand2 },
+        {
+          id: "freeze",
+          label: "Đóng băng",
+          icon: Snowflake,
+          badge: activeFreezeCount > 0 ? String(activeFreezeCount) : undefined,
+          pulse: freezeAutoEnabled && activeFreezeCount > 0 && !autoFreezePause.paused,
+        },
+        {
+          id: "vault",
+          label: "Kho gốc",
+          icon: ArchiveRestore,
+          badge: activeVaultCount > 0 ? String(activeVaultCount) : undefined,
+        },
+      ],
+    },
   ];
 
-  const navAnalytics: Array<{
-    id: NavTab;
-    label: string;
-    icon: React.ElementType;
-    badge?: string;
-    pulse?: boolean;
-  }> = [
-    { id: "tactics", label: "Chiến thuật & Best XI", icon: ClipboardList },
-    { id: "datahub", label: "Data Hub xG", icon: BarChart3 },
-    { id: "livematch", label: "Trực tiếp Trận đấu", icon: Radio },
-    { id: "bargains", label: "Săn Hàng Hời", icon: Gem },
-    { id: "finances", label: "Radar Tài chính", icon: Wallet },
-    { id: "dynamics", label: "Phòng thay đồ", icon: HeartHandshake },
-    { id: "fixtures", label: "Lịch & Xoay tua", icon: CalendarRange },
-    { id: "copilot", label: "Trợ lý AI Giám đốc", icon: Bot },
-  ];
+  const allNav = navGroups.flatMap((group) => group.items);
 
-  const navTools: Array<{
-    id: NavTab;
-    label: string;
-    icon: React.ElementType;
-    badge?: string;
-    pulse?: boolean;
-  }> = [
-    { id: "database", label: "Database", icon: Database },
-    { id: "compare", label: "So sánh", icon: GitCompareArrows },
-    { id: "opposition", label: "Soi đối thủ", icon: Crosshair },
-    { id: "chronicle", label: "Sự nghiệp & Kỷ niệm", icon: Trophy },
-    { id: "sandbox", label: "Xưởng Huyền thoại", icon: Wand2 },
-    {
-      id: "vault",
-      label: "Kho gốc",
-      icon: ArchiveRestore,
-      badge: activeVaultCount > 0 ? String(activeVaultCount) : undefined,
-    },
-    {
-      id: "freeze",
-      label: "Đóng băng",
-      icon: Snowflake,
-      badge: activeFreezeCount > 0 ? String(activeFreezeCount) : undefined,
-      pulse: freezeAutoEnabled && activeFreezeCount > 0 && !autoFreezePause.paused,
-    },
-    { id: "actions", label: "1-Click Cheats", icon: Zap },
-  ];
-
-  const allNav = [...navPrimary, ...navAnalytics, ...navTools];
+  const toggleNavGroup = (title: string) => {
+    setCollapsedNavGroups((prev) => {
+      const next = prev.includes(title) ? prev.filter((t) => t !== title) : [...prev, title];
+      try {
+        localStorage.setItem(NAV_COLLAPSED_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Storage may be unavailable; collapsing still works for this session.
+      }
+      return next;
+    });
+  };
 
   const renderNavBtn = (item: {
     id: NavTab;
@@ -9184,26 +9487,31 @@ export default function App() {
 
         {/* Navigation Groups */}
         <nav className="flex-1 px-2.5 overflow-y-auto no-scrollbar">
-          <div className="space-y-0.5">
-            <div className="px-2.5 mt-1 mb-1 text-[10px] font-semibold tracking-wider uppercase ink-muted">
-              Quản lý Save
-            </div>
-            {navPrimary.map(renderNavBtn)}
-          </div>
-
-          <div className="space-y-0.5">
-            <div className="px-2.5 mt-3 mb-1 text-[10px] font-semibold tracking-wider uppercase ink-muted">
-              Phân tích & Chiến thuật
-            </div>
-            {navAnalytics.map(renderNavBtn)}
-          </div>
-
-          <div className="space-y-0.5">
-            <div className="px-2.5 mt-3 mb-1 text-[10px] font-semibold tracking-wider uppercase ink-muted">
-              Công cụ nâng cao
-            </div>
-            {navTools.map(renderNavBtn)}
-          </div>
+          {navGroups.map((group, index) => {
+            const collapsed = collapsedNavGroups.includes(group.title);
+            // A collapsed group still shows the screen you are on.
+            const items = collapsed ? group.items.filter((item) => item.id === tab) : group.items;
+            return (
+              <div key={group.title} className="space-y-0.5">
+                <button
+                  type="button"
+                  onClick={() => toggleNavGroup(group.title)}
+                  aria-expanded={!collapsed}
+                  title={collapsed ? "Mở nhóm" : "Thu gọn nhóm"}
+                  className={`group w-full flex items-center gap-1 px-2.5 ${index === 0 ? "mt-1" : "mt-3"} mb-1 text-[10px] font-semibold tracking-wider uppercase ink-muted hover:text-[var(--ink-secondary)] cursor-pointer`}
+                >
+                  <span className="flex-1 text-left">{group.title}</span>
+                  {collapsed && (
+                    <span className="normal-case tracking-normal font-medium tabular-nums opacity-70">{group.items.length}</span>
+                  )}
+                  <ChevronRight
+                    className={`w-3 h-3 transition-transform opacity-60 group-hover:opacity-100 ${collapsed ? "" : "rotate-90"}`}
+                  />
+                </button>
+                {items.map(renderNavBtn)}
+              </div>
+            );
+          })}
         </nav>
 
         {/* Live Bridge Connection Footer (Compact Tonal Card) */}
@@ -9385,106 +9693,17 @@ export default function App() {
                 <span>Đọc màn hình FM27</span>
               </button>
 
-              {/* Instant vs Batch Mode Toggle */}
-              <button
-                type="button"
-                onClick={handleToggleInstantMode}
-                className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap ${
-                  instantMode
-                    ? "bg-accent-soft text-accent"
-                    : "btn-ghost ink-secondary"
-                }`}
-                title="Chuyển giữa Ghi tức thì và Ghi hàng loạt"
-              >
-                <Radio
-                  className={`w-3 h-3 ${instantMode ? "animate-pulse" : ""}`}
-                />
-                <span>{instantMode ? "Ghi tức thì" : "Ghi hàng loạt"}</span>
-              </button>
-
-              {/* Matchday HUD Toggle */}
+              {/* Reload all data from FM27 */}
               <button
                 type="button"
                 data-tauri-drag-region="false"
-                onClick={() => handleToggleHudMode()}
-                className={`w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer ${
-                  hudMode ? "bg-accent-soft text-accent" : "btn-ghost"
-                }`}
-                title={`Matchday HUD (${isMac ? "⌘⇧H" : "Ctrl+Shift+H"})`}
-                aria-label="Matchday HUD"
+                onClick={() => void handleReloadAll()}
+                disabled={reloadingAll}
+                className="w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer btn-ghost disabled:cursor-wait"
+                title={`Tải lại toàn bộ dữ liệu từ FM27 (${isMac ? "⌘⇧R" : "Ctrl+Shift+R"})`}
+                aria-label="Tải lại toàn bộ dữ liệu từ FM27"
               >
-                <PictureInPicture2 className="w-3.5 h-3.5" />
-              </button>
-
-              {/* Floating Scout Overlay Toggle */}
-              <button
-                type="button"
-                data-tauri-drag-region="false"
-                onClick={() => toggleScoutOverlay()}
-                className={`w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer ${
-                  scoutOverlayOpen ? "bg-accent-soft text-accent" : "btn-ghost"
-                }`}
-                title={`Scout Overlay nổi trên FM27 (${
-                  isMac ? "⌘⇧O" : "Ctrl+Shift+O"
-                })`}
-                aria-label="Scout Overlay nổi trên FM27"
-              >
-                <Radar className="w-3.5 h-3.5" />
-              </button>
-
-              {/* Diagnostics & Bridge Telemetry Drawer */}
-              <button
-                type="button"
-                onClick={() => setDiagnosticsOpen(true)}
-                className={`relative w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer ${
-                  diagnosticsOpen
-                    ? "bg-accent-soft text-accent"
-                    : "btn-ghost"
-                }`}
-                title="Chẩn đoán RAM Turbo, Telemetry & Nhật ký Bridge"
-                aria-label="Chẩn đoán RAM Turbo & Bridge"
-              >
-                <Activity className="w-3.5 h-3.5" />
-                {(readOnlyMode ||
-                  ramWritesDisabled ||
-                  bridgeVersionDrift.isOutdated ||
-                  status?.ramTurbo?.circuitOpen ||
-                  (status?.ramTurbo?.quarantineCount ?? 0) > 0) && (
-                  <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-amber-400" />
-                )}
-              </button>
-
-              {/* Asset / Facepack Settings */}
-              <button
-                type="button"
-                onClick={() => setAssetSettingsOpen(true)}
-                className={`w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer ${
-                  assetSettingsOpen
-                    ? "bg-accent-soft text-accent"
-                    : "btn-ghost"
-                }`}
-                title="Kho ảnh FM27 & Facepack"
-                aria-label="Kho ảnh FM27 & Facepack"
-              >
-                <ImageIcon className="w-3.5 h-3.5" />
-              </button>
-
-              {/* Pin Window */}
-              <button
-                type="button"
-                onClick={togglePin}
-                className={`w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer ${
-                  alwaysOnTop
-                    ? "bg-accent-soft text-accent"
-                    : "btn-ghost"
-                }`}
-                title={
-                  alwaysOnTop
-                    ? "Đang ghim nổi trên FM27 (Bấm để bỏ)"
-                    : "Ghim cửa sổ nổi trên FM27"
-                }
-              >
-                <Pin className="w-3.5 h-3.5" />
+                <RefreshCw className={`w-3.5 h-3.5 ${reloadingAll ? "animate-spin" : ""}`} />
               </button>
 
               {/* Live Transfer & Development Alert Center */}
@@ -9508,131 +9727,45 @@ export default function App() {
                 onNavigate={handleNavigate}
               />
 
-              {/* Keyboard Shortcuts Help Modal */}
-              <button
-                type="button"
-                data-tauri-drag-region="false"
-                onClick={() => setShortcutsModalOpen((o) => !o)}
-                className={`w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer ${
-                  shortcutsModalOpen
-                    ? "bg-accent-soft text-accent"
-                    : "btn-ghost"
-                }`}
-                title={`Phím tắt (${isMac ? "⌘/" : "Ctrl+/"} hoặc ?)`}
-                aria-label="Phím tắt bàn phím"
-              >
-                <Keyboard className="w-3.5 h-3.5" />
-              </button>
-
-              {/* Display Units & Monthly Auto-Snapshot Popover */}
-              <UnitPrefsPopover
-                wagePeriod={wagePeriod}
-                onChangeWagePeriod={setWagePeriod}
-                heightUnit={heightUnit}
-                onChangeHeightUnit={setHeightUnit}
-                weightUnit={weightUnit}
-                onChangeWeightUnit={setWeightUnit}
-                autoSnapshotEnabled={autoSnapshotEnabled}
-                onToggleAutoSnapshot={setAutoSnapshotEnabled}
-              />
-
-              {/* Theme & Accent Popover */}
-              <div ref={themeMenuRef} className="relative">
-                <button
-                  type="button"
-                  onClick={() => setThemeMenuOpen((o) => !o)}
-                  className={`w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer ${
-                    themeMenuOpen
-                      ? "bg-accent-soft text-accent"
-                      : "btn-ghost"
-                  }`}
-                  title="Giao diện & Màu nhấn"
-                >
-                  <Palette className="w-3.5 h-3.5" />
-                </button>
-
-                {themeMenuOpen && (
-                  <div
-                    role="menu"
-                    className="animate-enter surface-modal absolute right-0 top-8 z-50 w-[232px] rounded-2xl p-3 space-y-3"
-                  >
-                    {/* Appearance Switch */}
-                    <div className="space-y-1.5">
-                      <div className="text-[10px] font-semibold uppercase tracking-wider ink-muted">
-                        Chế độ hiển thị
-                      </div>
-                      <div className="surface-well grid grid-cols-2 p-1 rounded-xl gap-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDark(true);
-                            setThemeMenuOpen(false);
-                          }}
-                          className={`h-7 rounded-lg text-[11.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
-                            dark
-                              ? "surface-card ink-primary"
-                              : "ink-secondary hover:text-[var(--ink-primary)]"
-                          }`}
-                        >
-                          <Moon className="w-3.5 h-3.5" />
-                          <span>Tối</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDark(false);
-                            setThemeMenuOpen(false);
-                          }}
-                          className={`h-7 rounded-lg text-[11.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
-                            !dark
-                              ? "surface-card ink-primary"
-                              : "ink-secondary hover:text-[var(--ink-primary)]"
-                          }`}
-                        >
-                          <Sun className="w-3.5 h-3.5" />
-                          <span>Sáng</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Accent Swatches */}
-                    <div className="space-y-1.5">
-                      <div className="text-[10px] font-semibold uppercase tracking-wider ink-muted">
-                        Màu nhấn Studio
-                      </div>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        {ACCENT_THEMES.map((t) => {
-                          const selected = accent === t.id;
-                          return (
-                            <button
-                              key={t.id}
-                              type="button"
-                              onClick={() => setAccent(t.id)}
-                              className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left transition cursor-pointer ${
-                                selected
-                                  ? "surface-elevated ink-primary font-semibold"
-                                  : "btn-ghost ink-secondary"
-                              }`}
-                            >
-                              <span
-                                className="w-3.5 h-3.5 rounded-full flex items-center justify-center shrink-0"
-                                style={{ backgroundColor: t.swatch }}
-                              >
-                                {selected && (
-                                  <Check className="w-2.5 h-2.5 text-black stroke-[3]" />
-                                )}
-                              </span>
-                              <span className="text-[11.5px] truncate">
-                                {t.label.split(" ")[1] || t.label}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
+              {/* Everything else: write mode, window, tools, units & theme */}
+              <TitlebarMenu
+                open={themeMenuOpen}
+                onOpenChange={setThemeMenuOpen}
+                containerRef={themeMenuRef}
+                isMac={isMac}
+                instantMode={instantMode}
+                onToggleInstantMode={handleToggleInstantMode}
+                hudMode={hudMode}
+                onToggleHud={() => handleToggleHudMode()}
+                scoutOverlayOpen={scoutOverlayOpen}
+                onToggleScoutOverlay={() => toggleScoutOverlay()}
+                alwaysOnTop={alwaysOnTop}
+                onTogglePin={togglePin}
+                diagnosticsWarning={Boolean(
+                  readOnlyMode ||
+                    ramWritesDisabled ||
+                    bridgeVersionDrift.isOutdated ||
+                    status?.ramTurbo?.circuitOpen ||
+                    (status?.ramTurbo?.quarantineCount ?? 0) > 0
                 )}
-              </div>
+                onOpenDiagnostics={() => setDiagnosticsOpen(true)}
+                onOpenAssets={() => setAssetSettingsOpen(true)}
+                onOpenShortcuts={() => setShortcutsModalOpen((o) => !o)}
+                dark={dark}
+                onSetDark={setDark}
+                accent={accent}
+                onSetAccent={setAccent}
+                unitPrefs={{
+                  wagePeriod,
+                  onChangeWagePeriod: setWagePeriod,
+                  heightUnit,
+                  onChangeHeightUnit: setHeightUnit,
+                  weightUnit,
+                  onChangeWeightUnit: setWeightUnit,
+                  autoSnapshotEnabled,
+                  onToggleAutoSnapshot: setAutoSnapshotEnabled,
+                }}
+              />
             </div>
 
             {/* Soft Rounded Pill Window Controls (Windows / Linux) */}
@@ -9745,7 +9878,7 @@ export default function App() {
             tabName={allNav.find((n) => n.id === tab)?.label || tab}
             resetKey={tab}
           >
-          <div key={tab} className="animate-enter max-w-[1280px] mx-auto">
+          <div key={`${tab}:${viewReloadNonce}`} className="animate-enter max-w-[1280px] mx-auto">
             {(tab === "editor" ||
               tab === "club" ||
               tab === "manager" ||
@@ -9886,6 +10019,10 @@ export default function App() {
                 onOpenStaff={handleOpenStaff}
                 onOptimizeCoach={handleOptimizeCoach}
                 onOptimizeAllWeakCoaches={handleOptimizeAllWeakCoaches}
+                onAutoAssignCoaches={handleAutoAssignCoaches}
+                onApplyCoachMatrix={handleApplyCoachMatrix}
+                coachingClubUid={status?.club?.uid}
+                coachingSaveGuid={status?.saveGuid}
                 initialStaffMode={staffInitialMode}
                 onStaffViewModeChange={setStaffInitialMode}
                 onRefresh={() => {

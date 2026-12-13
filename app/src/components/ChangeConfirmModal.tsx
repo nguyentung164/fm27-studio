@@ -581,6 +581,10 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
     ? itemById.get(progressSummary.writingId)
     : null;
   const activeRunSet = new Set(activeRunIds);
+  const autoCloseSeconds = Math.max(
+    1,
+    Math.ceil((autoCloseRemainingMs ?? 0) / 1000)
+  );
 
   // Proportional multi-segment progress widths
   const segTotal = Math.max(1, progressSummary.total);
@@ -1244,29 +1248,43 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
 
           <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="text-[11.5px] ink-muted tabular-nums truncate">
-                {phase === "running"
-                  ? `Đang đồng bộ trực tiếp vào RAM FM27 (${progressSummary.completed}/${progressSummary.total})...`
-                  : rollingBack
-                  ? "Đang hoàn tác các mục đã ghi về giá trị trước đó..."
-                  : phase === "done"
-                  ? progressSummary.failed > 0
-                    ? "Các mục lỗi vẫn giữ nguyên để bạn thử ghi lại ngay."
-                    : autoCloseTotalMs !== null
-                    ? autoClosePaused
-                      ? `Đã tạm dừng tự đóng (${Math.max(
-                          1,
-                          Math.ceil((autoCloseRemainingMs ?? 0) / 1000)
-                        )}s)`
-                      : `Tất cả đã lưu thành công · Tự đóng sau ${Math.max(
-                          1,
-                          Math.ceil((autoCloseRemainingMs ?? 0) / 1000)
-                        )}s...`
-                    : "Nhấn Enter hoặc Esc để đóng"
-                  : selectedCount > 0
-                  ? "Nhấn Enter để xác nhận · Esc để hủy"
-                  : "Chọn ít nhất 1 thay đổi để ghi"}
-              </span>
+              {phase === "done" &&
+              progressSummary.failed === 0 &&
+              autoCloseTotalMs !== null &&
+              !rollingBack ? (
+                <span className="text-[11.5px] ink-muted tabular-nums inline-grid items-center">
+                  <span
+                    aria-hidden={autoClosePaused}
+                    className={`col-start-1 row-start-1 whitespace-nowrap ${
+                      autoClosePaused ? "invisible" : ""
+                    }`}
+                  >
+                    {`Tự đóng sau ${autoCloseSeconds}s...`}
+                  </span>
+                  <span
+                    aria-hidden={!autoClosePaused}
+                    className={`col-start-1 row-start-1 whitespace-nowrap ${
+                      autoClosePaused ? "" : "invisible"
+                    }`}
+                  >
+                    {`Tạm dừng tự đóng (${autoCloseSeconds}s)`}
+                  </span>
+                </span>
+              ) : (
+                <span className="text-[11.5px] ink-muted tabular-nums truncate">
+                  {phase === "running"
+                    ? `Đang đồng bộ trực tiếp vào RAM FM27 (${progressSummary.completed}/${progressSummary.total})...`
+                    : rollingBack
+                    ? "Đang hoàn tác các mục đã ghi về giá trị trước đó..."
+                    : phase === "done"
+                    ? progressSummary.failed > 0
+                      ? "Các mục lỗi vẫn giữ nguyên để bạn thử ghi lại ngay."
+                      : "Nhấn Enter hoặc Esc để đóng"
+                    : selectedCount > 0
+                    ? "Nhấn Enter để xác nhận · Esc để hủy"
+                    : "Chọn ít nhất 1 thay đổi để ghi"}
+                </span>
+              )}
 
               {phase === "done" && autoCloseTotalMs !== null && (
                 <button
@@ -1283,7 +1301,7 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
               )}
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-2 shrink-0 ml-auto">
               {phase === "review" && (
                 <>
                   <button

@@ -91,7 +91,7 @@ describe("useGlobalShortcuts — resolveGlobalShortcutAction", () => {
         { key: "R", metaKey: true, shiftKey: true },
         makeCtx()
       )
-    ).toBe("block_reload");
+    ).toBe("reload_data");
   });
 
   it("handles Ctrl/Cmd+K Spotlight toggle with HUD and modal guards", () => {

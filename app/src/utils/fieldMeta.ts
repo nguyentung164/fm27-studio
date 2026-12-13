@@ -436,7 +436,11 @@ const ZERO_ALLOWED_ATTR20_PATH_RX =
 
 // The 5 club 1..20 facilities (plus English / Vietnamese variants)
 const CLUB_FACILITY20_NAME_RX =
-  /\b(tap luyen|co so vat chat tap luyen|training facilities|huan luyen tre|junior coaching|youth coaching|co so vat chat dao tao tre|dao tao tre|youth facilities|co so vat chat thuong mai|thuong mai|corporate facilities|tuyen trach tre|youth recruitment)\b/i;
+  /\b(tap luyen|co so vat chat tap luyen|training facilities|co so vat chat dao tao tre|dao tao tre|youth facilities|co so vat chat thuong mai|thuong mai|corporate facilities)\b/i;
+const CLUB_JUNIOR_COACHING_RX =
+  /\b(huan luyen (cau thu )?tre|junior coaching|youth coaching)\b/i;
+const CLUB_YOUTH_RECRUITMENT_RX =
+  /\b(tuyen chon cau thu tre|tuyen trach tre|youth recruitment)\b/i;
 const CLUB_FACILITY20_EXACT_RX = /^(training|tap luyen|youth|corporate)$/i;
 const CLUB_FACILITY20_EXCLUDE_RX =
   /\b(cost|chi phi|ngan sach|budget|nhan vien|staff|ten|name|nam|year|xuong cap|decay|suc chua|capacity|san van dong|stadium|mat san|pitch|importance|tam quan trong|level|cap do|khat khe|khac nghiet)\b/i;
@@ -1001,6 +1005,8 @@ export function classifyFieldMeta(
   // 7. Attributes 1..20 (or 0..20 for Staff/Hidden sections) & the 5 club 1..20 facilities
   const isClubFac =
     (CLUB_FACILITY20_NAME_RX.test(normName) ||
+      CLUB_JUNIOR_COACHING_RX.test(normName) ||
+      CLUB_YOUTH_RECRUITMENT_RX.test(normName) ||
       (CLUB_FACILITY20_EXACT_RX.test(normName) &&
         /(co so vat chat|facilit)/i.test(normPath))) &&
     !CLUB_FACILITY20_EXCLUDE_RX.test(normName) &&
@@ -1537,7 +1543,13 @@ export function isClubFacility20(f: FieldItem): boolean {
 
   if (/(xu huong|tendenc)/i.test(normPath)) return false;
   if (CLUB_FACILITY20_EXCLUDE_RX.test(normName)) return false;
-  if (CLUB_FACILITY20_NAME_RX.test(normName)) return true;
+  if (
+    CLUB_FACILITY20_NAME_RX.test(normName) ||
+    CLUB_JUNIOR_COACHING_RX.test(normName) ||
+    CLUB_YOUTH_RECRUITMENT_RX.test(normName)
+  ) {
+    return true;
+  }
   if (
     CLUB_FACILITY20_EXACT_RX.test(normName) &&
     /(co so vat chat|facilit)/i.test(normPath)
@@ -1865,12 +1877,12 @@ export function computeRadarAxes(
       {
         label: "Coaching",
         short: "JNR",
-        value: readFac(/\b(huan luyen tre|junior coaching|youth coaching)\b/i),
+        value: readFac(CLUB_JUNIOR_COACHING_RX),
       },
       {
         label: "Recruit",
         short: "REC",
-        value: readFac(/\b(tuyen trach tre|youth recruitment)\b/i),
+        value: readFac(CLUB_YOUTH_RECRUITMENT_RX),
       },
       {
         label: "Corporate",

@@ -1012,7 +1012,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
   }, [saveChronicle.diary, diaryFilter, diaryQuery]);
 
   const inputCls =
-    "w-full surface-well rounded-xl px-3.5 py-2.5 text-sm ink-primary placeholder:ink-muted focus:outline-none";
+    "w-full surface-well rounded-xl px-3.5 py-2.5 text-[12.5px] ink-primary placeholder:ink-muted focus:outline-none";
 
   return (
     <div className="space-y-6 animate-enter pb-10">
@@ -1023,17 +1023,17 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-accent-soft text-accent">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11.5px] font-semibold bg-accent-soft text-accent">
                 <ScrollText className="w-3.5 h-3.5" />
                 Career Chronicle
               </span>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold surface-elevated ink-secondary tabular-nums">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11.5px] font-semibold surface-elevated ink-secondary tabular-nums">
                 <Calendar className="w-3.5 h-3.5" />
                 Mùa {currentSeasonLabel}
               </span>
               {!connected && (
                 <span
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold ${
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11.5px] font-semibold ${
                     dark
                       ? "bg-amber-400/16 text-amber-300"
                       : "bg-amber-500/15 text-amber-700"
@@ -1044,10 +1044,10 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                 </span>
               )}
             </div>
-            <h1 className="text-2xl font-bold tracking-tight ink-primary">
+            <h1 className="text-[15.5px] font-bold tracking-tight ink-primary">
               Biên Niên Sử Sự Nghiệp & Phòng Truyền Thống
             </h1>
-            <p className="text-sm ink-secondary">
+            <p className="text-[12.5px] ink-secondary">
               {clubName ? (
                 <>
                   CLB hiện tại:{" "}
@@ -1078,7 +1078,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
             <button
               type="button"
               onClick={() => setShowPlayerCardStudio((v) => !v)}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold cursor-pointer ${
+              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-[12.5px] font-semibold cursor-pointer ${
                 showPlayerCardStudio ? "btn-primary" : "btn-tonal"
               }`}
             >
@@ -1091,7 +1091,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                 setActiveTab("seasons");
                 handleCaptureSeason();
               }}
-              className="btn-primary inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm cursor-pointer"
+              className="btn-primary inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-[12.5px] cursor-pointer"
             >
               <Camera className="w-4 h-4" />
               Chụp tổng kết mùa hiện tại
@@ -1102,17 +1102,17 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
         {/* 4 Summary KPI Tiles */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-5">
           <div className="surface-well rounded-2xl p-3.5">
-            <div className="flex items-center justify-between text-xs ink-muted font-medium">
+            <div className="flex items-center justify-between text-[11.5px] ink-muted font-medium">
               <span>Mùa giải đã lưu</span>
               <TrendingUp className="w-3.5 h-3.5 text-accent" />
             </div>
             <div className="mt-1.5 flex items-baseline gap-2">
-              <span className="text-2xl font-bold ink-primary tabular-nums">
+              <span className="text-[19px] font-bold ink-primary tabular-nums">
                 {metrics.seasonCount}
               </span>
               {metrics.seasonCount >= 2 && (
                 <span
-                  className={`text-xs font-semibold tabular-nums ${
+                  className={`text-[11.5px] font-semibold tabular-nums ${
                     metrics.deltaCa >= 0
                       ? dark
                         ? "text-emerald-300"
@@ -1130,16 +1130,16 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
           </div>
 
           <div className="surface-well rounded-2xl p-3.5">
-            <div className="flex items-center justify-between text-xs ink-muted font-medium">
+            <div className="flex items-center justify-between text-[11.5px] ink-muted font-medium">
               <span>Tổng danh hiệu</span>
               <Trophy className="w-3.5 h-3.5 text-amber-400" />
             </div>
             <div className="mt-1.5 flex items-baseline gap-2">
-              <span className="text-2xl font-bold ink-primary tabular-nums">
+              <span className="text-[19px] font-bold ink-primary tabular-nums">
                 {metrics.trophyCount}
               </span>
               {metrics.trophyTotalsByTier.continental > 0 && (
-                <span className="text-xs font-semibold text-amber-400 tabular-nums">
+                <span className="text-[11.5px] font-semibold text-amber-400 tabular-nums">
                   {metrics.trophyTotalsByTier.continental} Châu lục
                 </span>
               )}
@@ -1147,28 +1147,28 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
           </div>
 
           <div className="surface-well rounded-2xl p-3.5">
-            <div className="flex items-center justify-between text-xs ink-muted font-medium">
+            <div className="flex items-center justify-between text-[11.5px] ink-muted font-medium">
               <span>Nhật ký Save</span>
               <BookOpen className="w-3.5 h-3.5 text-sky-400" />
             </div>
             <div className="mt-1.5 flex items-baseline gap-2">
-              <span className="text-2xl font-bold ink-primary tabular-nums">
+              <span className="text-[19px] font-bold ink-primary tabular-nums">
                 {saveChronicle.diary.length}
               </span>
-              <span className="text-xs ink-muted">câu chuyện</span>
+              <span className="text-[11.5px] ink-muted">câu chuyện</span>
             </div>
           </div>
 
           <div className="surface-well rounded-2xl p-3.5">
-            <div className="flex items-center justify-between text-xs ink-muted font-medium">
+            <div className="flex items-center justify-between text-[11.5px] ink-muted font-medium">
               <span>Tiến độ Thử thách</span>
               <Target className="w-3.5 h-3.5 text-violet-400" />
             </div>
             <div className="mt-1.5 flex items-baseline gap-2">
-              <span className="text-2xl font-bold ink-primary tabular-nums">
+              <span className="text-[19px] font-bold ink-primary tabular-nums">
                 {metrics.challengesCompleted}/{metrics.challengesTotal}
               </span>
-              <span className="text-xs font-semibold text-accent tabular-nums">
+              <span className="text-[11.5px] font-semibold text-accent tabular-nums">
                 {metrics.challengeCompletionPct}%
               </span>
             </div>
@@ -1187,10 +1187,10 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                 <ImageIcon className="w-4.5 h-4.5" />
               </div>
               <div>
-                <h2 className="text-base font-bold ink-primary">
+                <h2 className="text-[13.5px] font-bold ink-primary">
                   Studio Xuất Thẻ Cầu Thủ PNG (2x Retina)
                 </h2>
-                <p className="text-xs ink-secondary">
+                <p className="text-[11.5px] ink-secondary">
                   Chọn cầu thủ từ đội hình hiện tại, xem trước thông số và tải thẻ đồ họa sắc nét.
                 </p>
               </div>
@@ -1208,10 +1208,10 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
           {sortedSquad.length === 0 ? (
             <div className="surface-well rounded-2xl p-6 text-center space-y-1.5">
               <Users className="w-7 h-7 ink-muted mx-auto" />
-              <p className="text-sm font-semibold ink-primary">
+              <p className="text-[12.5px] font-semibold ink-primary">
                 Chưa có dữ liệu đội hình trực tiếp
               </p>
-              <p className="text-xs ink-secondary">
+              <p className="text-[11.5px] ink-secondary">
                 Hãy kết nối FM27 đang chạy để chọn cầu thủ và xuất thẻ chia sẻ PNG.
               </p>
             </div>
@@ -1220,7 +1220,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
               {/* Picker & Options */}
               <div className="lg:col-span-5 space-y-3">
                 <div>
-                  <label className="block text-xs font-semibold ink-secondary mb-1.5">
+                  <label className="block text-[11.5px] font-semibold ink-secondary mb-1.5">
                     Chọn cầu thủ trong đội hình ({sortedSquad.length})
                   </label>
                   <select
@@ -1240,7 +1240,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold ink-secondary mb-1.5">
+                  <label className="block text-[11.5px] font-semibold ink-secondary mb-1.5">
                     Màu viền phát sáng (Accent)
                   </label>
                   <div className="flex flex-wrap gap-2">
@@ -1251,7 +1251,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                           key={sw.id}
                           type="button"
                           onClick={() => setPlayerCardAccent(sw.hex)}
-                          className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer transition-all ${
+                          className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-[11.5px] font-semibold cursor-pointer transition-all ${
                             active
                               ? "surface-elevated ink-primary ring-2 ring-offset-0"
                               : "surface-well ink-secondary hover:ink-primary"
@@ -1277,7 +1277,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                   type="button"
                   disabled={!selectedPlayer || exportingPlayerCard}
                   onClick={handleExportPlayerPng}
-                  className="btn-primary w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-sm cursor-pointer disabled:opacity-50"
+                  className="btn-primary w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-[12.5px] cursor-pointer disabled:opacity-50"
                 >
                   <Download className="w-4 h-4" />
                   {exportingPlayerCard
@@ -1314,10 +1314,10 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                           </span>
                         )}
                       </div>
-                      <h3 className="text-xl font-extrabold tracking-tight text-white">
+                      <h3 className="text-[17px] font-extrabold tracking-tight text-white">
                         {selectedPlayer.name}
                       </h3>
-                      <p className="text-xs text-slate-400 mt-0.5">
+                      <p className="text-[11.5px] text-slate-400 mt-0.5">
                         {[
                           clubName,
                           selectedPlayer.age
@@ -1334,7 +1334,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                         Headroom
                       </div>
                       <div
-                        className="text-xl font-extrabold tabular-nums"
+                        className="text-[17px] font-extrabold tabular-nums"
                         style={{ color: playerCardAccent }}
                       >
                         +{Math.max(0, selectedPlayer.pa - selectedPlayer.ca)}
@@ -1348,7 +1348,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                         CA
                       </div>
                       <div
-                        className="text-lg font-extrabold tabular-nums"
+                        className="text-[15px] font-extrabold tabular-nums"
                         style={{ color: playerCardAccent }}
                       >
                         {selectedPlayer.ca}
@@ -1358,7 +1358,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                       <div className="text-[10px] font-semibold uppercase text-slate-400">
                         PA
                       </div>
-                      <div className="text-lg font-extrabold tabular-nums text-amber-300">
+                      <div className="text-[15px] font-extrabold tabular-nums text-amber-300">
                         {selectedPlayer.pa}
                       </div>
                     </div>
@@ -1366,7 +1366,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                       <div className="text-[10px] font-semibold uppercase text-slate-400">
                         Giá trị
                       </div>
-                      <div className="text-xs font-bold text-slate-100 truncate mt-1">
+                      <div className="text-[11.5px] font-bold text-slate-100 truncate mt-1">
                         {selectedPlayer.value || "—"}
                       </div>
                     </div>
@@ -1374,7 +1374,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                       <div className="text-[10px] font-semibold uppercase text-slate-400">
                         Mức lương
                       </div>
-                      <div className="text-xs font-bold text-slate-100 truncate mt-1 tabular-nums">
+                      <div className="text-[11.5px] font-bold text-slate-100 truncate mt-1 tabular-nums">
                         {formatWageByPeriod(
                           selectedPlayer.wage,
                           currencySymbol,
@@ -1439,7 +1439,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold cursor-pointer transition-all ${
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-[12.5px] font-semibold cursor-pointer transition-all ${
                 active
                   ? "bg-accent text-[var(--accent-fg)]"
                   : "btn-ghost ink-secondary"
@@ -1470,15 +1470,15 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
           <div className="surface-card rounded-3xl p-5 space-y-4">
             <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
               <div>
-                <h2 className="text-base font-bold ink-primary flex items-center gap-2">
+                <h2 className="text-[13.5px] font-bold ink-primary flex items-center gap-2">
                   <Camera className="w-4.5 h-4.5 text-accent" />
                   Chụp Tổng Kết Mùa Hiện Tại ({currentSeasonLabel})
                 </h2>
-                <p className="text-xs ink-secondary mt-0.5">
+                <p className="text-[11.5px] ink-secondary mt-0.5">
                   Tự động ghi nhận Avg CA, Avg PA, tuổi trung bình, quỹ lương, số dư CLB và Top 5 ngôi sao đội hình.
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-2 text-xs font-semibold tabular-nums">
+              <div className="flex flex-wrap items-center gap-2 text-[11.5px] font-semibold tabular-nums">
                 <span className="surface-well px-2.5 py-1 rounded-lg ink-secondary">
                   Đội hình: <strong className="ink-primary">{liveSquadPreview.count}</strong>
                 </span>
@@ -1522,7 +1522,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                 <button
                   type="button"
                   onClick={handleCaptureSeason}
-                  className="btn-primary w-full h-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm cursor-pointer"
+                  className="btn-primary w-full h-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-[12.5px] cursor-pointer"
                 >
                   <Camera className="w-4 h-4" />
                   Chụp tổng kết mùa
@@ -1536,11 +1536,11 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
             <div className="surface-card rounded-3xl p-5 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                 <div>
-                  <h3 className="text-sm font-bold ink-primary flex items-center gap-2">
+                  <h3 className="text-[12.5px] font-bold ink-primary flex items-center gap-2">
                     <TrendingUp className="w-4 h-4 text-accent" />
                     Biểu đồ Tiến hóa Đa Mùa Giải (Avg CA & Số dư CLB)
                   </h3>
-                  <p className="text-xs ink-secondary mt-0.5">
+                  <p className="text-[11.5px] ink-secondary mt-0.5">
                     Theo dõi sức mạnh đội hình và quy mô tài chính từ{" "}
                     <span className="font-semibold ink-primary">
                       {metrics.firstSeasonLabel}
@@ -1552,7 +1552,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                     .
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-3 text-xs font-semibold">
+                <div className="flex flex-wrap items-center gap-3 text-[11.5px] font-semibold">
                   <span className="inline-flex items-center gap-1.5 ink-secondary">
                     <span className="w-3 h-1 rounded-full bg-emerald-400" />
                     Avg CA (Đỉnh {metrics.peakAvgCa.toFixed(1)})
@@ -1588,12 +1588,12 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
           {displayedSeasons.length === 0 ? (
             <div className="surface-card rounded-3xl p-10 text-center space-y-2">
               <Camera className="w-8 h-8 ink-muted mx-auto" />
-              <h3 className="text-base font-bold ink-primary">
+              <h3 className="text-[13.5px] font-bold ink-primary">
                 {loaded
                   ? "Chưa có mùa giải nào được lưu trữ"
                   : "Đang tải dữ liệu Biên niên sử..."}
               </h3>
-              <p className="text-sm ink-secondary max-w-md mx-auto">
+              <p className="text-[12.5px] ink-secondary max-w-md mx-auto">
                 Nhấn{" "}
                 <strong className="ink-primary">
                   Chụp tổng kết mùa hiện tại
@@ -1627,12 +1627,12 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                       <div className="flex items-start justify-between gap-3">
                         <div className="space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="px-2.5 py-0.5 rounded-lg text-xs font-extrabold bg-accent-soft text-accent tabular-nums">
+                            <span className="px-2.5 py-0.5 rounded-lg text-[11.5px] font-extrabold bg-accent-soft text-accent tabular-nums">
                               Mùa {season.seasonLabel}
                             </span>
                             {season.leaguePosition && (
                               <span
-                                className={`px-2.5 py-0.5 rounded-lg text-xs font-bold ${
+                                className={`px-2.5 py-0.5 rounded-lg text-[11.5px] font-bold ${
                                   dark
                                     ? "bg-amber-400/18 text-amber-300"
                                     : "bg-amber-500/15 text-amber-700"
@@ -1642,15 +1642,15 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                               </span>
                             )}
                             {season.capturedDate && (
-                              <span className="text-xs ink-muted tabular-nums">
+                              <span className="text-[11.5px] ink-muted tabular-nums">
                                 {season.capturedDate}
                               </span>
                             )}
                           </div>
-                          <h3 className="text-lg font-bold ink-primary">
+                          <h3 className="text-[15px] font-bold ink-primary">
                             {season.clubName}
                           </h3>
-                          <p className="text-xs ink-secondary">
+                          <p className="text-[11.5px] ink-secondary">
                             {season.managerName
                               ? `HLV ${season.managerName} • `
                               : ""}
@@ -1664,7 +1664,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                             type="button"
                             disabled={exportingSeasonId === season.id}
                             onClick={() => handleExportSeasonPng(season)}
-                            className="btn-tonal inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
+                            className="btn-tonal inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11.5px] font-semibold cursor-pointer"
                             title="Xuất thẻ tổng kết mùa giải PNG"
                           >
                             <Download className="w-3.5 h-3.5 text-accent" />
@@ -1689,7 +1689,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                           <div className="text-[10px] font-semibold uppercase ink-muted">
                             Avg CA
                           </div>
-                          <div className="text-base font-extrabold text-accent tabular-nums mt-0.5">
+                          <div className="text-[13.5px] font-extrabold text-accent tabular-nums mt-0.5">
                             {season.avgCa.toFixed(1)}
                           </div>
                         </div>
@@ -1697,7 +1697,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                           <div className="text-[10px] font-semibold uppercase ink-muted">
                             Avg PA
                           </div>
-                          <div className="text-base font-extrabold ink-primary tabular-nums mt-0.5">
+                          <div className="text-[13.5px] font-extrabold ink-primary tabular-nums mt-0.5">
                             {season.avgPa.toFixed(1)}
                           </div>
                         </div>
@@ -1705,7 +1705,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                           <div className="text-[10px] font-semibold uppercase ink-muted">
                             Avg Tuổi
                           </div>
-                          <div className="text-base font-extrabold ink-primary tabular-nums mt-0.5">
+                          <div className="text-[13.5px] font-extrabold ink-primary tabular-nums mt-0.5">
                             {season.avgAge.toFixed(1)}
                           </div>
                         </div>
@@ -1713,7 +1713,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                           <div className="text-[10px] font-semibold uppercase ink-muted">
                             Số dư
                           </div>
-                          <div className="text-sm font-extrabold ink-primary tabular-nums mt-1 truncate">
+                          <div className="text-[12.5px] font-extrabold ink-primary tabular-nums mt-1 truncate">
                             {typeof season.clubBalance === "number"
                               ? formatMoney(season.clubBalance, currencySymbol)
                               : "—"}
@@ -1729,7 +1729,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                             return (
                               <span
                                 key={t.id}
-                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold ${
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-semibold ${
                                   dark ? meta.darkCls : meta.lightCls
                                 }`}
                               >
@@ -1748,7 +1748,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                           Top 5 Ngôi sao đội hình
                         </div>
                         {season.topPlayers.length === 0 ? (
-                          <p className="text-xs ink-muted surface-well rounded-xl px-3 py-2">
+                          <p className="text-[11.5px] ink-muted surface-well rounded-xl px-3 py-2">
                             Không có danh sách cầu thủ trong bản chụp này.
                           </p>
                         ) : (
@@ -1756,7 +1756,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                             {season.topPlayers.slice(0, 5).map((p, idx) => (
                               <div
                                 key={`${season.id}_${p.uid}_${idx}`}
-                                className="flex items-center justify-between gap-2 px-3 py-2 text-xs row-zebra"
+                                className="flex items-center justify-between gap-2 px-3 py-2 text-[11.5px] row-zebra"
                               >
                                 <div className="flex items-center gap-2 min-w-0">
                                   <span
@@ -1795,7 +1795,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                       </div>
 
                       {season.notes && (
-                        <div className="surface-well rounded-xl px-3.5 py-2.5 text-xs ink-secondary italic">
+                        <div className="surface-well rounded-xl px-3.5 py-2.5 text-[11.5px] ink-secondary italic">
                           “{season.notes}”
                         </div>
                       )}
@@ -1846,12 +1846,12 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                     >
                       <Icon className="w-4 h-4" />
                     </span>
-                    <span className="text-2xl font-extrabold tabular-nums">
+                    <span className="text-[19px] font-extrabold tabular-nums">
                       {count}
                     </span>
                   </div>
                   <div
-                    className={`mt-2.5 text-xs font-semibold truncate ${
+                    className={`mt-2.5 text-[11.5px] font-semibold truncate ${
                       active ? "" : "ink-secondary"
                     }`}
                   >
@@ -1867,14 +1867,14 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
             onSubmit={handleAddTrophy}
             className="surface-card rounded-3xl p-5 space-y-4"
           >
-            <h2 className="text-base font-bold ink-primary flex items-center gap-2">
+            <h2 className="text-[13.5px] font-bold ink-primary flex items-center gap-2">
               <Plus className="w-4.5 h-4.5 text-accent" />
               Ghi danh Danh hiệu Mới vào Phòng Truyền thống
             </h2>
 
             <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
               <div className="md:col-span-4">
-                <label className="block text-xs font-semibold ink-secondary mb-1">
+                <label className="block text-[11.5px] font-semibold ink-secondary mb-1">
                   Tên giải đấu *
                 </label>
                 <input
@@ -1887,7 +1887,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
               </div>
 
               <div className="md:col-span-2">
-                <label className="block text-xs font-semibold ink-secondary mb-1">
+                <label className="block text-[11.5px] font-semibold ink-secondary mb-1">
                   Mùa giải
                 </label>
                 <input
@@ -1900,7 +1900,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
               </div>
 
               <div className="md:col-span-3">
-                <label className="block text-xs font-semibold ink-secondary mb-1">
+                <label className="block text-[11.5px] font-semibold ink-secondary mb-1">
                   Hạng mục cúp
                 </label>
                 <select
@@ -1919,7 +1919,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
               </div>
 
               <div className="md:col-span-3">
-                <label className="block text-xs font-semibold ink-secondary mb-1">
+                <label className="block text-[11.5px] font-semibold ink-secondary mb-1">
                   CLB / ĐTQG
                 </label>
                 <input
@@ -1932,7 +1932,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
               </div>
 
               <div className="md:col-span-3">
-                <label className="block text-xs font-semibold ink-secondary mb-1">
+                <label className="block text-[11.5px] font-semibold ink-secondary mb-1">
                   Ngày đăng quang
                 </label>
                 <input
@@ -1945,7 +1945,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
               </div>
 
               <div className="md:col-span-6">
-                <label className="block text-xs font-semibold ink-secondary mb-1">
+                <label className="block text-[11.5px] font-semibold ink-secondary mb-1">
                   Ghi chú trận chung kết / dấu ấn
                 </label>
                 <input
@@ -1960,7 +1960,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
               <div className="md:col-span-3 flex items-end">
                 <button
                   type="submit"
-                  className="btn-primary w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm cursor-pointer"
+                  className="btn-primary w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-[12.5px] cursor-pointer"
                 >
                   <Trophy className="w-4 h-4" />
                   Thêm danh hiệu
@@ -1972,7 +1972,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
           {/* Trophy Shelf List */}
           <div className="space-y-3">
             {trophyTierFilter !== "all" && (
-              <div className="flex items-center justify-between surface-well rounded-2xl px-4 py-2.5 text-xs">
+              <div className="flex items-center justify-between surface-well rounded-2xl px-4 py-2.5 text-[11.5px]">
                 <span className="ink-secondary">
                   Đang lọc theo hạng mục:{" "}
                   <strong className="ink-primary">
@@ -1992,10 +1992,10 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
             {displayedTrophies.length === 0 ? (
               <div className="surface-card rounded-3xl p-10 text-center space-y-2">
                 <Trophy className="w-8 h-8 ink-muted mx-auto" />
-                <h3 className="text-base font-bold ink-primary">
+                <h3 className="text-[13.5px] font-bold ink-primary">
                   Tủ cúp đang chờ chiếc cúp đầu tiên
                 </h3>
-                <p className="text-sm ink-secondary">
+                <p className="text-[12.5px] ink-secondary">
                   Ghi lại mọi danh hiệu từ Cúp Quốc gia, VĐQG đến Champions League và World Cup.
                 </p>
               </div>
@@ -2026,19 +2026,19 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                             >
                               {meta.shortLabel}
                             </span>
-                            <span className="text-xs font-bold ink-secondary tabular-nums">
+                            <span className="text-[11.5px] font-bold ink-secondary tabular-nums">
                               {t.seasonLabel}
                             </span>
                           </div>
-                          <h4 className="text-sm font-bold ink-primary truncate">
+                          <h4 className="text-[12.5px] font-bold ink-primary truncate">
                             {t.competitionName}
                           </h4>
-                          <p className="text-xs ink-secondary">
+                          <p className="text-[11.5px] ink-secondary">
                             {t.clubName}
                             {t.wonDate ? ` • ${t.wonDate}` : ""}
                           </p>
                           {t.notes && (
-                            <p className="text-xs ink-muted italic pt-0.5">
+                            <p className="text-[11.5px] ink-muted italic pt-0.5">
                               {t.notes}
                             </p>
                           )}
@@ -2071,14 +2071,14 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
             onSubmit={handleAddDiary}
             className="surface-card rounded-3xl p-5 space-y-4"
           >
-            <h2 className="text-base font-bold ink-primary flex items-center gap-2">
+            <h2 className="text-[13.5px] font-bold ink-primary flex items-center gap-2">
               <BookOpen className="w-4.5 h-4.5 text-accent" />
               Viết Dòng Nhật Ký Save Mới
             </h2>
 
             <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
               <div className="md:col-span-5">
-                <label className="block text-xs font-semibold ink-secondary mb-1">
+                <label className="block text-[11.5px] font-semibold ink-secondary mb-1">
                   Tiêu đề câu chuyện *
                 </label>
                 <input
@@ -2091,7 +2091,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
               </div>
 
               <div className="md:col-span-4">
-                <label className="block text-xs font-semibold ink-secondary mb-1">
+                <label className="block text-[11.5px] font-semibold ink-secondary mb-1">
                   Chuyên mục
                 </label>
                 <select
@@ -2110,7 +2110,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
               </div>
 
               <div className="md:col-span-3">
-                <label className="block text-xs font-semibold ink-secondary mb-1">
+                <label className="block text-[11.5px] font-semibold ink-secondary mb-1">
                   Ngày trong game
                 </label>
                 <input
@@ -2135,7 +2135,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
               <div className="md:col-span-3 flex items-end">
                 <button
                   type="submit"
-                  className="btn-primary w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-sm cursor-pointer"
+                  className="btn-primary w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-[12.5px] cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
                   Lưu nhật ký
@@ -2150,7 +2150,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
               <button
                 type="button"
                 onClick={() => setDiaryFilter("all")}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer ${
+                className={`px-3 py-1.5 rounded-xl text-[11.5px] font-semibold cursor-pointer ${
                   diaryFilter === "all"
                     ? "bg-accent text-[var(--accent-fg)]"
                     : "surface-card ink-secondary hover:ink-primary"
@@ -2168,7 +2168,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                     key={cat.id}
                     type="button"
                     onClick={() => setDiaryFilter(cat.id)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-xl text-[11.5px] font-semibold cursor-pointer ${
                       active
                         ? "bg-accent text-[var(--accent-fg)]"
                         : "surface-card ink-secondary hover:ink-primary"
@@ -2187,7 +2187,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                 value={diaryQuery}
                 onChange={(e) => setDiaryQuery(e.target.value)}
                 placeholder="Tìm trong nhật ký..."
-                className="w-full surface-card rounded-xl pl-9 pr-3 py-2 text-xs ink-primary placeholder:ink-muted focus:outline-none"
+                className="w-full surface-card rounded-xl pl-9 pr-3 py-2 text-[11.5px] ink-primary placeholder:ink-muted focus:outline-none"
               />
             </div>
           </div>
@@ -2196,10 +2196,10 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
           {displayedDiary.length === 0 ? (
             <div className="surface-card rounded-3xl p-10 text-center space-y-2">
               <ScrollText className="w-8 h-8 ink-muted mx-auto" />
-              <h3 className="text-base font-bold ink-primary">
+              <h3 className="text-[13.5px] font-bold ink-primary">
                 Chưa có dòng nhật ký nào phù hợp
               </h3>
-              <p className="text-sm ink-secondary">
+              <p className="text-[12.5px] ink-secondary">
                 Lưu lại những trận ngược dòng kinh điển, thương vụ bom tấn và thế hệ vàng từ học viện.
               </p>
             </div>
@@ -2230,15 +2230,15 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                           >
                             {meta.label}
                           </span>
-                          <span className="text-xs font-semibold ink-muted tabular-nums">
+                          <span className="text-[11.5px] font-semibold ink-muted tabular-nums">
                             {entry.gameDate || "Chưa rõ ngày"}
                           </span>
                         </div>
-                        <h4 className="text-sm font-bold ink-primary">
+                        <h4 className="text-[12.5px] font-bold ink-primary">
                           {entry.title}
                         </h4>
                         {entry.body && (
-                          <p className="text-sm ink-secondary whitespace-pre-line leading-relaxed">
+                          <p className="text-[12.5px] ink-secondary whitespace-pre-line leading-relaxed">
                             {entry.body}
                           </p>
                         )}
@@ -2269,11 +2269,11 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
           <div className="surface-card rounded-3xl p-5 space-y-3">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <h2 className="text-base font-bold ink-primary flex items-center gap-2">
+                <h2 className="text-[13.5px] font-bold ink-primary flex items-center gap-2">
                   <Flame className="w-4.5 h-4.5 text-amber-400" />
                   Tiến độ Chinh phục Thử thách Save
                 </h2>
-                <p className="text-xs ink-secondary mt-0.5">
+                <p className="text-[11.5px] ink-secondary mt-0.5">
                   Hoàn thành{" "}
                   <strong className="ink-primary tabular-nums">
                     {metrics.challengesCompleted}/{metrics.challengesTotal}
@@ -2281,7 +2281,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                   cột mốc mục tiêu.
                 </p>
               </div>
-              <span className="text-2xl font-extrabold text-accent tabular-nums">
+              <span className="text-[19px] font-extrabold text-accent tabular-nums">
                 {metrics.challengeCompletionPct}%
               </span>
             </div>
@@ -2302,7 +2302,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
           {/* 1-Click Famous FM Challenge Templates */}
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold ink-primary flex items-center gap-2">
+              <h3 className="text-[12.5px] font-bold ink-primary flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-accent" />
                 Bộ Mẫu Thử Thách FM Kinh Điển (1-Click Nạp)
               </h3>
@@ -2342,10 +2342,10 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                           </span>
                         )}
                       </div>
-                      <h4 className="text-sm font-bold ink-primary">
+                      <h4 className="text-[12.5px] font-bold ink-primary">
                         {tpl.title}
                       </h4>
-                      <p className="text-xs ink-secondary leading-relaxed">
+                      <p className="text-[11.5px] ink-secondary leading-relaxed">
                         {tpl.description}
                       </p>
                     </div>
@@ -2354,7 +2354,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                       onClick={() => handleLoadChallengeTemplate(tpl)}
                       className={`${
                         alreadyLoaded ? "btn-tonal" : "btn-primary"
-                      } w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer`}
+                      } w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-[11.5px] font-semibold cursor-pointer`}
                     >
                       <Plus className="w-3.5 h-3.5" />
                       {alreadyLoaded ? "Bổ sung cột mốc còn thiếu" : "Nạp thử thách"}
@@ -2370,7 +2370,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
             onSubmit={handleAddCustomChallenge}
             className="surface-card rounded-3xl p-5 space-y-3"
           >
-            <h3 className="text-sm font-bold ink-primary flex items-center gap-2">
+            <h3 className="text-[12.5px] font-bold ink-primary flex items-center gap-2">
               <Target className="w-4 h-4 text-accent" />
               Thêm Cột Mốc Thử Thách Tùy Chỉnh
             </h3>
@@ -2396,7 +2396,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
               <div className="md:col-span-3">
                 <button
                   type="submit"
-                  className="btn-primary w-full h-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm cursor-pointer"
+                  className="btn-primary w-full h-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-[12.5px] cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
                   Thêm mục tiêu
@@ -2409,10 +2409,10 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
           {saveChronicle.challenges.length === 0 ? (
             <div className="surface-card rounded-3xl p-8 text-center space-y-2">
               <Target className="w-8 h-8 ink-muted mx-auto" />
-              <h3 className="text-base font-bold ink-primary">
+              <h3 className="text-[13.5px] font-bold ink-primary">
                 Chưa có mục tiêu thử thách nào
               </h3>
-              <p className="text-sm ink-secondary">
+              <p className="text-[12.5px] ink-secondary">
                 Chọn 1-click nạp một thử thách FM kinh điển ở trên hoặc tự tạo mục tiêu riêng cho save này.
               </p>
             </div>
@@ -2442,7 +2442,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                     <div className="min-w-0 space-y-0.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <span
-                          className={`text-sm font-bold ${
+                          className={`text-[12.5px] font-bold ${
                             item.completed
                               ? "line-through ink-secondary"
                               : "ink-primary"
@@ -2457,7 +2457,7 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                         )}
                       </div>
                       {item.description && (
-                        <p className="text-xs ink-secondary">
+                        <p className="text-[11.5px] ink-secondary">
                           {item.description}
                         </p>
                       )}

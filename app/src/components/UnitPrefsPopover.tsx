@@ -33,16 +33,8 @@ const WEIGHT_OPTIONS: ReadonlyArray<{ value: WeightUnit; label: string }> = [
   { value: "lbs", label: "lbs" },
 ];
 
-export const UnitPrefsPopover: React.FC<UnitPrefsPopoverProps> = ({
-  wagePeriod,
-  onChangeWagePeriod,
-  heightUnit,
-  onChangeHeightUnit,
-  weightUnit,
-  onChangeWeightUnit,
-  autoSnapshotEnabled,
-  onToggleAutoSnapshot,
-}) => {
+export const UnitPrefsPopover: React.FC<UnitPrefsPopoverProps> = (props) => {
+  const { wagePeriod, heightUnit, weightUnit } = props;
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -100,123 +92,139 @@ export const UnitPrefsPopover: React.FC<UnitPrefsPopoverProps> = ({
           role="menu"
           className="animate-enter surface-modal absolute right-0 top-8 z-50 w-[272px] rounded-2xl p-3 space-y-3"
         >
-          {/* Wage Period Selector */}
-          <div className="space-y-1.5">
-            <div className="text-[10px] font-semibold uppercase tracking-wider ink-muted">
-              Đơn vị lương
-            </div>
-            <div className="surface-well grid grid-cols-3 p-1 rounded-xl gap-1">
-              {WAGE_OPTIONS.map((opt) => {
-                const selected = wagePeriod === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => onChangeWagePeriod(opt.value)}
-                    className={`h-8 rounded-lg px-1.5 text-[11px] font-semibold inline-flex flex-col items-center justify-center leading-tight transition cursor-pointer ${
-                      selected
-                        ? "surface-card text-accent font-bold"
-                        : "ink-secondary hover:text-[var(--ink-primary)]"
-                    }`}
-                  >
-                    <span>{opt.label}</span>
-                    <span className="text-[9.5px] opacity-75 font-mono-code">
-                      {opt.suffix}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Height & Weight Unit Selectors */}
-          <div className="grid grid-cols-2 gap-2">
-            <div className="space-y-1.5">
-              <div className="text-[10px] font-semibold uppercase tracking-wider ink-muted">
-                Chiều cao
-              </div>
-              <div className="surface-well grid grid-cols-2 p-1 rounded-xl gap-1">
-                {HEIGHT_OPTIONS.map((opt) => {
-                  const selected = heightUnit === opt.value;
-                  return (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      onClick={() => onChangeHeightUnit(opt.value)}
-                      className={`h-7 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
-                        selected
-                          ? "surface-card text-accent font-bold"
-                          : "ink-secondary hover:text-[var(--ink-primary)]"
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="text-[10px] font-semibold uppercase tracking-wider ink-muted">
-                Cân nặng
-              </div>
-              <div className="surface-well grid grid-cols-2 p-1 rounded-xl gap-1">
-                {WEIGHT_OPTIONS.map((opt) => {
-                  const selected = weightUnit === opt.value;
-                  return (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      onClick={() => onChangeWeightUnit(opt.value)}
-                      className={`h-7 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
-                        selected
-                          ? "surface-card text-accent font-bold"
-                          : "ink-secondary hover:text-[var(--ink-primary)]"
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-
-          {/* Monthly Auto Squad Snapshot Toggle */}
-          <div className="surface-elevated rounded-xl px-2.5 py-2 flex items-center justify-between gap-2.5">
-            <div className="flex items-start gap-2 min-w-0">
-              <CalendarClock className="w-3.5 h-3.5 text-accent shrink-0 mt-0.5" />
-              <div className="min-w-0">
-                <div className="text-[11.5px] font-semibold ink-primary leading-snug">
-                  Tự động chụp Tăng trưởng hàng tháng
-                </div>
-                <div className="text-[10px] ink-muted leading-snug mt-0.5">
-                  Tự lưu CA/PA toàn đội khi sang tháng mới
-                </div>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              role="switch"
-              aria-checked={autoSnapshotEnabled}
-              aria-label="Tự động chụp Tăng trưởng hàng tháng"
-              onClick={() => onToggleAutoSnapshot(!autoSnapshotEnabled)}
-              className={`relative w-9 h-5 rounded-full transition-colors shrink-0 cursor-pointer ${
-                autoSnapshotEnabled ? "bg-accent" : "surface-well"
-              }`}
-            >
-              <span
-                className={`block w-3.5 h-3.5 rounded-full bg-white shadow-sm transition-transform duration-150 ${
-                  autoSnapshotEnabled ? "translate-x-[19px]" : "translate-x-[3px]"
-                }`}
-              />
-            </button>
-          </div>
+          <UnitPrefsPanel {...props} />
         </div>
       )}
     </div>
   );
 };
+
+/** Unit & snapshot settings, shared by the popover and the titlebar menu. */
+export const UnitPrefsPanel: React.FC<UnitPrefsPopoverProps> = ({
+  wagePeriod,
+  onChangeWagePeriod,
+  heightUnit,
+  onChangeHeightUnit,
+  weightUnit,
+  onChangeWeightUnit,
+  autoSnapshotEnabled,
+  onToggleAutoSnapshot,
+}) => (
+  <div className="space-y-3">
+      {/* Wage Period Selector */}
+      <div className="space-y-1.5">
+        <div className="text-[10px] font-semibold uppercase tracking-wider ink-muted">
+          Đơn vị lương
+        </div>
+        <div className="surface-well grid grid-cols-3 p-1 rounded-xl gap-1">
+          {WAGE_OPTIONS.map((opt) => {
+            const selected = wagePeriod === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => onChangeWagePeriod(opt.value)}
+                className={`h-8 rounded-lg px-1.5 text-[11px] font-semibold inline-flex flex-col items-center justify-center leading-tight transition cursor-pointer ${
+                  selected
+                    ? "surface-card text-accent font-bold"
+                    : "ink-secondary hover:text-[var(--ink-primary)]"
+                }`}
+              >
+                <span>{opt.label}</span>
+                <span className="text-[9.5px] opacity-75 font-mono-code">
+                  {opt.suffix}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Height & Weight Unit Selectors */}
+      <div className="grid grid-cols-2 gap-2">
+        <div className="space-y-1.5">
+          <div className="text-[10px] font-semibold uppercase tracking-wider ink-muted">
+            Chiều cao
+          </div>
+          <div className="surface-well grid grid-cols-2 p-1 rounded-xl gap-1">
+            {HEIGHT_OPTIONS.map((opt) => {
+              const selected = heightUnit === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => onChangeHeightUnit(opt.value)}
+                  className={`h-7 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
+                    selected
+                      ? "surface-card text-accent font-bold"
+                      : "ink-secondary hover:text-[var(--ink-primary)]"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <div className="text-[10px] font-semibold uppercase tracking-wider ink-muted">
+            Cân nặng
+          </div>
+          <div className="surface-well grid grid-cols-2 p-1 rounded-xl gap-1">
+            {WEIGHT_OPTIONS.map((opt) => {
+              const selected = weightUnit === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => onChangeWeightUnit(opt.value)}
+                  className={`h-7 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
+                    selected
+                      ? "surface-card text-accent font-bold"
+                      : "ink-secondary hover:text-[var(--ink-primary)]"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* Monthly Auto Squad Snapshot Toggle */}
+      <div className="surface-elevated rounded-xl px-2.5 py-2 flex items-center justify-between gap-2.5">
+        <div className="flex items-start gap-2 min-w-0">
+          <CalendarClock className="w-3.5 h-3.5 text-accent shrink-0 mt-0.5" />
+          <div className="min-w-0">
+            <div className="text-[11.5px] font-semibold ink-primary leading-snug">
+              Tự động chụp Tăng trưởng hàng tháng
+            </div>
+            <div className="text-[10px] ink-muted leading-snug mt-0.5">
+              Tự lưu CA/PA toàn đội khi sang tháng mới
+            </div>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={autoSnapshotEnabled}
+          aria-label="Tự động chụp Tăng trưởng hàng tháng"
+          onClick={() => onToggleAutoSnapshot(!autoSnapshotEnabled)}
+          className={`relative w-9 h-5 rounded-full transition-colors shrink-0 cursor-pointer ${
+            autoSnapshotEnabled ? "bg-accent" : "surface-well"
+          }`}
+        >
+          <span
+            className={`block w-3.5 h-3.5 rounded-full bg-white shadow-sm transition-transform duration-150 ${
+              autoSnapshotEnabled ? "translate-x-[19px]" : "translate-x-[3px]"
+            }`}
+          />
+        </button>
+      </div>
+  </div>
+);
 
 export default UnitPrefsPopover;

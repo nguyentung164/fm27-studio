@@ -299,6 +299,63 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
   const selectedKeySignatureRef = useRef<string | null>(null);
   const tablesRef = useRef(tables);
   tablesRef.current = tables;
+
+  // Fit the master/detail panes to the visible height of the scrolling <main>
+  // (desktop two-column layout only; stacked layout keeps natural height).
+  const fitGridRef = useRef<HTMLDivElement | null>(null);
+  const [fitHeight, setFitHeight] = useState<number | null>(null);
+  const hasTables = tables.length > 0;
+  useEffect(() => {
+    if (!hasTables || typeof window === "undefined") return;
+    const grid = fitGridRef.current;
+    if (!grid) return;
+    const scroller = grid.closest("main") as HTMLElement | null;
+    const mq = window.matchMedia("(min-width: 1024px)");
+    let raf = 0;
+    const measure = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        if (!mq.matches) {
+          setFitHeight(null);
+          return;
+        }
+        const gridRect = grid.getBoundingClientRect();
+        let available: number;
+        if (scroller) {
+          const sRect = scroller.getBoundingClientRect();
+          const padBottom =
+            parseFloat(window.getComputedStyle(scroller).paddingBottom) || 0;
+          const topInContent = gridRect.top - sRect.top + scroller.scrollTop;
+          available = scroller.clientHeight - topInContent - padBottom;
+        } else {
+          available = window.innerHeight - (gridRect.top + window.scrollY) - 16;
+        }
+        const next = Math.max(460, Math.floor(available));
+        setFitHeight((prev) => (prev === next ? prev : next));
+      });
+    };
+    measure();
+    // Re-measure after the view's enter animation (transform) settles.
+    const settleTimer = window.setTimeout(measure, 400);
+    window.addEventListener("resize", measure);
+    mq.addEventListener?.("change", measure);
+    const ro =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    if (ro) {
+      if (scroller) ro.observe(scroller);
+      // Content above the grid (e.g. hero card) changing size shifts its top;
+      // re-measuring after our own height change is idempotent (same top).
+      const content = scroller?.firstElementChild;
+      if (content) ro.observe(content);
+    }
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(settleTimer);
+      window.removeEventListener("resize", measure);
+      mq.removeEventListener?.("change", measure);
+      ro?.disconnect();
+    };
+  }, [hasTables]);
   const tableDetailsRef = useRef(tableDetails);
   tableDetailsRef.current = tableDetails;
   const onLoadTableRef = useRef(onLoadTable);
@@ -1905,11 +1962,21 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
 
   return (
     <div className="space-y-2.5 animate-enter min-w-0">
-      <div className="grid grid-cols-1 lg:grid-cols-[224px_minmax(0,1fr)] gap-2.5 items-start">
+      <div
+        ref={fitGridRef}
+        style={fitHeight != null ? { height: fitHeight } : undefined}
+        className={`grid grid-cols-1 lg:grid-cols-[224px_minmax(0,1fr)] gap-2.5 ${
+          fitHeight != null ? "items-stretch" : "items-start"
+        }`}
+      >
         {/* ===============================================================
             LEFT MASTER LIST: COMPACT TABLE SWITCHER
            =============================================================== */}
-        <aside className="surface-card rounded-xl p-3 space-y-2 min-w-0">
+        <aside
+          className={`surface-card rounded-xl p-3 space-y-2 min-w-0 ${
+            fitHeight != null ? "flex flex-col min-h-0" : ""
+          }`}
+        >
           <div className="flex items-center justify-between px-0.5">
             <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider ink-secondary">
               <Table2 className="w-3.5 h-3.5 text-accent" />
@@ -1943,7 +2010,11 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
             </div>
           )}
 
-          <div className="space-y-0.5 max-h-[540px] overflow-y-auto pr-0.5">
+          <div
+            className={`space-y-0.5 overflow-y-auto pr-0.5 ${
+              fitHeight != null ? "flex-1 min-h-0" : "max-h-[540px]"
+            }`}
+          >
             {filteredTables.length === 0 ? (
               <div className="py-5 text-center text-[11px] ink-muted">
                 Không tìm thấy bảng phù hợp
@@ -2021,7 +2092,11 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
         {/* ===============================================================
             RIGHT DETAIL STAGE: COMPACT TOOLBAR + STANDARD DATA TABLE
            =============================================================== */}
-        <section className="surface-card rounded-xl overflow-hidden min-w-0">
+        <section
+          className={`surface-card rounded-xl overflow-hidden min-w-0 ${
+            fitHeight != null ? "flex flex-col min-h-0" : ""
+          }`}
+        >
           {effectiveTable && (
             <div className="px-3.5 py-2.5 space-y-2">
               {/* Header Toolbar */}
@@ -2407,7 +2482,13 @@ export const DynamicTablesPanel: React.FC<DynamicTablesPanelProps> = ({
                 )}
             </div>
           ) : activeDetail ? (
-            <div className="overflow-x-auto">
+            <div
+              className={
+                fitHeight != null
+                  ? "flex-1 min-h-0 overflow-auto"
+                  : "overflow-x-auto"
+              }
+            >
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="surface-elevated text-[10.5px] font-semibold uppercase tracking-[0.04em] ink-muted">

@@ -15,6 +15,7 @@ import {
 } from "./entityActionDefs";
 
 export interface EntityExtendedActionsMenuProps {
+  embedded?: boolean;
   moreMenuRef: React.RefObject<HTMLDivElement | null>;
   connected: boolean;
   dark: boolean;
@@ -32,6 +33,7 @@ export interface EntityExtendedActionsMenuProps {
 }
 
 export const EntityExtendedActionsMenu: React.FC<EntityExtendedActionsMenuProps> = ({
+  embedded = false,
   moreMenuRef,
   connected,
   dark,
@@ -77,20 +79,26 @@ export const EntityExtendedActionsMenu: React.FC<EntityExtendedActionsMenuProps>
         disabled={!connected}
         title={!connected ? "Chưa kết nối FM27" : "Lệnh mở rộng Native FM27"}
         aria-label="Lệnh mở rộng Native FM27"
-        aria-haspopup="menu"
+        aria-haspopup={embedded ? undefined : "menu"}
         aria-expanded={showMoreActions}
         onClick={onToggleOpen}
-        className={`w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer shrink-0 disabled:opacity-45 disabled:cursor-not-allowed ${
+        className={`rounded-lg flex items-center transition cursor-pointer shrink-0 disabled:opacity-45 disabled:cursor-not-allowed ${
+          embedded ? "w-full gap-2 px-2.5 py-1.5 text-left text-xs font-medium" : "w-7 h-7 justify-center"
+        } ${
           showMoreActions
             ? "bg-accent-soft text-accent font-semibold"
-            : "btn-tonal"
+            : embedded ? "row-interactive ink-primary" : "btn-tonal"
         }`}
       >
-        <MoreHorizontal className="w-3.5 h-3.5" />
+        <MoreHorizontal className={embedded ? "size-4 text-accent" : "w-3.5 h-3.5"} />
+        {embedded && "Lệnh FM27 mở rộng"}
       </button>
 
       {showMoreActions && connected && (
-        <div className="surface-modal absolute right-0 top-8.5 z-40 w-[372px] max-w-[calc(100vw-2rem)] max-h-[510px] flex flex-col rounded-2xl p-2 animate-enter">
+        <div className={embedded
+          ? "surface-well mt-1 rounded-lg p-1.5"
+          : "surface-modal absolute right-0 top-8.5 z-40 w-[372px] max-w-[calc(100vw-2rem)] max-h-[510px] flex flex-col rounded-2xl p-2 animate-enter"}
+        >
           {/* Header + Search + Group Filter Chips */}
           <div className="px-1.5 pt-0.5 pb-2 space-y-2 shrink-0">
             <div className="flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-wider ink-muted">

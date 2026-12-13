@@ -74,6 +74,7 @@ import type {
   SmartScoutResponse,
   SquadPlayer,
   StaffResponse,
+  CoachingAssignmentsResponse,
   StatusResponse,
   StorageHealthResponse,
   StoreItemsResponse,
@@ -91,6 +92,7 @@ import type {
   YouthBoostResponse,
   YouthIntakeInfo,
 } from "./types";
+import { applySquadRamOverlay, buildSquadRamReadEdits } from "./utils/squadRamOverlay";
 import { enrichEntity, enrichField } from "./utils/fieldMeta";
 import { validateSafeMoneyValue } from "./utils/appHelpers";
 import {
@@ -977,7 +979,15 @@ export const bridgeApi = {
       path
     );
     if (res.error) throw new Error(res.error);
-    return res.players ?? [];
+    const players = res.players ?? [];
+    // FM27 UI bindings stay stale after direct RAM writes; overlay live RAM values.
+    if (players.length === 0 || !bridgeHasRamDirectBatch()) return players;
+    try {
+      const ram = await bridgeApi.ramDirectBatch(buildSquadRamReadEdits(players));
+      return applySquadRamOverlay(players, ram.results ?? []);
+    } catch {
+      return players;
+    }
   },
 
   getTeams: async (): Promise<TeamsResponse> => {
@@ -998,6 +1008,19 @@ export const bridgeApi = {
       count: res.count ?? staff.length,
       staff,
     };
+  },
+
+  getCoachingAssignments: (clubUid: number) =>
+    fetchJson<CoachingAssignmentsResponse>(`/api/training/coaches?clubUid=${clubUid}`),
+
+  /** Assigns or unassigns one coach for one FM27 training category (catg 0–8). */
+  setCoachAssignment: async (coachRefKey: string, catg: number, assign: boolean) => {
+    if (clientReadOnlyMode) return { ok: false, error: READ_ONLY_BLOCK_ERROR };
+    return fetchJson<{ ok: boolean; error?: string }>("/api/training/coach-assign", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ coachRefKey, catg: String(catg), assign: assign ? "true" : "false" }),
+    });
   },
 
   getNations: async (): Promise<NationsResponse> => {

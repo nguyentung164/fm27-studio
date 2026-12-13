@@ -2765,7 +2765,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           onSelectPlayer={onOpenPlayer}
           compact
           collapsible
-          defaultCollapsed={false}
+          defaultCollapsed
         />
       )}
 

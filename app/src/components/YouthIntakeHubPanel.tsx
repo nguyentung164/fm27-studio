@@ -22,14 +22,22 @@ import {
   isValidIsoDate,
 } from "../utils/fieldMeta";
 import {
+  compareIntakeWindows,
   evaluateIntakeCalendar,
   formatIntakeWindowRange,
   rankNewgenProspects,
   YOUTH_INTAKE_REGIONS,
+  type IntakeCalendarSortKey,
   type NewgenProspectTier,
   type YouthIntakeRegion,
   type YouthRatingTier,
 } from "../utils/youthIntakeCalendar";
+import {
+  compareBySortRules,
+  usePersistedMultiSort,
+  type SortRule,
+} from "../utils/tableSort";
+import { SortHeaderIndicator } from "./MultiSortBar";
 
 export interface YouthIntakeHubPanelProps {
   dark: boolean;
@@ -54,6 +62,23 @@ const BOOST_AGE_OPTIONS = [17, 18, 19, 21] as const;
 const RADAR_MAX_AGE_OPTIONS = [17, 18, 19, 21] as const;
 const RADAR_MIN_PA_OPTIONS = [130, 150, 165, 180] as const;
 const MAX_RADAR_DISPLAY_ROWS = 120;
+
+const INTAKE_SORT_KEYS: readonly IntakeCalendarSortKey[] = [
+  "nation",
+  "region",
+  "tier",
+  "window",
+  "daysAway",
+];
+const INTAKE_DEFAULT_SORT: readonly SortRule<IntakeCalendarSortKey>[] = [
+  { key: "daysAway", dir: "asc" },
+];
+const INTAKE_ASC_KEYS: readonly IntakeCalendarSortKey[] = [
+  "nation",
+  "region",
+  "window",
+  "daysAway",
+];
 
 const TIER_LABEL: Readonly<Record<NewgenProspectTier, string>> = {
   generational: "Thế hệ vàng",
@@ -264,6 +289,56 @@ export const YouthIntakeHubPanel: React.FC<YouthIntakeHubPanelProps> = ({
       return true;
     });
   }, [evaluatedCalendar, regionFilter, statusFilter]);
+
+  const intakeSort = usePersistedMultiSort<IntakeCalendarSortKey>({
+    storageKey: "fm27.youthIntake.calendar.sort",
+    validKeys: INTAKE_SORT_KEYS,
+    defaultRules: INTAKE_DEFAULT_SORT,
+    defaultAscKeys: INTAKE_ASC_KEYS,
+  });
+
+  const sortedCalendar = useMemo(
+    () =>
+      [...filteredCalendar].sort((a, b) =>
+        compareBySortRules(a, b, intakeSort.rules, compareIntakeWindows, (x, y) =>
+          x.nation.localeCompare(y.nation, "vi")
+        )
+      ),
+    [filteredCalendar, intakeSort.rules]
+  );
+
+  const renderIntakeSortTh = (
+    key: IntakeCalendarSortKey,
+    label: string,
+    className = ""
+  ) => {
+    const idx = intakeSort.getRuleIndex(key);
+    const rule = intakeSort.getRule(key);
+    return (
+      <th
+        className={`sticky top-0 z-[1] surface-elevated py-2 px-2 select-none ${className}`}
+        aria-sort={
+          idx < 0 ? "none" : rule?.dir === "asc" ? "ascending" : "descending"
+        }
+      >
+        <button
+          type="button"
+          onClick={(e) => intakeSort.onHeaderClick(key, e)}
+          title="Nhấn để sắp xếp · Shift+Click để sắp xếp nhiều cột"
+          className={`group/sort inline-flex items-center gap-1 cursor-pointer uppercase tracking-wider hover:text-[var(--ink-primary)] transition ${
+            idx >= 0 ? "text-accent" : ""
+          }`}
+        >
+          <span>{label}</span>
+          <SortHeaderIndicator
+            ruleIndex={idx}
+            dir={rule?.dir}
+            showOrderNumber={intakeSort.rules.length > 1}
+          />
+        </button>
+      </th>
+    );
+  };
 
   // ---- Section 3: Scanned Newgen / Wonderkid Radar ----
   const [radarMaxAge, setRadarMaxAge] = useState<number>(21);
@@ -695,7 +770,7 @@ export const YouthIntakeHubPanel: React.FC<YouthIntakeHubPanelProps> = ({
           })}
         </div>
 
-        {/* Nation Cards Grid */}
+        {/* Nation Intake Table (sortable) */}
         {filteredCalendar.length === 0 ? (
           <div className="surface-well rounded-xl px-4 py-6 text-center space-y-2">
             <div className="text-[12.5px] font-semibold ink-secondary">
@@ -713,76 +788,100 @@ export const YouthIntakeHubPanel: React.FC<YouthIntakeHubPanelProps> = ({
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
-            {filteredCalendar.map((item) => {
-              const isActive = item.status === "active";
-              const isUpcoming = item.status === "upcoming";
-              return (
-                <div
-                  key={`${item.englishName}_${item.startMonth}_${item.startDay}`}
-                  className={`rounded-xl p-3 flex flex-col justify-between gap-2.5 transition-colors ${
-                    isActive ? "surface-elevated" : "surface-well"
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-[13px] font-bold ink-primary truncate">
-                          {item.nation}
-                        </span>
-                        <span
-                          className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold ${getYouthRatingTierClass(
-                            item.youthRatingTier,
-                            dark
-                          )}`}
-                          title={`Đánh giá chất lượng lò đào tạo quốc gia hạng ${item.youthRatingTier}`}
-                        >
-                          Hạng {item.youthRatingTier}
-                        </span>
-                      </div>
-                      <div className="text-[11px] ink-muted mt-0.5 truncate">
-                        {item.englishName} · {item.region}
-                      </div>
-                    </div>
-
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold tabular-nums shrink-0 ${
-                        isActive
-                          ? "bg-accent-soft text-accent"
-                          : isUpcoming
-                          ? dark
-                            ? "bg-amber-500/18 text-amber-300"
-                            : "bg-amber-500/16 text-amber-800"
-                          : "surface-elevated ink-muted"
-                      }`}
-                    >
-                      {isActive ? "Đang ra lò" : `Còn ${item.daysAway} ngày`}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold tabular-nums ink-secondary">
-                      {formatIntakeWindowRange(item)}
-                    </span>
-
-                    <button
-                      type="button"
-                      disabled={!onQuickScanNewgens || !connected}
-                      onClick={() => onQuickScanNewgens?.(item.englishName)}
-                      title={
-                        !connected
-                          ? "Kết nối FM27 để quét Newgen"
-                          : `Quét nhanh Newgen tại ${item.nation} (${item.englishName})`
-                      }
-                      className="btn-tonal inline-flex items-center gap-1 h-7 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
-                    >
-                      <Search className="w-3 h-3 text-accent" />
-                      <span>Quét Newgen nước này</span>
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+          <div className="surface-well rounded-xl overflow-hidden">
+            <div className="overflow-auto max-h-[560px]">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="text-[10.5px] font-bold ink-muted">
+                    {renderIntakeSortTh("nation", "Quốc gia", "pl-3")}
+                    {renderIntakeSortTh("region", "Khu vực")}
+                    {renderIntakeSortTh("tier", "Hạng", "w-20")}
+                    {renderIntakeSortTh("window", "Thời gian", "w-32")}
+                    {renderIntakeSortTh("daysAway", "Còn lại", "w-32")}
+                    <th className="sticky top-0 z-[1] surface-elevated py-2 pl-2 pr-3 text-right uppercase tracking-wider w-40">
+                      Thao tác
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sortedCalendar.map((item) => {
+                    const isActive = item.status === "active";
+                    const isUpcoming = item.status === "upcoming";
+                    return (
+                      <tr
+                        key={`${item.englishName}_${item.startMonth}_${item.startDay}`}
+                        className={`row-zebra text-[12px] ${
+                          isActive ? "bg-accent-soft" : ""
+                        }`}
+                      >
+                        <td className="py-1.5 pl-3 pr-2 min-w-0">
+                          <div className="font-bold ink-primary truncate">
+                            {item.nation}
+                          </div>
+                          {item.englishName !== item.nation && (
+                            <div className="text-[10.5px] ink-muted truncate">
+                              {item.englishName}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-1.5 px-2 ink-secondary whitespace-nowrap">
+                          {item.region}
+                        </td>
+                        <td className="py-1.5 px-2">
+                          <span
+                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold whitespace-nowrap ${getYouthRatingTierClass(
+                              item.youthRatingTier,
+                              dark
+                            )}`}
+                            title={`Đánh giá chất lượng lò đào tạo quốc gia hạng ${item.youthRatingTier}`}
+                          >
+                            Hạng {item.youthRatingTier}
+                          </span>
+                        </td>
+                        <td className="py-1.5 px-2 font-semibold tabular-nums ink-secondary whitespace-nowrap">
+                          {formatIntakeWindowRange(item)}
+                        </td>
+                        <td className="py-1.5 px-2">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold tabular-nums whitespace-nowrap ${
+                              isActive
+                                ? "bg-accent-soft text-accent"
+                                : isUpcoming
+                                ? dark
+                                  ? "bg-amber-500/18 text-amber-300"
+                                  : "bg-amber-500/16 text-amber-800"
+                                : "surface-elevated ink-muted"
+                            }`}
+                          >
+                            {isActive
+                              ? "Đang ra lò"
+                              : `Còn ${item.daysAway} ngày`}
+                          </span>
+                        </td>
+                        <td className="py-1.5 pl-2 pr-3 text-right">
+                          <button
+                            type="button"
+                            disabled={!onQuickScanNewgens || !connected}
+                            onClick={() =>
+                              onQuickScanNewgens?.(item.englishName)
+                            }
+                            title={
+                              !connected
+                                ? "Kết nối FM27 để quét Newgen"
+                                : `Quét nhanh Newgen tại ${item.nation} (${item.englishName})`
+                            }
+                            className="btn-tonal inline-flex items-center gap-1 h-7 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
+                          >
+                            <Search className="w-3 h-3 text-accent" />
+                            <span>Quét Newgen</span>
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
       </section>

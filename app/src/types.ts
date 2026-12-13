@@ -249,6 +249,25 @@ export interface StaffResponse {
   error?: string;
 }
 
+export interface CoachingAssignmentsResponse {
+  ok: boolean;
+  clubUid?: number;
+  /** Coaches FM27 lists in the team's coach assignment table. */
+  assignableCoachUids?: number[];
+  categories?: Array<{
+    id: string;
+    /** FM27's category code for EventFmx(Un)AssignCoach. */
+    catg?: number;
+    /** Lead coach rating on FM27's 0–20 scale (4 points per star). */
+    rating?: number | null;
+    stars: number | null;
+    workload: "light" | "average" | "heavy" | "very_heavy" | null;
+    /** Coaches FM27 currently assigns to this category. */
+    coachUids?: number[];
+  }>;
+  error?: string;
+}
+
 export interface NationEntry {
   dbIndex: number;
   uid: number;
@@ -1804,6 +1823,7 @@ export interface RamNationClubsResponse {
 
 export interface RamPersonContractSnapshot {
   contractKind?: string;
+  clubName?: string;
   clubUid?: number;
   clubDbIndex?: number;
   clubRefKey?: string;
