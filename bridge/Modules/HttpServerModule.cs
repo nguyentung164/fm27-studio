@@ -701,7 +701,7 @@ namespace FM27StudioBridge
                 });
 
                 string resp;
-                int waitTimeoutMs = path == "/api/bulk/add-language" ? 90000 : 30000;
+                int waitTimeoutMs = (path == "/api/bulk/add-language" || path == "/api/training/pro/action") ? 90000 : 30000;
                 if (tcs.Task.Wait(waitTimeoutMs))
                 {
                     resp = tcs.Task.Result;

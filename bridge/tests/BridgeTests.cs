@@ -187,7 +187,7 @@ namespace BridgeTests
 
         private static void TestPluginVersionAndCapabilities()
         {
-            Equal("7.3.1", Plugin.BridgeVersion, "Plugin.BridgeVersion is 7.3.1");
+            Equal("7.3.2", Plugin.BridgeVersion, "Plugin.BridgeVersion is 7.3.2");
             Check(Plugin.BridgeCapabilities.Contains("ram_injuries"), "Capabilities include ram_injuries");
             Check(Plugin.BridgeCapabilities.Contains("ram_club_finances"), "Capabilities include ram_club_finances");
             Check(Plugin.BridgeCapabilities.Contains("ram_person_intel"), "Capabilities include ram_person_intel");
@@ -6378,6 +6378,38 @@ namespace BridgeTests
             Equal(25, PortalInboxHelper.ClampInboxLimit(25), "ClampInboxLimit preserves DefaultInboxLimit=25");
             Equal(50, PortalInboxHelper.ClampInboxLimit(50), "ClampInboxLimit supports up to MaxInboxLimit=50");
             Equal(50, PortalInboxHelper.ClampInboxLimit(99), "ClampInboxLimit clamps above MaxInboxLimit to 50");
+
+            // [v7.3.2] TrainingProHelper — automated native ConversationEditSession option selector (Bulk Praise / Warn)
+            var praiseTurn0 = new List<TrainingProHelper.TrainingTalkOption>
+            {
+                new TrainingProHelper.TrainingTalkOption { GroupTitle = "Cấp độ Huấn luyện", Text = "Tôi thật sự hài lòng với những nỗ lực...", EventId = 34, ResponseValue = 1751 },
+                new TrainingProHelper.TrainingTalkOption { GroupTitle = "Cấp độ Huấn luyện", Text = "Bạn đã tập luyện rất tốt trong thời gian gần đây, hãy tiếp tục nhé!", EventId = 34, ResponseValue = 1750 }
+            };
+            Equal(1, TrainingProHelper.SelectTrainingTalkOption(praiseTurn0, 0, true), "Praise Turn 0 prefers primary training praise option 1750");
+
+            var warnTurn0 = new List<TrainingProHelper.TrainingTalkOption>
+            {
+                new TrainingProHelper.TrainingTalkOption { GroupTitle = "Cấp độ Huấn luyện", Text = "Tôi khá thất vọng vì bạn đã không phát triển tốt...", EventId = 34, ResponseValue = 1251 },
+                new TrainingProHelper.TrainingTalkOption { GroupTitle = "Cấp độ Huấn luyện", Text = "Tôi rất thất vọng với phong độ tập luyện gần đây của bạn.", EventId = 34, ResponseValue = 1250 }
+            };
+            Equal(1, TrainingProHelper.SelectTrainingTalkOption(warnTurn0, 0, false), "Warn Turn 0 prefers primary training warn option 1250");
+
+            var warnTurn1Trap = new List<TrainingProHelper.TrainingTalkOption>
+            {
+                new TrainingProHelper.TrainingTalkOption { GroupTitle = "Đề xuất mục tiêu", Text = "Tôi nghĩ đặt một mục tiêu cho bạn là ý tưởng tốt...", EventId = 34, ResponseValue = 1686 },
+                new TrainingProHelper.TrainingTalkOption { GroupTitle = "Đồng ý", Text = "Tôi rất vui vì cậu hiểu, hãy tiếp tục làm việc chăm chỉ để cải thiện.", EventId = 34, ResponseValue = 1699 }
+            };
+            Check(TrainingProHelper.IsTargetOrPromiseTalkOption(warnTurn1Trap[0]), "Option 1686 / Đề xuất mục tiêu is flagged as Target/Promise trap");
+            Check(!TrainingProHelper.IsTargetOrPromiseTalkOption(warnTurn1Trap[1]), "Option 1699 / Đồng ý is NOT flagged as Target/Promise trap");
+            Equal(1, TrainingProHelper.SelectTrainingTalkOption(warnTurn1Trap, 1, false), "Warn Turn 1 strictly skips Đề xuất mục tiêu (1686) and picks Đồng ý (1699)");
+
+            var exitTurn = new List<TrainingProHelper.TrainingTalkOption>
+            {
+                new TrainingProHelper.TrainingTalkOption { GroupTitle = "Đồng ý", Text = "Tiếp tục nói thêm", EventId = 34, ResponseValue = 1699 },
+                new TrainingProHelper.TrainingTalkOption { Text = "Kết thúc trò chuyện", EventId = 31, ResponseValue = -1, IsExit = true }
+            };
+            Check(TrainingProHelper.IsExitTalkOption(exitTurn[1]), "Event 31 / Kết thúc trò chuyện is detected as exit option");
+            Equal(1, TrainingProHelper.SelectTrainingTalkOption(exitTurn, 1, true), "Turn >= 1 immediately prefers Exit / End Conversation over follow-up replies");
         }
     }
 }

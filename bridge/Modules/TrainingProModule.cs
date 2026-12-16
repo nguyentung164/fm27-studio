@@ -461,6 +461,156 @@ namespace FM27StudioBridge
             return result;
         }
 
+        internal sealed class TrainingTalkOption
+        {
+            public string Text = "";
+            public string GroupTitle = "";
+            public uint EventId;
+            public long ResponseId = -1;
+            public long ResponseValue = -1;
+            public bool IsExit;
+            public TypedValue RawResponseIdTv;
+            public TypedValue RawResponseValueTv;
+            public TypedValue RawBuQpTv;
+        }
+
+        private static readonly string[] TalkTargetAvoidKeywords = new[]
+        {
+            "đề xuất mục tiêu", "de xuat muc tieu", "đặt một mục tiêu", "dat mot muc tieu",
+            "đặt mục tiêu", "dat muc tieu", "mục tiêu", "muc tieu",
+            "propose target", "set a target", "set target", "player target",
+            "lời hứa", "loi hua", "promise"
+        };
+
+        private static readonly string[] TalkExitKeywords = new[]
+        {
+            "kết thúc trò chuyện", "ket thuc tro chuyen", "kết thúc cuộc trò chuyện",
+            "end conversation", "end chat", "leave conversation", "finish conversation"
+        };
+
+        private static readonly string[] TalkFollowupPreferKeywords = new[]
+        {
+            "đồng ý", "dong y", "rất vui vì", "rat vui vi", "cậu hiểu", "cau hieu",
+            "bạn hiểu", "ban hieu", "tiếp tục", "tiep tuc", "tốt lắm", "tot lam",
+            "cảm ơn", "cam on", "được rồi", "duoc roi", "bỏ qua", "bo qua",
+            "agree", "glad", "pleased", "keep working", "understood", "fair enough",
+            "leave it", "move on", "alright", "fine", "great"
+        };
+
+        private static readonly string[] TalkPraiseOpenKeywords = new[]
+        {
+            "tập luyện rất tốt", "tap luyen rat tot", "hài lòng", "hai long",
+            "tập luyện", "tap luyen", "làm tốt lắm", "lam tot lam",
+            "training well", "pleased", "impressed", "delighted", "effort"
+        };
+
+        private static readonly string[] TalkWarnOpenKeywords = new[]
+        {
+            "thất vọng", "that vong", "phong độ tập luyện", "phong do tap luyen",
+            "chưa phát triển", "chua phat trien", "không phát triển", "khong phat trien",
+            "disappointed", "standards", "training", "effort", "improve"
+        };
+
+        private static bool TalkMatchesAny(string text, string[] keywords)
+        {
+            if (string.IsNullOrEmpty(text) || keywords == null) return false;
+            string lower = text.ToLowerInvariant();
+            for (int i = 0; i < keywords.Length; i++)
+            {
+                if (lower.IndexOf(keywords[i], StringComparison.Ordinal) >= 0)
+                    return true;
+            }
+            return false;
+        }
+
+        public static bool IsTargetOrPromiseTalkOption(TrainingTalkOption opt)
+        {
+            if (opt == null) return false;
+            if (opt.ResponseValue == 1686L) return true;
+            string combined = ((opt.GroupTitle ?? "") + " " + (opt.Text ?? "")).Trim();
+            return TalkMatchesAny(combined, TalkTargetAvoidKeywords);
+        }
+
+        public static bool IsExitTalkOption(TrainingTalkOption opt)
+        {
+            if (opt == null) return false;
+            if (opt.IsExit || opt.EventId == (uint)InteropEventIDs.EventFmxClearChanges)
+                return true;
+            string combined = ((opt.GroupTitle ?? "") + " " + (opt.Text ?? "")).Trim();
+            return TalkMatchesAny(combined, TalkExitKeywords);
+        }
+
+        /// <summary>
+        /// Deterministically picks the safest native dialogue option for automated training praise/warn:
+        /// - Turn 0: picks the primary training praise (1750/1751) or criticism (1250/1251) statement.
+        /// - Turn >= 1: immediately picks Exit/End Conversation (event 31) if available; otherwise picks
+        ///   a constructive closing/agreement follow-up (e.g. 1699) while strictly avoiding Target/Promise traps (1686).
+        /// </summary>
+        public static int SelectTrainingTalkOption(IReadOnlyList<TrainingTalkOption> options, int turnIndex, bool isPraise)
+        {
+            if (options == null || options.Count == 0) return -1;
+
+            if (turnIndex <= 0)
+            {
+                long prefPrimary = isPraise ? 1750L : 1250L;
+                long prefSecondary = isPraise ? 1751L : 1251L;
+                for (int i = 0; i < options.Count; i++)
+                {
+                    if (!IsExitTalkOption(options[i]) && options[i].ResponseValue == prefPrimary)
+                        return i;
+                }
+                for (int i = 0; i < options.Count; i++)
+                {
+                    if (!IsExitTalkOption(options[i]) && options[i].ResponseValue == prefSecondary)
+                        return i;
+                }
+
+                string[] openKws = isPraise ? TalkPraiseOpenKeywords : TalkWarnOpenKeywords;
+                for (int i = 0; i < options.Count; i++)
+                {
+                    var o = options[i];
+                    if (IsExitTalkOption(o) || IsTargetOrPromiseTalkOption(o)) continue;
+                    if (TalkMatchesAny((o.GroupTitle ?? "") + " " + (o.Text ?? ""), openKws))
+                        return i;
+                }
+
+                for (int i = 0; i < options.Count; i++)
+                {
+                    var o = options[i];
+                    if (!IsExitTalkOption(o) && !IsTargetOrPromiseTalkOption(o))
+                        return i;
+                }
+                return -1;
+            }
+
+            // Turn >= 1: finish conversation cleanly if an exit action exists
+            for (int i = 0; i < options.Count; i++)
+            {
+                if (IsExitTalkOption(options[i]))
+                    return i;
+            }
+
+            // Prefer explicit "Agree / Keep working" follow-up (1699) and never pick Set Target / Promise (1686)
+            for (int i = 0; i < options.Count; i++)
+            {
+                if (!IsTargetOrPromiseTalkOption(options[i]) && options[i].ResponseValue == 1699L)
+                    return i;
+            }
+            for (int i = 0; i < options.Count; i++)
+            {
+                var o = options[i];
+                if (IsTargetOrPromiseTalkOption(o)) continue;
+                if (TalkMatchesAny((o.GroupTitle ?? "") + " " + (o.Text ?? ""), TalkFollowupPreferKeywords))
+                    return i;
+            }
+            for (int i = 0; i < options.Count; i++)
+            {
+                if (!IsTargetOrPromiseTalkOption(options[i]))
+                    return i;
+            }
+            return -1;
+        }
+
         private static int ClampAttr20(int v)
         {
             if (v <= 0) return 0;
@@ -806,6 +956,11 @@ namespace FM27StudioBridge
                     if (refKeys.Count == 0)
                     {
                         finish($"{{\"ok\":false,\"op\":{MiniJson.Esc(op)},\"error\":\"Missing target player refKey(s)\"}}");
+                        return;
+                    }
+                    if (actionId == ActionID.PraisePlayerTrainingDevelopment || actionId == ActionID.WarnPlayerTrainingDevelopment)
+                    {
+                        TrainingProExecuteTalkBatch(actionId, op, refKeys, finish);
                         return;
                     }
                     DispatchCanonicalActionBatch(actionId, refKeys, finish);
@@ -1994,6 +2149,526 @@ namespace FM27StudioBridge
                 case 6: return "Chủ Nhật";
                 default: return $"Ngày #{MiniJson.Num(idx + 1)}";
             }
+        }
+
+        private sealed class TrainingTalkSingleResult
+        {
+            public string RefKey = "";
+            public string Status = "failed"; // "ok" | "skipped" | "failed"
+            public string Line = "";
+            public string Reply = "";
+            public string Reason = "";
+        }
+
+        private List<TrainingProHelper.TrainingTalkOption> TrainingProExtractTalkOptions(TypedValue actionsTv)
+        {
+            var result = new List<TrainingProHelper.TrainingTalkOption>();
+            var actDyn = actionsTv?.Get()?.TryCast<DynamicReference>();
+            if (actDyn == null) return result;
+
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            uint ccTitle = Cc("9hWl");
+            uint ccEnabled = Cc("0xDm");
+            uint ccEven = Cc("even");
+            uint ccRespId = Cc("zcpV");
+            uint ccRespVal = Cc("sf3p");
+            uint ccBuQp = Cc("BuQp");
+            uint ccExitFlag = Cc("ZDXC");
+            uint cc4E3T = Cc("4E3T");
+            uint cc5CDl = Cc("5CDl");
+
+            Action<DynamicReference, string, bool> tryAddLeaf = (rawItem, groupTitle, forceExit) =>
+            {
+                if (rawItem == null) return;
+                var row = UnwrapActionRow(rawItem) ?? rawItem;
+                var enTv = ReadDynamicProp(row, "0xDm", ccEnabled);
+                if (enTv != null && !enTv.IsNull && !TvToBool(enTv))
+                    return;
+
+                uint evId = (uint)(TvToLong(ReadDynamicProp(row, "even", ccEven)) ?? 0L);
+                if (evId == 0u) return;
+
+                string text = MiniJson.CleanRichText(TvToStr(ReadDynamicProp(row, "9hWl", ccTitle)));
+                var respIdTv = ReadDynamicProp(row, "zcpV", ccRespId);
+                var respValTv = ReadDynamicProp(row, "sf3p", ccRespVal);
+                var buqpTv = ReadDynamicProp(row, "BuQp", ccBuQp);
+                long respId = TvToLong(respIdTv) ?? -1L;
+                long respVal = TvToLong(respValTv) ?? -1L;
+                bool isExit = forceExit
+                    || evId == (uint)InteropEventIDs.EventFmxClearChanges
+                    || TvToBool(ReadDynamicProp(row, "ZDXC", ccExitFlag));
+
+                if (!isExit && (respValTv == null || respValTv.IsNull))
+                    return;
+
+                string key = $"{evId}:{respVal}:{text}";
+                if (!seen.Add(key)) return;
+
+                result.Add(new TrainingProHelper.TrainingTalkOption
+                {
+                    Text = text,
+                    GroupTitle = groupTitle ?? "",
+                    EventId = evId,
+                    ResponseId = respId,
+                    ResponseValue = respVal,
+                    IsExit = isExit,
+                    RawResponseIdTv = respIdTv,
+                    RawResponseValueTv = respValTv,
+                    RawBuQpTv = buqpTv
+                });
+            };
+
+            Action<TypedValue, string, bool> scanList = null;
+            scanList = (listTv, parentGroup, forceExit) =>
+            {
+                if (listTv == null || listTv.IsNull) return;
+                var singleDyn = listTv.Get()?.TryCast<DynamicReference>();
+                if (singleDyn != null)
+                {
+                    tryAddLeaf(singleDyn, parentGroup, forceExit);
+                    return;
+                }
+                var list = TryGetTypedList(listTv);
+                if (list == null || list.Count == 0) return;
+
+                for (int i = 0; i < list.Count; i++)
+                {
+                    var itemDyn = list[i]?.Get()?.TryCast<DynamicReference>();
+                    if (itemDyn == null) continue;
+                    var row = UnwrapActionRow(itemDyn) ?? itemDyn;
+                    string grpName = MiniJson.CleanRichText(TvToStr(ReadDynamicProp(row, "9hWl", ccTitle)));
+                    string effectiveGroup = !string.IsNullOrEmpty(grpName) ? grpName : parentGroup;
+
+                    var children4E3T = ReadDynamicProp(itemDyn, "4E3T", cc4E3T);
+                    var children5CDl = ReadDynamicProp(row, "5CDl", cc5CDl);
+                    bool hasChildren = false;
+                    var c1 = TryGetTypedList(children4E3T);
+                    if (c1 != null && c1.Count > 0)
+                    {
+                        hasChildren = true;
+                        scanList(children4E3T, effectiveGroup, forceExit);
+                    }
+                    var c2 = TryGetTypedList(children5CDl);
+                    if (c2 != null && c2.Count > 0)
+                    {
+                        hasChildren = true;
+                        scanList(children5CDl, effectiveGroup, forceExit);
+                    }
+                    if (!hasChildren)
+                    {
+                        tryAddLeaf(row, parentGroup, forceExit);
+                    }
+                }
+            };
+
+            // 1) NPC exit actions (eD5C) first so exit options are always discovered
+            var npcs = TryGetTypedList(ReadDynamicProp(actDyn, " J1j", Cc(" J1j")));
+            if (npcs != null)
+            {
+                for (int i = 0; i < npcs.Count; i++)
+                {
+                    var npcDyn = npcs[i]?.Get()?.TryCast<DynamicReference>();
+                    var npcActi = npcDyn != null ? ReadDynamicProp(npcDyn, "acti", Cc("acti"))?.Get()?.TryCast<DynamicReference>() : null;
+                    if (npcActi != null)
+                        scanList(ReadDynamicProp(npcActi, "eD5C", Cc("eD5C")), "", true);
+                }
+            }
+
+            // 2) Dropdown groups (4w2N) and direct buttons (NB2n)
+            scanList(ReadDynamicProp(actDyn, "4w2N", Cc("4w2N")), "", false);
+            scanList(ReadDynamicProp(actDyn, "NB2n", Cc("NB2n")), "", false);
+            return result;
+        }
+
+        private string TrainingProExtractLatestReplyBubble(TypedValue actionsTv)
+        {
+            var actDyn = actionsTv?.Get()?.TryCast<DynamicReference>();
+            if (actDyn == null) return "";
+
+            var npcs = TryGetTypedList(ReadDynamicProp(actDyn, " J1j", Cc(" J1j")));
+            if (npcs == null || npcs.Count == 0) return "";
+
+            var npcDyn = npcs[0]?.Get()?.TryCast<DynamicReference>();
+            if (npcDyn == null) return "";
+
+            var bubblesTv = ReadDynamicProp(npcDyn, "90jx", Cc("90jx"));
+            if (bubblesTv == null || bubblesTv.IsNull) return "";
+
+            var singleBubble = bubblesTv.Get()?.TryCast<DynamicReference>();
+            if (singleBubble != null)
+                return MiniJson.CleanRichText(TvToStr(ReadDynamicProp(singleBubble, "Strn", Cc("Strn"))));
+
+            var bubbleList = TryGetTypedList(bubblesTv);
+            if (bubbleList == null || bubbleList.Count == 0) return "";
+
+            var parts = new List<string>(bubbleList.Count);
+            for (int i = 0; i < bubbleList.Count; i++)
+            {
+                var bDyn = bubbleList[i]?.Get()?.TryCast<DynamicReference>();
+                if (bDyn == null) continue;
+                string txt = MiniJson.CleanRichText(TvToStr(ReadDynamicProp(bDyn, "Strn", Cc("Strn"))));
+                if (!string.IsNullOrEmpty(txt))
+                    parts.Add(txt);
+            }
+            return parts.Count > 0 ? parts[0] : "";
+        }
+
+        private void TrainingProExecuteTalkBatch(ActionID actionId, string op, List<string> refKeys, Action<string> finish)
+        {
+            if (_readOnlyMode)
+            {
+                finish(ReadOnlyModeErrorJson);
+                return;
+            }
+
+            int maxCount = Math.Min(refKeys.Count, 40);
+            var results = new List<TrainingTalkSingleResult>(maxCount);
+
+            Action<int> runNext = null;
+            runNext = idx =>
+            {
+                if (idx >= maxCount)
+                {
+                    int succeeded = 0, skipped = 0, failed = 0;
+                    var sb = new StringBuilder(256 + results.Count * 160);
+                    for (int i = 0; i < results.Count; i++)
+                    {
+                        if (results[i].Status == "ok") succeeded++;
+                        else if (results[i].Status == "skipped") skipped++;
+                        else failed++;
+                    }
+                    bool ok = succeeded > 0;
+                    string topErr = "";
+                    if (!ok && results.Count == 1)
+                        topErr = !string.IsNullOrEmpty(results[0].Reason) ? results[0].Reason : "FM27 chưa mở hội thoại tập luyện cho cầu thủ này lúc này.";
+                    else if (!ok && skipped > 0)
+                        topErr = $"Tất cả {skipped} cầu thủ đều vừa trao đổi tập luyện gần đây (FM27 đang tạm khóa hội thoại).";
+                    else if (!ok)
+                        topErr = "Không thể thực hiện hội thoại tập luyện lúc này.";
+
+                    sb.Append($"{{\"ok\":{(ok ? "true" : "false")},\"op\":{MiniJson.Esc(op)},\"dispatched\":{MiniJson.Num(succeeded)},\"succeeded\":{MiniJson.Num(succeeded)},\"skipped\":{MiniJson.Num(skipped)},\"failed\":{MiniJson.Num(failed)},");
+                    if (!string.IsNullOrEmpty(topErr))
+                        sb.Append($"\"error\":{MiniJson.Esc(topErr)},");
+                    sb.Append("\"results\":[");
+                    for (int i = 0; i < results.Count; i++)
+                    {
+                        if (i > 0) sb.Append(',');
+                        var r = results[i];
+                        sb.Append('{');
+                        sb.Append($"\"refKey\":{MiniJson.Esc(r.RefKey)},");
+                        sb.Append($"\"status\":{MiniJson.Esc(r.Status)},");
+                        sb.Append($"\"line\":{MiniJson.Esc(r.Line)},");
+                        sb.Append($"\"reply\":{MiniJson.Esc(r.Reply)},");
+                        sb.Append($"\"reason\":{MiniJson.Esc(r.Reason)}");
+                        sb.Append('}');
+                    }
+                    sb.Append("]}");
+                    finish(sb.ToString());
+                    return;
+                }
+
+                TrainingProExecuteTalkSingle(actionId, refKeys[idx], singleRes =>
+                {
+                    results.Add(singleRes);
+                    if (idx + 1 < maxCount)
+                        RunDelayed(140, () => runNext(idx + 1));
+                    else
+                        runNext(idx + 1);
+                });
+            };
+
+            EnsureContextRefsThen(() => runNext(0));
+        }
+
+        private void TrainingProExecuteTalkSingle(ActionID actionId, string refKey, Action<TrainingTalkSingleResult> onDone)
+        {
+            int doneFlag = 0;
+            bool isPraise = actionId == ActionID.PraisePlayerTrainingDevelopment;
+            Action<TrainingTalkSingleResult> finishOne = r =>
+            {
+                if (Interlocked.Exchange(ref doneFlag, 1) == 0)
+                    onDone(r);
+            };
+
+            ResolveEntity("person", refKey, (targetRef, rErr) =>
+            {
+                if (targetRef == null)
+                {
+                    finishOne(new TrainingTalkSingleResult { RefKey = refKey, Status = "failed", Reason = rErr ?? "Không tìm thấy cầu thủ." });
+                    return;
+                }
+
+                InteropReference gameRef = null;
+                try { gameRef = GameReference.Instance; } catch { }
+                if (gameRef == null || _cachedMgrRef == null)
+                {
+                    finishOne(new TrainingTalkSingleResult { RefKey = refKey, Status = "failed", Reason = "Ngữ cảnh FM27 chưa sẵn sàng." });
+                    return;
+                }
+
+                var scope = new BindingScope();
+                Action<TrainingTalkSingleResult> doneAndDispose = res =>
+                {
+                    try { scope.Dispose(_bindings); } catch { }
+                    finishOne(res);
+                };
+
+                try
+                {
+                    var recordsList = new Il2CppSystem.Collections.Generic.List<TypedValue>();
+                    recordsList.Add(TypedValue.Create(targetRef));
+                    var recordsTv = TypedValue.Create(recordsList);
+
+                    BindObjPropsWithContextCore(
+                        gameRef,
+                        new List<string> { "Action" },
+                        450,
+                        true,
+                        _cachedMgrRef,
+                        _cachedTeamRef,
+                        _cachedClubRef,
+                        new Dictionary<string, TypedValue> { ["Records"] = recordsTv, ["ID"] = TypedValue.Create((uint)actionId) },
+                        scope,
+                        SettleDebounceMs,
+                        (actVals, _, __) =>
+                        {
+                            var actionRef = AsLiveRef(actVals.GetValueOrDefault("Action"));
+                            if (actionRef == null)
+                            {
+                                doneAndDispose(new TrainingTalkSingleResult
+                                {
+                                    RefKey = refKey,
+                                    Status = "skipped",
+                                    Reason = "Đã khen/nhắc gần đây hoặc FM27 chưa mở hội thoại cho cầu thủ này."
+                                });
+                                return;
+                            }
+
+                            BindObjPropsWithContextCore(
+                                actionRef,
+                                new List<string> { "Items" },
+                                450,
+                                true,
+                                _cachedMgrRef,
+                                _cachedTeamRef,
+                                _cachedClubRef,
+                                new Dictionary<string, TypedValue> { ["Records"] = recordsTv },
+                                scope,
+                                SettleDebounceMs,
+                                (itemVals, ___, ____) =>
+                                {
+                                    try
+                                    {
+                                        var items = TryGetTypedList(itemVals.GetValueOrDefault("Items"));
+                                        var dyn = (items != null && items.Count > 0) ? items[0]?.Get()?.TryCast<DynamicReference>() : null;
+                                        if (dyn == null)
+                                        {
+                                            doneAndDispose(new TrainingTalkSingleResult
+                                            {
+                                                RefKey = refKey,
+                                                Status = "skipped",
+                                                Reason = "Đã khen/nhắc gần đây hoặc FM27 chưa mở hội thoại."
+                                            });
+                                            return;
+                                        }
+
+                                        bool disabled = TvToBool(ReadDynamicProp(dyn, "Disabled", 0x3732366Au));
+                                        if (disabled)
+                                        {
+                                            string hint = MiniJson.CleanRichText(TvToStr(ReadDynamicProp(dyn, "Hint", 0x68696E74u)));
+                                            doneAndDispose(new TrainingTalkSingleResult
+                                            {
+                                                RefKey = refKey,
+                                                Status = "skipped",
+                                                Reason = !string.IsNullOrEmpty(hint) ? hint : "FM27 đang tạm khóa hội thoại cho cầu thủ này."
+                                            });
+                                            return;
+                                        }
+
+                                        var acdt = ReadDynamicProp(dyn, "ActionData", 0x61636474u)?.Get()?.TryCast<DynamicReference>();
+                                        var potcTv = acdt != null ? ReadDynamicProp(acdt, "PotC", Cc("PotC")) : null;
+                                        if (potcTv == null || potcTv.IsNull)
+                                        {
+                                            doneAndDispose(new TrainingTalkSingleResult
+                                            {
+                                                RefKey = refKey,
+                                                Status = "failed",
+                                                Reason = "FM27 không trả về phiên hội thoại hợp lệ."
+                                            });
+                                            return;
+                                        }
+
+                                        BindObjPropsWithContextCore(
+                                            targetRef,
+                                            new List<string> { "ConversationEditSession" },
+                                            600,
+                                            true,
+                                            _cachedMgrRef,
+                                            _cachedTeamRef,
+                                            _cachedClubRef,
+                                            new Dictionary<string, TypedValue> { ["PotentialConversation"] = potcTv },
+                                            scope,
+                                            SettleDebounceMs,
+                                            (cvVals, _____, ______) =>
+                                            {
+                                                var convRef = AsLiveRef(cvVals.GetValueOrDefault("ConversationEditSession"));
+                                                if (convRef == null)
+                                                {
+                                                    doneAndDispose(new TrainingTalkSingleResult
+                                                    {
+                                                        RefKey = refKey,
+                                                        Status = "skipped",
+                                                        Reason = "Không thể khởi tạo phiên hội thoại trong FM27 lúc này."
+                                                    });
+                                                    return;
+                                                }
+
+                                                BindObjPropsWithContextCore(
+                                                    convRef,
+                                                    new List<string> { "SpeakTo" },
+                                                    550,
+                                                    true,
+                                                    _cachedMgrRef,
+                                                    _cachedTeamRef,
+                                                    _cachedClubRef,
+                                                    null,
+                                                    scope,
+                                                    SettleDebounceMs,
+                                                    (cVals, a1, a2) =>
+                                                    {
+                                                        var speakRef = AsLiveRef(cVals.GetValueOrDefault("SpeakTo"));
+                                                        if (speakRef == null)
+                                                        {
+                                                            doneAndDispose(new TrainingTalkSingleResult
+                                                            {
+                                                                RefKey = refKey,
+                                                                Status = "failed",
+                                                                Reason = "Không tìm thấy SpeakTo trong phiên hội thoại."
+                                                            });
+                                                            return;
+                                                        }
+
+                                                        string openingLine = "";
+                                                        string latestReply = "";
+                                                        bool sentOpening = false;
+
+                                                        Action<int> runTurn = null;
+                                                        runTurn = turn =>
+                                                        {
+                                                            if (turn > 3)
+                                                            {
+                                                                doneAndDispose(new TrainingTalkSingleResult
+                                                                {
+                                                                    RefKey = refKey,
+                                                                    Status = sentOpening ? "ok" : "failed",
+                                                                    Line = openingLine,
+                                                                    Reply = latestReply
+                                                                });
+                                                                return;
+                                                            }
+
+                                                            BindObjPropsWithContextCore(
+                                                                speakRef,
+                                                                new List<string> { "Actions", "HasActions" },
+                                                                550,
+                                                                true,
+                                                                _cachedMgrRef,
+                                                                _cachedTeamRef,
+                                                                _cachedClubRef,
+                                                                null,
+                                                                scope,
+                                                                SettleDebounceMs,
+                                                                (sVals, b1, b2) =>
+                                                                {
+                                                                    try
+                                                                    {
+                                                                        var actionsTv = sVals.GetValueOrDefault("Actions");
+                                                                        if (turn > 0)
+                                                                        {
+                                                                            string b = TrainingProExtractLatestReplyBubble(actionsTv);
+                                                                            if (!string.IsNullOrEmpty(b))
+                                                                                latestReply = b;
+                                                                        }
+
+                                                                        var opts = TrainingProExtractTalkOptions(actionsTv);
+                                                                        int pickIdx = TrainingProHelper.SelectTrainingTalkOption(opts, turn, isPraise);
+                                                                        if (pickIdx < 0 || pickIdx >= opts.Count)
+                                                                        {
+                                                                            doneAndDispose(new TrainingTalkSingleResult
+                                                                            {
+                                                                                RefKey = refKey,
+                                                                                Status = sentOpening ? "ok" : "skipped",
+                                                                                Line = openingLine,
+                                                                                Reply = latestReply,
+                                                                                Reason = sentOpening ? "" : "Không có câu thoại tập luyện khả dụng."
+                                                                            });
+                                                                            return;
+                                                                        }
+
+                                                                        var chosen = opts[pickIdx];
+                                                                        if (turn == 0 && !string.IsNullOrEmpty(chosen.Text))
+                                                                            openingLine = chosen.Text;
+
+                                                                        bool isExit = TrainingProHelper.IsExitTalkOption(chosen);
+                                                                        var pDyn = new DynamicReference();
+                                                                        if (chosen.RawResponseIdTv != null && !chosen.RawResponseIdTv.IsNull)
+                                                                            pDyn[Cc("zcpV")] = chosen.RawResponseIdTv;
+                                                                        if (chosen.RawResponseValueTv != null && !chosen.RawResponseValueTv.IsNull)
+                                                                            pDyn[Cc("sf3p")] = chosen.RawResponseValueTv;
+                                                                        if (chosen.RawBuQpTv != null && !chosen.RawBuQpTv.IsNull)
+                                                                            pDyn[Cc("BuQp")] = chosen.RawBuQpTv;
+
+                                                                        _interop.SendEvent(chosen.EventId, speakRef, isExit ? TypedValue.Null : TypedValue.Create(pDyn));
+                                                                        Plugin.WriteLog($"[TrainingTalk] {refKey} turn={turn} ev={chosen.EventId} sf3p={chosen.ResponseValue} exit={isExit} '{chosen.Text}'");
+
+                                                                        if (isExit)
+                                                                        {
+                                                                            RunDelayed(160, () =>
+                                                                            {
+                                                                                doneAndDispose(new TrainingTalkSingleResult
+                                                                                {
+                                                                                    RefKey = refKey,
+                                                                                    Status = "ok",
+                                                                                    Line = openingLine,
+                                                                                    Reply = latestReply
+                                                                                });
+                                                                            });
+                                                                            return;
+                                                                        }
+
+                                                                        sentOpening = true;
+                                                                        RunDelayed(320, () => runTurn(turn + 1));
+                                                                    }
+                                                                    catch (Exception ex)
+                                                                    {
+                                                                        doneAndDispose(new TrainingTalkSingleResult
+                                                                        {
+                                                                            RefKey = refKey,
+                                                                            Status = sentOpening ? "ok" : "failed",
+                                                                            Line = openingLine,
+                                                                            Reply = latestReply,
+                                                                            Reason = sentOpening ? "" : ex.Message
+                                                                        });
+                                                                    }
+                                                                });
+                                                        };
+
+                                                        runTurn(0);
+                                                    });
+                                            });
+                                    }
+                                    catch (Exception ex)
+                                    {
+                                        doneAndDispose(new TrainingTalkSingleResult { RefKey = refKey, Status = "failed", Reason = ex.Message });
+                                    }
+                                });
+                        });
+                }
+                catch (Exception ex)
+                {
+                    doneAndDispose(new TrainingTalkSingleResult { RefKey = refKey, Status = "failed", Reason = ex.Message });
+                }
+            });
         }
 
         private static string TrainingProBuildEmptyJson(bool ok, string error, string clubName)

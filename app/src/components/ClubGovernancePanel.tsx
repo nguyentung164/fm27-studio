@@ -375,10 +375,10 @@ export const ClubGovernancePanel: React.FC<ClubGovernancePanelProps> = ({
       if (!connected || readOnlyMode || busyActionKey || !item.promiserRefKey) return;
       const label = "Xoa dịu bất mãn";
       const key = `prom:unhappy:${item.id}`;
-      const isClubRef =
-        item.category === "board" || item.promiserRefKey.startsWith("c_");
       setBusyActionKey(key);
       try {
+        const isClubRef =
+          item.category === "board" || item.promiserRefKey.startsWith("c_");
         let res = isClubRef
           ? await bridgeApi.editDynamics({ op: "resolve_concerns" })
           : await bridgeApi.runAction(
@@ -386,7 +386,12 @@ export const ClubGovernancePanel: React.FC<ClubGovernancePanelProps> = ({
               "person",
               item.promiserRefKey
             );
-        if (!isClubRef && !res.ok && res.code !== "read_only_mode") {
+        if (
+          !isClubRef &&
+          !res.ok &&
+          res.code !== "read_only_mode" &&
+          res.code !== "action_disabled"
+        ) {
           res = await bridgeApi.editDynamics({ op: "resolve_concerns" });
         }
         if (!mountedRef.current) return;
@@ -397,6 +402,15 @@ export const ClubGovernancePanel: React.FC<ClubGovernancePanelProps> = ({
             "success"
           );
           void loadGovernance(true);
+        } else if (
+          res.code === "action_disabled" ||
+          res.code === "action_unavailable"
+        ) {
+          onToastRef.current(
+            `${item.promiser || "Cầu thủ"} chưa ở trạng thái bất mãn`,
+            "Cầu thủ mới ở mức lo ngại tiến độ lời hứa (chưa bị cờ Bất mãn trong FM27), nên chưa cần gỡ bất mãn. Hãy đáp ứng trực tiếp điều kiện lời hứa trong game.",
+            "info"
+          );
         } else {
           onToastRef.current(
             label,
@@ -1073,7 +1087,7 @@ export const ClubGovernancePanel: React.FC<ClubGovernancePanelProps> = ({
                             item.category === "board" ||
                             item.promiserRefKey.startsWith("c_");
                           const showClearUnhappy =
-                            (item.risk === "critical" || item.risk === "warning") &&
+                            item.risk === "critical" &&
                             Boolean(item.promiserRefKey);
                           const showProfileBtn = Boolean(
                             item.promiserRefKey && onOpenEntity
@@ -1128,9 +1142,9 @@ export const ClubGovernancePanel: React.FC<ClubGovernancePanelProps> = ({
                                     }
                                   }}
                                   title="Mở hồ sơ cầu thủ để xem tình trạng cho mượn, TransferRoom & đề nghị CLB"
-                                  className="btn-tonal px-2.5 py-1.5 rounded-xl text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                                  className="px-2.5 py-1.5 rounded-xl text-[11px] font-semibold bg-accent-soft text-accent hover:brightness-110 transition-all inline-flex items-center gap-1.5 cursor-pointer"
                                 >
-                                  <Send className="w-3.5 h-3.5 text-accent" />
+                                  <Send className="w-3.5 h-3.5" />
                                   <span>Hồ sơ &amp; Cho mượn</span>
                                 </button>
                               )}
@@ -1151,9 +1165,9 @@ export const ClubGovernancePanel: React.FC<ClubGovernancePanelProps> = ({
                                     }
                                   }}
                                   title="Mở hồ sơ cầu thủ để xem định giá, Agent Intel & TransferRoom"
-                                  className="btn-tonal px-2.5 py-1.5 rounded-xl text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                                  className="px-2.5 py-1.5 rounded-xl text-[11px] font-semibold bg-accent-soft text-accent hover:brightness-110 transition-all inline-flex items-center gap-1.5 cursor-pointer"
                                 >
-                                  <Tag className="w-3.5 h-3.5 text-accent" />
+                                  <Tag className="w-3.5 h-3.5" />
                                   <span>Hồ sơ &amp; Chuyển nhượng</span>
                                 </button>
                               )}

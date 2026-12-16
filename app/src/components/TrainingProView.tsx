@@ -28,6 +28,7 @@ import {
   Shield,
   ShieldAlert,
   Sparkles,
+  Square,
   Target,
   ThumbsDown,
   ThumbsUp,
@@ -73,7 +74,21 @@ export interface TrainingProViewProps {
     op: string,
     refKeys?: string[],
     label?: string
-  ) => Promise<{ ok: boolean; dispatched?: number; error?: string }>;
+  ) => Promise<{
+    ok: boolean;
+    dispatched?: number;
+    succeeded?: number;
+    skipped?: number;
+    failed?: number;
+    results?: Array<{
+      refKey: string;
+      status: "ok" | "skipped" | "failed";
+      line?: string;
+      reply?: string;
+      reason?: string;
+    }>;
+    error?: string;
+  }>;
   onOpenEntity?: (refKey: string, name: string, uid?: number) => void;
   onToast: (
     title: string,
@@ -242,6 +257,33 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
   const [weakFootOnly, setWeakFootOnly] = useState<boolean>(false);
   const [sortBy, setSortBy] = useState<TrainingPlayerSortKey>("rating_desc");
   const [checkedTalkKeys, setCheckedTalkKeys] = useState<Record<string, boolean>>(readCheckedTalkKeys);
+  const [talkFeedbackByKey, setTalkFeedbackByKey] = useState<
+    Record<string, { status: "ok" | "skipped" | "failed"; text: string }>
+  >({});
+  const [bulkTalkState, setBulkTalkState] = useState<{
+    kind: "praise" | "warn";
+    currentIndex: number;
+    total: number;
+    currentName: string;
+    succeeded: number;
+    skipped: number;
+    failed: number;
+  } | null>(null);
+  const bulkTalkAbortRef = useRef<boolean>(false);
+
+  const markTalkKeysChecked = useCallback((keys: string[]) => {
+    if (keys.length === 0) return;
+    setCheckedTalkKeys((prev) => {
+      const next = { ...prev };
+      for (const k of keys) next[k] = true;
+      try {
+        window.sessionStorage.setItem(CHECKED_TALKS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage failures
+      }
+      return next;
+    });
+  }, []);
 
   const toggleTalkChecked = useCallback((refKey: string) => {
     setCheckedTalkKeys((prev) => {
@@ -419,6 +461,190 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
       }
     },
     [connected, loadTrainingPro, readOnlyMode]
+  );
+
+  const runSingleTrainingTalk = useCallback(
+    async (kind: "praise" | "warn", player: TrainingProPlayer) => {
+      if (readOnlyMode) {
+        onToastRef.current(
+          "Đang bật Chế độ Chỉ đọc",
+          "Tắt Chế độ Chỉ đọc ở thanh tiêu đề để khen/nhắc trực tiếp vào FM27.",
+          "warning"
+        );
+        return;
+      }
+      if (!connected) {
+        onToastRef.current(
+          "Chưa kết nối FM27",
+          "Vui lòng kết nối Bridge trước khi thao tác.",
+          "warning"
+        );
+        return;
+      }
+      const op = kind === "praise" ? "praise_training" : "warn_training";
+      const verb = kind === "praise" ? "Khen thưởng" : "Nhắc nhở";
+      const key = `talk:${player.refKey}`;
+      setBusyActionKey(key);
+      try {
+        const res = await onRunActionRef.current(op, [player.refKey], `${verb} ${player.name}`);
+        if (!mountedRef.current) return;
+        const first = Array.isArray(res?.results) && res.results.length > 0 ? res.results[0] : null;
+        if (res?.ok || (res?.succeeded ?? 0) > 0 || first?.status === "ok") {
+          const replyText = first?.reply || "Đã hoàn tất hội thoại trong FM27.";
+          markTalkKeysChecked([player.refKey]);
+          setTalkFeedbackByKey((prev) => ({
+            ...prev,
+            [player.refKey]: { status: "ok", text: replyText },
+          }));
+          onToastRef.current(`${verb} ${player.name} thành công`, replyText, "success");
+          if (refreshTimerRef.current !== null) {
+            window.clearTimeout(refreshTimerRef.current);
+          }
+          refreshTimerRef.current = window.setTimeout(() => {
+            refreshTimerRef.current = null;
+            if (mountedRef.current) void loadTrainingPro(false);
+          }, 700);
+        } else if ((res?.skipped ?? 0) > 0 || first?.status === "skipped") {
+          const reason =
+            first?.reason ||
+            res?.error ||
+            "Cầu thủ này vừa trao đổi tập luyện gần đây trong FM27.";
+          markTalkKeysChecked([player.refKey]);
+          setTalkFeedbackByKey((prev) => ({
+            ...prev,
+            [player.refKey]: { status: "skipped", text: reason },
+          }));
+          onToastRef.current(`${player.name} đã xử lý gần đây`, reason, "info");
+        } else {
+          const errMsg = first?.reason || res?.error || "Không thể thực hiện hội thoại lúc này.";
+          setTalkFeedbackByKey((prev) => ({
+            ...prev,
+            [player.refKey]: { status: "failed", text: errMsg },
+          }));
+          onToastRef.current(`${verb} ${player.name} thất bại`, errMsg, "warning");
+        }
+      } catch (e) {
+        if (!mountedRef.current) return;
+        const msg = e instanceof Error ? e.message : String(e);
+        onToastRef.current(`Lỗi khi ${verb.toLowerCase()} ${player.name}`, msg, "error");
+      } finally {
+        if (mountedRef.current) setBusyActionKey(null);
+      }
+    },
+    [connected, loadTrainingPro, markTalkKeysChecked, readOnlyMode]
+  );
+
+  const runBulkTrainingTalk = useCallback(
+    async (kind: "praise" | "warn", list: TrainingProPlayer[]) => {
+      if (readOnlyMode) {
+        onToastRef.current(
+          "Đang bật Chế độ Chỉ đọc",
+          "Tắt Chế độ Chỉ đọc ở thanh tiêu đề để khen/nhắc hàng loạt vào FM27.",
+          "warning"
+        );
+        return;
+      }
+      if (!connected || list.length === 0) return;
+
+      const unchecked = list.filter((p) => !checkedTalkKeys[p.refKey]);
+      const targets = unchecked.length > 0 ? unchecked : list;
+      const op = kind === "praise" ? "praise_training" : "warn_training";
+      const verb = kind === "praise" ? "Khen thưởng" : "Nhắc nhở";
+
+      bulkTalkAbortRef.current = false;
+      let succeeded = 0;
+      let skipped = 0;
+      let failed = 0;
+      let aborted = false;
+
+      for (let i = 0; i < targets.length; i++) {
+        if (!mountedRef.current || bulkTalkAbortRef.current) {
+          aborted = true;
+          break;
+        }
+        const player = targets[i];
+        setBulkTalkState({
+          kind,
+          currentIndex: i + 1,
+          total: targets.length,
+          currentName: player.name,
+          succeeded,
+          skipped,
+          failed,
+        });
+
+        try {
+          const res = await onRunActionRef.current(op, [player.refKey], `${verb} ${player.name}`);
+          if (!mountedRef.current) return;
+          const first = Array.isArray(res?.results) && res.results.length > 0 ? res.results[0] : null;
+          if (res?.ok || (res?.succeeded ?? 0) > 0 || first?.status === "ok") {
+            succeeded += 1;
+            markTalkKeysChecked([player.refKey]);
+            setTalkFeedbackByKey((prev) => ({
+              ...prev,
+              [player.refKey]: {
+                status: "ok",
+                text: first?.reply || "Đã hoàn tất hội thoại trong FM27.",
+              },
+            }));
+          } else if ((res?.skipped ?? 0) > 0 || first?.status === "skipped") {
+            skipped += 1;
+            markTalkKeysChecked([player.refKey]);
+            setTalkFeedbackByKey((prev) => ({
+              ...prev,
+              [player.refKey]: {
+                status: "skipped",
+                text: first?.reason || res?.error || "Đã trao đổi gần đây (bỏ qua).",
+              },
+            }));
+          } else {
+            failed += 1;
+            setTalkFeedbackByKey((prev) => ({
+              ...prev,
+              [player.refKey]: {
+                status: "failed",
+                text: first?.reason || res?.error || "Không gửi được phản hồi.",
+              },
+            }));
+          }
+        } catch (e) {
+          failed += 1;
+          const msg = e instanceof Error ? e.message : String(e);
+          if (mountedRef.current) {
+            setTalkFeedbackByKey((prev) => ({
+              ...prev,
+              [player.refKey]: { status: "failed", text: msg },
+            }));
+          }
+        }
+      }
+
+      if (!mountedRef.current) return;
+      setBulkTalkState(null);
+
+      const parts: string[] = [];
+      if (succeeded > 0) parts.push(`Thành công ${succeeded}`);
+      if (skipped > 0) parts.push(`Bỏ qua (vừa trao đổi) ${skipped}`);
+      if (failed > 0) parts.push(`Lỗi ${failed}`);
+      const summaryText = parts.join(" · ") || "Không có cầu thủ nào được xử lý.";
+
+      onToastRef.current(
+        aborted ? `Đã dừng ${verb.toLowerCase()} hàng loạt` : `${verb} hàng loạt hoàn tất`,
+        summaryText,
+        succeeded > 0 ? "success" : skipped > 0 ? "info" : "warning"
+      );
+
+      if (succeeded > 0) {
+        if (refreshTimerRef.current !== null) {
+          window.clearTimeout(refreshTimerRef.current);
+        }
+        refreshTimerRef.current = window.setTimeout(() => {
+          refreshTimerRef.current = null;
+          if (mountedRef.current) void loadTrainingPro(false);
+        }, 700);
+      }
+    },
+    [checkedTalkKeys, connected, loadTrainingPro, markTalkKeysChecked, readOnlyMode]
   );
 
   const players = useMemo(() => data?.players ?? [], [data]);
@@ -1117,7 +1343,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
         <div className="space-y-3.5 animate-enter">
           {/* Interactive Praise & Warn In-Game Conversation Checklists */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-            {/* Praise Checklist Card */}
+            {/* Praise Card — 1-Click Native Bulk Praise */}
             <div
               className={`rounded-2xl p-3.5 flex flex-col justify-between gap-2.5 ${
                 dark ? "bg-emerald-500/14" : "bg-emerald-500/12"
@@ -1135,19 +1361,21 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <h2 className={`text-[13px] font-bold leading-snug ${dark ? "text-emerald-200" : "text-emerald-900"}`}>
-                        Cần Khen thưởng (≥ {praiseThreshold.toFixed(1)})
+                        Khen thưởng Tập luyện (≥ {praiseThreshold.toFixed(1)})
                       </h2>
                       <span
                         className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${
                           dark ? "bg-emerald-500/22 text-emerald-200" : "bg-white/75 text-emerald-800"
                         }`}
                       >
-                        <MessageSquare className="w-2.5 h-2.5" />
-                        Hội thoại FM27
+                        <Zap className="w-2.5 h-2.5" />
+                        Tự động FM27
                       </span>
                     </div>
                     <p className={`text-[11px] mt-0.5 truncate ${dark ? "text-emerald-300/85" : "text-emerald-800/80"}`}>
-                      Chọn câu khen trong game rồi tick lại từng cầu thủ để theo dõi tiến độ.
+                      {bulkTalkState?.kind === "praise"
+                        ? `Đang khen ${bulkTalkState.currentIndex}/${bulkTalkState.total}: ${bulkTalkState.currentName}...`
+                        : "Tự động mở hội thoại & khen hàng loạt qua FM27 — tick sẵn nếu muốn bỏ qua cầu thủ nào."}
                     </p>
                   </div>
                 </div>
@@ -1165,25 +1393,39 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
               <div className="flex flex-wrap items-center gap-1 max-h-28 overflow-y-auto pr-1">
                 {partition.praise.map((p) => {
                   const checked = Boolean(checkedTalkKeys[p.refKey]);
+                  const fb = talkFeedbackByKey[p.refKey];
+                  const isCurrentRunning =
+                    bulkTalkState?.kind === "praise" && bulkTalkState.currentName === p.name;
                   return (
                     <div
                       key={p.refKey}
+                      title={
+                        fb?.text
+                          ? `${p.name}: ${fb.text}`
+                          : checked
+                            ? "Đã khen xong (bấm ô vuông để bỏ tick nếu muốn chạy lại)"
+                            : "Chưa khen — nằm trong danh sách chạy hàng loạt"
+                      }
                       className={`inline-flex items-center gap-1 pl-1 pr-2 py-0.5 rounded-lg text-[11px] font-semibold transition-all ${
-                        checked
+                        isCurrentRunning
                           ? dark
-                            ? "bg-emerald-500/10 text-emerald-300/65"
-                            : "bg-white/45 text-emerald-800/60"
-                          : dark
-                            ? "bg-emerald-500/22 text-emerald-100"
-                            : "bg-white/80 text-emerald-900"
+                            ? "bg-emerald-400/35 text-emerald-100"
+                            : "bg-emerald-500/30 text-emerald-950"
+                          : checked
+                            ? dark
+                              ? "bg-emerald-500/10 text-emerald-300/65"
+                              : "bg-white/45 text-emerald-800/60"
+                            : dark
+                              ? "bg-emerald-500/22 text-emerald-100"
+                              : "bg-white/80 text-emerald-900"
                       }`}
                     >
                       <button
                         type="button"
+                        disabled={bulkTalkState !== null}
                         onClick={() => toggleTalkChecked(p.refKey)}
                         aria-label={checked ? `Bỏ đánh dấu ${p.name}` : `Đánh dấu đã khen ${p.name}`}
-                        title={checked ? "Đã khen trong FM27 (bấm để bỏ tick)" : "Đánh dấu đã khen trong FM27"}
-                        className={`w-3.5 h-3.5 rounded flex items-center justify-center shrink-0 transition cursor-pointer ${
+                        className={`w-3.5 h-3.5 rounded flex items-center justify-center shrink-0 transition cursor-pointer disabled:opacity-50 ${
                           checked
                             ? "bg-emerald-500 text-slate-950"
                             : dark
@@ -1191,7 +1433,11 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                               : "bg-emerald-900/12 hover:bg-emerald-900/20"
                         }`}
                       >
-                        {checked && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                        {isCurrentRunning ? (
+                          <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                        ) : (
+                          checked && <Check className="w-2.5 h-2.5 stroke-[3]" />
+                        )}
                       </button>
                       <button
                         type="button"
@@ -1213,22 +1459,61 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                <span
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold tabular-nums ${
-                    praiseDoneCount > 0 && praiseDoneCount === partition.praise.length
-                      ? dark
-                        ? "bg-emerald-500/30 text-emerald-200"
-                        : "bg-emerald-600/20 text-emerald-900"
-                      : dark
-                        ? "bg-black/25 text-emerald-200"
-                        : "bg-white/70 text-emerald-900"
-                  }`}
-                >
-                  <CheckCircle2 className="w-3 h-3" />
-                  <span>
-                    Đã xử lý {praiseDoneCount}/{partition.praise.length}
+                <div className="flex items-center gap-1.5">
+                  {bulkTalkState?.kind === "praise" ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        bulkTalkAbortRef.current = true;
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                        dark ? "bg-rose-500/28 text-rose-200 hover:bg-rose-500/38" : "bg-rose-500/20 text-rose-800 hover:bg-rose-500/30"
+                      }`}
+                    >
+                      <Square className="w-3 h-3 fill-current" />
+                      <span>
+                        Dừng ({bulkTalkState.currentIndex}/{bulkTalkState.total})
+                      </span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={
+                        readOnlyMode ||
+                        !connected ||
+                        partition.praise.length === 0 ||
+                        bulkTalkState !== null ||
+                        busyActionKey !== null
+                      }
+                      onClick={() => void runBulkTrainingTalk("praise", partition.praise)}
+                      className="btn-primary px-3 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      <ThumbsUp className="w-3 h-3" />
+                      <span>
+                        {praiseDoneCount > 0 && praiseDoneCount < partition.praise.length
+                          ? `Khen còn lại (${partition.praise.length - praiseDoneCount})`
+                          : `Khen hàng loạt (${partition.praise.length})`}
+                      </span>
+                    </button>
+                  )}
+
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold tabular-nums ${
+                      praiseDoneCount > 0 && praiseDoneCount === partition.praise.length
+                        ? dark
+                          ? "bg-emerald-500/30 text-emerald-200"
+                          : "bg-emerald-600/20 text-emerald-900"
+                        : dark
+                          ? "bg-black/25 text-emerald-200"
+                          : "bg-white/70 text-emerald-900"
+                    }`}
+                  >
+                    <CheckCircle2 className="w-3 h-3" />
+                    <span>
+                      {praiseDoneCount}/{partition.praise.length}
+                    </span>
                   </span>
-                </span>
+                </div>
 
                 <div className="flex items-center gap-1.5">
                   <button
@@ -1247,7 +1532,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                   </button>
                   <button
                     type="button"
-                    disabled={praiseDoneCount === 0}
+                    disabled={praiseDoneCount === 0 || bulkTalkState !== null}
                     onClick={() =>
                       resetTalkKeys(
                         partition.praiseRefKeys,
@@ -1263,7 +1548,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
               </div>
             </div>
 
-            {/* Warn Checklist Card */}
+            {/* Warn Card — 1-Click Native Bulk Warn */}
             <div
               className={`rounded-2xl p-3.5 flex flex-col justify-between gap-2.5 ${
                 dark ? "bg-rose-500/14" : "bg-rose-500/11"
@@ -1281,19 +1566,21 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <h2 className={`text-[13px] font-bold leading-snug ${dark ? "text-rose-200" : "text-rose-900"}`}>
-                        Cần Nhắc nhở (≤ {warnThreshold.toFixed(1)})
+                        Nhắc nhở Tập luyện (≤ {warnThreshold.toFixed(1)})
                       </h2>
                       <span
                         className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${
                           dark ? "bg-rose-500/22 text-rose-200" : "bg-white/75 text-rose-800"
                         }`}
                       >
-                        <MessageSquare className="w-2.5 h-2.5" />
-                        Hội thoại FM27
+                        <Zap className="w-2.5 h-2.5" />
+                        Tự động FM27
                       </span>
                     </div>
                     <p className={`text-[11px] mt-0.5 truncate ${dark ? "text-rose-300/85" : "text-rose-800/80"}`}>
-                      Nhắc cầu thủ tập dưới mức trong game — tick sau khi chấn chỉnh để không sót ai.
+                      {bulkTalkState?.kind === "warn"
+                        ? `Đang nhắc ${bulkTalkState.currentIndex}/${bulkTalkState.total}: ${bulkTalkState.currentName}...`
+                        : "Phê bình tập luyện trực tiếp qua FM27 — tự đồng ý kết thúc, không tạo mục tiêu ngoài ý muốn."}
                     </p>
                   </div>
                 </div>
@@ -1311,33 +1598,51 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
               <div className="flex flex-wrap items-center gap-1 max-h-28 overflow-y-auto pr-1">
                 {partition.warn.map((p) => {
                   const checked = Boolean(checkedTalkKeys[p.refKey]);
+                  const fb = talkFeedbackByKey[p.refKey];
+                  const isCurrentRunning =
+                    bulkTalkState?.kind === "warn" && bulkTalkState.currentName === p.name;
                   return (
                     <div
                       key={p.refKey}
+                      title={
+                        fb?.text
+                          ? `${p.name}: ${fb.text}`
+                          : checked
+                            ? "Đã nhắc nhở xong (bấm ô vuông để bỏ tick nếu muốn chạy lại)"
+                            : "Chưa nhắc — nằm trong danh sách chạy hàng loạt"
+                      }
                       className={`inline-flex items-center gap-1 pl-1 pr-2 py-0.5 rounded-lg text-[11px] font-semibold transition-all ${
-                        checked
+                        isCurrentRunning
                           ? dark
-                            ? "bg-rose-500/10 text-rose-300/65"
-                            : "bg-white/45 text-rose-800/60"
-                          : dark
-                            ? "bg-rose-500/22 text-rose-100"
-                            : "bg-white/80 text-rose-900"
+                            ? "bg-rose-400/35 text-rose-100"
+                            : "bg-rose-500/30 text-rose-950"
+                          : checked
+                            ? dark
+                              ? "bg-rose-500/10 text-rose-300/65"
+                              : "bg-white/45 text-rose-800/60"
+                            : dark
+                              ? "bg-rose-500/22 text-rose-100"
+                              : "bg-white/80 text-rose-900"
                       }`}
                     >
                       <button
                         type="button"
+                        disabled={bulkTalkState !== null}
                         onClick={() => toggleTalkChecked(p.refKey)}
                         aria-label={checked ? `Bỏ đánh dấu ${p.name}` : `Đánh dấu đã nhắc ${p.name}`}
-                        title={checked ? "Đã nhắc nhở trong FM27 (bấm để bỏ tick)" : "Đánh dấu đã nhắc nhở trong FM27"}
-                        className={`w-3.5 h-3.5 rounded flex items-center justify-center shrink-0 transition cursor-pointer ${
+                        className={`w-3.5 h-3.5 rounded flex items-center justify-center shrink-0 transition cursor-pointer disabled:opacity-50 ${
                           checked
-                            ? "bg-rose-500 text-white"
+                            ? "bg-rose-500 text-slate-950"
                             : dark
                               ? "bg-black/30 hover:bg-black/45"
                               : "bg-rose-900/12 hover:bg-rose-900/20"
                         }`}
                       >
-                        {checked && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                        {isCurrentRunning ? (
+                          <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                        ) : (
+                          checked && <Check className="w-2.5 h-2.5 stroke-[3]" />
+                        )}
                       </button>
                       <button
                         type="button"
@@ -1359,22 +1664,65 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                <span
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold tabular-nums ${
-                    warnDoneCount > 0 && warnDoneCount === partition.warn.length
-                      ? dark
-                        ? "bg-emerald-500/24 text-emerald-200"
-                        : "bg-emerald-600/18 text-emerald-900"
-                      : dark
-                        ? "bg-black/25 text-rose-200"
-                        : "bg-white/70 text-rose-900"
-                  }`}
-                >
-                  <CheckCircle2 className="w-3 h-3" />
-                  <span>
-                    Đã xử lý {warnDoneCount}/{partition.warn.length}
+                <div className="flex items-center gap-1.5">
+                  {bulkTalkState?.kind === "warn" ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        bulkTalkAbortRef.current = true;
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                        dark ? "bg-amber-500/28 text-amber-200 hover:bg-amber-500/38" : "bg-amber-500/20 text-amber-900 hover:bg-amber-500/30"
+                      }`}
+                    >
+                      <Square className="w-3 h-3 fill-current" />
+                      <span>
+                        Dừng ({bulkTalkState.currentIndex}/{bulkTalkState.total})
+                      </span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={
+                        readOnlyMode ||
+                        !connected ||
+                        partition.warn.length === 0 ||
+                        bulkTalkState !== null ||
+                        busyActionKey !== null
+                      }
+                      onClick={() => void runBulkTrainingTalk("warn", partition.warn)}
+                      className={`px-3 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition disabled:opacity-40 disabled:cursor-not-allowed ${
+                        dark
+                          ? "bg-rose-500/30 text-rose-100 hover:bg-rose-500/42"
+                          : "bg-rose-600/20 text-rose-900 hover:bg-rose-600/30"
+                      }`}
+                    >
+                      <ThumbsDown className="w-3 h-3" />
+                      <span>
+                        {warnDoneCount > 0 && warnDoneCount < partition.warn.length
+                          ? `Nhắc còn lại (${partition.warn.length - warnDoneCount})`
+                          : `Nhắc hàng loạt (${partition.warn.length})`}
+                      </span>
+                    </button>
+                  )}
+
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold tabular-nums ${
+                      warnDoneCount > 0 && warnDoneCount === partition.warn.length
+                        ? dark
+                          ? "bg-emerald-500/24 text-emerald-200"
+                          : "bg-emerald-600/18 text-emerald-900"
+                        : dark
+                          ? "bg-black/25 text-rose-200"
+                          : "bg-white/70 text-rose-900"
+                    }`}
+                  >
+                    <CheckCircle2 className="w-3 h-3" />
+                    <span>
+                      {warnDoneCount}/{partition.warn.length}
+                    </span>
                   </span>
-                </span>
+                </div>
 
                 <div className="flex items-center gap-1.5">
                   <button
@@ -1393,7 +1741,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                   </button>
                   <button
                     type="button"
-                    disabled={warnDoneCount === 0}
+                    disabled={warnDoneCount === 0 || bulkTalkState !== null}
                     onClick={() =>
                       resetTalkKeys(
                         partition.warnRefKeys,
@@ -1743,32 +2091,45 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                                     )
                                   : "normal";
                               const talkDone = Boolean(checkedTalkKeys[p.refKey]);
+                              const rowTalkKey = `talk:${p.refKey}`;
+                              const rowTalkBusy = busyActionKey === rowTalkKey;
+                              const rowFb = talkFeedbackByKey[p.refKey];
                               if (rowTier === "praise") {
                                 return (
                                   <button
                                     type="button"
-                                    onClick={() => toggleTalkChecked(p.refKey)}
-                                    title={
-                                      talkDone
-                                        ? "Đã đánh dấu khen trong FM27 (bấm để bỏ tick)"
-                                        : "Đánh dấu đã khen trong hội thoại FM27"
+                                    disabled={
+                                      readOnlyMode ||
+                                      !connected ||
+                                      bulkTalkState !== null ||
+                                      (busyActionKey !== null && !rowTalkBusy)
                                     }
-                                    className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap ${
+                                    onClick={() => void runSingleTrainingTalk("praise", p)}
+                                    title={
+                                      rowFb?.text
+                                        ? `${p.name}: ${rowFb.text}`
+                                        : talkDone
+                                          ? "Đã khen trong FM27 — bấm để kiểm tra/khen lại"
+                                          : "Gửi lời khen tập luyện trực tiếp vào FM27"
+                                    }
+                                    className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed ${
                                       talkDone
                                         ? dark
                                           ? "bg-emerald-500/26 text-emerald-200"
                                           : "bg-emerald-500/20 text-emerald-800"
                                         : dark
-                                          ? "bg-emerald-500/14 text-emerald-300 hover:bg-emerald-500/24"
-                                          : "bg-emerald-500/12 text-emerald-700 hover:bg-emerald-500/20"
+                                          ? "bg-emerald-500/18 text-emerald-300 hover:bg-emerald-500/28"
+                                          : "bg-emerald-500/14 text-emerald-700 hover:bg-emerald-500/22"
                                     }`}
                                   >
-                                    {talkDone ? (
+                                    {rowTalkBusy ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : talkDone ? (
                                       <CheckCircle2 className="w-3 h-3" />
                                     ) : (
                                       <ThumbsUp className="w-3 h-3" />
                                     )}
-                                    <span>{talkDone ? "Đã khen" : "Cần khen"}</span>
+                                    <span>{talkDone ? "Đã khen" : "Khen"}</span>
                                   </button>
                                 );
                               }
@@ -1776,13 +2137,21 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                                 return (
                                   <button
                                     type="button"
-                                    onClick={() => toggleTalkChecked(p.refKey)}
-                                    title={
-                                      talkDone
-                                        ? "Đã đánh dấu nhắc nhở trong FM27 (bấm để bỏ tick)"
-                                        : "Đánh dấu đã nhắc nhở trong hội thoại FM27"
+                                    disabled={
+                                      readOnlyMode ||
+                                      !connected ||
+                                      bulkTalkState !== null ||
+                                      (busyActionKey !== null && !rowTalkBusy)
                                     }
-                                    className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap ${
+                                    onClick={() => void runSingleTrainingTalk("warn", p)}
+                                    title={
+                                      rowFb?.text
+                                        ? `${p.name}: ${rowFb.text}`
+                                        : talkDone
+                                          ? "Đã nhắc nhở trong FM27 — bấm để kiểm tra lại"
+                                          : "Gửi nhắc nhở tập luyện trực tiếp vào FM27"
+                                    }
+                                    className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed ${
                                       talkDone
                                         ? dark
                                           ? "bg-emerald-500/24 text-emerald-200"
@@ -1792,12 +2161,14 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                                           : "bg-rose-500/14 text-rose-700 hover:bg-rose-500/22"
                                     }`}
                                   >
-                                    {talkDone ? (
+                                    {rowTalkBusy ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : talkDone ? (
                                       <CheckCircle2 className="w-3 h-3" />
                                     ) : (
                                       <ThumbsDown className="w-3 h-3" />
                                     )}
-                                    <span>{talkDone ? "Đã nhắc" : "Cần nhắc"}</span>
+                                    <span>{talkDone ? "Đã nhắc" : "Nhắc"}</span>
                                   </button>
                                 );
                               }

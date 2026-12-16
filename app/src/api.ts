@@ -4540,11 +4540,39 @@ export const bridgeApi = {
     op: string;
     refKey?: string;
     refKeys?: string[];
-  }): Promise<{ ok: boolean; dispatched?: number; error?: string }> => {
+  }): Promise<{
+    ok: boolean;
+    dispatched?: number;
+    succeeded?: number;
+    skipped?: number;
+    failed?: number;
+    results?: Array<{
+      refKey: string;
+      status: "ok" | "skipped" | "failed";
+      line?: string;
+      reply?: string;
+      reason?: string;
+    }>;
+    error?: string;
+  }> => {
     if (clientReadOnlyMode) {
       return { ok: false, error: READ_ONLY_BLOCK_ERROR };
     }
-    return fetchJson<{ ok: boolean; dispatched?: number; error?: string }>(
+    return fetchJson<{
+      ok: boolean;
+      dispatched?: number;
+      succeeded?: number;
+      skipped?: number;
+      failed?: number;
+      results?: Array<{
+        refKey: string;
+        status: "ok" | "skipped" | "failed";
+        line?: string;
+        reply?: string;
+        reason?: string;
+      }>;
+      error?: string;
+    }>(
       "/api/training/pro/action",
       {
         method: "POST",
