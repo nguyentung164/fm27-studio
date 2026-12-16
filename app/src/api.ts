@@ -1,9 +1,8 @@
 import type {
   ActionLogEntry,
   ActionResponse,
-  AiCoPilotRequest,
-  AiCoPilotResponse,
-  AiSubscriptionCheckResponse,
+  PartnershipItem,
+  TacticsGridResponse,
   AppSettings,
   BatchSetFieldResultItem,
   BatchSetFieldsResponse,
@@ -74,6 +73,7 @@ import type {
   SmartScoutResponse,
   SquadPlayer,
   StaffResponse,
+  StaffMember,
   CoachingAssignmentsResponse,
   StatusResponse,
   StorageHealthResponse,
@@ -88,6 +88,13 @@ import type {
   TransferActionOp,
   VaultRecord,
   ViewedEntity,
+  AutoSimConfig,
+  AutoSimLineupStrategy,
+  AutoSimStateResponse,
+  CloseGameResult,
+  GameLaunchStatus,
+  LaunchGameResult,
+  SimActionResult,
   WorldActionOp,
   YouthBoostResponse,
   YouthIntakeInfo,
@@ -106,13 +113,25 @@ import {
   SEARCH_RETRY_DELAYS_MS,
 } from "./utils/quickSearch";
 import type { BargainMode, BargainsResponse } from "./utils/bargains";
-import type { TacticsResponse } from "./utils/tacticalFit";
+import type { TacticsResponse, TacticsTeamOption } from "./utils/tacticalFit";
 import type { DataHubResponse } from "./utils/dataHub";
 import type { LiveMatchResponse } from "./utils/liveMatch";
 import type { FinanceRadarResponse } from "./utils/financeRadar";
 import type { DynamicsResponse } from "./utils/dynamicsOptimizer";
 import type { FixturesResponse } from "./utils/fixturePlanner";
 import type { ImageStatusResponse } from "./utils/gameImages";
+import type { MatchAnalyticsMapsResponse, MatchMapsSideRequest } from "./utils/matchMaps";
+import type { TransferIntelResponse } from "./utils/transferIntel";
+import type { TrainingProResponse } from "./utils/trainingPro";
+import type {
+  FixtureConditionsResponse,
+  SecretIntelActionResponse,
+  SecretIntelRadarResponse,
+  WorkPermitIntelResponse,
+} from "./utils/secretIntel";
+import type { ClubGovernanceResponse, SetPieceSyncOp } from "./utils/clubGovernance";
+import type { MatchDugoutResponse, TouchlineActionOp } from "./utils/touchlineConsole";
+import type { PortalInboxResponse } from "./utils/portalInbox";
 
 export { extractCurrencySymbol, formatMoney } from "./utils/text";
 
@@ -234,6 +253,18 @@ const DEDUP_GET_ENDPOINTS = new Set<string>([
   "/api/image/status",
   "/api/ram/languages",
   "/api/ram/injuries",
+  "/api/ram/club/finances",
+  "/api/ram/person/languages",
+  "/api/search",
+  "/api/analytics/match-maps",
+  "/api/transfers/intel",
+  "/api/training/pro",
+  "/api/intel/radar",
+  "/api/intel/work-permit",
+  "/api/intel/fixture-conditions",
+  "/api/club/governance",
+  "/api/match/dugout",
+  "/api/inbox/messages",
 ]);
 const inFlightGetMap = new Map<string, Promise<unknown>>();
 
@@ -412,14 +443,24 @@ export function bridgeHasRamDirectBatch(
   return capabilities.has("ram_direct_batch");
 }
 
+export function bridgeHasRamEnforceExact(
+  capabilities: ReadonlySet<string> = cachedBridgeCapabilities
+): boolean {
+  return capabilities.has("ram_enforce_exact");
+}
+
 export function resolveFreezeRamBatchMode(
   rule: Pick<FreezeRule, "fieldName" | "allowIncreaseOnly" | "targetValue"> & {
     fieldSemanticType?: string;
   },
-  isInverse: boolean
+  isInverse: boolean,
+  supportsEnforceExact = false
 ): RamDirectBatchMode {
+  const exactMode: RamDirectBatchMode = supportsEnforceExact
+    ? "enforce_exact"
+    : "set";
   if (!rule.allowIncreaseOnly) {
-    return "set";
+    return exactMode;
   }
   if (isInverse) {
     return "enforce_max";
@@ -431,7 +472,7 @@ export function resolveFreezeRamBatchMode(
     (rule.fieldSemanticType === "ability200" ||
       /(potential|tiềm năng|tiem nang|\bpa\b)/i.test(rule.fieldName || ""));
   if (isNegativeDynamicPa) {
-    return "set";
+    return exactMode;
   }
   return "enforce_min";
 }
@@ -753,7 +794,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   dark: true,
   accent: "emerald",
   instantMode: false,
-  freezeAutoEnabled: false,
+  freezeAutoEnabled: true,
   freezeIntervalSec: 30,
   readOnlyMode: false,
   ramWritesDisabled: false,
@@ -771,7 +812,7 @@ function parseBridgeText<T>(text: string): T {
   const trimmed = text.trim();
   if (trimmed.includes("Visit /status or /spy-log")) {
     throw new Error(
-      "FM27 đang chạy plugin PoC cũ trong RAM — hãy thoát hẳn game FM27 rồi mở lại để nạp FM27StudioBridge.dll mới."
+      "FM27 đang chạy plugin PoC cũ — hãy thoát hẳn game FM27 rồi mở lại để nạp FM27StudioBridge.dll mới."
     );
   }
   try {
@@ -1008,6 +1049,24 @@ export const bridgeApi = {
       count: res.count ?? staff.length,
       staff,
     };
+  },
+
+  /** First-team players of any club or national team (no RAM overlay; for browsing). */
+  getClubSquad: async (clubRefKey: string): Promise<SquadPlayer[]> => {
+    const res = await fetchJson<{ players?: SquadPlayer[]; error?: string }>(
+      `/api/squad?clubRefKey=${encodeURIComponent(clubRefKey)}`
+    );
+    if (res.error) throw new Error(res.error);
+    return res.players ?? [];
+  },
+
+  /** Staff of any club or national team. */
+  getClubStaff: async (clubRefKey: string): Promise<StaffMember[]> => {
+    const res = await fetchJson<StaffResponse>(
+      `/api/staff?clubRefKey=${encodeURIComponent(clubRefKey)}`
+    );
+    if (res.error) throw new Error(res.error);
+    return Array.isArray(res.staff) ? res.staff : [];
   },
 
   getCoachingAssignments: (clubUid: number) =>
@@ -1632,7 +1691,7 @@ export const bridgeApi = {
           code: item?.code || "ram_write_failed",
           error:
             item?.error ||
-            "Không thể ghi nhanh RAM — đợi đồng bộ xong Hồ sơ FM27 rồi thử lại.",
+            "Không thể ghi nhanh — đợi đồng bộ xong Hồ sơ FM27 rồi thử lại.",
         };
       }
       return {
@@ -2970,11 +3029,16 @@ export const bridgeApi = {
   },
 
   getTactics: async (
-    clubRefKey?: string
+    clubRefKey?: string,
+    team?: { scope: "club" | "nation"; index: number }
   ): Promise<(TacticsResponse & { ramTurbo?: boolean; elapsedMs?: number }) | null> => {
     try {
       const qs = new URLSearchParams();
       if (clubRefKey?.trim()) qs.set("clubRefKey", clubRefKey.trim());
+      if (team && (team.scope === "nation" || team.index > 0)) {
+        qs.set("scope", team.scope);
+        qs.set("teamIndex", String(team.index));
+      }
       const url = qs.toString() ? `/api/tactics?${qs.toString()}` : "/api/tactics";
       const res = await fetchJson<
         Partial<TacticsResponse> & { ramTurbo?: boolean; elapsedMs?: number }
@@ -2990,6 +3054,8 @@ export const bridgeApi = {
         tacticalStyle: res.tacticalStyle ?? "",
         mentality: res.mentality ?? "",
         familiarity: typeof res.familiarity === "number" ? res.familiarity : 0,
+        cohesion: typeof res.cohesion === "number" ? res.cohesion : null,
+        teamName: res.teamName ?? "",
         players: Array.isArray(res.players) ? res.players : [],
         ...(typeof res.ramTurbo === "boolean" ? { ramTurbo: res.ramTurbo } : {}),
         ...(typeof res.elapsedMs === "number" ? { elapsedMs: res.elapsedMs } : {}),
@@ -2997,6 +3063,73 @@ export const bridgeApi = {
       };
     } catch {
       return null;
+    }
+  },
+
+  /** Teams whose tactics can be edited (club Đội 1/U21/U18 + managed national teams). */
+  getTacticsGrid: async (phase: "ip" | "oop"): Promise<TacticsGridResponse> => {
+    const res = await fetchJson<Partial<TacticsGridResponse>>(
+      `/api/tactics/grid?phase=${phase}`
+    );
+    return {
+      ok: Boolean(res.ok),
+      phase: res.phase,
+      tacticName: res.tacticName,
+      cells: Array.isArray(res.cells) ? res.cells : [],
+      error: res.error,
+      code: res.code,
+    };
+  },
+
+  getPartnerships: async (): Promise<{ ok: boolean; items: PartnershipItem[]; error?: string }> => {
+    const res = await fetchJson<{ ok?: boolean; items?: PartnershipItem[]; error?: string }>(
+      "/api/partnerships"
+    );
+    return {
+      ok: Boolean(res.ok),
+      items: Array.isArray(res.items) ? res.items : [],
+      error: res.error,
+    };
+  },
+
+  /** Overwrites fields (index -> value) of an existing partnership. Values must be 0..32767. */
+  setPartnership: async (
+    uid1: number,
+    uid2: number,
+    values: Partial<Record<number, number>>,
+    recordIndex?: number
+  ): Promise<{ ok: boolean; item?: PartnershipItem; error?: string }> => {
+    if (clientReadOnlyMode) {
+      return { ok: false, error: READ_ONLY_BLOCK_ERROR };
+    }
+    const body: Record<string, string> = { uid1: String(uid1), uid2: String(uid2) };
+    if (typeof recordIndex === "number" && Number.isInteger(recordIndex) && recordIndex >= 0) {
+      body.index = String(recordIndex);
+    }
+    for (const [k, v] of Object.entries(values)) {
+      if (typeof v === "number" && Number.isFinite(v)) {
+        body[`f${k}`] = String(Math.max(0, Math.min(32767, Math.round(v))));
+      }
+    }
+    const res = await fetchJson<{ ok?: boolean; item?: PartnershipItem; error?: string }>(
+      "/api/partnerships/set",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(withExpectedSaveGuid(body)),
+      }
+    );
+    return { ok: Boolean(res.ok), item: res.item, error: res.error };
+  },
+
+  getTacticsTeams: async (): Promise<TacticsTeamOption[]> => {
+    try {
+      const res = await fetchJson<{ ok?: boolean; teams?: TacticsTeamOption[]; error?: string }>(
+        "/api/tactics/teams"
+      );
+      return Array.isArray(res.teams) ? res.teams : [];
+    } catch {
+      return [];
     }
   },
 
@@ -3506,6 +3639,9 @@ export const bridgeApi = {
       | "set_piece_auto_category";
     slot?: number;
     value?: string | number;
+    /** Target team; omitted = managed first team. */
+    scope?: "club" | "nation";
+    teamIndex?: number;
   }): Promise<ActionResponse> => {
     return fetchJson<ActionResponse>("/api/tactics/edit", {
       method: "POST",
@@ -4069,6 +4205,520 @@ export const bridgeApi = {
       body: JSON.stringify(withExpectedSaveGuid(params)),
     });
   },
+
+  // ==================== Auto-Sim, Instant Result Pro & Go on Holiday Pro ====================
+  getSimState: async (full = false): Promise<AutoSimStateResponse> => {
+    const qs = full ? "?full=1" : "";
+    return fetchJson<AutoSimStateResponse>(`/api/sim/state${qs}`, {
+      method: "GET",
+    });
+  },
+
+  simContinue: async (opts?: {
+    force?: boolean;
+    breakProcessing?: boolean;
+  }): Promise<SimActionResult> => {
+    if (clientReadOnlyMode) {
+      return { ok: false, code: "read_only_mode", error: READ_ONLY_BLOCK_ERROR };
+    }
+    return fetchJson<SimActionResult>("/api/sim/continue", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(
+        withExpectedSaveGuid({
+          force: opts?.force ? "true" : "false",
+          breakProcessing: opts?.breakProcessing ? "true" : "false",
+        })
+      ),
+    });
+  },
+
+  simInstantResult: async (opts?: {
+    lineupStrategy?: AutoSimLineupStrategy;
+    matchPlanIndex?: number;
+    applyOppInstructions?: boolean;
+    handOverTeamTalk?: boolean;
+    buffHealTeam?: boolean;
+    buffMaxFitness?: boolean;
+    buffRemoveBans?: boolean;
+    buffMaxMorale?: boolean;
+    force?: boolean;
+  }): Promise<SimActionResult> => {
+    if (clientReadOnlyMode) {
+      return { ok: false, code: "read_only_mode", error: READ_ONLY_BLOCK_ERROR };
+    }
+    return fetchJson<SimActionResult>("/api/sim/instant-result", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(
+        withExpectedSaveGuid({
+          lineupStrategy: opts?.lineupStrategy ?? "fix_unavailable",
+          matchPlanIndex: String(opts?.matchPlanIndex ?? -1),
+          applyOppInstructions: String(opts?.applyOppInstructions ?? true),
+          handOverTeamTalk: String(opts?.handOverTeamTalk ?? true),
+          buffHealTeam: String(opts?.buffHealTeam ?? false),
+          buffMaxFitness: String(opts?.buffMaxFitness ?? false),
+          buffRemoveBans: String(opts?.buffRemoveBans ?? false),
+          buffMaxMorale: String(opts?.buffMaxMorale ?? false),
+          force: String(opts?.force ?? false),
+        })
+      ),
+    });
+  },
+
+  simHoliday: async (opts: {
+    returnType: string | number;
+    returnDate?: string;
+    returnDays?: number;
+    useCurrentTactics?: boolean;
+    useTeamSelection?: boolean;
+    onlySellListed?: boolean;
+    transferOffersType?: number;
+    applyForJobs?: boolean;
+    applyForJobsOption?: number;
+  }): Promise<SimActionResult> => {
+    if (clientReadOnlyMode) {
+      return { ok: false, code: "read_only_mode", error: READ_ONLY_BLOCK_ERROR };
+    }
+    return fetchJson<SimActionResult>("/api/sim/holiday", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(
+        withExpectedSaveGuid({
+          returnType: String(opts.returnType),
+          returnDate: opts.returnDate ?? "",
+          returnDays: String(opts.returnDays ?? 7),
+          useCurrentTactics: String(opts.useCurrentTactics ?? true),
+          useTeamSelection: String(opts.useTeamSelection ?? true),
+          onlySellListed: String(opts.onlySellListed ?? false),
+          transferOffersType: String(opts.transferOffersType ?? -1),
+          applyForJobs: String(opts.applyForJobs ?? false),
+          applyForJobsOption: String(opts.applyForJobsOption ?? 0),
+        })
+      ),
+    });
+  },
+
+  simHolidayReturn: async (): Promise<SimActionResult> => {
+    // Allowed even under Read-Only Lock so user can always exit Holiday safely
+    return fetchJson<SimActionResult>("/api/sim/holiday/return", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(withExpectedSaveGuid({})),
+    });
+  },
+
+  simResolveTask: async (params: {
+    kind: string;
+    policy?: string;
+    continueState?: string;
+  }): Promise<SimActionResult> => {
+    if (clientReadOnlyMode) {
+      return { ok: false, code: "read_only_mode", error: READ_ONLY_BLOCK_ERROR };
+    }
+    return fetchJson<SimActionResult>("/api/sim/resolve-task", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(withExpectedSaveGuid(params)),
+    });
+  },
+
+  simNewsRespond: async (params: {
+    buttonIndex?: number;
+    responseId?: number;
+    responseValue?: number;
+    resumeAutoPilot?: boolean;
+  }): Promise<SimActionResult & { resumed?: boolean }> => {
+    if (clientReadOnlyMode) {
+      return { ok: false, code: "read_only_mode", error: READ_ONLY_BLOCK_ERROR };
+    }
+    return fetchJson<SimActionResult & { resumed?: boolean }>("/api/sim/news-respond", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(withExpectedSaveGuid(params)),
+    });
+  },
+
+  simDetailLevels: async (params: {
+    mode?: "turbo" | "restore";
+    clubLevel?: number;
+    intlLevel?: number;
+  }): Promise<SimActionResult> => {
+    if (clientReadOnlyMode) {
+      return { ok: false, code: "read_only_mode", error: READ_ONLY_BLOCK_ERROR };
+    }
+    return fetchJson<SimActionResult>("/api/sim/detail-levels", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(
+        withExpectedSaveGuid({
+          ...(params.mode ? { mode: params.mode } : {}),
+          ...(params.clubLevel !== undefined ? { clubLevel: String(params.clubLevel) } : {}),
+          ...(params.intlLevel !== undefined ? { intlLevel: String(params.intlLevel) } : {}),
+        })
+      ),
+    });
+  },
+
+  simResponsibilities: async (
+    op: "delegate_all" | "take_control_all" | "assign_training_staff"
+  ): Promise<SimActionResult> => {
+    if (clientReadOnlyMode) {
+      return { ok: false, code: "read_only_mode", error: READ_ONLY_BLOCK_ERROR };
+    }
+    return fetchJson<SimActionResult>("/api/sim/responsibilities", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(withExpectedSaveGuid({ op })),
+    });
+  },
+
+  simLiveMatchAssist: async (
+    op:
+      | "turbo_commentary"
+      | "skip_cutscene"
+      | "skip_replay"
+      | "hand_over_talk"
+      | "dugout_confirm"
+      | "dugout_dismiss"
+      | "match_continue"
+      | "pause_match"
+  ): Promise<SimActionResult> => {
+    if (clientReadOnlyMode) {
+      return { ok: false, code: "read_only_mode", error: READ_ONLY_BLOCK_ERROR };
+    }
+    return fetchJson<SimActionResult>("/api/sim/live-match-assist", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(withExpectedSaveGuid({ op })),
+    });
+  },
+
+  simAutoPilotStart: async (config: AutoSimConfig): Promise<SimActionResult> => {
+    if (clientReadOnlyMode) {
+      return { ok: false, code: "read_only_mode", error: READ_ONLY_BLOCK_ERROR };
+    }
+    const flatPayload: Record<string, string> = {};
+    for (const [k, v] of Object.entries(config)) {
+      flatPayload[k] = String(v);
+    }
+    return fetchJson<SimActionResult>("/api/sim/autopilot/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(withExpectedSaveGuid(flatPayload)),
+    });
+  },
+
+  simAutoPilotPause: async (): Promise<SimActionResult> => {
+    // Safe control: always allowed even under Read-Only Lock
+    return fetchJson<SimActionResult>("/api/sim/autopilot/pause", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(withExpectedSaveGuid({})),
+    });
+  },
+
+  simAutoPilotResume: async (): Promise<SimActionResult> => {
+    if (clientReadOnlyMode) {
+      return { ok: false, code: "read_only_mode", error: READ_ONLY_BLOCK_ERROR };
+    }
+    return fetchJson<SimActionResult>("/api/sim/autopilot/resume", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(withExpectedSaveGuid({})),
+    });
+  },
+
+  simAutoPilotStop: async (breakProcessing = true): Promise<SimActionResult> => {
+    // Safe emergency stop: always allowed even under Read-Only Lock
+    return fetchJson<SimActionResult>("/api/sim/autopilot/stop", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(
+        withExpectedSaveGuid({ breakProcessing: breakProcessing ? "true" : "false" })
+      ),
+    });
+  },
+
+  simClearLogs: async (): Promise<SimActionResult> => {
+    return fetchJson<SimActionResult>("/api/sim/logs/clear", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+  },
+
+  simLoadLastSave: async (): Promise<SimActionResult> => {
+    if (clientReadOnlyMode) {
+      return { ok: false, code: "read_only_mode", error: READ_ONLY_BLOCK_ERROR };
+    }
+    return fetchJson<SimActionResult>("/api/sim/load-last-save", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+  },
+
+  simSaveGame: async (): Promise<SimActionResult> => {
+    // Allowed even under Read-Only Lock because saving never edits game RAM/data
+    return fetchJson<SimActionResult>("/api/sim/save-game", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(withExpectedSaveGuid({})),
+    });
+  },
+
+  simQuitGame: async (params?: {
+    saveBeforeQuit?: boolean;
+    mode?: "exit" | "start_screen";
+  }): Promise<SimActionResult> => {
+    // Allowed even under Read-Only Lock so user can cleanly save/exit FM27
+    return fetchJson<SimActionResult>("/api/sim/quit-game", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(
+        withExpectedSaveGuid({
+          saveBeforeQuit: params?.saveBeforeQuit ? "true" : "false",
+          mode: params?.mode ?? "exit",
+        })
+      ),
+    });
+  },
+
+  // ---- 7 Pro Core Feature Suites (v7.3) ----
+  getMatchAnalyticsMaps: async (
+    side: MatchMapsSideRequest = "auto"
+  ): Promise<MatchAnalyticsMapsResponse> => {
+    const q = new URLSearchParams({ side });
+    return fetchJson<MatchAnalyticsMapsResponse>(
+      `/api/analytics/match-maps?${q.toString()}`
+    );
+  },
+
+  getTransferIntel: async (personRefKey?: string): Promise<TransferIntelResponse> => {
+    const q = new URLSearchParams();
+    if (personRefKey?.trim()) q.set("refKey", personRefKey.trim());
+    const qs = q.toString();
+    return fetchJson<TransferIntelResponse>(
+      `/api/transfers/intel${qs ? `?${qs}` : ""}`
+    );
+  },
+
+  runTransferIntelAction: async (params: {
+    op: string;
+    refKey?: string;
+    refKeys?: string[];
+    clauseAction?: string;
+  }): Promise<{ ok: boolean; error?: string; dispatched?: number }> => {
+    if (clientReadOnlyMode) {
+      return { ok: false, error: READ_ONLY_BLOCK_ERROR };
+    }
+    return fetchJson<{ ok: boolean; error?: string; dispatched?: number }>(
+      "/api/transfers/intel/action",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          withExpectedSaveGuid({
+            op: params.op,
+            ...(params.refKey ? { refKey: params.refKey } : {}),
+            ...(params.refKeys && params.refKeys.length > 0
+              ? { refKeys: params.refKeys.join(",") }
+              : {}),
+            ...(params.clauseAction ? { clauseAction: params.clauseAction } : {}),
+          })
+        ),
+      }
+    );
+  },
+
+  getTrainingPro: async (): Promise<TrainingProResponse> => {
+    return fetchJson<TrainingProResponse>("/api/training/pro");
+  },
+
+  runTrainingProAction: async (params: {
+    op: string;
+    refKey?: string;
+    refKeys?: string[];
+  }): Promise<{ ok: boolean; dispatched?: number; error?: string }> => {
+    if (clientReadOnlyMode) {
+      return { ok: false, error: READ_ONLY_BLOCK_ERROR };
+    }
+    return fetchJson<{ ok: boolean; dispatched?: number; error?: string }>(
+      "/api/training/pro/action",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          withExpectedSaveGuid({
+            op: params.op,
+            ...(params.refKey ? { refKey: params.refKey } : {}),
+            ...(params.refKeys && params.refKeys.length > 0
+              ? { refKeys: params.refKeys.join(",") }
+              : {}),
+          })
+        ),
+      }
+    );
+  },
+
+  getSecretIntelRadar: async (limit = 60): Promise<SecretIntelRadarResponse> => {
+    return fetchJson<SecretIntelRadarResponse>(
+      `/api/intel/radar?limit=${Math.max(10, Math.min(200, Math.trunc(limit)))}`
+    );
+  },
+
+  getWorkPermitIntel: async (personRefKey: string): Promise<WorkPermitIntelResponse> => {
+    const q = new URLSearchParams({ refKey: personRefKey.trim() });
+    return fetchJson<WorkPermitIntelResponse>(
+      `/api/intel/work-permit?${q.toString()}`
+    );
+  },
+
+  getFixtureConditions: async (): Promise<FixtureConditionsResponse> => {
+    return fetchJson<FixtureConditionsResponse>("/api/intel/fixture-conditions");
+  },
+
+  runSecretIntelAction: async (params: {
+    op: string;
+    refKey?: string;
+  }): Promise<SecretIntelActionResponse> => {
+    if (clientReadOnlyMode) {
+      return { ok: false, error: READ_ONLY_BLOCK_ERROR };
+    }
+    return fetchJson<SecretIntelActionResponse>("/api/intel/action", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(
+        withExpectedSaveGuid({
+          op: params.op,
+          ...(params.refKey ? { refKey: params.refKey } : {}),
+        })
+      ),
+    });
+  },
+
+  getClubGovernance: async (): Promise<ClubGovernanceResponse> => {
+    return fetchJson<ClubGovernanceResponse>("/api/club/governance");
+  },
+
+  runClubGovernanceAction: async (
+    op: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (clientReadOnlyMode) {
+      return { ok: false, error: READ_ONLY_BLOCK_ERROR };
+    }
+    return fetchJson<{ ok: boolean; error?: string }>(
+      "/api/club/governance/action",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(withExpectedSaveGuid({ op })),
+      }
+    );
+  },
+
+  runSetPiecesSync: async (
+    op: SetPieceSyncOp | string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (clientReadOnlyMode) {
+      return { ok: false, error: READ_ONLY_BLOCK_ERROR };
+    }
+    return fetchJson<{ ok: boolean; error?: string }>("/api/setpieces/sync", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(withExpectedSaveGuid({ op })),
+    });
+  },
+
+  getMatchDugout: async (): Promise<MatchDugoutResponse> => {
+    return fetchJson<MatchDugoutResponse>("/api/match/dugout");
+  },
+
+  runTouchlineAction: async (params: {
+    op: TouchlineActionOp | string;
+    value?: string | number;
+    refKey?: string;
+  }): Promise<{ ok: boolean; error?: string }> => {
+    if (clientReadOnlyMode) {
+      return { ok: false, error: READ_ONLY_BLOCK_ERROR };
+    }
+    return fetchJson<{ ok: boolean; error?: string }>(
+      "/api/match/touchline-action",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          withExpectedSaveGuid({
+            op: params.op,
+            ...(params.value !== undefined ? { value: String(params.value) } : {}),
+            ...(params.refKey ? { refKey: params.refKey } : {}),
+          })
+        ),
+      }
+    );
+  },
+
+  getPortalInboxMessages: async (
+    limit = 25,
+    scope = "all"
+  ): Promise<PortalInboxResponse> => {
+    const q = new URLSearchParams({
+      limit: String(Math.max(5, Math.min(40, Math.trunc(limit)))),
+      scope: scope || "all",
+    });
+    return fetchJson<PortalInboxResponse>(`/api/inbox/messages?${q.toString()}`);
+  },
+
+  respondPortalInboxMessage: async (params: {
+    messageId: number;
+    buttonIndex: number;
+    responseId?: number;
+    responseValue?: number;
+  }): Promise<{ ok: boolean; error?: string }> => {
+    if (clientReadOnlyMode) {
+      return { ok: false, error: READ_ONLY_BLOCK_ERROR };
+    }
+    return fetchJson<{ ok: boolean; error?: string }>("/api/inbox/respond", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(
+        withExpectedSaveGuid({
+          messageId: String(params.messageId),
+          buttonIndex: String(params.buttonIndex),
+          ...(params.responseId !== undefined
+            ? { responseId: String(params.responseId) }
+            : {}),
+          ...(params.responseValue !== undefined
+            ? { responseValue: String(params.responseValue) }
+            : {}),
+        })
+      ),
+    });
+  },
+
+  runPortalInboxAction: async (params: {
+    op: string;
+    value?: number;
+    messageId?: number;
+  }): Promise<{ ok: boolean; error?: string }> => {
+    if (clientReadOnlyMode) {
+      return { ok: false, error: READ_ONLY_BLOCK_ERROR };
+    }
+    return fetchJson<{ ok: boolean; error?: string }>("/api/inbox/action", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(
+        withExpectedSaveGuid({
+          op: params.op,
+          ...(params.value !== undefined ? { value: String(params.value) } : {}),
+          ...(params.messageId !== undefined
+            ? { messageId: String(params.messageId) }
+            : {}),
+        })
+      ),
+    });
+  },
 };
 
 // ---------------------------------------------------------------------------
@@ -4473,87 +5123,6 @@ export const desktopApi = {
     }
   },
 
-  // ---- v7.3 AI Sporting Director Co-Pilot (Anthropic / OpenAI / Google Subscriptions) ----
-  async checkAiSubscriptionClis(): Promise<AiSubscriptionCheckResponse> {
-    if (isTauriEnv()) {
-      try {
-        const { invoke } = await import("@tauri-apps/api/core");
-        return await invoke<AiSubscriptionCheckResponse>(
-          "check_ai_subscription_clis"
-        );
-      } catch {
-        // Fall through to structured unavailable response
-      }
-    }
-    return {
-      ok: true,
-      recommendedProvider: "offline",
-      checkedAt: new Date().toISOString(),
-      providers: [
-        {
-          provider: "anthropic",
-          cliName: "claude",
-          installed: false,
-          path: null,
-          version: null,
-          subscriptionLabel: "Claude Pro / Max (Claude Code CLI)",
-          installCommand: "npm i -g @anthropic-ai/claude-code",
-          loginCommand: "claude login",
-        },
-        {
-          provider: "openai",
-          cliName: "codex",
-          installed: false,
-          path: null,
-          version: null,
-          subscriptionLabel: "ChatGPT Plus / Pro (Codex CLI)",
-          installCommand: "npm i -g @openai/codex",
-          loginCommand: "codex login",
-        },
-        {
-          provider: "google",
-          cliName: "gemini",
-          installed: false,
-          path: null,
-          version: null,
-          subscriptionLabel: "Google AI Pro / Gemini CLI",
-          installCommand: "npm i -g @google/gemini-cli",
-          loginCommand: "gemini",
-        },
-      ],
-    };
-  },
-
-  async askAiCoPilot(req: AiCoPilotRequest): Promise<AiCoPilotResponse> {
-    if (isTauriEnv()) {
-      try {
-        const { invoke } = await import("@tauri-apps/api/core");
-        return await invoke<AiCoPilotResponse>("ask_ai_copilot", {
-          request: req,
-        });
-      } catch (err) {
-        return {
-          ok: false,
-          provider: req.provider,
-          authMode: req.authMode,
-          reply: "",
-          elapsedMs: 0,
-          error: err instanceof Error ? err.message : String(err),
-          hint: "Kiểm tra lại ứng dụng Tauri desktop hoặc chuyển sang chế độ Trợ lý Offline tức thì.",
-        };
-      }
-    }
-    return {
-      ok: false,
-      provider: req.provider,
-      authMode: req.authMode,
-      reply: "",
-      elapsedMs: 0,
-      error: "Chế độ gọi CLI gói đăng ký (Claude / Codex / Gemini) chỉ chạy trong ứng dụng FM27 Studio Desktop (.exe).",
-      hint: "Đang chạy ở trình duyệt web — bạn có thể dùng Trợ lý Offline tức thì ngay lập tức.",
-    };
-  },
-
   // ---- v6.3.0 Rust Transport Telemetry & Storage Health ----
   async getBridgeTelemetry(): Promise<RustBridgeTelemetryResponse | null> {
     if (!isTauriEnv()) return null;
@@ -4604,5 +5173,46 @@ export const desktopApi = {
     } catch {
       return null;
     }
+  },
+
+  // ---- Game Lifecycle (Launch / Detect / Close FM27) ----
+  async getGameLaunchStatus(): Promise<GameLaunchStatus | null> {
+    if (!isTauriEnv()) return null;
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      return await invoke<GameLaunchStatus>("get_game_launch_status");
+    } catch {
+      return null;
+    }
+  },
+
+  async setGameLaunchConfig(
+    exePath: string,
+    launchArgs: string
+  ): Promise<GameLaunchStatus> {
+    if (!isTauriEnv()) {
+      throw new Error("Chỉ hỗ trợ cấu hình đường dẫn FM27 trên bản Desktop.");
+    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    return await invoke<GameLaunchStatus>("set_game_launch_config", {
+      exePath,
+      launchArgs,
+    });
+  },
+
+  async launchFm27Game(): Promise<LaunchGameResult> {
+    if (!isTauriEnv()) {
+      throw new Error("Chỉ hỗ trợ mở game FM27 từ ứng dụng FM27 Studio Desktop.");
+    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    return await invoke<LaunchGameResult>("launch_fm27_game");
+  },
+
+  async closeFm27Game(force = false): Promise<CloseGameResult> {
+    if (!isTauriEnv()) {
+      throw new Error("Chỉ hỗ trợ đóng tiến trình FM27 từ ứng dụng FM27 Studio Desktop.");
+    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    return await invoke<CloseGameResult>("close_fm27_game", { force });
   },
 };

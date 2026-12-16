@@ -454,6 +454,7 @@ namespace FM27StudioBridge
         public bool Ok;
         public long ClubUid;
         public int ClubDbIndex = -1;
+        public bool IsWomenClub;
         public long WomenClubUid;
         public int WomenClubDbIndex = -1;
         public List<RamClubTeamRaw> Teams = new List<RamClubTeamRaw>();
@@ -2829,6 +2830,7 @@ namespace FM27StudioBridge
                 ? _mem.ReadByte(new IntPtr(clubPtr.ToInt64() + 0xB9))
                 : (byte)0;
             bool primaryIsWomen = clubGender == 1;
+            result.IsWomenClub = primaryIsWomen;
 
             CollectTeamsFromClubPtr(clubPtr, primaryIsWomen, result.Teams);
 

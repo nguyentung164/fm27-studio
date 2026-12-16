@@ -504,7 +504,7 @@ export function useVaultAndHistory(
                 active: true,
                 current: 1,
                 total: Math.max(1, ramEligibleRecords.length),
-                label: `Khôi phục RAM trực tiếp (${ramEligibleRecords.length} chỉ số)...`,
+                label: `Khôi phục trực tiếp vào game (${ramEligibleRecords.length} chỉ số)...`,
               });
 
               const ramEdits: RamDirectBatchEdit[] = ramEligibleRecords.map(

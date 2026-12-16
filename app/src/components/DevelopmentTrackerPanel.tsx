@@ -24,6 +24,7 @@ import {
   formatPotentialBadge,
 } from "../utils/fieldMeta";
 
+import { AppSelect } from "./ui/AppSelect";
 export interface DevelopmentTrackerPanelProps {
   entity: EntityResponse;
   snapshots: DevSnapshot[];
@@ -953,27 +954,16 @@ export function DevelopmentTrackerPanel({
                     <span className="text-[10.5px] font-semibold ink-muted shrink-0">
                       Mốc đầu
                     </span>
-                    <select
-                      value={diffBundle.clampedFrom}
-                      onChange={(e) => handleSelectFromIdx(Number(e.target.value))}
-                      style={{ colorScheme: dark ? "dark" : "light" }}
+                    <AppSelect
+                      value={String(diffBundle.clampedFrom)}
+                      onChange={(v) => handleSelectFromIdx(Number(v))}
                       aria-label="Chọn mốc đầu"
-                      className="h-full py-0 bg-transparent outline-none text-[11.5px] font-semibold ink-primary cursor-pointer tabular-nums min-w-0"
-                    >
-                      {sorted.map((s, idx) => (
-                        <option
-                          key={s.id}
-                          value={idx}
-                          className={
-                            dark
-                              ? "bg-[#1a1e28] text-[#f2f4f8]"
-                              : "bg-white text-[#141720]"
-                          }
-                        >
-                          {formatIsoDateDisplay(s.gameDate)} · CA {s.ca}
-                        </option>
-                      ))}
-                    </select>
+                      options={sorted.map((s, idx) => ({
+                        value: String(idx),
+                        label: `${formatIsoDateDisplay(s.gameDate)} · CA ${s.ca}`,
+                      }))}
+                      className="h-full py-0 bg-transparent outline-none text-[11.5px] font-semibold ink-primary tabular-nums min-w-0"
+                    />
                   </label>
 
                   <span className="text-[11.5px] font-bold ink-muted shrink-0">→</span>
@@ -982,27 +972,16 @@ export function DevelopmentTrackerPanel({
                     <span className="text-[10.5px] font-semibold ink-muted shrink-0">
                       Mốc cuối
                     </span>
-                    <select
-                      value={diffBundle.clampedTo}
-                      onChange={(e) => handleSelectToIdx(Number(e.target.value))}
-                      style={{ colorScheme: dark ? "dark" : "light" }}
+                    <AppSelect
+                      value={String(diffBundle.clampedTo)}
+                      onChange={(v) => handleSelectToIdx(Number(v))}
                       aria-label="Chọn mốc cuối"
-                      className="h-full py-0 bg-transparent outline-none text-[11.5px] font-semibold ink-primary cursor-pointer tabular-nums min-w-0"
-                    >
-                      {sorted.map((s, idx) => (
-                        <option
-                          key={s.id}
-                          value={idx}
-                          className={
-                            dark
-                              ? "bg-[#1a1e28] text-[#f2f4f8]"
-                              : "bg-white text-[#141720]"
-                          }
-                        >
-                          {formatIsoDateDisplay(s.gameDate)} · CA {s.ca}
-                        </option>
-                      ))}
-                    </select>
+                      options={sorted.map((s, idx) => ({
+                        value: String(idx),
+                        label: `${formatIsoDateDisplay(s.gameDate)} · CA ${s.ca}`,
+                      }))}
+                      className="h-full py-0 bg-transparent outline-none text-[11.5px] font-semibold ink-primary tabular-nums min-w-0"
+                    />
                   </label>
                 </div>
               </div>

@@ -345,7 +345,7 @@ export const ClubTeamsInspectorPanel: React.FC<ClubTeamsInspectorPanelProps> = (
     {
       id: "inspire_all",
       label: "Max tinh thần",
-      enHint: "Inspire All",
+      enHint: "Cả đội",
       tooltip: "Đẩy tinh thần (Morale) toàn bộ cầu thủ đội này lên tối đa",
       icon: Smile,
       toneClass: dark
@@ -355,7 +355,7 @@ export const ClubTeamsInspectorPanel: React.FC<ClubTeamsInspectorPanelProps> = (
     {
       id: "heal_all",
       label: "Chữa chấn thương",
-      enHint: "Heal All",
+      enHint: "Hồi phục cả đội",
       tooltip: "Hồi phục toàn bộ chấn thương & thể lực cho đội này",
       icon: HeartPulse,
       toneClass: dark
@@ -365,7 +365,7 @@ export const ClubTeamsInspectorPanel: React.FC<ClubTeamsInspectorPanelProps> = (
     {
       id: "unban_all",
       label: "Gỡ thẻ phạt",
-      enHint: "Unban All",
+      enHint: "Xóa mọi án treo giò",
       tooltip: "Xóa toàn bộ án treo giò / thẻ phạt của cầu thủ trong đội",
       icon: Ban,
       toneClass: dark
@@ -375,7 +375,7 @@ export const ClubTeamsInspectorPanel: React.FC<ClubTeamsInspectorPanelProps> = (
     {
       id: "destroy_all",
       label: "Phá thể lực đối thủ",
-      enHint: "Destroy All",
+      enHint: "Best XI đối thủ",
       tooltip:
         "Cảnh báo: Làm kiệt quệ thể lực, độ bén và tinh thần của toàn đội đang xem (dùng để phá đội hình đối thủ trước trận)",
       icon: ShieldAlert,
@@ -386,7 +386,7 @@ export const ClubTeamsInspectorPanel: React.FC<ClubTeamsInspectorPanelProps> = (
     {
       id: "max_tactics",
       label: "Max Chiến thuật",
-      enHint: "Max Tactics",
+      enHint: "Quen chiến thuật 100%",
       tooltip: "Đẩy độ thông thạo chiến thuật (Tactical Familiarity) của đội lên 100%",
       icon: Swords,
       toneClass: dark
@@ -396,7 +396,7 @@ export const ClubTeamsInspectorPanel: React.FC<ClubTeamsInspectorPanelProps> = (
     {
       id: "max_cohesion",
       label: "Max Gắn kết",
-      enHint: "Max Cohesion",
+      enHint: "Gắn kết tối đa",
       tooltip: "Đẩy độ gắn kết đội hình (Team Cohesion) lên mức tối đa",
       icon: Handshake,
       toneClass: "bg-accent-soft text-accent hover:brightness-110",
@@ -535,7 +535,7 @@ export const ClubTeamsInspectorPanel: React.FC<ClubTeamsInspectorPanelProps> = (
           <div className="lg:col-span-6 grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1">
               <div className="flex items-center justify-between text-[11px]">
-                <span className="font-semibold ink-secondary">Familiarity</span>
+                <span className="font-semibold ink-secondary">Độ quen chiến thuật</span>
                 <span className="font-bold ink-primary tabular-nums">
                   {summary.familiarity !== null ? `${summary.familiarity}%` : "—"}
                 </span>
@@ -554,7 +554,7 @@ export const ClubTeamsInspectorPanel: React.FC<ClubTeamsInspectorPanelProps> = (
 
             <div className="space-y-1">
               <div className="flex items-center justify-between text-[11px]">
-                <span className="font-semibold ink-secondary">Cohesion</span>
+                <span className="font-semibold ink-secondary">Độ gắn kết</span>
                 <span className="font-bold ink-primary tabular-nums">
                   {summary.cohesion !== null ? `${summary.cohesion}%` : "—"}
                 </span>

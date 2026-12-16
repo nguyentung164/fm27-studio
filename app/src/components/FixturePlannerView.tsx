@@ -31,6 +31,8 @@ import type { ClubAuditPlayer, SquadPlayer } from "../types";
 import { ClubCrest, GameAvatar } from "./GameAvatar";
 import { FixtureCongestionChart } from "./charts/FixtureCongestionChart";
 import { ForcedResultsPanel } from "./ForcedResultsPanel";
+import { FixtureConditionsCard } from "./SecretIntelRadarView";
+import { bridgeApi } from "../api";
 import {
   buildFallbackFixturesFromSquad,
   buildRotationPlan,
@@ -464,6 +466,11 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
     }
     return list;
   }, [peakCongestion, rotationPlan.matches]);
+
+  const handleFetchFixtureConditions = useCallback(
+    () => bridgeApi.getFixtureConditions(),
+    []
+  );
 
   const renderPersonAvatar = (uid: number, name: string, refKey?: string) => {
     const resolvedUid = extractUidFromRefKey(refKey, uid);
@@ -1361,6 +1368,16 @@ export const FixturePlannerView: React.FC<FixturePlannerViewProps> = ({
                 );
               })}
             </div>
+
+            {/* Pre-Match Live Odds, Weather & Pitch Briefing */}
+            {connected && (
+              <FixtureConditionsCard
+                dark={dark}
+                connected={connected}
+                compact
+                onFetchConditions={handleFetchFixtureConditions}
+              />
+            )}
 
             {/* Selected Match Projected XI Strip */}
             {selectedMatch && selectedMatch.starters.length > 0 && (

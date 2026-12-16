@@ -1,4 +1,5 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   AlertTriangle,
   Loader2,
@@ -125,6 +126,10 @@ export interface EntityFieldRenderContext {
   onOpenDbPicker: (f: FieldItem) => void;
   onRestoreField: (record: VaultRecord) => Promise<void>;
   onToggleFreezeField: (field: FieldItem, currentValue: string) => void;
+  onSetFreezeFields?: (
+    items: { field: FieldItem; value: string }[],
+    freeze: boolean
+  ) => void | Promise<void>;
   onUpdateFreezeTarget?: (
     ruleId: string,
     newValue: string,
@@ -135,6 +140,200 @@ export interface EntityFieldRenderContext {
   hasSetDbRecordField: boolean;
   hasSearchDbRecords: boolean;
 }
+
+// =========================================================================
+// Shared Freeze Conflict Popover Badge (Explicit Restore vs Update Target)
+// =========================================================================
+const FreezeConflictBadge: React.FC<{
+  ctx: EntityFieldRenderContext;
+  f: FieldItem;
+  val: string;
+  freezeRule: FreezeRule;
+  liveDrifted: boolean;
+  variant: "full" | "card" | "compact";
+}> = ({ ctx, f, val, freezeRule, liveDrifted, variant }) => {
+  const { dark, currencySymbol, commitFieldChange, onUpdateFreezeTarget } = ctx;
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  const btnRef = useRef<HTMLButtonElement | null>(null);
+  const popRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (
+        popRef.current?.contains(target) ||
+        btnRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    const onScroll = () => setOpen(false);
+    window.addEventListener("mousedown", onDown, true);
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      window.removeEventListener("mousedown", onDown, true);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [open]);
+
+  const targetDisplay = freezeRule.displayValue || freezeRule.targetValue;
+  const liveDisplay = formatFieldDisplay(f, f.value, currencySymbol);
+  const currentDisplay = formatFieldDisplay(f, val, currencySymbol);
+  const canUpdateTarget = Boolean(onUpdateFreezeTarget);
+
+  const openPopover = () => {
+    const rect = btnRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const popW = 224;
+    const popH = liveDrifted ? 114 : 84;
+    const left = Math.max(
+      10,
+      Math.min(window.innerWidth - popW - 10, rect.right - popW)
+    );
+    const top =
+      rect.bottom + popH + 8 <= window.innerHeight
+        ? rect.bottom + 6
+        : Math.max(10, rect.top - popH - 6);
+    setPos({ top, left });
+    setOpen(true);
+  };
+
+  const handleClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (e.shiftKey && onUpdateFreezeTarget) {
+      onUpdateFreezeTarget(freezeRule.id, val, currentDisplay);
+      setOpen(false);
+      return;
+    }
+    if (!liveDrifted && !canUpdateTarget) return;
+    if (open) {
+      setOpen(false);
+    } else {
+      openPopover();
+    }
+  };
+
+  const accent =
+    typeof document !== "undefined"
+      ? document.querySelector("[data-accent]")?.getAttribute("data-accent") ??
+        "emerald"
+      : "emerald";
+
+  const label =
+    variant === "full"
+      ? liveDrifted
+        ? `Tụt → ${targetDisplay}`
+        : `Khóa ${targetDisplay}`
+      : variant === "card"
+      ? liveDrifted
+        ? `❄${freezeRule.targetValue}`
+        : `Khóa ${freezeRule.targetValue}`
+      : `❄${freezeRule.targetValue}`;
+
+  return (
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        onClick={handleClick}
+        aria-expanded={open}
+        title={
+          liveDrifted
+            ? `FM27 đang là ${liveDisplay} (dưới mức khóa ${targetDisplay}) — Bấm để chọn Kéo về ${targetDisplay} hoặc Đổi mốc khóa`
+            : `Đang khóa ở ${targetDisplay} (nháp: ${currentDisplay}) — Bấm để đồng bộ mốc khóa ngay`
+        }
+        className={`shrink-0 inline-flex items-center gap-0.5 rounded-full font-bold tabular-nums leading-none transition ${
+          variant === "full"
+            ? "px-2 py-0.5 text-[10px] max-w-[130px]"
+            : variant === "card"
+            ? "px-1.5 py-0.5 text-[9.5px] max-w-[78px]"
+            : "px-1 py-0.5 text-[9px]"
+        } ${
+          dark
+            ? "bg-amber-500/20 text-amber-300 hover:bg-amber-500/32"
+            : "bg-amber-500/20 text-amber-800 hover:bg-amber-500/32"
+        } ${
+          liveDrifted || canUpdateTarget ? "cursor-pointer" : "cursor-default"
+        }`}
+      >
+        {variant === "full" && (
+          <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+        )}
+        <span className="truncate">{label}</span>
+      </button>
+
+      {open &&
+        pos &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={popRef}
+            data-theme={dark ? "dark" : "light"}
+            data-accent={accent}
+            style={{ top: pos.top, left: pos.left, width: 224 }}
+            className="fixed z-[9990] surface-card rounded-xl p-2 shadow-2xl space-y-1.5"
+          >
+            <div className="px-1 text-[10.5px] leading-snug ink-secondary">
+              <div className="font-bold ink-primary truncate">{f.name}</div>
+              <div>
+                Mốc khóa:{" "}
+                <span className="font-bold text-amber-400 tabular-nums">
+                  {targetDisplay}
+                </span>{" "}
+                · {liveDrifted ? "FM27" : "Nháp"}:{" "}
+                <span className="font-bold ink-primary tabular-nums">
+                  {liveDrifted ? liveDisplay : currentDisplay}
+                </span>
+              </div>
+            </div>
+            <div className="flex flex-col gap-1">
+              {liveDrifted && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    commitFieldChange(f, freezeRule.targetValue);
+                    setOpen(false);
+                  }}
+                  className="btn-primary h-7 px-2.5 rounded-lg text-[11px] font-bold flex items-center justify-between cursor-pointer"
+                >
+                  <span>Kéo lại về mức khóa</span>
+                  <span className="tabular-nums">{targetDisplay}</span>
+                </button>
+              )}
+              {canUpdateTarget && onUpdateFreezeTarget && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUpdateFreezeTarget(freezeRule.id, val, currentDisplay);
+                    setOpen(false);
+                  }}
+                  className="btn-tonal h-7 px-2.5 rounded-lg text-[11px] font-semibold flex items-center justify-between cursor-pointer"
+                >
+                  <span>
+                    {liveDrifted
+                      ? "Đổi mốc khóa theo FM27"
+                      : "Đổi mốc khóa ngay"}
+                  </span>
+                  <span className="tabular-nums">
+                    {liveDrifted ? liveDisplay : currentDisplay}
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
+    </>
+  );
+};
 
 // =========================================================================
 // Shared Card Header Metadata (Optional Toggle + Vault + Freeze Conflict/Toggle)
@@ -157,7 +356,6 @@ export function renderCardBadges(
     hasToggleOptionalField,
     handleToggleOptionalClick,
     onRestoreField,
-    onUpdateFreezeTarget,
     onToggleFreezeField,
   } = ctx;
 
@@ -171,6 +369,14 @@ export function renderCardBadges(
     true;
   const isFreezeActive = Boolean(freezeRule && freezeRule.enabled);
   const isFreezePaused = Boolean(freezeRule && !freezeRule.enabled);
+  const isFieldDirty =
+    ctx.drafts[f.id] !== undefined && ctx.drafts[f.id] !== f.value;
+  const liveDrifted = Boolean(
+    !isFieldDirty &&
+      !f.isReadOnly &&
+      freezeRule &&
+      hasFreezeValueConflict(f, f.value, freezeRule)
+  );
   const freezeConflict = hasFreezeValueConflict(f, val, freezeRule);
 
   return (
@@ -221,41 +427,14 @@ export function renderCardBadges(
         </button>
       )}
       {freezeRule && freezeConflict && (
-        <button
-          type="button"
-          onClick={() => {
-            if (onUpdateFreezeTarget) {
-              onUpdateFreezeTarget(
-                freezeRule.id,
-                val,
-                formatFieldDisplay(f, val, currencySymbol)
-              );
-            }
-          }}
-          title={
-            onUpdateFreezeTarget
-              ? `Đang khóa ở ${
-                  freezeRule.displayValue || freezeRule.targetValue
-                }, khác giá trị hiện tại (${formatFieldDisplay(
-                  f,
-                  val,
-                  currencySymbol
-                )}) — bấm để đồng bộ mục tiêu khóa`
-              : `Đang khóa ở ${
-                  freezeRule.displayValue || freezeRule.targetValue
-                } — lưu thay đổi sẽ tự đồng bộ mục tiêu khóa`
-          }
-          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold tabular-nums max-w-[130px] transition ${
-            dark
-              ? "bg-amber-500/18 text-amber-300 hover:bg-amber-500/28"
-              : "bg-amber-500/18 text-amber-800 hover:bg-amber-500/28"
-          } ${onUpdateFreezeTarget ? "cursor-pointer" : "cursor-default"}`}
-        >
-          <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
-          <span className="truncate">
-            Khóa {freezeRule.displayValue || freezeRule.targetValue}
-          </span>
-        </button>
+        <FreezeConflictBadge
+          ctx={ctx}
+          f={f}
+          val={val}
+          freezeRule={freezeRule}
+          liveDrifted={liveDrifted}
+          variant="full"
+        />
       )}
       {!f.isReadOnly && (
         <button
@@ -324,7 +503,6 @@ export function renderCompactAbilityCard(
     handleNumericInputBlur,
     onRestoreField,
     onToggleFreezeField,
-    onUpdateFreezeTarget,
   } = ctx;
 
   const val = getValue(f);
@@ -409,53 +587,6 @@ export function renderCompactAbilityCard(
               <span>Chỉ đọc</span>
             </span>
           )}
-          {isPlayer &&
-            isRecommendedCaField(f) &&
-            caField &&
-            !caField.isReadOnly &&
-            safeNum > 0 &&
-            (() => {
-              const targetCa = Math.max(1, Math.min(200, safeNum));
-              const dynCeiling = getDynamicPaCeiling(livePa);
-              const needsPaBump = Boolean(
-                paField &&
-                  !paField.isReadOnly &&
-                  ((livePa > 0 && livePa < targetCa) ||
-                    (dynCeiling !== null && targetCa > dynCeiling))
-              );
-              const alreadySynced = liveCa === targetCa;
-              return (
-                <button
-                  type="button"
-                  disabled={alreadySynced}
-                  onClick={() => {
-                    const updates: Array<{ field: FieldItem; value: string }> = [
-                      { field: caField, value: String(targetCa) },
-                    ];
-                    if (needsPaBump && paField) {
-                      updates.push({ field: paField, value: String(targetCa) });
-                    }
-                    commitBatchChanges(updates);
-                  }}
-                  title={
-                    alreadySynced
-                      ? "CA đã khớp với RCA hiện tại"
-                      : needsPaBump
-                      ? `Đồng bộ CA = RCA (${targetCa}) và tự động nâng PA lên ${targetCa}`
-                      : `Đồng bộ 1-click CA = RCA (${targetCa})`
-                  }
-                  className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-bold tabular-nums transition cursor-pointer disabled:opacity-45 disabled:cursor-default ${
-                    alreadySynced
-                      ? "surface-well ink-muted"
-                      : "bg-accent-soft text-accent hover:brightness-110"
-                  }`}
-                >
-                  <span>
-                    {alreadySynced ? "CA = RCA ✓" : `CA = RCA (${targetCa})`}
-                  </span>
-                </button>
-              );
-            })()}
           {vaultRec && (
             <button
               type="button"
@@ -470,34 +601,18 @@ export function renderCompactAbilityCard(
             </button>
           )}
           {freezeRule && freezeConflict && (
-            <button
-              type="button"
-              onClick={() => {
-                if (onUpdateFreezeTarget) {
-                  onUpdateFreezeTarget(
-                    freezeRule.id,
-                    val,
-                    formatFieldDisplay(f, val, currencySymbol)
-                  );
-                }
-              }}
-              title={
-                onUpdateFreezeTarget
-                  ? `Đang khóa ở ${
-                      freezeRule.displayValue || freezeRule.targetValue
-                    }, khác giá trị hiện tại (${val}) — bấm để đồng bộ`
-                  : `Đang khóa ở ${
-                      freezeRule.displayValue || freezeRule.targetValue
-                    }`
-              }
-              className={`shrink-0 px-1.5 py-0.5 rounded-full text-[9.5px] font-bold tabular-nums max-w-[72px] truncate ${
-                dark
-                  ? "bg-amber-500/18 text-amber-300 hover:bg-amber-500/28"
-                  : "bg-amber-500/18 text-amber-800 hover:bg-amber-500/28"
-              } ${onUpdateFreezeTarget ? "cursor-pointer" : "cursor-default"}`}
-            >
-              Khóa {freezeRule.displayValue || freezeRule.targetValue}
-            </button>
+            <FreezeConflictBadge
+              ctx={ctx}
+              f={f}
+              val={val}
+              freezeRule={freezeRule}
+              liveDrifted={Boolean(
+                !isDirty &&
+                  !f.isReadOnly &&
+                  hasFreezeValueConflict(f, f.value, freezeRule)
+              )}
+              variant="card"
+            />
           )}
           {!f.isReadOnly && (
             <button
@@ -661,12 +776,7 @@ export function renderCompactReputationCard(
   const {
     dark,
     currencySymbol,
-    isPlayer,
     drafts,
-    caField,
-    paField,
-    liveCa,
-    livePa,
     scrubPreview,
     setScrubPreview,
     scrubPreviewRef,
@@ -675,14 +785,12 @@ export function renderCompactReputationCard(
     getFreezeRule,
     hasFreezeValueConflict,
     commitFieldChange,
-    commitBatchChanges,
     handleNumericInputFocus,
     handleNumericInputChange,
     handleNumericInputKeyDown,
     handleNumericInputBlur,
     onRestoreField,
     onToggleFreezeField,
-    onUpdateFreezeTarget,
   } = ctx;
 
   const val = getValue(f);
@@ -751,53 +859,6 @@ export function renderCompactReputationCard(
               <span>Chỉ đọc</span>
             </span>
           )}
-          {isPlayer &&
-            isRecommendedCaField(f) &&
-            caField &&
-            !caField.isReadOnly &&
-            safeNum > 0 &&
-            (() => {
-              const targetCa = Math.max(1, Math.min(200, safeNum));
-              const dynCeiling = getDynamicPaCeiling(livePa);
-              const needsPaBump = Boolean(
-                paField &&
-                  !paField.isReadOnly &&
-                  ((livePa > 0 && livePa < targetCa) ||
-                    (dynCeiling !== null && targetCa > dynCeiling))
-              );
-              const alreadySynced = liveCa === targetCa;
-              return (
-                <button
-                  type="button"
-                  disabled={alreadySynced}
-                  onClick={() => {
-                    const updates: Array<{ field: FieldItem; value: string }> = [
-                      { field: caField, value: String(targetCa) },
-                    ];
-                    if (needsPaBump && paField) {
-                      updates.push({ field: paField, value: String(targetCa) });
-                    }
-                    commitBatchChanges(updates);
-                  }}
-                  title={
-                    alreadySynced
-                      ? "CA đã khớp với RCA hiện tại"
-                      : needsPaBump
-                      ? `Đồng bộ CA = RCA (${targetCa}) và tự động nâng PA lên ${targetCa}`
-                      : `Đồng bộ 1-click CA = RCA (${targetCa})`
-                  }
-                  className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-bold tabular-nums transition cursor-pointer disabled:opacity-45 disabled:cursor-default ${
-                    alreadySynced
-                      ? "surface-well ink-muted"
-                      : "bg-accent-soft text-accent hover:brightness-110"
-                  }`}
-                >
-                  <span>
-                    {alreadySynced ? "CA = RCA ✓" : `CA = RCA (${targetCa})`}
-                  </span>
-                </button>
-              );
-            })()}
           {vaultRec && (
             <button
               type="button"
@@ -812,34 +873,18 @@ export function renderCompactReputationCard(
             </button>
           )}
           {freezeRule && freezeConflict && (
-            <button
-              type="button"
-              onClick={() => {
-                if (onUpdateFreezeTarget) {
-                  onUpdateFreezeTarget(
-                    freezeRule.id,
-                    val,
-                    formatFieldDisplay(f, val, currencySymbol)
-                  );
-                }
-              }}
-              title={
-                onUpdateFreezeTarget
-                  ? `Đang khóa ở ${
-                      freezeRule.displayValue || freezeRule.targetValue
-                    }, khác giá trị hiện tại (${val}) — bấm để đồng bộ`
-                  : `Đang khóa ở ${
-                      freezeRule.displayValue || freezeRule.targetValue
-                    }`
-              }
-              className={`shrink-0 px-1.5 py-0.5 rounded-full text-[9.5px] font-bold tabular-nums max-w-[72px] truncate ${
-                dark
-                  ? "bg-amber-500/18 text-amber-300 hover:bg-amber-500/28"
-                  : "bg-amber-500/18 text-amber-800 hover:bg-amber-500/28"
-              } ${onUpdateFreezeTarget ? "cursor-pointer" : "cursor-default"}`}
-            >
-              Khóa {freezeRule.displayValue || freezeRule.targetValue}
-            </button>
+            <FreezeConflictBadge
+              ctx={ctx}
+              f={f}
+              val={val}
+              freezeRule={freezeRule}
+              liveDrifted={Boolean(
+                !isDirty &&
+                  !f.isReadOnly &&
+                  hasFreezeValueConflict(f, f.value, freezeRule)
+              )}
+              variant="card"
+            />
           )}
           {!f.isReadOnly && (
             <button
@@ -1022,7 +1067,6 @@ export function renderCompactAttrRow(
     handleNumericInputBlur,
     onRestoreField,
     onToggleFreezeField,
-    onUpdateFreezeTarget,
   } = ctx;
 
   const val = getValue(f);
@@ -1073,12 +1117,12 @@ export function renderCompactAttrRow(
           ? "Trường này bị FM27 khóa (chỉ đọc)"
           : roleHintText || undefined
       }
-      className={`group row-zebra row-interactive rounded-lg flex items-center gap-2 px-1.5 py-1 min-h-[26px] transition-colors ${roleToneClass} ${
+      className={`group row-zebra row-interactive rounded-lg flex items-center gap-1.5 px-1.5 py-1 min-h-[26px] transition-colors ${roleToneClass} ${
         isDirty ? "field-dirty" : vaultRec ? "field-vault-modified" : ""
       } ${f.isReadOnly ? "opacity-70" : ""}`}
     >
-      {/* Name + Role Tier Dot + Vault Original + Freeze Conflict / Subtle Hover Freeze */}
-      <div className="flex items-center gap-1 w-[108px] xl:w-[134px] shrink-0 min-w-0">
+      {/* Clean Name + Role Dot Cluster (Badges moved out so names never jump/truncate on hover) */}
+      <div className="flex items-center gap-1 flex-[1_1_116px] min-w-[92px] max-w-[156px]">
         {roleTier && (
           <span
             title={roleHintText}
@@ -1127,6 +1171,102 @@ export function renderCompactAttrRow(
             <Lock className="w-2.5 h-2.5" />
           </span>
         )}
+      </div>
+
+      {/* Interactive Click-or-Drag Slim Scrub Bar + Floating Hover Steppers (reclaims 36px/row) */}
+      <div className="relative flex-1 min-w-[44px] flex items-center">
+        <div
+          onPointerDown={(e) => {
+            if (f.isReadOnly) return;
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // Ignore synthetic pointer events
+            }
+            const next = computeScrubValue(e);
+            scrubPreviewRef.current = { fieldId: f.id, value: next };
+            setScrubPreview({ fieldId: f.id, value: next });
+          }}
+          onPointerMove={(e) => {
+            if (f.isReadOnly || scrubPreviewRef.current?.fieldId !== f.id) return;
+            if ((e.buttons & 1) === 0) return;
+            const next = computeScrubValue(e);
+            if (next !== scrubPreviewRef.current.value) {
+              scrubPreviewRef.current = { fieldId: f.id, value: next };
+              setScrubPreview({ fieldId: f.id, value: next });
+            }
+          }}
+          onPointerUp={(e) => {
+            if (f.isReadOnly || scrubPreviewRef.current?.fieldId !== f.id) return;
+            const finalVal = computeScrubValue(e);
+            scrubPreviewRef.current = null;
+            setScrubPreview(null);
+            if (String(finalVal) !== val) commitFieldChange(f, String(finalVal));
+          }}
+          onPointerCancel={() => {
+            if (scrubPreviewRef.current?.fieldId === f.id) {
+              scrubPreviewRef.current = null;
+              setScrubPreview(null);
+            }
+          }}
+          title={
+            f.isReadOnly
+              ? "Trường này bị FM27 khóa (chỉ đọc)"
+              : invertedTone
+              ? `Bấm hoặc kéo trực tiếp (${minVal}–${maxVal} · càng thấp càng tốt)`
+              : `Bấm hoặc kéo trực tiếp (${minVal}–${maxVal})`
+          }
+          className={`w-full py-1.5 touch-none ${
+            f.isReadOnly ? "cursor-not-allowed opacity-40" : "cursor-ew-resize"
+          }`}
+        >
+          <div className="h-1.5 rounded-full overflow-hidden surface-well">
+            <div
+              className={`h-full rounded-full ${
+                isScrubbing ? "" : "transition-all duration-100"
+              }`}
+              style={{
+                width: `${pct}%`,
+                backgroundColor: f.isReadOnly
+                  ? "var(--ink-muted)"
+                  : invertedTone
+                  ? invertedBarTone(displayNum)
+                  : barTone(displayNum, minVal, maxVal),
+              }}
+            />
+          </div>
+        </div>
+        {!f.isReadOnly && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="absolute right-0 top-1/2 -translate-y-1/2 flex items-center gap-0.5 rounded-md px-0.5 surface-elevated shadow-sm opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto transition-opacity"
+          >
+            <button
+              type="button"
+              onClick={() =>
+                commitFieldChange(f, String(Math.max(minVal, safeNum - step)))
+              }
+              aria-label={`Giảm ${f.name}`}
+              className="btn-ghost w-4 h-4 rounded-[4px] flex items-center justify-center cursor-pointer"
+            >
+              <Minus className="w-2.5 h-2.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                commitFieldChange(f, String(Math.min(maxVal, safeNum + step)))
+              }
+              aria-label={`Tăng ${f.name}`}
+              className="btn-ghost w-4 h-4 rounded-[4px] flex items-center justify-center cursor-pointer"
+            >
+              <Plus className="w-2.5 h-2.5" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Compact Right Status + Value Cluster (Fixed snowflake slot eliminates hover layout shift) */}
+      <div className="flex items-center gap-1 shrink-0">
         {vaultRec && (
           <button
             type="button"
@@ -1135,40 +1275,24 @@ export function renderCompactAttrRow(
               vaultRec.originalDisplay ||
               formatFieldDisplay(f, vaultRec.originalValue, currencySymbol)
             })`}
-            className="shrink-0 inline-flex items-center px-1 py-0.5 rounded-full bg-accent-soft text-accent text-[9px] font-semibold leading-none cursor-pointer hover:brightness-110 transition"
+            className="shrink-0 inline-flex items-center px-1 py-0.5 rounded-full bg-accent-soft text-accent text-[9px] font-semibold leading-none cursor-pointer hover:brightness-110 transition tabular-nums"
           >
             {vaultRec.originalValue}
           </button>
         )}
         {freezeRule && freezeConflict && (
-          <button
-            type="button"
-            onClick={() => {
-              if (onUpdateFreezeTarget) {
-                onUpdateFreezeTarget(
-                  freezeRule.id,
-                  val,
-                  formatFieldDisplay(f, val, currencySymbol)
-                );
-              }
-            }}
-            title={
-              onUpdateFreezeTarget
-                ? `Đang khóa ở ${
-                    freezeRule.displayValue || freezeRule.targetValue
-                  }, khác giá trị hiện tại (${val}) — bấm để đồng bộ mục tiêu khóa`
-                : `Đang khóa ở ${
-                    freezeRule.displayValue || freezeRule.targetValue
-                  } — lưu thay đổi sẽ đồng bộ mục tiêu khóa`
-            }
-            className={`shrink-0 px-1 py-0.5 rounded-full text-[9px] font-bold leading-none tabular-nums transition max-w-[64px] truncate ${
-              dark
-                ? "bg-amber-500/18 text-amber-300 hover:bg-amber-500/28"
-                : "bg-amber-500/18 text-amber-800 hover:bg-amber-500/28"
-            } ${onUpdateFreezeTarget ? "cursor-pointer" : "cursor-default"}`}
-          >
-            Khóa {freezeRule.displayValue || freezeRule.targetValue}
-          </button>
+          <FreezeConflictBadge
+            ctx={ctx}
+            f={f}
+            val={val}
+            freezeRule={freezeRule}
+            liveDrifted={Boolean(
+              !isDirty &&
+                !f.isReadOnly &&
+                hasFreezeValueConflict(f, f.value, freezeRule)
+            )}
+            variant="compact"
+          />
         )}
         {!f.isReadOnly && (
           <button
@@ -1183,102 +1307,23 @@ export function renderCompactAttrRow(
                 ? "Đóng băng đang tạm dừng — bấm để bật lại"
                 : "Đóng băng chỉ số này (Auto-Freeze)"
             }
-            className={`shrink-0 w-4 h-4 rounded-full items-center justify-center transition cursor-pointer ${
+            className={`shrink-0 w-4 h-4 rounded-full flex items-center justify-center transition cursor-pointer ${
               isFreezeActive
                 ? dark
-                  ? "flex text-sky-400 bg-sky-400/15"
-                  : "flex text-sky-600 bg-sky-500/15"
+                  ? "text-sky-400 bg-sky-400/15"
+                  : "text-sky-600 bg-sky-500/15"
                 : isFreezePaused
-                ? `flex ${
+                ? `${
                     dark
                       ? "bg-white/[0.06] hover:text-sky-400"
                       : "bg-slate-900/[0.07] hover:text-sky-600"
                   } ink-muted opacity-70 hover:opacity-100`
-                : `hidden group-hover:flex ink-muted ${
+                : `opacity-0 group-hover:opacity-100 focus:opacity-100 ink-muted ${
                     dark ? "hover:text-sky-400" : "hover:text-sky-600"
                   }`
             }`}
           >
             <Snowflake className="w-2.5 h-2.5" />
-          </button>
-        )}
-      </div>
-
-      {/* Interactive Click-or-Drag Slim Scrub Bar */}
-      <div
-        onPointerDown={(e) => {
-          if (f.isReadOnly) return;
-          try {
-            e.currentTarget.setPointerCapture(e.pointerId);
-          } catch {
-            // Ignore synthetic pointer events
-          }
-          const next = computeScrubValue(e);
-          scrubPreviewRef.current = { fieldId: f.id, value: next };
-          setScrubPreview({ fieldId: f.id, value: next });
-        }}
-        onPointerMove={(e) => {
-          if (f.isReadOnly || scrubPreviewRef.current?.fieldId !== f.id) return;
-          if ((e.buttons & 1) === 0) return;
-          const next = computeScrubValue(e);
-          if (next !== scrubPreviewRef.current.value) {
-            scrubPreviewRef.current = { fieldId: f.id, value: next };
-            setScrubPreview({ fieldId: f.id, value: next });
-          }
-        }}
-        onPointerUp={(e) => {
-          if (f.isReadOnly || scrubPreviewRef.current?.fieldId !== f.id) return;
-          const finalVal = computeScrubValue(e);
-          scrubPreviewRef.current = null;
-          setScrubPreview(null);
-          if (String(finalVal) !== val) commitFieldChange(f, String(finalVal));
-        }}
-        onPointerCancel={() => {
-          if (scrubPreviewRef.current?.fieldId === f.id) {
-            scrubPreviewRef.current = null;
-            setScrubPreview(null);
-          }
-        }}
-        title={
-          f.isReadOnly
-            ? "Trường này bị FM27 khóa (chỉ đọc)"
-            : invertedTone
-            ? `Bấm hoặc kéo trực tiếp (${minVal}–${maxVal} · càng thấp càng tốt)`
-            : `Bấm hoặc kéo trực tiếp (${minVal}–${maxVal})`
-        }
-        className={`flex-1 min-w-[36px] py-1.5 touch-none ${
-          f.isReadOnly ? "cursor-not-allowed opacity-40" : "cursor-ew-resize"
-        }`}
-      >
-        <div className="h-1.5 rounded-full overflow-hidden surface-well">
-          <div
-            className={`h-full rounded-full ${
-              isScrubbing ? "" : "transition-all duration-100"
-            }`}
-            style={{
-              width: `${pct}%`,
-              backgroundColor: f.isReadOnly
-                ? "var(--ink-muted)"
-                : invertedTone
-                ? invertedBarTone(displayNum)
-                : barTone(displayNum, minVal, maxVal),
-            }}
-          />
-        </div>
-      </div>
-
-      {/* Tactile Hover Steppers + Crisp Right-Aligned Value Input */}
-      <div className="flex items-center gap-0.5 shrink-0">
-        {!f.isReadOnly && (
-          <button
-            type="button"
-            onClick={() =>
-              commitFieldChange(f, String(Math.max(minVal, safeNum - step)))
-            }
-            aria-label={`Giảm ${f.name}`}
-            className="btn-ghost w-4 h-4 rounded-[5px] flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition cursor-pointer"
-          >
-            <Minus className="w-2.5 h-2.5" />
           </button>
         )}
         <input
@@ -1299,18 +1344,6 @@ export function renderCompactAttrRow(
               : numTone(displayNum, minVal, maxVal, dark)
           } disabled:opacity-65 disabled:cursor-not-allowed`}
         />
-        {!f.isReadOnly && (
-          <button
-            type="button"
-            onClick={() =>
-              commitFieldChange(f, String(Math.min(maxVal, safeNum + step)))
-            }
-            aria-label={`Tăng ${f.name}`}
-            className="btn-ghost w-4 h-4 rounded-[5px] flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition cursor-pointer"
-          >
-            <Plus className="w-2.5 h-2.5" />
-          </button>
-        )}
       </div>
     </div>
   );

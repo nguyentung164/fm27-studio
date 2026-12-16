@@ -32,6 +32,7 @@ import {
   SCOUT_RULE_OP_OPTIONS,
 } from "../utils/scoutQueryBuilder";
 
+import { AppSelect } from "./ui/AppSelect";
 export interface SavedScoutFiltersBarProps {
   dark: boolean;
   savedFilters: SavedScoutFilter[];
@@ -44,6 +45,20 @@ export interface SavedScoutFiltersBarProps {
   onClearQueryGroup: () => void;
   matchedCount?: number;
   totalCount?: number;
+  /** Hide built-in presets when parent renders a unified preset strip */
+  hideBuiltIns?: boolean;
+  /** Exclude built-in presets that require visible attrValues (e.g. Shortlist mode) */
+  excludeAttrBuiltIns?: boolean;
+  /** Controlled or initial open state for the AND/OR Query Builder */
+  builderOpen?: boolean;
+  onBuilderOpenChange?: (open: boolean) => void;
+  /** Controlled or initial open state for the "+ Lưu bộ lọc" form */
+  savePopoverOpen?: boolean;
+  onSavePopoverOpenChange?: (open: boolean) => void;
+  /** Optional CTA to run a full FM27 RAM scan with the compiled Query Builder rules */
+  onScanWithRules?: () => void;
+  /** Disable the scan CTA when disconnected or currently scanning */
+  scanBusy?: boolean;
 }
 
 const EXTRA_HIDDEN_ATTR_OPTIONS: ReadonlyArray<{ key: string; label: string }> = [
@@ -70,18 +85,53 @@ export const SavedScoutFiltersBar: React.FC<SavedScoutFiltersBarProps> = React.m
     onClearQueryGroup,
     matchedCount,
     totalCount,
+    hideBuiltIns = false,
+    excludeAttrBuiltIns = false,
+    builderOpen: controlledBuilderOpen,
+    onBuilderOpenChange,
+    savePopoverOpen: controlledSaveOpen,
+    onSavePopoverOpenChange,
+    onScanWithRules,
+    scanBusy = false,
   }) => {
-    const [builderOpen, setBuilderOpen] = useState(false);
-    const [savePopoverOpen, setSavePopoverOpen] = useState(false);
+    const [internalBuilderOpen, setInternalBuilderOpen] = useState(false);
+    const [internalSaveOpen, setInternalSaveOpen] = useState(false);
+    const builderOpen =
+      controlledBuilderOpen !== undefined
+        ? controlledBuilderOpen
+        : internalBuilderOpen;
+    const setBuilderOpen = (next: boolean | ((prev: boolean) => boolean)) => {
+      const resolved = typeof next === "function" ? next(builderOpen) : next;
+      if (onBuilderOpenChange) onBuilderOpenChange(resolved);
+      else setInternalBuilderOpen(resolved);
+    };
+    const savePopoverOpen =
+      controlledSaveOpen !== undefined ? controlledSaveOpen : internalSaveOpen;
+    const setSavePopoverOpen = (
+      next: boolean | ((prev: boolean) => boolean)
+    ) => {
+      const resolved =
+        typeof next === "function" ? next(savePopoverOpen) : next;
+      if (onSavePopoverOpenChange) onSavePopoverOpenChange(resolved);
+      else setInternalSaveOpen(resolved);
+    };
     const [draftName, setDraftName] = useState("");
     const [draftDescription, setDraftDescription] = useState("");
 
     const allFilters = useMemo(() => {
       const seen = new Set<string>();
       const combined: Array<{ filter: SavedScoutFilter; builtIn: boolean }> = [];
-      for (const bf of BUILT_IN_SAVED_FILTERS) {
-        seen.add(bf.id);
-        combined.push({ filter: bf, builtIn: true });
+      if (!hideBuiltIns) {
+        for (const bf of BUILT_IN_SAVED_FILTERS) {
+          if (
+            excludeAttrBuiltIns &&
+            bf.queryGroup?.rules.some((r) => r.field === "attr")
+          ) {
+            continue;
+          }
+          seen.add(bf.id);
+          combined.push({ filter: bf, builtIn: true });
+        }
       }
       for (const uf of savedFilters) {
         if (!uf || seen.has(uf.id)) continue;
@@ -89,7 +139,7 @@ export const SavedScoutFiltersBar: React.FC<SavedScoutFiltersBarProps> = React.m
         combined.push({ filter: uf, builtIn: isBuiltInSavedFilter(uf.id) });
       }
       return combined;
-    }, [savedFilters]);
+    }, [savedFilters, hideBuiltIns, excludeAttrBuiltIns]);
 
     const activeRuleCount = useMemo(
       () => queryGroup.rules.filter(isScoutRuleActive).length,
@@ -115,6 +165,8 @@ export const SavedScoutFiltersBar: React.FC<SavedScoutFiltersBarProps> = React.m
         if (r.id !== id) return r;
         const updated: ScoutQueryRule = { ...r, ...patch };
         if (patch.field && patch.field !== r.field) {
+          const prevMeta = getFieldMeta(r.field);
+          const nextMeta = getFieldMeta(patch.field);
           const validOps = getValidOpsForField(patch.field);
           if (!validOps.includes(updated.op)) {
             updated.op = getDefaultOpForField(patch.field);
@@ -124,7 +176,11 @@ export const SavedScoutFiltersBar: React.FC<SavedScoutFiltersBarProps> = React.m
           } else if (patch.field !== "attr") {
             updated.attrKey = undefined;
           }
-          if (updated.op === "is_true" || updated.op === "is_false") {
+          if (
+            prevMeta.valueType !== nextMeta.valueType ||
+            updated.op === "is_true" ||
+            updated.op === "is_false"
+          ) {
             updated.value = "";
           }
         }
@@ -161,8 +217,14 @@ export const SavedScoutFiltersBar: React.FC<SavedScoutFiltersBarProps> = React.m
           <div className="flex items-center gap-1.5 flex-wrap flex-1 min-w-0">
             <span className="inline-flex items-center gap-1 text-[11px] font-semibold ink-muted mr-0.5 shrink-0">
               <Bookmark className="w-3.5 h-3.5 text-accent" />
-              Bộ lọc mẫu:
+              {hideBuiltIns ? "Bộ lọc đã lưu:" : "Bộ lọc mẫu:"}
             </span>
+
+            {allFilters.length === 0 && hideBuiltIns && (
+              <span className="text-[11px] ink-muted italic">
+                Chưa có bộ lọc cá nhân — bấm &ldquo;+ Lưu bộ lọc&rdquo; để lưu tổ hợp hiện tại
+              </span>
+            )}
 
             {allFilters.map(({ filter, builtIn }) => {
               const isActive = activeFilterId === filter.id;
@@ -253,7 +315,7 @@ export const SavedScoutFiltersBar: React.FC<SavedScoutFiltersBarProps> = React.m
               <Filter className="w-3.5 h-3.5" />
               <span>Query Builder ({queryGroup.logic})</span>
               {activeRuleCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-md bg-accent text-[10px] font-bold tabular-nums">
+                <span className="px-1.5 py-0.5 rounded-md bg-accent text-[var(--accent-fg)] text-[10px] font-bold tabular-nums leading-none">
                   {activeRuleCount}
                 </span>
               )}
@@ -405,7 +467,8 @@ export const SavedScoutFiltersBar: React.FC<SavedScoutFiltersBarProps> = React.m
                   const hideValue =
                     rule.op === "is_true" || rule.op === "is_false";
                   const isNumeric =
-                    fieldMeta.valueType === "number" ||
+                    (fieldMeta.valueType === "number" &&
+                      rule.field !== "wage") ||
                     fieldMeta.valueType === "attr";
 
                   return (
@@ -431,67 +494,52 @@ export const SavedScoutFiltersBar: React.FC<SavedScoutFiltersBarProps> = React.m
                       </span>
 
                       {/* Field Selector (Trường) */}
-                      <select
+                      <AppSelect
                         aria-label="Trường"
                         value={rule.field}
-                        onChange={(e) =>
+                        onChange={(v) =>
                           handleUpdateRule(rule.id, {
-                            field: e.target.value as ScoutRuleField,
+                            field: v as ScoutRuleField,
                           })
                         }
+                        options={SCOUT_RULE_FIELD_OPTIONS.map((opt) => ({ value: opt.field, label: opt.label }))}
                         className="h-8 px-2.5 rounded-lg surface-well text-xs font-medium ink-primary focus:outline-none min-w-[148px]"
-                      >
-                        {SCOUT_RULE_FIELD_OPTIONS.map((opt) => (
-                          <option key={opt.field} value={opt.field}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
+                      />
 
                       {/* Optional Attribute Selector when field === "attr" */}
                       {rule.field === "attr" && (
-                        <select
+                        <AppSelect
                           aria-label="Chỉ số"
                           value={rule.attrKey ?? SCOUT_ATTR_OPTIONS[0]?.key ?? "AttributePace"}
-                          onChange={(e) =>
-                            handleUpdateRule(rule.id, { attrKey: e.target.value })
-                          }
+                          onChange={(v) => handleUpdateRule(rule.id, { attrKey: v })}
+                          options={[
+                            ...SCOUT_ATTR_OPTIONS.map((a) => ({
+                              value: a.key,
+                              label: `${a.label} (${a.enLabel})`,
+                              group: "Thể chất / Kỹ thuật / Tinh thần / TM",
+                            })),
+                            ...EXTRA_HIDDEN_ATTR_OPTIONS.map((h) => ({
+                              value: h.key,
+                              label: h.label,
+                              group: "Chỉ số ẩn",
+                            })),
+                          ]}
                           className="h-8 px-2.5 rounded-lg surface-well text-xs font-medium ink-primary focus:outline-none min-w-[152px]"
-                        >
-                          <optgroup label="Thể chất / Kỹ thuật / Tinh thần / TM">
-                            {SCOUT_ATTR_OPTIONS.map((a) => (
-                              <option key={a.key} value={a.key}>
-                                {a.label} ({a.enLabel})
-                              </option>
-                            ))}
-                          </optgroup>
-                          <optgroup label="Chỉ số ẩn">
-                            {EXTRA_HIDDEN_ATTR_OPTIONS.map((h) => (
-                              <option key={h.key} value={h.key}>
-                                {h.label}
-                              </option>
-                            ))}
-                          </optgroup>
-                        </select>
+                        />
                       )}
 
                       {/* Operator Selector (Toán tử) */}
-                      <select
+                      <AppSelect
                         aria-label="Toán tử"
                         value={validOps.includes(rule.op) ? rule.op : validOps[0]}
-                        onChange={(e) =>
+                        onChange={(v) =>
                           handleUpdateRule(rule.id, {
-                            op: e.target.value as ScoutRuleOp,
+                            op: v as ScoutRuleOp,
                           })
                         }
+                        options={validOps.map((op) => ({ value: op, label: OP_LABEL_MAP.get(op) ?? op }))}
                         className="h-8 px-2.5 rounded-lg surface-well text-xs font-medium ink-primary focus:outline-none min-w-[140px]"
-                      >
-                        {validOps.map((op) => (
-                          <option key={op} value={op}>
-                            {OP_LABEL_MAP.get(op) ?? op}
-                          </option>
-                        ))}
-                      </select>
+                      />
 
                       {/* Value Input (Giá trị) */}
                       {!hideValue && (
@@ -502,6 +550,15 @@ export const SavedScoutFiltersBar: React.FC<SavedScoutFiltersBarProps> = React.m
                           onChange={(e) =>
                             handleUpdateRule(rule.id, { value: e.target.value })
                           }
+                          onKeyDown={(e) => {
+                            if (e.nativeEvent.isComposing || e.keyCode === 229) {
+                              return;
+                            }
+                            if (e.key === "Enter" && onScanWithRules && !scanBusy) {
+                              e.preventDefault();
+                              onScanWithRules();
+                            }
+                          }}
                           placeholder={fieldMeta.placeholder}
                           className="h-8 px-2.5 rounded-lg surface-well text-xs font-medium ink-primary placeholder:ink-muted focus:outline-none flex-1 min-w-[110px] tabular-nums"
                         />
@@ -521,7 +578,7 @@ export const SavedScoutFiltersBar: React.FC<SavedScoutFiltersBarProps> = React.m
                   );
                 })}
 
-                <div className="pt-1 flex items-center justify-between gap-2">
+                <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
                   <button
                     type="button"
                     onClick={handleAddRule}
@@ -531,9 +588,21 @@ export const SavedScoutFiltersBar: React.FC<SavedScoutFiltersBarProps> = React.m
                     Thêm điều kiện
                   </button>
 
-                  <span className="text-[10px] ink-muted">
-                    Mẹo: Nhấn &ldquo;+ Lưu bộ lọc&rdquo; để lưu tổ hợp điều kiện này cho lần sau
-                  </span>
+                  {onScanWithRules && activeRuleCount > 0 ? (
+                    <button
+                      type="button"
+                      disabled={scanBusy}
+                      onClick={onScanWithRules}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl btn-primary text-xs cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      Quét toàn save FM27 theo luật này
+                    </button>
+                  ) : (
+                    <span className="text-[10px] ink-muted">
+                      Mẹo: Nhấn &ldquo;+ Lưu bộ lọc&rdquo; để lưu tổ hợp điều kiện này cho lần sau
+                    </span>
+                  )}
                 </div>
               </div>
             )}

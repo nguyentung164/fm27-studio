@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import { bridgeApi } from "../api";
 import type {
+  PositionScoutIntent,
   ScanItem,
   ShortlistSummary,
   SquadPlayer,
@@ -50,6 +51,7 @@ import { formatPotentialBadge } from "../utils/fieldMeta";
 import { matchesQuery } from "../utils/text";
 import { GameAvatar } from "./GameAvatar";
 
+import { AppSelect } from "./ui/AppSelect";
 export interface SquadPlannerPanelProps {
   squad: SquadPlayer[];
   currentGameDate?: string;
@@ -60,7 +62,15 @@ export interface SquadPlannerPanelProps {
   connected: boolean;
   onOpenPlayer?: (p: SquadPlayer) => void;
   onOpenRef?: (refKey: string, name: string, uid?: number) => void;
+  onScoutForPosition?: (intent: Omit<PositionScoutIntent, "id">) => void;
 }
+
+const PLANNER_LINE_SCOUT_POSITIONS: Record<PlannerLine, string[]> = {
+  GK: ["GK"],
+  DEF: ["DL", "DC", "DR", "WBL", "WBR"],
+  MID: ["DM", "ML", "MC", "MR", "AMC"],
+  ATT: ["AML", "AMR", "ST"],
+};
 
 const SEASON_TAB_LABELS: readonly [string, string, string] = [
   "Mùa hiện tại",
@@ -223,6 +233,7 @@ export const SquadPlannerPanel: React.FC<SquadPlannerPanelProps> = ({
   connected,
   onOpenPlayer,
   onOpenRef,
+  onScoutForPosition,
 }) => {
   const [seasonOffset, setSeasonOffset] = useState<0 | 1 | 2>(0);
   const [excludedRefKeys, setExcludedRefKeys] = useState<Set<string>>(
@@ -953,6 +964,38 @@ export const SquadPlannerPanel: React.FC<SquadPlannerPanelProps> = ({
                         >
                           {depthMeta.label}
                         </span>
+                        {onScoutForPosition && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onScoutForPosition({
+                                positions: PLANNER_LINE_SCOUT_POSITIONS[lane.line],
+                                slotCode: lane.line,
+                                slotLabel: lane.labelVi,
+                                referenceCa:
+                                  lane.avgCa > 0
+                                    ? Math.round(lane.avgCa)
+                                    : undefined,
+                                profileMode:
+                                  lane.depthStatus === "critical" ||
+                                  lane.depthStatus === "thin"
+                                    ? "starter"
+                                    : "all",
+                                sourceTab: "planner",
+                              })
+                            }
+                            title={`Mở Genie Scout tìm cầu thủ tuyến ${lane.labelVi}`}
+                            className={`h-6 px-2 rounded-lg text-[10.5px] font-bold inline-flex items-center gap-1 transition cursor-pointer whitespace-nowrap ${
+                              lane.depthStatus === "critical" ||
+                              lane.depthStatus === "thin"
+                                ? "bg-accent text-[var(--accent-fg)] hover:opacity-90"
+                                : "surface-card ink-secondary hover:ink-primary"
+                            }`}
+                          >
+                            <Search className="w-3 h-3" />
+                            <span>Tìm</span>
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -1181,22 +1224,20 @@ export const SquadPlannerPanel: React.FC<SquadPlannerPanelProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 {/* Shortlist selector when multiple shortlists exist */}
                 {shortlists.length > 1 && (
-                  <select
-                    value={selectedShortlistIdx ?? shortlists[0]?.index ?? 0}
-                    onChange={(e) => {
-                      const nextIdx = Number(e.target.value);
+                  <AppSelect
+                    value={String(selectedShortlistIdx ?? shortlists[0]?.index ?? 0)}
+                    onChange={(v) => {
+                      const nextIdx = Number(v);
                       setSelectedShortlistIdx(nextIdx);
                       void loadShortlist(nextIdx);
                     }}
                     aria-label="Chọn danh sách Shortlist"
-                    className="surface-card h-8 px-2.5 rounded-lg text-[12px] font-semibold ink-primary focus:outline-none cursor-pointer max-w-[260px]"
-                  >
-                    {shortlists.map((sl) => (
-                      <option key={sl.index} value={sl.index}>
-                        {sl.name} ({sl.countText || "—"})
-                      </option>
-                    ))}
-                  </select>
+                    options={shortlists.map((sl) => ({
+                      value: String(sl.index),
+                      label: `${sl.name} (${sl.countText || "—"})`,
+                    }))}
+                    className="surface-card h-8 px-2.5 rounded-lg text-[12px] font-semibold ink-primary focus:outline-none max-w-[260px]"
+                  />
                 )}
 
                 {/* Quick Search */}

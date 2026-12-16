@@ -23,10 +23,10 @@ using UnityEngine;
 
 namespace FM27StudioBridge
 {
-    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "7.2.0")]
+    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "7.3.0")]
     public class Plugin : BasePlugin
     {
-        internal const string BridgeVersion = "7.2.0";
+        internal const string BridgeVersion = "7.3.0";
         internal static readonly string[] BridgeCapabilities = new[]
         {
             "date", "color", "dynamic_ref", "batch_set", "reactive_readback",
@@ -48,7 +48,11 @@ namespace FM27StudioBridge
             "person_newgen", "person_interested_clubs", "release_on_free",
             "ram_languages", "bulk_add_language", "contextual_db_search",
             "ram_injuries", "ram_club_finances", "ram_person_intel",
-            "ram_contract_clauses", "ram_release_clauses", "ram_nation_clubs"
+            "ram_contract_clauses", "ram_release_clauses", "ram_nation_clubs",
+            "ram_enforce_exact", "auto_sim", "game_lifecycle",
+            "match_maps_pro", "transfer_intel_pro", "training_pro",
+            "secret_intel_radar", "club_governance_pro", "touchline_console",
+            "portal_inbox_pro"
         };
         private const long MaxLogFileBytes = 2L * 1024L * 1024L;
         internal static ManualLogSource Logger;
@@ -270,6 +274,7 @@ namespace FM27StudioBridge
                 case "/api/opposition":
                 case "/api/bargains":
                 case "/api/tactics":
+                case "/api/partnerships":
                 case "/api/datahub":
                 case "/api/match/live":
                 case "/api/finances":
@@ -287,13 +292,23 @@ namespace FM27StudioBridge
                 case "/api/ram/injuries":
                 case "/api/ram/club/finances":
                 case "/api/ram/person/intel":
+                case "/api/sim/state":
+                case "/api/analytics/match-maps":
+                case "/api/transfers/intel":
+                case "/api/training/pro":
+                case "/api/intel/radar":
+                case "/api/intel/work-permit":
+                case "/api/intel/fixture-conditions":
+                case "/api/club/governance":
+                case "/api/match/dugout":
+                case "/api/inbox/messages":
                     return true;
                 default:
                     return false;
             }
         }
 
-        private static bool IsMutatingEndpointPath(string path)
+        internal static bool IsMutatingEndpointPath(string path)
         {
             switch (path)
             {
@@ -312,6 +327,7 @@ namespace FM27StudioBridge
                 case "/api/shortlists/manage":
                 case "/api/leagues/manage":
                 case "/api/tactics/edit":
+                case "/api/partnerships/set":
                 case "/api/dynamics/edit":
                 case "/api/finances/edit":
                 case "/api/training/action":
@@ -324,6 +340,25 @@ namespace FM27StudioBridge
                 case "/api/ram/stadium/stands":
                 case "/api/ram/club/team/action":
                 case "/api/bulk/add-language":
+                case "/api/sim/continue":
+                case "/api/sim/instant-result":
+                case "/api/sim/holiday":
+                case "/api/sim/resolve-task":
+                case "/api/sim/news-respond":
+                case "/api/sim/detail-levels":
+                case "/api/sim/responsibilities":
+                case "/api/sim/live-match-assist":
+                case "/api/sim/autopilot/start":
+                case "/api/sim/autopilot/resume":
+                case "/api/sim/load-last-save":
+                case "/api/transfers/intel/action":
+                case "/api/training/pro/action":
+                case "/api/intel/action":
+                case "/api/club/governance/action":
+                case "/api/setpieces/sync":
+                case "/api/match/touchline-action":
+                case "/api/inbox/respond":
+                case "/api/inbox/action":
                     return true;
                 default:
                     return false;
@@ -540,6 +575,7 @@ namespace FM27StudioBridge
             _cachedSearchRef = null;
             _ramEngine?.InvalidateExtendedCaches();
             ClearCachedGameDateIso();
+            ResetAutoSimOnSaveChange();
             _nationsCacheJson = null;
             _nationsCacheSaveGuid = 0;
             _ramUiRefreshTimers.Clear();
@@ -591,6 +627,8 @@ namespace FM27StudioBridge
                 try { act(); }
                 catch (Exception ex) { Plugin.WriteLog("MainQueue error: " + ex); }
             }
+
+            TickAutoPilot();
         }
 
         private DelayedTask RunDelayed(int ms, Action act)
@@ -776,6 +814,7 @@ namespace FM27StudioBridge
             _cachedSearchRef = null;
             _ramEngine?.InvalidateExtendedCaches();
             ClearCachedGameDateIso();
+            ResetAutoSimOnSaveChange();
             // NEVER reset _fieldCounter, _tableCounter, _rowCounter or _entitySessionCounter so stale IDs never collide!
         }
 
@@ -1113,6 +1152,21 @@ namespace FM27StudioBridge
             return raw;
         }
 
+        private static bool IsLeakedRawTypeName(string s)
+        {
+            if (string.IsNullOrWhiteSpace(s)) return false;
+            string t = s.Trim();
+            if (t.StartsWith("System.Collections.Generic.List", StringComparison.Ordinal)
+                || t.StartsWith("System.Collections.", StringComparison.Ordinal)
+                || t.StartsWith("Il2CppSystem.Collections.", StringComparison.Ordinal)
+                || t.StartsWith("SI.Core.", StringComparison.Ordinal)
+                || t.StartsWith("SI.Bindable.", StringComparison.Ordinal)
+                || t.StartsWith("SI.Interop.", StringComparison.Ordinal)
+                || t.StartsWith("FM.UI.", StringComparison.Ordinal))
+                return true;
+            return DynamicValueHelper.IsRawTypeNameDump(t);
+        }
+
         // Locale-invariant TypedValue -> string (C-3: reads DynamicNumber natively before AsString)
         private static string TvToStr(TypedValue tv)
         {
@@ -1147,7 +1201,18 @@ namespace FM27StudioBridge
             }
             catch { }
 
-            try { return DynamicValueHelper.SanitizeText(tv.AsString()); }
+            try
+            {
+                if (tv.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>() != null)
+                    return "";
+            }
+            catch { }
+
+            try
+            {
+                string s = DynamicValueHelper.SanitizeText(tv.AsString());
+                return IsLeakedRawTypeName(s) ? "" : s;
+            }
             catch { return ""; }
         }
 
@@ -1219,25 +1284,33 @@ namespace FM27StudioBridge
             if (tv == null || tv.IsNull) return "";
             try
             {
-                var dynRef = tv.Get()?.TryCast<DynamicReference>();
-                if (dynRef != null)
+                var rawObj = tv.Get();
+                if (rawObj != null)
                 {
-                    var keysToTry = new[] { "DisplayValue", "PropertyValue", "TransferValueRangeString", "TransferValueRangeSimpleTitle", "InjuryDescription" };
-                    for (int i = 0; i < keysToTry.Length; i++)
+                    if (rawObj.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>() != null)
+                        return "";
+
+                    var dynRef = rawObj.TryCast<DynamicReference>();
+                    if (dynRef != null)
                     {
-                        uint pid = GetCachedPropertyId(keysToTry[i]);
-                        if (pid != 0 && dynRef.TryGetValue(pid, out var inner) && inner != null && !inner.IsNull)
+                        var keysToTry = new[] { "DisplayValue", "PropertyValue", "TransferValueRangeString", "TransferValueRangeSimpleTitle", "InjuryDescription" };
+                        for (int i = 0; i < keysToTry.Length; i++)
                         {
-                            string s = DynamicValueHelper.SanitizeText(TvToStr(inner));
-                            if (!string.IsNullOrEmpty(s)) return s;
+                            uint pid = GetCachedPropertyId(keysToTry[i]);
+                            if (pid != 0 && dynRef.TryGetValue(pid, out var inner) && inner != null && !inner.IsNull)
+                            {
+                                string s = DynamicValueHelper.SanitizeText(TvToStr(inner));
+                                if (!string.IsNullOrEmpty(s) && !IsLeakedRawTypeName(s)) return s;
+                            }
                         }
+                        // Never fall through to tv.AsString() on DynamicReference (would leak "SI.Bindable.DynamicReference")
+                        return "";
                     }
-                    // Never fall through to tv.AsString() on DynamicReference (would leak "SI.Bindable.DynamicReference")
-                    return "";
                 }
             }
             catch { }
-            return DynamicValueHelper.SanitizeText(TvToStr(tv));
+            string res = DynamicValueHelper.SanitizeText(TvToStr(tv));
+            return IsLeakedRawTypeName(res) ? "" : res;
         }
 
         private string TvToTransferValueRange(TypedValue tv)
@@ -1566,9 +1639,11 @@ namespace FM27StudioBridge
             try
             {
                 uint pid = GetCachedPropertyId(propName);
-                if (pid == 0) pid = fallbackPropId;
                 if (pid != 0 && dynRef.TryGetValue(pid, out var val) && val != null && !val.IsNull)
                     return val;
+                if (fallbackPropId != 0 && fallbackPropId != pid
+                    && dynRef.TryGetValue(fallbackPropId, out var fbVal) && fbVal != null && !fbVal.IsNull)
+                    return fbVal;
             }
             catch { }
             return null;

@@ -87,14 +87,23 @@ export interface PercentileMetricBar {
 
 const NEGATIVE_PA_APPROX: Readonly<Record<number, number>> = {
   [-10]: 185,
+  [-95]: 175,
   [-9]: 165,
+  [-85]: 155,
   [-8]: 145,
+  [-75]: 135,
   [-7]: 125,
+  [-65]: 115,
   [-6]: 105,
+  [-55]: 95,
   [-5]: 85,
+  [-45]: 75,
   [-4]: 70,
+  [-35]: 60,
   [-3]: 55,
+  [-25]: 45,
   [-2]: 40,
+  [-15]: 30,
   [-1]: 25,
 };
 
@@ -102,11 +111,12 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
-export function resolveEffectivePaValue(pa: number, ca?: number): number | null {
+export function resolveEffectivePaValue(pa: number, _ca?: number): number | null {
   if (!Number.isFinite(pa)) return null;
   if (pa > 0) return Math.min(200, pa);
-  if (pa < 0 && pa >= -10) {
-    return NEGATIVE_PA_APPROX[Math.trunc(pa)] ?? (ca && ca > 0 ? ca : 120);
+  const key = Math.trunc(pa);
+  if (key in NEGATIVE_PA_APPROX) {
+    return NEGATIVE_PA_APPROX[key];
   }
   return null;
 }

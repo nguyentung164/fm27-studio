@@ -20,6 +20,10 @@ export interface TacticsEditBarProps {
   dark: boolean;
   connected: boolean;
   onAfterEdit?: () => void;
+  /** Team the edits target; omitted = managed first team. */
+  team?: { scope: "club" | "nation"; index: number };
+  /** Label of the targeted team, shown in confirmations. */
+  teamLabel?: string;
 }
 
 type TacticsOp =
@@ -167,6 +171,8 @@ export const TacticsEditBar: React.FC<TacticsEditBarProps> = ({
   dark,
   connected,
   onAfterEdit,
+  team,
+  teamLabel,
 }) => {
   const [busyOp, setBusyOp] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<{
@@ -205,11 +211,17 @@ export const TacticsEditBar: React.FC<TacticsEditBarProps> = ({
     setBusyOp(`${op}_${slot ?? ""}`);
     setStatusMsg(null);
     try {
-      const res = await bridgeApi.editTactics({ op, slot });
+      const res = await bridgeApi.editTactics({
+        op,
+        slot,
+        ...(team && (team.scope === "nation" || team.index > 0)
+          ? { scope: team.scope, teamIndex: team.index }
+          : {}),
+      });
       if (res.ok) {
         setStatusMsg({
           tone: "ok",
-          text: `Đã áp dụng vào FM27: ${label}`,
+          text: `Đã áp dụng vào FM27${teamLabel ? ` (${teamLabel})` : ""}: ${label}`,
         });
         onAfterEdit?.();
       } else {

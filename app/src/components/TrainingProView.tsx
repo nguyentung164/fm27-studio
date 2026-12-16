@@ -1,0 +1,2347 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Activity,
+  AlertTriangle,
+  BedDouble,
+  Calendar,
+  Check,
+  CheckCircle2,
+  ClipboardCopy,
+  ClipboardPaste,
+  Compass,
+  Copy,
+  Crown,
+  Dumbbell,
+  Flame,
+  Footprints,
+  GraduationCap,
+  HeartHandshake,
+  Loader2,
+  MessageSquare,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Shield,
+  ShieldAlert,
+  Sparkles,
+  Target,
+  ThumbsDown,
+  ThumbsUp,
+  Trash2,
+  TrendingDown,
+  TrendingUp,
+  UserCheck,
+  Users,
+  Wand2,
+  WifiOff,
+  Zap,
+} from "lucide-react";
+import { ClubCrest, GameAvatar } from "./GameAvatar";
+import { AppSelect, type AppSelectOption } from "./ui/AppSelect";
+import {
+  analyzeMentoringGroupHealth,
+  classifyTrainingRating,
+  computeMentorQualityScore,
+  DEFAULT_PRAISE_THRESHOLD,
+  DEFAULT_WARN_THRESHOLD,
+  filterAndSortTrainingPlayers,
+  getPersonalityArchetypeLabel,
+  getWeakFootInsight,
+  normalizeConditionPct,
+  partitionPraiseWarnCandidates,
+  type MentoringGroupHealthReport,
+  type MentoringPairingRecommendation,
+  type TrainingPerformanceTier,
+  type TrainingPlayerSortKey,
+  type TrainingProPlayer,
+  type TrainingProResponse,
+  type TrainingUnitSummary,
+} from "../utils/trainingPro";
+
+export interface TrainingProViewProps {
+  dark: boolean;
+  connected: boolean;
+  readOnlyMode?: boolean;
+  clubName?: string;
+  gameDate?: string;
+  onLoadData: () => Promise<TrainingProResponse>;
+  onRunAction: (
+    op: string,
+    refKeys?: string[],
+    label?: string
+  ) => Promise<{ ok: boolean; dispatched?: number; error?: string }>;
+  onOpenEntity?: (refKey: string, name: string, uid?: number) => void;
+  onToast: (
+    title: string,
+    detail?: string,
+    tone?: "success" | "error" | "info" | "warning"
+  ) => void;
+}
+
+type SubTabId = "overview" | "individual" | "mentoring";
+
+const PRAISE_THRESHOLD_OPTIONS: ReadonlyArray<AppSelectOption> = [
+  { value: "7.75", label: "Ngưỡng khen ≥ 7.75" },
+  { value: "8", label: "Ngưỡng khen ≥ 8.00" },
+  { value: "8.25", label: "Ngưỡng khen ≥ 8.25" },
+  { value: "8.5", label: "Ngưỡng khen ≥ 8.50" },
+];
+
+const WARN_THRESHOLD_OPTIONS: ReadonlyArray<AppSelectOption> = [
+  { value: "6", label: "Ngưỡng nhắc ≤ 6.00" },
+  { value: "6.25", label: "Ngưỡng nhắc ≤ 6.25" },
+  { value: "6.5", label: "Ngưỡng nhắc ≤ 6.50" },
+  { value: "6.75", label: "Ngưỡng nhắc ≤ 6.75" },
+];
+
+const SORT_OPTIONS: ReadonlyArray<AppSelectOption> = [
+  { value: "rating_desc", label: "Điểm tập (Cao → Thấp)" },
+  { value: "rating_asc", label: "Điểm tập (Thấp → Cao)" },
+  { value: "ca_desc", label: "CA (Cao → Thấp)" },
+  { value: "headroom_desc", label: "Tiềm năng PA − CA" },
+  { value: "pro_desc", label: "Chuyên nghiệp (Pro)" },
+  { value: "det_desc", label: "Quyết tâm (Det)" },
+  { value: "condition_asc", label: "Thể lực (Mệt nhất trước)" },
+  { value: "age_asc", label: "Tuổi (Trẻ → Già)" },
+  { value: "name_asc", label: "Tên (A → Z)" },
+];
+
+function getRatingPillClass(rating: number, dark: boolean, praiseT: number, warnT: number): string {
+  if (!rating || rating <= 0) {
+    return dark ? "bg-slate-500/18 text-slate-300" : "bg-slate-500/14 text-slate-600";
+  }
+  const tier = classifyTrainingRating(rating, praiseT, warnT);
+  if (tier === "praise") {
+    return dark ? "bg-emerald-500/20 text-emerald-300" : "bg-emerald-500/16 text-emerald-700";
+  }
+  if (tier === "good") {
+    return dark ? "bg-sky-500/18 text-sky-300" : "bg-sky-500/14 text-sky-700";
+  }
+  if (tier === "warn") {
+    return dark ? "bg-rose-500/22 text-rose-300" : "bg-rose-500/16 text-rose-700";
+  }
+  return dark ? "bg-amber-500/18 text-amber-300" : "bg-amber-500/15 text-amber-700";
+}
+
+function getArchetypePillClass(tone: "elite" | "good" | "neutral" | "toxic", dark: boolean): string {
+  switch (tone) {
+    case "elite":
+      return dark ? "bg-emerald-500/20 text-emerald-300" : "bg-emerald-500/15 text-emerald-700";
+    case "good":
+      return dark ? "bg-sky-500/18 text-sky-300" : "bg-sky-500/14 text-sky-700";
+    case "toxic":
+      return dark ? "bg-rose-500/22 text-rose-300" : "bg-rose-500/16 text-rose-700";
+    default:
+      return dark ? "bg-slate-500/18 text-slate-300" : "bg-slate-500/12 text-slate-600";
+  }
+}
+
+function getAttrColorClass(v: number, dark: boolean): string {
+  if (v <= 0) return "ink-muted";
+  if (v >= 16) return dark ? "text-emerald-300" : "text-emerald-700";
+  if (v >= 13) return dark ? "text-sky-300" : "text-sky-700";
+  if (v <= 7) return dark ? "text-rose-400" : "text-rose-600";
+  if (v <= 10) return dark ? "text-amber-300" : "text-amber-700";
+  return "ink-primary";
+}
+
+const CHECKED_TALKS_STORAGE_KEY = "fm27.training.checkedTalks.v1";
+
+function readCheckedTalkKeys(): Record<string, boolean> {
+  try {
+    const raw = window.sessionStorage.getItem(CHECKED_TALKS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const out: Record<string, boolean> = {};
+      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+        if (v === true) out[k] = true;
+      }
+      return out;
+    }
+  } catch {
+    // sessionStorage unavailable
+  }
+  return {};
+}
+
+function isMentoringWarningTip(tip: string): boolean {
+  return /(chưa có|thiếu|rủi ro|nguy cơ|loại ngay|cảnh báo|trung bình thấp|yêu cầu tối thiểu)/i.test(
+    tip
+  );
+}
+
+function formatMentoringEffect(raw?: string): string | null {
+  const clean = (raw ?? "").trim();
+  if (!clean || clean === "0") return null;
+  if (clean === "1") return "Ít ảnh hưởng";
+  if (clean === "2") return "Ảnh hưởng vừa";
+  if (clean === "3") return "Ảnh hưởng lớn";
+  if (/^\d+$/.test(clean)) return null;
+  return clean;
+}
+
+function getUnitAccent(id: string, dark: boolean): { badge: string; iconBg: string } {
+  switch (id) {
+    case "attacking":
+      return {
+        badge: dark ? "bg-rose-500/18 text-rose-300" : "bg-rose-500/14 text-rose-700",
+        iconBg: dark ? "bg-rose-500/16 text-rose-300" : "bg-rose-500/12 text-rose-600",
+      };
+    case "midfield":
+      return {
+        badge: dark ? "bg-sky-500/18 text-sky-300" : "bg-sky-500/14 text-sky-700",
+        iconBg: dark ? "bg-sky-500/16 text-sky-300" : "bg-sky-500/12 text-sky-600",
+      };
+    case "defending":
+      return {
+        badge: dark ? "bg-emerald-500/18 text-emerald-300" : "bg-emerald-500/14 text-emerald-700",
+        iconBg: dark ? "bg-emerald-500/16 text-emerald-300" : "bg-emerald-500/12 text-emerald-600",
+      };
+    default:
+      return {
+        badge: dark ? "bg-amber-500/18 text-amber-300" : "bg-amber-500/14 text-amber-700",
+        iconBg: dark ? "bg-amber-500/16 text-amber-300" : "bg-amber-500/12 text-amber-600",
+      };
+  }
+}
+
+export const TrainingProView: React.FC<TrainingProViewProps> = ({
+  dark,
+  connected,
+  readOnlyMode = false,
+  clubName,
+  gameDate,
+  onLoadData,
+  onRunAction,
+  onOpenEntity,
+  onToast,
+}) => {
+  const [activeTab, setActiveTab] = useState<SubTabId>("overview");
+  const [data, setData] = useState<TrainingProResponse | null>(null);
+  const [loading, setLoading] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
+  const [busyActionKey, setBusyActionKey] = useState<string | null>(null);
+
+  // Individual tab filter, threshold & honest in-game talk checklist state
+  const [praiseThreshold, setPraiseThreshold] = useState<number>(DEFAULT_PRAISE_THRESHOLD);
+  const [warnThreshold, setWarnThreshold] = useState<number>(DEFAULT_WARN_THRESHOLD);
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [tierFilter, setTierFilter] = useState<"all" | TrainingPerformanceTier | "unrated">("all");
+  const [weakFootOnly, setWeakFootOnly] = useState<boolean>(false);
+  const [sortBy, setSortBy] = useState<TrainingPlayerSortKey>("rating_desc");
+  const [checkedTalkKeys, setCheckedTalkKeys] = useState<Record<string, boolean>>(readCheckedTalkKeys);
+
+  const toggleTalkChecked = useCallback((refKey: string) => {
+    setCheckedTalkKeys((prev) => {
+      const next = { ...prev };
+      if (next[refKey]) {
+        delete next[refKey];
+      } else {
+        next[refKey] = true;
+      }
+      try {
+        window.sessionStorage.setItem(CHECKED_TALKS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage failures
+      }
+      return next;
+    });
+  }, []);
+
+  const resetTalkKeys = useCallback((refKeys: string[], label: string) => {
+    setCheckedTalkKeys((prev) => {
+      const next = { ...prev };
+      for (const key of refKeys) {
+        delete next[key];
+      }
+      try {
+        window.sessionStorage.setItem(CHECKED_TALKS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage failures
+      }
+      return next;
+    });
+    onToastRef.current("Đã đặt lại tiến độ", label, "info");
+  }, []);
+
+  const copyTalkChecklist = useCallback(async (title: string, list: TrainingProPlayer[]) => {
+    if (list.length === 0) return;
+    const text = [
+      title,
+      ...list.map(
+        (p, idx) =>
+          `${idx + 1}. ${p.name} (${p.position || "—"}) — ${p.trainingRating.toFixed(2)}`
+      ),
+    ].join("\n");
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      onToastRef.current(
+        "Đã sao chép danh sách",
+        `${list.length} cầu thủ — ${title}`,
+        "success"
+      );
+    } catch {
+      onToastRef.current(
+        "Không thể sao chép danh sách",
+        "Vui lòng thử lại.",
+        "warning"
+      );
+    }
+  }, []);
+
+  const mountedRef = useRef(true);
+  const reqSeqRef = useRef(0);
+  const refreshTimerRef = useRef<number | null>(null);
+
+  const onLoadDataRef = useRef(onLoadData);
+  onLoadDataRef.current = onLoadData;
+  const onRunActionRef = useRef(onRunAction);
+  onRunActionRef.current = onRunAction;
+  const onToastRef = useRef(onToast);
+  onToastRef.current = onToast;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (refreshTimerRef.current !== null) {
+        window.clearTimeout(refreshTimerRef.current);
+        refreshTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const loadTrainingPro = useCallback(
+    async (showToastOnErr = false) => {
+      if (!connected) return;
+      const seq = ++reqSeqRef.current;
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await onLoadDataRef.current();
+        if (!mountedRef.current || seq !== reqSeqRef.current) return;
+        if (!res || !res.ok) {
+          const msg = res?.error || "Không thể đọc dữ liệu Tập luyện & Mentoring từ FM27.";
+          setError(msg);
+          if (showToastOnErr) onToastRef.current("Tải Tập luyện thất bại", msg, "error");
+        } else {
+          setData(res);
+        }
+      } catch (e) {
+        if (!mountedRef.current || seq !== reqSeqRef.current) return;
+        const msg = e instanceof Error ? e.message : String(e);
+        setError(msg);
+        if (showToastOnErr) onToastRef.current("Lỗi kết nối Bridge", msg, "error");
+      } finally {
+        if (mountedRef.current && seq === reqSeqRef.current) {
+          setLoading(false);
+        }
+      }
+    },
+    [connected]
+  );
+
+  useEffect(() => {
+    if (connected) {
+      void loadTrainingPro(false);
+    }
+  }, [connected, loadTrainingPro]);
+
+  const executeAction = useCallback(
+    async (actionKey: string, op: string, refKeys?: string[], label?: string, refreshAfter = false) => {
+      if (readOnlyMode) {
+        onToastRef.current("Chế độ chỉ đọc đang bật", "Hãy tắt Chế độ Chỉ đọc để gửi lệnh sang FM27.", "warning");
+        return;
+      }
+      if (!connected) {
+        onToastRef.current("Chưa kết nối FM27", "Vui lòng kết nối Bridge trước khi thao tác.", "warning");
+        return;
+      }
+      setBusyActionKey(actionKey);
+      try {
+        const res = await onRunActionRef.current(op, refKeys, label);
+        if (!mountedRef.current) return;
+        if (res?.ok) {
+          const countInfo =
+            typeof res.dispatched === "number" && res.dispatched > 0
+              ? `Đã gửi lệnh thành công cho ${res.dispatched} cầu thủ.`
+              : "Lệnh đã được gửi tới FM27.";
+          onToastRef.current(label || "Thao tác thành công", countInfo, "success");
+          if (refreshAfter) {
+            if (refreshTimerRef.current !== null) {
+              window.clearTimeout(refreshTimerRef.current);
+            }
+            refreshTimerRef.current = window.setTimeout(() => {
+              refreshTimerRef.current = null;
+              if (mountedRef.current) {
+                void loadTrainingPro(false);
+              }
+            }, 600);
+          }
+        } else {
+          onToastRef.current(
+            `${label || "Thao tác"} không thành công`,
+            res?.error || "FM27 không chấp nhận lệnh này ở màn hình hiện tại.",
+            "error"
+          );
+        }
+      } catch (e) {
+        if (!mountedRef.current) return;
+        const msg = e instanceof Error ? e.message : String(e);
+        onToastRef.current(`Lỗi khi ${label || op}`, msg, "error");
+      } finally {
+        if (mountedRef.current) {
+          setBusyActionKey(null);
+        }
+      }
+    },
+    [connected, loadTrainingPro, readOnlyMode]
+  );
+
+  const players = useMemo(() => data?.players ?? [], [data]);
+  const units = useMemo(() => data?.units ?? [], [data]);
+  const mentoringGroups = useMemo(() => data?.mentoringGroups ?? [], [data]);
+
+  const partition = useMemo(
+    () =>
+      partitionPraiseWarnCandidates(players, {
+        praiseThreshold,
+        warnThreshold,
+      }),
+    [players, praiseThreshold, warnThreshold]
+  );
+
+  const praiseDoneCount = useMemo(
+    () => partition.praise.filter((p) => Boolean(checkedTalkKeys[p.refKey])).length,
+    [partition.praise, checkedTalkKeys]
+  );
+  const warnDoneCount = useMemo(
+    () => partition.warn.filter((p) => Boolean(checkedTalkKeys[p.refKey])).length,
+    [partition.warn, checkedTalkKeys]
+  );
+
+  const filteredPlayers = useMemo(
+    () =>
+      filterAndSortTrainingPlayers(players, {
+        query: searchQuery,
+        tier: tierFilter,
+        weakFootOnly,
+        sortBy,
+        praiseThreshold,
+        warnThreshold,
+      }),
+    [players, praiseThreshold, searchQuery, sortBy, tierFilter, warnThreshold, weakFootOnly]
+  );
+
+  const mentoringHealth = useMemo(
+    () => analyzeMentoringGroupHealth(mentoringGroups, players),
+    [mentoringGroups, players]
+  );
+
+  const displayClubName = data?.clubName || clubName || "Đội một";
+  const summary = data?.summary;
+  const effectiveAvgRating =
+    summary && summary.avgRating > 0 ? summary.avgRating : partition.avgRating;
+
+  const isBusy = (key: string) => busyActionKey === key;
+
+  // Disconnected state
+  if (!connected) {
+    return (
+      <div className="p-6 max-w-5xl mx-auto animate-enter">
+        <div className="surface-hero rounded-3xl p-10 text-center flex flex-col items-center gap-4">
+          <div
+            className={`w-14 h-14 rounded-2xl flex items-center justify-center ${
+              dark ? "bg-slate-500/18 text-slate-300" : "bg-slate-500/12 text-slate-600"
+            }`}
+          >
+            <WifiOff className="w-7 h-7" />
+          </div>
+          <div>
+            <h2 className="text-xl font-bold ink-primary">Chưa kết nối FM27 Bridge</h2>
+            <p className="text-sm ink-secondary mt-1 max-w-md mx-auto">
+              Hãy mở Football Manager 27 và kết nối Bridge để quản lý Lịch tập Tuần, theo dõi danh sách Khen/Nhắc Tập luyện và tối ưu Mentoring bằng chỉ số ẩn RAM trực tiếp.
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="p-4 sm:p-6 max-w-[1440px] mx-auto space-y-5 animate-enter">
+      {/* Top Hero Header */}
+      <div className="surface-hero rounded-3xl p-5 sm:p-6">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div className="flex items-center gap-4 min-w-0">
+            <ClubCrest name={displayClubName} size="lg" dark={dark} />
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight ink-primary truncate">
+                  Training &amp; Mentoring Studio Pro
+                </h1>
+                {data?.ramTurbo && (
+                  <span
+                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                      dark ? "bg-emerald-500/18 text-emerald-300" : "bg-emerald-500/14 text-emerald-700"
+                    }`}
+                  >
+                    <Zap className="w-3 h-3" />
+                    RAM Personality Live
+                  </span>
+                )}
+                {readOnlyMode && (
+                  <span
+                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                      dark ? "bg-amber-500/18 text-amber-300" : "bg-amber-500/14 text-amber-700"
+                    }`}
+                  >
+                    Chỉ đọc
+                  </span>
+                )}
+              </div>
+              <p className="text-xs sm:text-sm ink-secondary mt-0.5 truncate">
+                {displayClubName}
+                {gameDate ? ` · ${gameDate}` : ""}
+                {data?.facilities ? ` · ${data.facilities}` : ""}
+                {data?.elapsedMs ? ` · ${data.elapsedMs}ms` : ""}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Subtab Segmented Pill */}
+            <div className="surface-well p-1 rounded-2xl inline-flex items-center gap-1">
+              {(
+                [
+                  { id: "overview" as const, label: "Tổng quan & Lịch tuần", icon: Calendar },
+                  {
+                    id: "individual" as const,
+                    label: `Cá nhân & Khen/Nhắc (${players.length})`,
+                    icon: Dumbbell,
+                  },
+                  {
+                    id: "mentoring" as const,
+                    label: `Mentoring Pro (${mentoringGroups.length})`,
+                    icon: HeartHandshake,
+                  },
+                ] as const
+              ).map((tab) => {
+                const Icon = tab.icon;
+                const active = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                      active
+                        ? "bg-accent text-[var(--accent-fg)] shadow-sm"
+                        : "ink-secondary hover:ink-primary"
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void loadTrainingPro(true)}
+              disabled={loading}
+              className="btn-tonal px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+              <span>Làm mới</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Error strip */}
+        {error && (
+          <div
+            className={`mt-4 rounded-2xl px-4 py-3 text-xs flex items-center gap-2.5 ${
+              dark ? "bg-rose-500/18 text-rose-200" : "bg-rose-500/14 text-rose-800"
+            }`}
+          >
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span className="flex-1">{error}</span>
+          </div>
+        )}
+      </div>
+
+      {/* Initial Loading Skeleton */}
+      {loading && !data && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {[0, 1, 2, 3].map((idx) => (
+            <div key={idx} className="surface-card rounded-2xl p-5 animate-pulse space-y-3">
+              <div className="h-3 w-24 rounded-full surface-elevated" />
+              <div className="h-8 w-20 rounded-xl surface-elevated" />
+              <div className="h-3 w-36 rounded-full surface-elevated" />
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* ==================== SUBTAB 1: OVERVIEW & WEEKLY SCHEDULE ==================== */}
+      {activeTab === "overview" && (
+        <div className="space-y-5 animate-enter">
+          {/* 4 Hero KPI Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            {/* Avg Training Rating */}
+            <div className="surface-card rounded-2xl p-5 flex flex-col justify-between gap-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wider ink-muted">
+                  Điểm tập Trung bình
+                </span>
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center ${
+                    dark ? "bg-emerald-500/16 text-emerald-300" : "bg-emerald-500/12 text-emerald-700"
+                  }`}
+                >
+                  <Activity className="w-4 h-4" />
+                </div>
+              </div>
+              <div className="flex items-baseline gap-2.5">
+                <span className="text-3xl font-extrabold tabular-nums font-mono-code ink-primary">
+                  {effectiveAvgRating > 0 ? effectiveAvgRating.toFixed(2) : "—"}
+                </span>
+                {summary?.statusText && (
+                  <span
+                    className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold truncate ${
+                      dark ? "bg-sky-500/18 text-sky-300" : "bg-sky-500/14 text-sky-700"
+                    }`}
+                  >
+                    {summary.statusText}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs ink-secondary truncate">
+                {summary?.monthlyText || `Đang theo dõi ${players.length} cầu thủ đội một`}
+              </p>
+            </div>
+
+            {/* Improved vs Regressed */}
+            <div className="surface-card rounded-2xl p-5 flex flex-col justify-between gap-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wider ink-muted">
+                  Tiến bộ / Sa sút
+                </span>
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center ${
+                    dark ? "bg-sky-500/16 text-sky-300" : "bg-sky-500/12 text-sky-700"
+                  }`}
+                >
+                  <TrendingUp className="w-4 h-4" />
+                </div>
+              </div>
+              <div className="flex items-center gap-4 tabular-nums font-mono-code">
+                <div className="flex items-center gap-1.5">
+                  <TrendingUp className={`w-4 h-4 ${dark ? "text-emerald-400" : "text-emerald-600"}`} />
+                  <span className={`text-2xl font-extrabold ${dark ? "text-emerald-300" : "text-emerald-700"}`}>
+                    +{summary?.improvedCount ?? 0}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <TrendingDown className={`w-4 h-4 ${dark ? "text-rose-400" : "text-rose-600"}`} />
+                  <span className={`text-2xl font-extrabold ${dark ? "text-rose-300" : "text-rose-700"}`}>
+                    -{summary?.regressedCount ?? 0}
+                  </span>
+                </div>
+              </div>
+              <p className="text-xs ink-secondary truncate">
+                {summary?.notableDevelopments || "Tổng hợp phát triển chỉ số cá nhân gần đây"}
+              </p>
+            </div>
+
+            {/* Praise Candidates */}
+            <button
+              type="button"
+              onClick={() => {
+                setTierFilter("praise");
+                setActiveTab("individual");
+              }}
+              className="surface-card rounded-2xl p-5 text-left flex flex-col justify-between gap-3 hover:brightness-105 transition-all cursor-pointer"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wider ink-muted">
+                  Đáng khen (≥ {praiseThreshold.toFixed(1)})
+                </span>
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center ${
+                    dark ? "bg-emerald-500/18 text-emerald-300" : "bg-emerald-500/14 text-emerald-700"
+                  }`}
+                >
+                  <ThumbsUp className="w-4 h-4" />
+                </div>
+              </div>
+              <div className="flex items-baseline gap-2">
+                <span
+                  className={`text-3xl font-extrabold tabular-nums font-mono-code ${
+                    dark ? "text-emerald-300" : "text-emerald-700"
+                  }`}
+                >
+                  {partition.praise.length}
+                </span>
+                <span className="text-xs ink-secondary">cầu thủ nên khen trong FM27</span>
+              </div>
+              <p className="text-xs text-accent font-semibold">Mở danh sách cần Khen →</p>
+            </button>
+
+            {/* Warn Candidates */}
+            <button
+              type="button"
+              onClick={() => {
+                setTierFilter("warn");
+                setActiveTab("individual");
+              }}
+              className="surface-card rounded-2xl p-5 text-left flex flex-col justify-between gap-3 hover:brightness-105 transition-all cursor-pointer"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wider ink-muted">
+                  Cần nhắc (≤ {warnThreshold.toFixed(1)})
+                </span>
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center ${
+                    dark ? "bg-rose-500/18 text-rose-300" : "bg-rose-500/14 text-rose-700"
+                  }`}
+                >
+                  <ThumbsDown className="w-4 h-4" />
+                </div>
+              </div>
+              <div className="flex items-baseline gap-2">
+                <span
+                  className={`text-3xl font-extrabold tabular-nums font-mono-code ${
+                    dark ? "text-rose-300" : "text-rose-700"
+                  }`}
+                >
+                  {partition.warn.length}
+                </span>
+                <span className="text-xs ink-secondary">cầu thủ tập luyện dưới mức</span>
+              </div>
+              <p className={`text-xs font-semibold ${dark ? "text-rose-300" : "text-rose-600"}`}>
+                Mở danh sách cần Nhắc →
+              </p>
+            </button>
+          </div>
+
+          {/* 1-Click Native Training Toolbar */}
+          <div className="surface-card rounded-2xl p-5 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Wand2 className="w-4 h-4 text-accent" />
+                <h2 className="text-sm font-bold ink-primary">Điều khiển Lịch tập &amp; Cường độ Native (1-Click)</h2>
+              </div>
+              <span className="text-xs ink-muted">
+                Gửi trực tiếp ActionID / InteropEvent vào FM27
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                disabled={readOnlyMode || isBusy("set_recommended_intensity")}
+                onClick={() =>
+                  void executeAction(
+                    "set_recommended_intensity",
+                    "set_recommended_intensity",
+                    undefined,
+                    "Cường độ đề xuất",
+                    true
+                  )
+                }
+                className="btn-primary px-4 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
+              >
+                {isBusy("set_recommended_intensity") ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Flame className="w-3.5 h-3.5" />
+                )}
+                <span>Cường độ đề xuất</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={readOnlyMode || isBusy("assistant_assign_individual")}
+                onClick={() =>
+                  void executeAction(
+                    "assistant_assign_individual",
+                    "assistant_assign_individual",
+                    undefined,
+                    "Trợ lý xếp tập cá nhân",
+                    true
+                  )
+                }
+                className="btn-tonal px-3.5 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
+              >
+                {isBusy("assistant_assign_individual") ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <UserCheck className="w-3.5 h-3.5" />
+                )}
+                <span>Trợ lý xếp tập cá nhân</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={readOnlyMode || isBusy("auto_select_focus")}
+                onClick={() =>
+                  void executeAction("auto_select_focus", "auto_select_focus", undefined, "Tự chọn Focus tập luyện", true)
+                }
+                className="btn-tonal px-3.5 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
+              >
+                {isBusy("auto_select_focus") ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5" />
+                )}
+                <span>Tự chọn Focus</span>
+              </button>
+
+              <div className="flex-1" />
+
+              <button
+                type="button"
+                disabled={readOnlyMode || isBusy("copy_week")}
+                onClick={() => void executeAction("copy_week", "copy_week", undefined, "Sao chép tuần tập")}
+                className="btn-tonal px-3.5 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
+              >
+                {isBusy("copy_week") ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <ClipboardCopy className="w-3.5 h-3.5" />
+                )}
+                <span>Sao chép tuần</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={readOnlyMode || isBusy("paste_week")}
+                onClick={() => void executeAction("paste_week", "paste_week", undefined, "Dán tuần tập", true)}
+                className="btn-tonal px-3.5 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
+              >
+                {isBusy("paste_week") ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <ClipboardPaste className="w-3.5 h-3.5" />
+                )}
+                <span>Dán tuần</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={readOnlyMode || isBusy("reset_week")}
+                onClick={() => void executeAction("reset_week", "reset_week", undefined, "Reset tuần tập", true)}
+                className={`px-3.5 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed ${
+                  dark
+                    ? "bg-rose-500/18 text-rose-300 hover:bg-rose-500/26"
+                    : "bg-rose-500/14 text-rose-700 hover:bg-rose-500/22"
+                }`}
+              >
+                {isBusy("reset_week") ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RotateCcw className="w-3.5 h-3.5" />
+                )}
+                <span>Reset tuần</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Weekly Schedule Card */}
+          <div className="surface-card rounded-2xl p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Calendar className="w-4 h-4 text-accent" />
+                  <h2 className="text-sm font-bold ink-primary">
+                    Lịch tập Tuần hiện tại
+                    {data?.calendar?.scheduleName ? ` · ${data.calendar.scheduleName}` : ""}
+                  </h2>
+                  {data?.calendar?.scheduleCategory && (
+                    <span className="bg-accent-soft text-accent px-2.5 py-0.5 rounded-full text-[11px] font-semibold">
+                      {data.calendar.scheduleCategory}
+                    </span>
+                  )}
+                  {data?.calendar && (
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                        data.calendar.humanControlled
+                          ? dark
+                            ? "bg-emerald-500/18 text-emerald-300"
+                            : "bg-emerald-500/14 text-emerald-700"
+                          : dark
+                            ? "bg-amber-500/18 text-amber-300"
+                            : "bg-amber-500/14 text-amber-700"
+                      }`}
+                    >
+                      {data.calendar.humanControlled ? "HLV tự quản lý" : "Trợ lý phụ trách"}
+                    </span>
+                  )}
+                </div>
+                {(data?.calendar?.scheduleDescription || data?.calendar?.weekStartDate) && (
+                  <p className="text-xs ink-secondary mt-1">
+                    {data.calendar.weekStartDate ? `Bắt đầu tuần: ${data.calendar.weekStartDate}` : ""}
+                    {data.calendar.weekStartDate && data.calendar.scheduleDescription ? " · " : ""}
+                    {data.calendar.scheduleDescription}
+                  </p>
+                )}
+              </div>
+
+              {(summary?.lastWeekTemplate || summary?.lastWeekCategory) && (
+                <div className="surface-elevated rounded-xl px-3.5 py-2 text-xs">
+                  <span className="ink-muted">Tuần trước: </span>
+                  <span className="font-semibold ink-primary">
+                    {summary.lastWeekTemplate || summary.lastWeekCategory}
+                  </span>
+                  {summary.lastWeekTemplate && summary.lastWeekCategory && (
+                    <span className="ink-secondary"> ({summary.lastWeekCategory})</span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {data?.calendar?.days && data.calendar.days.length > 0 ? (
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
+                {data.calendar.days.map((day, idx) => (
+                  <div
+                    key={`${day.dayOfWeek}_${idx}`}
+                    className={`rounded-2xl p-3.5 flex flex-col justify-between gap-2 transition-all ${
+                      day.isCurrent
+                        ? "bg-accent-soft"
+                        : day.hasPassed
+                          ? "surface-well opacity-75"
+                          : "surface-elevated"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span
+                        className={`text-xs font-bold truncate ${
+                          day.isCurrent ? "text-accent" : "ink-primary"
+                        }`}
+                      >
+                        {day.dayOfWeek}
+                      </span>
+                      {day.dayOfMonth && (
+                        <span className="text-[11px] font-mono-code tabular-nums ink-muted">
+                          {day.dayOfMonth}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] ink-secondary line-clamp-3 min-h-[32px]">
+                      {day.label || (day.isCurrent ? "Hôm nay" : "Buổi tập thường kỳ")}
+                    </p>
+                    <div className="flex items-center justify-between">
+                      {day.isCurrent ? (
+                        <span className="text-[10px] font-bold uppercase tracking-wide text-accent">
+                          Hôm nay
+                        </span>
+                      ) : day.hasPassed ? (
+                        <span className="text-[10px] ink-muted">Đã qua</span>
+                      ) : (
+                        <span className="text-[10px] ink-muted">Sắp tới</span>
+                      )}
+                      {day.intensity > 0 && (
+                        <span className="text-[10px] font-mono-code tabular-nums px-1.5 py-0.5 rounded-md surface-card ink-secondary">
+                          {day.intensity.toFixed(1)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="surface-well rounded-2xl p-4 text-xs ink-secondary flex items-center justify-between gap-3">
+                <span>
+                  {data?.calendar?.daysOverviewText ||
+                    "Lịch tập chi tiết từng ngày sẽ hiển thị khi màn hình Training Calendar của FM27 được mở hoặc làm mới."}
+                </span>
+                {data?.calendar?.intensityAverage ? (
+                  <span className="font-mono-code tabular-nums font-semibold ink-primary shrink-0">
+                    Cường độ TB: {data.calendar.intensityAverage.toFixed(1)}
+                  </span>
+                ) : null}
+              </div>
+            )}
+          </div>
+
+          {/* 4 Training Units Cards */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Users className="w-4 h-4 text-accent" />
+                <h2 className="text-sm font-bold ink-primary">4 Nhóm tập chuyên môn (Training Units)</h2>
+              </div>
+              <span className="text-xs ink-muted">Attacking · Midfield · Defending · Goalkeeping</span>
+            </div>
+
+            {units.length > 0 ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+                {units.map((unit: TrainingUnitSummary) => {
+                  const tone = getUnitAccent(unit.id, dark);
+                  return (
+                    <div key={unit.id} className="surface-card rounded-2xl p-5 flex flex-col gap-3.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${tone.iconBg}`}>
+                            {unit.id === "goalkeeping" ? (
+                              <Shield className="w-4 h-4" />
+                            ) : unit.id === "attacking" ? (
+                              <Target className="w-4 h-4" />
+                            ) : unit.id === "defending" ? (
+                              <ShieldAlert className="w-4 h-4" />
+                            ) : (
+                              <Compass className="w-4 h-4" />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <h3 className="text-sm font-bold ink-primary truncate">{unit.name}</h3>
+                            {unit.type && !/^\d+$/.test(unit.type.trim()) && (
+                              <p className="text-[11px] ink-muted truncate">{unit.type}</p>
+                            )}
+                          </div>
+                        </div>
+                        {unit.involvement && (
+                          <span className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 ${tone.badge}`}>
+                            {unit.involvement}
+                          </span>
+                        )}
+                      </div>
+
+                      {unit.nextWeekInvolvement && (
+                        <div className="surface-well rounded-xl px-3 py-2 text-[11px] flex items-center justify-between">
+                          <span className="ink-muted">Tuần tới</span>
+                          <span className="font-semibold ink-primary">{unit.nextWeekInvolvement}</span>
+                        </div>
+                      )}
+
+                      <div className="space-y-1.5">
+                        <span className="text-[11px] font-semibold uppercase tracking-wide ink-muted">
+                          Chỉ số trọng tâm tuần này
+                        </span>
+                        {unit.topAttributes.length > 0 ? (
+                          <div className="flex flex-wrap gap-1.5">
+                            {unit.topAttributes.slice(0, 6).map((attr) => (
+                              <span
+                                key={attr}
+                                className="surface-elevated px-2 py-0.5 rounded-lg text-[11px] font-medium ink-primary"
+                              >
+                                {attr}
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="text-xs ink-muted">Chưa có chỉ số nổi bật</p>
+                        )}
+                      </div>
+
+                      {unit.nextWeekTopAttributes.length > 0 && (
+                        <div className="space-y-1">
+                          <span className="text-[10px] font-semibold uppercase tracking-wide ink-muted">
+                            Trọng tâm tuần tới
+                          </span>
+                          <div className="flex flex-wrap gap-1">
+                            {unit.nextWeekTopAttributes.slice(0, 4).map((attr) => (
+                              <span
+                                key={attr}
+                                className="surface-well px-2 py-0.5 rounded-md text-[10px] ink-secondary"
+                              >
+                                {attr}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="surface-card rounded-2xl p-6 text-center text-xs ink-secondary">
+                FM27 chưa trả về dữ liệu 4 nhóm tập (Attacking / Midfield / Defending / Goalkeeping). Hãy nhấn Làm mới khi đang ở giao diện CLB.
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ==================== SUBTAB 2: INDIVIDUAL TRAINING & BULK PRAISE / WARN ==================== */}
+      {activeTab === "individual" && (
+        <div className="space-y-5 animate-enter">
+          {/* Interactive Praise & Warn In-Game Conversation Checklists */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Praise Checklist Card */}
+            <div
+              className={`rounded-3xl p-5 flex flex-col justify-between gap-4 ${
+                dark ? "bg-emerald-500/14" : "bg-emerald-500/12"
+              }`}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div
+                    className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+                      dark ? "bg-emerald-500/24 text-emerald-300" : "bg-emerald-500/20 text-emerald-700"
+                    }`}
+                  >
+                    <ThumbsUp className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className={`text-base font-extrabold ${dark ? "text-emerald-200" : "text-emerald-900"}`}>
+                        Danh sách cần Khen thưởng (≥ {praiseThreshold.toFixed(1)})
+                      </h2>
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold ${
+                          dark ? "bg-emerald-500/22 text-emerald-200" : "bg-white/75 text-emerald-800"
+                        }`}
+                      >
+                        <MessageSquare className="w-3 h-3" />
+                        Hội thoại trong FM27
+                      </span>
+                    </div>
+                    <p className={`text-xs mt-1 leading-relaxed ${dark ? "text-emerald-300/85" : "text-emerald-800/80"}`}>
+                      FM27 yêu cầu chọn câu thoại trực tiếp trong game. Bấm tick từng cầu thủ sau khi khen xong để theo dõi tiến độ.
+                    </p>
+                  </div>
+                </div>
+                <div className="w-44 shrink-0">
+                  <AppSelect
+                    value={String(praiseThreshold)}
+                    onChange={(v) => setPraiseThreshold(Number(v) || DEFAULT_PRAISE_THRESHOLD)}
+                    options={PRAISE_THRESHOLD_OPTIONS}
+                    size="sm"
+                    aria-label="Ngưỡng khen thưởng"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 max-h-36 overflow-y-auto pr-1">
+                {partition.praise.map((p) => {
+                  const checked = Boolean(checkedTalkKeys[p.refKey]);
+                  return (
+                    <div
+                      key={p.refKey}
+                      className={`inline-flex items-center gap-1.5 pl-1.5 pr-2.5 py-1 rounded-xl text-[11px] font-semibold transition-all ${
+                        checked
+                          ? dark
+                            ? "bg-emerald-500/10 text-emerald-300/65"
+                            : "bg-white/45 text-emerald-800/60"
+                          : dark
+                            ? "bg-emerald-500/22 text-emerald-100"
+                            : "bg-white/80 text-emerald-900"
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => toggleTalkChecked(p.refKey)}
+                        aria-label={checked ? `Bỏ đánh dấu ${p.name}` : `Đánh dấu đã khen ${p.name}`}
+                        title={checked ? "Đã khen trong FM27 (bấm để bỏ tick)" : "Đánh dấu đã khen trong FM27"}
+                        className={`w-4 h-4 rounded-md flex items-center justify-center shrink-0 transition cursor-pointer ${
+                          checked
+                            ? "bg-emerald-500 text-slate-950"
+                            : dark
+                              ? "bg-black/30 hover:bg-black/45"
+                              : "bg-emerald-900/12 hover:bg-emerald-900/20"
+                        }`}
+                      >
+                        {checked && <Check className="w-3 h-3 stroke-[3]" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onOpenEntity?.(p.refKey, p.name, p.uid)}
+                        className={`cursor-pointer hover:underline ${checked ? "line-through" : ""}`}
+                        title="Mở hồ sơ cầu thủ"
+                      >
+                        {p.name}
+                      </button>
+                      <span className="font-mono-code tabular-nums opacity-80">
+                        ({p.trainingRating.toFixed(2)})
+                      </span>
+                    </div>
+                  );
+                })}
+                {partition.praise.length === 0 && (
+                  <span className="text-xs ink-secondary">Không có cầu thủ nào đạt ngưỡng này</span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <span
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold tabular-nums ${
+                    praiseDoneCount > 0 && praiseDoneCount === partition.praise.length
+                      ? dark
+                        ? "bg-emerald-500/30 text-emerald-200"
+                        : "bg-emerald-600/20 text-emerald-900"
+                      : dark
+                        ? "bg-black/25 text-emerald-200"
+                        : "bg-white/70 text-emerald-900"
+                  }`}
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>
+                    Đã xử lý {praiseDoneCount}/{partition.praise.length}
+                  </span>
+                </span>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={partition.praise.length === 0}
+                    onClick={() =>
+                      void copyTalkChecklist(
+                        `Cần khen tập luyện (≥ ${praiseThreshold.toFixed(1)})`,
+                        partition.praise
+                      )
+                    }
+                    className="btn-tonal px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Sao chép danh sách</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={praiseDoneCount === 0}
+                    onClick={() =>
+                      resetTalkKeys(
+                        partition.praiseRefKeys,
+                        "Đã bỏ tick danh sách cần khen thưởng"
+                      )
+                    }
+                    className="btn-ghost px-2.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Đặt lại</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Warn Checklist Card */}
+            <div
+              className={`rounded-3xl p-5 flex flex-col justify-between gap-4 ${
+                dark ? "bg-rose-500/14" : "bg-rose-500/11"
+              }`}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div
+                    className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+                      dark ? "bg-rose-500/24 text-rose-300" : "bg-rose-500/20 text-rose-700"
+                    }`}
+                  >
+                    <ThumbsDown className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className={`text-base font-extrabold ${dark ? "text-rose-200" : "text-rose-900"}`}>
+                        Danh sách cần Nhắc nhở (≤ {warnThreshold.toFixed(1)})
+                      </h2>
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold ${
+                          dark ? "bg-rose-500/22 text-rose-200" : "bg-white/75 text-rose-800"
+                        }`}
+                      >
+                        <MessageSquare className="w-3 h-3" />
+                        Hội thoại trong FM27
+                      </span>
+                    </div>
+                    <p className={`text-xs mt-1 leading-relaxed ${dark ? "text-rose-300/85" : "text-rose-800/80"}`}>
+                      Nhắc cầu thủ tập luyện dưới mức trực tiếp trong FM27 — tick lại sau khi chấn chỉnh để không bỏ sót ai.
+                    </p>
+                  </div>
+                </div>
+                <div className="w-44 shrink-0">
+                  <AppSelect
+                    value={String(warnThreshold)}
+                    onChange={(v) => setWarnThreshold(Number(v) || DEFAULT_WARN_THRESHOLD)}
+                    options={WARN_THRESHOLD_OPTIONS}
+                    size="sm"
+                    aria-label="Ngưỡng nhắc nhở"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 max-h-36 overflow-y-auto pr-1">
+                {partition.warn.map((p) => {
+                  const checked = Boolean(checkedTalkKeys[p.refKey]);
+                  return (
+                    <div
+                      key={p.refKey}
+                      className={`inline-flex items-center gap-1.5 pl-1.5 pr-2.5 py-1 rounded-xl text-[11px] font-semibold transition-all ${
+                        checked
+                          ? dark
+                            ? "bg-rose-500/10 text-rose-300/65"
+                            : "bg-white/45 text-rose-800/60"
+                          : dark
+                            ? "bg-rose-500/22 text-rose-100"
+                            : "bg-white/80 text-rose-900"
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => toggleTalkChecked(p.refKey)}
+                        aria-label={checked ? `Bỏ đánh dấu ${p.name}` : `Đánh dấu đã nhắc ${p.name}`}
+                        title={checked ? "Đã nhắc nhở trong FM27 (bấm để bỏ tick)" : "Đánh dấu đã nhắc nhở trong FM27"}
+                        className={`w-4 h-4 rounded-md flex items-center justify-center shrink-0 transition cursor-pointer ${
+                          checked
+                            ? "bg-rose-500 text-white"
+                            : dark
+                              ? "bg-black/30 hover:bg-black/45"
+                              : "bg-rose-900/12 hover:bg-rose-900/20"
+                        }`}
+                      >
+                        {checked && <Check className="w-3 h-3 stroke-[3]" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onOpenEntity?.(p.refKey, p.name, p.uid)}
+                        className={`cursor-pointer hover:underline ${checked ? "line-through" : ""}`}
+                        title="Mở hồ sơ cầu thủ"
+                      >
+                        {p.name}
+                      </button>
+                      <span className="font-mono-code tabular-nums opacity-80">
+                        ({p.trainingRating.toFixed(2)})
+                      </span>
+                    </div>
+                  );
+                })}
+                {partition.warn.length === 0 && (
+                  <span className="text-xs ink-secondary">Cả đội đang tập luyện rất tốt!</span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <span
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold tabular-nums ${
+                    warnDoneCount > 0 && warnDoneCount === partition.warn.length
+                      ? dark
+                        ? "bg-emerald-500/24 text-emerald-200"
+                        : "bg-emerald-600/18 text-emerald-900"
+                      : dark
+                        ? "bg-black/25 text-rose-200"
+                        : "bg-white/70 text-rose-900"
+                  }`}
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>
+                    Đã xử lý {warnDoneCount}/{partition.warn.length}
+                  </span>
+                </span>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={partition.warn.length === 0}
+                    onClick={() =>
+                      void copyTalkChecklist(
+                        `Cần nhắc nhở tập luyện (≤ ${warnThreshold.toFixed(1)})`,
+                        partition.warn
+                      )
+                    }
+                    className="btn-tonal px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Sao chép danh sách</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={warnDoneCount === 0}
+                    onClick={() =>
+                      resetTalkKeys(
+                        partition.warnRefKeys,
+                        "Đã bỏ tick danh sách cần nhắc nhở"
+                      )
+                    }
+                    className="btn-ghost px-2.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Đặt lại</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Search, Tier Filter Chips & Sort Bar */}
+          <div className="surface-card rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="surface-well rounded-xl px-3 py-2 inline-flex items-center gap-2 w-full sm:w-64">
+                <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Tìm tên, vị trí, tính cách..."
+                  className="bg-transparent outline-none text-xs ink-primary w-full placeholder:ink-muted"
+                />
+              </div>
+
+              {(
+                [
+                  { id: "all" as const, label: `Tất cả (${players.length})` },
+                  { id: "praise" as const, label: `Đáng khen (${partition.praise.length})` },
+                  { id: "good" as const, label: `Tốt (${partition.good.length})` },
+                  { id: "normal" as const, label: `Bình thường (${partition.normal.length})` },
+                  { id: "warn" as const, label: `Cần nhắc (${partition.warn.length})` },
+                ] as const
+              ).map((chip) => {
+                const active = tierFilter === chip.id;
+                return (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    onClick={() => setTierFilter(chip.id)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                      active ? "bg-accent text-[var(--accent-fg)]" : "surface-elevated ink-secondary hover:ink-primary"
+                    }`}
+                  >
+                    {chip.label}
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={() => setWeakFootOnly((prev) => !prev)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                  weakFootOnly
+                    ? dark
+                      ? "bg-amber-500/24 text-amber-200"
+                      : "bg-amber-500/20 text-amber-800"
+                    : "surface-elevated ink-secondary hover:ink-primary"
+                }`}
+              >
+                <Footprints className="w-3.5 h-3.5" />
+                <span>Cần tập chân thuận</span>
+              </button>
+            </div>
+
+            <div className="w-full sm:w-56 shrink-0">
+              <AppSelect
+                value={sortBy}
+                onChange={(v) => setSortBy(v as TrainingPlayerSortKey)}
+                options={SORT_OPTIONS}
+                size="sm"
+                aria-label="Sắp xếp cầu thủ"
+              />
+            </div>
+          </div>
+
+          {/* Squad Individual Training Table */}
+          <div className="surface-card rounded-3xl overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left">
+                <thead>
+                  <tr className="surface-well text-[11px] font-bold uppercase tracking-wider ink-muted">
+                    <th className="py-3.5 pl-5 pr-3">Cầu thủ</th>
+                    <th className="py-3.5 px-3 text-center">Điểm tập</th>
+                    <th className="py-3.5 px-3 text-center whitespace-nowrap">CA / PA</th>
+                    <th className="py-3.5 px-3">Thể lực &amp; Tải</th>
+                    <th className="py-3.5 px-3 text-center">Det / Pro</th>
+                    <th className="py-3.5 px-3">Tính cách &amp; Chân thuận</th>
+                    <th className="py-3.5 pl-3 pr-5 text-right">Thao tác nhanh (FM27)</th>
+                  </tr>
+                </thead>
+                <tbody className="text-xs">
+                  {filteredPlayers.map((p: TrainingProPlayer) => {
+                    const condPct = normalizeConditionPct(p.condition);
+                    const archetype = getPersonalityArchetypeLabel(p);
+                    const wf = getWeakFootInsight(p.leftFoot, p.rightFoot);
+                    const headroom = Math.max(0, p.pa - p.ca);
+
+                    return (
+                      <tr key={p.refKey} className="row-zebra row-interactive transition-colors">
+                        {/* Player identity */}
+                        <td className="py-3 pl-5 pr-3">
+                          <div className="flex items-center gap-3 min-w-[200px]">
+                            <GameAvatar uid={p.uid} refKey={p.refKey} name={p.name} kind="person" size="sm" dark={dark} />
+                            <div className="min-w-0">
+                              <button
+                                type="button"
+                                onClick={() => onOpenEntity?.(p.refKey, p.name, p.uid)}
+                                className="font-bold ink-primary hover:text-accent transition-colors text-left truncate block max-w-[190px] cursor-pointer"
+                              >
+                                {p.name}
+                              </button>
+                              <div className="flex items-center gap-1.5 text-[11px] ink-muted">
+                                <span className="font-semibold ink-secondary">{p.position || "—"}</span>
+                                <span>·</span>
+                                <span className="tabular-nums">{p.age}t</span>
+                                {p.injuryPreventingTraining && (
+                                  <span
+                                    className={`px-1.5 py-0.2 rounded text-[10px] font-bold ${
+                                      dark ? "bg-rose-500/22 text-rose-300" : "bg-rose-500/16 text-rose-700"
+                                    }`}
+                                  >
+                                    Chấn thương
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+
+                        {/* Training rating */}
+                        <td className="py-3 px-3 text-center">
+                          <div className="inline-flex flex-col items-center gap-0.5">
+                            <span
+                              className={`px-2.5 py-1 rounded-xl font-extrabold font-mono-code tabular-nums text-xs ${getRatingPillClass(
+                                p.trainingRating,
+                                dark,
+                                praiseThreshold,
+                                warnThreshold
+                              )}`}
+                            >
+                              {p.trainingRating > 0 ? p.trainingRating.toFixed(2) : "—"}
+                            </span>
+                            {p.happinessTraining && (
+                              <span className="text-[10px] ink-muted truncate max-w-[110px]" title={p.happinessTraining}>
+                                {p.happinessTraining}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+
+                        {/* CA / PA */}
+                        <td className="py-3 px-3 text-center font-mono-code tabular-nums whitespace-nowrap">
+                          {p.ca > 0 || p.pa > 0 ? (
+                            <div className="inline-flex flex-col items-center whitespace-nowrap">
+                              <span className="font-bold ink-primary whitespace-nowrap">
+                                {p.ca} / <span className="text-accent">{p.pa}</span>
+                              </span>
+                              {headroom >= 15 && p.age <= 22 && (
+                                <span
+                                  className={`text-[10px] font-semibold whitespace-nowrap ${
+                                    dark ? "text-emerald-300" : "text-emerald-700"
+                                  }`}
+                                >
+                                  +{headroom} trần
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="ink-muted">—</span>
+                          )}
+                        </td>
+
+                        {/* Condition & Match Load */}
+                        <td className="py-3 px-3 min-w-[140px]">
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between text-[11px] tabular-nums">
+                              <span className="font-semibold ink-primary">
+                                {condPct > 0 ? `${condPct}%` : "—"}
+                              </span>
+                              {p.fatigue >= 300 && (
+                                <span
+                                  className={`text-[10px] font-semibold ${
+                                    p.fatigue >= 500
+                                      ? dark
+                                        ? "text-rose-300"
+                                        : "text-rose-600"
+                                      : dark
+                                        ? "text-amber-300"
+                                        : "text-amber-700"
+                                  }`}
+                                >
+                                  {p.fatigue >= 500 ? "Quá tải" : "Mệt"}
+                                </span>
+                              )}
+                            </div>
+                            <div className="h-1.5 rounded-full surface-well overflow-hidden">
+                              <div
+                                className={`h-full rounded-full transition-all ${
+                                  condPct >= 85
+                                    ? "bg-emerald-500"
+                                    : condPct >= 70
+                                      ? "bg-amber-500"
+                                      : "bg-rose-500"
+                                }`}
+                                style={{ width: `${Math.max(4, condPct)}%` }}
+                              />
+                            </div>
+                            {p.matchLoad && (
+                              <span className="text-[10px] ink-muted block truncate max-w-[140px]">
+                                {p.matchLoad}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+
+                        {/* Determination / Professionalism */}
+                        <td className="py-3 px-3 text-center font-mono-code tabular-nums">
+                          <div className="inline-flex items-center gap-1.5 surface-well px-2.5 py-1 rounded-xl">
+                            <span className={`font-bold ${getAttrColorClass(p.determination, dark)}`} title="Quyết tâm (Determination)">
+                              {p.determination || "—"}
+                            </span>
+                            <span className="ink-muted">/</span>
+                            <span className={`font-bold ${getAttrColorClass(p.professionalism, dark)}`} title="Chuyên nghiệp (Professionalism)">
+                              {p.professionalism || "—"}
+                            </span>
+                          </div>
+                        </td>
+
+                        {/* Personality & Weak Foot */}
+                        <td className="py-3 px-3 min-w-[165px]">
+                          <div className="flex flex-col gap-1 items-start">
+                            <span
+                              title={archetype.shortNote}
+                              className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold ${getArchetypePillClass(
+                                archetype.tone,
+                                dark
+                              )}`}
+                            >
+                              {archetype.label}
+                            </span>
+                            {wf.weakScore > 0 && (
+                              <span
+                                className={`text-[10px] ${
+                                  wf.shouldTrain
+                                    ? dark
+                                      ? "text-amber-300 font-semibold"
+                                      : "text-amber-700 font-semibold"
+                                    : "ink-muted"
+                                }`}
+                              >
+                                {wf.label}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+
+                        {/* Quick Per-Player Actions */}
+                        <td className="py-3 pl-3 pr-5">
+                          <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                            {(() => {
+                              const rowTier =
+                                p.trainingRating > 0
+                                  ? classifyTrainingRating(
+                                      p.trainingRating,
+                                      praiseThreshold,
+                                      warnThreshold
+                                    )
+                                  : "normal";
+                              const talkDone = Boolean(checkedTalkKeys[p.refKey]);
+                              if (rowTier === "praise") {
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleTalkChecked(p.refKey)}
+                                    title={
+                                      talkDone
+                                        ? "Đã đánh dấu khen trong FM27 (bấm để bỏ tick)"
+                                        : "Đánh dấu đã khen trong hội thoại FM27"
+                                    }
+                                    className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition ${
+                                      talkDone
+                                        ? dark
+                                          ? "bg-emerald-500/26 text-emerald-200"
+                                          : "bg-emerald-500/20 text-emerald-800"
+                                        : dark
+                                          ? "bg-emerald-500/14 text-emerald-300 hover:bg-emerald-500/24"
+                                          : "bg-emerald-500/12 text-emerald-700 hover:bg-emerald-500/20"
+                                    }`}
+                                  >
+                                    {talkDone ? (
+                                      <CheckCircle2 className="w-3 h-3" />
+                                    ) : (
+                                      <ThumbsUp className="w-3 h-3" />
+                                    )}
+                                    <span>{talkDone ? "Đã khen" : "Cần khen"}</span>
+                                  </button>
+                                );
+                              }
+                              if (rowTier === "warn") {
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleTalkChecked(p.refKey)}
+                                    title={
+                                      talkDone
+                                        ? "Đã đánh dấu nhắc nhở trong FM27 (bấm để bỏ tick)"
+                                        : "Đánh dấu đã nhắc nhở trong hội thoại FM27"
+                                    }
+                                    className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition ${
+                                      talkDone
+                                        ? dark
+                                          ? "bg-emerald-500/24 text-emerald-200"
+                                          : "bg-emerald-500/18 text-emerald-800"
+                                        : dark
+                                          ? "bg-rose-500/18 text-rose-300 hover:bg-rose-500/28"
+                                          : "bg-rose-500/14 text-rose-700 hover:bg-rose-500/22"
+                                    }`}
+                                  >
+                                    {talkDone ? (
+                                      <CheckCircle2 className="w-3 h-3" />
+                                    ) : (
+                                      <ThumbsDown className="w-3 h-3" />
+                                    )}
+                                    <span>{talkDone ? "Đã nhắc" : "Cần nhắc"}</span>
+                                  </button>
+                                );
+                              }
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleTalkChecked(p.refKey)}
+                                  title={
+                                    talkDone
+                                      ? "Đã trao đổi tập luyện trong FM27 (bấm để bỏ tick)"
+                                      : "Đánh dấu đã trao đổi tập luyện trong FM27"
+                                  }
+                                  className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition ${
+                                    talkDone
+                                      ? dark
+                                        ? "bg-emerald-500/22 text-emerald-300"
+                                        : "bg-emerald-500/16 text-emerald-700"
+                                      : "btn-ghost ink-muted hover:ink-primary"
+                                  }`}
+                                >
+                                  <Check className="w-3 h-3" />
+                                  {talkDone && <span>Đã nói</span>}
+                                </button>
+                              );
+                            })()}
+
+                            <button
+                              type="button"
+                              disabled={readOnlyMode || isBusy(`rest_${p.refKey}`)}
+                              onClick={() =>
+                                void executeAction(
+                                  `rest_${p.refKey}`,
+                                  "rest_training",
+                                  [p.refKey],
+                                  `Cho ${p.name} nghỉ tập`
+                                )
+                              }
+                              title="Cho nghỉ tập (PersonRestTrainingSchedule)"
+                              className="btn-tonal px-2 py-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
+                            >
+                              <BedDouble className="w-3 h-3" />
+                              <span>Nghỉ tập</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={readOnlyMode || isBusy(`trait_${p.refKey}`)}
+                              onClick={() =>
+                                void executeAction(
+                                  `trait_${p.refKey}`,
+                                  "train_new_trait",
+                                  [p.refKey],
+                                  `Tập Trait mới cho ${p.name}`
+                                )
+                              }
+                              title="Tập Player Trait mới (PersonTrainingNewPreferredMove)"
+                              className="btn-tonal px-2 py-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
+                            >
+                              <Sparkles className="w-3 h-3" />
+                              <span>Tập Trait</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={readOnlyMode || isBusy(`foot_${p.refKey}`)}
+                              onClick={() =>
+                                void executeAction(
+                                  `foot_${p.refKey}`,
+                                  "train_footedness",
+                                  [p.refKey],
+                                  `Tập chân thuận cho ${p.name}`
+                                )
+                              }
+                              title="Tập chân không thuận (PlayerFootednessTraitTraining)"
+                              className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed ${
+                                wf.shouldTrain
+                                  ? dark
+                                    ? "bg-amber-500/22 text-amber-200 hover:bg-amber-500/32"
+                                    : "bg-amber-500/18 text-amber-800 hover:bg-amber-500/26"
+                                  : "btn-ghost ink-secondary"
+                              }`}
+                            >
+                              <Footprints className="w-3 h-3" />
+                              <span>Tập chân thuận</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={readOnlyMode || isBusy(`pos_${p.refKey}`)}
+                              onClick={() =>
+                                void executeAction(
+                                  `pos_${p.refKey}`,
+                                  "train_new_position",
+                                  [p.refKey],
+                                  `Tập vị trí mới cho ${p.name}`
+                                )
+                              }
+                              title="Tập vị trí mới (PersonTrainingNewPosition)"
+                              className="btn-ghost px-2 py-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
+                            >
+                              <Compass className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+
+                  {filteredPlayers.length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="py-12 text-center ink-secondary text-sm">
+                        Không tìm thấy cầu thủ nào phù hợp bộ lọc hiện tại.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== SUBTAB 3: MENTORING STUDIO PRO ==================== */}
+      {activeTab === "mentoring" && (
+        <div className="space-y-5 animate-enter">
+          {/* Mentoring Toolbar & Summary */}
+          <div className="surface-card rounded-2xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <HeartHandshake className="w-4 h-4 text-accent" />
+                <h2 className="text-base font-bold ink-primary">Mentoring Studio Pro · Phân tích Tính cách ẩn RAM</h2>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span
+                  className={`px-2.5 py-0.5 rounded-full font-semibold ${
+                    dark ? "bg-emerald-500/18 text-emerald-300" : "bg-emerald-500/14 text-emerald-700"
+                  }`}
+                >
+                  {mentoringHealth.optimalCount} nhóm tối ưu
+                </span>
+                <span
+                  className={`px-2.5 py-0.5 rounded-full font-semibold ${
+                    dark ? "bg-amber-500/18 text-amber-300" : "bg-amber-500/14 text-amber-700"
+                  }`}
+                >
+                  {mentoringHealth.warningCount} cần chỉnh
+                </span>
+                {mentoringHealth.dangerCount > 0 && (
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full font-semibold ${
+                      dark ? "bg-rose-500/22 text-rose-300" : "bg-rose-500/16 text-rose-700"
+                    }`}
+                  >
+                    {mentoringHealth.dangerCount} cảnh báo độc hại
+                  </span>
+                )}
+                <span className="ink-muted">· {mentoringHealth.unassignedCount} cầu thủ chưa vào nhóm</span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={readOnlyMode || isBusy("add_mentoring_group")}
+                onClick={() =>
+                  void executeAction("add_mentoring_group", "add_mentoring_group", undefined, "Tạo nhóm Mentoring mới", true)
+                }
+                className="btn-primary px-4 py-2.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
+              >
+                {isBusy("add_mentoring_group") ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Plus className="w-4 h-4" />
+                )}
+                <span>Tạo nhóm mới</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={readOnlyMode || isBusy("set_recommended_mentoring")}
+                onClick={() =>
+                  void executeAction(
+                    "set_recommended_mentoring",
+                    "set_recommended_mentoring",
+                    undefined,
+                    "Xếp nhóm Mentoring đề xuất FM27",
+                    true
+                  )
+                }
+                className="btn-tonal px-3.5 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
+              >
+                {isBusy("set_recommended_mentoring") ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Wand2 className="w-3.5 h-3.5" />
+                )}
+                <span>Đề xuất chuẩn FM27</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Toxic Senior Warning Banner */}
+          {(mentoringHealth.toxicAlertsInGroups.length > 0 || mentoringHealth.toxicSquadVeterans.length > 0) && (
+            <div
+              className={`rounded-3xl p-5 space-y-3 ${
+                dark ? "bg-rose-500/16" : "bg-rose-500/12"
+              }`}
+            >
+              <div className="flex items-center gap-2.5">
+                <ShieldAlert className={`w-5 h-5 shrink-0 ${dark ? "text-rose-300" : "text-rose-700"}`} />
+                <div>
+                  <h3 className={`text-sm font-extrabold ${dark ? "text-rose-200" : "text-rose-900"}`}>
+                    Cảnh báo Đàn anh tính cách xấu (Nguy cơ hỏng Wonderkid!)
+                  </h3>
+                  <p className={`text-xs ${dark ? "text-rose-300/85" : "text-rose-800/80"}`}>
+                    Những cầu thủ giàu kinh nghiệm có Chuyên nghiệp &lt; 8, Tham vọng &lt; 7 hoặc Khí chất &lt; 7 sẽ kéo tụt tiềm năng của đàn em nếu xếp chung nhóm Mentoring.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+                {[...mentoringHealth.toxicAlertsInGroups, ...mentoringHealth.toxicSquadVeterans]
+                  .filter((item, idx, arr) => arr.findIndex((x) => x.uid === item.uid && x.name === item.name) === idx)
+                  .slice(0, 6)
+                  .map((alert) => (
+                    <div
+                      key={`${alert.refKey}_${alert.name}`}
+                      className={`rounded-2xl p-3.5 flex items-center justify-between gap-3 ${
+                        dark ? "bg-black/25" : "bg-white/75"
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onOpenEntity?.(alert.refKey, alert.name, alert.uid)}
+                            className="text-xs font-bold ink-primary hover:text-accent truncate cursor-pointer"
+                          >
+                            {alert.name}
+                          </button>
+                          <span className="text-[11px] ink-muted">
+                            {alert.position} · {alert.age}t
+                          </span>
+                          {alert.groupName && (
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                dark ? "bg-rose-500/30 text-rose-200" : "bg-rose-500/20 text-rose-800"
+                              }`}
+                            >
+                              Đang ở {alert.groupName}
+                            </span>
+                          )}
+                        </div>
+                        <p className={`text-[11px] mt-1 ${dark ? "text-rose-300" : "text-rose-700"}`}>
+                          {alert.reasons.join(" · ")}
+                        </p>
+                      </div>
+                      <div className="text-right font-mono-code text-[11px] tabular-nums shrink-0">
+                        <div className={getAttrColorClass(alert.professionalism, dark)}>Pro {alert.professionalism}</div>
+                        <div className={getAttrColorClass(alert.temperament, dark)}>Tem {alert.temperament}</div>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          )}
+
+          {/* Live FM27 Mentoring Groups */}
+          <div className="space-y-3">
+            <h3 className="text-sm font-bold ink-primary flex items-center gap-2">
+              <Users className="w-4 h-4 text-accent" />
+              <span>Nhóm Mentoring đang hoạt động trong FM27 ({mentoringHealth.groups.length})</span>
+            </h3>
+
+            {mentoringHealth.groups.length > 0 ? (
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                {mentoringHealth.groups.map((report: MentoringGroupHealthReport) => {
+                  const grp = report.group;
+                  const statusTone =
+                    report.status === "optimal"
+                      ? dark
+                        ? "bg-emerald-500/20 text-emerald-300"
+                        : "bg-emerald-500/15 text-emerald-700"
+                      : report.status === "danger"
+                        ? dark
+                          ? "bg-rose-500/22 text-rose-300"
+                          : "bg-rose-500/16 text-rose-700"
+                        : dark
+                          ? "bg-amber-500/20 text-amber-300"
+                          : "bg-amber-500/15 text-amber-700";
+
+                  const statusLabel =
+                    report.status === "optimal"
+                      ? "Tối ưu"
+                      : report.status === "danger"
+                        ? "Nguy hiểm"
+                        : "Cần chỉnh";
+
+                  return (
+                    <div key={grp.refKey} className="surface-card rounded-3xl p-5 flex flex-col gap-4">
+                      {/* Card Header */}
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h4 className="text-base font-extrabold ink-primary">{grp.name}</h4>
+                            <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${statusTone}`}>
+                              {statusLabel} · {report.healthScore}/100
+                            </span>
+                            <span className="surface-well px-2 py-0.5 rounded-full text-[11px] font-mono-code tabular-nums ink-secondary">
+                              {grp.members.length}/{grp.maxCount || 6}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-3 mt-1.5 text-xs ink-secondary tabular-nums">
+                            <span>
+                              TB Chuyên nghiệp:{" "}
+                              <strong className={getAttrColorClass(Math.round(report.avgProfessionalism), dark)}>
+                                {report.avgProfessionalism || "—"}
+                              </strong>
+                            </span>
+                            <span>
+                              TB Quyết tâm:{" "}
+                              <strong className={getAttrColorClass(Math.round(report.avgDetermination), dark)}>
+                                {report.avgDetermination || "—"}
+                              </strong>
+                            </span>
+                            <span>
+                              TB Áp lực: <strong className="ink-primary">{report.avgPressure || "—"}</strong>
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          {grp.canAutoSelect && (
+                            <button
+                              type="button"
+                              disabled={readOnlyMode || isBusy(`auto_${grp.refKey}`)}
+                              onClick={() =>
+                                void executeAction(
+                                  `auto_${grp.refKey}`,
+                                  "auto_select_mentoring_players",
+                                  [grp.refKey],
+                                  `Tự chọn cầu thủ cho ${grp.name}`,
+                                  true
+                                )
+                              }
+                              className="btn-tonal px-2.5 py-1.5 rounded-xl text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
+                            >
+                              <Sparkles className="w-3 h-3" />
+                              <span>Tự chọn</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={readOnlyMode || isBusy(`del_${grp.refKey}`)}
+                            onClick={() =>
+                              void executeAction(
+                                `del_${grp.refKey}`,
+                                "delete_mentoring_group",
+                                [grp.refKey],
+                                `Xóa ${grp.name}`,
+                                true
+                              )
+                            }
+                            title="Xóa nhóm Mentoring này trong FM27"
+                            className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed ${
+                              dark
+                                ? "bg-rose-500/18 text-rose-300 hover:bg-rose-500/28"
+                                : "bg-rose-500/12 text-rose-700 hover:bg-rose-500/20"
+                            }`}
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Member List */}
+                      <div className="space-y-2">
+                        {grp.members.map((m) => {
+                          const qm = computeMentorQualityScore(m);
+                          const arch = getPersonalityArchetypeLabel(m);
+                          const isMentor = m.age >= 24;
+                          const isMentee = m.age > 0 && m.age <= 21;
+
+                          return (
+                            <div
+                              key={`${grp.refKey}_${m.refKey}`}
+                              className="surface-elevated rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-3"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <GameAvatar uid={m.uid} refKey={m.refKey} name={m.name} kind="person" size="sm" dark={dark} />
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenEntity?.(m.refKey, m.name, m.uid)}
+                                      className="text-xs font-bold ink-primary hover:text-accent truncate cursor-pointer"
+                                    >
+                                      {m.name}
+                                    </button>
+                                    <span className="text-[11px] ink-muted">
+                                      {m.position} · {m.age}t
+                                    </span>
+                                    {qm.isToxic ? (
+                                      <span
+                                        className={`px-2 py-0.5 rounded-lg text-[10px] font-bold ${
+                                          dark ? "bg-rose-500/26 text-rose-200" : "bg-rose-500/18 text-rose-700"
+                                        }`}
+                                      >
+                                        Tính cách xấu
+                                      </span>
+                                    ) : isMentor ? (
+                                      <span
+                                        className={`px-2 py-0.5 rounded-lg text-[10px] font-bold inline-flex items-center gap-1 ${
+                                          dark ? "bg-emerald-500/22 text-emerald-300" : "bg-emerald-500/15 text-emerald-700"
+                                        }`}
+                                      >
+                                        <Crown className="w-2.5 h-2.5" />
+                                        Đàn anh
+                                      </span>
+                                    ) : isMentee ? (
+                                      <span
+                                        className={`px-2 py-0.5 rounded-lg text-[10px] font-bold inline-flex items-center gap-1 ${
+                                          dark ? "bg-sky-500/22 text-sky-300" : "bg-sky-500/15 text-sky-700"
+                                        }`}
+                                      >
+                                        <GraduationCap className="w-2.5 h-2.5" />
+                                        Đàn em
+                                      </span>
+                                    ) : (
+                                      <span className="surface-well px-2 py-0.5 rounded-lg text-[10px] font-semibold ink-secondary">
+                                        Đồng trang lứa
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-2 mt-0.5 text-[11px] ink-muted">
+                                    <span className={getArchetypePillClass(arch.tone, dark) + " px-1.5 py-0.2 rounded-md text-[10px]"}>
+                                      {arch.label}
+                                    </span>
+                                    {(() => {
+                                      const effLabel = formatMentoringEffect(m.mentoringEffect);
+                                      return effLabel ? <span>Ảnh hưởng: {effLabel}</span> : null;
+                                    })()}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-2 font-mono-code tabular-nums text-[11px] shrink-0">
+                                <div className="text-center">
+                                  <div className="text-[9px] ink-muted">PRO</div>
+                                  <div className={`font-bold ${getAttrColorClass(m.professionalism, dark)}`}>
+                                    {m.professionalism || "—"}
+                                  </div>
+                                </div>
+                                <div className="text-center">
+                                  <div className="text-[9px] ink-muted">DET</div>
+                                  <div className={`font-bold ${getAttrColorClass(m.determination, dark)}`}>
+                                    {m.determination || "—"}
+                                  </div>
+                                </div>
+                                <div className="text-center">
+                                  <div className="text-[9px] ink-muted">AMB</div>
+                                  <div className={`font-bold ${getAttrColorClass(m.ambition, dark)}`}>
+                                    {m.ambition || "—"}
+                                  </div>
+                                </div>
+                                <div className="text-center">
+                                  <div className="text-[9px] ink-muted">PRE</div>
+                                  <div className={`font-bold ${getAttrColorClass(m.pressure, dark)}`}>
+                                    {m.pressure || "—"}
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* Advice & Warnings */}
+                      {report.advice.length > 0 && (
+                        <div className="surface-well rounded-2xl p-3 space-y-1">
+                          {report.advice.map((tip, i) => (
+                            <div key={i} className="text-[11px] ink-secondary flex items-start gap-1.5">
+                              {isMentoringWarningTip(tip) ? (
+                                <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                              ) : (
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                              )}
+                              <span>{tip}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="surface-card rounded-3xl p-8 text-center space-y-3">
+                <p className="text-sm font-semibold ink-primary">CLB hiện chưa có nhóm Mentoring nào đang hoạt động</p>
+                <p className="text-xs ink-secondary max-w-lg mx-auto">
+                  Sử dụng gợi ý ghép cặp tối ưu bên dưới dựa trên dữ liệu RAM trực tiếp hoặc bấm &ldquo;Tạo nhóm mới&rdquo; để khởi tạo trong FM27.
+                </p>
+              </div>
+            )}
+          </div>
+
+          {/* Ideal Mentor + Wonderkid Recommendations */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold ink-primary flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-accent" />
+                <span>Gợi ý ghép nhóm Mentoring tối ưu (Đàn anh mẫu mực ≥24t + Wonderkid ≤21t)</span>
+              </h3>
+              <span className="text-xs ink-muted">Từ các cầu thủ đội một chưa thuộc nhóm nào</span>
+            </div>
+
+            {mentoringHealth.recommendations.length > 0 ? (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {mentoringHealth.recommendations.map((rec: MentoringPairingRecommendation) => (
+                  <div key={rec.id} className="surface-card rounded-3xl p-5 flex flex-col justify-between gap-4">
+                    <div className="space-y-3.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="bg-accent-soft text-accent px-2.5 py-1 rounded-xl text-xs font-extrabold">
+                            {rec.unitLabel}
+                          </span>
+                          <span className="text-xs font-bold tabular-nums ink-primary">
+                            Tương thích {rec.compatibilityScore}%
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 text-[11px] font-mono-code tabular-nums">
+                          {rec.expectedProGain > 0 && (
+                            <span
+                              className={`px-2 py-0.5 rounded-lg font-bold ${
+                                dark ? "bg-emerald-500/18 text-emerald-300" : "bg-emerald-500/14 text-emerald-700"
+                              }`}
+                            >
+                              +{rec.expectedProGain} Pro
+                            </span>
+                          )}
+                          {rec.expectedDetGain > 0 && (
+                            <span
+                              className={`px-2 py-0.5 rounded-lg font-bold ${
+                                dark ? "bg-sky-500/18 text-sky-300" : "bg-sky-500/14 text-sky-700"
+                              }`}
+                            >
+                              +{rec.expectedDetGain} Det
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Mentors */}
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] font-bold uppercase tracking-wider ink-muted">
+                          Đàn anh dẫn dắt (Mentor)
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {rec.mentors.map((m) => (
+                            <button
+                              key={m.refKey}
+                              type="button"
+                              onClick={() => onOpenEntity?.(m.refKey, m.name, m.uid)}
+                              className={`px-3 py-2 rounded-2xl inline-flex items-center gap-2 text-left cursor-pointer transition-all hover:brightness-105 ${
+                                dark ? "bg-emerald-500/16 text-emerald-200" : "bg-emerald-500/12 text-emerald-900"
+                              }`}
+                            >
+                              <GameAvatar uid={m.uid} refKey={m.refKey} name={m.name} kind="person" size="xs" dark={dark} />
+                              <div>
+                                <div className="text-xs font-bold leading-tight">{m.name}</div>
+                                <div className="text-[10px] opacity-80 font-mono-code tabular-nums">
+                                  {m.position} · {m.age}t · Pro {m.professionalism} / Det {m.determination}
+                                </div>
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Mentees */}
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] font-bold uppercase tracking-wider ink-muted">
+                          Tài năng trẻ được kèm (Wonderkid / Mentee)
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {rec.mentees.map((y) => (
+                            <button
+                              key={y.refKey}
+                              type="button"
+                              onClick={() => onOpenEntity?.(y.refKey, y.name, y.uid)}
+                              className={`px-3 py-2 rounded-2xl inline-flex items-center gap-2 text-left cursor-pointer transition-all hover:brightness-105 ${
+                                dark ? "bg-sky-500/16 text-sky-200" : "bg-sky-500/12 text-sky-900"
+                              }`}
+                            >
+                              <GameAvatar uid={y.uid} refKey={y.refKey} name={y.name} kind="person" size="xs" dark={dark} />
+                              <div>
+                                <div className="text-xs font-bold leading-tight">{y.name}</div>
+                                <div className="text-[10px] opacity-80 font-mono-code tabular-nums">
+                                  {y.position} · {y.age}t · PA {y.pa || "—"} · Pro {y.professionalism} / Det {y.determination}
+                                </div>
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Rationale */}
+                      <div className="surface-well rounded-2xl p-3 space-y-1">
+                        {rec.rationale.map((line, idx) => (
+                          <p key={idx} className="text-[11px] ink-secondary flex items-start gap-1.5">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-accent shrink-0 mt-0.5" />
+                            <span>{line}</span>
+                          </p>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-end">
+                      <button
+                        type="button"
+                        disabled={readOnlyMode || isBusy(`create_${rec.id}`)}
+                        onClick={() =>
+                          void executeAction(
+                            `create_${rec.id}`,
+                            "add_mentoring_group",
+                            undefined,
+                            `Tạo nhóm ${rec.unitLabel}`,
+                            true
+                          )
+                        }
+                        className="btn-tonal px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Tạo nhóm mới trong FM27</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="surface-card rounded-2xl p-6 text-center text-xs ink-secondary">
+                Chưa đủ cặp Đàn anh mẫu mực (≥24 tuổi, Chuyên nghiệp ≥12) và Tài năng trẻ (≤21 tuổi) chưa vào nhóm để tạo gợi ý ghép mới.
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default TrainingProView;

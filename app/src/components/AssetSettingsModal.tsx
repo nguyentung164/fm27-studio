@@ -439,7 +439,7 @@ export const AssetSettingsModal: React.FC<AssetSettingsModalProps> = ({
                   <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md surface-elevated ink-primary font-semibold tabular-nums">
                     <Cpu className="w-3 h-3 text-accent shrink-0" />
                     <span>
-                      Bộ nhớ đệm RAM: {cachedImages.toLocaleString("en-US")} ảnh
+                      Bộ nhớ đệm: {cachedImages.toLocaleString("en-US")} ảnh
                     </span>
                   </span>
 

@@ -13,6 +13,7 @@ import { bridgeApi } from "../api";
 import type { ForcedResultItem } from "../types";
 import type { FixtureItem } from "../utils/fixturePlanner";
 
+import { AppSelect } from "./ui/AppSelect";
 export interface ForcedResultsPanelProps {
   dark: boolean;
   connected: boolean;
@@ -179,22 +180,20 @@ export const ForcedResultsPanel: React.FC<ForcedResultsPanelProps> = ({
 
       {/* Add Forced Result Strip */}
       <div className="surface-well rounded-xl p-2.5 flex flex-wrap items-center gap-2">
-        <select
+        <AppSelect
           value={selectedFixtureId}
           disabled={!connected || busy || upcoming.length === 0}
-          onChange={(e) => setSelectedFixtureId(e.target.value)}
-          className="h-8 surface-card rounded-lg px-2.5 text-[11.5px] font-semibold ink-primary outline-none flex-1 min-w-[200px] cursor-pointer"
-        >
-          {upcoming.length === 0 ? (
-            <option value="">Trận kế tiếp của {clubName}</option>
-          ) : (
-            upcoming.slice(0, 10).map((fx) => (
-              <option key={fx.id} value={fx.id}>
-                {fx.date} · {fx.isHome ? `${clubName} vs ${fx.opponentName}` : `${fx.opponentName} vs ${clubName}`} ({fx.competition})
-              </option>
-            ))
-          )}
-        </select>
+          onChange={(v) => setSelectedFixtureId(v)}
+          options={
+            upcoming.length === 0
+              ? [{ value: "", label: `Trận kế tiếp của ${clubName}` }]
+              : upcoming.slice(0, 10).map((fx) => ({
+                  value: fx.id,
+                  label: `${fx.date} · ${fx.isHome ? `${clubName} vs ${fx.opponentName}` : `${fx.opponentName} vs ${clubName}`} (${fx.competition})`,
+                }))
+          }
+          className="h-8 surface-card rounded-lg px-2.5 text-[11.5px] font-semibold ink-primary outline-none flex-1 min-w-[200px]"
+        />
 
         <div className="inline-flex items-center gap-1.5 surface-card rounded-lg px-2.5 h-8 text-[11.5px] font-bold">
           <span className="ink-muted text-[10.5px]">Chủ</span>

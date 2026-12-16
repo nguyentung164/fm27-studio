@@ -37,6 +37,11 @@ import {
 } from "../utils/liveMatch";
 import { ClubCrest, GameAvatar } from "./GameAvatar";
 import { XgRaceChart } from "./charts/XgRaceChart";
+import { TouchlineConsolePanel } from "./TouchlineConsolePanel";
+import {
+  createStandbyDugoutResponse,
+  type TouchlineActionOp,
+} from "../utils/touchlineConsole";
 
 type LiveMatchWithMeta = LiveMatchResponse & {
   competition?: string;
@@ -53,11 +58,17 @@ export interface LiveMatchPanelProps {
   gameDate?: string;
   squad: SquadPlayer[];
   compact?: boolean;
+  readOnlyMode?: boolean;
   bridgeVersion?: string;
   onFetchLiveMatch: () => Promise<LiveMatchResponse | null>;
   onHealPlayer?: (playerRefKey: string, name: string) => Promise<void>;
   onMaxFitnessPlayer?: (playerRefKey: string, name: string) => Promise<void>;
   onOpenPlayer?: (refKey: string, name: string) => void;
+  onToast?: (
+    title: string,
+    detail?: string,
+    tone?: "success" | "error" | "info" | "warning"
+  ) => void;
   renderAvatar?: (
     uid: number,
     name: string,
@@ -544,11 +555,13 @@ export function LiveMatchPanel({
   gameDate,
   squad,
   compact = false,
+  readOnlyMode = false,
   bridgeVersion,
   onFetchLiveMatch,
   onHealPlayer,
   onMaxFitnessPlayer,
   onOpenPlayer,
+  onToast,
   renderAvatar,
 }: LiveMatchPanelProps) {
   const [liveData, setLiveData] = useState<LiveMatchResponse | null>(null);
@@ -778,7 +791,7 @@ export function LiveMatchPanel({
       }
     }
     if (edits.length === 0) {
-      showFeedback("Chưa tìm thấy cầu thủ hợp lệ trên sân để ghi RAM.");
+      showFeedback("Chưa tìm thấy cầu thủ hợp lệ trên sân để ghi dữ liệu.");
       return;
     }
     setBulkBusy(`${targetSide}_${mode}`);
@@ -792,13 +805,13 @@ export function LiveMatchPanel({
         ).size;
         showFeedback(
           mode === "boost"
-            ? `Đã hồi 100% thể lực & tinh thần Max cho ${writtenCount || list.length} cầu thủ đội nhà (RAM)!`
-            : `Đã rút thể lực & hạ tinh thần ${writtenCount || list.length} cầu thủ đối thủ (RAM)!`
+            ? `Đã hồi 100% thể lực & tinh thần Max cho ${writtenCount || list.length} cầu thủ đội nhà!`
+            : `Đã rút thể lực & hạ tinh thần ${writtenCount || list.length} cầu thủ đối thủ!`
         );
         void fetchNow();
       } else {
         showFeedback(
-          res.error || "RAM Turbo chưa sẵn sàng hoặc đang bật Chế độ Chỉ Đọc."
+          res.error || "Chế độ ghi nhanh chưa sẵn sàng hoặc đang bật Chế độ Chỉ Đọc."
         );
       }
     } catch (e) {
@@ -835,8 +848,8 @@ export function LiveMatchPanel({
       ]);
       showFeedback(
         res.ok && res.applied > 0
-          ? `Đã rút thể lực & hạ tinh thần ${p.name} (RAM)`
-          : res.error || `Không thể ghi RAM cho ${p.name}`
+          ? `Đã rút thể lực & hạ tinh thần ${p.name}`
+          : res.error || `Không thể ghi dữ liệu cho ${p.name}`
       );
       void fetchNow();
     } finally {
@@ -882,6 +895,57 @@ export function LiveMatchPanel({
   const readyRingCirc = 2 * Math.PI * readyRingRadius;
   const readyRingOffset =
     readyRingCirc - (readyRingCirc * Math.min(100, readiness.readyPct)) / 100;
+
+  const touchlineOnPitchPlayers = useMemo(
+    () =>
+      managedPlayers
+        .filter((p) => !p.isSubbedOff)
+        .map((p) => ({
+          name: p.name,
+          position: p.position || "",
+          condition: p.condition ?? 100,
+          rating: p.rating ?? 0,
+          yellowCard: Boolean(p.yellowCards && p.yellowCards > 0),
+          injured: Boolean(p.isInjured),
+          uid: p.uid,
+          refKey: p.refKey,
+        })),
+    [managedPlayers]
+  );
+
+  const handleLoadDugout = useCallback(async () => {
+    if (demoMode) {
+      return {
+        ...createStandbyDugoutResponse(),
+        inMatch: true,
+      };
+    }
+    return bridgeApi.getMatchDugout();
+  }, [demoMode]);
+
+  const handleRunTouchlineAction = useCallback(
+    async (
+      op: TouchlineActionOp,
+      value?: string | number,
+      _label?: string,
+      refKey?: string
+    ) => {
+      if (demoMode) {
+        return { ok: true };
+      }
+      const resolvedRefKey =
+        refKey ||
+        (op === "select_shout_player" && typeof value === "string"
+          ? value
+          : undefined);
+      return bridgeApi.runTouchlineAction({
+        op,
+        value,
+        ...(resolvedRefKey ? { refKey: resolvedRefKey } : {}),
+      });
+    },
+    [demoMode]
+  );
 
   return (
     <div className={compact ? "space-y-2.5" : "space-y-3.5"}>
@@ -1241,6 +1305,29 @@ export function LiveMatchPanel({
               compact={compact}
             />
           </div>
+
+          {/* 3.5 Ghế Chỉ đạo Trực tiếp (Touchline Shouts & Smart Subs) */}
+          <TouchlineConsolePanel
+            dark={dark}
+            connected={connected}
+            demoMode={demoMode}
+            readOnlyMode={readOnlyMode}
+            compact={compact}
+            inMatch={Boolean(effectiveMatch.inMatch)}
+            minute={effectiveMatch.minute ?? 0}
+            scoreDiff={
+              isHomeManaged
+                ? (effectiveMatch.homeScore ?? 0) - (effectiveMatch.awayScore ?? 0)
+                : (effectiveMatch.awayScore ?? 0) - (effectiveMatch.homeScore ?? 0)
+            }
+            xgDiff={
+              isHomeManaged ? homeXg - awayXg : awayXg - homeXg
+            }
+            onPitchPlayers={touchlineOnPitchPlayers}
+            onLoadDugout={handleLoadDugout}
+            onRunTouchlineAction={handleRunTouchlineAction}
+            onToast={onToast}
+          />
 
           {/* 4. Trợ lý Đường biên (Live Alerts Strip) */}
           <section className="surface-card rounded-2xl p-3 space-y-2">
@@ -1728,7 +1815,7 @@ export function LiveMatchPanel({
                             type="button"
                             disabled={!connected || Boolean(rowBusy)}
                             onClick={() => void handleDrainSingleOpponent(p)}
-                            title="Rút thể lực & hạ tinh thần đối thủ qua RAM"
+                            title="Rút thể lực & hạ tinh thần đối thủ"
                             className={`rounded-lg px-1.5 py-1 text-[10px] font-bold inline-flex items-center gap-0.5 cursor-pointer disabled:opacity-45 ${
                               dark
                                 ? "bg-rose-500/18 hover:bg-rose-500/28 text-rose-300"
@@ -1781,7 +1868,7 @@ export function LiveMatchPanel({
                     {effectiveMatch.gameDate
                       ? `Ngày trong game: ${formatIsoDateDisplay(effectiveMatch.gameDate)}`
                       : connected
-                      ? "Tự động kích hoạt Live Telemetry ngay khi giao bóng"
+                      ? "Tự động bật theo dõi trực tiếp ngay khi giao bóng"
                       : "Chưa kết nối FM27 Bridge"}
                   </p>
                 </div>

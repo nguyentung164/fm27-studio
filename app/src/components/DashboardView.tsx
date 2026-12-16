@@ -20,10 +20,12 @@ import {
   ChevronRight,
   ChevronUp,
   Crown,
+  Gamepad2,
   HeartPulse,
   Info,
   Layers,
   Loader2,
+  Play,
   PlugZap,
   RefreshCw,
   ShieldCheck,
@@ -109,6 +111,11 @@ export interface DashboardViewProps {
   wagePeriod?: WagePeriod;
   injuryCatalog?: RamInjuryEntry[];
   onOpenInjuryDictionary?: (initialQuery?: string) => void;
+  fmProcessRunning?: boolean;
+  launchingGame?: boolean;
+  onLaunchGame?: () => void;
+  loadingLastSave?: boolean;
+  onLoadLastSave?: () => void;
 }
 
 function getPositionBadgeClass(position?: string, isGk?: boolean, dark?: boolean): string {
@@ -403,7 +410,7 @@ function getAuditQuickActionMeta(
     case "heal_injury":
       return {
         label: "Chữa chấn thương",
-        previewChange: "Xóa sạch toàn bộ chấn thương hiện tại (Native FM27)",
+        previewChange: "Xóa sạch toàn bộ chấn thương hiện tại (lệnh gốc FM27)",
         isDirectFix: true,
         icon: HeartPulse,
         iconCls: dark ? "text-emerald-400" : "text-emerald-600",
@@ -411,7 +418,7 @@ function getAuditQuickActionMeta(
     case "remove_ban":
       return {
         label: "Gỡ treo giò",
-        previewChange: "Xóa toàn bộ án treo giò & thẻ phạt (Native FM27)",
+        previewChange: "Xóa toàn bộ án treo giò & thẻ phạt (lệnh gốc FM27)",
         isDirectFix: true,
         icon: Ban,
         iconCls: dark ? "text-amber-400" : "text-amber-600",
@@ -419,7 +426,7 @@ function getAuditQuickActionMeta(
     case "clear_unhappiness":
       return {
         label: "Xóa bất mãn",
-        previewChange: "Hóa giải bất mãn & cải thiện tâm lý phòng thay đồ (Native FM27)",
+        previewChange: "Hóa giải bất mãn & cải thiện tâm lý phòng thay đồ (lệnh gốc FM27)",
         isDirectFix: true,
         icon: Smile,
         iconCls: dark ? "text-cyan-400" : "text-cyan-600",
@@ -756,6 +763,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   wagePeriod,
   injuryCatalog,
   onOpenInjuryDictionary,
+  fmProcessRunning = false,
+  launchingGame = false,
+  onLaunchGame,
+  loadingLastSave = false,
+  onLoadLastSave,
 }) => {
   const activeWagePeriod: WagePeriod = wagePeriod ?? "weekly";
   const wagePeriodLabel = getWagePeriodLabel(activeWagePeriod);
@@ -1396,7 +1408,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10.5px] font-semibold shrink-0 leading-none"
                     title={
                       status?.ramTurbo?.ready
-                        ? `Hybrid Native-RAM Turbo sẵn sàng (${status.ramTurbo.peopleCount.toLocaleString("en-US")} nhân sự · ${status.ramTurbo.writes} lượt ghi RAM)`
+                        ? `Chế độ đọc nhanh sẵn sàng (${status.ramTurbo.peopleCount.toLocaleString("en-US")} nhân sự · ${status.ramTurbo.writes} lượt ghi)`
                         : undefined
                     }
                   >
@@ -1406,7 +1418,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       <span className="opacity-75 font-medium">v{status.version}</span>
                     ) : null}
                     {status?.ramTurbo?.ready ? (
-                      <span className="opacity-90 font-semibold">· RAM Turbo</span>
+                      <span className="opacity-90 font-semibold">· Đọc nhanh</span>
                     ) : null}
                   </span>
                 ) : isConnected ? (
@@ -1613,9 +1625,32 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </p>
               </div>
             </div>
-            <span className="surface-well px-2.5 py-1 rounded-lg font-mono-code text-[11px] ink-secondary shrink-0 self-start sm:self-center">
-              127.0.0.1:27027
-            </span>
+            <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
+              {onLaunchGame && (
+                <button
+                  type="button"
+                  disabled={launchingGame}
+                  onClick={onLaunchGame}
+                  className="btn-primary inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[12px] font-bold cursor-pointer disabled:opacity-55 whitespace-nowrap"
+                >
+                  {launchingGame ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Gamepad2 className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {launchingGame
+                      ? "Đang mở FM27..."
+                      : fmProcessRunning
+                      ? "Chuyển sang FM27"
+                      : "Mở game FM27"}
+                  </span>
+                </button>
+              )}
+              <span className="surface-well px-2.5 py-1 rounded-lg font-mono-code text-[11px] ink-secondary">
+                127.0.0.1:27027
+              </span>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
@@ -1680,6 +1715,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
             </div>
           </div>
+          {onLoadLastSave && (
+            <button
+              type="button"
+              disabled={loadingLastSave}
+              onClick={onLoadLastSave}
+              className="btn-primary inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[12px] font-bold cursor-pointer disabled:opacity-55 whitespace-nowrap shrink-0"
+            >
+              {loadingLastSave ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Play className="w-3.5 h-3.5" />
+              )}
+              <span>Nạp Save gần nhất</span>
+            </button>
+          )}
         </section>
       )}
 
@@ -2806,7 +2856,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
             <button
               type="button"
-              onClick={() => onNavigate("freeze")}
+              onClick={() => onNavigate("vault")}
               className="btn-tonal group inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-[11.5px] cursor-pointer"
             >
               <span

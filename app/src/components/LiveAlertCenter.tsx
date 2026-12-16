@@ -307,8 +307,8 @@ export const LiveAlertCenter: React.FC<LiveAlertCenterProps> = ({
                 className="h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 surface-elevated ink-secondary hover:ink-primary disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
                 title={
                   connected
-                    ? "Quét lại điều khoản phá vỡ hợp đồng từ RAM"
-                    : "Cần kết nối FM27 Bridge để quét RAM"
+                    ? "Quét lại điều khoản phá vỡ hợp đồng từ game"
+                    : "Cần kết nối FM27 Bridge để quét"
                 }
               >
                 {loadingClauses ? (
@@ -546,7 +546,7 @@ export const LiveAlertCenter: React.FC<LiveAlertCenterProps> = ({
                 </div>
                 <div className="text-[11px] ink-muted">
                   {activeFilter === "release_clause" && loadingClauses
-                    ? "Đang quét điều khoản phá vỡ hợp đồng từ RAM..."
+                    ? "Đang quét điều khoản phá vỡ hợp đồng từ game..."
                     : "Đội hình và mục tiêu của bạn hiện đang ở trạng thái ổn định."}
                 </div>
               </div>

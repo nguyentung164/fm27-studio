@@ -231,7 +231,7 @@ export const YouthIntakeHubPanel: React.FC<YouthIntakeHubPanelProps> = ({
         const errMsg =
           res.error ||
           res.message ||
-          "Không thể buff lứa trẻ — kiểm tra RAM Turbo hoặc trạng thái CLB.";
+          "Không thể buff lứa trẻ — kiểm tra kết nối game hoặc trạng thái CLB.";
         setBoostMessage({ tone: "error", text: errMsg });
         onToast?.("Không thể Buff lứa trẻ", errMsg, "error");
       }
@@ -420,7 +420,7 @@ export const YouthIntakeHubPanel: React.FC<YouthIntakeHubPanelProps> = ({
               </div>
               <p className="text-[11.5px] ink-muted mt-0.5">
                 Dự báo chất lượng học viện, số ứng viên thử việc sắp ra lò và
-                công cụ buff Thế Hệ Vàng trực tiếp qua RAM.
+                công cụ buff Thế Hệ Vàng trực tiếp trong game.
               </p>
             </div>
           </div>
@@ -562,7 +562,7 @@ export const YouthIntakeHubPanel: React.FC<YouthIntakeHubPanelProps> = ({
                 </div>
                 <div className="text-[11px] ink-muted">
                   Nâng PA mục tiêu, Quyết tâm &amp; Chuyên nghiệp cho toàn bộ cầu
-                  thủ trẻ trong CLB qua RAM.
+                  thủ trẻ trong CLB.
                 </div>
               </div>
             </div>
@@ -905,7 +905,7 @@ export const YouthIntakeHubPanel: React.FC<YouthIntakeHubPanelProps> = ({
                 </span>
                 <span className="px-2 py-0.5 rounded-full surface-elevated text-[10px] font-semibold ink-muted">
                   {hasFlaggedNewgens
-                    ? "Chuẩn cờ Newgen RAM"
+                    ? "Chuẩn cờ Newgen"
                     : "Chế độ Wonderkid trẻ"}
                 </span>
               </div>

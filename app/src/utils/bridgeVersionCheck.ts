@@ -1,4 +1,4 @@
-export const EXPECTED_BRIDGE_VERSION = "7.2.0";
+export const EXPECTED_BRIDGE_VERSION = "7.3.0";
 
 export const BRIDGE_DEPLOY_COMMAND =
   "powershell -ExecutionPolicy Bypass -File bridge\\build.ps1 -Deploy";
@@ -10,6 +10,13 @@ export const REQUIRED_V710_CAPABILITIES = [
   "ram_injuries",
   "ram_club_finances",
   "ram_person_intel",
+  "match_maps_pro",
+  "transfer_intel_pro",
+  "training_pro",
+  "secret_intel_radar",
+  "club_governance_pro",
+  "touchline_console",
+  "portal_inbox_pro",
 ] as const;
 
 export type RequiredV710Capability =
@@ -95,7 +102,7 @@ export function compareSemver(a: string, b: string): number {
 
 /**
  * Evaluates live FM27StudioBridge.dll version & capability parity against
- * the expected App version (default `7.1.0`).
+ * the expected App version (default `7.3.0`).
  */
 export function evaluateBridgeVersionDrift(
   params: BridgeVersionDriftParams
@@ -156,7 +163,7 @@ export function evaluateBridgeVersionDrift(
       bridgeVersion: cleanBridgeVersion,
       expectedVersion,
       missingCapabilities,
-      message: `FM27StudioBridge.dll đang chạy là bản v${cleanBridgeVersion} (cần v${expectedVersion} để dùng đầy đủ sửa bảng, Ngôn ngữ RAM & Học ngôn ngữ hàng loạt). Hãy đóng FM27 và chạy build.ps1 -Deploy.`,
+      message: `FM27StudioBridge.dll đang chạy là bản v${cleanBridgeVersion} (cần v${expectedVersion} để dùng đầy đủ sửa bảng, Ngôn ngữ & Học ngôn ngữ hàng loạt). Hãy đóng FM27 và chạy build.ps1 -Deploy.`,
       deployCommand: BRIDGE_DEPLOY_COMMAND,
     };
   }

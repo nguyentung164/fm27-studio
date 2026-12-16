@@ -55,7 +55,7 @@ export function useInjuryCatalog(connected: boolean): UseInjuryCatalogResult {
         return list;
       }
 
-      setError(res.error || "Không thể tải danh mục chấn thương từ RAM.");
+      setError(res.error || "Không thể tải danh mục chấn thương từ game.");
       loadedForConnectionRef.current = true;
       return injuriesRef.current;
     } catch (e) {

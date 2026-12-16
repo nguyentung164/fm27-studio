@@ -129,7 +129,7 @@ export interface ExtendedActionDef {
 export const PLAYER_EXTENDED_ACTIONS: ExtendedActionDef[] = [
   {
     action: "PersonFreezeAttributes",
-    label: "Đóng băng chỉ số Native FM27",
+    label: "Đóng băng chỉ số (lệnh gốc FM27)",
     hint: "Đóng băng chỉ số trực tiếp bằng cơ chế C++ trong file save",
     group: "Tăng lực & Trạng thái",
   },
@@ -677,7 +677,7 @@ export const PLAYER_EXTENDED_ACTIONS: ExtendedActionDef[] = [
 export const STAFF_EXTENDED_ACTIONS: ExtendedActionDef[] = [
   {
     action: "PersonFreezeAttributes",
-    label: "Đóng băng chỉ số Native FM27",
+    label: "Đóng băng chỉ số (lệnh gốc FM27)",
     hint: "Đóng băng chỉ số trực tiếp bằng cơ chế C++ trong file save",
     group: "Tăng lực & Trạng thái",
   },
@@ -775,7 +775,7 @@ export const STAFF_EXTENDED_ACTIONS: ExtendedActionDef[] = [
 export const MANAGER_EXTENDED_ACTIONS: ExtendedActionDef[] = [
   {
     action: "PersonFreezeAttributes",
-    label: "Đóng băng chỉ số Native FM27",
+    label: "Đóng băng chỉ số (lệnh gốc FM27)",
     hint: "Đóng băng chỉ số HLV của bạn trực tiếp trong file save",
     group: "Tăng lực & Trạng thái",
   },

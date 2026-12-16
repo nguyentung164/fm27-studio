@@ -645,3 +645,250 @@ describe("tacticalFit — formation switching, overrides & edge cases", () => {
     expect(fallback.players[0].positions).toContain("MC");
   });
 });
+
+describe("tacticalFit — FM27 authentic position familiarity, RAM ratings & footedness", () => {
+  it("parses slash multi-clauses and Vietnamese FM27 position notations accurately", () => {
+    const slashAtt = parsePlayerPositions("AM (RL) / ST (C)");
+    expect(slashAtt.has("AML")).toBe(true);
+    expect(slashAtt.has("AMR")).toBe(true);
+    expect(slashAtt.has("ST")).toBe(true);
+    expect(slashAtt.has("AMC")).toBe(false);
+
+    const slashCbDm = parsePlayerPositions("D (C) / DM");
+    expect(slashCbDm.has("DC")).toBe(true);
+    expect(slashCbDm.has("DM")).toBe(true);
+    expect(slashCbDm.has("DL")).toBe(false);
+
+    const vnCb = parsePlayerPositions("HV (G)");
+    expect(vnCb.has("DC")).toBe(true);
+
+    const vnWingSt = parsePlayerPositions("TVTC (TP) / TĐ (G)");
+    expect(vnWingSt.has("AML")).toBe(true);
+    expect(vnWingSt.has("AMR")).toBe(true);
+    expect(vnWingSt.has("ST")).toBe(true);
+  });
+
+  it("rejects left-footed LB/LCB (Luke Shaw profile) at DCR in favor of a natural right-footed CB", () => {
+    const lukeShaw = makeTacticalPlayer({
+      refKey: "p_shaw",
+      uid: 901,
+      name: "Luke Shaw",
+      position: "D (LC), WB (L)",
+      naturalPosition: "DL",
+      leftFoot: 20,
+      rightFoot: 7,
+      positionRatings: { DL: 20, WBL: 18, DC: 15, DR: 3 },
+      ca: 162,
+      attrs: makeFullAttrs(13, {
+        ...attrsForRole("BPD", 15, 14, 13),
+        passing: 16,
+        composure: 16,
+        technique: 15,
+      }),
+    });
+
+    const rightCb = makeTacticalPlayer({
+      refKey: "p_deligt",
+      uid: 902,
+      name: "Matthijs de Ligt",
+      position: "D (C)",
+      naturalPosition: "DC",
+      leftFoot: 9,
+      rightFoot: 20,
+      positionRatings: { DC: 20, DL: 4, DR: 6 },
+      ca: 158,
+      attrs: makeFullAttrs(12, {
+        ...attrsForRole("BPD", 15, 14, 12),
+        passing: 14,
+        composure: 15,
+      }),
+    });
+
+    const shawAtDcr = scorePlayerForRole(lukeShaw, "BPD", "DC", "DCR");
+    const cbAtDcr = scorePlayerForRole(rightCb, "BPD", "DC", "DCR");
+
+    expect(shawAtDcr.familiarity).toBe("accomplished");
+    expect(shawAtDcr.positionRating).toBe(15);
+    expect(shawAtDcr.isWrongFoot).toBe(true);
+    expect(shawAtDcr.footBonus).toBeLessThan(0);
+
+    expect(cbAtDcr.familiarity).toBe("natural");
+    expect(cbAtDcr.positionRating).toBe(20);
+    expect(cbAtDcr.isWrongFoot).toBe(false);
+    expect(cbAtDcr.footBonus).toBeGreaterThan(0);
+    expect(cbAtDcr.score).toBeGreaterThan(shawAtDcr.score + 8);
+
+    // Even WITHOUT RAM foot/positionRatings (older Bridge fallback), inferred left-flank Shaw still loses DCR
+    const shawLegacy = makeTacticalPlayer({
+      refKey: "p_shaw_legacy",
+      uid: 903,
+      name: "Luke Shaw Legacy",
+      position: "D (LC), WB (L)",
+      naturalPosition: "DL",
+      ca: 162,
+      attrs: lukeShaw.attrs,
+    });
+    const cbLegacy = makeTacticalPlayer({
+      refKey: "p_cb_legacy",
+      uid: 904,
+      name: "Natural CB Legacy",
+      position: "D (C)",
+      naturalPosition: "DC",
+      ca: 158,
+      attrs: rightCb.attrs,
+    });
+    const shawLegacyAtDcr = scorePlayerForRole(shawLegacy, "BPD", "DC", "DCR");
+    const cbLegacyAtDcr = scorePlayerForRole(cbLegacy, "BPD", "DC", "DCR");
+    expect(shawLegacyAtDcr.isWrongFoot).toBe(true);
+    expect(cbLegacyAtDcr.score).toBeGreaterThan(shawLegacyAtDcr.score + 6);
+  });
+
+  it("places left-footed CB at DCL and right-footed CB at DCR automatically in Best XI", () => {
+    const leftCb = makeTacticalPlayer({
+      refKey: "p_lcb",
+      uid: 911,
+      name: "Lisandro Martinez",
+      position: "D (C)",
+      naturalPosition: "DC",
+      leftFoot: 20,
+      rightFoot: 8,
+      positionRatings: { DC: 20 },
+      ca: 164,
+      attrs: attrsForRole("BPD", 16, 15, 11),
+    });
+    const rightCb = makeTacticalPlayer({
+      refKey: "p_rcb",
+      uid: 912,
+      name: "Leny Yoro",
+      position: "D (C)",
+      naturalPosition: "DC",
+      leftFoot: 8,
+      rightFoot: 20,
+      positionRatings: { DC: 20 },
+      ca: 164,
+      attrs: attrsForRole("BPD", 16, 15, 11),
+    });
+
+    const cbPairFormation = {
+      id: "4-2-3-1-gegenpress" as const,
+      name: "CB Pair Test",
+      shortName: "CB",
+      styleTagVi: "CB",
+      descriptionVi: "CB",
+      slots: [
+        { id: "DCL", code: "DCL" as const, canonicalPos: "DC" as const, labelVi: "DCL", x: 37, y: 74, defaultRole: "BPD" as const, allowedRoles: ["BPD" as const, "CD" as const] },
+        { id: "DCR", code: "DCR" as const, canonicalPos: "DC" as const, labelVi: "DCR", x: 63, y: 74, defaultRole: "BPD" as const, allowedRoles: ["BPD" as const, "CD" as const] },
+      ],
+    };
+
+    const res = computeOptimalBestXI(
+      [rightCb, leftCb],
+      "4-2-3-1-gegenpress",
+      true,
+      {},
+      { customFormation: cbPairFormation }
+    );
+    expect(res.slots.find((s) => s.slot.id === "DCL")?.starter?.player.refKey).toBe("p_lcb");
+    expect(res.slots.find((s) => s.slot.id === "DCR")?.starter?.player.refKey).toBe("p_rcb");
+  });
+
+  it("applies authentic FM27 footedness rules for Inverted Forward (IF) vs Touchline Winger (W)", () => {
+    const rightFootedAml = makeTacticalPlayer({
+      refKey: "p_rf_aml",
+      uid: 921,
+      name: "Right-Footed AML",
+      position: "AM (L)",
+      naturalPosition: "AML",
+      leftFoot: 7,
+      rightFoot: 20,
+      positionRatings: { AML: 20 },
+      attrs: attrsForRole("IF", 16, 15, 11),
+    });
+    const leftFootedAml = makeTacticalPlayer({
+      refKey: "p_lf_aml",
+      uid: 922,
+      name: "Left-Footed AML",
+      position: "AM (L)",
+      naturalPosition: "AML",
+      leftFoot: 20,
+      rightFoot: 7,
+      positionRatings: { AML: 20 },
+      attrs: attrsForRole("IF", 16, 15, 11),
+    });
+
+    // At AML Inside Forward (IF), right-footed cuts inside (bonus) while pure left-footed is wrong-footed
+    const rfAsIf = scorePlayerForRole(rightFootedAml, "IF", "AML", "AML");
+    const lfAsIf = scorePlayerForRole(leftFootedAml, "IF", "AML", "AML");
+    expect(rfAsIf.footBonus).toBeGreaterThan(0);
+    expect(lfAsIf.footBonus).toBeLessThan(0);
+    expect(rfAsIf.exactRawScore + rfAsIf.footBonus).toBeGreaterThan(
+      lfAsIf.exactRawScore + lfAsIf.footBonus
+    );
+
+    // At AML Touchline Winger (W), left-footed crosses naturally while pure right-footed is penalized
+    const rfAsW = scorePlayerForRole(rightFootedAml, "W", "AML", "AML");
+    const lfAsW = scorePlayerForRole(leftFootedAml, "W", "AML", "AML");
+    expect(lfAsW.footBonus).toBeGreaterThan(0);
+    expect(rfAsW.footBonus).toBeLessThan(0);
+  });
+
+  it("prevents out-of-position superstars from displacing lower-CA natural specialists across strategies", () => {
+    const eliteDl = makeTacticalPlayer({
+      refKey: "p_elite_dl",
+      uid: 931,
+      name: "Superstar DL",
+      position: "D (L)",
+      naturalPosition: "DL",
+      leftFoot: 20,
+      rightFoot: 6,
+      positionRatings: { DL: 20, DR: 3 },
+      ca: 192,
+      pa: 198,
+      age: 20,
+      attrs: makeFullAttrs(18),
+    });
+    const naturalDr = makeTacticalPlayer({
+      refKey: "p_nat_dr",
+      uid: 932,
+      name: "Natural DR",
+      position: "D (R)",
+      naturalPosition: "DR",
+      leftFoot: 8,
+      rightFoot: 19,
+      positionRatings: { DR: 20, DL: 6 },
+      ca: 152,
+      pa: 158,
+      age: 26,
+      attrs: attrsForRole("FB", 15, 14, 11),
+    });
+
+    const drOnlyFormation = {
+      id: "4-2-3-1-gegenpress" as const,
+      name: "DR Slot Test",
+      shortName: "DR",
+      styleTagVi: "DR",
+      descriptionVi: "DR",
+      slots: [
+        { id: "DR", code: "DR" as const, canonicalPos: "DR" as const, labelVi: "DR", x: 84, y: 74, defaultRole: "FB" as const, allowedRoles: ["FB" as const, "WB" as const] },
+      ],
+    };
+
+    for (const strategy of ["balanced", "meta", "youth"] as const) {
+      const res = computeOptimalBestXI(
+        [eliteDl, naturalDr],
+        "4-2-3-1-gegenpress",
+        true,
+        {},
+        {
+          strategy,
+          customFormation: drOnlyFormation,
+          metaScoreByRefKey: new Map([
+            ["p_elite_dl", 92],
+            ["p_nat_dr", 74],
+          ]),
+        }
+      );
+      expect(res.slots[0].starter?.player.refKey).toBe("p_nat_dr");
+    }
+  });
+});

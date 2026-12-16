@@ -3060,6 +3060,12 @@ export const CompareView: React.FC<CompareViewProps> = ({
         );
         const primaryA = useCustom ? (metaA.customScore ?? metaA.metaScore) : metaA.metaScore;
         const primaryB = useCustom ? (metaB.customScore ?? metaB.metaScore) : metaB.metaScore;
+        const verdictA = useCustom ? (metaA.customVerdict ?? metaA.verdict) : metaA.verdict;
+        const verdictLabelA = useCustom ? (metaA.customVerdictLabel ?? metaA.verdictLabel) : metaA.verdictLabel;
+        const gapA = useCustom ? (metaA.customEfficiencyGap ?? metaA.efficiencyGap) : metaA.efficiencyGap;
+        const verdictB = useCustom ? (metaB.customVerdict ?? metaB.verdict) : metaB.verdict;
+        const verdictLabelB = useCustom ? (metaB.customVerdictLabel ?? metaB.verdictLabel) : metaB.verdictLabel;
+        const gapB = useCustom ? (metaB.customEfficiencyGap ?? metaB.efficiencyGap) : metaB.efficiencyGap;
         const scoreDiff = primaryA - primaryB;
         const aWinsMeta = scoreDiff > 0.05;
         const bWinsMeta = scoreDiff < -0.05;
@@ -3141,11 +3147,11 @@ export const CompareView: React.FC<CompareViewProps> = ({
                   </div>
                   <span
                     className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${getMetaVerdictBadgeClass(
-                      metaA.verdict,
+                      verdictA,
                       dark
                     )}`}
                   >
-                    {metaA.verdictLabel}
+                    {verdictLabelA}
                   </span>
                 </div>
 
@@ -3160,12 +3166,14 @@ export const CompareView: React.FC<CompareViewProps> = ({
                           : "ink-primary"
                       }`}
                     >
-                      {metaA.metaScore.toFixed(1)}
+                      {primaryA.toFixed(1)}
                     </span>
-                    <span className="text-[10.5px] ink-muted font-semibold">/100 Meta</span>
-                    {useCustom && metaA.customScore !== undefined && (
-                      <span className="px-1.5 py-0.5 rounded-md bg-accent-soft text-accent text-[10.5px] font-bold">
-                        Custom {metaA.customScore.toFixed(1)}
+                    <span className="text-[10.5px] ink-muted font-semibold">
+                      {useCustom ? "/100 Custom" : "/100 Meta"}
+                    </span>
+                    {useCustom && (
+                      <span className="px-1.5 py-0.5 rounded-md surface-card ink-secondary text-[10.5px] font-bold">
+                        Meta {metaA.metaScore.toFixed(1)}
                       </span>
                     )}
                   </div>
@@ -3173,8 +3181,8 @@ export const CompareView: React.FC<CompareViewProps> = ({
                   <div className="flex items-center gap-2 text-[11px]">
                     <span className="ink-muted">
                       Hiệu suất CA:{" "}
-                      <b className={gapTone(metaA.efficiencyGap)}>
-                        {fmtGap(metaA.efficiencyGap)}
+                      <b className={gapTone(gapA)}>
+                        {fmtGap(gapA)}
                       </b>
                     </span>
                     <span className="ink-muted opacity-40">·</span>
@@ -3250,11 +3258,11 @@ export const CompareView: React.FC<CompareViewProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
                   <span
                     className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${getMetaVerdictBadgeClass(
-                      metaB.verdict,
+                      verdictB,
                       dark
                     )}`}
                   >
-                    {metaB.verdictLabel}
+                    {verdictLabelB}
                   </span>
                   <div className="flex items-center gap-1.5 min-w-0">
                     {bWinsMeta && (
@@ -3283,19 +3291,21 @@ export const CompareView: React.FC<CompareViewProps> = ({
                     <span className="ink-muted opacity-40">·</span>
                     <span className="ink-muted">
                       Hiệu suất CA:{" "}
-                      <b className={gapTone(metaB.efficiencyGap)}>
-                        {fmtGap(metaB.efficiencyGap)}
+                      <b className={gapTone(gapB)}>
+                        {fmtGap(gapB)}
                       </b>
                     </span>
                   </div>
 
                   <div className="flex items-baseline gap-1.5">
-                    {useCustom && metaB.customScore !== undefined && (
-                      <span className={`px-1.5 py-0.5 rounded-md text-[10.5px] font-bold ${skyBadge}`}>
-                        Custom {metaB.customScore.toFixed(1)}
+                    {useCustom && (
+                      <span className="px-1.5 py-0.5 rounded-md surface-card ink-secondary text-[10.5px] font-bold">
+                        Meta {metaB.metaScore.toFixed(1)}
                       </span>
                     )}
-                    <span className="text-[10.5px] ink-muted font-semibold">Meta</span>
+                    <span className="text-[10.5px] ink-muted font-semibold">
+                      {useCustom ? "Custom" : "Meta"}
+                    </span>
                     <span
                       className={`text-[22px] font-extrabold leading-none tracking-tight ${
                         bWinsMeta
@@ -3305,7 +3315,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
                           : "ink-primary"
                       }`}
                     >
-                      {metaB.metaScore.toFixed(1)}
+                      {primaryB.toFixed(1)}
                     </span>
                   </div>
                 </div>
@@ -3523,10 +3533,10 @@ export const CompareView: React.FC<CompareViewProps> = ({
               </span>
               <div className="min-w-0">
                 <h3 className="text-[12.5px] font-bold ink-primary tracking-tight">
-                  Intel RAM Hợp đồng &amp; Quan hệ
+                  Thông tin chi tiết Hợp đồng &amp; Quan hệ
                 </h3>
                 <p className="text-[11px] ink-muted truncate">
-                  So sánh trực tiếp điều khoản hợp đồng, thưởng/điều khoản, chỉ số ẩn &amp; mối quan hệ từ RAM
+                  So sánh trực tiếp điều khoản hợp đồng, thưởng/điều khoản, chỉ số ẩn &amp; mối quan hệ đọc trực tiếp từ game
                 </p>
               </div>
             </div>

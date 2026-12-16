@@ -31,6 +31,7 @@ import {
   WifiOff,
   X,
   Zap,
+  Gauge,
 } from "lucide-react";
 import { GameAvatar } from "./GameAvatar";
 import {
@@ -119,6 +120,7 @@ import {
 } from "./TableColumnPicker";
 import { SquadAgeCurveChart } from "./charts/SquadAgeCurveChart";
 import { useVirtualRows } from "../hooks/useVirtualRows";
+import { AppSelect } from "./ui/AppSelect";
 
 export type TeamScopeState = {
   scope: "first" | "loaned" | "youth" | "staff";
@@ -128,6 +130,7 @@ export type TeamScopeState = {
 export type SquadMassEditMode =
   | { type: "boost_ca_pa"; delta: number }
   | { type: "pa_190" }
+  | { type: "ca_to_rca" }
   | { type: "peak_fitness" }
   | { type: "preset"; preset: PresetItem }
   | { type: "extend_contract"; years: number }
@@ -2528,8 +2531,8 @@ export const SquadView: React.FC<SquadViewProps> = ({
         });
         setQuickBulkMsg(
           res.ok
-            ? `⚡ Đã trẻ hóa -2 tuổi cho ${res.applied}/${uids.length} cầu thủ (${res.elapsedMs}ms RAM)`
-            : res.error || "RAM Turbo chưa sẵn sàng"
+            ? `⚡ Đã trẻ hóa -2 tuổi cho ${res.applied}/${uids.length} cầu thủ (${res.elapsedMs}ms)`
+            : res.error || "Chế độ ghi nhanh chưa sẵn sàng"
         );
         if (res.ok && res.applied > 0) onRefresh();
       }
@@ -5173,22 +5176,23 @@ export const SquadView: React.FC<SquadViewProps> = ({
                   title="Lọc cầu thủ theo ngôn ngữ đang nói"
                 >
                   <Languages className="w-3.5 h-3.5 shrink-0 opacity-85" />
-                  <select
+                  <AppSelect
                     aria-label="Lọc theo ngôn ngữ"
                     value={languageFilter}
-                    onChange={(e) => setLanguageFilter(e.target.value)}
+                    onChange={(v) => setLanguageFilter(v)}
                     disabled={languageFilterOptions.length === 0 && !languageFilter}
-                    className={`bg-transparent outline-none text-[11.5px] font-semibold cursor-pointer max-w-[165px] truncate disabled:opacity-55 disabled:cursor-not-allowed ${
+                    placeholder={languageFilter || "Ngôn ngữ: Tất cả"}
+                    searchable
+                    searchPlaceholder="Tìm ngôn ngữ..."
+                    menuWidth={220}
+                    options={[
+                      { value: "", label: "Ngôn ngữ: Tất cả" },
+                      ...languageFilterOptions.map((langName) => ({ value: langName, label: langName })),
+                    ]}
+                    className={`bg-transparent outline-none text-[11.5px] font-semibold max-w-[165px] ${
                       languageFilter ? "text-accent" : "ink-primary"
                     }`}
-                  >
-                    <option value="">Ngôn ngữ: Tất cả</option>
-                    {languageFilterOptions.map((langName) => (
-                      <option key={langName} value={langName}>
-                        {langName}
-                      </option>
-                    ))}
-                  </select>
+                  />
                   {languageFilter && (
                     <button
                       type="button"
@@ -6169,27 +6173,39 @@ export const SquadView: React.FC<SquadViewProps> = ({
                         {/* FM-Arena Meta Score */}
                         {showPlayerCol("metaScore") && (() => {
                           const metaRes = playerMetaScoreMap.get(p.refKey);
+                          const usingCustom = Boolean(
+                            metaRes &&
+                              customWeightProfile &&
+                              metaRes.customScore !== undefined
+                          );
                           const displayScore = metaRes
-                            ? customWeightProfile && metaRes.customScore !== undefined
-                              ? metaRes.customScore
+                            ? usingCustom
+                              ? metaRes.customScore!
                               : metaRes.metaScore
                             : null;
-                          const verdictCls = metaRes
-                            ? getMetaVerdictBadgeClass(metaRes.verdict, dark)
+                          const effectiveVerdict = metaRes
+                            ? usingCustom && metaRes.customVerdict
+                              ? metaRes.customVerdict
+                              : metaRes.verdict
+                            : null;
+                          const verdictCls = effectiveVerdict
+                            ? getMetaVerdictBadgeClass(effectiveVerdict, dark)
                             : dark
                             ? "bg-white/[0.06] text-slate-400"
                             : "bg-slate-900/[0.06] text-slate-500";
                           const metaTooltip = metaRes
                             ? [
                                 `FM-Arena Meta: ${metaRes.metaScore.toFixed(1)}/100 (${metaRes.verdictLabel})`,
-                                customWeightProfile && metaRes.customScore !== undefined
-                                  ? `Hồ sơ "${customWeightProfile.name}": ${metaRes.customScore.toFixed(1)}/100`
+                                usingCustom && customWeightProfile
+                                  ? `Hồ sơ "${customWeightProfile.name}": ${metaRes.customScore!.toFixed(1)}/100 (${metaRes.customVerdictLabel ?? metaRes.verdictLabel})`
+                                  : customWeightProfile && metaRes.isEstimated
+                                  ? `Hồ sơ "${customWeightProfile.name}": cần mở Chiến thuật / hồ sơ cầu thủ để tải đủ chỉ số thật`
                                   : null,
                                 `Thể chất: ${metaRes.physicalIndex.toFixed(1)} · So với CA: ${
                                   metaRes.efficiencyGap >= 0 ? "+" : ""
                                 }${metaRes.efficiencyGap.toFixed(1)}`,
                                 metaRes.isEstimated
-                                  ? "Ước tính từ CA/PA/Tuổi (mở hồ sơ cầu thủ để tính theo đủ chỉ số)"
+                                  ? "Ước tính từ CA/PA/Tuổi (chưa có chỉ số chi tiết ở danh sách nhanh)"
                                   : null,
                               ]
                                 .filter(Boolean)
@@ -6760,6 +6776,17 @@ export const SquadView: React.FC<SquadViewProps> = ({
                   <span>Học ngôn ngữ</span>
                 </button>
 
+                <button
+                  type="button"
+                  disabled={massDisabled}
+                  onClick={() => void handleMassEdit({ type: "ca_to_rca" })}
+                  title={`Đồng bộ CA = RCA (Khả năng hiện tại được đề xuất) cho ${selectedPlayers.length} cầu thủ — PA tự nâng nếu thấp hơn CA mới. Đọc từng cầu thủ nên mất vài giây mỗi người.`}
+                  className="btn-tonal inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[9px] text-[12px] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50"
+                >
+                  <Gauge className="w-3.5 h-3.5 text-accent shrink-0" />
+                  <span>CA = RCA</span>
+                </button>
+
                 {selectedPlayers.length >= 2 && (
                   <button
                     type="button"
@@ -7018,7 +7045,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                           </button>
 
                           <div className="px-2.5 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider ink-muted">
-                            Native &amp; RAM Turbo
+                            Thao tác nhanh trong game
                           </div>
                           <button
                             type="button"
@@ -7092,7 +7119,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
                           >
                             <div className="flex items-center gap-1.5 text-[11.5px] font-semibold">
                               <CalendarPlus className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                              <span>Trẻ hóa -2 tuổi (RAM 1ms)</span>
+                              <span>Trẻ hóa -2 tuổi</span>
                             </div>
                           </button>
                         </div>

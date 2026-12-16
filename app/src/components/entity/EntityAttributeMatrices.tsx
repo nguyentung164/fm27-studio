@@ -1,5 +1,5 @@
 import React from "react";
-import { Check, ChevronDown, Eye, EyeOff, Palette } from "lucide-react";
+import { Check, ChevronDown, Eye, EyeOff, Palette, Snowflake } from "lucide-react";
 import type { FieldItem } from "../../types";
 import {
   NEGATIVE_HIDDEN_ATTR_RX,
@@ -25,6 +25,52 @@ import {
   type EntityFieldRenderContext,
 } from "./EntityAttrControls";
 import { renderCompactFieldPanels } from "./EntityGeneralFieldRows";
+
+
+/** Snowflake button that freezes / unfreezes every shown, editable field of a group. */
+function GroupFreezeButton({
+  ctx,
+  fields,
+  title,
+}: {
+  ctx: EntityFieldRenderContext;
+  fields: FieldItem[];
+  title: string;
+}) {
+  const { onSetFreezeFields, getFreezeRule, getValue } = ctx;
+  const targets = fields.filter((f) => !f.isReadOnly);
+  if (!onSetFreezeFields || targets.length === 0) return null;
+  const frozenCount = targets.filter((f) => getFreezeRule(f)?.enabled).length;
+  const allFrozen = frozenCount === targets.length;
+  return (
+    <button
+      type="button"
+      onClick={() =>
+        void onSetFreezeFields(
+          targets.map((field) => ({ field, value: getValue(field) })),
+          !allFrozen
+        )
+      }
+      title={
+        allFrozen
+          ? `Bỏ đóng băng ${targets.length} chỉ số đang hiện của ${title}`
+          : `Đóng băng ${targets.length} chỉ số đang hiện của ${title} (chặn giảm, vẫn cho tăng)` +
+            (frozenCount > 0 ? ` · đã đóng băng ${frozenCount}` : "")
+      }
+      aria-label={`Đóng băng nhóm ${title}`}
+      className={`h-[21px] px-1.5 rounded-md inline-flex items-center gap-1 text-[10.5px] font-bold tabular-nums transition cursor-pointer ${
+        allFrozen
+          ? "bg-sky-500/20 text-sky-400 hover:bg-sky-500/30"
+          : frozenCount > 0
+          ? "surface-well text-sky-400/80 hover:text-sky-400"
+          : "surface-well ink-secondary hover:text-sky-400"
+      }`}
+    >
+      <Snowflake className="w-3 h-3" />
+      {frozenCount > 0 && !allFrozen && <span>{frozenCount}</span>}
+    </button>
+  );
+}
 
 export interface InspectorColumnDef {
   title: string;
@@ -94,10 +140,10 @@ export const EntityThreeColumnAttrStage: React.FC<
   const { dark, isPlayer, getValue, commitBatchChanges } = ctx;
 
   return (
-    <div className="space-y-2.5">
+    <div className="@container space-y-2.5">
       {/* Compact CA / Recommended CA / PA Highlight Strip */}
       {colAbility.length > 0 && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+        <div className="grid grid-cols-1 @[560px]:grid-cols-3 gap-2.5">
           {colAbility.map((f) => renderCompactAbilityCard(ctx, f))}
         </div>
       )}
@@ -601,8 +647,8 @@ export const EntityThreeColumnAttrStage: React.FC<
         </div>
       )}
 
-      {/* Denser 3-Column FM Attribute Matrix (All 3 Columns Side-by-Side at 1060px!) */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+      {/* Container-Aware 1/2/3-Column FM Attribute Matrix (Zero Overflow Regardless of Sidebar Width!) */}
+      <div className="grid grid-cols-1 @[560px]:grid-cols-2 @[820px]:grid-cols-3 gap-2.5">
         {inspectorColumns.map((col) => {
           const filterByRoleActive = Boolean(
             isPlayer && !highlightMuted && activeRoleProfile && hideNonRoleAttrs
@@ -649,8 +695,10 @@ export const EntityThreeColumnAttrStage: React.FC<
                       : allColFields.length}
                   </span>
                 </div>
-                {editableAttr20.length > 0 && (
+                {(editableAttr20.length > 0 || allColFields.some((f) => !f.isReadOnly)) && (
                   <div className="inline-flex items-center gap-1 shrink-0">
+                    <GroupFreezeButton ctx={ctx} fields={allColFields} title={col.title} />
+                    {editableAttr20.length > 0 && (<>
                     <button
                       type="button"
                       onClick={() => {
@@ -699,6 +747,7 @@ export const EntityThreeColumnAttrStage: React.FC<
                     >
                       Max 20
                     </button>
+                    </>)}
                   </div>
                 )}
               </div>
@@ -775,7 +824,7 @@ export const EntityHiddenAttrMatrixStage: React.FC<
   const { dark, getValue, commitBatchChanges } = ctx;
 
   return (
-    <div className="space-y-2.5">
+    <div className="@container space-y-2.5">
       {/* Compact Equal-Height Reputation Strip (0–10,000) */}
       {hiddenReputationFields.length > 0 && (
         <div
@@ -783,22 +832,22 @@ export const EntityHiddenAttrMatrixStage: React.FC<
             hiddenReputationFields.length === 1
               ? "grid-cols-1"
               : hiddenReputationFields.length === 2
-              ? "grid-cols-1 md:grid-cols-2"
-              : "grid-cols-1 md:grid-cols-2 lg:grid-cols-3"
+              ? "grid-cols-1 @[560px]:grid-cols-2"
+              : "grid-cols-1 @[560px]:grid-cols-2 @[820px]:grid-cols-3"
           }`}
         >
           {hiddenReputationFields.map((f) => renderCompactReputationCard(ctx, f))}
         </div>
       )}
 
-      {/* Smart Equal-Height 3-Column Hidden Attributes Matrix */}
+      {/* Container-Aware Equal-Height Hidden Attributes Matrix */}
       <div
         className={`grid items-stretch gap-2.5 ${
           hiddenMatrixBuckets.length === 1
             ? "grid-cols-1"
             : hiddenMatrixBuckets.length === 2
-            ? "grid-cols-1 md:grid-cols-2"
-            : "grid-cols-1 md:grid-cols-2 lg:grid-cols-3"
+            ? "grid-cols-1 @[560px]:grid-cols-2"
+            : "grid-cols-1 @[560px]:grid-cols-2 @[820px]:grid-cols-3"
         }`}
       >
         {hiddenMatrixBuckets.map((bucket) => {
@@ -840,6 +889,7 @@ export const EntityHiddenAttrMatrixStage: React.FC<
 
                 {editableFields.length > 0 && (
                   <div className="inline-flex items-center gap-1 shrink-0">
+                    <GroupFreezeButton ctx={ctx} fields={bucket.fields} title={bucket.title} />
                     <button
                       type="button"
                       onClick={() => {

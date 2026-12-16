@@ -446,7 +446,7 @@ export const TacticalSynergyPanel: React.FC<TacticalSynergyPanelProps> = ({
 
         if (!res || (!res.ok && (!Array.isArray(res.items) || res.items.length === 0))) {
           setLangError(
-            res?.error || "Không thể đọc dữ liệu ngôn ngữ từ RAM FM27."
+            res?.error || "Không thể đọc dữ liệu ngôn ngữ từ game FM27."
           );
           return;
         }
@@ -460,7 +460,7 @@ export const TacticalSynergyPanel: React.FC<TacticalSynergyPanelProps> = ({
         setLangError(
           err instanceof Error
             ? err.message
-            : "Lỗi kết nối khi quét ngôn ngữ RAM."
+            : "Lỗi kết nối khi quét ngôn ngữ."
         );
       } finally {
         if (mountedRef.current && fetchSeqRef.current === seq) {
@@ -563,9 +563,9 @@ export const TacticalSynergyPanel: React.FC<TacticalSynergyPanelProps> = ({
                   >
                     <Globe className="w-3 h-3" />
                     {langLoading
-                      ? "Đang quét RAM..."
+                      ? "Đang quét..."
                       : report.dominantLanguage
-                      ? `RAM Ngôn ngữ: ${langScannedCount}/${starterPlayers.length}`
+                      ? `Ngôn ngữ: ${langScannedCount}/${starterPlayers.length}`
                       : connected
                       ? "Chưa có dữ liệu ngôn ngữ"
                       : "Chế độ Ngoại tuyến"}
@@ -582,8 +582,8 @@ export const TacticalSynergyPanel: React.FC<TacticalSynergyPanelProps> = ({
                 onClick={() => void fetchRamLanguages(starterRefKeys)}
                 title={
                   connected
-                    ? "Đọc lại danh sách ngôn ngữ của 11 cầu thủ đá chính trực tiếp từ RAM FM27"
-                    : "Cần kết nối FM27 Bridge để quét ngôn ngữ RAM"
+                    ? "Đọc lại danh sách ngôn ngữ của 11 cầu thủ đá chính trực tiếp từ game FM27"
+                    : "Cần kết nối FM27 Bridge để quét ngôn ngữ"
                 }
                 className="btn-tonal h-8 px-3 rounded-xl text-[11.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
               >
@@ -592,7 +592,7 @@ export const TacticalSynergyPanel: React.FC<TacticalSynergyPanelProps> = ({
                 ) : (
                   <RefreshCw className="w-3.5 h-3.5 text-accent" />
                 )}
-                <span>Quét lại Ngôn ngữ RAM</span>
+                <span>Quét lại Ngôn ngữ</span>
               </button>
             </div>
 
@@ -620,7 +620,7 @@ export const TacticalSynergyPanel: React.FC<TacticalSynergyPanelProps> = ({
                 <p className="text-[12px] ink-secondary leading-relaxed">
                   Tổng hợp trọng số từ cặp trung vệ, tách làn hai cánh, tam giác
                   tuyến giữa, cầu nối kiến tạo → dứt điểm, ngôn ngữ giao tiếp
-                  RAM và cơ cấu độ tuổi / thủ lĩnh của {starterPlayers.length}{" "}
+                  và cơ cấu độ tuổi / thủ lĩnh của {starterPlayers.length}{" "}
                   cầu thủ đá chính.
                 </p>
                 {langError && (
@@ -662,7 +662,7 @@ export const TacticalSynergyPanel: React.FC<TacticalSynergyPanelProps> = ({
                 </div>
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="text-[15px] font-extrabold ink-primary truncate">
-                    {report.dominantLanguage ?? "Chờ quét RAM"}
+                    {report.dominantLanguage ?? "Chờ quét"}
                   </span>
                   {report.dominantLanguage && (
                     <span className="text-[12px] font-bold tabular-nums text-accent shrink-0">

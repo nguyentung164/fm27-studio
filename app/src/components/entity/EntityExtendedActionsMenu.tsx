@@ -77,8 +77,8 @@ export const EntityExtendedActionsMenu: React.FC<EntityExtendedActionsMenuProps>
       <button
         type="button"
         disabled={!connected}
-        title={!connected ? "Chưa kết nối FM27" : "Lệnh mở rộng Native FM27"}
-        aria-label="Lệnh mở rộng Native FM27"
+        title={!connected ? "Chưa kết nối FM27" : "Lệnh mở rộng của FM27"}
+        aria-label="Lệnh mở rộng của FM27"
         aria-haspopup={embedded ? undefined : "menu"}
         aria-expanded={showMoreActions}
         onClick={onToggleOpen}
@@ -102,7 +102,7 @@ export const EntityExtendedActionsMenu: React.FC<EntityExtendedActionsMenuProps>
           {/* Header + Search + Group Filter Chips */}
           <div className="px-1.5 pt-0.5 pb-2 space-y-2 shrink-0">
             <div className="flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-wider ink-muted">
-              <span>Hành động Native FM27</span>
+              <span>Hành động gốc FM27</span>
               <span className="tabular-nums opacity-75">
                 {filteredActions.length}
                 {filteredActions.length !== activeExtendedActions.length

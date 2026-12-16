@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ArrowUpRight,
   Award,
+  Briefcase,
   Building2,
   CalendarClock,
   ChevronDown,
@@ -89,7 +90,10 @@ import {
 } from "../utils/bargains";
 import { BargainScatterChart } from "./charts/BargainScatterChart";
 import { ReleaseClauseScannerPanel } from "./ReleaseClauseScannerPanel";
+import { TransferIntelPanel } from "./TransferIntelPanel";
+import { bridgeApi } from "../api";
 
+import { AppSelect } from "./ui/AppSelect";
 export interface BargainHunterViewProps {
   dark: boolean;
   connected: boolean;
@@ -135,6 +139,10 @@ export interface BargainHunterViewProps {
     tone?: "success" | "error" | "info" | "warning"
   ) => void;
   onClausesLoaded?: (items: RamReleaseClauseHit[]) => void;
+  readOnlyMode?: boolean;
+  onGlobalSearchPlayers?: (
+    query: string
+  ) => Promise<Array<{ refKey: string; uid?: number; name: string; subtitle?: string }>>;
   renderAvatar?: (
     uid: number,
     name: string,
@@ -142,8 +150,28 @@ export interface BargainHunterViewProps {
   ) => React.ReactNode;
 }
 
-type SubViewTab = "hunter" | "release_clauses" | "extended_db";
+type SubViewTab = "hunter" | "release_clauses" | "transfer_intel" | "extended_db";
 type ExtendedDbCategoryFilter = "all" | "extended" | "core" | "history";
+
+const BARGAIN_SUBVIEW_STORAGE_KEY = "fm27.bargains.subView.v1";
+const VALID_SUBVIEWS: ReadonlyArray<SubViewTab> = [
+  "hunter",
+  "release_clauses",
+  "transfer_intel",
+  "extended_db",
+];
+
+function readStoredBargainSubView(): SubViewTab {
+  try {
+    const raw = window.sessionStorage.getItem(BARGAIN_SUBVIEW_STORAGE_KEY);
+    if (raw && (VALID_SUBVIEWS as readonly string[]).includes(raw)) {
+      return raw as SubViewTab;
+    }
+  } catch {
+    // sessionStorage unavailable
+  }
+  return "hunter";
+}
 
 interface ModeOption {
   id: BargainMode;
@@ -306,11 +334,21 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
   onComparePlayers,
   onToast,
   onClausesLoaded,
+  readOnlyMode = false,
+  onGlobalSearchPlayers,
   renderAvatar,
 }) => {
   const activeCurrency = currencySymbol || "£";
   const activeWagePeriod: WagePeriod = wagePeriod ?? "weekly";
-  const [subView, setSubView] = useState<SubViewTab>("hunter");
+  const [subView, setSubViewState] = useState<SubViewTab>(readStoredBargainSubView);
+  const setSubView = useCallback((next: SubViewTab) => {
+    setSubViewState(next);
+    try {
+      window.sessionStorage.setItem(BARGAIN_SUBVIEW_STORAGE_KEY, next);
+    } catch {
+      // ignore storage failures
+    }
+  }, []);
   const [liveResponse, setLiveResponse] = useState<BargainsResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
@@ -396,6 +434,35 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
     }>
   >([]);
   const [dbHasSearched, setDbHasSearched] = useState(false);
+
+  const handleLoadTransferIntel = useCallback(
+    (personRefKey?: string) => bridgeApi.getTransferIntel(personRefKey),
+    []
+  );
+  const handleRunTransferIntelAction = useCallback(
+    async (op: string, refKey: string, _label: string) => {
+      const isClause =
+        op === "buy_clause" || op === "sell_clause" || op === "buyback_clause";
+      return bridgeApi.runTransferIntelAction(
+        isClause ? { op, clauseAction: op, refKey } : { op, refKey }
+      );
+    },
+    []
+  );
+  const handleOpenTransferIntelEntity = useCallback(
+    (refKey: string, name: string) => onOpenEntity(refKey, name, "person"),
+    [onOpenEntity]
+  );
+  const handleTransferIntelToast = useCallback(
+    (
+      title: string,
+      detail?: string,
+      tone?: "success" | "error" | "info" | "warning"
+    ) => {
+      onToast?.(title, detail, tone);
+    },
+    [onToast]
+  );
 
   const fallbackResponse = useMemo(
     () => buildFallbackBargainsFromScan(scanItems, gameDate ?? ""),
@@ -558,7 +625,8 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
     ]
   );
 
-  // Auto-scan once on mount (or reconnect false -> true) when connected to Bridge v6.0+
+  // Auto-scan once on mount (or reconnect false -> true) ONLY when on the Bargain Hunter sub-tab,
+  // deferred by 180ms so immediately switching to Agent & Điều khoản Pro never fires the heavy scan.
   useEffect(() => {
     const wasConnected = prevConnectedRef.current;
     prevConnectedRef.current = connected;
@@ -571,6 +639,11 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
     const justReconnected = !wasConnected && connected;
     if (justReconnected) {
       autoScanTriggeredRef.current = false;
+      setHasTriggeredLive(false);
+    }
+
+    if (subView !== "hunter") {
+      return;
     }
 
     if (
@@ -579,10 +652,15 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
       !loading &&
       !autoScanTriggeredRef.current
     ) {
-      autoScanTriggeredRef.current = true;
-      void handleRunScan();
+      const timer = window.setTimeout(() => {
+        if (!autoScanTriggeredRef.current) {
+          autoScanTriggeredRef.current = true;
+          void handleRunScan();
+        }
+      }, 180);
+      return () => window.clearTimeout(timer);
     }
-  }, [connected, bridgeVersion, hasTriggeredLive, loading, handleRunScan]);
+  }, [connected, bridgeVersion, hasTriggeredLive, loading, subView, handleRunScan]);
 
   const handleToggleSort = (field: BargainSortField, e?: React.MouseEvent) => {
     bargainSort.onHeaderClick(field, e);
@@ -642,16 +720,16 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
   const ramTurboDuration = formatScanDurationMs(elapsedMs ?? ramScanMs);
   const ramTurboTooltip = (() => {
     const parts = [
-      `RAM Turbo World Scanner · Quét toàn bộ ${activeResponse.scanned.toLocaleString("en-US")} nhân sự trực tiếp trong RAM FM27`,
+      `Quét nhanh toàn thế giới · Quét toàn bộ ${activeResponse.scanned.toLocaleString("en-US")} nhân sự trực tiếp trong game FM27`,
     ];
     const ramStr = formatScanDurationMs(ramScanMs);
     const elapsedStr = formatScanDurationMs(elapsedMs);
     if (ramStr && elapsedStr && ramStr !== elapsedStr) {
-      parts.push(`Quét RAM ${ramStr} · Tổng ${elapsedStr}`);
+      parts.push(`Quét ${ramStr} · Tổng ${elapsedStr}`);
     } else if (elapsedStr) {
       parts.push(`Hoàn tất trong ${elapsedStr}`);
     } else if (ramStr) {
-      parts.push(`Quét RAM trong ${ramStr}`);
+      parts.push(`Quét trong ${ramStr}`);
     }
     return parts.join(" — ");
   })();
@@ -673,7 +751,7 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-accent-soft text-accent tabular-nums"
                 >
                   <Zap className="w-3 h-3 shrink-0" />
-                  <span>RAM Turbo</span>
+                  <span>Đọc nhanh</span>
                   {activeResponse.scanned > 0 && (
                     <span className="opacity-85 font-medium">
                       · {activeResponse.scanned.toLocaleString("en-US")} nhân sự
@@ -734,7 +812,19 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
               }`}
             >
               <Zap className="w-3.5 h-3.5 shrink-0" />
-              Phá vỡ HĐ (RAM &lt;50ms)
+              Phá vỡ HĐ (quét nhanh)
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubView("transfer_intel")}
+              className={`h-8 px-3.5 rounded-lg text-xs font-semibold leading-none inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
+                subView === "transfer_intel"
+                  ? "bg-accent"
+                  : "ink-secondary hover:ink-primary"
+              }`}
+            >
+              <Briefcase className="w-3.5 h-3.5 shrink-0" />
+              Agent &amp; Điều khoản Pro
             </button>
             <button
               type="button"
@@ -1117,26 +1207,18 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                   Ngân sách tối đa
                 </label>
                 <div className="relative h-9 surface-well rounded-xl flex items-center">
-                  <select
-                    value={filter.maxFee}
-                    onChange={(e) =>
+                  <AppSelect
+                    value={String(filter.maxFee)}
+                    onChange={(v) =>
                       setFilter((prev) => ({
                         ...prev,
-                        maxFee: Number(e.target.value) || 0,
+                        maxFee: Number(v) || 0,
                       }))
                     }
-                    className="w-full h-full appearance-none bg-transparent pl-3 pr-7 py-0 text-[12.5px] leading-none font-semibold ink-primary cursor-pointer outline-none"
-                  >
-                    {BUDGET_PRESETS.map((b) => (
-                      <option
-                        key={b.value}
-                        value={b.value}
-                        className={dark ? "bg-slate-900 text-slate-100" : "bg-white text-slate-900"}
-                      >
-                        {b.label}
-                      </option>
-                    ))}
-                  </select>
+                    options={BUDGET_PRESETS.map((b) => ({ value: String(b.value), label: b.label }))}
+                    hideChevron
+                    className="w-full h-full bg-transparent pl-3 pr-7 py-0 text-[12.5px] leading-none font-semibold ink-primary outline-none"
+                  />
                   <ChevronDown className="w-3.5 h-3.5 ink-muted pointer-events-none absolute right-2.5 shrink-0" />
                 </div>
               </div>
@@ -1147,26 +1229,18 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                   Hạn HĐ
                 </label>
                 <div className="relative h-9 surface-well rounded-xl flex items-center">
-                  <select
-                    value={filter.contractMonths}
-                    onChange={(e) =>
+                  <AppSelect
+                    value={String(filter.contractMonths)}
+                    onChange={(v) =>
                       setFilter((prev) => ({
                         ...prev,
-                        contractMonths: Number(e.target.value) || 12,
+                        contractMonths: Number(v) || 12,
                       }))
                     }
-                    className="w-full h-full appearance-none bg-transparent pl-2.5 pr-6 py-0 text-[12.5px] leading-none font-semibold ink-primary cursor-pointer outline-none"
-                  >
-                    {CONTRACT_PRESETS.map((c) => (
-                      <option
-                        key={c.value}
-                        value={c.value}
-                        className={dark ? "bg-slate-900 text-slate-100" : "bg-white text-slate-900"}
-                      >
-                        {c.value}t
-                      </option>
-                    ))}
-                  </select>
+                    options={CONTRACT_PRESETS.map((c) => ({ value: String(c.value), label: `${c.value}t` }))}
+                    hideChevron
+                    className="w-full h-full bg-transparent pl-2.5 pr-6 py-0 text-[12.5px] leading-none font-semibold ink-primary outline-none"
+                  />
                   <ChevronDown className="w-3.5 h-3.5 ink-muted pointer-events-none absolute right-2 shrink-0" />
                 </div>
               </div>
@@ -1546,18 +1620,22 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                           },
                           customWeightProfile
                         );
-                      const displayMetaScore =
+                      const usingCustomMeta = Boolean(
                         customWeightProfile && meta.customScore !== undefined
-                          ? meta.customScore
-                          : meta.metaScore;
+                      );
+                      const displayMetaScore = usingCustomMeta
+                        ? meta.customScore!
+                        : meta.metaScore;
                       const fairValueText =
                         peak.estimatedFairValue > 0
                           ? formatMoney(peak.estimatedFairValue, activeCurrency)
                           : "—";
                       const moneyballTooltip = `${peak.verdictLabel} · Đỉnh CA thực tế ~${peak.realisticPeakCa}/${peak.effectivePa} (${peak.paReachProbability}% chạm PA · đỉnh ~${peak.peakAge}t)\nGiá trị hợp lý ước tính: ${fairValueText}\n${peak.verdictReason}`;
                       const metaTooltip = `FM-Arena Meta: ${meta.metaScore}/100 (${meta.verdictLabel}) · Thể chất: ${meta.physicalIndex}${
-                        customWeightProfile
-                          ? `\nTrọng số "${customWeightProfile.name}": ${meta.customScore ?? meta.metaScore}/100`
+                        usingCustomMeta && customWeightProfile
+                          ? `\nTrọng số "${customWeightProfile.name}": ${meta.customScore}/100 (${meta.customVerdictLabel ?? meta.verdictLabel})`
+                          : customWeightProfile && meta.isEstimated
+                          ? `\nTrọng số "${customWeightProfile.name}": cần chỉ số thật (mở Trình sửa để xem)`
                           : ""
                       }${
                         meta.isEstimated
@@ -1748,7 +1826,9 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                                 <span
                                   title={metaTooltip}
                                   className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold leading-none ${getMetaVerdictBadgeClass(
-                                    meta.verdict,
+                                    usingCustomMeta && meta.customVerdict
+                                      ? meta.customVerdict
+                                      : meta.verdict,
                                     dark
                                   )}`}
                                 >
@@ -1999,6 +2079,18 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
           onToast={onToast}
           onClausesLoaded={onClausesLoaded}
         />
+      ) : subView === "transfer_intel" ? (
+        <TransferIntelPanel
+          dark={dark}
+          connected={connected}
+          readOnlyMode={readOnlyMode}
+          currencySymbol={currencySymbol || "£"}
+          onLoadIntel={handleLoadTransferIntel}
+          onRunAction={handleRunTransferIntelAction}
+          onSearchPlayers={onGlobalSearchPlayers}
+          onOpenEntity={handleOpenTransferIntelEntity}
+          onToast={handleTransferIntelToast}
+        />
       ) : (
         /* ================= EXTENDED DATABASE TABLES (16 TABLES) ================= */
         <div className="space-y-4">
@@ -2095,7 +2187,7 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                             : "surface-card ink-muted"
                         }`}
                       >
-                        {tbl.nativeSearch ? "Native" : "Scan"}
+                        {tbl.nativeSearch ? "Gốc" : "Quét"}
                       </span>
                     </div>
                     <p className="text-[11px] ink-secondary line-clamp-2 leading-relaxed">
@@ -2288,7 +2380,7 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                     Không có bản ghi nào khớp với "{dbQuery}"
                   </p>
                   <p className="text-[11px] ink-muted">
-                    Thử nhập từ khóa ngắn hơn (không dấu) hoặc chọn bảng khác hỗ trợ tìm kiếm Native.
+                    Thử nhập từ khóa ngắn hơn (không dấu) hoặc chọn bảng khác hỗ trợ tìm kiếm gốc của game.
                   </p>
                 </div>
               )

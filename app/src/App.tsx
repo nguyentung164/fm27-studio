@@ -23,16 +23,26 @@ import {
   Crosshair,
   Database,
   Eye,
+  FastForward,
+  Gamepad2,
   Gem,
   GitCompareArrows,
+  GraduationCap,
   HeartHandshake,
+  Inbox,
   Info,
   LayoutDashboard,
+  Loader2,
   Lock,
   Minus,
+  Play,
+  Power,
+  Radar,
   Radio,
   RefreshCw,
+  Save,
   Search,
+  SkipForward,
   SlidersHorizontal,
   Snowflake,
   Square,
@@ -43,6 +53,8 @@ import {
   Wand2,
   X,
   Zap,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from "lucide-react";
 import {
   bridgeApi,
@@ -72,6 +84,8 @@ import { DashboardView } from "./components/DashboardView";
 import { TitlebarQuickSearch } from "./components/TitlebarQuickSearch";
 import { LiveAlertCenter } from "./components/LiveAlertCenter";
 import { TitlebarMenu } from "./components/TitlebarMenu";
+import { ConfirmDialog } from "./components/ConfirmDialog";
+import { EntityBrowserPanel } from "./components/entity/EntityBrowserPanel";
 import { GameAvatar, ClubCrest } from "./components/GameAvatar";
 import { EntityTabBar } from "./components/EntityTabBar";
 import { ViewErrorBoundary } from "./components/ViewErrorBoundary";
@@ -110,6 +124,7 @@ import type {
   NavTab,
   OppositionPlayer,
   OppositionScoutResponse,
+  PositionScoutIntent,
   PresetItem,
   RamDirectBatchEdit,
   RamReleaseClauseHit,
@@ -197,6 +212,12 @@ import {
   EXPECTED_BRIDGE_VERSION,
 } from "./utils/bridgeVersionCheck";
 import { BUILT_IN_WEIGHT_PROFILES } from "./utils/metaScore";
+import {
+  DEFAULT_AUTO_SIM_CONFIG,
+  formatIsoDateVi,
+  prepareAutoPilotStartPayload,
+  sanitizeAutoSimConfig,
+} from "./utils/autoSim";
 
 // Code-split secondary views & modals (keeps DashboardView eager for zero startup waterfall)
 const AssetSettingsModal = lazy(() =>
@@ -244,12 +265,14 @@ const FixturePlannerView = lazy(() =>
     default: m.FixturePlannerView,
   }))
 );
-const FreezeView = lazy(() =>
-  import("./components/FreezeView").then((m) => ({ default: m.FreezeView }))
-);
 const LiveMatchPanel = lazy(() =>
   import("./components/LiveMatchPanel").then((m) => ({
     default: m.LiveMatchPanel,
+  }))
+);
+const AutoSimView = lazy(() =>
+  import("./components/AutoSimView").then((m) => ({
+    default: m.AutoSimView,
   }))
 );
 const MatchdayHud = lazy(() =>
@@ -278,8 +301,10 @@ const TacticalFitView = lazy(() =>
     default: m.TacticalFitView,
   }))
 );
-const VaultView = lazy(() =>
-  import("./components/VaultView").then((m) => ({ default: m.VaultView }))
+const PreservationView = lazy(() =>
+  import("./components/PreservationView").then((m) => ({
+    default: m.PreservationView,
+  }))
 );
 const BulkEditStudioModal = lazy(() =>
   import("./components/BulkEditStudioModal").then((m) => ({
@@ -306,11 +331,6 @@ const CareerChronicleView = lazy(() =>
     default: m.CareerChronicleView,
   }))
 );
-const AiCoPilotView = lazy(() =>
-  import("./components/AiCoPilotView").then((m) => ({
-    default: m.AiCoPilotView,
-  }))
-);
 const LegendForgeSandboxView = lazy(() =>
   import("./components/LegendForgeSandboxView").then((m) => ({
     default: m.LegendForgeSandboxView,
@@ -324,6 +344,21 @@ const ScoutOverlayHud = lazy(() =>
 const RoleWeightEditorModal = lazy(() =>
   import("./components/RoleWeightEditorModal").then((m) => ({
     default: m.RoleWeightEditorModal,
+  }))
+);
+const TrainingProView = lazy(() =>
+  import("./components/TrainingProView").then((m) => ({
+    default: m.TrainingProView,
+  }))
+);
+const SecretIntelRadarView = lazy(() =>
+  import("./components/SecretIntelRadarView").then((m) => ({
+    default: m.SecretIntelRadarView,
+  }))
+);
+const PortalInboxView = lazy(() =>
+  import("./components/PortalInboxView").then((m) => ({
+    default: m.PortalInboxView,
   }))
 );
 
@@ -416,6 +451,7 @@ function isNothingToClearResponse(action: string, res: { code?: string; errorCod
 }
 
 const NAV_COLLAPSED_STORAGE_KEY = "fm27studio.nav.collapsedGroups";
+const SIDEBAR_COLLAPSED_STORAGE_KEY = "fm27studio.nav.sidebarCollapsed";
 
 function getCoachUpgradePreview(
   coach: StaffMember,
@@ -703,10 +739,35 @@ export default function App() {
     Boolean(DEFAULT_SETTINGS.ramWritesDisabled)
   );
   const settingsLoadedRef = useRef(false);
+  const lastSyncedSafetyRef = useRef<{
+    connected: boolean;
+    readOnlyMode: boolean;
+    ramWritesDisabled: boolean;
+  } | null>(null);
 
   // Navigation & Modal State
   const [tab, setTab] = useState<NavTab>("dashboard");
+  const [positionScoutIntent, setPositionScoutIntent] =
+    useState<PositionScoutIntent | null>(null);
   const [spotlightOpen, setSpotlightOpen] = useState(false);
+  const [autoSimRunning, setAutoSimRunning] = useState(false);
+  const autoSimRunningRef = useRef(false);
+  const [autoSimStatus, setAutoSimStatus] = useState<string>("idle");
+  const [autoSimCanInstant, setAutoSimCanInstant] = useState(false);
+  const [autoSimSaving, setAutoSimSaving] = useState(false);
+  const [quickSimBusy, setQuickSimBusy] = useState<
+    "continue" | "instant" | "load_save" | "auto" | "launch" | "save" | "quit" | null
+  >(null);
+  const [armedTitlebarInstant, setArmedTitlebarInstant] = useState(false);
+  const titlebarInstantTimerRef = useRef<number | null>(null);
+  const prevAutoSimStatusRef = useRef<string>("idle");
+  const [fmProcessRunning, setFmProcessRunning] = useState(false);
+  const [gameConfirmModal, setGameConfirmModal] = useState<"save" | "quit" | null>(null);
+  const [autoConfirmPayload, setAutoConfirmPayload] = useState<{
+    payload: typeof DEFAULT_AUTO_SIM_CONFIG;
+    summary: string;
+  } | null>(null);
+  const launchPollTimerRef = useRef<number | null>(null);
 
   // Bridge, Multi-Squad & Staff State (v3.0)
   const [status, setStatus] = useState<StatusResponse | null>(null);
@@ -1288,6 +1349,11 @@ export default function App() {
       setReadOnlyMode(next);
       setClientReadOnlyMode(next);
       if (statusRef.current?.connected) {
+        lastSyncedSafetyRef.current = {
+          connected: true,
+          readOnlyMode: next,
+          ramWritesDisabled: ramWritesDisabledRef.current,
+        };
         await bridgeApi.setSafetySettings({ readOnlyMode: next }).catch(() => null);
         void refreshStatus();
       }
@@ -1307,16 +1373,21 @@ export default function App() {
       ramWritesDisabledRef.current = next;
       setRamWritesDisabled(next);
       if (statusRef.current?.connected) {
+        lastSyncedSafetyRef.current = {
+          connected: true,
+          readOnlyMode: readOnlyModeRef.current,
+          ramWritesDisabled: next,
+        };
         await bridgeApi
           .setSafetySettings({ ramWritesDisabled: next })
           .catch(() => null);
         void refreshStatus();
       }
       pushToast(
-        next ? "Đã tắt ghi RAM trực tiếp" : "Đã bật lại ghi RAM trực tiếp",
+        next ? "Đã tắt ghi trực tiếp vào game" : "Đã bật lại ghi trực tiếp vào game",
         next
-          ? "Mọi lệnh ghi sẽ đi qua Native Bridge an toàn; quét 119k chỉ đọc vẫn giữ tốc độ ~10 ms."
-          : "Các thao tác ghi nhiều trường sẽ sử dụng lại Hybrid RAM Engine tốc độ cao.",
+          ? "Mọi lệnh ghi sẽ đi qua lệnh gốc của game (an toàn hơn); tốc độ đọc dữ liệu vẫn giữ nguyên."
+          : "Các thao tác ghi nhiều trường sẽ dùng lại chế độ ghi nhanh trực tiếp vào game.",
         next ? "info" : "success"
       );
     },
@@ -1587,6 +1658,50 @@ export default function App() {
 
       const task = (async (): Promise<StatusResponse | null> => {
         const s = await refreshStatus();
+
+        // Sync global Auto-Sim telemetry from /api/status (zero extra binds!)
+        if (s?.autoSim) {
+          const nextRunning = Boolean(s.autoSim.running);
+          const nextSt = s.autoSim.status || "idle";
+          const prevSt = prevAutoSimStatusRef.current;
+          autoSimRunningRef.current = nextRunning;
+          setAutoSimRunning(nextRunning);
+          setAutoSimStatus(nextSt);
+          setAutoSimCanInstant(Boolean(s.autoSim.canInstantResult));
+          setAutoSimSaving(Boolean(s.autoSim.isSaving));
+          prevAutoSimStatusRef.current = nextSt;
+
+          if (prevSt === "running" && nextSt !== "running") {
+            if (nextSt === "waiting_user") {
+              pushToast(
+                "Auto-Sim đang chờ bạn xử lý",
+                s.autoSim.waitingTitle || s.autoSim.waitingKind || "Mở tab Auto-Sim để xem chi tiết.",
+                "warning"
+              );
+            } else if (nextSt === "completed") {
+              pushToast(
+                "Auto-Sim đã hoàn tất mục tiêu!",
+                s.autoSim.stopReason || `Đã qua +${s.autoSim.daysAdvanced ?? 0} ngày · ${s.autoSim.matchesSimulated ?? 0} trận.`,
+                "success"
+              );
+            } else if (nextSt === "error") {
+              pushToast(
+                "Auto-Sim đã dừng do lỗi",
+                s.autoSim.stopReason || "Kiểm tra nhật ký tại tab Auto-Sim.",
+                "error"
+              );
+            } else if (nextSt === "stopped" && s.autoSim.stopReason) {
+              pushToast("Auto-Sim đã dừng", s.autoSim.stopReason, "info");
+            }
+          }
+        } else if (!s?.ready) {
+          autoSimRunningRef.current = false;
+          setAutoSimRunning(false);
+          setAutoSimStatus("idle");
+          setAutoSimCanInstant(false);
+          setAutoSimSaving(false);
+          prevAutoSimStatusRef.current = "idle";
+        }
 
         if (!s?.ready) {
           wasReadyRef.current = false;
@@ -2168,6 +2283,12 @@ export default function App() {
     firstTeamSquadRef,
     draftsRef,
     instantTimersRef: instantTimers,
+    isInstantEditBusy: () =>
+      autoSimRunningRef.current ||
+      Object.keys(instantTimers.current).length > 0 ||
+      Object.keys(instantInFlightRef.current).length > 0 ||
+      pendingInstantConfirmRef.current.size > 0 ||
+      Object.keys(instantBaseFieldRef.current).length > 0,
     hydrationPromiseRef,
     editorScopeDirtyRef,
     readOnlyModeRef,
@@ -2206,6 +2327,7 @@ export default function App() {
     entityFreezeMap,
     syncFreezeRulesForCommittedEdits,
     handleToggleFreezeField,
+    handleSetFreezeFields,
     handleUpdateFreezeTarget,
     handleToggleFreezeRule,
     handleToggleFreezeAllowIncrease,
@@ -2293,9 +2415,9 @@ export default function App() {
   // 5. RAM Injury Catalog (loads & caches all 136 FM27 injuries once per ready connection)
   const injuryCatalog = useInjuryCatalog(isReady);
 
-  // 6. Monthly Auto Squad CA/PA Snapshot Hook
+  // 6. Monthly Auto Squad CA/PA Snapshot Hook (paused during active Auto-Sim to avoid RAM/CPU stutter)
   useAutoSquadSnapshot({
-    enabled: autoSnapshotEnabled,
+    enabled: autoSnapshotEnabled && !autoSimRunning,
     connected: isReady,
     saveGuid: currentSaveGuid,
     gameDate: status?.gameDate,
@@ -2306,7 +2428,7 @@ export default function App() {
     },
   });
 
-  // 7. Cached RAM Release Clauses (shared between BargainHunterView & AiCoPilotView)
+  // 7. Cached RAM Release Clauses (used by BargainHunterView)
   const [cachedReleaseClauses, setCachedReleaseClauses] = useState<
     RamReleaseClauseHit[]
   >([]);
@@ -2315,7 +2437,7 @@ export default function App() {
     setCachedReleaseClauses([]);
   }, [currentSaveGuid]);
 
-  // 8. Live Alert Center Hook (contract, development, intake, release_clause, injury)
+  // 8. Live Alert Center Hook (pause full-RAM release clause scans while Auto-Sim runs)
   const liveAlerts = useLiveAlerts({
     connected: isReady,
     saveGuid: currentSaveGuid,
@@ -2323,6 +2445,7 @@ export default function App() {
     currencySymbol,
     squad: dashboardSquad,
     devSnapshots: presetsTemplates.devSnapshots,
+    pauseAutoScan: autoSimRunning,
   });
 
   const handleOpenInjuryDictionary = useCallback((initialQuery?: string) => {
@@ -2376,7 +2499,16 @@ export default function App() {
           setAccent(savedSettings.accent);
           instantModeRef.current = savedSettings.instantMode;
           setInstantMode(savedSettings.instantMode);
-          setFreezeAutoEnabled(savedSettings.freezeAutoEnabled);
+          const hasSavedEnabledFreeze =
+            Array.isArray(savedFreezes) && savedFreezes.some((r) => r?.enabled);
+          const shouldMigrateAutoKeep =
+            !savedSettings.freezeAutoMigratedV2 &&
+            !savedSettings.freezeAutoEnabled &&
+            hasSavedEnabledFreeze;
+          const hydratedFreezeAuto = shouldMigrateAutoKeep
+            ? true
+            : savedSettings.freezeAutoEnabled;
+          setFreezeAutoEnabled(hydratedFreezeAuto);
           setFreezeIntervalSec(savedSettings.freezeIntervalSec);
           setWagePeriod(
             savedSettings.wagePeriod ?? DEFAULT_SETTINGS.wagePeriod ?? "weekly"
@@ -2410,6 +2542,15 @@ export default function App() {
           setCustomWeightProfiles(
             Array.isArray(savedWeightProfiles) ? savedWeightProfiles : []
           );
+          if (shouldMigrateAutoKeep) {
+            desktopApi
+              .saveSettings({
+                ...savedSettings,
+                freezeAutoEnabled: true,
+                freezeAutoMigratedV2: true,
+              })
+              .catch(() => {});
+          }
 
           hydrationResolveRef.current?.();
         }
@@ -2442,6 +2583,7 @@ export default function App() {
         heightUnit,
         weightUnit,
         autoSnapshotEnabled,
+        freezeAutoMigratedV2: true,
       })
       .catch(() => {});
   }, [
@@ -2971,6 +3113,22 @@ export default function App() {
     ]
   );
 
+  const handleScoutForPosition = useCallback(
+    (intent: Omit<PositionScoutIntent, "id">) => {
+      setPositionScoutIntent({ ...intent, id: Date.now() });
+      handleNavigate("database");
+    },
+    [handleNavigate]
+  );
+
+  const handleClearPositionScoutIntent = useCallback(() => {
+    setPositionScoutIntent(null);
+  }, []);
+
+  const handleReturnToTactics = useCallback(() => {
+    handleNavigate("tactics");
+  }, [handleNavigate]);
+
   // =========================================================================
   // Drafts, Undo, Instant Mode & Batch Mode
   // =========================================================================
@@ -3180,7 +3338,7 @@ export default function App() {
                 ? `Xác nhận sửa "${snapshot[0].baseField.name}"`
                 : `Xác nhận sửa ${activeEnt.name}`,
             subtitle:
-              "Kiểm tra giá trị ban đầu và giá trị sửa trước khi ghi vào RAM FM27. Giá trị gốc tự động sao lưu vào Kho gốc.",
+              "Kiểm tra giá trị ban đầu và giá trị sửa trước khi ghi vào game FM27. Giá trị gốc tự động sao lưu vào Kho gốc.",
             items: confirmItems,
             onCancel: () => {
               revertInstantEntries(snapshot);
@@ -5339,9 +5497,27 @@ export default function App() {
     presetsTemplates.persistDevSnapshots,
   ]);
 
-  // Sync persisted Fortress Safety switches to Bridge whenever connected
+  // Sync persisted Fortress Safety switches to Bridge whenever connected (deduped against direct toggles)
   useEffect(() => {
-    if (!settingsLoadedRef.current || !isConnected) return;
+    if (!isConnected) {
+      lastSyncedSafetyRef.current = null;
+      return;
+    }
+    if (!settingsLoadedRef.current) return;
+    const prev = lastSyncedSafetyRef.current;
+    if (
+      prev &&
+      prev.connected &&
+      prev.readOnlyMode === readOnlyMode &&
+      prev.ramWritesDisabled === ramWritesDisabled
+    ) {
+      return;
+    }
+    lastSyncedSafetyRef.current = {
+      connected: true,
+      readOnlyMode,
+      ramWritesDisabled,
+    };
     void bridgeApi
       .setSafetySettings({ readOnlyMode, ramWritesDisabled })
       .catch(() => null);
@@ -5465,6 +5641,8 @@ export default function App() {
         const massModeLabel =
           mode.type === "pa_190"
             ? "Đặt PA 190"
+            : mode.type === "ca_to_rca"
+            ? "Đồng bộ CA = RCA"
             : mode.type === "peak_fitness"
             ? "Thể trạng 100%"
             : mode.type === "boost_ca_pa"
@@ -5530,13 +5708,13 @@ export default function App() {
               };
 
               reporter?.setStatusMessage(
-                `Đang xử lý RAM trực tiếp ${ramEligibleTargets.length} ${targetNoun}...`
+                `Đang ghi trực tiếp ${ramEligibleTargets.length} ${targetNoun}...`
               );
               setMassProgress({
                 active: true,
                 current: 1,
                 total: targets.length,
-                label: `RAM trực tiếp · ${ramEligibleTargets.length} ${targetNoun}`,
+                label: `Ghi trực tiếp · ${ramEligibleTargets.length} ${targetNoun}`,
               });
 
               try {
@@ -6080,6 +6258,7 @@ export default function App() {
               if (
                 (mode.type === "boost_ca_pa" ||
                   mode.type === "pa_190" ||
+                  mode.type === "ca_to_rca" ||
                   mode.type === "peak_fitness" ||
                   mode.type === "extend_contract") &&
                 target.kind !== "person"
@@ -6170,6 +6349,33 @@ export default function App() {
                     );
                     if (String(nextPa) !== paField.value) {
                       edits.push({ field: paField, value: String(nextPa) });
+                    }
+                  }
+                }
+              } else if (mode.type === "ca_to_rca") {
+                // Same rule as the editor's "CA = RCA" button: CA follows FM27's Recommended CA,
+                // PA is raised to match when it would otherwise sit below the new CA.
+                const rcaField = liveEntity.fields.find((f) => isRecommendedCaField(f));
+                const caField = liveEntity.fields.find(
+                  (f) => !f.isReadOnly && isCurrentAbilityField(f) && !isRecommendedCaField(f)
+                );
+                const paField = liveEntity.fields.find(
+                  (f) => !f.isReadOnly && isPotentialAbilityField(f)
+                );
+                const rca = rcaField ? parseInt(rcaField.value || "0", 10) || 0 : 0;
+                if (caField && rca > 0) {
+                  const targetCa = Math.max(1, Math.min(200, rca));
+                  if (String(targetCa) !== caField.value) {
+                    edits.push({ field: caField, value: String(targetCa) });
+                  }
+                  if (paField) {
+                    const curPa = parseInt(paField.value || "0", 10) || 0;
+                    const dynCeiling = getDynamicPaCeiling(curPa);
+                    if (
+                      (curPa > 0 && curPa < targetCa) ||
+                      (dynCeiling !== null && targetCa > dynCeiling)
+                    ) {
+                      edits.push({ field: paField, value: String(targetCa) });
                     }
                   }
                 }
@@ -6615,6 +6821,8 @@ export default function App() {
           ? `Tăng +${mode.delta} CA/PA`
           : mode.type === "pa_190"
           ? "Nâng PA tối thiểu 190"
+          : mode.type === "ca_to_rca"
+          ? "Đồng bộ CA = RCA"
           : mode.type === "peak_fitness"
           ? "Max Thể lực 100%"
           : mode.type === "extend_contract"
@@ -6663,6 +6871,18 @@ export default function App() {
             afterDisplay: afterStr,
             deltaText: `+${mode.delta}`,
             deltaTone: "positive",
+          };
+        }
+
+        if (mode.type === "ca_to_rca") {
+          const caNow = sp?.ca;
+          return {
+            id,
+            label: t.name,
+            subLabel,
+            beforeDisplay: caNow ? `CA ${caNow}` : "CA hiện tại",
+            afterDisplay: "CA = RCA",
+            deltaTone: "neutral",
           };
         }
 
@@ -7665,13 +7885,13 @@ export default function App() {
               );
             } else {
               reporter?.setStatusMessage(
-                `Đang tối ưu 5★ qua RAM trực tiếp (${ramCoachGroups.length} HLV)...`
+                `Đang tối ưu 5★ trực tiếp trong game (${ramCoachGroups.length} HLV)...`
               );
               setMassProgress({
                 active: true,
                 current: 1,
                 total: coachGroups.length,
-                label: `RAM trực tiếp · ${ramCoachGroups.length} HLV`,
+                label: `Ghi trực tiếp · ${ramCoachGroups.length} HLV`,
               });
 
               const ramEdits: RamDirectBatchEdit[] = [];
@@ -8725,6 +8945,43 @@ export default function App() {
       return [];
     }
   });
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  /** Hover tooltip for the icon-only (collapsed) sidebar. */
+  const [navTip, setNavTip] = useState<{ label: string; x: number; y: number } | null>(null);
+  const showNavTip = (e: React.MouseEvent<HTMLElement>, label: string) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    setNavTip({ label, x: r.right + 8, y: r.top + r.height / 2 });
+  };
+  const navTipHandlers = (label: string) =>
+    sidebarCollapsed
+      ? {
+          onMouseEnter: (e: React.MouseEvent<HTMLElement>) => showNavTip(e, label),
+          onMouseLeave: () => setNavTip(null),
+          onFocus: (e: React.FocusEvent<HTMLElement>) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            setNavTip({ label, x: r.right + 8, y: r.top + r.height / 2 });
+          },
+          onBlur: () => setNavTip(null),
+        }
+      : {};
+  const toggleSidebar = useCallback(() => {
+    setNavTip(null);
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, next ? "1" : "0");
+      } catch {
+        // Storage may be unavailable; the toggle still works for this session.
+      }
+      return next;
+    });
+  }, []);
   const [viewReloadNonce, setViewReloadNonce] = useState(0);
   const reloadingAllRef = useRef(false);
 
@@ -8861,6 +9118,7 @@ export default function App() {
     onCloseShortcutsModal: () => setShortcutsModalOpen(false),
     onToggleHudMode: handleToggleHudMode,
     onReloadData: () => void handleReloadAll(),
+    onToggleSidebar: toggleSidebar,
     onToggleScoutOverlay: toggleScoutOverlay,
     onExitScoutOverlay: exitScoutOverlay,
     onLoadViewed: () => {
@@ -9210,7 +9468,6 @@ export default function App() {
       title: "Tổng quan",
       items: [
         { id: "dashboard", label: "Tổng quan", icon: LayoutDashboard },
-        { id: "copilot", label: "Trợ lý AI Giám đốc", icon: Bot },
         { id: "chronicle", label: "Sự nghiệp & Kỷ niệm", icon: Trophy },
       ],
     },
@@ -9223,6 +9480,7 @@ export default function App() {
           icon: Users,
           badge: dashboardSquad.length ? String(dashboardSquad.length) : undefined,
         },
+        { id: "training", label: "Tập luyện & Mentoring", icon: GraduationCap },
         { id: "dynamics", label: "Phòng thay đồ", icon: HeartHandshake },
         { id: "club", label: "Câu lạc bộ", icon: Building2 },
         { id: "finances", label: "Radar Tài chính", icon: Wallet },
@@ -9234,6 +9492,19 @@ export default function App() {
       items: [
         { id: "tactics", label: "Chiến thuật & Best XI", icon: ClipboardList },
         { id: "fixtures", label: "Lịch & Xoay tua", icon: CalendarRange },
+        {
+          id: "autosim",
+          label: "Auto-Sim / Tự động",
+          icon: Bot,
+          badge:
+            autoSimStatus === "waiting_user"
+              ? "CHỜ"
+              : autoSimRunning
+              ? "LIVE"
+              : undefined,
+          pulse: autoSimRunning || autoSimStatus === "waiting_user",
+        },
+        { id: "inbox", label: "Hộp thư & Hội thoại", icon: Inbox },
         { id: "opposition", label: "Soi đối thủ", icon: Crosshair },
         { id: "livematch", label: "Trực tiếp Trận đấu", icon: Radio },
         { id: "datahub", label: "Data Hub xG", icon: BarChart3 },
@@ -9243,6 +9514,7 @@ export default function App() {
       title: "Chuyển nhượng & Dữ liệu",
       items: [
         { id: "bargains", label: "Săn Hàng Hời", icon: Gem },
+        { id: "intel", label: "Radar Tình báo SI", icon: Radar },
         { id: "database", label: "Database", icon: Database },
         { id: "compare", label: "So sánh", icon: GitCompareArrows },
       ],
@@ -9259,17 +9531,14 @@ export default function App() {
         { id: "actions", label: "1-Click Cheats", icon: Zap },
         { id: "sandbox", label: "Xưởng Huyền thoại", icon: Wand2 },
         {
-          id: "freeze",
-          label: "Đóng băng",
-          icon: Snowflake,
-          badge: activeFreezeCount > 0 ? String(activeFreezeCount) : undefined,
-          pulse: freezeAutoEnabled && activeFreezeCount > 0 && !autoFreezePause.paused,
-        },
-        {
           id: "vault",
-          label: "Kho gốc",
+          label: "Kho gốc & Đóng băng",
           icon: ArchiveRestore,
-          badge: activeVaultCount > 0 ? String(activeVaultCount) : undefined,
+          badge:
+            activeVaultCount + activeFreezeCount > 0
+              ? String(activeVaultCount + activeFreezeCount)
+              : undefined,
+          pulse: freezeAutoEnabled && activeFreezeCount > 0 && !autoFreezePause.paused,
         },
       ],
     },
@@ -9302,8 +9571,13 @@ export default function App() {
       <button
         key={item.id}
         type="button"
-        onClick={() => handleNavigate(item.id)}
-        className={`w-full h-8 flex items-center justify-between px-2.5 rounded-lg text-[12.5px] font-medium transition-colors cursor-pointer ${
+        onClick={() => {
+          setNavTip(null);
+          handleNavigate(item.id);
+        }}
+        aria-label={sidebarCollapsed ? item.label : undefined}
+        {...navTipHandlers(item.badge ? `${item.label} (${item.badge})` : item.label)}
+        className={`relative w-full h-8 flex items-center justify-between px-2.5 rounded-lg text-[12.5px] font-medium whitespace-nowrap overflow-hidden transition-colors cursor-pointer ${
           active
             ? "surface-elevated ink-primary font-semibold"
             : "ink-secondary hover:bg-[var(--bg-row-hover)] hover:text-[var(--ink-primary)]"
@@ -9315,9 +9589,16 @@ export default function App() {
               active ? "text-accent" : "opacity-75"
             } ${item.pulse ? "animate-pulse text-sky-400" : ""}`}
           />
-          <span className="truncate">{item.label}</span>
+          <span
+            className={`truncate transition-opacity duration-200 ${sidebarCollapsed ? "opacity-0" : "opacity-100"}`}
+          >
+            {item.label}
+          </span>
         </span>
-        {item.badge && (
+        {item.badge && sidebarCollapsed && (
+          <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-accent" />
+        )}
+        {item.badge && !sidebarCollapsed && (
           <span
             className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold tabular-nums leading-none ${
               active ? "bg-accent-soft text-accent" : "surface-well ink-muted"
@@ -9390,6 +9671,519 @@ export default function App() {
     </div>
   );
 
+  const refreshFmProcessState = useCallback(async () => {
+    const info = await desktopApi.getGameLaunchStatus();
+    if (info) {
+      setFmProcessRunning(Boolean(info.isRunning));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isConnected) {
+      setFmProcessRunning(true);
+      if (launchPollTimerRef.current !== null) {
+        window.clearInterval(launchPollTimerRef.current);
+        launchPollTimerRef.current = null;
+      }
+      return;
+    }
+    void refreshFmProcessState();
+    const id = window.setInterval(() => {
+      void refreshFmProcessState();
+    }, 5000);
+    return () => window.clearInterval(id);
+  }, [isConnected, refreshFmProcessState]);
+
+  useEffect(() => {
+    return () => {
+      if (titlebarInstantTimerRef.current !== null) {
+        window.clearTimeout(titlebarInstantTimerRef.current);
+      }
+      if (launchPollTimerRef.current !== null) {
+        window.clearInterval(launchPollTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleLoadLastSaveQuick = useCallback(async () => {
+    if (quickSimBusy !== null) return;
+    setQuickSimBusy("load_save");
+    try {
+      const res = await bridgeApi.simLoadLastSave();
+      if (res.ok) {
+        pushToast(
+          "Đang nạp file Save gần nhất",
+          res.summary || "FM27 đang mở save...",
+          "info"
+        );
+        window.setTimeout(() => void syncConnectionState(true), 2500);
+      } else {
+        pushToast(
+          "Không thể nạp Save",
+          res.error || "Hãy mở save trực tiếp trong FM27.",
+          "error"
+        );
+      }
+    } catch (e) {
+      pushToast(
+        "Lỗi nạp Save",
+        e instanceof Error ? e.message : String(e),
+        "error"
+      );
+    } finally {
+      setQuickSimBusy(null);
+    }
+  }, [pushToast, quickSimBusy, syncConnectionState]);
+
+  const handleLaunchGame = useCallback(async () => {
+    if (quickSimBusy !== null) return;
+    setQuickSimBusy("launch");
+    try {
+      const res = await desktopApi.launchFm27Game();
+      if (res.alreadyRunning) {
+        setFmProcessRunning(true);
+        pushToast("FM27 đang chạy", res.message, "info");
+      } else if (res.launched) {
+        setFmProcessRunning(true);
+        pushToast(
+          "Đang khởi chạy FM27",
+          res.args
+            ? `${res.exePath} (${res.args})`
+            : res.exePath || res.message,
+          "success"
+        );
+        if (launchPollTimerRef.current !== null) {
+          window.clearInterval(launchPollTimerRef.current);
+        }
+        let ticks = 0;
+        launchPollTimerRef.current = window.setInterval(() => {
+          ticks += 1;
+          void syncConnectionState(true);
+          if (ticks >= 16 && launchPollTimerRef.current !== null) {
+            window.clearInterval(launchPollTimerRef.current);
+            launchPollTimerRef.current = null;
+          }
+        }, 2500);
+      } else {
+        pushToast("Không thể mở FM27", res.message, "error");
+      }
+    } catch (e) {
+      pushToast(
+        "Không thể mở FM27",
+        e instanceof Error ? e.message : String(e),
+        "error"
+      );
+    } finally {
+      setQuickSimBusy(null);
+    }
+  }, [pushToast, quickSimBusy, syncConnectionState]);
+
+  const handleConfirmSaveGame = useCallback(async () => {
+    if (quickSimBusy !== null) return;
+    setQuickSimBusy("save");
+    try {
+      const res = await bridgeApi.simSaveGame();
+      setGameConfirmModal(null);
+      if (res.ok) {
+        setAutoSimSaving(true);
+        pushToast(
+          "Đang lưu game FM27",
+          "FM27 đang ghi tiến trình vào file save hiện tại...",
+          "success"
+        );
+        window.setTimeout(() => void syncConnectionState(false), 1800);
+        window.setTimeout(() => void syncConnectionState(false), 5000);
+      } else {
+        pushToast(
+          "Không thể lưu game",
+          res.error || "FM27 từ chối thao tác lưu lúc này.",
+          "error"
+        );
+      }
+    } catch (e) {
+      setGameConfirmModal(null);
+      pushToast(
+        "Lỗi lưu game",
+        e instanceof Error ? e.message : String(e),
+        "error"
+      );
+    } finally {
+      setQuickSimBusy(null);
+    }
+  }, [pushToast, quickSimBusy, syncConnectionState]);
+
+  const handleConfirmQuitGame = useCallback(
+    async (saveBeforeQuit: boolean) => {
+      if (quickSimBusy !== null) return;
+      setQuickSimBusy("quit");
+      try {
+        if (isConnected) {
+          const res = await bridgeApi.simQuitGame({
+            saveBeforeQuit,
+            mode: "exit",
+          });
+          setGameConfirmModal(null);
+          if (res.ok) {
+            if (saveBeforeQuit) {
+              setAutoSimSaving(true);
+              pushToast(
+                "Đang lưu & thoát FM27",
+                "FM27 sẽ tự động thoát an toàn ngay sau khi lưu xong.",
+                "info"
+              );
+              window.setTimeout(() => void syncConnectionState(false), 3000);
+              window.setTimeout(() => {
+                void syncConnectionState(false);
+                void refreshFmProcessState();
+              }, 8000);
+            } else {
+              pushToast(
+                "Đang thoát FM27",
+                "Đã gửi lệnh thoát game an toàn.",
+                "info"
+              );
+              window.setTimeout(async () => {
+                await syncConnectionState(false);
+                await refreshFmProcessState();
+              }, 1800);
+            }
+          } else if (saveBeforeQuit) {
+            pushToast(
+              "Không thể lưu trước khi thoát",
+              res.error || "Đã giữ nguyên game để bảo vệ dữ liệu chưa lưu.",
+              "error"
+            );
+          } else {
+            // Native quit rejected without save requested -> try OS WM_CLOSE fallback
+            const closed = await desktopApi.closeFm27Game(false).catch(() => null);
+            if (closed?.ok) {
+              setFmProcessRunning(false);
+              pushToast("Đã đóng FM27", closed.message, "info");
+              window.setTimeout(() => void syncConnectionState(false), 800);
+            } else {
+              pushToast(
+                "Không thể thoát game",
+                closed?.message || res.error || "Hãy kiểm tra cửa sổ FM27.",
+                "error"
+              );
+            }
+          }
+        } else {
+          const closed = await desktopApi.closeFm27Game(true);
+          setGameConfirmModal(null);
+          if (closed.ok) {
+            setFmProcessRunning(false);
+            pushToast("Đã đóng FM27", closed.message, "info");
+          } else {
+            pushToast("Không thể đóng FM27", closed.message, "error");
+          }
+          void refreshFmProcessState();
+        }
+      } catch (e) {
+        setGameConfirmModal(null);
+        pushToast(
+          "Lỗi thoát game",
+          e instanceof Error ? e.message : String(e),
+          "error"
+        );
+      } finally {
+        setQuickSimBusy(null);
+      }
+    },
+    [isConnected, pushToast, quickSimBusy, refreshFmProcessState, syncConnectionState]
+  );
+
+  const handleTopbarAutoClick = useCallback(
+    async (e?: React.MouseEvent) => {
+      if (e?.shiftKey) {
+        handleNavigate("autosim");
+        return;
+      }
+      if (autoSimStatus === "waiting_user") {
+        handleNavigate("autosim");
+        return;
+      }
+      if (quickSimBusy !== null) return;
+
+      if (autoSimRunning) {
+        setQuickSimBusy("auto");
+        try {
+          const res = await bridgeApi.simAutoPilotStop(true);
+          if (res.ok) {
+            autoSimRunningRef.current = false;
+            setAutoSimRunning(false);
+            setAutoSimStatus("stopped");
+            pushToast("Đã dừng Auto-Pilot", "Auto-Sim đã dừng theo yêu cầu.", "info");
+            window.setTimeout(() => void syncConnectionState(false), 450);
+          } else {
+            pushToast(
+              "Không thể dừng Auto-Pilot",
+              res.error || "Hãy kiểm tra tab Auto-Sim.",
+              "error"
+            );
+          }
+        } catch (err) {
+          pushToast(
+            "Lỗi dừng Auto-Pilot",
+            err instanceof Error ? err.message : String(err),
+            "error"
+          );
+        } finally {
+          setQuickSimBusy(null);
+        }
+        return;
+      }
+
+      try {
+        const saved = await desktopApi
+          .loadStudioStore<Partial<typeof DEFAULT_AUTO_SIM_CONFIG>>(
+            "autosim.json",
+            DEFAULT_AUTO_SIM_CONFIG
+          )
+          .catch(() => DEFAULT_AUTO_SIM_CONFIG);
+        const prep = prepareAutoPilotStartPayload(saved, status?.gameDate);
+        if (!prep.ok) {
+          handleNavigate("autosim");
+          pushToast("Cần chọn mục tiêu Auto-Sim", prep.error, "warning");
+          return;
+        }
+        setAutoConfirmPayload({ payload: prep.payload, summary: prep.summary });
+      } catch (err) {
+        pushToast(
+          "Lỗi đọc cấu hình Auto-Pilot",
+          err instanceof Error ? err.message : String(err),
+          "error"
+        );
+      }
+    },
+    [
+      autoSimRunning,
+      autoSimStatus,
+      handleNavigate,
+      pushToast,
+      quickSimBusy,
+      status?.gameDate,
+      syncConnectionState,
+    ]
+  );
+
+  const handleConfirmStartAutoPilot = useCallback(async () => {
+    if (!autoConfirmPayload || quickSimBusy !== null) return;
+    const { payload, summary } = autoConfirmPayload;
+    setQuickSimBusy("auto");
+    try {
+      const res = await bridgeApi.simAutoPilotStart(payload);
+      setAutoConfirmPayload(null);
+      if (res.ok) {
+        autoSimRunningRef.current = true;
+        setAutoSimRunning(true);
+        setAutoSimStatus("running");
+        pushToast(
+          payload.mode === "holiday"
+            ? "Đã kích hoạt Go on Holiday"
+            : "Auto-Pilot đã khởi chạy!",
+          summary,
+          "success"
+        );
+        window.setTimeout(() => void syncConnectionState(false), 600);
+      } else {
+        pushToast(
+          "Không thể khởi chạy Auto-Pilot",
+          res.error || "Hãy kiểm tra trạng thái trong FM27.",
+          "error"
+        );
+      }
+    } catch (err) {
+      setAutoConfirmPayload(null);
+      pushToast(
+        "Lỗi khởi chạy Auto-Pilot",
+        err instanceof Error ? err.message : String(err),
+        "error"
+      );
+    } finally {
+      setQuickSimBusy(null);
+    }
+  }, [autoConfirmPayload, pushToast, quickSimBusy, syncConnectionState]);
+
+  const runConfiguredInstantResult = useCallback(async () => {
+    const saved = await desktopApi
+      .loadStudioStore<Partial<typeof DEFAULT_AUTO_SIM_CONFIG>>(
+        "autosim.json",
+        DEFAULT_AUTO_SIM_CONFIG
+      )
+      .catch(() => DEFAULT_AUTO_SIM_CONFIG);
+    const cfg = sanitizeAutoSimConfig(saved);
+    const res = await bridgeApi.simInstantResult({
+      lineupStrategy: cfg.lineupStrategy,
+      matchPlanIndex: cfg.matchPlanIndex,
+      applyOppInstructions: cfg.applyOppInstructions,
+      handOverTeamTalk: cfg.handOverTeamTalk,
+      buffHealTeam: cfg.buffHealTeam,
+      buffMaxFitness: cfg.buffMaxFitness,
+      buffRemoveBans: cfg.buffRemoveBans,
+      buffMaxMorale: cfg.buffMaxMorale,
+    });
+    if (res.ok) {
+      pushToast(
+        "Đang giả lập kết quả (Đấu nhanh)",
+        res.method || "Đang mô phỏng trận đấu theo cấu hình Auto-Sim",
+        "success"
+      );
+      window.setTimeout(() => void syncConnectionState(false), 650);
+    } else {
+      pushToast(
+        "Không thể Đấu nhanh",
+        res.error || "Hãy chắc chắn đang ở màn hình Nộp đội hình trước trận.",
+        "error"
+      );
+    }
+  }, [pushToast, syncConnectionState]);
+
+  const handleAutoSimActivityChange = useCallback(
+    (running: boolean, statusLabel?: string, canInstant?: boolean) => {
+      autoSimRunningRef.current = running;
+      setAutoSimRunning(running);
+      if (statusLabel) setAutoSimStatus(statusLabel);
+      if (canInstant !== undefined) setAutoSimCanInstant(canInstant);
+    },
+    []
+  );
+
+  const handleAutoSimRefreshStatus = useCallback(() => {
+    void syncConnectionState(false);
+  }, [syncConnectionState]);
+
+  // Stable memoized callbacks for v7.3 Pro feature suites (prevents re-fetch storms on /api/status polls)
+  const handleGlobalSearchPlayersForBargains = useCallback(
+    async (q: string) => {
+      const items = await handleGlobalSearch(q, { scope: "person" });
+      return items
+        .filter((r) => r.kind === "person")
+        .map((r) => ({
+          refKey: r.refKey,
+          uid: r.uid,
+          name: r.name,
+          subtitle: r.category || (r.uid ? `UID #${r.uid}` : ""),
+        }));
+    },
+    [handleGlobalSearch]
+  );
+
+  const handleOpenDynamicsEntity = useCallback(
+    (rk: string, nm: string, kind?: "person" | "club") => {
+      handleOpenAnalyticsEntity(
+        rk,
+        nm,
+        kind ?? (rk.startsWith("c_") ? "club" : "person")
+      );
+    },
+    [handleOpenAnalyticsEntity]
+  );
+
+  const handleOpenPersonAnalytics = useCallback(
+    (refKey: string, name: string) => {
+      handleOpenAnalyticsEntity(refKey, name, "person");
+    },
+    [handleOpenAnalyticsEntity]
+  );
+
+  const handleLoadTrainingPro = useCallback(
+    () => bridgeApi.getTrainingPro(),
+    []
+  );
+
+  const handleRunTrainingProAction = useCallback(
+    (op: string, refKeys?: string[]) =>
+      bridgeApi.runTrainingProAction({
+        op,
+        refKeys,
+        refKey: refKeys && refKeys.length === 1 ? refKeys[0] : undefined,
+      }),
+    []
+  );
+
+  const secretIntelSquad = useMemo(
+    () =>
+      dashboardSquad.map((p) => ({
+        refKey: p.refKey,
+        uid: p.uid,
+        name: p.name,
+        position: p.position,
+        age: p.age,
+        ca: p.ca,
+        pa: p.pa,
+        nationality: p.nationality,
+      })),
+    [dashboardSquad]
+  );
+
+  const handleFetchSecretIntelRadar = useCallback(
+    (limit?: number) => bridgeApi.getSecretIntelRadar(limit),
+    []
+  );
+
+  const handleFetchWorkPermitIntel = useCallback(
+    (refKey: string) => bridgeApi.getWorkPermitIntel(refKey),
+    []
+  );
+
+  const handleFetchFixtureConditionsIntel = useCallback(
+    () => bridgeApi.getFixtureConditions(),
+    []
+  );
+
+  const handleRunSecretIntelAction = useCallback(
+    (op: string, refKey?: string) =>
+      bridgeApi.runSecretIntelAction({ op, refKey }),
+    []
+  );
+
+  const handleSearchIntelPlayers = useCallback(
+    async (q: string) => {
+      const items = await handleGlobalSearch(q, { scope: "person" });
+      return items
+        .filter((r) => r.kind === "person")
+        .map((r) => ({
+          refKey: r.refKey,
+          uid: r.uid,
+          name: r.name,
+        }));
+    },
+    [handleGlobalSearch]
+  );
+
+  const handleOpenIntelEntity = useCallback(
+    (refKey: string, name: string, kind?: "person" | "club") => {
+      handleOpenAnalyticsEntity(
+        refKey,
+        name,
+        kind === "club" ? "club" : "person"
+      );
+    },
+    [handleOpenAnalyticsEntity]
+  );
+
+  const handleLoadPortalInbox = useCallback(
+    (limit?: number, scope?: string) =>
+      bridgeApi.getPortalInboxMessages(limit, scope),
+    []
+  );
+
+  const handleRespondPortalInbox = useCallback(
+    (params: {
+      messageId: number;
+      buttonIndex: number;
+      responseId?: number;
+      responseValue?: number;
+    }) => bridgeApi.respondPortalInboxMessage(params),
+    []
+  );
+
+  const handleRunPortalInboxAction = useCallback(
+    (op: string, value?: number) => bridgeApi.runPortalInboxAction({ op, value }),
+    []
+  );
+
   if (scoutOverlayOpen) {
     return (
       <div data-accent={accent} className="h-screen w-screen overflow-hidden">
@@ -9419,15 +10213,36 @@ export default function App() {
             status={status}
             squad={dashboardSquad}
             connected={isReady}
+            readOnlyMode={readOnlyMode}
             dark={dark}
             onExitHud={() => handleToggleHudMode(false)}
             onRefresh={handleHudRefresh}
             onRunQuickAction={handleQuickActionSimple}
             onRunEvent={(ev, label, target) => handleRunEvent(ev, label, target)}
+            onSimContinue={async () => {
+              const res = await bridgeApi.simContinue({ force: false });
+              if (res.ok && res.blocked) {
+                pushToast(
+                  "FM27 đang chờ xử lý",
+                  res.waitingTitle ||
+                    res.message ||
+                    "Có mục Cần phản hồi / Họp báo / Đội hình — mở tab Auto-Sim để xử lý.",
+                  "warning"
+                );
+                window.setTimeout(() => void syncConnectionState(false), 450);
+              } else if (res.ok) {
+                pushToast("Đã gửi lệnh Qua ngày (Next Date)", res.method || "Continue", "success");
+                window.setTimeout(() => void syncConnectionState(false), 450);
+              } else {
+                pushToast("Không thể Qua ngày", res.error || "FM27 từ chối lệnh.", "error");
+              }
+            }}
+            onSimInstantResult={runConfiguredInstantResult}
             onHealPlayer={handleHudHealPlayer}
             onMaxFitnessPlayer={handleHudMaxFitnessPlayer}
             onOpenPlayerFull={handleHudOpenPlayerFull}
             onFetchLiveMatch={handleFetchLiveMatch}
+            onToast={pushToast}
             renderAvatar={renderGameAvatar}
           />
         </Suspense>
@@ -9442,7 +10257,11 @@ export default function App() {
       className="h-screen w-screen overflow-hidden flex surface-canvas select-none"
     >
       {/* Tonal Navigation Sidebar */}
-      <aside className="w-[208px] shrink-0 flex flex-col surface-sidebar">
+      <aside
+        className={`${
+          sidebarCollapsed ? (isMac ? "w-[80px]" : "w-[54px]") : "w-[208px]"
+        } shrink-0 flex flex-col surface-sidebar overflow-hidden transition-[width] duration-200 ease-out`}
+      >
         {/* Sidebar Brand Header (NO fake traffic lights; macOS gets native 74px gutter) */}
         <div
           data-tauri-drag-region
@@ -9450,13 +10269,17 @@ export default function App() {
             isMac ? "pl-[74px] pr-3" : "px-3"
           }`}
         >
-          <div className="flex items-center gap-2 pointer-events-none">
+          <div className="flex items-center gap-2 pointer-events-none whitespace-nowrap">
             <span className="w-2.5 h-2.5 rounded-[4px] bg-accent shrink-0" />
-            <span className="text-[13px] font-bold tracking-tight ink-primary">
+            <span
+              className={`text-[13px] font-bold tracking-tight ink-primary transition-opacity duration-200 ${
+                sidebarCollapsed ? "opacity-0" : "opacity-100"
+              }`}
+            >
               FM27 <span className="text-accent">Studio</span>
             </span>
           </div>
-          <span
+          {!sidebarCollapsed && <span
             title={
               status?.version
                 ? `FM27 Studio v${APP_VERSION} · Bridge v${status.version}`
@@ -9465,7 +10288,7 @@ export default function App() {
             className="px-1.5 py-0.5 rounded-md surface-well text-[10px] font-mono-code font-semibold ink-secondary tabular-nums select-none"
           >
             v{APP_VERSION}
-          </span>
+          </span>}
         </div>
 
         {/* Spotlight Trigger */}
@@ -9473,15 +10296,19 @@ export default function App() {
           <button
             type="button"
             onClick={() => setSpotlightOpen(true)}
-            className="surface-well w-full h-8 flex items-center justify-between px-2.5 rounded-lg text-[12px] ink-secondary hover:text-[var(--ink-primary)] transition-colors cursor-pointer"
+            aria-label={sidebarCollapsed ? "Tìm nhanh" : undefined}
+            {...navTipHandlers(`Tìm nhanh (${isMac ? "⌘K" : "Ctrl+K"})`)}
+            className="surface-well w-full h-8 flex items-center justify-between px-2.5 rounded-lg text-[12px] ink-secondary hover:text-[var(--ink-primary)] whitespace-nowrap overflow-hidden transition-colors cursor-pointer"
           >
             <span className="inline-flex items-center gap-2 min-w-0">
               <Search className="w-3.5 h-3.5 opacity-75 shrink-0" />
               <span className="truncate">Tìm nhanh...</span>
             </span>
-            <kbd className="text-[10px] font-mono-code ink-muted shrink-0">
-              {isMac ? "⌘K" : "Ctrl+K"}
-            </kbd>
+            {!sidebarCollapsed && (
+              <kbd className="text-[10px] font-mono-code ink-muted shrink-0">
+                {isMac ? "⌘K" : "Ctrl+K"}
+              </kbd>
+            )}
           </button>
         </div>
 
@@ -9490,7 +10317,21 @@ export default function App() {
           {navGroups.map((group, index) => {
             const collapsed = collapsedNavGroups.includes(group.title);
             // A collapsed group still shows the screen you are on.
-            const items = collapsed ? group.items.filter((item) => item.id === tab) : group.items;
+            const items =
+              collapsed && !sidebarCollapsed
+                ? group.items.filter((item) => item.id === tab)
+                : group.items;
+            if (sidebarCollapsed) {
+              return (
+                <div key={group.title} className="space-y-0.5">
+                  <div
+                    className={`mx-2 ${index === 0 ? "mt-1" : "mt-2.5"} mb-1.5 h-px bg-[var(--border-subtle,rgba(127,127,127,0.18))]`}
+                    title={group.title}
+                  />
+                  {items.map(renderNavBtn)}
+                </div>
+              );
+            }
             return (
               <div key={group.title} className="space-y-0.5">
                 <button
@@ -9515,6 +10356,41 @@ export default function App() {
         </nav>
 
         {/* Live Bridge Connection Footer (Compact Tonal Card) */}
+        {sidebarCollapsed ? (
+          <div className="p-2 pt-1.5 flex justify-center">
+            <button
+              type="button"
+              onClick={() => setDiagnosticsOpen(true)}
+              {...navTipHandlers(
+                isReady
+                  ? `${status?.club?.name || "FM27 Live"} · Bridge v${status?.version || "?"} — Bấm mở Chẩn đoán`
+                  : isConnected
+                  ? "Chờ Load Save — Bấm mở Chẩn đoán"
+                  : "Chưa kết nối — Bấm mở Chẩn đoán"
+              )}
+              className="surface-elevated w-9 h-9 rounded-xl flex items-center justify-center cursor-pointer hover:brightness-110 transition"
+            >
+              {isReady && status?.club?.name ? (
+                <span className="relative">
+                  <ClubCrest
+                    uid={status.club.uid}
+                    name={status.club.name}
+                    size="sm"
+                    dark={dark}
+                    enabled={isReady}
+                  />
+                  <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400" />
+                </span>
+              ) : (
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    isReady ? "bg-emerald-400" : isConnected ? "bg-amber-400" : "bg-rose-500"
+                  }`}
+                />
+              )}
+            </button>
+          </div>
+        ) : (
         <div className="p-2.5 pt-1.5">
           <div className="surface-elevated rounded-xl px-2.5 py-2 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
@@ -9548,12 +10424,12 @@ export default function App() {
                   readOnlyMode
                     ? "Chế độ Chỉ Đọc đang bật — mọi thao tác ghi đã bị khóa an toàn. Bấm mở Chẩn đoán"
                     : status?.ramTurbo?.circuitOpen
-                    ? `RAM Circuit Breaker đang mở (${status.ramTurbo.circuitReason || "An toàn Native"}) — Bấm mở Chẩn đoán`
+                    ? `Ngắt an toàn đang bật (${status.ramTurbo.circuitReason || "Bảo vệ dữ liệu"}) — Bấm mở Chẩn đoán`
                     : (status?.ramTurbo?.quarantineCount ?? 0) > 0
                     ? `${status?.ramTurbo?.quarantineCount} trường đang cách ly an toàn — Bấm mở Chẩn đoán`
                     : ramWritesDisabled
-                    ? "RAM Write Kill-Switch đang bật (ghi qua Native Bridge) — Bấm mở Chẩn đoán"
-                    : "Bấm để mở Trung tâm Chẩn đoán, Công tắc An toàn, Telemetry & Log Bridge"
+                    ? "Đang khóa ghi trực tiếp (ghi qua lệnh gốc của game) — Bấm mở Chẩn đoán"
+                    : "Bấm để mở Trung tâm Chẩn đoán, Công tắc An toàn, Thống kê & Nhật ký Bridge"
                 }
               >
                 <div className="text-[11.5px] font-semibold ink-primary truncate leading-tight flex items-center gap-1">
@@ -9578,11 +10454,11 @@ export default function App() {
                         readOnlyMode
                           ? " · Chỉ đọc"
                           : ramWritesDisabled
-                          ? " · Native Ghi"
+                          ? " · Ghi an toàn"
                           : status?.ramTurbo?.circuitOpen
-                          ? " · Safe"
+                          ? " · Ngắt an toàn"
                           : status?.ramTurbo?.ready
-                          ? " · Turbo"
+                          ? " · Đọc nhanh"
                           : ""
                       }`
                     : "127.0.0.1:27027"}
@@ -9614,7 +10490,17 @@ export default function App() {
             </button>
           </div>
         </div>
+        )}
       </aside>
+      {sidebarCollapsed && navTip && (
+        <div
+          role="tooltip"
+          style={{ left: navTip.x, top: navTip.y }}
+          className="fixed z-[70] -translate-y-1/2 pointer-events-none px-2.5 py-1.5 rounded-lg surface-modal shadow-xl text-[12px] font-semibold ink-primary whitespace-nowrap animate-enter"
+        >
+          {navTip.label}
+        </div>
+      )}
 
       {/* Main Content Stage */}
       <div className="flex-1 flex flex-col min-w-0 surface-canvas">
@@ -9623,7 +10509,20 @@ export default function App() {
           data-tauri-drag-region
           className="h-10 pl-4 pr-0 flex items-center justify-between gap-2 shrink-0"
         >
-          {/* Left Breadcrumb (pointer-events-none so dragging works seamlessly everywhere) */}
+          {/* Sidebar toggle + Left Breadcrumb (pointer-events-none so dragging works seamlessly everywhere) */}
+          <button
+            type="button"
+            onClick={toggleSidebar}
+            title={sidebarCollapsed ? "Mở thanh bên (Ctrl+B)" : "Thu gọn thanh bên (Ctrl+B)"}
+            aria-label={sidebarCollapsed ? "Mở thanh bên" : "Thu gọn thanh bên"}
+            className="btn-ghost -ml-2 p-1 rounded-lg cursor-pointer shrink-0"
+          >
+            {sidebarCollapsed ? (
+              <PanelLeftOpen className="w-4 h-4" />
+            ) : (
+              <PanelLeftClose className="w-4 h-4" />
+            )}
+          </button>
           <div
             data-tauri-drag-region
             className="flex items-center gap-1.5 min-w-0 shrink pointer-events-none"
@@ -9680,6 +10579,290 @@ export default function App() {
                 </button>
               )}
 
+              {/* 1-Click Launch FM27 when offline */}
+              {!isConnected && (
+                <div className="inline-flex items-center gap-1 mr-0.5">
+                  <button
+                    type="button"
+                    disabled={quickSimBusy !== null}
+                    onClick={() => void handleLaunchGame()}
+                    className={`${
+                      fmProcessRunning ? "btn-tonal" : "btn-primary"
+                    } inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11px] font-bold cursor-pointer disabled:opacity-45 whitespace-nowrap`}
+                    title={
+                      fmProcessRunning
+                        ? "FM27 đang mở hoặc đang khởi động — bấm để chuyển sang cửa sổ game"
+                        : "Mở Football Manager 27 trực tiếp từ FM27 Studio"
+                    }
+                  >
+                    {quickSimBusy === "launch" ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <Gamepad2 className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {quickSimBusy === "launch"
+                        ? "Đang mở..."
+                        : fmProcessRunning
+                        ? "Mở cửa sổ FM27"
+                        : "Mở game"}
+                    </span>
+                  </button>
+                  {fmProcessRunning && (
+                    <button
+                      type="button"
+                      disabled={quickSimBusy !== null}
+                      onClick={() => setGameConfirmModal("quit")}
+                      className={`h-7 px-2 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-45 whitespace-nowrap ${
+                        dark
+                          ? "surface-well text-rose-300 hover:bg-rose-500/20"
+                          : "surface-well text-rose-700 hover:bg-rose-500/15"
+                      }`}
+                      title="Thoát tiến trình Football Manager 27 (có hộp thoại xác nhận)"
+                    >
+                      <Power className="w-3 h-3" />
+                      <span className="hidden lg:inline">Thoát game</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* 1-Click Load Last Save + Quit Game when FM27 is sitting at Main Menu */}
+              {isConnected && !isReady && (
+                <div className="inline-flex items-center gap-1 mr-0.5">
+                  {!readOnlyMode && (
+                    <button
+                      type="button"
+                      disabled={quickSimBusy !== null}
+                      onClick={() => void handleLoadLastSaveQuick()}
+                      className="btn-primary inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11px] font-bold cursor-pointer disabled:opacity-45 whitespace-nowrap"
+                      title="Tự động mở file Save gần nhất trên Main Menu của FM27"
+                    >
+                      {quickSimBusy === "load_save" ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <Play className="w-3 h-3" />
+                      )}
+                      <span>Nạp Save gần nhất</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={quickSimBusy !== null}
+                    onClick={() => setGameConfirmModal("quit")}
+                    className={`h-7 px-2 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-45 whitespace-nowrap ${
+                      dark
+                        ? "surface-well text-rose-300 hover:bg-rose-500/20"
+                        : "surface-well text-rose-700 hover:bg-rose-500/15"
+                    }`}
+                    title="Thoát Football Manager 27 (có hộp thoại xác nhận)"
+                  >
+                    {quickSimBusy === "quit" ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <Power className="w-3 h-3" />
+                    )}
+                    <span className="hidden lg:inline">Thoát game</span>
+                  </button>
+                </div>
+              )}
+
+              {/* Quick Flow Controls: Next Date + Auto + Instant Result (Titlebar) */}
+              {isReady && !readOnlyMode && (
+                <div className="inline-flex items-center surface-well p-0.5 rounded-lg gap-0.5 mr-0.5">
+                  <button
+                    type="button"
+                    disabled={quickSimBusy !== null}
+                    onClick={async () => {
+                      setQuickSimBusy("continue");
+                      try {
+                        const res = await bridgeApi.simContinue({ force: false });
+                        if (res.ok && res.blocked) {
+                          pushToast(
+                            "FM27 đang chờ xử lý",
+                            res.waitingTitle ||
+                              res.message ||
+                              "Có mục Cần phản hồi / Họp báo / Đội hình — mở tab Auto-Sim để xử lý.",
+                            "warning"
+                          );
+                          window.setTimeout(() => void syncConnectionState(false), 450);
+                        } else if (res.ok) {
+                          pushToast("Đã bấm Qua ngày (Next Date)", res.method || "Continue", "success");
+                          window.setTimeout(() => void syncConnectionState(false), 450);
+                        } else {
+                          pushToast("Không thể Qua ngày", res.error || "FM27 đang bận hoặc có mục cần phản hồi.", "error");
+                        }
+                      } catch (e) {
+                        pushToast("Lỗi Qua ngày", e instanceof Error ? e.message : String(e), "error");
+                      } finally {
+                        setQuickSimBusy(null);
+                      }
+                    }}
+                    className="h-6 px-2 rounded-md text-[11px] font-semibold ink-primary hover:bg-[var(--bg-elevated)] inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-45 whitespace-nowrap"
+                    title="Trigger Next Date (Continue) trong FM27 ngay lập tức"
+                  >
+                    {quickSimBusy === "continue" ? (
+                      <Loader2 className="w-3 h-3 animate-spin text-accent" />
+                    ) : (
+                      <SkipForward className="w-3 h-3 text-accent" />
+                    )}
+                    <span className="hidden lg:inline">Qua ngày</span>
+                  </button>
+
+                  {/* Topbar 1-Click Auto-Pilot Button */}
+                  <button
+                    type="button"
+                    disabled={quickSimBusy !== null}
+                    onClick={(e) => void handleTopbarAutoClick(e)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      handleNavigate("autosim");
+                    }}
+                    className={`h-6 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-45 whitespace-nowrap ${
+                      autoSimStatus === "waiting_user"
+                        ? dark
+                          ? "bg-amber-500/22 text-amber-300 font-bold"
+                          : "bg-amber-500/18 text-amber-800 font-bold"
+                        : autoSimRunning
+                        ? dark
+                          ? "bg-rose-500/22 text-rose-300 hover:bg-rose-500/32 font-bold"
+                          : "bg-rose-500/16 text-rose-700 hover:bg-rose-500/24 font-bold"
+                        : dark
+                        ? "text-sky-300 hover:bg-sky-500/18"
+                        : "text-sky-700 hover:bg-sky-500/14"
+                    }`}
+                    title={
+                      autoSimStatus === "waiting_user"
+                        ? "Auto-Sim đang tạm dừng chờ bạn xử lý — bấm để mở tab Auto-Sim"
+                        : autoSimRunning
+                        ? "Auto-Sim đang chạy — bấm để Dừng ngay (Chuột phải để mở tab Auto-Sim)"
+                        : "Khởi chạy Auto-Pilot (có xác nhận trước) — Chuột phải để mở cài đặt Auto-Sim"
+                    }
+                  >
+                    {quickSimBusy === "auto" ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : autoSimStatus === "waiting_user" ? (
+                      <AlertTriangle className="w-3 h-3" />
+                    ) : autoSimRunning ? (
+                      <Square className="w-2.5 h-2.5 fill-current animate-pulse" />
+                    ) : (
+                      <Bot className="w-3 h-3" />
+                    )}
+                    <span>
+                      {autoSimStatus === "waiting_user"
+                        ? "Chờ bạn"
+                        : autoSimRunning
+                        ? "Dừng Auto"
+                        : "Auto"}
+                    </span>
+                  </button>
+
+                  {autoSimCanInstant && (
+                    <button
+                      type="button"
+                      disabled={quickSimBusy !== null}
+                      onClick={async () => {
+                        if (!armedTitlebarInstant) {
+                          setArmedTitlebarInstant(true);
+                          if (titlebarInstantTimerRef.current !== null) {
+                            window.clearTimeout(titlebarInstantTimerRef.current);
+                          }
+                          titlebarInstantTimerRef.current = window.setTimeout(() => {
+                            setArmedTitlebarInstant(false);
+                            titlebarInstantTimerRef.current = null;
+                          }, 4000);
+                          return;
+                        }
+                        if (titlebarInstantTimerRef.current !== null) {
+                          window.clearTimeout(titlebarInstantTimerRef.current);
+                          titlebarInstantTimerRef.current = null;
+                        }
+                        setArmedTitlebarInstant(false);
+                        setQuickSimBusy("instant");
+                        try {
+                          await runConfiguredInstantResult();
+                        } catch (e) {
+                          pushToast("Lỗi Đấu nhanh", e instanceof Error ? e.message : String(e), "error");
+                        } finally {
+                          setQuickSimBusy(null);
+                        }
+                      }}
+                      className={`h-6 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-45 whitespace-nowrap ${
+                        armedTitlebarInstant
+                          ? "bg-amber-500 text-slate-950 font-bold"
+                          : dark
+                          ? "text-amber-300 hover:bg-amber-500/20"
+                          : "text-amber-700 hover:bg-amber-500/15"
+                      }`}
+                      title={
+                        armedTitlebarInstant
+                          ? "Bấm thêm lần nữa để thực thi Đấu nhanh theo cấu hình Auto-Sim"
+                          : "Đấu nhanh theo cấu hình Auto-Sim của bạn (bấm 2 lần để xác nhận)"
+                      }
+                    >
+                      {quickSimBusy === "instant" ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : armedTitlebarInstant ? (
+                        <AlertTriangle className="w-3 h-3" />
+                      ) : (
+                        <FastForward className="w-3 h-3" />
+                      )}
+                      <span className="hidden xl:inline">
+                        {armedTitlebarInstant ? "Xác nhận?" : "Đấu nhanh"}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Game Save & Exit Controls (Titlebar — always require Confirmation Dialog!) */}
+              {isReady && (
+                <div className="inline-flex items-center surface-well p-0.5 rounded-lg gap-0.5 mr-0.5">
+                  <button
+                    type="button"
+                    disabled={quickSimBusy !== null || autoSimSaving}
+                    onClick={() => setGameConfirmModal("save")}
+                    className={`h-6 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-45 whitespace-nowrap ${
+                      dark
+                        ? "text-emerald-300 hover:bg-emerald-500/18"
+                        : "text-emerald-700 hover:bg-emerald-500/14"
+                    }`}
+                    title={
+                      autoSimSaving
+                        ? "FM27 đang thực hiện lưu game..."
+                        : "Lưu game FM27 (hiển thị hộp thoại xác nhận trước khi lưu)"
+                    }
+                  >
+                    {quickSimBusy === "save" || autoSimSaving ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <Save className="w-3 h-3" />
+                    )}
+                    <span className="hidden lg:inline">
+                      {autoSimSaving ? "Đang lưu..." : "Lưu"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={quickSimBusy !== null}
+                    onClick={() => setGameConfirmModal("quit")}
+                    className={`h-6 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-45 whitespace-nowrap ${
+                      dark
+                        ? "text-rose-300 hover:bg-rose-500/20"
+                        : "text-rose-700 hover:bg-rose-500/15"
+                    }`}
+                    title="Thoát Football Manager 27 (có hộp thoại xác nhận & tùy chọn Lưu trước khi thoát)"
+                  >
+                    {quickSimBusy === "quit" ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <Power className="w-3 h-3" />
+                    )}
+                    <span className="hidden xl:inline">Thoát</span>
+                  </button>
+                </div>
+              )}
+
               {/* Global 1-Click Sync Viewed Screen */}
               <button
                 type="button"
@@ -9690,7 +10873,7 @@ export default function App() {
                 })`}
               >
                 <Eye className="w-3.5 h-3.5 text-accent" />
-                <span>Đọc màn hình FM27</span>
+                <span className="hidden xl:inline">Đọc màn hình</span>
               </button>
 
               {/* Reload all data from FM27 */}
@@ -9765,6 +10948,12 @@ export default function App() {
                   autoSnapshotEnabled,
                   onToggleAutoSnapshot: setAutoSnapshotEnabled,
                 }}
+                gameConnected={isConnected}
+                gameReady={isReady}
+                fmProcessRunning={fmProcessRunning}
+                onLaunchGame={() => void handleLaunchGame()}
+                onRequestSaveGame={() => setGameConfirmModal("save")}
+                onRequestQuitGame={() => setGameConfirmModal("quit")}
               />
             </div>
 
@@ -9873,7 +11062,21 @@ export default function App() {
         )}
 
         {/* Scrollable Workspace */}
-        <main className="flex-1 overflow-y-auto px-4 py-3.5 md:px-5 md:py-3.5 select-text">
+        <div className="flex-1 flex min-h-0">
+        {(tab === "editor" || tab === "club" || tab === "manager") && (
+          <EntityBrowserPanel
+            connected={isReady}
+            dark={dark}
+            saveGuid={currentSaveGuid || undefined}
+            managedClub={status?.club ? { name: status.club.name, uid: status.club.uid } : null}
+            currentRefKey={entity?.refKey}
+            currentUid={entity?.uid}
+            onOpenRef={(refKey, kind, name, uid) => {
+              void handleOpenRef(refKey, kind, name, uid);
+            }}
+          />
+        )}
+        <main className="flex-1 min-w-0 overflow-y-auto px-4 py-3.5 md:px-5 md:py-3.5 select-text">
           <ViewErrorBoundary
             tabName={allNav.find((n) => n.id === tab)?.label || tab}
             resetKey={tab}
@@ -9967,6 +11170,11 @@ export default function App() {
                 wagePeriod={wagePeriod}
                 injuryCatalog={injuryCatalog.injuries}
                 onOpenInjuryDictionary={handleOpenInjuryDictionary}
+                fmProcessRunning={fmProcessRunning}
+                launchingGame={quickSimBusy === "launch"}
+                onLaunchGame={() => void handleLaunchGame()}
+                loadingLastSave={quickSimBusy === "load_save"}
+                onLoadLastSave={!readOnlyMode ? () => void handleLoadLastSaveQuick() : undefined}
                 dark={dark}
               />
             )}
@@ -10205,6 +11413,19 @@ export default function App() {
                   handleRestoreVaultRecords(Object.values(entityVaultMap))
                 }
                 onToggleFreezeField={handleToggleFreezeField}
+                onSetFreezeFields={handleSetFreezeFields}
+                freezeAutoEnabled={freezeAutoEnabled}
+                enforcingFreezes={enforcingFreezes}
+                onEnableFreezeAuto={() => setFreezeAutoEnabled(true)}
+                onEnforceEntityFreezes={
+                  entity
+                    ? () =>
+                        handleEnforceFreezes(false, {
+                          kind: entity.kind,
+                          uid: entity.uid,
+                        })
+                    : undefined
+                }
                 onOpenVault={() => setTab("vault")}
                 devSnapshots={currentEntityDevSnapshots}
                 onCaptureDevSnapshot={handleCaptureDevSnapshot}
@@ -10328,6 +11549,9 @@ export default function App() {
                   );
                   setBulkStudioOpen(true);
                 }}
+                positionScoutIntent={positionScoutIntent}
+                onClearPositionScoutIntent={handleClearPositionScoutIntent}
+                onReturnToTactics={handleReturnToTactics}
                 dark={dark}
               />
             )}
@@ -10362,9 +11586,11 @@ export default function App() {
                 dark={dark}
                 connected={isReady}
                 clubName={status?.club?.name}
+                onToast={pushToast}
                 squad={dashboardSquad}
                 bridgeVersion={status?.version}
                 currentGameDate={status?.gameDate}
+                saveGuid={status?.saveGuid}
                 currencySymbol={currencySymbol}
                 wagePeriod={wagePeriod}
                 customWeightProfile={activeWeightProfile}
@@ -10375,6 +11601,7 @@ export default function App() {
                 onOpenRef={(refKey, name, uid) => {
                   void handleOpenRef(refKey, "person", name, uid);
                 }}
+                onScoutForPosition={handleScoutForPosition}
                 renderAvatar={renderGameAvatar}
               />
             )}
@@ -10390,6 +11617,7 @@ export default function App() {
                 currencySymbol={currencySymbol}
                 onFetchDataHub={handleFetchDataHub}
                 onOpenEntity={handleOpenAnalyticsEntity}
+                onToast={pushToast}
                 renderAvatar={renderGameAvatar}
               />
             )}
@@ -10398,6 +11626,7 @@ export default function App() {
               <LiveMatchPanel
                 dark={dark}
                 connected={isReady}
+                readOnlyMode={readOnlyMode}
                 clubName={status?.club?.name}
                 gameDate={status?.gameDate}
                 squad={dashboardSquad}
@@ -10405,7 +11634,8 @@ export default function App() {
                 onFetchLiveMatch={handleFetchLiveMatch}
                 onHealPlayer={handleLiveMatchHeal}
                 onMaxFitnessPlayer={handleLiveMatchMaxFitness}
-                onOpenPlayer={(rk, nm) => handleOpenAnalyticsEntity(rk, nm, "person")}
+                onOpenPlayer={handleOpenPersonAnalytics}
+                onToast={pushToast}
                 renderAvatar={renderGameAvatar}
               />
             )}
@@ -10414,6 +11644,7 @@ export default function App() {
               <BargainHunterView
                 dark={dark}
                 connected={isReady}
+                readOnlyMode={readOnlyMode}
                 gameDate={status?.gameDate}
                 scanItems={scanItems}
                 bridgeVersion={status?.version}
@@ -10423,6 +11654,7 @@ export default function App() {
                 onOpenRoleWeightEditor={() => setRoleWeightModalOpen(true)}
                 onFetchBargains={handleFetchBargains}
                 onSearchExtendedDb={handleSearchExtendedDb}
+                onGlobalSearchPlayers={handleGlobalSearchPlayersForBargains}
                 onOpenEntity={handleOpenAnalyticsEntity}
                 onComparePlayers={handleCompareBargainPlayer}
                 onToast={pushToast}
@@ -10460,15 +11692,60 @@ export default function App() {
               <DynamicsView
                 dark={dark}
                 connected={isReady}
+                readOnlyMode={readOnlyMode}
                 clubName={status?.club?.name}
                 gameDate={status?.gameDate}
                 squad={dashboardSquad}
                 auditPlayers={clubAudit?.players}
                 bridgeVersion={status?.version}
                 onFetchDynamics={handleFetchDynamics}
-                onOpenEntity={(rk, nm) => handleOpenAnalyticsEntity(rk, nm, "person")}
+                onOpenEntity={handleOpenDynamicsEntity}
                 onRunQuickAction={handleQuickActionSimple}
+                onToast={pushToast}
                 renderAvatar={renderGameAvatar}
+              />
+            )}
+
+            {tab === "training" && (
+              <TrainingProView
+                dark={dark}
+                connected={isReady}
+                readOnlyMode={readOnlyMode}
+                clubName={status?.club?.name}
+                gameDate={status?.gameDate}
+                onLoadData={handleLoadTrainingPro}
+                onRunAction={handleRunTrainingProAction}
+                onOpenEntity={handleOpenPersonAnalytics}
+                onToast={pushToast}
+              />
+            )}
+
+            {tab === "intel" && (
+              <SecretIntelRadarView
+                dark={dark}
+                connected={isReady}
+                readOnlyMode={readOnlyMode}
+                currencySymbol={currencySymbol}
+                squad={secretIntelSquad}
+                onFetchRadar={handleFetchSecretIntelRadar}
+                onFetchWorkPermit={handleFetchWorkPermitIntel}
+                onFetchFixtureConditions={handleFetchFixtureConditionsIntel}
+                onRunAction={handleRunSecretIntelAction}
+                onSearchPlayers={handleSearchIntelPlayers}
+                onOpenEntity={handleOpenIntelEntity}
+                onToast={pushToast}
+              />
+            )}
+
+            {tab === "inbox" && (
+              <PortalInboxView
+                dark={dark}
+                connected={isReady}
+                readOnlyMode={readOnlyMode}
+                onLoadMessages={handleLoadPortalInbox}
+                onRespondMessage={handleRespondPortalInbox}
+                onRunInboxAction={handleRunPortalInboxAction}
+                onToast={pushToast}
               />
             )}
 
@@ -10522,26 +11799,6 @@ export default function App() {
               />
             )}
 
-            {tab === "copilot" && (
-              <AiCoPilotView
-                dark={dark}
-                connected={isReady}
-                saveGuid={currentSaveGuid}
-                clubName={status?.club?.name || ""}
-                managerName={status?.manager?.name}
-                gameDate={status?.gameDate}
-                currencySymbol={currencySymbol}
-                squad={dashboardSquad}
-                clubBalance={status?.club?.balance}
-                transferBudget={status?.club?.transferBudget}
-                wageBudget={status?.club?.wageBudget}
-                releaseClauses={cachedReleaseClauses}
-                onOpenEntity={(refKey, name, kind) => {
-                  void handleOpenRef(refKey, kind ?? "person", name);
-                }}
-                onToast={pushToast}
-              />
-            )}
 
             {tab === "sandbox" && (
               <LegendForgeSandboxView
@@ -10563,29 +11820,19 @@ export default function App() {
             )}
 
             {tab === "vault" && (
-              <VaultView
+              <PreservationView
                 records={vault}
                 actionLog={actionLog}
+                rules={freezes}
                 connected={isReady}
                 saveGuid={currentSaveGuid || undefined}
                 saveLabel={careerSaveLabel}
                 restoringIds={restoringIds}
                 restoreProgress={restoreProgress}
                 onRestoreRecords={handleRestoreVaultRecords}
-                onOpenEntity={handleOpenRef}
                 onClearRestored={handleClearRestoredVault}
                 onClearActionLog={handleClearActionLog}
                 onToast={pushToast}
-                dark={dark}
-              />
-            )}
-
-            {tab === "freeze" && (
-              <FreezeView
-                rules={freezes}
-                connected={isReady}
-                saveGuid={currentSaveGuid || undefined}
-                saveLabel={careerSaveLabel}
                 autoEnabled={freezeAutoEnabled}
                 autoPauseReason={
                   autoFreezePause.paused ? autoFreezePause.reason : null
@@ -10607,6 +11854,20 @@ export default function App() {
                 clubName={status?.club?.name}
                 onOpenEntity={handleOpenRef}
                 dark={dark}
+              />
+            )}
+
+            {tab === "autosim" && (
+              <AutoSimView
+                dark={dark}
+                connected={isReady}
+                readOnlyMode={readOnlyMode}
+                saveGuid={currentSaveGuid || undefined}
+                gameDate={status?.gameDate}
+                clubName={status?.club?.name}
+                onToast={handleQuickActionsToast}
+                onSimActivityChange={handleAutoSimActivityChange}
+                onRequestRefreshStatus={handleAutoSimRefreshStatus}
               />
             )}
 
@@ -10669,6 +11930,7 @@ export default function App() {
           </div>
           </ViewErrorBoundary>
         </main>
+        </div>
       </div>
 
       {/* Diagnostics, RAM Health, Telemetry & Bridge Log Drawer */}
@@ -10795,7 +12057,7 @@ export default function App() {
               const res = await bridgeApi.ramDirectBatch(edits);
               if (res.ok) {
                 pushToast(
-                  `⚡ ${summaryLabel} (${res.elapsedMs ?? 0}ms RAM)`,
+                  `⚡ ${summaryLabel} (${res.elapsedMs ?? 0}ms)`,
                   `Đã ghi ${res.applied} chỉ số · Bỏ qua ${res.skipped} · Fallback ${res.fallbackNeeded}`,
                   "success"
                 );
@@ -10810,7 +12072,7 @@ export default function App() {
               } else {
                 pushToast(
                   `Không thể áp dụng: ${summaryLabel}`,
-                  res.error || "Bridge từ chối ghi RAM",
+                  res.error || "Bridge từ chối ghi vào game",
                   "error"
                 );
               }
@@ -10889,6 +12151,184 @@ export default function App() {
           />
         </Suspense>
       )}
+
+      {/* Topbar Quick Auto-Pilot Launch Confirmation Dialog */}
+      <ConfirmDialog
+        open={Boolean(autoConfirmPayload)}
+        title="Khởi chạy Auto-Pilot nhanh?"
+        icon={<Bot className="w-4.5 h-4.5" />}
+        confirmLabel="Chạy Auto-Pilot ngay"
+        cancelLabel="Hủy"
+        busy={quickSimBusy === "auto"}
+        secondaryAction={{
+          label: "Mở cài đặt Auto-Sim",
+          tone: "tonal",
+          onClick: () => {
+            setAutoConfirmPayload(null);
+            handleNavigate("autosim");
+          },
+        }}
+        message={
+          autoConfirmPayload ? (
+            <div className="space-y-2.5">
+              <p>
+                Xác nhận chạy theo cấu hình Auto-Sim đã lưu gần nhất:
+              </p>
+              <div className="surface-well rounded-xl p-3 space-y-1.5 text-[12px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="ink-muted">Chế độ:</span>
+                  <span className="font-semibold ink-primary">
+                    {autoConfirmPayload.payload.mode === "holiday"
+                      ? "Go on Holiday Native"
+                      : "Auto-Pilot Thông minh"}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="ink-muted">Mục tiêu dừng:</span>
+                  <span className="font-semibold ink-primary text-right">
+                    {autoConfirmPayload.summary}
+                  </span>
+                </div>
+                {autoConfirmPayload.payload.mode !== "holiday" && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="ink-muted">Đấu nhanh (Instant Result):</span>
+                    <span
+                      className={`font-semibold ${
+                        autoConfirmPayload.payload.instantResultEnabled
+                          ? "text-emerald-400"
+                          : "ink-secondary"
+                      }`}
+                    >
+                      {autoConfirmPayload.payload.instantResultEnabled ? "Bật" : "Tắt"}
+                    </span>
+                  </div>
+                )}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="ink-muted">Auto-Save trước khi chạy:</span>
+                  <span
+                    className={`font-semibold ${
+                      autoConfirmPayload.payload.autoSaveBeforeStart
+                        ? "text-amber-400"
+                        : "ink-secondary"
+                    }`}
+                  >
+                    {autoConfirmPayload.payload.autoSaveBeforeStart
+                      ? "Bật (sẽ lưu đè file .fm)"
+                      : "Tắt (không ghi đè save)"}
+                  </span>
+                </div>
+              </div>
+              {autoConfirmPayload.payload.autoSaveBeforeStart && (
+                <div
+                  className={`rounded-xl px-3 py-2 text-[11.5px] flex items-start gap-2 ${
+                    dark
+                      ? "bg-amber-500/16 text-amber-300"
+                      : "bg-amber-500/14 text-amber-800"
+                  }`}
+                >
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <span>
+                    Lưu ý: <strong>Auto-Save Checkpoint đang BẬT</strong> — FM27 sẽ lưu đè trực tiếp file save hiện tại trước khi bắt đầu mô phỏng.
+                  </span>
+                </div>
+              )}
+            </div>
+          ) : null
+        }
+        onConfirm={() => void handleConfirmStartAutoPilot()}
+        onCancel={() => {
+          if (quickSimBusy !== "auto") setAutoConfirmPayload(null);
+        }}
+      />
+
+      {/* Save Game / Quit Game Confirmation Dialogs */}
+      <ConfirmDialog
+        open={gameConfirmModal === "save"}
+        title="Lưu game Football Manager 27?"
+        icon={<Save className="w-4.5 h-4.5" />}
+        confirmLabel="Lưu game ngay"
+        cancelLabel="Hủy"
+        busy={quickSimBusy === "save"}
+        message={
+          <div className="space-y-1.5">
+            <p>
+              Lưu tiến trình hiện tại
+              {status?.club?.name ? (
+                <>
+                  {" "}của <strong className="ink-primary">{status.club.name}</strong>
+                </>
+              ) : null}
+              {status?.gameDate ? (
+                <>
+                  {" "}(ngày <strong className="ink-primary">{formatIsoDateVi(status.gameDate)}</strong>)
+                </>
+              ) : null}{" "}
+              vào file save đang mở trong FM27?
+            </p>
+            {autoSimRunning && (
+              <p className="text-[11.5px] text-amber-400">
+                Auto-Sim đang chạy sẽ được tạm dừng an toàn trước khi lưu.
+              </p>
+            )}
+          </div>
+        }
+        onConfirm={() => void handleConfirmSaveGame()}
+        onCancel={() => {
+          if (quickSimBusy !== "save") setGameConfirmModal(null);
+        }}
+      />
+
+      <ConfirmDialog
+        open={gameConfirmModal === "quit"}
+        title="Thoát Football Manager 27?"
+        icon={<Power className="w-4.5 h-4.5" />}
+        danger
+        confirmLabel={isReady ? "Thoát không lưu" : "Thoát game"}
+        cancelLabel="Hủy"
+        busy={quickSimBusy === "quit"}
+        secondaryAction={
+          isReady
+            ? {
+                label: "Lưu & Thoát",
+                tone: "primary",
+                disabled: autoSimSaving,
+                onClick: () => void handleConfirmQuitGame(true),
+              }
+            : undefined
+        }
+        message={
+          isReady ? (
+            <div className="space-y-1.5">
+              <p>
+                Bạn có chắc muốn thoát <strong className="ink-primary">Football Manager 27</strong>{" "}
+                không? Mọi tiến trình chưa lưu
+                {status?.club?.name ? (
+                  <>
+                    {" "}của <strong className="ink-primary">{status.club.name}</strong>
+                  </>
+                ) : null}
+                {status?.gameDate ? (
+                  <>
+                    {" "}(ngày <strong className="ink-primary">{formatIsoDateVi(status.gameDate)}</strong>)
+                  </>
+                ) : null}{" "}
+                sẽ bị mất nếu thoát mà không lưu.
+              </p>
+              <p className="text-[11.5px] ink-muted">
+                Chọn <strong className="ink-primary">Lưu &amp; Thoát</strong> để FM27 tự lưu xong rồi mới đóng game an toàn.
+              </p>
+            </div>
+          ) : (
+            <p>
+              Bạn có chắc muốn đóng tiến trình <strong className="ink-primary">Football Manager 27</strong> đang chạy không?
+            </p>
+          )
+        }
+        onConfirm={() => void handleConfirmQuitGame(false)}
+        onCancel={() => {
+          if (quickSimBusy !== "quit") setGameConfirmModal(null);
+        }}
+      />
 
       {/* Interactive Dismissible Toast Stack (Bottom-Right — Zero Overlap with Radar/Theme Menu!) */}
       {toastStackEl}

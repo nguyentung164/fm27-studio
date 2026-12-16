@@ -64,7 +64,7 @@ export const LIVE_ALERT_CATEGORY_META: Record<
   release_clause: {
     label: "Phá vỡ HĐ",
     shortLabel: "Phá vỡ HĐ",
-    description: "Phát hiện mục tiêu PA cao có phí phá vỡ hợp đồng hấp dẫn trong RAM",
+    description: "Phát hiện mục tiêu PA cao có phí phá vỡ hợp đồng hấp dẫn",
   },
   injury: {
     label: "Chấn thương",

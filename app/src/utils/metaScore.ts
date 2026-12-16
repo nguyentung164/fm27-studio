@@ -27,7 +27,10 @@ export interface MetaThresholdWarning {
 
 export interface MetaScoreResult {
   metaScore: number; // 0-100
-  customScore?: number; // 0-100 when a CustomWeightProfile is active
+  customScore?: number; // 0-100 when a CustomWeightProfile matches & has real attributes
+  customEfficiencyGap?: number; // customScore - caExpectedScore
+  customVerdict?: MetaVerdict;
+  customVerdictLabel?: string;
   physicalIndex: number; // 0-100
   caExpectedScore: number; // baseline expected score from CA
   efficiencyGap: number; // metaScore - caExpectedScore
@@ -132,84 +135,89 @@ export const META_ATTR_CATEGORIES: readonly MetaAttrCategoryGroup[] = [
   },
 ];
 
-// Core FM-Arena Match-Engine Meta Weights (Outfield Baseline)
+// Core FM-Arena Match-Engine Meta Weights (Outfield Baseline — exact 0.5-step scale matching Rating Editor)
+// Calibrated to empirical FM-Arena Match Engine testing:
+// Tier 1: Pace & Acceleration (dominant); Tier 2: Jumping Reach (CB/ST #1 aerial), Stamina, Agility,
+// Balance, Anticipation, Concentration, Dribbling; Tier 3: Decisions, Composure, Work Rate, Off The Ball, Positioning, Passing.
 export const FM_ARENA_OUTFIELD_WEIGHTS: Readonly<Partial<Record<AttrKey, number>>> = {
   // Physical (Engine-proven dominant tier)
   pace: 5.0,
-  acceleration: 4.8,
-  stamina: 3.2,
-  jumpingReach: 1.8, // Upgraded to 3.0 for CB / ST
-  agility: 2.4,
-  balance: 2.0,
-  strength: 1.8,
-  naturalFitness: 0.8,
+  acceleration: 5.0,
+  stamina: 3.0,
+  jumpingReach: 2.5, // Upgraded to 4.5 for CB & 4.0 for ST, toned to 1.0 for Wingers/AMs
+  agility: 3.0,
+  balance: 2.5,
+  strength: 1.5,
+  naturalFitness: 0.5,
   // Mental
-  anticipation: 2.4,
-  workRate: 2.2,
-  concentration: 2.0,
-  decisions: 1.4,
-  composure: 1.4,
-  offTheBall: 1.2,
-  positioning: 1.2,
+  anticipation: 3.0,
+  concentration: 2.5,
+  workRate: 1.5,
+  decisions: 1.5,
+  composure: 1.5,
+  offTheBall: 1.5,
+  positioning: 1.5,
   vision: 1.0,
-  teamwork: 1.0,
-  determination: 0.8,
+  teamwork: 0.5,
+  determination: 0.5,
   // Technical
-  dribbling: 2.0,
-  passing: 1.4,
-  firstTouch: 1.2,
+  dribbling: 2.5,
+  passing: 1.5,
+  firstTouch: 1.5,
   technique: 1.0,
   finishing: 1.0,
   tackling: 1.0,
-  marking: 0.8,
-  crossing: 0.8,
-  heading: 0.8,
+  marking: 0.5,
+  crossing: 0.5,
+  heading: 0.5,
 };
 
-// Core FM-Arena Match-Engine Meta Weights (Goalkeeper)
+// Core FM-Arena Match-Engine Meta Weights (Goalkeeper — exact 0.5-step scale)
+// Calibrated to FM-Arena GK testing: Reflexes, Agility & One On Ones overwhelmingly dominate shot-stopping,
+// followed by Handling, Concentration, Positioning & Anticipation; distribution/aerial are secondary.
 export const FM_ARENA_GK_WEIGHTS: Readonly<Partial<Record<AttrKey, number>>> = {
-  reflexes: 4.8,
-  agility: 3.6,
-  aerialReach: 3.4,
-  oneOnOnes: 3.2,
-  handling: 2.6,
-  concentration: 2.2,
-  positioning: 2.2,
-  acceleration: 1.8,
-  commandOfArea: 1.6,
-  anticipation: 1.6,
-  decisions: 1.4,
-  communication: 1.2,
-  kicking: 1.2,
+  reflexes: 5.0,
+  agility: 4.5,
+  oneOnOnes: 3.5,
+  handling: 2.5,
+  concentration: 2.5,
+  positioning: 2.5,
+  anticipation: 2.0,
+  aerialReach: 2.0,
+  commandOfArea: 1.5,
+  acceleration: 1.5,
+  decisions: 1.0,
+  communication: 1.0,
+  kicking: 1.0,
   composure: 1.0,
   rushingOut: 1.0,
-  throwing: 0.8,
-  passing: 0.8,
-  firstTouch: 0.6,
+  throwing: 0.5,
+  passing: 0.5,
+  firstTouch: 0.5,
 };
 
 // Physical-only index weights
 const OUTFIELD_PHYSICAL_WEIGHTS: Readonly<Partial<Record<AttrKey, number>>> = {
   pace: 5.0,
-  acceleration: 4.8,
-  stamina: 3.2,
-  jumpingReach: 2.0,
-  agility: 2.4,
-  balance: 2.0,
-  strength: 1.8,
-  naturalFitness: 1.0,
+  acceleration: 5.0,
+  stamina: 3.0,
+  jumpingReach: 2.5,
+  agility: 3.0,
+  balance: 2.5,
+  strength: 1.5,
+  naturalFitness: 0.5,
 };
 
 const GK_PHYSICAL_WEIGHTS: Readonly<Partial<Record<AttrKey, number>>> = {
-  agility: 3.6,
-  aerialReach: 3.4,
-  acceleration: 1.8,
-  jumpingReach: 1.6,
-  balance: 1.4,
-  strength: 1.2,
-  naturalFitness: 1.0,
-  stamina: 1.0,
-  pace: 1.0,
+  agility: 4.5,
+  aerialReach: 2.5,
+  acceleration: 1.5,
+  jumpingReach: 1.5,
+  balance: 1.0,
+  strength: 1.0,
+  naturalFitness: 0.5,
+  stamina: 0.5,
+  pace: 0.5,
 };
 
 type PositionBucket = "GK" | "CB" | "FB" | "MID" | "WING_AM" | "ST" | "GENERAL";
@@ -219,58 +227,65 @@ const POSITION_TUNING_OVERRIDES: Record<
   Partial<Record<AttrKey, number>>
 > = {
   CB: {
-    jumpingReach: 3.0,
-    strength: 2.2,
-    tackling: 2.2,
+    jumpingReach: 4.5,
+    acceleration: 4.5,
+    pace: 4.0,
+    strength: 2.5,
+    tackling: 2.5,
     marking: 2.0,
-    positioning: 2.2,
-    heading: 1.8,
-    finishing: 0.2,
-    crossing: 0.2,
-    offTheBall: 0.4,
+    positioning: 2.5,
+    heading: 1.5,
+    finishing: 0,
+    crossing: 0,
+    offTheBall: 0,
     dribbling: 1.0,
   },
   FB: {
     stamina: 3.5,
-    crossing: 1.8,
-    tackling: 1.8,
-    positioning: 1.6,
-    marking: 1.4,
-    finishing: 0.4,
-    heading: 0.6,
+    crossing: 1.5,
+    tackling: 2.0,
+    positioning: 1.5,
+    marking: 1.5,
+    dribbling: 2.0,
+    finishing: 0,
+    heading: 0.5,
   },
   MID: {
-    passing: 2.4,
-    vision: 1.8,
-    firstTouch: 1.6,
-    decisions: 1.8,
-    tackling: 1.6,
-    positioning: 1.6,
-    finishing: 0.6,
-    crossing: 0.6,
+    passing: 2.5,
+    vision: 2.0,
+    firstTouch: 2.0,
+    decisions: 2.0,
+    workRate: 2.0,
+    tackling: 1.5,
+    positioning: 1.5,
+    jumpingReach: 1.5,
+    finishing: 0.5,
+    crossing: 0.5,
   },
   WING_AM: {
-    dribbling: 2.6,
+    dribbling: 3.0,
     passing: 2.0,
     offTheBall: 2.0,
-    finishing: 1.8,
-    crossing: 1.6,
-    vision: 1.6,
-    firstTouch: 1.6,
-    tackling: 0.4,
-    marking: 0.2,
+    finishing: 2.0,
+    crossing: 1.5,
+    vision: 1.5,
+    firstTouch: 2.0,
+    jumpingReach: 1.0,
+    tackling: 0,
+    marking: 0,
+    positioning: 0,
   },
   ST: {
-    jumpingReach: 3.0,
-    finishing: 2.6,
-    offTheBall: 2.4,
+    jumpingReach: 4.0,
+    finishing: 2.5,
+    offTheBall: 2.5,
     composure: 2.0,
-    heading: 1.8,
-    firstTouch: 1.6,
-    tackling: 0.2,
-    marking: 0.2,
-    positioning: 0.4,
-    crossing: 0.4,
+    heading: 1.5,
+    firstTouch: 1.5,
+    tackling: 0,
+    marking: 0,
+    positioning: 0,
+    crossing: 0,
   },
 };
 
@@ -315,33 +330,46 @@ export const BUILT_IN_WEIGHT_PROFILES: CustomWeightProfile[] = [
     id: "builtin_fm_arena_meta",
     name: "FM-Arena Meta Chuẩn",
     description:
-      "Mô hình chuẩn FM-Arena Match Engine: ưu tiên tối đa Tốc độ, Tăng tốc, Thể lực, Bật nhảy, Nhanh nhẹn và Đọc tình huống.",
+      "Mô hình chuẩn FM-Arena Match Engine (bước 0.5): ưu tiên Tốc độ, Tăng tốc, Thể lực, Phán đoán, Bật nhảy, Nhanh nhẹn, Thăng bằng & Tập trung (GK ưu tiên Phản xạ + Nhanh nhẹn + 1 đối 1).",
     positionGroup: "ALL",
+    autoRoleFilter: true,
     weights: {
       pace: 5.0,
-      acceleration: 4.8,
-      stamina: 3.2,
+      acceleration: 5.0,
+      stamina: 3.0,
       jumpingReach: 2.5,
-      agility: 2.4,
-      balance: 2.0,
-      strength: 1.8,
-      anticipation: 2.4,
-      workRate: 2.2,
-      concentration: 2.0,
+      agility: 3.0,
+      balance: 2.5,
+      strength: 1.5,
+      naturalFitness: 0.5,
+      anticipation: 3.0,
+      concentration: 2.5,
+      workRate: 1.5,
       decisions: 1.5,
       composure: 1.5,
       offTheBall: 1.5,
       positioning: 1.5,
-      dribbling: 2.0,
+      vision: 1.0,
+      teamwork: 0.5,
+      determination: 0.5,
+      dribbling: 2.5,
       passing: 1.5,
-      finishing: 1.5,
-      tackling: 1.5,
-      firstTouch: 1.0,
+      firstTouch: 1.5,
       technique: 1.0,
-      reflexes: 4.8,
-      aerialReach: 3.4,
-      oneOnOnes: 3.2,
-      handling: 2.6,
+      finishing: 1.0,
+      tackling: 1.0,
+      marking: 0.5,
+      crossing: 0.5,
+      heading: 0.5,
+      reflexes: 5.0,
+      oneOnOnes: 3.5,
+      handling: 2.5,
+      aerialReach: 2.0,
+      commandOfArea: 1.5,
+      communication: 1.0,
+      kicking: 1.0,
+      rushingOut: 1.0,
+      throwing: 0.5,
     },
     updatedAt: BUILT_IN_TIMESTAMP,
   },
@@ -349,7 +377,7 @@ export const BUILT_IN_WEIGHT_PROFILES: CustomWeightProfile[] = [
     id: "builtin_gegenpress",
     name: "Gegenpress Cường độ cao",
     description:
-      "Tối ưu pressing tầm cao toàn sân: đẩy mạnh Thể lực, Cần cù, Tốc độ, Tăng tốc, Đồng đội, Quyết liệt và Tắc bóng.",
+      "Tối ưu pressing tầm cao toàn sân: đẩy mạnh Thể lực, Cần cù, Tốc độ, Tăng tốc, Phán đoán, Đồng đội, Quyết liệt và Sweeper Keeper băng ra cắt bóng.",
     positionGroup: "ALL",
     weights: {
       pace: 4.5,
@@ -357,14 +385,14 @@ export const BUILT_IN_WEIGHT_PROFILES: CustomWeightProfile[] = [
       stamina: 5.0,
       workRate: 4.5,
       teamwork: 3.5,
-      aggression: 3.0,
+      aggression: 2.5,
       anticipation: 3.5,
       concentration: 2.5,
       agility: 2.5,
       balance: 2.0,
       strength: 2.0,
-      naturalFitness: 2.5,
-      tackling: 2.5,
+      naturalFitness: 2.0,
+      tackling: 2.0,
       positioning: 2.0,
       offTheBall: 2.5,
       decisions: 2.0,
@@ -374,7 +402,10 @@ export const BUILT_IN_WEIGHT_PROFILES: CustomWeightProfile[] = [
       reflexes: 4.5,
       rushingOut: 3.5,
       oneOnOnes: 3.5,
-      acceleration_gk: 0,
+      handling: 2.5,
+      aerialReach: 2.0,
+      commandOfArea: 2.0,
+      kicking: 2.0,
     },
     updatedAt: BUILT_IN_TIMESTAMP,
   },
@@ -382,13 +413,13 @@ export const BUILT_IN_WEIGHT_PROFILES: CustomWeightProfile[] = [
     id: "builtin_tiki_taka",
     name: "Tiki-Taka Kiểm soát",
     description:
-      "Đề cao kiểm soát bóng và phối hợp nhóm nhỏ: Chuyền bóng, Bước một, Kỹ thuật, Tầm nhìn, Quyết đoán, Bình tĩnh và Chạy chỗ.",
+      "Đề cao kiểm soát bóng và phối hợp nhóm nhỏ: Chuyền bóng, Bước một, Tầm nhìn, Kỹ thuật, Quyết đoán, Bình tĩnh, Chạy chỗ và thủ môn phát bóng chân tốt.",
     positionGroup: "ALL",
     weights: {
       passing: 5.0,
       firstTouch: 4.5,
-      technique: 4.0,
       vision: 4.5,
+      technique: 4.0,
       decisions: 4.0,
       composure: 4.0,
       anticipation: 3.5,
@@ -402,11 +433,15 @@ export const BUILT_IN_WEIGHT_PROFILES: CustomWeightProfile[] = [
       acceleration: 3.0,
       workRate: 2.5,
       concentration: 2.5,
+      positioning: 2.0,
       finishing: 2.0,
       reflexes: 4.0,
       kicking: 3.5,
+      throwing: 2.5,
       handling: 2.5,
       oneOnOnes: 2.5,
+      aerialReach: 2.0,
+      commandOfArea: 2.0,
     },
     updatedAt: BUILT_IN_TIMESTAMP,
   },
@@ -436,19 +471,16 @@ export const BUILT_IN_WEIGHT_PROFILES: CustomWeightProfile[] = [
       agility: 2.0,
       balance: 2.0,
       reflexes: 5.0,
-      aerialReach: 3.5,
       oneOnOnes: 3.5,
       handling: 3.0,
+      aerialReach: 3.0,
       commandOfArea: 2.5,
+      throwing: 2.0,
+      kicking: 2.0,
     },
     updatedAt: BUILT_IN_TIMESTAMP,
   },
 ];
-
-// Clean any accidental non-canonical keys from built-in profiles
-for (const profile of BUILT_IN_WEIGHT_PROFILES) {
-  delete profile.weights.acceleration_gk;
-}
 
 const BUILT_IN_ID_SET = new Set(BUILT_IN_WEIGHT_PROFILES.map((p) => p.id));
 
@@ -482,6 +514,75 @@ function isGoalkeeperPositionText(position?: string): boolean {
   );
 }
 
+function classifyPositionClause(normClause: string): PositionBucket | null {
+  if (!normClause) return null;
+  if (
+    /(^|[\s,/(])gk([\s,/)]|$)/i.test(normClause) ||
+    /(^|[\s,/(])tm([\s,/)]|$)/i.test(normClause) ||
+    normClause.includes("goalkeeper") ||
+    normClause.includes("thu mon")
+  ) {
+    return "GK";
+  }
+  // Center Back (check before FB so "D (RC)" / "D (LC)" / "D (C)" classify as CB)
+  if (
+    /\bdc\b/.test(normClause) ||
+    /\bcb\b/.test(normClause) ||
+    /\bd\s*\(\s*c\s*\)/.test(normClause) ||
+    /\bd\s*\([lrc]*c[lrc]*\)/.test(normClause) ||
+    /\bhv\s*\([gtp]*g[gtp]*\)/.test(normClause) ||
+    normClause.includes("trung ve") ||
+    normClause.includes("hau ve trung tam") ||
+    normClause.includes("center back") ||
+    normClause.includes("centre back")
+  ) {
+    return "CB";
+  }
+  // Fullback / Wingback (supports multi-slash FM27 strings like "D/WB/M/AM (L)", "WB/AM (R)", "HV/HVC/TV/TVTC (T)")
+  if (
+    /\b(dl|dr|wbl|wbr|fb|lb|rb)\b/.test(normClause) ||
+    /\b(d|wb)(\s*\/\s*(wb|m|am))*\s*\(\s*[lr]+\s*\)/.test(normClause) ||
+    /\bhv(c)?(\s*\/\s*(hvc|tv|tvtc))*\s*\(\s*[tp]+\s*\)/.test(normClause) ||
+    normClause.includes("hau ve canh") ||
+    normClause.includes("wing back") ||
+    normClause.includes("full back")
+  ) {
+    return "FB";
+  }
+  // Winger / Attacking Mid (check on primary clause so "AM (RLC), ST (C)" classifies as WING_AM, not ST!)
+  if (
+    /\b(aml|amr|amc|am|ml|mr|lw|rw|tvtc)\b/.test(normClause) ||
+    /\bm\s*\(\s*[lr]+\s*\)/.test(normClause) ||
+    /\btv\s*\(\s*[tp]+\s*\)/.test(normClause) ||
+    normClause.includes("chay canh") ||
+    normClause.includes("winger") ||
+    normClause.includes("tien ve cong") ||
+    normClause.includes("tien ve tan cong")
+  ) {
+    return "WING_AM";
+  }
+  // Striker / Forward
+  if (
+    /\b(st|cf|td)\b/.test(normClause) ||
+    normClause.includes("striker") ||
+    normClause.includes("tien dao") ||
+    normClause.includes("trung phong")
+  ) {
+    return "ST";
+  }
+  // Central / Defensive Mid (covers "M (C)", "M (RC)", "M (LC)", "M (RLC)", "TV (G)", "TV (TG/PG/TPG)")
+  if (
+    /\b(dm|mc|cm|cdm|tvpn)\b/.test(normClause) ||
+    /\bm\s*\(\s*[lrc]*c[lrc]*\s*\)/.test(normClause) ||
+    /\btv\s*\(\s*[gtp]*g[gtp]*\s*\)/.test(normClause) ||
+    normClause.includes("tien ve") ||
+    normClause.includes("midfield")
+  ) {
+    return "MID";
+  }
+  return null;
+}
+
 function detectPositionBucket(
   position?: string,
   isGoalkeeper?: boolean,
@@ -494,57 +595,18 @@ function detectPositionBucket(
 
   const norm = normalizeSearch(position ?? "");
   if (norm) {
-    // Striker / Forward
-    if (
-      /\bst\b/.test(norm) ||
-      /\bcf\b/.test(norm) ||
-      norm.includes("striker") ||
-      norm.includes("tien dao") ||
-      norm.includes("trung phong")
-    ) {
-      return "ST";
+    // Evaluate comma-separated clauses in order so primary position ("AM (RLC), ST (C)")
+    // takes precedence over secondary versatility instead of misclassifying wingers as target-man STs.
+    const clauses = norm
+      .split(",")
+      .map((c) => c.trim())
+      .filter(Boolean);
+    for (const clause of clauses) {
+      const hit = classifyPositionClause(clause);
+      if (hit) return hit;
     }
-    // Center Back
-    if (
-      /\bdc\b/.test(norm) ||
-      /\bcb\b/.test(norm) ||
-      /\bd\s*\(\s*c\s*\)/.test(norm) ||
-      /\bd\s*\([lrc]*c[lrc]*\)/.test(norm) ||
-      norm.includes("trung ve") ||
-      norm.includes("hau ve trung tam") ||
-      norm.includes("center back") ||
-      norm.includes("centre back")
-    ) {
-      return "CB";
-    }
-    // Fullback / Wingback
-    if (
-      /\b(dl|dr|wbl|wbr|fb|lb|rb)\b/.test(norm) ||
-      /\b(d|wb)\s*\(\s*[lr]/.test(norm) ||
-      norm.includes("hau ve canh") ||
-      norm.includes("wing back") ||
-      norm.includes("full back")
-    ) {
-      return "FB";
-    }
-    // Winger / Attacking Mid
-    if (
-      /\b(aml|amr|amc|am|ml|mr|lw|rw)\b/.test(norm) ||
-      norm.includes("chay canh") ||
-      norm.includes("winger") ||
-      norm.includes("tien ve cong")
-    ) {
-      return "WING_AM";
-    }
-    // Central / Defensive Mid
-    if (
-      /\b(dm|mc|cm|cdm)\b/.test(norm) ||
-      /\bm\s*\(\s*c\s*\)/.test(norm) ||
-      norm.includes("tien ve") ||
-      norm.includes("midfield")
-    ) {
-      return "MID";
-    }
+    const whole = classifyPositionClause(norm);
+    if (whole) return whole;
   }
 
   // Fallback GK inference if explicit flag absent and only GK-specific attrs exist
@@ -882,10 +944,138 @@ function computeWeightedScore100(
   return { score, matchedCount, totalWeight };
 }
 
+const GK_ONLY_ATTR_KEY_SET = new Set<AttrKey>(META_ATTR_CATEGORIES[3].keys);
+// Strictly outfield technical/attacking stats excluded for GKs even in GK-scoped profiles
+const STRICT_OUTFIELD_TECH_KEY_SET = new Set<AttrKey>([
+  "finishing",
+  "dribbling",
+  "crossing",
+  "marking",
+  "tackling",
+  "heading",
+  "longShots",
+  "corners",
+  "freeKickTaking",
+  "penaltyTaking",
+  "longThrows",
+  "offTheBall",
+  "flair",
+]);
+// Additional outfield-biased physical/mental stats excluded for GKs on mixed ALL profiles
+// (so outfield Gegenpress/Counter weights like aggression/workRate/stamina/balance don't tank elite GKs),
+// while user-created positionGroup="GK" profiles can explicitly tune strength/balance/bravery/jumpingReach if desired.
+const ALL_PROFILE_GK_EXCLUDED_KEY_SET = new Set<AttrKey>([
+  ...STRICT_OUTFIELD_TECH_KEY_SET,
+  "workRate",
+  "stamina",
+  "pace",
+  "aggression",
+  "balance",
+  "strength",
+  "teamwork",
+  "naturalFitness",
+  "jumpingReach",
+  "technique",
+  "vision",
+  "bravery",
+]);
+
+const ATTACKER_EXCLUDED_ALL_KEYS = new Set<AttrKey>([
+  "tackling",
+  "marking",
+  "positioning",
+]);
+const CB_EXCLUDED_ALL_KEYS = new Set<AttrKey>([
+  "finishing",
+  "crossing",
+  "offTheBall",
+]);
+
+export function matchesCustomWeightPositionGroup(
+  positionGroup: CustomWeightProfile["positionGroup"] | undefined,
+  bucket: PositionBucket,
+  position?: string
+): boolean {
+  if (!positionGroup || positionGroup === "ALL") return true;
+  if (positionGroup === "GK") return bucket === "GK";
+  if (positionGroup === "DEF") return bucket === "CB" || bucket === "FB";
+  if (positionGroup === "MID") {
+    if (bucket === "MID") return true;
+    // Allow attacking-midfield CAMs ("AM (C)" / "TVTC (G)") whose primary clause is central AM,
+    // without misclassifying fullbacks ("D (L), M (L)") or pure strikers ("ST (C), AM (C)") as MID.
+    if (bucket === "WING_AM") {
+      const firstClause = normalizeSearch((position ?? "").split(",")[0] ?? "");
+      return (
+        /\bamc\b/.test(firstClause) ||
+        /\bam\s*\([^)]*c[^)]*\)/.test(firstClause) ||
+        /\btvtc\s*\([^)]*g[^)]*\)/.test(firstClause)
+      );
+    }
+    return false;
+  }
+  if (positionGroup === "ATT") {
+    return bucket === "ST" || bucket === "WING_AM";
+  }
+  return true;
+}
+
+function filterCustomWeightsForPlayerRole(
+  weights: Partial<Record<string, number>>,
+  bucket: PositionBucket,
+  positionGroup: CustomWeightProfile["positionGroup"] | undefined,
+  applyAllRoleFilter: boolean
+): Partial<Record<string, number>> {
+  const isGk = bucket === "GK";
+  const gkExcludeSet =
+    positionGroup === "GK"
+      ? STRICT_OUTFIELD_TECH_KEY_SET
+      : ALL_PROFILE_GK_EXCLUDED_KEY_SET;
+  const filtered: Partial<Record<string, number>> = {};
+
+  for (const [rawKey, weight] of Object.entries(weights)) {
+    if (typeof weight !== "number" || !Number.isFinite(weight) || weight <= 0) {
+      continue;
+    }
+    const key = resolveCanonicalAttrKey(rawKey);
+    if (!key) continue;
+    if (!isGk && GK_ONLY_ATTR_KEY_SET.has(key)) continue;
+    if (isGk && gkExcludeSet.has(key)) continue;
+
+    let effectiveWeight = weight;
+    if (applyAllRoleFilter) {
+      // Consistently prevent ALL profiles (built-in AND duplicated/custom) from penalizing
+      // attackers on defensive stats, center backs on finishing/off-the-ball, or GKs on sprint acceleration.
+      if (isGk) {
+        if (key === "acceleration") effectiveWeight = Math.min(weight, 1.5);
+        else if (key === "agility") effectiveWeight = Math.max(weight, 3.5);
+      } else if (bucket === "ST" || bucket === "WING_AM") {
+        if (ATTACKER_EXCLUDED_ALL_KEYS.has(key)) continue;
+        if (bucket === "WING_AM" && key === "jumpingReach") {
+          effectiveWeight = Math.min(weight, 1.0);
+        }
+      } else if (bucket === "CB") {
+        if (CB_EXCLUDED_ALL_KEYS.has(key)) continue;
+      } else if (bucket === "FB") {
+        if (key === "finishing") continue;
+      }
+    }
+
+    filtered[key] = effectiveWeight;
+  }
+
+  return filtered;
+}
+
 function computeCaExpectedScore(ca: number): number {
   const safeCa = clamp(Number.isFinite(ca) ? ca : 0, 0, 200);
   if (safeCa <= 0) return 35;
-  return round1(clamp(22 + safeCa * 0.325, 15, 92));
+  // Linear baseline up to CA 165, with realistic diminishing returns above CA 165
+  // so elite CA 180-200 superstars aren't unfairly flagged as CA bloat.
+  const expected =
+    safeCa <= 165
+      ? 22 + safeCa * 0.325
+      : 22 + 165 * 0.325 + (safeCa - 165) * 0.16;
+  return round1(clamp(expected, 15, 92));
 }
 
 function estimateFallbackPhysicalIndex(ca: number, age?: number): number {
@@ -1022,23 +1212,51 @@ export function computePlayerMetaScore(
   const physWeights = isGk
     ? GK_PHYSICAL_WEIGHTS
     : bucket === "CB" || bucket === "ST"
-      ? { ...OUTFIELD_PHYSICAL_WEIGHTS, jumpingReach: 3.0 }
-      : OUTFIELD_PHYSICAL_WEIGHTS;
+      ? { ...OUTFIELD_PHYSICAL_WEIGHTS, jumpingReach: 3.5 }
+      : bucket === "WING_AM"
+        ? { ...OUTFIELD_PHYSICAL_WEIGHTS, jumpingReach: 1.0 }
+        : OUTFIELD_PHYSICAL_WEIGHTS;
   const weightedPhys = computeWeightedScore100(normalizedAttrs, physWeights);
   const physicalIndex =
     weightedPhys.matchedCount > 0
       ? round1(weightedPhys.score)
       : estimateFallbackPhysicalIndex(safeCa, input.age);
 
-  // 4. Custom Weight Profile score (0-100 when active)
+  // 4. Custom Weight Profile score (0-100 when active, positionGroup matches, AND real attrs match)
+  // Never fake customScore = metaScore when attributes are missing (e.g. CA-only list rows),
+  // and apply smart cross-line filtering consistently to ALL profiles (built-in OR duplicated).
   let customScore: number | undefined;
-  if (customProfile && customProfile.weights) {
+  let customEfficiencyGap: number | undefined;
+  let customVerdict: MetaVerdict | undefined;
+  let customVerdictLabel: string | undefined;
+  if (
+    customProfile &&
+    customProfile.weights &&
+    matchesCustomWeightPositionGroup(
+      customProfile.positionGroup,
+      bucket,
+      input.position
+    )
+  ) {
+    const applyAllRoleFilter =
+      customProfile.positionGroup === "ALL" &&
+      customProfile.autoRoleFilter !== false;
+    const roleScopedWeights = filterCustomWeightsForPlayerRole(
+      customProfile.weights,
+      bucket,
+      customProfile.positionGroup,
+      applyAllRoleFilter
+    );
     const weightedCustom = computeWeightedScore100(
       normalizedAttrs,
-      customProfile.weights
+      roleScopedWeights
     );
-    customScore =
-      weightedCustom.matchedCount > 0 ? round1(weightedCustom.score) : metaScore;
+    if (weightedCustom.matchedCount > 0) {
+      customScore = round1(weightedCustom.score);
+      customEfficiencyGap = round1(customScore - caExpectedScore);
+      customVerdict = resolveVerdict(customScore, customEfficiencyGap);
+      customVerdictLabel = VERDICT_LABELS[customVerdict];
+    }
   }
 
   // 5. Efficiency Gap & Verdict
@@ -1068,7 +1286,14 @@ export function computePlayerMetaScore(
 
   return {
     metaScore,
-    ...(customScore !== undefined ? { customScore } : {}),
+    ...(customScore !== undefined
+      ? {
+          customScore,
+          customEfficiencyGap,
+          customVerdict,
+          customVerdictLabel,
+        }
+      : {}),
     physicalIndex,
     caExpectedScore,
     efficiencyGap,

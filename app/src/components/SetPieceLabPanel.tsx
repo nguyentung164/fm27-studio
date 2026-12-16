@@ -308,7 +308,7 @@ export const SetPieceLabPanel: React.FC<SetPieceLabPanelProps> = ({
 
   const [autoAssignBusy, setAutoAssignBusy] = useState(false);
   const [autoAssignStatus, setAutoAssignStatus] = useState<{
-    tone: "ok" | "err";
+    tone: "ok" | "warn" | "err";
     text: string;
   } | null>(null);
 
@@ -476,12 +476,12 @@ export const SetPieceLabPanel: React.FC<SetPieceLabPanelProps> = ({
         setRamIntelMap((prev) => ({ ...prev, ...updates }));
         setRamStatus({
           tone: "ok",
-          text: `Đã đọc chỉ số ẩn từ RAM cho ${hits}/${targets.length} ứng viên`,
+          text: `Đã đọc chỉ số ẩn từ game cho ${hits}/${targets.length} ứng viên`,
         });
       } else {
         setRamStatus({
           tone: "err",
-          text: "RAM chưa trả về Pressure / Trận lớn cho nhóm ứng viên này.",
+          text: "Game chưa trả về Áp lực / Trận lớn cho nhóm ứng viên này.",
         });
       }
     } catch (err) {
@@ -491,7 +491,7 @@ export const SetPieceLabPanel: React.FC<SetPieceLabPanelProps> = ({
         text:
           err instanceof Error
             ? err.message
-            : "Không thể đọc Pressure / Trận lớn từ RAM.",
+            : "Không thể đọc Áp lực / Trận lớn từ game.",
       });
     } finally {
       if (mountedRef.current && ramFetchSeqRef.current === seq) {
@@ -561,7 +561,7 @@ export const SetPieceLabPanel: React.FC<SetPieceLabPanelProps> = ({
                     }`}
                   >
                     <Cpu className="w-3 h-3" />
-                    RAM Intel: {enrichedCount}
+                    Chi tiết: {enrichedCount}
                   </span>
                 )}
               </div>
@@ -581,8 +581,8 @@ export const SetPieceLabPanel: React.FC<SetPieceLabPanelProps> = ({
               onClick={() => void handleEnrichFromRam()}
               title={
                 connected
-                  ? "Đọc Pressure & Important Matches trực tiếp từ RAM FM27 cho nhóm ứng viên hàng đầu"
-                  : "Cần kết nối FM27 để đọc chỉ số ẩn từ RAM"
+                  ? "Đọc Áp lực & Trận lớn trực tiếp từ game FM27 cho nhóm ứng viên hàng đầu"
+                  : "Cần kết nối FM27 để đọc chỉ số ẩn"
               }
               className="btn-tonal h-8 px-3 rounded-xl text-[11.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
             >
@@ -593,8 +593,8 @@ export const SetPieceLabPanel: React.FC<SetPieceLabPanelProps> = ({
               )}
               <span>
                 {ramProgress
-                  ? `Đang đọc RAM (${ramProgress.done}/${ramProgress.total})...`
-                  : "Đọc Pressure/ImpM từ RAM"}
+                  ? `Đang đọc (${ramProgress.done}/${ramProgress.total})...`
+                  : "Đọc Áp lực/Trận lớn"}
               </span>
             </button>
 
@@ -620,6 +620,64 @@ export const SetPieceLabPanel: React.FC<SetPieceLabPanelProps> = ({
                 <span>Áp dụng Auto-Pick FM27</span>
               </button>
             )}
+
+            <button
+              type="button"
+              disabled={!connected || readOnlyMode || autoAssignBusy}
+              onClick={async () => {
+                setAutoAssignBusy(true);
+                setAutoAssignStatus(null);
+                try {
+                  const [r1, r2] = await Promise.all([
+                    bridgeApi.runSetPiecesSync("refresh_responsibilities"),
+                    bridgeApi.runSetPiecesSync("captain_quick_pick"),
+                  ]);
+                  if (r1.ok && r2.ok) {
+                    setAutoAssignStatus({
+                      tone: "ok",
+                      text: "Đã đồng bộ phân công Cố định & Đội trưởng trực tiếp vào FM27!",
+                    });
+                  } else if (r1.ok && !r2.ok) {
+                    setAutoAssignStatus({
+                      tone: "warn",
+                      text: `Đã đồng bộ Phân công Cố định, nhưng Quick-Pick Đội trưởng thất bại: ${
+                        r2.error || "FM27 từ chối lệnh."
+                      }`,
+                    });
+                  } else if (!r1.ok && r2.ok) {
+                    setAutoAssignStatus({
+                      tone: "warn",
+                      text: `Đã đồng bộ Quick-Pick Đội trưởng, nhưng Phân công Cố định thất bại: ${
+                        r1.error || "FM27 từ chối lệnh."
+                      }`,
+                    });
+                  } else {
+                    setAutoAssignStatus({
+                      tone: "err",
+                      text: r1.error || r2.error || "FM27 từ chối đồng bộ lúc này.",
+                    });
+                  }
+                } catch (e) {
+                  setAutoAssignStatus({
+                    tone: "err",
+                    text: e instanceof Error ? e.message : String(e),
+                  });
+                } finally {
+                  setAutoAssignBusy(false);
+                }
+              }}
+              title={
+                readOnlyMode
+                  ? "Chế độ Chỉ Đọc đang bật"
+                  : !connected
+                  ? "Cần kết nối FM27"
+                  : "Đồng bộ phân công Tình huống cố định & Quick-Pick Đội trưởng thẳng vào FM27"
+              }
+              className="btn-tonal h-8 px-3 rounded-xl text-[11.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+            >
+              <Zap className="w-3.5 h-3.5 text-accent" />
+              <span>Đồng bộ Cố định &amp; Đội trưởng</span>
+            </button>
           </div>
         </div>
 
@@ -709,6 +767,10 @@ export const SetPieceLabPanel: React.FC<SetPieceLabPanelProps> = ({
                     ? dark
                       ? "bg-emerald-500/18 text-emerald-300"
                       : "bg-emerald-500/14 text-emerald-700"
+                    : autoAssignStatus.tone === "warn"
+                    ? dark
+                      ? "bg-amber-500/18 text-amber-300"
+                      : "bg-amber-500/15 text-amber-800"
                     : dark
                     ? "bg-rose-500/18 text-rose-300"
                     : "bg-rose-500/14 text-rose-700"
@@ -969,7 +1031,7 @@ export const SetPieceLabPanel: React.FC<SetPieceLabPanelProps> = ({
                                       : "bg-emerald-500/14 text-emerald-700"
                                   }`}
                                 >
-                                  RAM
+                                  Chi tiết
                                 </span>
                               )}
                               {tacticalMeta?.injured && (

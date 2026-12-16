@@ -176,15 +176,104 @@ namespace FM27StudioBridge
             return v;
         }
 
+        private static string NormalizePositionText(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+            string decomposed = raw.Normalize(NormalizationForm.FormD);
+            var sb = new StringBuilder(decomposed.Length);
+            for (int i = 0; i < decomposed.Length; i++)
+            {
+                char ch = decomposed[i];
+                if (ch == '\u0110' || ch == '\u0111') // Đ / đ
+                {
+                    sb.Append('D');
+                    continue;
+                }
+                if (CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.NonSpacingMark)
+                    continue;
+                sb.Append(char.ToUpperInvariant(ch));
+            }
+            string text = sb.ToString();
+            // Normalize multi-word Vietnamese position phrases to canonical prefixes
+            text = text.Replace("THU MON", "GK")
+                       .Replace("HAU VE CANH", "WB")
+                       .Replace("HAU VE", "D")
+                       .Replace("TIEN VE PHONG NGU", "DM")
+                       .Replace("TIEN VE TAN CONG", "AM")
+                       .Replace("TIEN VE", "M")
+                       .Replace("TIEN DAO", "ST");
+            return text;
+        }
+
+        private static List<string> SplitPositionClauses(string text)
+        {
+            var clauses = new List<string>();
+            if (string.IsNullOrWhiteSpace(text)) return clauses;
+
+            int depth = 0;
+            int start = 0;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char ch = text[i];
+                if (ch == '(')
+                {
+                    depth++;
+                }
+                else if (ch == ')' && depth > 0)
+                {
+                    depth--;
+                    if (depth == 0)
+                    {
+                        string seg = text.Substring(start, i - start + 1).Trim(' ', '\t', ',', ';', '|', '/');
+                        if (seg.Length > 0) clauses.Add(seg);
+                        start = i + 1;
+                    }
+                }
+                else if (depth == 0 && (ch == ',' || ch == ';' || ch == '|'))
+                {
+                    string seg = text.Substring(start, i - start).Trim(' ', '\t', ',', ';', '|', '/');
+                    if (seg.Length > 0) clauses.Add(seg);
+                    start = i + 1;
+                }
+            }
+
+            if (start < text.Length)
+            {
+                string tail = text.Substring(start).Trim(' ', '\t', ',', ';', '|', '/');
+                if (tail.Length > 0) clauses.Add(tail);
+            }
+
+            return clauses;
+        }
+
+        private static string NormalizePositionSides(string rawSides)
+        {
+            if (string.IsNullOrEmpty(rawSides)) return string.Empty;
+            bool hasL = false, hasR = false, hasC = false;
+            for (int i = 0; i < rawSides.Length; i++)
+            {
+                char c = rawSides[i];
+                if (c == 'L' || c == 'T') hasL = true;
+                else if (c == 'R' || c == 'P') hasR = true;
+                else if (c == 'C' || c == 'G') hasC = true;
+            }
+            var sb = new StringBuilder(3);
+            if (hasL) sb.Append('L');
+            if (hasR) sb.Append('R');
+            if (hasC) sb.Append('C');
+            return sb.ToString();
+        }
+
         public static HashSet<string> ExtractPositionTokens(string rawPos)
         {
             var tokens = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (string.IsNullOrWhiteSpace(rawPos)) return tokens;
 
-            string[] clauses = rawPos.Split(new[] { ',', ';', '|' }, StringSplitOptions.RemoveEmptyEntries);
-            for (int i = 0; i < clauses.Length; i++)
+            string normalized = NormalizePositionText(rawPos);
+            List<string> clauses = SplitPositionClauses(normalized);
+            for (int i = 0; i < clauses.Count; i++)
             {
-                string clause = clauses[i].Trim();
+                string clause = clauses[i];
                 if (clause.Length == 0) continue;
 
                 string sides = "";
@@ -193,19 +282,20 @@ namespace FM27StudioBridge
                 int closeParen = openParen >= 0 ? clause.IndexOf(')', openParen + 1) : -1;
                 if (openParen >= 0 && closeParen > openParen)
                 {
-                    sides = clause.Substring(openParen + 1, closeParen - openParen - 1).Trim().ToUpperInvariant();
+                    sides = NormalizePositionSides(clause.Substring(openParen + 1, closeParen - openParen - 1));
                     basePart = clause.Substring(0, openParen).Trim();
                 }
 
-                string[] roles = basePart.Split(new[] { '/', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                string[] roles = basePart.Split(new[] { '/', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
                 for (int r = 0; r < roles.Length; r++)
                 {
-                    string role = roles[r].Trim().ToUpperInvariant();
+                    string role = roles[r].Trim().Trim('(', ')');
                     if (role.Length == 0) continue;
 
-                    if (role == "GK" || role == "TM") { tokens.Add("GK"); continue; }
-                    if (role == "ST" || role == "STC" || role == "SC" || role == "FC" || role == "CF") { tokens.Add("ST"); continue; }
-                    if (role == "DM" || role == "DMC") { tokens.Add("DM"); continue; }
+                    if (role == "GK" || role == "TM" || role == "GOALKEEPER") { tokens.Add("GK"); continue; }
+                    if (role == "SW" || role == "LIB" || role == "LIBERO" || role == "SWEEPER") { tokens.Add("SW"); continue; }
+                    if (role == "ST" || role == "STC" || role == "SC" || role == "FC" || role == "CF" || role == "FW" || role == "F" || role == "TD" || role == "STRIKER") { tokens.Add("ST"); continue; }
+                    if (role == "DM" || role == "DMC" || role == "CDM" || role == "TVPN") { tokens.Add("DM"); continue; }
                     if (role == "DC" || role == "CB") { tokens.Add("DC"); continue; }
                     if (role == "DL" || role == "LB") { tokens.Add("DL"); continue; }
                     if (role == "DR" || role == "RB") { tokens.Add("DR"); continue; }
@@ -218,16 +308,30 @@ namespace FM27StudioBridge
                     if (role == "AML" || role == "LW") { tokens.Add("AML"); continue; }
                     if (role == "AMR" || role == "RW") { tokens.Add("AMR"); continue; }
 
+                    // Map Vietnamese zone prefixes to canonical English prefixes
+                    if (role == "HV") role = "D";
+                    else if (role == "HVC") role = "WB";
+                    else if (role == "TV") role = "M";
+                    else if (role == "TVTC") role = "AM";
+
                     if (role == "D" || role == "WB" || role == "M" || role == "AM")
                     {
                         if (sides.Length > 0)
                         {
+                            bool addedAny = false;
                             for (int sIdx = 0; sIdx < sides.Length; sIdx++)
                             {
                                 char sc = sides[sIdx];
+                                // Wing-back only exists on Left/Right flanks (never emit invalid "WBC")
+                                if (role == "WB" && sc == 'C') continue;
                                 if (sc == 'R' || sc == 'L' || sc == 'C')
+                                {
                                     tokens.Add(role + sc);
+                                    addedAny = true;
+                                }
                             }
+                            if (!addedAny)
+                                tokens.Add(role);
                         }
                         else
                         {
@@ -253,6 +357,7 @@ namespace FM27StudioBridge
                     case "GK":
                         zones.Add("GK");
                         break;
+                    case "SW":
                     case "D":
                     case "DC":
                     case "DL":

@@ -438,16 +438,16 @@ export function SimilarPlayersModal({
   const ramTurboTooltip = result
     ? (() => {
         const parts = [
-          `RAM Turbo World Scanner · Quét toàn bộ ${result.scanned.toLocaleString("en-US")} nhân sự trực tiếp trong RAM FM27`,
+          `Quét nhanh toàn thế giới · Quét toàn bộ ${result.scanned.toLocaleString("en-US")} nhân sự trực tiếp trong game FM27`,
         ];
         const ramStr = formatScanDurationMs(ramScanMs);
         const elapsedStr = formatScanDurationMs(elapsedMs);
         if (ramStr && elapsedStr && ramStr !== elapsedStr) {
-          parts.push(`Quét RAM ${ramStr} · Tổng ${elapsedStr}`);
+          parts.push(`Quét ${ramStr} · Tổng ${elapsedStr}`);
         } else if (elapsedStr) {
           parts.push(`Hoàn tất trong ${elapsedStr}`);
         } else if (ramStr) {
-          parts.push(`Quét RAM trong ${ramStr}`);
+          parts.push(`Quét trong ${ramStr}`);
         }
         return parts.join(" — ");
       })()
@@ -829,7 +829,7 @@ export function SimilarPlayersModal({
                   >
                     <Zap className="w-3 h-3 shrink-0" />
                     <span>
-                      RAM Turbo · {result.scanned.toLocaleString("en-US")} cầu thủ
+                      Quét nhanh · {result.scanned.toLocaleString("en-US")} cầu thủ
                       {ramTurboDuration ? ` · ${ramTurboDuration}` : ""}
                     </span>
                   </span>

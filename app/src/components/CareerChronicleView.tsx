@@ -62,6 +62,7 @@ import {
 } from "../utils/shareCardPng";
 import { formatMoney, matchesQuery } from "../utils/text";
 
+import { AppSelect } from "./ui/AppSelect";
 export interface CareerChronicleViewProps {
   dark: boolean;
   connected: boolean;
@@ -1223,20 +1224,15 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                   <label className="block text-[11.5px] font-semibold ink-secondary mb-1.5">
                     Chọn cầu thủ trong đội hình ({sortedSquad.length})
                   </label>
-                  <select
+                  <AppSelect
                     value={selectedPlayerKey}
-                    onChange={(e) => setSelectedPlayerKey(e.target.value)}
+                    onChange={(v) => setSelectedPlayerKey(v)}
+                    options={sortedSquad.map((p) => ({
+                      value: p.refKey || String(p.uid),
+                      label: `${p.name} — ${p.position || "?"} (CA ${p.ca} / PA ${p.pa})`,
+                    }))}
                     className={inputCls}
-                  >
-                    {sortedSquad.map((p) => {
-                      const key = p.refKey || String(p.uid);
-                      return (
-                        <option key={key} value={key}>
-                          {p.name} — {p.position || "?"} (CA {p.ca} / PA {p.pa})
-                        </option>
-                      );
-                    })}
-                  </select>
+                  />
                 </div>
 
                 <div>
@@ -1903,19 +1899,12 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                 <label className="block text-[11.5px] font-semibold ink-secondary mb-1">
                   Hạng mục cúp
                 </label>
-                <select
+                <AppSelect
                   value={trophyTier}
-                  onChange={(e) =>
-                    setTrophyTier(e.target.value as TrophyEntry["tier"])
-                  }
+                  onChange={(v) => setTrophyTier(v as TrophyEntry["tier"])}
+                  options={TROPHY_TIERS.map((t) => ({ value: t.tier, label: t.label }))}
                   className={inputCls}
-                >
-                  {TROPHY_TIERS.map((t) => (
-                    <option key={t.tier} value={t.tier}>
-                      {t.label}
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
 
               <div className="md:col-span-3">
@@ -2094,19 +2083,12 @@ export const CareerChronicleView: React.FC<CareerChronicleViewProps> = ({
                 <label className="block text-[11.5px] font-semibold ink-secondary mb-1">
                   Chuyên mục
                 </label>
-                <select
+                <AppSelect
                   value={diaryCategory}
-                  onChange={(e) =>
-                    setDiaryCategory(e.target.value as SaveDiaryEntry["category"])
-                  }
+                  onChange={(v) => setDiaryCategory(v as SaveDiaryEntry["category"])}
+                  options={DIARY_CATEGORIES.map((c) => ({ value: c.id, label: c.label }))}
                   className={inputCls}
-                >
-                  {DIARY_CATEGORIES.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
 
               <div className="md:col-span-3">

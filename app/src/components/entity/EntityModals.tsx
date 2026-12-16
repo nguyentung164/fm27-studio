@@ -1215,7 +1215,7 @@ export const EntityModals: React.FC<EntityModalsProps> = ({
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-accent">
-                  Native Event FM27
+                  Sự kiện gốc FM27
                 </div>
                 <h2 className="text-[17px] font-bold ink-primary truncate mt-0.5">
                   Đổi biệt danh

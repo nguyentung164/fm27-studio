@@ -73,7 +73,7 @@ export const LegendForgeSandboxView: React.FC<LegendForgeSandboxViewProps> = ({
             </div>
             <p className="text-[11.5px] ink-secondary truncate">
               {activeTab === "legend_forge"
-                ? "Tái sinh huyền thoại bóng đá với bộ chỉ số chuẩn mẫu & ghi trực tiếp vào RAM"
+                ? "Tái sinh huyền thoại bóng đá với bộ chỉ số chuẩn mẫu & ghi trực tiếp vào game"
                 : "Nâng cấp đồng loạt hạ tầng CLB quốc nội & theo dõi mốc phát triển qua từng mùa giải"}
             </p>
           </div>

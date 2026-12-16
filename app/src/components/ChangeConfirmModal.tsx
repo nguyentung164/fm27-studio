@@ -1273,7 +1273,7 @@ export const ChangeConfirmModal: React.FC<ChangeConfirmModalProps> = ({
               ) : (
                 <span className="text-[11.5px] ink-muted tabular-nums truncate">
                   {phase === "running"
-                    ? `Đang đồng bộ trực tiếp vào RAM FM27 (${progressSummary.completed}/${progressSummary.total})...`
+                    ? `Đang đồng bộ trực tiếp vào game FM27 (${progressSummary.completed}/${progressSummary.total})...`
                     : rollingBack
                     ? "Đang hoàn tác các mục đã ghi về giá trị trước đó..."
                     : phase === "done"

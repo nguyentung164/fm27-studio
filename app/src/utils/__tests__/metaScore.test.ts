@@ -555,4 +555,400 @@ describe("FM-Arena Meta Score Engine (metaScore.ts)", () => {
       expect(darkCls).not.toBe(lightCls);
     }
   });
+
+  it("does not pollute customScore with GK weights on 47-attr FM27 RAM outfield players or outfield weights on GKs", () => {
+    const builtInMeta = BUILT_IN_WEIGHT_PROFILES[0];
+    // Full 47-attr FM27 RAM payload: elite CA 196 striker inevitably has 1..3 in GK attrs
+    const seskoRam = computePlayerMetaScore(
+      {
+        ca: 196,
+        pa: 198,
+        age: 24,
+        position: "ST (C)",
+        isGoalkeeper: false,
+        attrs: {
+          pace: 18,
+          acceleration: 17,
+          stamina: 16,
+          jumpingReach: 18,
+          agility: 16,
+          balance: 16,
+          strength: 17,
+          naturalFitness: 16,
+          anticipation: 17,
+          workRate: 16,
+          concentration: 15,
+          decisions: 16,
+          composure: 17,
+          offTheBall: 18,
+          positioning: 8,
+          vision: 14,
+          teamwork: 15,
+          determination: 16,
+          dribbling: 16,
+          passing: 14,
+          firstTouch: 16,
+          technique: 16,
+          finishing: 18,
+          tackling: 6,
+          marking: 5,
+          crossing: 11,
+          heading: 17,
+          // GK attributes present on every FM27 RAM player
+          reflexes: 2,
+          aerialReach: 2,
+          oneOnOnes: 2,
+          handling: 2,
+          commandOfArea: 2,
+          communication: 2,
+          kicking: 2,
+          throwing: 2,
+          rushingOut: 2,
+          eccentricity: 2,
+          punching: 2,
+        },
+      },
+      builtInMeta
+    );
+
+    expect(seskoRam.metaScore).toBeGreaterThanOrEqual(80);
+    // Previously dragged down to ~61 by GK weights (14.0 weight at value 2)!
+    expect(seskoRam.customScore).toBeGreaterThanOrEqual(78);
+    expect(seskoRam.verdict).not.toBe("ca_bloat");
+
+    // Full 47-attr FM27 RAM payload for elite CA 183 goalkeeper
+    const lammensRam = computePlayerMetaScore(
+      {
+        ca: 183,
+        pa: 188,
+        age: 25,
+        position: "GK",
+        isGoalkeeper: true,
+        attrs: {
+          reflexes: 18,
+          agility: 17,
+          aerialReach: 17,
+          oneOnOnes: 17,
+          handling: 17,
+          concentration: 16,
+          positioning: 16,
+          acceleration: 14,
+          commandOfArea: 16,
+          anticipation: 16,
+          decisions: 15,
+          communication: 15,
+          kicking: 15,
+          composure: 15,
+          rushingOut: 14,
+          throwing: 15,
+          passing: 14,
+          firstTouch: 14,
+          jumpingReach: 16,
+          balance: 15,
+          strength: 15,
+          // Outfield attributes present on every FM27 RAM goalkeeper
+          pace: 9,
+          stamina: 10,
+          workRate: 10,
+          offTheBall: 2,
+          dribbling: 3,
+          finishing: 2,
+          tackling: 2,
+        },
+      },
+      builtInMeta
+    );
+
+    expect(lammensRam.metaScore).toBeGreaterThanOrEqual(80);
+    // Previously dragged down to ~64 by outfield weights!
+    expect(lammensRam.customScore).toBeGreaterThanOrEqual(79);
+    expect(lammensRam.verdict).not.toBe("ca_bloat");
+  });
+
+  it("keeps all 4 built-in profiles strictly on 0.5-step weights with complete GK coverage", () => {
+    for (const profile of BUILT_IN_WEIGHT_PROFILES) {
+      for (const [key, weight] of Object.entries(profile.weights)) {
+        expect(weight, `${profile.id}.${key}`).toBeGreaterThan(0);
+        expect(weight, `${profile.id}.${key}`).toBeLessThanOrEqual(5);
+        expect(
+          Math.round(weight * 2) / 2,
+          `${profile.id}.${key} must be 0.5 step`
+        ).toBe(weight);
+      }
+      // Every ALL built-in profile must score core GK shot-stopping stats
+      expect(profile.weights.reflexes).toBeGreaterThanOrEqual(4.0);
+      expect(profile.weights.handling).toBeGreaterThanOrEqual(2.5);
+      expect(profile.weights.oneOnOnes).toBeGreaterThanOrEqual(2.5);
+      expect(profile.weights.aerialReach).toBeGreaterThanOrEqual(2.0);
+    }
+  });
+
+  it("honors customProfile.positionGroup and protects hybrid AM/ST + GK players from cross-line distortion", () => {
+    const attOnlyProfile: CustomWeightProfile = {
+      id: "custom_att_only",
+      name: "ATT Specialized",
+      positionGroup: "ATT",
+      weights: { finishing: 5.0, offTheBall: 5.0, pace: 5.0 },
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+
+    const mbeumoInput = {
+      ca: 194,
+      age: 27,
+      position: "AM (RLC), ST (C)",
+      isGoalkeeper: false,
+      attrs: {
+        pace: 18,
+        acceleration: 18,
+        stamina: 17,
+        jumpingReach: 6,
+        agility: 17,
+        balance: 17,
+        strength: 11,
+        anticipation: 17,
+        workRate: 15,
+        concentration: 11,
+        decisions: 12,
+        composure: 18,
+        offTheBall: 18,
+        positioning: 5,
+        teamwork: 12,
+        aggression: 12,
+        dribbling: 19,
+        passing: 17,
+        finishing: 18,
+        tackling: 4,
+        marking: 4,
+        firstTouch: 19,
+        technique: 19,
+        reflexes: 1,
+        aerialReach: 3,
+        oneOnOnes: 3,
+        handling: 2,
+      },
+    };
+
+    const cbInput = {
+      ca: 184,
+      age: 20,
+      position: "D (C)",
+      isGoalkeeper: false,
+      attrs: {
+        pace: 19,
+        acceleration: 15,
+        stamina: 14,
+        jumpingReach: 18,
+        agility: 14,
+        balance: 15,
+        strength: 17,
+        anticipation: 17,
+        workRate: 14,
+        concentration: 16,
+        decisions: 16,
+        composure: 18,
+        offTheBall: 7,
+        positioning: 17,
+        teamwork: 14,
+        aggression: 17,
+        dribbling: 11,
+        passing: 16,
+        finishing: 5,
+        tackling: 18,
+        marking: 18,
+        firstTouch: 14,
+        technique: 13,
+      },
+    };
+
+    // ATT-only custom profile applies to Mbeumo (AM/ST) but NOT to CB!
+    const mbeumoAtt = computePlayerMetaScore(mbeumoInput, attOnlyProfile);
+    const cbWithAtt = computePlayerMetaScore(cbInput, attOnlyProfile);
+    expect(mbeumoAtt.customScore).toBe(90);
+    expect(cbWithAtt.customScore).toBeUndefined();
+
+    // Hybrid winger/AM (AM (RLC), ST (C)) must NOT be misclassified as target-man ST -> no ca_bloat!
+    expect(mbeumoAtt.verdict).not.toBe("ca_bloat");
+    expect(mbeumoAtt.thresholdWarnings.some((w) => w.key === "jumpingReach")).toBe(false);
+
+    // Built-in Gegenpress & Counter Attack must NOT tank attackers with tackling/positioning or CBs with finishing
+    const gegenpress = BUILT_IN_WEIGHT_PROFILES.find((p) => p.id === "builtin_gegenpress")!;
+    const counter = BUILT_IN_WEIGHT_PROFILES.find((p) => p.id === "builtin_counter_attack")!;
+    expect(mbeumoAtt.metaScore).toBeGreaterThanOrEqual(81);
+    expect(computePlayerMetaScore(mbeumoInput, gegenpress).customScore!).toBeGreaterThanOrEqual(78);
+    expect(computePlayerMetaScore(mbeumoInput, counter).customScore!).toBeGreaterThanOrEqual(80);
+    expect(computePlayerMetaScore(cbInput, counter).customScore!).toBeGreaterThanOrEqual(80);
+  });
+
+  it("handles opposite-role-only ALL profiles, GK-specific custom weights, and multi-slash/Vietnamese positions accurately", () => {
+    const eliteGkAttrs = {
+      reflexes: 18,
+      agility: 17,
+      aerialReach: 17,
+      oneOnOnes: 17,
+      handling: 17,
+      concentration: 16,
+      positioning: 16,
+      bravery: 18,
+      strength: 16,
+      jumpingReach: 16,
+      // Outfield technical attributes are naturally 1..2 on a GK
+      finishing: 1,
+      dribbling: 2,
+    };
+
+    // 1. An ALL custom profile containing ONLY outfield technical weights must leave customScore undefined for GKs
+    // (views fall back cleanly to positional metaScore rather than scoring a GK ~10/100 on finishing & dribbling!)
+    const outfieldOnlyAllProfile: CustomWeightProfile = {
+      id: "custom_outfield_only_all",
+      name: "Finisher Only",
+      positionGroup: "ALL",
+      weights: { finishing: 5.0, dribbling: 5.0 },
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const gkWithOutfieldAll = computePlayerMetaScore(
+      { ca: 175, position: "GK", isGoalkeeper: true, attrs: eliteGkAttrs },
+      outfieldOnlyAllProfile
+    );
+    expect(gkWithOutfieldAll.customScore).toBeUndefined();
+    expect(gkWithOutfieldAll.metaScore).toBeGreaterThanOrEqual(80);
+
+    // 1b. CA-only input without real attributes must NEVER fake customScore = metaScore
+    const caOnlyRes = computePlayerMetaScore(
+      { ca: 155, pa: 170, age: 23, position: "ST (C)" },
+      BUILT_IN_WEIGHT_PROFILES[1]
+    );
+    expect(caOnlyRes.isEstimated).toBe(true);
+    expect(caOnlyRes.customScore).toBeUndefined();
+
+    // 1c. Duplicating a built-in ALL profile (new non-builtin ID) MUST preserve identical scores (no cross-line cliff!)
+    // and compute customVerdict from customScore (so a technical maestro under Tiki-Taka is not painted red ca_bloat).
+    const counterBuiltIn = BUILT_IN_WEIGHT_PROFILES.find(
+      (p) => p.id === "builtin_counter_attack"
+    )!;
+    const counterClone: CustomWeightProfile = {
+      ...counterBuiltIn,
+      id: "role_weight_clone_counter",
+      name: `${counterBuiltIn.name} (Bản sao)`,
+    };
+    const strikerSample = {
+      ca: 185,
+      position: "ST (C)",
+      attrs: {
+        pace: 18,
+        acceleration: 18,
+        jumpingReach: 17,
+        stamina: 16,
+        anticipation: 17,
+        concentration: 16,
+        offTheBall: 18,
+        finishing: 18,
+        composure: 17,
+        tackling: 4,
+        marking: 3,
+        positioning: 5,
+      },
+    };
+    expect(computePlayerMetaScore(strikerSample, counterClone).customScore).toBe(
+      computePlayerMetaScore(strikerSample, counterBuiltIn).customScore
+    );
+
+    const tikiBuiltIn = BUILT_IN_WEIGHT_PROFILES.find(
+      (p) => p.id === "builtin_tiki_taka"
+    )!;
+    const slowMaestroRes = computePlayerMetaScore(
+      {
+        ca: 160,
+        position: "M (C)",
+        attrs: {
+          pace: 10,
+          acceleration: 10,
+          stamina: 12,
+          agility: 14,
+          balance: 14,
+          anticipation: 17,
+          concentration: 15,
+          workRate: 13,
+          decisions: 18,
+          composure: 18,
+          offTheBall: 16,
+          positioning: 14,
+          vision: 19,
+          teamwork: 17,
+          passing: 19,
+          firstTouch: 19,
+          technique: 19,
+          dribbling: 16,
+        },
+      },
+      tikiBuiltIn
+    );
+    expect(slowMaestroRes.customScore!).toBeGreaterThanOrEqual(80);
+    expect(slowMaestroRes.customVerdict).not.toBe("ca_bloat");
+
+    // 2. An explicit positionGroup="GK" custom profile MUST keep GK physical/mental choices (bravery, strength, jumpingReach)
+    // while still excluding strict outfield technical keys (finishing, dribbling).
+    const gkExplicitProfile: CustomWeightProfile = {
+      id: "custom_gk_physical",
+      name: "Sweeper Brave GK",
+      positionGroup: "GK",
+      weights: { bravery: 5.0, strength: 5.0, finishing: 5.0 },
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const gkExplicitRes = computePlayerMetaScore(
+      { ca: 175, position: "GK", isGoalkeeper: true, attrs: eliteGkAttrs },
+      gkExplicitProfile
+    );
+    // Weighted avg of bravery(18)*5 + strength(16)*5 = 17 => 85.0 (finishing=1 stripped)
+    expect(gkExplicitRes.customScore).toBe(85);
+
+    // 3. Multi-slash fullbacks ("D/WB/M/AM (L)" and Vietnamese "HV/HVC/TV/TVTC (T)") match DEF, not ATT,
+    // and versatile midfielders ("M (RC)", "M (RLC)", "TV (TG)") + "AM (C)" / "TVTC (G)" match MID.
+    const defProfile: CustomWeightProfile = {
+      id: "custom_def_check",
+      name: "DEF Only",
+      positionGroup: "DEF",
+      weights: { pace: 5.0, tackling: 5.0 },
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const midProfile: CustomWeightProfile = {
+      id: "custom_mid_check",
+      name: "MID Only",
+      positionGroup: "MID",
+      weights: { passing: 5.0, vision: 5.0 },
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const genericAttrs = {
+      pace: 16,
+      acceleration: 16,
+      stamina: 16,
+      tackling: 16,
+      passing: 16,
+      vision: 16,
+      anticipation: 15,
+      concentration: 15,
+      workRate: 15,
+    };
+
+    expect(
+      computePlayerMetaScore({ ca: 160, position: "D/WB/M/AM (L)", attrs: genericAttrs }, defProfile).customScore
+    ).toBe(80);
+    expect(
+      computePlayerMetaScore({ ca: 160, position: "HV/HVC/TV/TVTC (T)", attrs: genericAttrs }, defProfile).customScore
+    ).toBe(80);
+    expect(
+      computePlayerMetaScore({ ca: 160, position: "M (RC)", attrs: genericAttrs }, midProfile).customScore
+    ).toBe(80);
+    expect(
+      computePlayerMetaScore({ ca: 160, position: "M (RLC)", attrs: genericAttrs }, midProfile).customScore
+    ).toBe(80);
+    expect(
+      computePlayerMetaScore({ ca: 160, position: "TV (TG)", attrs: genericAttrs }, midProfile).customScore
+    ).toBe(80);
+    expect(
+      computePlayerMetaScore({ ca: 160, position: "AM (C)", attrs: genericAttrs }, midProfile).customScore
+    ).toBe(80);
+    expect(
+      computePlayerMetaScore({ ca: 160, position: "TVTC (G)", attrs: genericAttrs }, midProfile).customScore
+    ).toBe(80);
+  });
 });

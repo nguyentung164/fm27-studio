@@ -622,7 +622,7 @@ export function usePresetsAndTemplates(
           const live = depsRef.current;
           if (res.ok) {
             live.pushToast(
-              `⚡ Áp dụng mẫu "${tpl.name}" (${res.elapsedMs ?? 0}ms RAM)`,
+              `⚡ Áp dụng mẫu "${tpl.name}" (${res.elapsedMs ?? 0}ms)`,
               `Đã ghi ${res.applied} chỉ số · Bỏ qua ${res.skipped} · Fallback ${res.fallbackNeeded}`,
               "success"
             );
@@ -638,7 +638,7 @@ export function usePresetsAndTemplates(
               response: res,
             };
           }
-          const errMsg = res.error || "Bridge từ chối ghi RAM";
+          const errMsg = res.error || "Bridge từ chối ghi vào game";
           live.pushToast(`Không thể áp dụng: ${tpl.name}`, errMsg, "error");
           return { ok: false, error: errMsg, response: res };
         } catch (e) {

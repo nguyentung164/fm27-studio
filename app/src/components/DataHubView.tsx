@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import type { RamDirectBatchEdit, SquadPlayer } from "../types";
 import { bridgeApi } from "../api";
+import { MatchAnalyticsMapsPanel } from "./MatchAnalyticsMapsPanel";
 import { ClubCrest, GameAvatar } from "./GameAvatar";
 import { CustomScatterLab } from "./charts/CustomScatterLab";
 import {
@@ -60,6 +61,11 @@ export interface DataHubViewProps {
   currencySymbol?: string;
   onFetchDataHub: (force?: boolean) => Promise<DataHubResponse | null>;
   onOpenEntity: (refKey: string, name: string, kind?: "person" | "club") => void;
+  onToast?: (
+    title: string,
+    detail?: string,
+    tone?: "success" | "error" | "info" | "warning"
+  ) => void;
   renderAvatar?: (
     uid: number,
     name: string,
@@ -69,7 +75,7 @@ export interface DataHubViewProps {
 
 type ShotFilterMode = "all" | "for" | "against" | "goals";
 type LineFilterMode = "ALL" | TacticalLine;
-type LocalDataHubSubTab = DataHubSubTab | "custom_scatter";
+type LocalDataHubSubTab = DataHubSubTab | "custom_scatter" | "match_maps";
 
 const SUB_TABS: Array<{
   id: LocalDataHubSubTab;
@@ -78,6 +84,12 @@ const SUB_TABS: Array<{
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: "xg_table", label: "Bảng xG Giải đấu", shortLabel: "Bảng xG", icon: Trophy },
+  {
+    id: "match_maps",
+    label: "Bản đồ Trận đấu Pro",
+    shortLabel: "Bản đồ Pro",
+    icon: Flame,
+  },
   {
     id: "player_metrics",
     label: "Hiệu suất Cầu thủ (xG / xA)",
@@ -205,6 +217,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
   currencySymbol,
   onFetchDataHub,
   onOpenEntity,
+  onToast,
   renderAvatar,
 }) => {
   const [subTab, setSubTab] = useState<LocalDataHubSubTab>("xg_table");
@@ -326,6 +339,15 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
 
   // Sub-tab 4 interactive state
   const [selectedPassNodeId, setSelectedPassNodeId] = useState<string | null>(null);
+
+  const handleLoadMatchMaps = useCallback(
+    (side?: "auto" | "home" | "away") => bridgeApi.getMatchAnalyticsMaps(side),
+    []
+  );
+  const handleOpenMatchMapPerson = useCallback(
+    (refKey: string, name: string) => onOpenEntity(refKey, name, "person"),
+    [onOpenEntity]
+  );
 
   const loadDataHub = useCallback(async (force = false) => {
     if (!connected) {
@@ -494,9 +516,9 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
       setBoostMsg(
         res.ok && res.applied > 0
           ? mode === "underperformers"
-            ? `Đã nâng Dứt điểm ≥16, Bình tĩnh ≥16 & Tinh thần Max cho ${writtenCount} cầu thủ qua RAM!`
-            : `Đã kéo Sharpness 100% & Morale Max cho ${writtenCount} cầu thủ qua RAM!`
-          : res.error || "RAM Turbo chưa sẵn sàng hoặc đang ở chế độ Chỉ đọc."
+            ? `Đã nâng Dứt điểm ≥16, Bình tĩnh ≥16 & Tinh thần Max cho ${writtenCount} cầu thủ!`
+            : `Đã kéo Sharpness 100% & Morale Max cho ${writtenCount} cầu thủ!`
+          : res.error || "Chế độ ghi nhanh chưa sẵn sàng hoặc đang ở chế độ Chỉ đọc."
       );
     } catch (e) {
       setBoostMsg(e instanceof Error ? e.message : String(e));
@@ -1445,7 +1467,7 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
             <div className="surface-card rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-[11px] font-bold uppercase tracking-wider ink-muted mr-1">
-                  Can thiệp hiệu suất (RAM):
+                  Can thiệp hiệu suất:
                 </span>
                 <button
                   type="button"
@@ -2914,6 +2936,17 @@ export const DataHubView: React.FC<DataHubViewProps> = ({
             onOpenPlayer={(refKey, name) => onOpenEntity(refKey, name, "person")}
           />
         </div>
+      )}
+
+      {/* ==================== SUB-TAB 6: BẢN ĐỒ TRẬN ĐẤU PRO (LIVE FM27 MAPS) ==================== */}
+      {subTab === "match_maps" && (
+        <MatchAnalyticsMapsPanel
+          dark={dark}
+          connected={connected}
+          onLoadMaps={handleLoadMatchMaps}
+          onOpenEntity={handleOpenMatchMapPerson}
+          onToast={onToast}
+        />
       )}
     </div>
   );

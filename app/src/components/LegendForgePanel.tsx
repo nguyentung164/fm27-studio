@@ -40,6 +40,7 @@ import {
   type LegendPositionGroup,
 } from "../utils/legendForge";
 
+import { AppSelect } from "./ui/AppSelect";
 export interface LegendForgePanelProps {
   dark: boolean;
   connected: boolean;
@@ -474,7 +475,7 @@ export const LegendForgePanel: React.FC<LegendForgePanelProps> = ({
       );
 
       if (edits.length === 0) {
-        throw new Error("Không tạo được danh sách chỉ số RAM hợp lệ cho mục tiêu này.");
+        throw new Error("Không tạo được danh sách chỉ số hợp lệ cho mục tiêu này.");
       }
 
       const batchRes = await bridgeApi.ramDirectBatch(edits);
@@ -554,7 +555,7 @@ export const LegendForgePanel: React.FC<LegendForgePanelProps> = ({
       if (outcome.ok) {
         onToast?.(
           `Đã đúc ${selectedBlueprint.name}`,
-          `Ghi ${outcome.written}/${outcome.total} chỉ số RAM lên ${target.name} (${outcome.elapsedMs}ms)${
+          `Ghi ${outcome.written}/${outcome.total} chỉ số lên ${target.name} (${outcome.elapsedMs}ms)${
             languagesAdded > 0 ? ` · +${languagesAdded} ngôn ngữ` : ""
           }`,
           outcome.fallbackNeeded > 0 ? "warning" : "success"
@@ -563,7 +564,7 @@ export const LegendForgePanel: React.FC<LegendForgePanelProps> = ({
       } else {
         onToast?.(
           "Đúc Huyền thoại thất bại",
-          outcome.error || "FM27 Bridge từ chối ghi batch RAM.",
+          outcome.error || "FM27 Bridge từ chối ghi dữ liệu vào game.",
           "error"
         );
       }
@@ -583,7 +584,7 @@ export const LegendForgePanel: React.FC<LegendForgePanelProps> = ({
         languagesAttempted: 0,
         error: msg,
       });
-      onToast?.("Lỗi ghi RAM Xưởng Đúc", msg, "error");
+      onToast?.("Lỗi ghi dữ liệu Xưởng Đúc", msg, "error");
     } finally {
       setApplying(false);
     }
@@ -606,11 +607,11 @@ export const LegendForgePanel: React.FC<LegendForgePanelProps> = ({
                 Xưởng Đúc Huyền thoại &amp; Thần đồng
               </h2>
               <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10.5px] font-bold">
-                10 Bản thiết kế · RAM Trực tiếp
+                10 Bản thiết kế · Ghi trực tiếp
               </span>
             </div>
             <p className="text-[12px] ink-secondary mt-0.5">
-              Chọn mẫu huyền thoại bóng đá, tinh chỉnh tỷ lệ 60%–100% và ghi thẳng chỉ số vào RAM cho bất kỳ cầu thủ nào trong save.
+              Chọn mẫu huyền thoại bóng đá, tinh chỉnh tỷ lệ 60%–100% và ghi thẳng chỉ số vào game cho bất kỳ cầu thủ nào trong save.
             </p>
           </div>
         </div>
@@ -628,7 +629,7 @@ export const LegendForgePanel: React.FC<LegendForgePanelProps> = ({
             }`}
           >
             <Zap className="w-3.5 h-3.5" />
-            {connected ? "RAM Bridge Sẵn sàng" : "Chưa kết nối Bridge"}
+            {connected ? "Bridge sẵn sàng" : "Chưa kết nối Bridge"}
           </span>
           {readOnlyMode && (
             <span
@@ -800,28 +801,25 @@ export const LegendForgePanel: React.FC<LegendForgePanelProps> = ({
 
             {pickerTab === "squad" ? (
               <div className="space-y-2">
-                <select
+                <AppSelect
                   aria-label="Chọn cầu thủ trong đội hình"
                   value={
                     target && squad.some((p) => p.refKey === target.refKey)
                       ? target.refKey
                       : ""
                   }
-                  onChange={(e) => handleSelectSquadPlayer(e.target.value)}
-                  className="w-full h-10 px-3 rounded-xl surface-well ink-primary text-[12.5px] font-medium outline-none cursor-pointer"
-                >
-                  <option value="" disabled>
-                    {squad.length > 0
+                  onChange={(v) => handleSelectSquadPlayer(v)}
+                  placeholder={
+                    squad.length > 0
                       ? "— Chọn cầu thủ từ đội hình hiện tại —"
-                      : "— Chưa tải danh sách đội hình —"}
-                  </option>
-                  {squad.map((p) => (
-                    <option key={p.refKey} value={p.refKey}>
-                      {p.name} · {p.position || "?"} · {p.age ? `${p.age}t · ` : ""}
-                      CA {p.ca} / PA {p.pa}
-                    </option>
-                  ))}
-                </select>
+                      : "— Chưa tải danh sách đội hình —"
+                  }
+                  options={squad.map((p) => ({
+                    value: p.refKey,
+                    label: `${p.name} · ${p.position || "?"} · ${p.age ? `${p.age}t · ` : ""}CA ${p.ca} / PA ${p.pa}`,
+                  }))}
+                  className="w-full h-10 px-3 rounded-xl surface-well ink-primary text-[12.5px] font-medium outline-none"
+                />
               </div>
             ) : (
               <div className="space-y-2">
@@ -926,7 +924,7 @@ export const LegendForgePanel: React.FC<LegendForgePanelProps> = ({
                     {readingSnapshot && (
                       <span className="inline-flex items-center gap-1 text-[10.5px] text-accent">
                         <Loader2 className="w-3 h-3 animate-spin" />
-                        Đang đọc RAM...
+                        Đang đọc...
                       </span>
                     )}
                   </div>
@@ -1104,7 +1102,7 @@ export const LegendForgePanel: React.FC<LegendForgePanelProps> = ({
                     Ghi luôn chỉ số ẩn đỉnh cao (Pro/Con/ImpM/InjP thấp)
                   </span>
                   <span className="text-[10.5px] ink-muted">
-                    +{preview.hiddenCount} chỉ số tính cách &amp; ẩn trực tiếp vào RAM
+                    +{preview.hiddenCount} chỉ số tính cách &amp; ẩn trực tiếp vào game
                   </span>
                 </div>
               </label>
@@ -1125,7 +1123,7 @@ export const LegendForgePanel: React.FC<LegendForgePanelProps> = ({
                 <div className="min-w-0">
                   <span className="text-[12px] font-semibold ink-primary flex items-center gap-1.5">
                     <Globe className="w-3.5 h-3.5 text-accent shrink-0" />
-                    Thêm ngôn ngữ gợi ý (RAM)
+                    Thêm ngôn ngữ gợi ý
                   </span>
                   <span className="text-[10.5px] ink-muted block mt-0.5 truncate">
                     {selectedBlueprint.recommendedLanguages.join(", ")}
@@ -1146,7 +1144,7 @@ export const LegendForgePanel: React.FC<LegendForgePanelProps> = ({
               </div>
 
               <span className="px-2.5 py-1 rounded-full bg-accent-soft text-accent text-[11px] font-bold tabular-nums">
-                Tổng {preview.totalRamEdits} lần ghi RAM
+                Tổng {preview.totalRamEdits} lần ghi
               </span>
             </div>
 
@@ -1238,7 +1236,7 @@ export const LegendForgePanel: React.FC<LegendForgePanelProps> = ({
                 <Lock className="w-4 h-4 mt-0.5 shrink-0" />
                 <div>
                   <strong className="font-bold">Chế độ Chỉ Đọc đang bật.</strong>{" "}
-                  Mọi thao tác ghi RAM của Xưởng Đúc đã bị khóa an toàn. Hãy tắt Chỉ Đọc trong Cài đặt nếu bạn muốn áp dụng.
+                  Mọi thao tác ghi của Xưởng Đúc đã bị khóa an toàn. Hãy tắt Chỉ Đọc trong Cài đặt nếu bạn muốn áp dụng.
                 </div>
               </div>
             )}
@@ -1254,7 +1252,7 @@ export const LegendForgePanel: React.FC<LegendForgePanelProps> = ({
                 <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
                 <div>
                   <strong className="font-bold">Chưa kết nối FM27 Bridge.</strong>{" "}
-                  Hãy mở game FM27 và đợi trạng thái kết nối xanh để thực hiện ghi trực tiếp vào RAM.
+                  Hãy mở game FM27 và đợi trạng thái kết nối xanh để thực hiện ghi trực tiếp vào game.
                 </div>
               </div>
             )}
@@ -1272,7 +1270,7 @@ export const LegendForgePanel: React.FC<LegendForgePanelProps> = ({
                       ({normalizedOptions.scalePct}%) lên{" "}
                       <strong className="text-accent">{target.name}</strong> ·{" "}
                       <span className="tabular-nums font-semibold ink-primary">
-                        {preview.totalRamEdits} chỉ số RAM
+                        {preview.totalRamEdits} chỉ số
                       </span>
                     </>
                   ) : (
@@ -1287,7 +1285,7 @@ export const LegendForgePanel: React.FC<LegendForgePanelProps> = ({
                   className="btn-primary h-10 px-4 rounded-xl text-[12.5px] inline-flex items-center gap-2 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
                 >
                   <Crown className="w-4 h-4" />
-                  Đúc Huyền thoại (Ghi RAM)
+                  Đúc Huyền thoại (Ghi vào game)
                 </button>
               </div>
             ) : (
@@ -1311,7 +1309,7 @@ export const LegendForgePanel: React.FC<LegendForgePanelProps> = ({
                       {normalizedOptions.applyLanguages
                         ? ` + Ngôn ngữ (${selectedBlueprint.recommendedLanguages.join(", ")})`
                         : ""}
-                      . Thao tác ghi trực tiếp vào RAM FM27.
+                      . Thao tác ghi trực tiếp vào game FM27.
                     </p>
                   </div>
                 </div>
@@ -1334,7 +1332,7 @@ export const LegendForgePanel: React.FC<LegendForgePanelProps> = ({
                     {applying ? (
                       <>
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        Đang ghi RAM...
+                        Đang ghi vào game...
                       </>
                     ) : (
                       <>

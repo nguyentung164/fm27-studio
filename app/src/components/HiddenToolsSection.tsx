@@ -32,6 +32,7 @@ import type {
   WorldActionOp,
 } from "../types";
 
+import { AppSelect } from "./ui/AppSelect";
 export interface HiddenToolsSectionProps {
   dark: boolean;
   connected: boolean;
@@ -114,7 +115,7 @@ export const HiddenToolsSection: React.FC<HiddenToolsSectionProps> = ({
       if (res.ok) {
         onToast(
           "Đã gửi lệnh Tua tới ngày",
-          `FM27 đang mô phỏng tới ${dt} (EventFmxDebugRunToDate).`,
+          `FM27 đang chạy Go on Holiday (giữ chiến thuật & đội hình) tới ${dt}.`,
           "success"
         );
       } else {
@@ -321,7 +322,7 @@ export const HiddenToolsSection: React.FC<HiddenToolsSectionProps> = ({
       } else {
         onToast(
           "Không thể Buff lứa trẻ",
-          res.error || res.message || "Chưa sẵn sàng RAM Turbo.",
+          res.error || res.message || "Chế độ ghi nhanh chưa sẵn sàng.",
           "error"
         );
       }
@@ -344,7 +345,7 @@ export const HiddenToolsSection: React.FC<HiddenToolsSectionProps> = ({
             Tính năng ẩn FM27 (Tua ngày · Store · Giải đấu · Lịch tập · Lứa trẻ)
           </h3>
         </div>
-        <span className="text-[10.5px] ink-muted">Native C++ Events & RAM</span>
+        <span className="text-[10.5px] ink-muted">Lệnh gốc của game</span>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
@@ -433,7 +434,7 @@ export const HiddenToolsSection: React.FC<HiddenToolsSectionProps> = ({
                   Golden Generation — Buff cả lứa trẻ
                 </div>
                 <div className="text-[10.5px] ink-muted truncate">
-                  Đẩy PA, Quyết tâm, Chuyên nghiệp & Ổn định cho toàn bộ cầu thủ trẻ CLB qua RAM
+                  Đẩy PA, Quyết tâm, Chuyên nghiệp & Ổn định cho toàn bộ cầu thủ trẻ CLB
                 </div>
               </div>
             </div>
@@ -442,33 +443,26 @@ export const HiddenToolsSection: React.FC<HiddenToolsSectionProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <div className="surface-well h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-[11px]">
               <span className="ink-muted">PA ≥</span>
-              <select
-                value={youthPa}
+              <AppSelect
+                value={String(youthPa)}
                 disabled={disabled}
-                onChange={(e) => setYouthPa(Number(e.target.value))}
-                className="bg-transparent font-bold ink-primary outline-none cursor-pointer"
-              >
-                <option value={170}>170</option>
-                <option value={180}>180</option>
-                <option value={185}>185</option>
-                <option value={195}>195</option>
-                <option value={200}>200</option>
-              </select>
+                onChange={(v) => setYouthPa(Number(v))}
+                options={["170", "180", "185", "195", "200"].map((n) => ({ value: n, label: n }))}
+                aria-label="PA ≥"
+                className="bg-transparent font-bold ink-primary outline-none"
+              />
             </div>
 
             <div className="surface-well h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-[11px]">
               <span className="ink-muted">Tuổi ≤</span>
-              <select
-                value={youthMaxAge}
+              <AppSelect
+                value={String(youthMaxAge)}
                 disabled={disabled}
-                onChange={(e) => setYouthMaxAge(Number(e.target.value))}
-                className="bg-transparent font-bold ink-primary outline-none cursor-pointer"
-              >
-                <option value={17}>17</option>
-                <option value={18}>18</option>
-                <option value={19}>19</option>
-                <option value={21}>21</option>
-              </select>
+                onChange={(v) => setYouthMaxAge(Number(v))}
+                options={["17", "18", "19", "21"].map((n) => ({ value: n, label: n }))}
+                aria-label="Tuổi ≤"
+                className="bg-transparent font-bold ink-primary outline-none"
+              />
             </div>
 
             <button
@@ -724,7 +718,7 @@ export const HiddenToolsSection: React.FC<HiddenToolsSectionProps> = ({
             </div>
             <div className="min-w-0">
               <div className="text-[12.5px] font-bold ink-primary truncate">
-                Bảng điều khiển Native FM27 mở rộng (A.2 – A.5)
+                Bảng điều khiển lệnh gốc FM27 mở rộng
               </div>
               <div className="text-[10.5px] ink-muted truncate">
                 Toàn bộ lệnh Game World, Inbox, Họp báo, Phân quyền, Tuyển trạch, Squad Planner &amp; Đàm phán
@@ -977,18 +971,19 @@ export const HiddenToolsSection: React.FC<HiddenToolsSectionProps> = ({
                 <span className="text-[10.5px] font-semibold ink-muted">
                   Cường độ tập (0–4):
                 </span>
-                <select
+                <AppSelect
                   value={trainIntensityVal}
                   disabled={disabled}
-                  onChange={(e) => setTrainIntensityVal(e.target.value)}
-                  className="h-7 surface-card rounded-lg px-2 text-[11px] font-semibold ink-primary outline-none cursor-pointer"
-                >
-                  <option value="0">0 — Nghỉ (No Pitch)</option>
-                  <option value="1">1 — Nhẹ (Half)</option>
-                  <option value="2">2 — Bình thường</option>
-                  <option value="3">3 — Gấp đôi (Double)</option>
-                  <option value="4">4 — Tự động</option>
-                </select>
+                  onChange={(v) => setTrainIntensityVal(v)}
+                  options={[
+                    { value: "0", label: "0 — Nghỉ (No Pitch)" },
+                    { value: "1", label: "1 — Nhẹ (Half)" },
+                    { value: "2", label: "2 — Bình thường" },
+                    { value: "3", label: "3 — Gấp đôi (Double)" },
+                    { value: "4", label: "4 — Tự động" },
+                  ]}
+                  className="h-7 surface-card rounded-lg px-2 text-[11px] font-semibold ink-primary outline-none"
+                />
                 <button
                   type="button"
                   disabled={disabled}

@@ -47,7 +47,7 @@ export const SCOUT_RULE_FIELD_OPTIONS: readonly ScoutRuleFieldMeta[] = [
     field: "wage",
     label: "Lương tuần",
     valueType: "number",
-    placeholder: "VD: 50000",
+    placeholder: "VD: 50000 hoặc 50k",
   },
   {
     field: "metaScore",
@@ -288,6 +288,62 @@ function readItemAttribute(
   return null;
 }
 
+/**
+ * Parse FM27 contract/game date strings safely across ISO (`2027-06-30`),
+ * FM `EndDateShortText` (`30/6/2027`, `30/06/2027`, `30.06.2027`, US `6/30/2027`),
+ * and long English date strings (`30 Jun 2027`).
+ */
+export function parseFmDateMs(raw?: string | null): number | null {
+  if (!raw) return null;
+  const s = raw.trim();
+  if (!s) return null;
+
+  // ISO YYYY-MM-DD or YYYY/MM/DD
+  const iso = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (iso) {
+    const year = Number(iso[1]);
+    const month = Number(iso[2]);
+    const day = Number(iso[3]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      const t = Date.UTC(year, month - 1, day);
+      return Number.isFinite(t) ? t : null;
+    }
+  }
+
+  // FM27 EndDateShortText: DD/MM/YYYY, D/M/YYYY, DD.MM.YYYY, DD-MM-YYYY
+  // (also tolerates US MM/DD/YYYY when second component > 12)
+  const dmy = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})/);
+  if (dmy) {
+    let day = Number(dmy[1]);
+    let month = Number(dmy[2]);
+    const year = Number(dmy[3]);
+    if (month > 12 && day >= 1 && day <= 12) {
+      const tmp = day;
+      day = month;
+      month = tmp;
+    }
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      const t = Date.UTC(year, month - 1, day);
+      return Number.isFinite(t) ? t : null;
+    }
+  }
+
+  const parsed = Date.parse(s);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+export function estimateFmContractMonths(
+  contractExpiry?: string,
+  gameDate?: string
+): number | null {
+  const expiryMs = parseFmDateMs(contractExpiry);
+  if (expiryMs === null) return null;
+  const gameMs = parseFmDateMs(gameDate);
+  const baseMs = gameMs !== null ? gameMs : Date.now();
+  const diffMonths = (expiryMs - baseMs) / (1000 * 60 * 60 * 24 * 30.4375);
+  return Math.max(0, Math.round(diffMonths));
+}
+
 function estimateContractMonths(item: EvaluableScoutItem): number | null {
   if (
     typeof item.contractMonths === "number" &&
@@ -295,55 +351,277 @@ function estimateContractMonths(item: EvaluableScoutItem): number | null {
   ) {
     return item.contractMonths;
   }
-  if (!item.contractExpiry) return null;
-  const parsedMs = Date.parse(item.contractExpiry);
-  if (Number.isNaN(parsedMs)) return null;
-  const diffMonths = (parsedMs - Date.now()) / (1000 * 60 * 60 * 24 * 30.4375);
-  return Math.max(0, Math.round(diffMonths));
+  return estimateFmContractMonths(item.contractExpiry);
+}
+
+function normalizePositionRawText(raw: string): string {
+  if (!raw || !raw.trim()) return "";
+  let text = normalizeSearch(raw).toUpperCase();
+  text = text
+    .replace(/THU MON/g, "GK")
+    .replace(/HAU VE CANH/g, "WB")
+    .replace(/HAU VE/g, "D")
+    .replace(/TIEN VE PHONG NGU/g, "DM")
+    .replace(/TIEN VE TAN CONG/g, "AM")
+    .replace(/TIEN VE/g, "M")
+    .replace(/TIEN DAO/g, "ST");
+  return text;
+}
+
+function splitPositionClauses(text: string): string[] {
+  const clauses: string[] = [];
+  if (!text) return clauses;
+
+  let depth = 0;
+  let start = 0;
+  const trimClause = (s: string) => s.replace(/^[\s,;|/]+|[\s,;|/]+$/g, "");
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "(") {
+      depth += 1;
+    } else if (ch === ")" && depth > 0) {
+      depth -= 1;
+      if (depth === 0) {
+        const seg = trimClause(text.slice(start, i + 1));
+        if (seg) clauses.push(seg);
+        start = i + 1;
+      }
+    } else if (depth === 0 && (ch === "," || ch === ";" || ch === "|")) {
+      const seg = trimClause(text.slice(start, i));
+      if (seg) clauses.push(seg);
+      start = i + 1;
+    }
+  }
+
+  if (start < text.length) {
+    const tail = trimClause(text.slice(start));
+    if (tail) clauses.push(tail);
+  }
+  return clauses;
+}
+
+function normalizePositionSides(rawSides: string): string {
+  let hasL = false;
+  let hasR = false;
+  let hasC = false;
+  for (const ch of rawSides) {
+    if (ch === "L" || ch === "T") hasL = true;
+    else if (ch === "R" || ch === "P") hasR = true;
+    else if (ch === "C" || ch === "G") hasC = true;
+  }
+  return `${hasL ? "L" : ""}${hasR ? "R" : ""}${hasC ? "C" : ""}`;
 }
 
 /**
- * Smart FM position matcher supporting both compact ("DC", "ST", "AMC", "DL")
- * and FM bracket notation ("D (C)", "D (RLC)", "ST (C)", "AM (RL), ST (C)").
+ * Canonical FM position token extractor aligned 1:1 with C# `SimilarityHelper.ExtractPositionTokens`.
+ * Supports compact codes (`DC, CDM, LW, LIB`), FM composite bracket strings
+ * (`D/WB (L)`, `D/WB (RLC)`, `M/AM (C)`, `AM (RL) / ST (C)`, `D (C) / DM`),
+ * and Vietnamese FM27 localization (`TM`, `HV (G)`, `HVC (T)`, `TVPN`, `TVTC (TP)`, `TĐ (G)`).
  */
-function matchesPositionToken(rawPosition: string, rawNeedle: string): boolean {
-  const normPos = normalizeSearch(rawPosition);
-  const normNeedle = normalizeSearch(rawNeedle);
-  if (!normNeedle) return true;
-  if (!normPos) return false;
-  if (normPos.includes(normNeedle)) return true;
+export function extractCanonicalPositionTokens(raw: string): Set<string> {
+  const tokens = new Set<string>();
+  const normalized = normalizePositionRawText(raw);
+  if (!normalized) return tokens;
 
-  const upperPos = rawPosition.toUpperCase();
-  const upperNeedle = rawNeedle.trim().toUpperCase();
+  const clauses = splitPositionClauses(normalized);
+  for (const clause of clauses) {
+    const openIdx = clause.indexOf("(");
+    const closeIdx = openIdx >= 0 ? clause.indexOf(")", openIdx + 1) : -1;
 
-  const POSITION_PATTERNS: Record<string, RegExp> = {
-    GK: /\bGK\b|GOALKEEPER|THU MON/,
-    DC: /\b(DC|CB)\b|\bD\s*\([^)]*C[^)]*\)/,
-    CB: /\b(DC|CB)\b|\bD\s*\([^)]*C[^)]*\)/,
-    DL: /\b(DL|LB)\b|\bD\s*\([^)]*L[^)]*\)/,
-    LB: /\b(DL|LB)\b|\bD\s*\([^)]*L[^)]*\)/,
-    DR: /\b(DR|RB)\b|\bD\s*\([^)]*R[^)]*\)/,
-    RB: /\b(DR|RB)\b|\bD\s*\([^)]*R[^)]*\)/,
-    WBL: /\bWBL\b|\bWB\s*\([^)]*L[^)]*\)/,
-    WBR: /\bWBR\b|\bWB\s*\([^)]*R[^)]*\)/,
-    DM: /\b(DM|CDM)\b/,
-    CDM: /\b(DM|CDM)\b/,
-    MC: /\b(MC|CM)\b|\bM\s*\([^)]*C[^)]*\)/,
-    CM: /\b(MC|CM)\b|\bM\s*\([^)]*C[^)]*\)/,
-    ML: /\bML\b|\bM\s*\([^)]*L[^)]*\)/,
-    MR: /\bMR\b|\bM\s*\([^)]*R[^)]*\)/,
-    AMC: /\b(AMC|CAM)\b|\bAM\s*\([^)]*C[^)]*\)/,
-    CAM: /\b(AMC|CAM)\b|\bAM\s*\([^)]*C[^)]*\)/,
-    AML: /\b(AML|LW)\b|\bAM\s*\([^)]*L[^)]*\)/,
-    LW: /\b(AML|LW)\b|\bAM\s*\([^)]*L[^)]*\)/,
-    AMR: /\b(AMR|RW)\b|\bAM\s*\([^)]*R[^)]*\)/,
-    RW: /\b(AMR|RW)\b|\bAM\s*\([^)]*R[^)]*\)/,
-    ST: /\b(ST|CF)\b/,
-    CF: /\b(ST|CF)\b/,
-  };
+    let basePart = clause;
+    let sides = "";
+    if (openIdx >= 0 && closeIdx > openIdx) {
+      sides = normalizePositionSides(clause.slice(openIdx + 1, closeIdx));
+      basePart = clause.slice(0, openIdx).trim();
+    }
 
-  const rx = POSITION_PATTERNS[upperNeedle];
-  return rx ? rx.test(upperPos) : false;
+    const roles = basePart
+      .split(/[/\s]+/)
+      .map((t) => t.replace(/[()]/g, "").trim())
+      .filter(Boolean);
+
+    for (let role of roles) {
+      if (role === "GK" || role === "TM" || role === "GOALKEEPER") {
+        tokens.add("GK");
+        continue;
+      }
+      if (
+        role === "SW" ||
+        role === "LIB" ||
+        role === "LIBERO" ||
+        role === "SWEEPER"
+      ) {
+        tokens.add("SW");
+        continue;
+      }
+      if (
+        role === "ST" ||
+        role === "STC" ||
+        role === "SC" ||
+        role === "FC" ||
+        role === "CF" ||
+        role === "FW" ||
+        role === "F" ||
+        role === "TD" ||
+        role === "STRIKER"
+      ) {
+        tokens.add("ST");
+        continue;
+      }
+      if (
+        role === "DM" ||
+        role === "DMC" ||
+        role === "CDM" ||
+        role === "TVPN"
+      ) {
+        tokens.add("DM");
+        continue;
+      }
+      if (role === "DC" || role === "CB") {
+        tokens.add("DC");
+        continue;
+      }
+      if (role === "DL" || role === "LB") {
+        tokens.add("DL");
+        continue;
+      }
+      if (role === "DR" || role === "RB") {
+        tokens.add("DR");
+        continue;
+      }
+      if (role === "WBL" || role === "LWB") {
+        tokens.add("WBL");
+        continue;
+      }
+      if (role === "WBR" || role === "RWB") {
+        tokens.add("WBR");
+        continue;
+      }
+      if (role === "MC" || role === "CM") {
+        tokens.add("MC");
+        continue;
+      }
+      if (role === "ML" || role === "LM") {
+        tokens.add("ML");
+        continue;
+      }
+      if (role === "MR" || role === "RM") {
+        tokens.add("MR");
+        continue;
+      }
+      if (role === "AMC" || role === "CAM") {
+        tokens.add("AMC");
+        continue;
+      }
+      if (role === "AML" || role === "LW") {
+        tokens.add("AML");
+        continue;
+      }
+      if (role === "AMR" || role === "RW") {
+        tokens.add("AMR");
+        continue;
+      }
+
+      if (role === "HV") role = "D";
+      else if (role === "HVC") role = "WB";
+      else if (role === "TV") role = "M";
+      else if (role === "TVTC") role = "AM";
+
+      if (role === "D" || role === "WB" || role === "M" || role === "AM") {
+        if (sides.length > 0) {
+          let addedAny = false;
+          for (const side of sides) {
+            if (role === "WB" && side === "C") continue;
+            if (side === "L" || side === "R" || side === "C") {
+              tokens.add(`${role}${side}`);
+              addedAny = true;
+            }
+          }
+          if (!addedAny) {
+            tokens.add(role);
+          }
+        } else {
+          tokens.add(role);
+        }
+        continue;
+      }
+
+      if (/^[RLCGTP]+$/.test(role) && openIdx === 0) continue;
+      tokens.add(role);
+    }
+  }
+
+  return tokens;
+}
+
+function tokenMatchesBidirectional(haveSet: Set<string>, wantTok: string): boolean {
+  if (haveSet.has(wantTok)) return true;
+  if (wantTok === "D") return haveSet.has("DL") || haveSet.has("DC") || haveSet.has("DR");
+  if (wantTok === "WB") return haveSet.has("WBL") || haveSet.has("WBR");
+  if (wantTok === "M") return haveSet.has("ML") || haveSet.has("MC") || haveSet.has("MR");
+  if (wantTok === "AM") return haveSet.has("AML") || haveSet.has("AMC") || haveSet.has("AMR");
+  if (wantTok === "DL" || wantTok === "DC" || wantTok === "DR") return haveSet.has("D");
+  if (wantTok === "WBL" || wantTok === "WBR") return haveSet.has("WB");
+  if (wantTok === "ML" || wantTok === "MC" || wantTok === "MR") return haveSet.has("M");
+  if (wantTok === "AML" || wantTok === "AMC" || wantTok === "AMR") return haveSet.has("AM");
+  return false;
+}
+
+/**
+ * Bidirectional structured position matcher (no false positives like `MC` matching `AMC`).
+ */
+export function matchesPositionToken(rawPosition: string, rawNeedle: string): boolean {
+  const want = extractCanonicalPositionTokens(rawNeedle);
+  if (want.size === 0) return true;
+  const have = extractCanonicalPositionTokens(rawPosition);
+  if (have.size === 0) return false;
+  for (const tok of want) {
+    if (tokenMatchesBidirectional(have, tok)) return true;
+  }
+  return false;
+}
+
+function isTokenCoveredByTargetSet(tok: string, targetSet: Set<string>): boolean {
+  if (targetSet.has(tok)) return true;
+  if ((tok === "DL" || tok === "DC" || tok === "DR") && targetSet.has("D")) return true;
+  if ((tok === "WBL" || tok === "WBR") && targetSet.has("WB")) return true;
+  if ((tok === "ML" || tok === "MC" || tok === "MR") && targetSet.has("M")) return true;
+  if ((tok === "AML" || tok === "AMC" || tok === "AMR") && targetSet.has("AM")) return true;
+  return false;
+}
+
+function matchesPositionExact(rawPosition: string, rawNeedle: string): boolean {
+  const want = extractCanonicalPositionTokens(rawNeedle);
+  if (want.size === 0) return true;
+  const have = extractCanonicalPositionTokens(rawPosition);
+  if (have.size === 0) return false;
+  // Every actual position must fit inside want AND every wanted position must match have
+  for (const h of have) {
+    if (!isTokenCoveredByTargetSet(h, want)) return false;
+  }
+  for (const w of want) {
+    if (!tokenMatchesBidirectional(have, w)) return false;
+  }
+  return true;
+}
+
+function matchesNationalityToken(
+  actualNorm: string,
+  normTok: string,
+  mode: "contains" | "eq"
+): boolean {
+  if (!normTok) return false;
+  if (mode === "eq") {
+    if (actualNorm === normTok) return true;
+    const actualCompact = actualNorm.replace(/\s+/g, "");
+    const tokCompact = normTok.replace(/\s+/g, "");
+    return actualCompact.length > 0 && actualCompact === tokCompact;
+  }
+  if (actualNorm.includes(normTok)) return true;
+  const actualCompact = actualNorm.replace(/\s+/g, "");
+  const tokCompact = normTok.replace(/\s+/g, "");
+  return tokCompact.length > 0 && actualCompact.includes(tokCompact);
 }
 
 function parseRuleNumericValue(field: ScoutRuleField, rawVal: string): number | null {
@@ -463,24 +741,59 @@ export function evaluateScoutQueryRule(
     return actual === expected;
   }
 
-  // String fields
+  // String fields (supports comma/pipe-separated multi-values like "ST, DC" or "Brazil, Argentina")
   if (field === "position" || field === "nationality" || field === "club") {
     const rawActual = extractStringField(item, field);
     const actualNorm = normalizeSearch(rawActual);
-    const expectedNorm = normalizeSearch(value);
+    const rawParts = value
+      .split(/[,|]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const parts = rawParts.length > 0 ? rawParts : [value.trim()];
 
     switch (op) {
       case "contains":
         if (field === "position") {
-          return matchesPositionToken(rawActual, value);
+          return parts.some((tok) => matchesPositionToken(rawActual, tok));
         }
-        return actualNorm.includes(expectedNorm);
+        if (field === "nationality") {
+          return parts.some((tok) =>
+            matchesNationalityToken(actualNorm, normalizeSearch(tok), "contains")
+          );
+        }
+        return parts.some((tok) => {
+          const normTok = normalizeSearch(tok);
+          return normTok.length > 0 && actualNorm.includes(normTok);
+        });
       case "eq":
-        return actualNorm === expectedNorm;
+        if (field === "position") {
+          return (
+            matchesPositionExact(rawActual, value) ||
+            parts.some((tok) => matchesPositionExact(rawActual, tok))
+          );
+        }
+        if (field === "nationality") {
+          return parts.some((tok) =>
+            matchesNationalityToken(actualNorm, normalizeSearch(tok), "eq")
+          );
+        }
+        return parts.some((tok) => actualNorm === normalizeSearch(tok));
       case "neq":
-        return actualNorm !== expectedNorm;
+        if (field === "position") {
+          return parts.every((tok) => !matchesPositionToken(rawActual, tok));
+        }
+        if (field === "nationality") {
+          return parts.every(
+            (tok) =>
+              !matchesNationalityToken(actualNorm, normalizeSearch(tok), "eq")
+          );
+        }
+        return parts.every((tok) => actualNorm !== normalizeSearch(tok));
       default:
-        return actualNorm.includes(expectedNorm);
+        if (field === "position") {
+          return parts.some((tok) => matchesPositionToken(rawActual, tok));
+        }
+        return parts.some((tok) => actualNorm.includes(normalizeSearch(tok)));
     }
   }
 

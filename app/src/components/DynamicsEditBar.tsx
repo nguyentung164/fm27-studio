@@ -149,7 +149,7 @@ export const DynamicsEditBar: React.FC<DynamicsEditBarProps> = ({
         ).size;
         setFeedback({
           tone: "ok",
-          text: `Đã nâng tính cách Model Citizen (Prof ≥18, Det ≥17, Controversy ≤4) cho ${writtenCount || players.length} cầu thủ qua RAM!`,
+          text: `Đã nâng tính cách Model Citizen (Prof ≥18, Det ≥17, Controversy ≤4) cho ${writtenCount || players.length} cầu thủ!`,
         });
         if (undoEdits.length > 0) {
           storeUndoSnapshot({
@@ -162,7 +162,7 @@ export const DynamicsEditBar: React.FC<DynamicsEditBarProps> = ({
       } else {
         setFeedback({
           tone: "err",
-          text: res.error || "RAM Turbo chưa sẵn sàng hoặc đang ở chế độ Chỉ đọc.",
+          text: res.error || "Chế độ ghi nhanh chưa sẵn sàng hoặc đang ở chế độ Chỉ đọc.",
         });
       }
     } catch (e) {
@@ -196,7 +196,7 @@ export const DynamicsEditBar: React.FC<DynamicsEditBarProps> = ({
       } else {
         setFeedback({
           tone: "err",
-          text: res.error || "Không thể hoàn tác — RAM Turbo chưa sẵn sàng hoặc đang ở chế độ Chỉ đọc.",
+          text: res.error || "Không thể hoàn tác — chế độ ghi nhanh chưa sẵn sàng hoặc đang ở chế độ Chỉ đọc.",
         });
       }
     } catch (e) {
@@ -256,7 +256,7 @@ export const DynamicsEditBar: React.FC<DynamicsEditBarProps> = ({
               Chỉnh sửa Phòng thay đồ, Mentoring &amp; Tính cách ẩn trực tiếp
             </div>
             <div className="text-[10.5px] ink-muted">
-              Hóa giải bất mãn, quản lý nhóm Mentoring hoặc nâng toàn đội lên Model Citizen tức thì qua RAM
+              Hóa giải bất mãn, quản lý nhóm Mentoring hoặc nâng toàn đội lên Model Citizen tức thì
             </div>
           </div>
         </div>
@@ -291,7 +291,7 @@ export const DynamicsEditBar: React.FC<DynamicsEditBarProps> = ({
           ) : (
             <Sparkles className="w-3 h-3" />
           )}
-          <span>Model Citizen cả đội (RAM)</span>
+          <span>Model Citizen cả đội</span>
         </button>
 
         {undoSnapshot && (

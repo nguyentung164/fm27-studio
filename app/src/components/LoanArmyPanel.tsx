@@ -304,7 +304,7 @@ export const LoanArmyPanel: React.FC<LoanArmyPanelProps> = ({
         setScanError(
           err instanceof Error
             ? err.message
-            : "Không thể quét RAM CLB đang mượn."
+            : "Không thể quét CLB đang mượn."
         );
       } finally {
         if (scanTokenRef.current === token) {
@@ -403,7 +403,7 @@ export const LoanArmyPanel: React.FC<LoanArmyPanelProps> = ({
               )}
             </div>
             <p className="text-[11.5px] ink-muted mt-0.5">
-              Theo dõi biến động ΔCA, cơ sở tập luyện (/20) của CLB mượn từ RAM và cảnh báo gọi về kịp thời.
+              Theo dõi biến động ΔCA, cơ sở tập luyện (/20) của CLB mượn và cảnh báo gọi về kịp thời.
             </p>
           </div>
         </div>
@@ -435,7 +435,7 @@ export const LoanArmyPanel: React.FC<LoanArmyPanelProps> = ({
               ? scanProgress.phase === "intel"
                 ? `Đang quét cầu thủ (${scanProgress.done}/${scanProgress.total})...`
                 : `Đang đọc cơ sở CLB (${scanProgress.done}/${scanProgress.total})...`
-              : "Quét RAM CLB đang mượn"}
+              : "Quét CLB đang mượn"}
           </button>
         </div>
       </div>
@@ -678,7 +678,7 @@ export const LoanArmyPanel: React.FC<LoanArmyPanelProps> = ({
           <p className="text-[12px] ink-secondary max-w-md">
             {connected
               ? "CLB hiện không có cầu thủ nào thuộc danh sách cho mượn. Khi bạn cho mượn tài năng trẻ, hệ thống sẽ tự động phân tích CA và cơ sở CLB mượn tại đây."
-              : "Kết nối FM27 Bridge để tải danh sách cầu thủ cho mượn và quét cơ sở vật chất CLB đang mượn từ RAM."}
+              : "Kết nối FM27 Bridge để tải danh sách cầu thủ cho mượn và quét cơ sở vật chất CLB đang mượn."}
           </p>
         </div>
       ) : filteredRows.length === 0 ? (
@@ -861,7 +861,7 @@ export const LoanArmyPanel: React.FC<LoanArmyPanelProps> = ({
                           ) : (
                             <span className="text-[11.5px] ink-muted">
                               {scanning
-                                ? "Đang đọc RAM..."
+                                ? "Đang đọc..."
                                 : "Chưa có dữ liệu CLB"}
                             </span>
                           )}

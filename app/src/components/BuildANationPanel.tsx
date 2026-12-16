@@ -445,7 +445,7 @@ export const BuildANationPanel: React.FC<BuildANationPanelProps> = ({
         }
 
         if (!res.ok) {
-          throw new Error(res.error || "Không thể quét danh sách CLB quốc nội từ RAM");
+          throw new Error(res.error || "Không thể quét danh sách CLB quốc nội từ game");
         }
 
         const seen = new Set<number>();
@@ -845,7 +845,7 @@ export const BuildANationPanel: React.FC<BuildANationPanelProps> = ({
     if (readOnlyMode) {
       onToast?.(
         "Chế độ Chỉ Đọc đang bật",
-        "Tắt Chỉ Đọc để ghi nâng cấp hạ tầng CLB vào RAM.",
+        "Tắt Chỉ Đọc để ghi nâng cấp hạ tầng CLB vào game.",
         "warning"
       );
       return;
@@ -881,7 +881,7 @@ export const BuildANationPanel: React.FC<BuildANationPanelProps> = ({
       }
 
       if (firstError && totalApplied === 0) {
-        onToast?.("Ghi RAM thất bại", firstError, "error");
+        onToast?.("Ghi vào game thất bại", firstError, "error");
       } else {
         // Optimistically update affected clubs and refresh from RAM
         const touchedUids = new Set(plannedEdits.map((e) => e.uid));
@@ -917,7 +917,7 @@ export const BuildANationPanel: React.FC<BuildANationPanelProps> = ({
         );
 
         onToast?.(
-          "Đã nâng cấp hạ tầng CLB Quốc gia (RAM)",
+          "Đã nâng cấp hạ tầng CLB Quốc gia",
           `Áp dụng ${totalApplied} trường trên ${affectedClubCount} CLB${
             totalSkipped > 0 ? ` (${totalSkipped} trường đã đạt mức)` : ""
           }.`,
@@ -933,7 +933,7 @@ export const BuildANationPanel: React.FC<BuildANationPanelProps> = ({
       }
     } catch (err) {
       onToast?.(
-        "Lỗi ghi nâng cấp hạ tầng RAM",
+        "Lỗi ghi nâng cấp hạ tầng",
         err instanceof Error ? err.message : String(err),
         "error"
       );
@@ -1053,7 +1053,7 @@ export const BuildANationPanel: React.FC<BuildANationPanelProps> = ({
                 Kịch bản Build-a-Nation & Hạ tầng Quốc nội
               </h2>
               <p className="text-[11.5px] ink-secondary">
-                Chọn thử thách mẫu hoặc tìm bất kỳ quốc gia nào để nâng cấp đồng loạt CLB bằng RAM Turbo
+                Chọn thử thách mẫu hoặc tìm bất kỳ quốc gia nào để nâng cấp đồng loạt CLB bằng chế độ ghi nhanh
               </p>
             </div>
           </div>
@@ -1300,7 +1300,7 @@ export const BuildANationPanel: React.FC<BuildANationPanelProps> = ({
                 <div className="flex items-center justify-between gap-1">
                   <DeltaPill delta={card.delta} dark={dark} />
                   <span className="text-[10.5px] ink-muted tabular-nums">
-                    {infraSummary.clubsLoaded} CLB RAM
+                    {infraSummary.clubsLoaded} CLB đã đọc
                   </span>
                 </div>
               </div>
@@ -1315,7 +1315,7 @@ export const BuildANationPanel: React.FC<BuildANationPanelProps> = ({
           <div className="flex items-center gap-2">
             <Zap className="w-4 h-4 text-accent" />
             <h3 className="text-[13.5px] font-bold ink-primary">
-              Thanh Nâng Cấp Hạ Tầng Đồng Loạt (Extended RAM)
+              Thanh Nâng Cấp Hạ Tầng Đồng Loạt
             </h3>
             {readOnlyMode && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-amber-500/18 text-amber-400">
@@ -1477,10 +1477,10 @@ export const BuildANationPanel: React.FC<BuildANationPanelProps> = ({
                 <Zap className="w-4 h-4" />
               )}
               {applyingBoost
-                ? "Đang ghi RAM..."
+                ? "Đang ghi vào game..."
                 : confirmBoostArmed
                 ? `Xác nhận ghi ${plannedEdits.length} trường (${affectedClubCount} CLB)?`
-                : "Nâng cấp Hạ tầng CLB Quốc gia (RAM)"}
+                : "Nâng cấp Hạ tầng CLB Quốc gia"}
             </button>
 
             {confirmBoostArmed && !applyingBoost && (
@@ -1542,7 +1542,7 @@ export const BuildANationPanel: React.FC<BuildANationPanelProps> = ({
             </span>
             {clubScanMeta.elapsedMs !== null && (
               <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-emerald-500/14 text-emerald-400 tabular-nums">
-                RAM {clubScanMeta.elapsedMs}ms
+                Đọc {clubScanMeta.elapsedMs}ms
               </span>
             )}
             {(clubScanMeta.maleCount > 0 || clubScanMeta.femaleCount > 0) && (
@@ -1590,7 +1590,7 @@ export const BuildANationPanel: React.FC<BuildANationPanelProps> = ({
             {enrichProgress && (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-accent-soft text-accent tabular-nums">
                 <Loader2 className="w-3 h-3 animate-spin" />
-                Nạp RAM {enrichProgress.done}/{enrichProgress.total} (cap 4)
+                Đang nạp {enrichProgress.done}/{enrichProgress.total}
               </span>
             )}
           </div>

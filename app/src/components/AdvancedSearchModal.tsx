@@ -1,75 +1,56 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  Briefcase,
-  Building2,
+  AlertTriangle,
   Check,
+  Filter,
+  HeartPulse,
   Languages,
-  Minus,
   RotateCcw,
   Search,
+  Shield,
   SlidersHorizontal,
   Sparkles,
-  User,
   X,
 } from "lucide-react";
 import { bridgeApi } from "../api";
-import type { RamLanguageEntry } from "../types";
-import { MoneyInput } from "./MoneyInput";
+import type { NationEntry, RamLanguageEntry } from "../types";
+import type { PitchPositionCode } from "../utils/advancedSearch";
 import {
-  CLUB_STATUS_OPTIONS,
-  COMMON_FM_TRAITS,
-  CONTRACT_TYPE_OPTIONS,
-  countActiveAdvancedFilters,
-  DEFAULT_ADVANCED_SEARCH_FILTER,
-  EXPIRES_MONTHS_OPTIONS,
-  GOALKEEPING_ATTR_DEFS,
-  HIDDEN_ATTR_DEFS,
-  MENTAL_ATTR_DEFS,
-  PHYSICAL_ATTR_DEFS,
-  SQUAD_STATUS_OPTIONS,
-  TECHNICAL_ATTR_DEFS,
-  type AdvancedAttrDef,
-  type AdvancedSearchFilter,
-  type AdvancedSearchTarget,
-  type ContractExpiryMonthsFilter,
-  type PitchPositionCode,
-  type TriStateFilter,
-} from "../utils/advancedSearch";
+  cloneUnifiedFilters,
+  countAllActiveUnifiedFilters,
+  EMPTY_UNIFIED_FILTERS,
+  MAX_BRIDGE_ATTR_FILTERS,
+  normalizeUnifiedFilters,
+  parseOptionalBound,
+  parsePositionTokens,
+  setPitchPositionsInString,
+  togglePitchPositionInString,
+  type UnifiedNewgenMode,
+  type UnifiedScoutFilters,
+  type UnifiedScoutGender,
+  type UnifiedScoutRole,
+} from "../utils/databaseFilterEngine";
+import { getWomenBadgeClass } from "../utils/gender";
+import { SCOUT_ATTR_OPTIONS, type ScoutAttrCategory } from "../utils/scoutQuery";
 import { matchesQuery } from "../utils/text";
+import { MoneyInput } from "./MoneyInput";
+import { AppSelect, type AppSelectOption } from "./ui/AppSelect";
 
 export interface AdvancedSearchModalProps {
   open: boolean;
   dark: boolean;
-  filter: AdvancedSearchFilter;
+  saveGuid?: number;
+  filters: UnifiedScoutFilters;
+  query: string;
   currencySymbol?: string;
+  nationsCatalog?: NationEntry[];
   languagesCatalog?: RamLanguageEntry[];
   onClose: () => void;
-  onApply: (next: AdvancedSearchFilter) => void;
-  onClear?: () => void;
+  onApply: (nextFilters: UnifiedScoutFilters, nextQuery: string) => void;
 }
 
-let cachedModalLanguages: RamLanguageEntry[] | null = null;
-
-function normalizeLanguageCatalog(
-  raw: RamLanguageEntry[] | undefined
-): RamLanguageEntry[] {
-  if (!Array.isArray(raw) || raw.length === 0) return [];
-  const seen = new Set<string>();
-  const out: RamLanguageEntry[] = [];
-  for (const lang of raw) {
-    const name = (lang?.name ?? "").trim();
-    if (!name) continue;
-    const key = name.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push({ ...lang, name });
-  }
-  out.sort((a, b) => a.name.localeCompare(b.name));
-  return out;
-}
-
-type PlayerSubTab = "general" | "tech_hidden" | "mental_physical" | "traits";
+type ModalTab = "overview" | "attributes" | "hidden_contract";
 
 interface MiniPitchNode {
   code: PitchPositionCode;
@@ -95,392 +76,151 @@ const MINI_PITCH_NODES: readonly MiniPitchNode[] = [
   { code: "GK", label: "Thủ môn (GK)", x: 50, y: 90 },
 ];
 
-const TRAIT_CATEGORY_LABELS: Readonly<
-  Record<"attacking" | "passing" | "movement" | "defending" | "misc", string>
-> = {
-  attacking: "Dứt điểm & Tấn công",
-  passing: "Chuyền bóng & Tổ chức",
-  movement: "Di chuyển & Đi bóng",
-  defending: "Phòng ngự & Tranh chấp",
-  misc: "Thói quen khác",
-};
-
-function cycleTriState(val: TriStateFilter): TriStateFilter {
-  if (val === "any") return "only";
-  if (val === "only") return "exclude";
-  return "any";
-}
-
-function clampNumericText(raw: string, min: number, max: number): string {
-  const digits = raw.replace(/[^\d]/g, "");
-  if (!digits) return "";
-  const n = parseInt(digits, 10);
-  if (!Number.isFinite(n)) return "";
-  if (n > max) return String(max);
-  if (n < min && digits.length >= String(min).length) return String(min);
-  return String(n);
-}
-
-// ---------------------------------------------------------------------------
-// Inline Zero-Border Sub-Controls
-// ---------------------------------------------------------------------------
-
-interface InlineTriChipProps {
+const POSITION_LINE_PRESETS: ReadonlyArray<{
   label: string;
-  value: TriStateFilter;
-  dark: boolean;
-  onChange: (next: TriStateFilter) => void;
-}
+  codes: readonly PitchPositionCode[];
+}> = [
+  { label: "Hàng thủ", codes: ["DL", "DC", "DR", "WBL", "WBR"] },
+  { label: "Tuyến giữa", codes: ["DM", "ML", "MC", "MR"] },
+  { label: "Hàng công", codes: ["AML", "AMC", "AMR", "ST"] },
+];
 
-const InlineTriChip: React.FC<InlineTriChipProps> = ({
-  label,
-  value,
-  dark,
-  onChange,
-}) => {
-  const stateLabel =
-    value === "only" ? "Chỉ chọn" : value === "exclude" ? "Loại trừ" : "Bất kỳ";
-
-  const toneClass =
-    value === "only"
-      ? "bg-accent-soft text-accent"
-      : value === "exclude"
-      ? dark
-        ? "bg-rose-500/18 text-rose-300"
-        : "bg-rose-500/15 text-rose-700"
-      : "surface-elevated ink-secondary hover:text-[var(--ink-primary)]";
-
-  return (
-    <button
-      type="button"
-      onClick={() => onChange(cycleTriState(value))}
-      title={`${label}: ${stateLabel} (bấm để đổi Bất kỳ → Chỉ chọn → Loại trừ)`}
-      className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-[11px] font-semibold transition cursor-pointer select-none ${toneClass}`}
-    >
-      <span
-        className={`inline-flex items-center justify-center w-3.5 h-3.5 rounded-full shrink-0 ${
-          dark ? "bg-white/12" : "bg-black/10"
-        }`}
-      >
-        {value === "only" ? (
-          <Check className="w-2.5 h-2.5" />
-        ) : value === "exclude" ? (
-          <X className="w-2.5 h-2.5" />
-        ) : (
-          <Minus className="w-2.5 h-2.5 opacity-60" />
-        )}
-      </span>
-      <span>{label}</span>
-      {value !== "any" && (
-        <span className="text-[9.5px] opacity-85 font-bold uppercase">
-          {value === "only" ? "Chỉ" : "Loại"}
-        </span>
-      )}
-    </button>
-  );
-};
-
-interface TogglePillProps {
+const ATTR_GROUPS: ReadonlyArray<{
+  category: ScoutAttrCategory;
   label: string;
-  checked: boolean;
-  onChange: (next: boolean) => void;
-  tone?: "accent" | "rose" | "amber";
-  dark: boolean;
+}> = [
+  { category: "physical", label: "Thể chất (Physical)" },
+  { category: "technical", label: "Kỹ thuật (Technical)" },
+  { category: "mental", label: "Tinh thần (Mental)" },
+  { category: "goalkeeping", label: "Thủ môn (Goalkeeping)" },
+];
+
+const EXPIRY_PRESETS = [
+  { value: "", label: "Bất kỳ" },
+  { value: "6", label: "≤ 6 tháng" },
+  { value: "12", label: "≤ 12 tháng" },
+  { value: "18", label: "≤ 18 tháng" },
+  { value: "24", label: "≤ 24 tháng" },
+];
+
+let cachedModalLanguagesSaveKey: string | null = null;
+let cachedModalLanguages: RamLanguageEntry[] | null = null;
+
+function normalizeLanguageCatalog(
+  raw: RamLanguageEntry[] | undefined
+): RamLanguageEntry[] {
+  if (!Array.isArray(raw) || raw.length === 0) return [];
+  const seen = new Set<string>();
+  const out: RamLanguageEntry[] = [];
+  for (const lang of raw) {
+    const name = (lang?.name ?? "").trim();
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ ...lang, name });
+  }
+  out.sort((a, b) => a.name.localeCompare(b.name));
+  return out;
 }
 
-const TogglePill: React.FC<TogglePillProps> = ({
-  label,
-  checked,
-  onChange,
-  tone = "accent",
-  dark,
-}) => {
-  const activeClass =
-    tone === "rose"
-      ? dark
-        ? "bg-rose-500/18 text-rose-300"
-        : "bg-rose-500/15 text-rose-700"
-      : tone === "amber"
-      ? dark
-        ? "bg-amber-500/18 text-amber-300"
-        : "bg-amber-500/15 text-amber-700"
-      : "bg-accent-soft text-accent";
+function sanitizeDigits(raw: string, maxDigits = 3): string {
+  return raw.replace(/[^\d]/g, "").slice(0, maxDigits);
+}
 
-  return (
-    <button
-      type="button"
-      onClick={() => onChange(!checked)}
-      aria-pressed={checked}
-      className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] font-medium transition cursor-pointer select-none ${
-        checked
-          ? activeClass
-          : "surface-well ink-secondary hover:text-[var(--ink-primary)]"
-      }`}
-    >
-      <span
-        className={`w-3.5 h-3.5 rounded flex items-center justify-center shrink-0 transition ${
-          checked
-            ? "bg-accent text-[var(--accent-fg)]"
-            : "surface-elevated opacity-80"
-        }`}
-      >
-        {checked && <Check className="w-2.5 h-2.5 stroke-[3]" />}
-      </span>
-      <span className="truncate">{label}</span>
-    </button>
-  );
-};
-
-interface RangeRowProps {
+interface RangePairInputProps {
   label: string;
   minValue: string;
   maxValue: string;
   onMinChange: (v: string) => void;
   onMaxChange: (v: string) => void;
-  minPlaceholder?: string;
-  maxPlaceholder?: string;
-  minLimit?: number;
-  maxLimit?: number;
+  minPlaceholder: string;
+  maxPlaceholder: string;
+  maxDigits?: number;
 }
 
-const RangeRow: React.FC<RangeRowProps> = ({
+const RangePairInput: React.FC<RangePairInputProps> = ({
   label,
   minValue,
   maxValue,
   onMinChange,
   onMaxChange,
-  minPlaceholder = "Từ",
-  maxPlaceholder = "Đến",
-  minLimit = 0,
-  maxLimit = 10000,
+  minPlaceholder,
+  maxPlaceholder,
+  maxDigits = 3,
 }) => (
-  <div className="grid grid-cols-[1fr_68px_12px_68px] items-center gap-1.5">
-    <span className="text-[11.5px] ink-secondary truncate">{label}</span>
+  <div className="grid grid-cols-[1fr_72px_14px_72px] items-center gap-1.5">
+    <span className="text-[12px] font-medium ink-secondary truncate">{label}</span>
     <input
       type="text"
       inputMode="numeric"
+      aria-label={`${label} tối thiểu`}
       value={minValue}
       placeholder={minPlaceholder}
-      onChange={(e) => onMinChange(clampNumericText(e.target.value, minLimit, maxLimit))}
-      className="h-7 w-full px-2 rounded-lg surface-well text-[12px] ink-primary text-right tabular-nums outline-none placeholder:text-[var(--ink-muted)]"
+      onChange={(e) => onMinChange(sanitizeDigits(e.target.value, maxDigits))}
+      className="h-8 w-full px-2.5 rounded-lg surface-well text-[12px] font-semibold ink-primary text-right tabular-nums outline-none placeholder:text-[var(--ink-muted)] placeholder:opacity-60"
     />
     <span className="text-center text-[11px] ink-muted">–</span>
     <input
       type="text"
       inputMode="numeric"
+      aria-label={`${label} tối đa`}
       value={maxValue}
       placeholder={maxPlaceholder}
-      onChange={(e) => onMaxChange(clampNumericText(e.target.value, minLimit, maxLimit))}
-      className="h-7 w-full px-2 rounded-lg surface-well text-[12px] ink-primary text-right tabular-nums outline-none placeholder:text-[var(--ink-muted)]"
+      onChange={(e) => onMaxChange(sanitizeDigits(e.target.value, maxDigits))}
+      className="h-8 w-full px-2.5 rounded-lg surface-well text-[12px] font-semibold ink-primary text-right tabular-nums outline-none placeholder:text-[var(--ink-muted)] placeholder:opacity-60"
     />
   </div>
 );
 
-interface MoneyRangeRowProps {
-  label: string;
-  currencySymbol: string;
-  minValue: string;
-  maxValue: string;
-  onMinChange: (v: string) => void;
-  onMaxChange: (v: string) => void;
-}
-
-const MoneyRangeRow: React.FC<MoneyRangeRowProps> = ({
-  label,
-  currencySymbol,
-  minValue,
-  maxValue,
-  onMinChange,
-  onMaxChange,
-}) => (
-  <div className="space-y-1">
-    <div className="flex items-center justify-between">
-      <span className="text-[11.5px] ink-secondary">{label}</span>
-      <span className="text-[10px] ink-muted">{currencySymbol}</span>
-    </div>
-    <div className="grid grid-cols-[1fr_12px_1fr] items-center gap-1.5">
-      <div className="relative flex items-center surface-well rounded-lg px-2 h-7">
-        <span className="text-[11px] ink-muted select-none mr-1">{currencySymbol}</span>
-        <MoneyInput
-          value={minValue}
-          onValueChange={onMinChange}
-          placeholder="Tối thiểu"
-          className="w-full bg-transparent text-[11.5px] ink-primary outline-none placeholder:text-[var(--ink-muted)]"
-        />
-      </div>
-      <span className="text-center text-[11px] ink-muted">–</span>
-      <div className="relative flex items-center surface-well rounded-lg px-2 h-7">
-        <span className="text-[11px] ink-muted select-none mr-1">{currencySymbol}</span>
-        <MoneyInput
-          value={maxValue}
-          onValueChange={onMaxChange}
-          placeholder="Tối đa"
-          className="w-full bg-transparent text-[11.5px] ink-primary outline-none placeholder:text-[var(--ink-muted)]"
-        />
-      </div>
-    </div>
-  </div>
-);
-
-interface AttrRangeGridProps {
-  title: string;
-  subtitle?: string;
-  defs: readonly AdvancedAttrDef[];
-  attrMin: Record<string, string>;
-  attrMax: Record<string, string>;
-  onChangeMin: (key: string, val: string) => void;
-  onChangeMax: (key: string, val: string) => void;
-}
-
-const AttrRangeGrid: React.FC<AttrRangeGridProps> = ({
-  title,
-  subtitle,
-  defs,
-  attrMin,
-  attrMax,
-  onChangeMin,
-  onChangeMax,
-}) => {
-  const activeCount = defs.filter(
-    (d) => (attrMin[d.key] ?? "").trim() !== "" || (attrMax[d.key] ?? "").trim() !== ""
-  ).length;
-
-  return (
-    <div className="surface-card rounded-xl p-3.5 space-y-2.5">
-      <div className="flex items-center justify-between gap-2">
-        <div>
-          <h4 className="text-[12px] font-bold uppercase tracking-wider ink-primary">
-            {title}
-          </h4>
-          {subtitle && (
-            <p className="text-[10.5px] ink-muted mt-0.5">{subtitle}</p>
-          )}
-        </div>
-        {activeCount > 0 && (
-          <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10.5px] font-bold tabular-nums">
-            {activeCount} đang lọc
-          </span>
-        )}
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-        {defs.map((def) => {
-          const minVal = attrMin[def.key] ?? "";
-          const maxVal = attrMax[def.key] ?? "";
-          const isActive = minVal !== "" || maxVal !== "";
-
-          return (
-            <div
-              key={def.key}
-              className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg transition ${
-                isActive ? "bg-accent-soft" : "surface-well"
-              }`}
-            >
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1 min-w-0">
-                  <span
-                    className={`text-[11.5px] font-medium truncate ${
-                      isActive ? "text-accent font-semibold" : "ink-primary"
-                    }`}
-                  >
-                    {def.label}
-                  </span>
-                  {def.bridgeDirect && (
-                    <span
-                      title="Hỗ trợ lọc trực tiếp trên RAM Bridge tốc độ cao"
-                      className="w-1.5 h-1.5 rounded-full bg-accent shrink-0 opacity-80"
-                    />
-                  )}
-                </div>
-                <div className="text-[10px] ink-muted truncate">{def.enLabel}</div>
-              </div>
-
-              <div className="flex items-center gap-1 shrink-0">
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  value={minVal}
-                  placeholder="1"
-                  aria-label={`${def.label} tối thiểu`}
-                  onChange={(e) =>
-                    onChangeMin(def.key, clampNumericText(e.target.value, 1, 20))
-                  }
-                  className="w-10 h-6.5 px-1.5 rounded-md surface-card text-[11.5px] ink-primary text-center tabular-nums outline-none placeholder:text-[var(--ink-muted)]"
-                />
-                <span className="text-[10px] ink-muted">–</span>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  value={maxVal}
-                  placeholder="20"
-                  aria-label={`${def.label} tối đa`}
-                  onChange={(e) =>
-                    onChangeMax(def.key, clampNumericText(e.target.value, 1, 20))
-                  }
-                  className="w-10 h-6.5 px-1.5 rounded-md surface-card text-[11.5px] ink-primary text-center tabular-nums outline-none placeholder:text-[var(--ink-muted)]"
-                />
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-};
-
-// ---------------------------------------------------------------------------
-// Main Modal Component
-// ---------------------------------------------------------------------------
-
 export const AdvancedSearchModal: React.FC<AdvancedSearchModalProps> = ({
   open,
   dark,
-  filter,
+  saveGuid,
+  filters,
+  query,
   currencySymbol = "£",
-  languagesCatalog,
+  nationsCatalog = [],
+  languagesCatalog = [],
   onClose,
   onApply,
-  onClear,
 }) => {
-  const [draft, setDraft] = useState<AdvancedSearchFilter>(filter);
-  const [subTab, setSubTab] = useState<PlayerSubTab>("general");
-  const [traitSearch, setTraitSearch] = useState("");
-  const [showGkAttrs, setShowGkAttrs] = useState(false);
+  const [draft, setDraft] = useState<UnifiedScoutFilters>(() =>
+    cloneUnifiedFilters(filters)
+  );
+  const [draftQuery, setDraftQuery] = useState<string>(query);
+  const [activeTab, setActiveTab] = useState<ModalTab>("overview");
+  const [attrSearch, setAttrSearch] = useState<string>("");
+  const saveKey = String(saveGuid ?? "default");
   const [fetchedLanguages, setFetchedLanguages] = useState<RamLanguageEntry[]>(
-    () => cachedModalLanguages ?? []
-  );
-
-  const effectiveLanguages = useMemo(
     () =>
-      languagesCatalog && languagesCatalog.length > 0
-        ? languagesCatalog
-        : fetchedLanguages,
-    [languagesCatalog, fetchedLanguages]
+      cachedModalLanguagesSaveKey === saveKey ? cachedModalLanguages ?? [] : []
   );
 
-  // Sync draft whenever modal opens
+  // Reset fetched RAM language cache cleanly when switching saves
   useEffect(() => {
-    if (!open) return;
-    setDraft({
-      ...DEFAULT_ADVANCED_SEARCH_FILTER,
-      ...filter,
-      language: filter.language ?? "",
-      positions: [...filter.positions],
-      attrMin: { ...filter.attrMin },
-      attrMax: { ...filter.attrMax },
-      traits: [...filter.traits],
-    });
-    setTraitSearch("");
-  }, [open, filter]);
+    setFetchedLanguages(
+      cachedModalLanguagesSaveKey === saveKey ? cachedModalLanguages ?? [] : []
+    );
+  }, [saveKey]);
 
-  // Load RAM languages catalog lazily when modal opens (if not supplied via prop)
+  // Sync draft cleanly every time modal opens
   useEffect(() => {
     if (!open) return;
-    if (languagesCatalog && languagesCatalog.length > 0) return;
-    if (cachedModalLanguages && cachedModalLanguages.length > 0) {
-      setFetchedLanguages((prev) =>
-        prev.length > 0 ? prev : cachedModalLanguages!
-      );
+    setDraft(cloneUnifiedFilters(filters));
+    setDraftQuery(query);
+    setAttrSearch("");
+  }, [open, filters, query]);
+
+  // Lazy-fetch RAM language catalog if parent did not pass it yet (scoped per saveGuid)
+  useEffect(() => {
+    if (!open) return;
+    if (languagesCatalog.length > 0) return;
+    if (
+      cachedModalLanguagesSaveKey === saveKey &&
+      (cachedModalLanguages?.length ?? 0) > 0
+    ) {
+      setFetchedLanguages(cachedModalLanguages ?? []);
       return;
     }
     let cancelled = false;
@@ -490,172 +230,219 @@ export const AdvancedSearchModal: React.FC<AdvancedSearchModalProps> = ({
         if (cancelled) return;
         if (res.ok && Array.isArray(res.languages) && res.languages.length > 0) {
           const clean = normalizeLanguageCatalog(res.languages);
-          if (clean.length > 0) {
-            cachedModalLanguages = clean;
-            setFetchedLanguages(clean);
-          }
+          cachedModalLanguagesSaveKey = saveKey;
+          cachedModalLanguages = clean;
+          setFetchedLanguages(clean);
         }
       })
       .catch(() => {
-        // Graceful silent fallback when Bridge is disconnected or lacks /api/ram/languages
+        // Silent fallback
       });
     return () => {
       cancelled = true;
     };
-  }, [open, languagesCatalog]);
+  }, [open, languagesCatalog.length, saveKey]);
 
-  // Escape key closes modal safely
+  const effectiveLanguages = useMemo(
+    () =>
+      languagesCatalog.length > 0
+        ? normalizeLanguageCatalog(languagesCatalog)
+        : fetchedLanguages,
+    [languagesCatalog, fetchedLanguages]
+  );
+
+  const selectedNationValue = useMemo(() => {
+    const trimmed = draft.nationality.trim();
+    if (!trimmed) return "";
+    const match = nationsCatalog.find(
+      (n) => n.name.toLowerCase() === trimmed.toLowerCase()
+    );
+    return match ? match.name : draft.nationality;
+  }, [nationsCatalog, draft.nationality]);
+
+  const selectedLanguageValue = useMemo(() => {
+    const trimmed = draft.language.trim();
+    if (!trimmed) return "";
+    const match = effectiveLanguages.find(
+      (l) => l.name.toLowerCase() === trimmed.toLowerCase()
+    );
+    return match ? match.name : draft.language;
+  }, [effectiveLanguages, draft.language]);
+
+  const nationOptions = useMemo<AppSelectOption[]>(() => {
+    const current = selectedNationValue.trim();
+    const opts: AppSelectOption[] = [
+      {
+        value: "",
+        label: "Tất cả quốc tịch",
+        triggerLabel: <span className="ink-muted">Tất cả quốc tịch</span>,
+      },
+    ];
+    if (
+      current &&
+      !nationsCatalog.some((n) => n.name === selectedNationValue)
+    ) {
+      opts.push({ value: selectedNationValue, label: current });
+    }
+    for (const n of nationsCatalog) {
+      opts.push({
+        value: n.name,
+        label: n.name,
+        searchText: `${n.name} ${n.shortName ?? ""} ${n.threeLetter ?? ""}`,
+        hint: n.threeLetter || undefined,
+      });
+    }
+    return opts;
+  }, [nationsCatalog, selectedNationValue]);
+
+  const languageOptions = useMemo<AppSelectOption[]>(() => {
+    const current = selectedLanguageValue.trim();
+    const opts: AppSelectOption[] = [
+      {
+        value: "",
+        label: "Tất cả ngôn ngữ",
+        triggerLabel: <span className="ink-muted">Tất cả ngôn ngữ</span>,
+      },
+    ];
+    if (
+      current &&
+      !effectiveLanguages.some((l) => l.name === selectedLanguageValue)
+    ) {
+      opts.push({ value: selectedLanguageValue, label: current });
+    }
+    for (const l of effectiveLanguages) {
+      opts.push({ value: l.name, label: l.name });
+    }
+    return opts;
+  }, [effectiveLanguages, selectedLanguageValue]);
+
+  const attrValueMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const rule of draft.attrRules) {
+      map.set(rule.attrKey, rule.min);
+    }
+    return map;
+  }, [draft.attrRules]);
+
+  const { pitchCodes, extraTokens } = useMemo(
+    () => parsePositionTokens(draft.position),
+    [draft.position]
+  );
+
+  const filteredAttrGroups = useMemo(() => {
+    const needle = attrSearch.trim();
+    return ATTR_GROUPS.map((grp) => ({
+      ...grp,
+      items: SCOUT_ATTR_OPTIONS.filter((opt) => {
+        if (opt.category !== grp.category) return false;
+        if (!needle) return true;
+        return matchesQuery(
+          `${opt.label} ${opt.enLabel} ${opt.aliases.join(" ")}`,
+          needle
+        );
+      }),
+    })).filter((grp) => grp.items.length > 0);
+  }, [attrSearch]);
+
+  const totalActiveCount = useMemo(
+    () =>
+      countAllActiveUnifiedFilters(draft) + (draftQuery.trim() ? 1 : 0),
+    [draft, draftQuery]
+  );
+
+  const hiddenContractCount = useMemo(() => {
+    let n = 0;
+    if (parseOptionalBound(draft.minConsistency, 1, 20) !== undefined) n += 1;
+    if (parseOptionalBound(draft.minImportantMatches, 1, 20) !== undefined)
+      n += 1;
+    if (parseOptionalBound(draft.minProfessionalism, 1, 20) !== undefined)
+      n += 1;
+    if (parseOptionalBound(draft.maxInjuryProneness, 1, 20) !== undefined)
+      n += 1;
+    if (draft.freeAgent) n += 1;
+    if (parseOptionalBound(draft.contractExpiringMonths, 1, 60) !== undefined)
+      n += 1;
+    if (parseOptionalBound(draft.maxWage, 1, 50_000_000) !== undefined) n += 1;
+    if (draft.language.trim()) n += 1;
+    if (draft.club.trim()) n += 1;
+    if (draft.injuredOnly) n += 1;
+    return n;
+  }, [draft]);
+
+  const handleApply = () => {
+    onApply(normalizeUnifiedFilters(draft), draftQuery.trim());
+    onClose();
+  };
+
+  const hasStaffPlayerConflict =
+    draft.role === "staff" &&
+    Boolean(
+      draft.position.trim() ||
+        draft.attrRules.length > 0 ||
+        parseOptionalBound(draft.minConsistency, 1, 20) !== undefined ||
+        parseOptionalBound(draft.minImportantMatches, 1, 20) !== undefined ||
+        parseOptionalBound(draft.maxInjuryProneness, 1, 20) !== undefined
+    );
+
+  const atAttrCap = draft.attrRules.length >= MAX_BRIDGE_ATTR_FILTERS;
+
+  // Keyboard shortcuts: Escape closes, Ctrl+Enter applies (safe with IME & open AppSelect)
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return;
       if (e.key === "Escape") {
         e.preventDefault();
-        e.stopPropagation();
+        onClose();
+      } else if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        if (document.querySelector('[role="listbox"]')) return;
+        e.preventDefault();
+        onApply(normalizeUnifiedFilters(draft), draftQuery.trim());
         onClose();
       }
     };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [open, onClose]);
-
-  const activeFilterCount = useMemo(
-    () => countActiveAdvancedFilters(draft),
-    [draft]
-  );
-
-  const techHiddenCount = useMemo(() => {
-    const keys = new Set<string>([
-      ...TECHNICAL_ATTR_DEFS.map((d) => d.key),
-      ...GOALKEEPING_ATTR_DEFS.map((d) => d.key),
-      ...HIDDEN_ATTR_DEFS.map((d) => d.key),
-    ]);
-    let n = 0;
-    for (const k of keys) {
-      if ((draft.attrMin[k] ?? "") !== "" || (draft.attrMax[k] ?? "") !== "") {
-        n += 1;
-      }
-    }
-    return n;
-  }, [draft.attrMin, draft.attrMax]);
-
-  const mentalPhysicalCount = useMemo(() => {
-    const keys = new Set<string>([
-      ...MENTAL_ATTR_DEFS.map((d) => d.key),
-      ...PHYSICAL_ATTR_DEFS.map((d) => d.key),
-    ]);
-    let n = 0;
-    for (const k of keys) {
-      if ((draft.attrMin[k] ?? "") !== "" || (draft.attrMax[k] ?? "") !== "") {
-        n += 1;
-      }
-    }
-    return n;
-  }, [draft.attrMin, draft.attrMax]);
-
-  const filteredTraits = useMemo(() => {
-    if (!traitSearch.trim()) return COMMON_FM_TRAITS;
-    return COMMON_FM_TRAITS.filter((t) =>
-      matchesQuery(`${t.label} ${t.enLabel} ${t.id}`, traitSearch)
-    );
-  }, [traitSearch]);
-
-  const groupedTraits = useMemo(() => {
-    const groups: Record<
-      "attacking" | "passing" | "movement" | "defending" | "misc",
-      typeof COMMON_FM_TRAITS[number][]
-    > = {
-      attacking: [],
-      passing: [],
-      movement: [],
-      defending: [],
-      misc: [],
-    };
-    for (const t of filteredTraits) {
-      groups[t.category].push(t);
-    }
-    return groups;
-  }, [filteredTraits]);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose, onApply, draft, draftQuery]);
 
   if (!open) return null;
 
-  const patch = <K extends keyof AdvancedSearchFilter>(
+  const patch = <K extends keyof UnifiedScoutFilters>(
     key: K,
-    val: AdvancedSearchFilter[K]
+    value: UnifiedScoutFilters[K]
   ) => {
-    setDraft((prev) => ({ ...prev, [key]: val }));
+    setDraft((prev) => ({ ...prev, [key]: value }));
   };
 
-  const setAttrMin = (key: string, val: string) => {
+  const setAttrMinValue = (attrKey: string, rawVal: string) => {
+    const digits = sanitizeDigits(rawVal, 2);
     setDraft((prev) => {
-      const next = { ...prev.attrMin };
-      if (!val) delete next[key];
-      else next[key] = val;
-      return { ...prev, attrMin: next };
+      const exists = prev.attrRules.some((r) => r.attrKey === attrKey);
+      const rest = prev.attrRules.filter((r) => r.attrKey !== attrKey);
+      if (!digits) {
+        return { ...prev, attrRules: rest };
+      }
+      const parsed = parseInt(digits, 10);
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        return { ...prev, attrRules: rest };
+      }
+      if (!exists && prev.attrRules.length >= MAX_BRIDGE_ATTR_FILTERS) {
+        return prev;
+      }
+      const n = Math.max(1, Math.min(20, parsed));
+      return { ...prev, attrRules: [...rest, { attrKey, min: n }] };
     });
   };
 
-  const setAttrMax = (key: string, val: string) => {
-    setDraft((prev) => {
-      const next = { ...prev.attrMax };
-      if (!val) delete next[key];
-      else next[key] = val;
-      return { ...prev, attrMax: next };
-    });
-  };
-
-  const togglePosition = (code: PitchPositionCode) => {
-    setDraft((prev) => {
-      const exists = prev.positions.includes(code);
-      return {
-        ...prev,
-        positions: exists
-          ? prev.positions.filter((p) => p !== code)
-          : [...prev.positions, code],
-      };
-    });
-  };
-
-  const toggleTrait = (traitId: string) => {
-    setDraft((prev) => {
-      const exists = prev.traits.includes(traitId);
-      return {
-        ...prev,
-        traits: exists
-          ? prev.traits.filter((t) => t !== traitId)
-          : [...prev.traits, traitId],
-      };
-    });
-  };
-
-  const handleTargetChange = (nextTarget: AdvancedSearchTarget) => {
-    setDraft((prev) => ({ ...prev, target: nextTarget }));
-    if (nextTarget === "club") {
-      setSubTab("general");
-    }
-  };
-
-  const handleClear = () => {
-    const cleared: AdvancedSearchFilter = {
-      ...DEFAULT_ADVANCED_SEARCH_FILTER,
-      target: draft.target,
-      positions: [],
-      attrMin: {},
-      attrMax: {},
-      traits: [],
-    };
-    setDraft(cleared);
-    onClear?.();
-  };
-
-  const handleApply = () => {
-    onApply(draft);
-    onClose();
+  const handleResetDraft = () => {
+    setDraft(cloneUnifiedFilters(EMPTY_UNIFIED_FILTERS));
+    setDraftQuery("");
   };
 
   const accent =
     typeof document !== "undefined"
-      ? document.querySelector("[data-accent]")?.getAttribute("data-accent") ?? "emerald"
+      ? document.querySelector("[data-accent]")?.getAttribute("data-accent") ??
+        "emerald"
       : "emerald";
 
   return createPortal(
@@ -663,57 +450,36 @@ export const AdvancedSearchModal: React.FC<AdvancedSearchModalProps> = ({
       data-accent={accent}
       role="dialog"
       aria-modal="true"
-      aria-label="Tìm kiếm nâng cao FM27"
-      onClick={onClose}
+      aria-label="Bộ lọc chi tiết Genie Scout FM27"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       className="fixed inset-0 z-[55] flex items-center justify-center p-3 sm:p-5 bg-black/60 backdrop-blur-sm"
     >
       <div
-        onClick={(e) => e.stopPropagation()}
-        className="surface-modal rounded-2xl w-full max-w-5xl max-h-[88vh] flex flex-col overflow-hidden animate-enter"
+        className="surface-modal rounded-2xl w-full max-w-4xl max-h-[88vh] flex flex-col overflow-hidden animate-enter"
       >
-        {/* Top Header + Target Switcher */}
+        {/* Top Header */}
         <div className="px-5 pt-4 pb-3 flex flex-wrap items-center justify-between gap-3 surface-elevated">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-accent-soft text-accent flex items-center justify-center shrink-0">
               <SlidersHorizontal className="w-4.5 h-4.5" />
             </div>
             <div className="min-w-0">
-              <h2 className="text-[15px] font-bold ink-primary leading-tight">
-                Tìm kiếm nâng cao
-              </h2>
-              <p className="text-[11px] ink-muted truncate">
-                Bộ lọc đa tiêu chí chi tiết cho Cầu thủ, Nhân sự & Câu lạc bộ
+              <div className="flex items-center gap-2">
+                <h2 className="text-[15px] font-bold ink-primary leading-tight">
+                  Bộ lọc chi tiết Genie Scout
+                </h2>
+                {totalActiveCount > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10.5px] font-bold tabular-nums">
+                    {totalActiveCount} đang bật
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] ink-muted truncate mt-0.5">
+                Một bộ lọc thống nhất duy nhất — mọi tiêu chí đều đồng bộ 100% với thanh tìm kiếm &amp; RAM FM27
               </p>
             </div>
-          </div>
-
-          {/* Target Switcher */}
-          <div className="flex items-center gap-1 p-1 rounded-xl surface-well">
-            {(
-              [
-                { id: "player", label: "Cầu thủ (Player)", icon: User },
-                { id: "staff", label: "Nhân sự (Staff)", icon: Briefcase },
-                { id: "club", label: "Câu lạc bộ (Club)", icon: Building2 },
-              ] as const
-            ).map((tab) => {
-              const Icon = tab.icon;
-              const active = draft.target === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => handleTargetChange(tab.id)}
-                  className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[12px] font-semibold transition cursor-pointer ${
-                    active
-                      ? "bg-accent text-[var(--accent-fg)]"
-                      : "ink-secondary hover:text-[var(--ink-primary)]"
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
           </div>
 
           <button
@@ -726,922 +492,893 @@ export const AdvancedSearchModal: React.FC<AdvancedSearchModalProps> = ({
           </button>
         </div>
 
-        {/* Sub-tabs (for Player & Staff) */}
-        {draft.target !== "club" && (
-          <div className="px-5 py-2 surface-well flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-            {(
-              [
-                { id: "general", label: "Tổng quan (General)", badge: 0 },
-                {
-                  id: "tech_hidden",
-                  label: "Kỹ thuật & Ẩn",
-                  badge: techHiddenCount,
-                },
-                {
-                  id: "mental_physical",
-                  label: "Tinh thần & Thể chất",
-                  badge: mentalPhysicalCount,
-                },
-                {
-                  id: "traits",
-                  label: "Thói quen (Traits)",
-                  badge: draft.traits.length,
-                },
-              ] as const
-            ).map((t) => {
-              const active = subTab === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setSubTab(t.id)}
-                  className={`inline-flex items-center gap-1.5 h-7.5 px-3 rounded-lg text-[12px] font-semibold transition cursor-pointer whitespace-nowrap ${
-                    active
-                      ? "surface-card ink-primary"
-                      : "btn-ghost ink-secondary hover:text-[var(--ink-primary)]"
-                  }`}
-                >
-                  <span>{t.label}</span>
-                  {t.badge > 0 && (
-                    <span className="px-1.5 py-0.5 rounded-full bg-accent-soft text-accent text-[10px] font-bold tabular-nums leading-none">
-                      {t.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        )}
+        {/* 3 Crisp Functional Tabs */}
+        <div
+          role="tablist"
+          aria-label="Nhóm bộ lọc chi tiết"
+          className="px-5 py-2.5 surface-card flex flex-wrap items-center gap-1.5"
+        >
+          {(
+            [
+              {
+                id: "overview" as const,
+                label: "Tổng quan & Sân vị trí",
+                badge: pitchCodes.length > 0 ? `${pitchCodes.length} VT` : null,
+              },
+              {
+                id: "attributes" as const,
+                label: "Chỉ số RAM (27)",
+                badge:
+                  draft.attrRules.length > 0
+                    ? String(draft.attrRules.length)
+                    : null,
+              },
+              {
+                id: "hidden_contract" as const,
+                label: "Chỉ số ẩn, HĐ & Sau quét",
+                badge:
+                  hiddenContractCount > 0 ? String(hiddenContractCount) : null,
+              },
+            ] as const
+          ).map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setActiveTab(tab.id)}
+                className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-xl text-[12px] font-semibold transition cursor-pointer ${
+                  active
+                    ? "bg-accent text-[var(--accent-fg)]"
+                    : "surface-well ink-secondary hover:ink-primary"
+                }`}
+              >
+                <span>{tab.label}</span>
+                {tab.badge && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-none tabular-nums ${
+                      active
+                        ? "bg-black/20 text-current"
+                        : "bg-accent-soft text-accent"
+                    }`}
+                  >
+                    {tab.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
 
         {/* Scrollable Content Body */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-5">
-          {draft.target === "club" ? (
-            /* -------------------- CLUB 3-COLUMN SEARCH -------------------- */
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-              {/* Col 1: Identity */}
-              <div className="surface-card rounded-xl p-4 space-y-3">
-                <h3 className="text-[11.5px] font-bold uppercase tracking-wider ink-secondary">
-                  Thông tin Câu lạc bộ
-                </h3>
-                <div className="space-y-1">
-                  <label className="text-[11px] ink-muted">Tên CLB hoặc UID</label>
-                  <input
-                    type="text"
-                    value={draft.name}
-                    onChange={(e) => patch("name", e.target.value)}
-                    placeholder="VD: Arsenal, Real Madrid, 602..."
-                    className="w-full h-8 px-2.5 rounded-lg surface-well text-[12px] ink-primary outline-none placeholder:text-[var(--ink-muted)]"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[11px] ink-muted">Quốc gia</label>
-                  <input
-                    type="text"
-                    value={draft.nationality}
-                    onChange={(e) => patch("nationality", e.target.value)}
-                    placeholder="VD: England, Spain, Vietnam..."
-                    className="w-full h-8 px-2.5 rounded-lg surface-well text-[12px] ink-primary outline-none placeholder:text-[var(--ink-muted)]"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[11px] ink-muted">Giải đấu (Competition)</label>
-                  <input
-                    type="text"
-                    value={draft.competition}
-                    onChange={(e) => patch("competition", e.target.value)}
-                    placeholder="VD: Premier League, LaLiga..."
-                    className="w-full h-8 px-2.5 rounded-lg surface-well text-[12px] ink-primary outline-none placeholder:text-[var(--ink-muted)]"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[11px] ink-muted">Trạng thái CLB</label>
-                  <select
-                    value={draft.clubStatus}
-                    onChange={(e) => patch("clubStatus", e.target.value)}
-                    className="w-full h-8 px-2.5 rounded-lg surface-well text-[12px] ink-primary outline-none cursor-pointer"
-                  >
-                    {CLUB_STATUS_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+          {hasStaffPlayerConflict && (
+            <div
+              className={`rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11.5px] ${
+                dark
+                  ? "bg-amber-500/15 text-amber-200"
+                  : "bg-amber-500/14 text-amber-800"
+              }`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>
+                  Đang chọn <strong>HLV / Nhân sự</strong> kèm tiêu chí chỉ dành cho cầu thủ (Vị trí / Chỉ số cầu thủ) — kết quả có thể bằng 0.
+                </span>
               </div>
-
-              {/* Col 2: Reputation */}
-              <div className="surface-card rounded-xl p-4 space-y-3">
-                <h3 className="text-[11.5px] font-bold uppercase tracking-wider ink-secondary">
-                  Danh tiếng (0 – 10,000)
-                </h3>
-                <RangeRow
-                  label="Nội địa (Home)"
-                  minValue={draft.minHomeRep}
-                  maxValue={draft.maxHomeRep}
-                  onMinChange={(v) => patch("minHomeRep", v)}
-                  onMaxChange={(v) => patch("maxHomeRep", v)}
-                  minLimit={0}
-                  maxLimit={10000}
-                />
-                <RangeRow
-                  label="Hiện tại (Current)"
-                  minValue={draft.minCurrentRep}
-                  maxValue={draft.maxCurrentRep}
-                  onMinChange={(v) => patch("minCurrentRep", v)}
-                  onMaxChange={(v) => patch("maxCurrentRep", v)}
-                  minLimit={0}
-                  maxLimit={10000}
-                />
-                <RangeRow
-                  label="Thế giới (World)"
-                  minValue={draft.minWorldRep}
-                  maxValue={draft.maxWorldRep}
-                  onMinChange={(v) => patch("minWorldRep", v)}
-                  onMaxChange={(v) => patch("maxWorldRep", v)}
-                  minLimit={0}
-                  maxLimit={10000}
-                />
-              </div>
-
-              {/* Col 3: Finance & Eligibility */}
-              <div className="surface-card rounded-xl p-4 space-y-3.5">
-                <h3 className="text-[11.5px] font-bold uppercase tracking-wider ink-secondary">
-                  Ngân sách & Quyền quản lý
-                </h3>
-                <MoneyRangeRow
-                  label="Ngân sách chuyển nhượng"
-                  currencySymbol={currencySymbol}
-                  minValue={draft.minBudget}
-                  maxValue={draft.maxBudget}
-                  onMinChange={(v) => patch("minBudget", v)}
-                  onMaxChange={(v) => patch("maxBudget", v)}
-                />
-                <div className="flex flex-col gap-2 pt-1">
-                  <TogglePill
-                    label="Chỉ giải chơi được (Playable Only)"
-                    checked={draft.playableOnly}
-                    onChange={(v) => patch("playableOnly", v)}
-                    dark={dark}
-                  />
-                  <TogglePill
-                    label="Chỉ CLB do người chơi dẫn dắt (Human)"
-                    checked={draft.humanOnly}
-                    onChange={(v) => patch("humanOnly", v)}
-                    dark={dark}
-                  />
-                </div>
-              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    position: "",
+                    attrRules: [],
+                    minConsistency: "",
+                    minImportantMatches: "",
+                    maxInjuryProneness: "",
+                  }))
+                }
+                className="h-7 px-2.5 rounded-lg bg-amber-500/25 font-semibold cursor-pointer hover:bg-amber-500/35 whitespace-nowrap"
+              >
+                Gỡ lọc cầu thủ
+              </button>
             </div>
-          ) : subTab === "general" ? (
-            /* -------------------- GENERAL 3-COLUMN TAB -------------------- */
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-              {/* Column 1: Personal, International, Reputation */}
+          )}
+
+          {activeTab === "overview" && (
+            <div className="grid grid-cols-1 lg:grid-cols-[1.1fr_0.9fr] gap-4">
+              {/* Left Column: Core Criteria */}
               <div className="space-y-3.5">
-                <div className="surface-card rounded-xl p-3.5 space-y-2.5">
+                <div className="surface-card rounded-xl p-3.5 space-y-3">
                   <h3 className="text-[11px] font-bold uppercase tracking-wider ink-secondary">
-                    Thông tin cá nhân
+                    Phân loại &amp; Nhận diện
                   </h3>
 
                   <div className="space-y-1">
                     <label className="text-[11px] ink-muted">Tên hoặc UID</label>
                     <input
                       type="text"
-                      value={draft.name}
-                      onChange={(e) => patch("name", e.target.value)}
-                      placeholder="VD: Yamal, Bellingham, 2000123..."
+                      value={draftQuery}
+                      onChange={(e) => setDraftQuery(e.target.value)}
+                      placeholder="VD: Yamal, Haaland, 2000123..."
                       className="w-full h-8 px-2.5 rounded-lg surface-well text-[12px] ink-primary outline-none placeholder:text-[var(--ink-muted)]"
                     />
                   </div>
 
-                  <RangeRow
-                    label="Tuổi (Age)"
+                  {/* Role */}
+                  <div className="space-y-1">
+                    <span className="text-[11px] ink-muted block">Nhóm nhân sự</span>
+                    <div className="surface-well inline-flex flex-wrap p-0.5 rounded-lg gap-0.5 w-full">
+                      {(
+                        [
+                          { id: "", label: "Tất cả" },
+                          { id: "player", label: "Cầu thủ" },
+                          { id: "staff", label: "HLV / Nhân sự" },
+                          { id: "gk", label: "Thủ môn (GK)" },
+                        ] as Array<{ id: UnifiedScoutRole; label: string }>
+                      ).map((opt) => {
+                        const active = draft.role === opt.id;
+                        return (
+                          <button
+                            key={opt.id || "all"}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => patch("role", opt.id)}
+                            className={`flex-1 h-7.5 px-2.5 rounded-[7px] text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                              active
+                                ? "bg-accent text-[var(--accent-fg)]"
+                                : "ink-secondary hover:ink-primary"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Gender + Newgen Row */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="space-y-1">
+                      <span className="text-[11px] ink-muted block">Giới tính</span>
+                      <div className="surface-well inline-flex p-0.5 rounded-lg gap-0.5 w-full">
+                        {(
+                          [
+                            { id: "all", label: "Nam & Nữ" },
+                            { id: "male", label: "Nam" },
+                            { id: "female", label: "Nữ" },
+                          ] as Array<{ id: UnifiedScoutGender; label: string }>
+                        ).map((g) => {
+                          const active = draft.gender === g.id;
+                          return (
+                            <button
+                              key={g.id}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => patch("gender", g.id)}
+                              className={`flex-1 h-7.5 px-2 rounded-[7px] text-[11px] font-semibold transition cursor-pointer ${
+                                active
+                                  ? g.id === "female"
+                                    ? getWomenBadgeClass(dark)
+                                    : "surface-card ink-primary"
+                                  : "ink-secondary hover:ink-primary"
+                              }`}
+                            >
+                              {g.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <span className="text-[11px] ink-muted block">Newgen (Cầu thủ trẻ tạo mới)</span>
+                      <div className="surface-well inline-flex p-0.5 rounded-lg gap-0.5 w-full">
+                        {(
+                          [
+                            { id: "all", label: "Tất cả" },
+                            { id: "only", label: "Chỉ Newgen" },
+                            { id: "exclude", label: "Trừ Newgen" },
+                          ] as Array<{ id: UnifiedNewgenMode; label: string }>
+                        ).map((ng) => {
+                          const active = draft.newgen === ng.id;
+                          return (
+                            <button
+                              key={ng.id}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => patch("newgen", ng.id)}
+                              className={`flex-1 h-7.5 px-2 rounded-[7px] text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                                active
+                                  ? ng.id === "only"
+                                    ? "bg-accent-soft text-accent"
+                                    : ng.id === "exclude"
+                                    ? dark
+                                      ? "bg-rose-500/18 text-rose-300"
+                                      : "bg-rose-500/14 text-rose-700"
+                                    : "surface-card ink-primary"
+                                  : "ink-secondary hover:ink-primary"
+                              }`}
+                            >
+                              {ng.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Ability & Nationality */}
+                <div className="surface-card rounded-xl p-3.5 space-y-2.5">
+                  <h3 className="text-[11px] font-bold uppercase tracking-wider ink-secondary">
+                    Tuổi, Năng lực &amp; Quốc tịch
+                  </h3>
+
+                  <RangePairInput
+                    label="Tuổi (14–65)"
                     minValue={draft.minAge}
                     maxValue={draft.maxAge}
                     onMinChange={(v) => patch("minAge", v)}
                     onMaxChange={(v) => patch("maxAge", v)}
                     minPlaceholder="15"
-                    maxPlaceholder="45"
-                    minLimit={14}
-                    maxLimit={99}
+                    maxPlaceholder="21"
+                    maxDigits={2}
                   />
-
-                  <div className="space-y-1">
-                    <label className="text-[11px] ink-muted">Quốc tịch (Nationality)</label>
-                    <input
-                      type="text"
-                      value={draft.nationality}
-                      onChange={(e) => patch("nationality", e.target.value)}
-                      placeholder="VD: Brazil, Spain, Việt Nam..."
-                      className="w-full h-7.5 px-2.5 rounded-lg surface-well text-[12px] ink-primary outline-none placeholder:text-[var(--ink-muted)]"
-                    />
-                  </div>
-
-                  <div className="space-y-1">
-                    <label className="text-[11px] ink-muted inline-flex items-center gap-1">
-                      <Languages className="w-3 h-3 opacity-80" />
-                      <span>Ngôn ngữ (Language)</span>
-                    </label>
-                    <div className="relative flex items-center">
-                      <input
-                        type="text"
-                        list="fm27-adv-languages-list"
-                        value={draft.language}
-                        onChange={(e) => patch("language", e.target.value)}
-                        placeholder="VD: Tiếng Anh, Tây Ban Nha, Tiếng Việt..."
-                        className="w-full h-7.5 px-2.5 pr-7 rounded-lg surface-well text-[12px] ink-primary outline-none placeholder:text-[var(--ink-muted)]"
-                      />
-                      {draft.language && (
-                        <button
-                          type="button"
-                          onClick={() => patch("language", "")}
-                          aria-label="Xóa ngôn ngữ"
-                          title="Xóa ngôn ngữ"
-                          className="absolute right-2 ink-muted hover:text-[var(--ink-primary)] cursor-pointer"
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
-                      )}
-                    </div>
-                    <datalist id="fm27-adv-languages-list">
-                      {effectiveLanguages.map((lang) => (
-                        <option
-                          key={lang.refKey || `${lang.dbIndex}-${lang.uid}`}
-                          value={lang.name}
-                        />
-                      ))}
-                    </datalist>
-                  </div>
-
-                  <RangeRow
-                    label="Chiều cao (cm)"
-                    minValue={draft.minHeight}
-                    maxValue={draft.maxHeight}
-                    onMinChange={(v) => patch("minHeight", v)}
-                    onMaxChange={(v) => patch("maxHeight", v)}
-                    minPlaceholder="160"
-                    maxPlaceholder="210"
-                    minLimit={120}
-                    maxLimit={230}
-                  />
-
-                  {/* Tri-State Chips: Nữ / Newgen / Nhân sự */}
-                  <div className="pt-1 space-y-1.5">
-                    <div className="text-[10.5px] ink-muted">
-                      Phân loại 3 trạng thái (Bất kỳ / Chỉ / Loại):
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      <InlineTriChip
-                        label="Nữ"
-                        value={draft.female}
-                        dark={dark}
-                        onChange={(v) => patch("female", v)}
-                      />
-                      <InlineTriChip
-                        label="Newgen"
-                        value={draft.newgen}
-                        dark={dark}
-                        onChange={(v) => patch("newgen", v)}
-                      />
-                      <InlineTriChip
-                        label="Nhân sự"
-                        value={draft.staff}
-                        dark={dark}
-                        onChange={(v) => patch("staff", v)}
-                      />
-                    </div>
-                  </div>
-
-                  {/* Status Flags */}
-                  <div className="pt-1 flex flex-wrap gap-1.5">
-                    <TogglePill
-                      label="Bất mãn"
-                      checked={draft.unhappy}
-                      onChange={(v) => patch("unhappy", v)}
-                      tone="amber"
-                      dark={dark}
-                    />
-                    <TogglePill
-                      label="Chấn thương"
-                      checked={draft.injured}
-                      onChange={(v) => patch("injured", v)}
-                      tone="rose"
-                      dark={dark}
-                    />
-                    <TogglePill
-                      label="Treo giò"
-                      checked={draft.banned}
-                      onChange={(v) => patch("banned", v)}
-                      tone="rose"
-                      dark={dark}
-                    />
-                  </div>
-                </div>
-
-                {/* International */}
-                <div className="surface-card rounded-xl p-3.5 space-y-2">
-                  <h3 className="text-[11px] font-bold uppercase tracking-wider ink-secondary">
-                    Đội tuyển quốc gia (International)
-                  </h3>
-                  <RangeRow
-                    label="Số trận (Apps)"
-                    minValue={draft.minApps}
-                    maxValue={draft.maxApps}
-                    onMinChange={(v) => patch("minApps", v)}
-                    onMaxChange={(v) => patch("maxApps", v)}
-                    minLimit={0}
-                    maxLimit={300}
-                  />
-                  <RangeRow
-                    label="Bàn thắng (Goals)"
-                    minValue={draft.minGoals}
-                    maxValue={draft.maxGoals}
-                    onMinChange={(v) => patch("minGoals", v)}
-                    onMaxChange={(v) => patch("maxGoals", v)}
-                    minLimit={0}
-                    maxLimit={300}
-                  />
-                </div>
-
-                {/* Reputation */}
-                <div className="surface-card rounded-xl p-3.5 space-y-2">
-                  <h3 className="text-[11px] font-bold uppercase tracking-wider ink-secondary">
-                    Danh tiếng (Reputation)
-                  </h3>
-                  <RangeRow
-                    label="Nội địa (Home)"
-                    minValue={draft.minHomeRep}
-                    maxValue={draft.maxHomeRep}
-                    onMinChange={(v) => patch("minHomeRep", v)}
-                    onMaxChange={(v) => patch("maxHomeRep", v)}
-                    minLimit={0}
-                    maxLimit={10000}
-                  />
-                  <RangeRow
-                    label="Hiện tại (Current)"
-                    minValue={draft.minCurrentRep}
-                    maxValue={draft.maxCurrentRep}
-                    onMinChange={(v) => patch("minCurrentRep", v)}
-                    onMaxChange={(v) => patch("maxCurrentRep", v)}
-                    minLimit={0}
-                    maxLimit={10000}
-                  />
-                  <RangeRow
-                    label="Thế giới (World)"
-                    minValue={draft.minWorldRep}
-                    maxValue={draft.maxWorldRep}
-                    onMinChange={(v) => patch("minWorldRep", v)}
-                    onMaxChange={(v) => patch("maxWorldRep", v)}
-                    minLimit={0}
-                    maxLimit={10000}
-                  />
-                </div>
-              </div>
-
-              {/* Column 2: Ability + Interactive Mini-Pitch Position Selector + Feet */}
-              <div className="space-y-3.5">
-                <div className="surface-card rounded-xl p-3.5 space-y-2">
-                  <h3 className="text-[11px] font-bold uppercase tracking-wider ink-secondary">
-                    Chỉ số năng lực (CA / PA)
-                  </h3>
-                  <RangeRow
-                    label="Hiện tại (CA)"
+                  <RangePairInput
+                    label="Chỉ số hiện tại (CA)"
                     minValue={draft.minCa}
                     maxValue={draft.maxCa}
                     onMinChange={(v) => patch("minCa", v)}
                     onMaxChange={(v) => patch("maxCa", v)}
-                    minPlaceholder="1"
+                    minPlaceholder="120"
                     maxPlaceholder="200"
-                    minLimit={1}
-                    maxLimit={200}
                   />
-                  <RangeRow
+                  <RangePairInput
                     label="Tiềm năng (PA)"
                     minValue={draft.minPa}
                     maxValue={draft.maxPa}
                     onMinChange={(v) => patch("minPa", v)}
                     onMaxChange={(v) => patch("maxPa", v)}
-                    minPlaceholder="1"
+                    minPlaceholder="155"
                     maxPlaceholder="200"
-                    minLimit={1}
-                    maxLimit={200}
                   />
-                </div>
 
-                {/* Interactive Mini-Pitch Position Selector */}
-                <div className="surface-card rounded-xl p-3.5 space-y-2.5">
+                  <div className="grid grid-cols-[1fr_158px] items-center gap-2 pt-0.5">
+                    <span className="text-[12px] font-medium ink-secondary">
+                      Dư địa phát triển (PA − CA ≥)
+                    </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        aria-label="Dư địa phát triển PA trừ CA tối thiểu"
+                        value={draft.minGap}
+                        onChange={(e) =>
+                          patch("minGap", sanitizeDigits(e.target.value, 3))
+                        }
+                        placeholder="VD: 25"
+                        className="h-8 w-full px-2.5 rounded-lg surface-well text-[12px] font-semibold ink-primary text-right tabular-nums outline-none placeholder:text-[var(--ink-muted)] placeholder:opacity-60"
+                      />
+                    </div>
+
+                    <div className="space-y-1 pt-1">
+                      <label className="text-[11px] ink-muted block">Quốc tịch</label>
+                      {nationsCatalog.length > 0 ? (
+                        <AppSelect
+                          value={selectedNationValue}
+                          onChange={(v) => patch("nationality", v)}
+                          options={nationOptions}
+                          searchable
+                          searchPlaceholder="Tìm quốc gia (Brazil, Vietnam, France)..."
+                          emptyText="Không thấy quốc gia phù hợp"
+                          aria-label="Quốc tịch"
+                          className="w-full h-8 px-2.5 rounded-lg surface-well text-[12px] font-medium ink-primary outline-none"
+                        />
+                      ) : (
+                        <input
+                          type="text"
+                          aria-label="Quốc tịch"
+                          value={draft.nationality}
+                          onChange={(e) => patch("nationality", e.target.value)}
+                          placeholder="VD: Brazil, Spain, Vietnam..."
+                          className="w-full h-8 px-2.5 rounded-lg surface-well text-[12px] ink-primary outline-none placeholder:text-[var(--ink-muted)]"
+                        />
+                      )}
+                    </div>
+                </div>
+              </div>
+
+              {/* Right Column: Interactive 14-Position Mini-Pitch */}
+              <div className="surface-card rounded-xl p-3.5 flex flex-col justify-between space-y-2.5">
+                <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-[11px] font-bold uppercase tracking-wider ink-secondary">
-                      Chọn vị trí trên sân ({draft.positions.length}/14)
+                      Sân vị trí trực quan ({pitchCodes.length}/14)
                     </h3>
-                    {draft.positions.length > 0 && (
+                    {draft.position.trim() && (
                       <button
                         type="button"
-                        onClick={() => patch("positions", [])}
-                        className="text-[10.5px] font-semibold text-accent hover:underline cursor-pointer"
+                        onClick={() => patch("position", "")}
+                        className="text-[11px] font-semibold text-accent hover:underline cursor-pointer"
                       >
                         Bỏ chọn hết
                       </button>
                     )}
                   </div>
 
-                  {/* Stadium Turf Mini-Pitch */}
-                  <div
-                    className="relative w-full h-[256px] rounded-xl overflow-hidden select-none"
-                    style={{
-                      background:
-                        "radial-gradient(125% 85% at 50% 0%, #1d4e38 0%, #133627 52%, #0b2219 100%)",
-                      boxShadow: dark
-                        ? "0 12px 28px -12px rgba(0,0,0,0.68), inset 0 1px 0 rgba(255,255,255,0.08)"
-                        : "0 12px 26px -12px rgba(10,38,25,0.28), inset 0 1px 0 rgba(255,255,255,0.16)",
-                    }}
-                  >
-                    {/* Mowed Turf Stripes */}
-                    <div
-                      className="absolute inset-0 pointer-events-none"
-                      style={{
-                        background:
-                          "repeating-linear-gradient(180deg, rgba(255,255,255,0.04) 0px, rgba(255,255,255,0.04) 24px, rgba(0,0,0,0.03) 24px, rgba(0,0,0,0.03) 48px)",
-                      }}
-                    />
-
-                    {/* Crisp Non-Scaling SVG Pitch Lines */}
-                    <svg
-                      viewBox="0 0 160 220"
-                      preserveAspectRatio="none"
-                      className="absolute inset-0 w-full h-full opacity-30 pointer-events-none"
-                    >
-                      <rect
-                        x="6"
-                        y="6"
-                        width="148"
-                        height="208"
-                        fill="none"
-                        stroke="white"
-                        strokeWidth="1"
-                        vectorEffect="non-scaling-stroke"
-                      />
-                      <line
-                        x1="6"
-                        y1="110"
-                        x2="154"
-                        y2="110"
-                        stroke="white"
-                        strokeWidth="1"
-                        vectorEffect="non-scaling-stroke"
-                      />
-                      <circle
-                        cx="80"
-                        cy="110"
-                        r="22"
-                        fill="none"
-                        stroke="white"
-                        strokeWidth="1"
-                        vectorEffect="non-scaling-stroke"
-                      />
-                      <circle cx="80" cy="110" r="1.5" fill="white" />
-                      {/* Top penalty & goal box */}
-                      <rect
-                        x="42"
-                        y="6"
-                        width="76"
-                        height="30"
-                        fill="none"
-                        stroke="white"
-                        strokeWidth="1"
-                        vectorEffect="non-scaling-stroke"
-                      />
-                      <rect
-                        x="60"
-                        y="6"
-                        width="40"
-                        height="11"
-                        fill="none"
-                        stroke="white"
-                        strokeWidth="1"
-                        vectorEffect="non-scaling-stroke"
-                      />
-                      {/* Bottom penalty & goal box */}
-                      <rect
-                        x="42"
-                        y="184"
-                        width="76"
-                        height="30"
-                        fill="none"
-                        stroke="white"
-                        strokeWidth="1"
-                        vectorEffect="non-scaling-stroke"
-                      />
-                      <rect
-                        x="60"
-                        y="203"
-                        width="40"
-                        height="11"
-                        fill="none"
-                        stroke="white"
-                        strokeWidth="1"
-                        vectorEffect="non-scaling-stroke"
-                      />
-                    </svg>
-
-                    {/* 14 Clickable Position Nodes */}
-                    {MINI_PITCH_NODES.map((node) => {
-                      const selected = draft.positions.includes(node.code);
+                  {/* Quick Line Selection */}
+                  <div className="flex flex-wrap items-center gap-1">
+                    {POSITION_LINE_PRESETS.map((line) => {
+                      const allSelected = line.codes.every((c) =>
+                        pitchCodes.includes(c)
+                      );
                       return (
                         <button
-                          key={node.code}
+                          key={line.label}
                           type="button"
-                          onClick={() => togglePosition(node.code)}
-                          title={node.label}
-                          aria-pressed={selected}
-                          style={{
-                            left: `${node.x}%`,
-                            top: `${node.y}%`,
-                            boxShadow: selected
-                              ? "0 0 0 4px rgba(var(--accent-rgb), 0.32), 0 4px 14px rgba(var(--accent-rgb), 0.55)"
-                              : "0 2px 6px rgba(0, 0, 0, 0.4)",
+                          aria-pressed={allSelected}
+                          onClick={() => {
+                            const next = allSelected
+                              ? pitchCodes.filter((c) => !line.codes.includes(c))
+                              : Array.from(new Set([...pitchCodes, ...line.codes]));
+                            patch(
+                              "position",
+                              setPitchPositionsInString(draft.position, next)
+                            );
                           }}
-                          className={`absolute -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-full flex items-center justify-center text-[9.5px] font-extrabold tracking-tight transition-all duration-150 cursor-pointer ${
-                            selected
-                              ? "bg-accent text-[var(--accent-fg)] scale-110 z-10"
-                              : "bg-[#0d1814]/85 text-slate-200 hover:bg-[#193026] hover:scale-105"
+                          className={`h-6.5 px-2.5 rounded-full text-[10.5px] font-semibold transition cursor-pointer ${
+                            allSelected
+                              ? "bg-accent-soft text-accent"
+                              : "surface-well ink-secondary hover:ink-primary"
                           }`}
                         >
-                          {node.code}
+                          {line.label}
                         </button>
                       );
                     })}
                   </div>
-
-                  {/* Selected Position Pills */}
-                  {draft.positions.length > 0 ? (
-                    <div className="flex flex-wrap gap-1">
-                      {draft.positions.map((pos) => (
-                        <button
-                          key={pos}
-                          type="button"
-                          onClick={() => togglePosition(pos)}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10.5px] font-bold cursor-pointer hover:brightness-110 transition"
-                        >
-                          <span>{pos}</span>
-                          <X className="w-2.5 h-2.5" />
-                        </button>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-[10.5px] ink-muted">
-                      Bấm trực tiếp lên sơ đồ sân để chọn 1 hoặc nhiều vị trí (khớp bất kỳ vị trí đã chọn).
-                    </p>
-                  )}
                 </div>
 
-                {/* Preferred Foot */}
-                <div className="surface-card rounded-xl p-3.5 space-y-2">
-                  <h3 className="text-[11px] font-bold uppercase tracking-wider ink-secondary">
-                    Chân thuận (0 – 20)
-                  </h3>
-                  <RangeRow
-                    label="Chân trái (Left)"
-                    minValue={draft.minLeftFoot}
-                    maxValue={draft.maxLeftFoot}
-                    onMinChange={(v) => patch("minLeftFoot", v)}
-                    onMaxChange={(v) => patch("maxLeftFoot", v)}
-                    minPlaceholder="0"
-                    maxPlaceholder="20"
-                    minLimit={0}
-                    maxLimit={20}
+                {/* Stadium Turf Mini-Pitch */}
+                <div
+                  className="relative w-full h-[276px] rounded-xl overflow-hidden select-none"
+                  style={{
+                    background:
+                      "radial-gradient(125% 85% at 50% 0%, #1d4e38 0%, #133627 52%, #0b2219 100%)",
+                    boxShadow: dark
+                      ? "0 12px 28px -12px rgba(0,0,0,0.68), inset 0 1px 0 rgba(255,255,255,0.08)"
+                      : "0 12px 26px -12px rgba(10,38,25,0.28), inset 0 1px 0 rgba(255,255,255,0.16)",
+                  }}
+                >
+                  <div
+                    className="absolute inset-0 pointer-events-none"
+                    style={{
+                      background:
+                        "repeating-linear-gradient(180deg, rgba(255,255,255,0.04) 0px, rgba(255,255,255,0.04) 24px, rgba(0,0,0,0.03) 24px, rgba(0,0,0,0.03) 48px)",
+                    }}
                   />
-                  <RangeRow
-                    label="Chân phải (Right)"
-                    minValue={draft.minRightFoot}
-                    maxValue={draft.maxRightFoot}
-                    onMinChange={(v) => patch("minRightFoot", v)}
-                    onMaxChange={(v) => patch("maxRightFoot", v)}
-                    minPlaceholder="0"
-                    maxPlaceholder="20"
-                    minLimit={0}
-                    maxLimit={20}
-                  />
-                </div>
-              </div>
-
-              {/* Column 3: Contract & Transfers */}
-              <div className="surface-card rounded-xl p-3.5 space-y-3 h-fit">
-                <h3 className="text-[11px] font-bold uppercase tracking-wider ink-secondary">
-                  Hợp đồng & Chuyển nhượng
-                </h3>
-
-                <TogglePill
-                  label="Cầu thủ tự do (Free Agent)"
-                  checked={draft.freeAgent}
-                  onChange={(v) => patch("freeAgent", v)}
-                  dark={dark}
-                />
-
-                <div className="space-y-1">
-                  <label className="text-[11px] ink-muted">Giải đấu (Competition)</label>
-                  <input
-                    type="text"
-                    value={draft.competition}
-                    onChange={(e) => patch("competition", e.target.value)}
-                    placeholder="VD: Premier League, Serie A..."
-                    className="w-full h-7.5 px-2.5 rounded-lg surface-well text-[12px] ink-primary outline-none placeholder:text-[var(--ink-muted)]"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-[11px] ink-muted">Câu lạc bộ (Club)</label>
-                  <input
-                    type="text"
-                    value={draft.club}
-                    onChange={(e) => patch("club", e.target.value)}
-                    placeholder="VD: Barcelona, Chelsea..."
-                    disabled={draft.freeAgent}
-                    className="w-full h-7.5 px-2.5 rounded-lg surface-well text-[12px] ink-primary outline-none placeholder:text-[var(--ink-muted)] disabled:opacity-45"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-1.5">
-                  <TogglePill
-                    label="CN tương lai"
-                    checked={draft.futureTransfer}
-                    onChange={(v) => patch("futureTransfer", v)}
-                    dark={dark}
-                  />
-                  <TogglePill
-                    label="Đang rao bán"
-                    checked={draft.transferListed}
-                    onChange={(v) => patch("transferListed", v)}
-                    tone="amber"
-                    dark={dark}
-                  />
-                  <TogglePill
-                    label="Cho mượn"
-                    checked={draft.loanListed}
-                    onChange={(v) => patch("loanListed", v)}
-                    dark={dark}
-                  />
-                  <TogglePill
-                    label="Đang được mượn"
-                    checked={draft.onLoan}
-                    onChange={(v) => patch("onLoan", v)}
-                    dark={dark}
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-[11px] ink-muted">Vai trò đội (Squad Status)</label>
-                  <select
-                    value={draft.squadStatus}
-                    onChange={(e) => patch("squadStatus", e.target.value)}
-                    className="w-full h-7.5 px-2.5 rounded-lg surface-well text-[12px] ink-primary outline-none cursor-pointer"
+                  <svg
+                    viewBox="0 0 160 220"
+                    preserveAspectRatio="none"
+                    className="absolute inset-0 w-full h-full opacity-30 pointer-events-none"
                   >
-                    {SQUAD_STATUS_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-[11px] ink-muted">Loại hợp đồng (Contract Type)</label>
-                  <select
-                    value={draft.contractType}
-                    onChange={(e) => patch("contractType", e.target.value)}
-                    className="w-full h-7.5 px-2.5 rounded-lg surface-well text-[12px] ink-primary outline-none cursor-pointer"
-                  >
-                    {CONTRACT_TYPE_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Wage & Value using MoneyInput */}
-                <MoneyRangeRow
-                  label="Lương tuần (Weekly Wage)"
-                  currencySymbol={currencySymbol}
-                  minValue={draft.minWage}
-                  maxValue={draft.maxWage}
-                  onMinChange={(v) => patch("minWage", v)}
-                  onMaxChange={(v) => patch("maxWage", v)}
-                />
-
-                <MoneyRangeRow
-                  label="Giá trị thị trường (Market Value)"
-                  currencySymbol={currencySymbol}
-                  minValue={draft.minValue}
-                  maxValue={draft.maxValue}
-                  onMinChange={(v) => patch("minValue", v)}
-                  onMaxChange={(v) => patch("maxValue", v)}
-                />
-
-                <div className="space-y-1">
-                  <label className="text-[11px] ink-muted">Hết hạn hợp đồng trong</label>
-                  <select
-                    value={draft.expiresMonths}
-                    onChange={(e) =>
-                      patch(
-                        "expiresMonths",
-                        e.target.value as ContractExpiryMonthsFilter
-                      )
-                    }
-                    className="w-full h-7.5 px-2.5 rounded-lg surface-well text-[12px] ink-primary outline-none cursor-pointer"
-                  >
-                    {EXPIRES_MONTHS_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <TogglePill
-                  label="Có điều khoản phá vỡ (Release Clause)"
-                  checked={draft.hasReleaseClause}
-                  onChange={(v) => patch("hasReleaseClause", v)}
-                  dark={dark}
-                />
-              </div>
-            </div>
-          ) : subTab === "tech_hidden" ? (
-            /* -------------------- TECHNICAL & HIDDEN TAB -------------------- */
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-              <div className="space-y-3.5">
-                <AttrRangeGrid
-                  title="Kỹ thuật (Technical)"
-                  subtitle="Thang điểm 1 – 20 · Chấm xanh hỗ trợ quét trực tiếp RAM Bridge"
-                  defs={TECHNICAL_ATTR_DEFS}
-                  attrMin={draft.attrMin}
-                  attrMax={draft.attrMax}
-                  onChangeMin={setAttrMin}
-                  onChangeMax={setAttrMax}
-                />
-
-                <div className="surface-card rounded-xl p-3.5 space-y-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setShowGkAttrs((v) => !v)}
-                    className="w-full flex items-center justify-between text-left cursor-pointer"
-                  >
-                    <div>
-                      <h4 className="text-[12px] font-bold uppercase tracking-wider ink-primary">
-                        Chỉ số Thủ môn (Goalkeeping)
-                      </h4>
-                      <p className="text-[10.5px] ink-muted">
-                        Phản xạ, Bắt bóng, 1v1, Không chiến TM...
-                      </p>
-                    </div>
-                    <span className="px-2.5 py-1 rounded-lg btn-tonal text-[11px] font-semibold">
-                      {showGkAttrs ? "Thu gọn" : "Mở rộng"}
-                    </span>
-                  </button>
-                  {showGkAttrs && (
-                    <div className="pt-1">
-                      <AttrRangeGrid
-                        title="Thủ môn"
-                        defs={GOALKEEPING_ATTR_DEFS}
-                        attrMin={draft.attrMin}
-                        attrMax={draft.attrMax}
-                        onChangeMin={setAttrMin}
-                        onChangeMax={setAttrMax}
-                      />
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <AttrRangeGrid
-                title="Chỉ số ẩn (Hidden Attributes)"
-                subtitle="Ổn định, Trận đấu lớn, Chuyên nghiệp & Dễ chấn thương quét trực tiếp RAM"
-                defs={HIDDEN_ATTR_DEFS}
-                attrMin={draft.attrMin}
-                attrMax={draft.attrMax}
-                onChangeMin={setAttrMin}
-                onChangeMax={setAttrMax}
-              />
-            </div>
-          ) : subTab === "mental_physical" ? (
-            /* -------------------- MENTAL & PHYSICAL TAB -------------------- */
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-              <AttrRangeGrid
-                title="Tinh thần (Mental)"
-                subtitle="Thang điểm 1 – 20"
-                defs={MENTAL_ATTR_DEFS}
-                attrMin={draft.attrMin}
-                attrMax={draft.attrMax}
-                onChangeMin={setAttrMin}
-                onChangeMax={setAttrMax}
-              />
-              <AttrRangeGrid
-                title="Thể chất (Physical)"
-                subtitle="Thang điểm 1 – 20"
-                defs={PHYSICAL_ATTR_DEFS}
-                attrMin={draft.attrMin}
-                attrMax={draft.attrMax}
-                onChangeMin={setAttrMin}
-                onChangeMax={setAttrMax}
-              />
-            </div>
-          ) : (
-            /* -------------------- TRAITS TAB -------------------- */
-            <div className="space-y-3.5">
-              {/* Search + Selected Traits Summary */}
-              <div className="surface-card rounded-xl p-3.5 space-y-2.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="flex-1 min-w-[220px] flex items-center gap-2 h-8.5 px-3 rounded-xl surface-well">
-                    <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
-                    <input
-                      type="text"
-                      value={traitSearch}
-                      onChange={(e) => setTraitSearch(e.target.value)}
-                      placeholder="Tìm thói quen thi đấu (VD: Places Shots, Chọc khe, Cắt vào trong...)"
-                      className="w-full bg-transparent text-[12px] ink-primary outline-none placeholder:text-[var(--ink-muted)]"
+                    <rect
+                      x="6"
+                      y="6"
+                      width="148"
+                      height="208"
+                      fill="none"
+                      stroke="white"
+                      strokeWidth="1"
+                      vectorEffect="non-scaling-stroke"
                     />
-                    {traitSearch && (
+                    <line
+                      x1="6"
+                      y1="110"
+                      x2="154"
+                      y2="110"
+                      stroke="white"
+                      strokeWidth="1"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                    <circle
+                      cx="80"
+                      cy="110"
+                      r="22"
+                      fill="none"
+                      stroke="white"
+                      strokeWidth="1"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                    <circle cx="80" cy="110" r="1.5" fill="white" />
+                    <rect
+                      x="42"
+                      y="6"
+                      width="76"
+                      height="30"
+                      fill="none"
+                      stroke="white"
+                      strokeWidth="1"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                    <rect
+                      x="60"
+                      y="6"
+                      width="40"
+                      height="11"
+                      fill="none"
+                      stroke="white"
+                      strokeWidth="1"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                    <rect
+                      x="42"
+                      y="184"
+                      width="76"
+                      height="30"
+                      fill="none"
+                      stroke="white"
+                      strokeWidth="1"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                    <rect
+                      x="60"
+                      y="203"
+                      width="40"
+                      height="11"
+                      fill="none"
+                      stroke="white"
+                      strokeWidth="1"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  </svg>
+
+                  {MINI_PITCH_NODES.map((node) => {
+                    const selected = pitchCodes.includes(node.code);
+                    return (
                       <button
+                        key={node.code}
                         type="button"
-                        onClick={() => setTraitSearch("")}
-                        className="ink-muted hover:text-[var(--ink-primary)] cursor-pointer"
+                        aria-pressed={selected}
+                        title={node.label}
+                        onClick={() =>
+                          patch(
+                            "position",
+                            togglePitchPositionInString(draft.position, node.code)
+                          )
+                        }
+                        style={{
+                          left: `${node.x}%`,
+                          top: `${node.y}%`,
+                          transform: "translate(-50%, -50%)",
+                        }}
+                        className={`absolute h-7 min-w-[40px] px-2 rounded-full text-[10.5px] font-extrabold tracking-wide transition cursor-pointer flex items-center justify-center ${
+                          selected
+                            ? "bg-accent text-[var(--accent-fg)] shadow-[0_0_0_3px_rgba(255,255,255,0.22)] scale-105"
+                            : "bg-black/55 text-white/85 hover:bg-black/75 hover:text-white"
+                        }`}
                       >
-                        <X className="w-3.5 h-3.5" />
+                        {node.code}
                       </button>
+                    );
+                  })}
+                </div>
+
+                {/* Live synced position input */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[10.5px] ink-muted">
+                    <span>Chuỗi vị trí gửi sang FM27 RAM</span>
+                    {extraTokens.length > 0 && (
+                      <span className="text-accent font-semibold">
+                        +{extraTokens.join(", ")}
+                      </span>
                     )}
                   </div>
-                  {draft.traits.length > 0 && (
+                  <input
+                    type="text"
+                    aria-label="Chuỗi vị trí cầu thủ"
+                    value={draft.position}
+                    onChange={(e) => patch("position", e.target.value)}
+                    placeholder="VD: ST, AMC, DL, DC (khớp bất kỳ vị trí đã chọn)"
+                    className="w-full h-8 px-2.5 rounded-lg surface-well text-[12px] font-semibold ink-primary outline-none placeholder:text-[var(--ink-muted)] placeholder:opacity-60"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === "attributes" && (
+            <div className="space-y-3.5">
+              {/* Attribute Search & Clear Toolbar */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="surface-well flex items-center gap-2 flex-1 min-w-[220px] h-9 px-3 rounded-xl">
+                  <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
+                  <input
+                    type="text"
+                    value={attrSearch}
+                    onChange={(e) => setAttrSearch(e.target.value)}
+                    placeholder="Tìm nhanh chỉ số: Tốc độ, Pace, Dứt điểm, Bật nhảy, Phản xạ..."
+                    className="flex-1 bg-transparent outline-none text-[12px] ink-primary placeholder:text-[var(--ink-muted)]"
+                  />
+                  {attrSearch && (
                     <button
                       type="button"
-                      onClick={() => patch("traits", [])}
-                      className="h-8.5 px-3 rounded-xl btn-ghost text-[11.5px] font-semibold cursor-pointer"
+                      onClick={() => setAttrSearch("")}
+                      className="p-0.5 rounded btn-ghost cursor-pointer"
                     >
-                      Bỏ chọn ({draft.traits.length})
+                      <X className="w-3 h-3" />
                     </button>
                   )}
                 </div>
 
-                {draft.traits.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    {draft.traits.map((traitId) => {
-                      const def = COMMON_FM_TRAITS.find((t) => t.id === traitId);
-                      return (
-                        <button
-                          key={traitId}
-                          type="button"
-                          onClick={() => toggleTrait(traitId)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-accent-soft text-accent text-[11px] font-semibold cursor-pointer hover:brightness-110 transition"
-                        >
-                          <Sparkles className="w-3 h-3 shrink-0" />
-                          <span>{def ? def.label : traitId}</span>
-                          <X className="w-3 h-3 ml-0.5 shrink-0" />
-                        </button>
-                      );
-                    })}
-                  </div>
+                <span
+                  className={`h-9 px-3 rounded-xl inline-flex items-center text-[11px] font-semibold tabular-nums whitespace-nowrap ${
+                    atAttrCap
+                      ? dark
+                        ? "bg-amber-500/18 text-amber-200"
+                        : "bg-amber-500/14 text-amber-800"
+                      : "surface-well ink-secondary"
+                  }`}
+                >
+                  {draft.attrRules.length}/{MAX_BRIDGE_ATTR_FILTERS} chỉ số RAM
+                </span>
+
+                {draft.attrRules.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => patch("attrRules", [])}
+                    className="btn-tonal h-9 px-3 rounded-xl text-[11.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Xóa {draft.attrRules.length} chỉ số
+                  </button>
                 )}
               </div>
 
-              {/* Categorized Multi-Select Chips */}
+              {atAttrCap && (
+                <div
+                  className={`rounded-xl px-3.5 py-2 text-[11.5px] flex items-center gap-2 ${
+                    dark
+                      ? "bg-amber-500/15 text-amber-200"
+                      : "bg-amber-500/14 text-amber-800"
+                  }`}
+                >
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    Đã đạt giới hạn tối đa {MAX_BRIDGE_ATTR_FILTERS} chỉ số RAM trong một lần quét FM27 — bỏ bớt một chỉ số nếu muốn thêm chỉ số khác.
+                  </span>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                {(
-                  Object.keys(TRAIT_CATEGORY_LABELS) as Array<
-                    keyof typeof TRAIT_CATEGORY_LABELS
+                {filteredAttrGroups.map((grp) => (
+                  <div
+                    key={grp.category}
+                    className="surface-card rounded-xl p-3.5 space-y-2"
                   >
-                ).map((cat) => {
-                  const items = groupedTraits[cat];
-                  if (items.length === 0) return null;
-                  return (
+                    <h4 className="text-[11px] font-bold uppercase tracking-wider ink-secondary">
+                      {grp.label}
+                    </h4>
+                    <div className="space-y-1.5">
+                      {grp.items.map((opt) => {
+                        const val = attrValueMap.get(opt.key);
+                        const hasVal = val !== undefined;
+                        return (
+                          <div
+                            key={opt.key}
+                            className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg transition ${
+                              hasVal ? "bg-accent-soft" : "surface-well"
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div
+                                className={`text-[12px] font-semibold truncate ${
+                                  hasVal ? "text-accent" : "ink-primary"
+                                }`}
+                              >
+                                {opt.label}
+                              </div>
+                              <div className="text-[10px] ink-muted truncate">
+                                {opt.enLabel}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              {[14, 16].map((preset) => {
+                                const disabledByCap = atAttrCap && !hasVal;
+                                return (
+                                  <button
+                                    key={preset}
+                                    type="button"
+                                    aria-pressed={val === preset}
+                                    disabled={disabledByCap}
+                                    onClick={() =>
+                                      setAttrMinValue(
+                                        opt.key,
+                                        val === preset ? "" : String(preset)
+                                      )
+                                    }
+                                    className={`h-6 px-1.5 rounded-md text-[10px] font-bold tabular-nums cursor-pointer transition disabled:opacity-40 disabled:cursor-not-allowed ${
+                                      val === preset
+                                        ? "bg-accent text-[var(--accent-fg)]"
+                                        : "surface-card ink-muted hover:ink-primary"
+                                    }`}
+                                  >
+                                    ≥{preset}
+                                  </button>
+                                );
+                              })}
+
+                              <div className="surface-well flex items-center gap-1 h-7 px-2 rounded-lg">
+                                <span className="text-[10.5px] font-bold ink-muted">
+                                  ≥
+                                </span>
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  disabled={atAttrCap && !hasVal}
+                                  value={val !== undefined ? String(val) : ""}
+                                  placeholder="—"
+                                  onChange={(e) =>
+                                    setAttrMinValue(opt.key, e.target.value)
+                                  }
+                                  aria-label={`${opt.label} tối thiểu`}
+                                  className="w-7 bg-transparent outline-none text-[12px] font-bold tabular-nums text-right ink-primary placeholder:text-[var(--ink-muted)] disabled:opacity-40"
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {activeTab === "hidden_contract" && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* Left: Hidden Attributes (Server RAM Turbo) */}
+              <div className="surface-card rounded-xl p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-[11px] font-bold uppercase tracking-wider ink-secondary inline-flex items-center gap-1.5">
+                    <Shield className="w-3.5 h-3.5 text-accent" />
+                    Chỉ số ẩn (Quét trực tiếp RAM FM27)
+                  </h3>
+                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-accent-soft text-accent">
+                    1–20
+                  </span>
+                </div>
+
+                <div className="space-y-2">
+                  {(
+                    [
+                      {
+                        key: "minConsistency",
+                        label: "Ổn định (Consistency)",
+                        op: "≥",
+                        placeholder: "14",
+                      },
+                      {
+                        key: "minImportantMatches",
+                        label: "Trận đấu lớn (Important Matches)",
+                        op: "≥",
+                        placeholder: "14",
+                      },
+                      {
+                        key: "minProfessionalism",
+                        label: "Chuyên nghiệp (Professionalism)",
+                        op: "≥",
+                        placeholder: "15",
+                      },
+                      {
+                        key: "maxInjuryProneness",
+                        label: "Dễ chấn thương (Injury Proneness)",
+                        op: "≤",
+                        placeholder: "8",
+                      },
+                    ] as const
+                  ).map((item) => (
                     <div
-                      key={cat}
-                      className="surface-card rounded-xl p-3.5 space-y-2.5"
+                      key={item.key}
+                      className={`flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-lg transition ${
+                        parseOptionalBound(draft[item.key], 1, 20) !== undefined
+                          ? "bg-accent-soft"
+                          : "surface-well"
+                      }`}
                     >
-                      <h4 className="text-[11px] font-bold uppercase tracking-wider ink-secondary">
-                        {TRAIT_CATEGORY_LABELS[cat]}
-                      </h4>
-                      <div className="flex flex-wrap gap-1.5">
-                        {items.map((trait) => {
-                          const selected = draft.traits.includes(trait.id);
-                          return (
-                            <button
-                              key={trait.id}
-                              type="button"
-                              onClick={() => toggleTrait(trait.id)}
-                              title={trait.enLabel}
-                              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium transition cursor-pointer ${
-                                selected
-                                  ? "bg-accent text-[var(--accent-fg)] font-semibold"
-                                  : "surface-well ink-secondary hover:text-[var(--ink-primary)]"
-                              }`}
-                            >
-                              {selected && <Check className="w-3 h-3 shrink-0 stroke-[3]" />}
-                              <span>{trait.label}</span>
-                            </button>
-                          );
-                        })}
+                      <span className="text-[12px] font-medium ink-primary">
+                        {item.label}
+                      </span>
+                      <div className="surface-card flex items-center gap-1.5 h-7.5 px-2.5 rounded-lg shrink-0">
+                        <span className="text-[11px] font-bold ink-muted">
+                          {item.op}
+                        </span>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          aria-label={item.label}
+                          value={draft[item.key]}
+                          placeholder={item.placeholder}
+                          onChange={(e) =>
+                            patch(item.key, sanitizeDigits(e.target.value, 2))
+                          }
+                          className="w-8 bg-transparent outline-none text-[12px] font-bold tabular-nums text-right ink-primary placeholder:text-[var(--ink-muted)] placeholder:opacity-55"
+                        />
                       </div>
                     </div>
-                  );
-                })}
+                  ))}
+                </div>
+              </div>
+
+              {/* Right: Contract + Post-Scan Instant Filters */}
+              <div className="space-y-4">
+                <div className="surface-card rounded-xl p-4 space-y-3">
+                  <h3 className="text-[11px] font-bold uppercase tracking-wider ink-secondary">
+                    Hợp đồng &amp; Lương (Quét trực tiếp RAM FM27)
+                  </h3>
+
+                  <button
+                    type="button"
+                    onClick={() => patch("freeAgent", !draft.freeAgent)}
+                    aria-pressed={draft.freeAgent}
+                    className={`w-full h-9 px-3 rounded-xl flex items-center justify-between text-[12px] font-semibold transition cursor-pointer ${
+                      draft.freeAgent
+                        ? "bg-accent-soft text-accent"
+                        : "surface-well ink-secondary hover:ink-primary"
+                    }`}
+                  >
+                    <span>Chỉ cầu thủ Tự do (Free Agent — chưa có CLB)</span>
+                    <span
+                      className={`w-4 h-4 rounded flex items-center justify-center ${
+                        draft.freeAgent
+                          ? "bg-accent text-[var(--accent-fg)]"
+                          : "surface-card"
+                      }`}
+                    >
+                      {draft.freeAgent && <Check className="w-3 h-3 stroke-[3]" />}
+                    </span>
+                  </button>
+
+                  <div className="space-y-1.5">
+                    <span className="text-[11px] ink-muted block">
+                      Hạn hợp đồng còn tối đa
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1">
+                      {EXPIRY_PRESETS.map((opt) => {
+                        const active =
+                          draft.contractExpiringMonths.trim() === opt.value;
+                        return (
+                          <button
+                            key={opt.value || "any"}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() =>
+                              patch("contractExpiringMonths", opt.value)
+                            }
+                            className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
+                              active
+                                ? "bg-accent text-[var(--accent-fg)]"
+                                : "surface-well ink-secondary hover:ink-primary"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <span className="text-[11px] ink-muted block">
+                      Lương tối đa mỗi tuần ({currencySymbol})
+                    </span>
+                    <div className="surface-well flex items-center gap-1.5 h-8.5 px-2.5 rounded-lg">
+                      <span className="text-[11.5px] font-semibold ink-muted">
+                        ≤ {currencySymbol}
+                      </span>
+                      <MoneyInput
+                        value={draft.maxWage}
+                        maxDigits={8}
+                        aria-label="Lương tối đa mỗi tuần"
+                        onValueChange={(raw) => patch("maxWage", raw)}
+                        placeholder="VD: 50,000"
+                        className="flex-1 bg-transparent outline-none text-[12px] font-semibold tabular-nums ink-primary placeholder:text-[var(--ink-muted)]"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Post-scan verified filters */}
+                <div className="surface-card rounded-xl p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-[11px] font-bold uppercase tracking-wider ink-secondary inline-flex items-center gap-1.5">
+                      <Filter className="w-3.5 h-3.5 text-accent" />
+                      Lọc bổ sung sau quét
+                    </h3>
+                    <span className="text-[10px] ink-muted">
+                      Tự động mở rộng 150 ứng viên
+                    </span>
+                  </div>
+
+                  <p className="text-[10.5px] ink-muted leading-snug">
+                    Mẹo: Khi lọc theo Ngôn ngữ hoặc CLB, hãy kết hợp thêm Quốc tịch / Tuổi / CA để thu hẹp nhóm 150 ứng viên từ RAM.
+                  </p>
+
+                  <div className="space-y-1">
+                    <label className="text-[11px] ink-muted inline-flex items-center gap-1">
+                      <Languages className="w-3 h-3 text-accent" />
+                      <span>Ngôn ngữ nói (RAM &lt;5ms)</span>
+                    </label>
+                    {effectiveLanguages.length > 0 ? (
+                      <AppSelect
+                        value={selectedLanguageValue}
+                        onChange={(v) => patch("language", v)}
+                        options={languageOptions}
+                        searchable
+                        searchPlaceholder="Tìm ngôn ngữ (Vietnamese, English, Spanish)..."
+                        emptyText="Không thấy ngôn ngữ phù hợp"
+                        aria-label="Ngôn ngữ nói"
+                        className="w-full h-8 px-2.5 rounded-lg surface-well text-[12px] font-medium ink-primary outline-none"
+                      />
+                    ) : (
+                      <input
+                        type="text"
+                        aria-label="Ngôn ngữ nói"
+                        value={draft.language}
+                        onChange={(e) => patch("language", e.target.value)}
+                        placeholder="VD: Vietnamese, English, Spanish..."
+                        className="w-full h-8 px-2.5 rounded-lg surface-well text-[12px] ink-primary outline-none placeholder:text-[var(--ink-muted)]"
+                      />
+                    )}
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[11px] ink-muted block">
+                      Câu lạc bộ hiện tại
+                    </label>
+                    <input
+                      type="text"
+                      aria-label="Câu lạc bộ hiện tại"
+                      value={draft.club}
+                      onChange={(e) => patch("club", e.target.value)}
+                      placeholder="VD: Ajax, Benfica, Real Madrid..."
+                      className="w-full h-8 px-2.5 rounded-lg surface-well text-[12px] ink-primary outline-none placeholder:text-[var(--ink-muted)]"
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => patch("injuredOnly", !draft.injuredOnly)}
+                    aria-pressed={draft.injuredOnly}
+                    className={`w-full h-8.5 px-3 rounded-xl flex items-center justify-between text-[12px] font-semibold transition cursor-pointer ${
+                      draft.injuredOnly
+                        ? dark
+                          ? "bg-rose-500/18 text-rose-300"
+                          : "bg-rose-500/14 text-rose-700"
+                        : "surface-well ink-secondary hover:ink-primary"
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <HeartPulse className="w-3.5 h-3.5" />
+                      Chỉ cầu thủ đang chấn thương
+                    </span>
+                    <span
+                      className={`w-4 h-4 rounded flex items-center justify-center ${
+                        draft.injuredOnly
+                          ? "bg-rose-500 text-white"
+                          : "surface-card"
+                      }`}
+                    >
+                      {draft.injuredOnly && (
+                        <Check className="w-3 h-3 stroke-[3]" />
+                      )}
+                    </span>
+                  </button>
+                </div>
               </div>
             </div>
           )}
@@ -1649,32 +1386,17 @@ export const AdvancedSearchModal: React.FC<AdvancedSearchModalProps> = ({
 
         {/* Footer */}
         <div className="px-5 py-3 surface-elevated flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <span
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11.5px] font-bold tabular-nums ${
-                activeFilterCount > 0
-                  ? "bg-accent-soft text-accent"
-                  : "surface-well ink-muted"
-              }`}
-            >
-              <SlidersHorizontal className="w-3 h-3" />
-              {activeFilterCount > 0
-                ? `${activeFilterCount} bộ lọc đang bật`
-                : "Chưa chọn bộ lọc"}
-            </span>
-          </div>
+          <button
+            type="button"
+            onClick={handleResetDraft}
+            disabled={totalActiveCount === 0}
+            className="inline-flex items-center gap-1.5 h-8.5 px-3 rounded-xl btn-ghost text-[12px] font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Đặt lại form</span>
+          </button>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleClear}
-              disabled={activeFilterCount === 0}
-              className="inline-flex items-center gap-1.5 h-8.5 px-3 rounded-xl btn-ghost text-[12px] font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Xóa lọc (Clear)</span>
-            </button>
-
             <button
               type="button"
               onClick={onClose}
@@ -1682,14 +1404,13 @@ export const AdvancedSearchModal: React.FC<AdvancedSearchModalProps> = ({
             >
               Hủy
             </button>
-
             <button
               type="button"
               onClick={handleApply}
               className="inline-flex items-center gap-1.5 h-8.5 px-4 rounded-xl btn-primary text-[12px] cursor-pointer"
             >
-              <Check className="w-3.5 h-3.5 stroke-[2.5]" />
-              <span>Áp dụng (OK)</span>
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Áp dụng &amp; Quét FM27</span>
             </button>
           </div>
         </div>

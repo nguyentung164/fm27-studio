@@ -378,7 +378,7 @@ export const ClonePlayerModal: React.FC<ClonePlayerModalProps> = ({
     setRunning(true);
     setExecResult(null);
     setProgressPct(5);
-    setProgressLabel("Đang chuẩn bị gói ghi RAM trực tiếp...");
+    setProgressLabel("Đang chuẩn bị gói ghi trực tiếp...");
 
     const startedAt = performance.now();
     let totalApplied = 0;
@@ -405,7 +405,7 @@ export const ClonePlayerModal: React.FC<ClonePlayerModalProps> = ({
           const slice = selectedTargets.slice(i, i + TARGET_WAVE);
           const endIdx = Math.min(selectedTargets.length, i + slice.length);
           setProgressLabel(
-            `Đang ghi RAM chỉ số cho cầu thủ ${i + 1}–${endIdx} / ${
+            `Đang ghi chỉ số cho cầu thủ ${i + 1}–${endIdx} / ${
               selectedTargets.length
             }...`
           );
@@ -538,7 +538,7 @@ export const ClonePlayerModal: React.FC<ClonePlayerModalProps> = ({
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm font-bold ink-primary truncate">
-                  Nhân Bản Cầu Thủ Trực Tiếp (RAM)
+                  Nhân Bản Cầu Thủ Trực Tiếp
                 </h2>
                 <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-accent-soft text-accent truncate max-w-[200px]">
                   Nguồn: {sourceEntity.name}
@@ -589,7 +589,7 @@ export const ClonePlayerModal: React.FC<ClonePlayerModalProps> = ({
               <>
                 <Lock className="w-4 h-4 shrink-0" />
                 <span>
-                  Chế độ Chỉ Đọc đang bật — mọi thao tác ghi RAM đã được khóa an
+                  Chế độ Chỉ Đọc đang bật — mọi thao tác ghi vào game đã được khóa an
                   toàn.
                 </span>
               </>
@@ -1085,7 +1085,7 @@ export const ClonePlayerModal: React.FC<ClonePlayerModalProps> = ({
                   </span>
 
                   <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold tabular-nums">
-                    <span>RAM ghi: {execResult.applied}</span>
+                    <span>Đã ghi: {execResult.applied}</span>
                     {execResult.skipped > 0 && (
                       <span>Giữ nguyên: {execResult.skipped}</span>
                     )}
@@ -1121,7 +1121,7 @@ export const ClonePlayerModal: React.FC<ClonePlayerModalProps> = ({
             </strong>{" "}
             ={" "}
             <span className="font-bold text-accent">
-              {totalRamEditsPreview.toLocaleString("en-US")} ghi RAM
+              {totalRamEditsPreview.toLocaleString("en-US")} lượt ghi
             </span>
             {totalLangOpsPreview > 0 && (
               <span className="ml-2 ink-muted">

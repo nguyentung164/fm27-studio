@@ -249,7 +249,7 @@ export const InjuryDictionaryModal: React.FC<InjuryDictionaryModalProps> = ({
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-wider text-accent">
               <HeartPulse className="w-3.5 h-3.5 shrink-0" />
-              <span>Danh mục RAM · db::INJURY</span>
+              <span>Danh mục chấn thương</span>
               <span className="px-1.5 py-0.5 rounded-md surface-well ink-secondary text-[9.5px] font-semibold normal-case tracking-normal tabular-nums">
                 {injuries.length.toLocaleString("en-US")} mục
               </span>
@@ -398,7 +398,7 @@ export const InjuryDictionaryModal: React.FC<InjuryDictionaryModalProps> = ({
                   Chưa có dữ liệu danh mục chấn thương
                 </div>
                 <p className="text-[11.5px] ink-muted max-w-[360px] leading-relaxed">
-                  Kết nối FM27 Bridge khi đang mở một file save để tải toàn bộ bảng chấn thương từ RAM.
+                  Kết nối FM27 Bridge khi đang mở một file save để tải toàn bộ bảng chấn thương từ game.
                 </p>
                 {onRefresh && (
                   <button

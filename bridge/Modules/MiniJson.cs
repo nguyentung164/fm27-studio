@@ -43,6 +43,68 @@ namespace FM27StudioBridge
             return sb.ToString();
         }
 
+        private static bool LooksLikeControlMetadata(string raw, int start, int end)
+        {
+            int len = end - start;
+            if (len <= 0) return true;
+            if (len > 2048) return false;
+
+            for (int k = start; k < end; k++)
+            {
+                if (raw[k] >= 0x80) return false;
+            }
+
+            char first = raw[start];
+            if (first == '<')
+            {
+                if (raw[end - 1] == '>') return true;
+                for (int k = start; k < end; k++)
+                    if (char.IsWhiteSpace(raw[k])) return false;
+                return len >= 2;
+            }
+            if (first == '{')
+            {
+                if (raw[end - 1] == '}') return true;
+                for (int k = start; k < end; k++)
+                    if (char.IsWhiteSpace(raw[k])) return false;
+                return len >= 2;
+            }
+            if (first == '[')
+            {
+                if (raw[end - 1] == ']') return true;
+                for (int k = start; k < end; k++)
+                    if (char.IsWhiteSpace(raw[k])) return false;
+                return len >= 2;
+            }
+            if (first == '#' || first == '/' || first == '%' || first == '@')
+            {
+                if (len < 2) return false;
+                for (int k = start; k < end; k++)
+                    if (char.IsWhiteSpace(raw[k])) return false;
+                return true;
+            }
+
+            bool firstIsAlphaNum = (first >= 'a' && first <= 'z')
+                || (first >= 'A' && first <= 'Z')
+                || (first >= '0' && first <= '9');
+            if (!firstIsAlphaNum)
+                return false;
+
+            for (int k = start; k < end; k++)
+            {
+                char ch = raw[k];
+                if (char.IsWhiteSpace(ch)) return false;
+                bool ok = (ch >= 'a' && ch <= 'z')
+                    || (ch >= 'A' && ch <= 'Z')
+                    || (ch >= '0' && ch <= '9')
+                    || ch == '+' || ch == '/'
+                    || ch == '_' || ch == '-' || ch == '.' || ch == ';'
+                    || ch == ':' || ch == '=' || ch == '#' || ch == '<' || ch == '>';
+                if (!ok) return false;
+            }
+            return true;
+        }
+
         public static string CleanRichText(string raw)
         {
             if (string.IsNullOrEmpty(raw)) return "";
@@ -55,7 +117,8 @@ namespace FM27StudioBridge
                 if (c == '\x01')
                 {
                     int end = raw.IndexOf('\x02', i + 1);
-                    if (end >= 0)
+                    int next01 = raw.IndexOf('\x01', i + 1);
+                    if (end > i && (next01 < 0 || next01 > end) && LooksLikeControlMetadata(raw, i + 1, end))
                     {
                         i = end + 1;
                         continue;

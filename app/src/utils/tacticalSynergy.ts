@@ -1523,9 +1523,9 @@ function evaluateLanguageChemistry(
       id: "lang_scan_ram_hint",
       severity: "low",
       axisId: "language_chemistry",
-      title: "Quét Ngôn ngữ RAM để phân tích giao tiếp hàng thủ",
+      title: "Quét Ngôn ngữ để phân tích giao tiếp hàng thủ",
       detail:
-        "Chưa có dữ liệu ngôn ngữ thực tế từ RAM FM27 — trục Ngôn ngữ đang tạm giữ mức trung tính 70đ. Nhấn 'Quét Ngôn ngữ RAM' để kiểm tra rào cản giao tiếp giữa Thủ môn, Hàng thủ và toàn đội.",
+        "Chưa có dữ liệu ngôn ngữ thực tế từ game FM27 — trục Ngôn ngữ đang tạm giữ mức trung tính 70đ. Nhấn 'Quét lại Ngôn ngữ' để kiểm tra rào cản giao tiếp giữa Thủ môn, Hàng thủ và toàn đội.",
     });
     return {
       axis: {
@@ -1535,9 +1535,9 @@ function evaluateLanguageChemistry(
         score: 70,
         grade: "good",
         summary:
-          "Chưa nạp dữ liệu ngôn ngữ RAM (mức trung tính 70đ). Nhấn 'Quét Ngôn ngữ RAM' để phân tích giao tiếp thực tế.",
+          "Chưa nạp dữ liệu ngôn ngữ (mức trung tính 70đ). Nhấn 'Quét lại Ngôn ngữ' để phân tích giao tiếp thực tế.",
         highlights: [
-          "Đang áp dụng mốc trung tính 70đ cho đến khi đọc ngôn ngữ từ RAM FM27.",
+          "Đang áp dụng mốc trung tính 70đ cho đến khi đọc ngôn ngữ từ game FM27.",
         ],
         warnings: [],
       },

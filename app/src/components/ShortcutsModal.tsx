@@ -77,6 +77,11 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
             combos: [{ keys: [mod, shift, "V"] }],
           },
           {
+            id: "toggle-sidebar",
+            description: "Thu gọn / mở thanh bên",
+            combos: [{ keys: [mod, "B"] }],
+          },
+          {
             id: "shortcuts",
             description: "Mở bảng phím tắt này",
             combos: [{ keys: [mod, "/"] }, { keys: ["?"] }],

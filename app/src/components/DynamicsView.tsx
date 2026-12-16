@@ -29,6 +29,8 @@ import {
   Wand2,
 } from "lucide-react";
 import { ClubCrest } from "./GameAvatar";
+import { ClubGovernancePanel } from "./ClubGovernancePanel";
+import { bridgeApi } from "../api";
 import { PersonalityScatterChart } from "./charts/PersonalityScatterChart";
 import { DynamicsEditBar } from "./DynamicsEditBar";
 import type { ClubAuditPlayer, SquadPlayer } from "../types";
@@ -57,15 +59,21 @@ export interface DynamicsViewProps {
   auditPlayers?: ClubAuditPlayer[];
   bridgeVersion?: string;
   onFetchDynamics: (force?: boolean) => Promise<DynamicsResponse | null>;
-  onOpenEntity: (refKey: string, name: string) => void;
+  onOpenEntity: (refKey: string, name: string, kind?: "person" | "club") => void;
   onRunQuickAction?: (action: string, target: string, label: string) => Promise<void>;
+  readOnlyMode?: boolean;
+  onToast?: (
+    title: string,
+    detail?: string,
+    tone?: "success" | "error" | "info" | "warning"
+  ) => void;
   renderAvatar?: (uid: number, name: string, kind: "person" | "club") => React.ReactNode;
 }
 
-type SubTabId = "overview" | "matrix" | "mentoring" | "promises" | "actions";
+type SubTabId = "overview" | "matrix" | "mentoring" | "promises" | "governance" | "actions";
 
 const DYNAMICS_TAB_STORAGE_KEY = "fm27studio.dynamics.activeTab";
-const DYNAMICS_TAB_IDS: readonly SubTabId[] = ["overview", "matrix", "mentoring", "promises", "actions"];
+const DYNAMICS_TAB_IDS: readonly SubTabId[] = ["overview", "matrix", "mentoring", "promises", "governance", "actions"];
 
 function readStoredDynamicsTab(): SubTabId {
   try {
@@ -322,6 +330,8 @@ export function DynamicsView({
   onFetchDynamics,
   onOpenEntity,
   onRunQuickAction,
+  readOnlyMode = false,
+  onToast,
   renderAvatar,
 }: DynamicsViewProps) {
   const [activeTab, setActiveTab] = useState<SubTabId>(readStoredDynamicsTab);
@@ -519,6 +529,34 @@ export function DynamicsView({
     }
   };
 
+  const handleLoadGovernance = useCallback(
+    () => bridgeApi.getClubGovernance(),
+    []
+  );
+  const handleRunGovernanceAction = useCallback(
+    (op: string) => bridgeApi.runClubGovernanceAction(op),
+    []
+  );
+  const handleRunGovernanceSetPieceSync = useCallback(
+    (op: string) => bridgeApi.runSetPiecesSync(op),
+    []
+  );
+  const handleOpenGovernanceEntity = useCallback(
+    (refKey: string, name: string, kind?: "person" | "club") =>
+      onOpenEntity(refKey, name, kind),
+    [onOpenEntity]
+  );
+  const handleGovernanceToast = useCallback(
+    (
+      title: string,
+      detail?: string,
+      tone?: "success" | "error" | "info" | "warning"
+    ) => {
+      onToast?.(title, detail, tone);
+    },
+    [onToast]
+  );
+
   const hasAtmo = data.metrics.atmosphere > 0;
   const hasCohesion = data.metrics.cohesion > 0;
   const hasSupport = data.metrics.managerSupport > 0;
@@ -548,9 +586,15 @@ export function DynamicsView({
       id: "promises",
       label: "Lời hứa & BLĐ",
       icon: Clock,
-      badge: promiseCounts.critical > 0 ? `${promiseCounts.critical} gấp` : promiseCounts.total,
+      badge:
+        promiseCounts.critical > 0
+          ? `${promiseCounts.critical} gấp`
+          : promiseCounts.total > 0
+          ? promiseCounts.total
+          : undefined,
       alert: promiseCounts.critical > 0,
     },
+    { id: "governance", label: "Quản trị & Ban Cán sự Pro", icon: ShieldCheck },
     { id: "actions", label: "Hành động", icon: Wand2 },
   ];
 
@@ -1555,6 +1599,20 @@ export function DynamicsView({
             </div>
           </div>
         </div>
+      )}
+
+      {/* ==================== TAB 6: QUẢN TRỊ CLB, LỜI HỨA & BAN CÁN SỰ PRO ==================== */}
+      {activeTab === "governance" && (
+        <ClubGovernancePanel
+          dark={dark}
+          connected={connected}
+          readOnlyMode={readOnlyMode}
+          onLoadData={handleLoadGovernance}
+          onRunGovernanceAction={handleRunGovernanceAction}
+          onRunSetPieceSync={handleRunGovernanceSetPieceSync}
+          onOpenEntity={handleOpenGovernanceEntity}
+          onToast={handleGovernanceToast}
+        />
       )}
     </div>
   );

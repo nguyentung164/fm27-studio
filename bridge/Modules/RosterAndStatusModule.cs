@@ -375,6 +375,7 @@ namespace FM27StudioBridge
             sb.Append("],");
             sb.Append($"\"ramTurbo\":{_ramEngine.BuildStatusFragmentJson()},");
             sb.Append($"\"safety\":{BuildSafetyFragmentJson()},");
+            sb.Append($"\"autoSim\":{BuildAutoSimStatusFragmentJson()},");
             sb.Append("\"club\":{");
             sb.Append($"\"name\":{MiniJson.Esc(TvToStr(res.GetValueOrDefault("clubName")))},");
             sb.Append($"\"uid\":{MiniJson.Num(clubUid)},");

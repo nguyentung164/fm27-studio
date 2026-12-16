@@ -93,7 +93,7 @@ describe("BulkLanguageModal", () => {
     expect(html).toContain("2 cầu thủ");
 
     // Language catalog items (sorted alphabetically in Vietnamese)
-    expect(html).toContain("RAM · 3 ngôn ngữ");
+    expect(html).toContain("Từ game · 3 ngôn ngữ");
     expect(html).toContain("Tiếng Anh");
     expect(html).toContain("Tiếng Việt");
     expect(html).toContain("Tiếng Tây Ban Nha");

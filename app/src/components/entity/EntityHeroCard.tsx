@@ -77,6 +77,7 @@ import {
 import { AttributeRadar } from "../AttributeRadar";
 import { AttributePizzaChart } from "../charts/AttributePizzaChart";
 import { GameAvatar } from "../GameAvatar";
+import { ConfirmDialog } from "../ConfirmDialog";
 import { extractFootAbility } from "../../utils/footAbility";
 import { EntityHeroAffiliations } from "./EntityHeroAffiliations";
 import { EntityHeroMenu, EntityHeroMenuItem } from "./EntityHeroMenu";
@@ -342,6 +343,7 @@ export const EntityHeroCard: React.FC<EntityHeroCardProps> = ({
 }) => {
   const [activeHeroMenu, setActiveHeroMenu] = React.useState<"utilities" | "player" | null>(null);
   const [exportingPng, setExportingPng] = React.useState(false);
+  const [confirmRestoreAll, setConfirmRestoreAll] = React.useState(false);
   const [loadedClub, setLoadedClub] = React.useState<{
     source: EntityResponse;
     name: string;
@@ -444,8 +446,8 @@ export const EntityHeroCard: React.FC<EntityHeroCardProps> = ({
   const cloneTooltip = !connected
     ? "Chưa kết nối FM27"
     : readOnlyMode
-    ? "Chế độ Chỉ Đọc đang bật — không thể sao chép chỉ số qua RAM"
-    : "Sao chép chọn lọc chỉ số, vị trí, chỉ số ẩn & ngôn ngữ sang 1 hoặc nhiều cầu thủ qua RAM";
+    ? "Chế độ Chỉ Đọc đang bật — không thể sao chép chỉ số"
+    : "Sao chép chọn lọc chỉ số, vị trí, chỉ số ẩn & ngôn ngữ sang 1 hoặc nhiều cầu thủ";
 
   const handleExportShareCardPng = async () => {
     if (exportingPng || !isPerson) return;
@@ -509,7 +511,8 @@ export const EntityHeroCard: React.FC<EntityHeroCardProps> = ({
     <section className="surface-hero rounded-xl px-4 py-3 relative">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 min-w-0">
         <div className="flex items-center gap-4 min-w-0 flex-1">
-          {/* Large Hero Portrait / Club Logo / Competition Emblem Pedestal */}
+          {/* Large Hero Portrait / Club Logo / Competition Emblem Pedestal + Copyable UID */}
+          <div className="flex flex-col items-center gap-1 shrink-0">
           <div
             className="surface-elevated w-24 h-24 rounded-2xl shrink-0 flex items-center justify-center p-1.5"
             title={
@@ -535,6 +538,26 @@ export const EntityHeroCard: React.FC<EntityHeroCardProps> = ({
               dark={dark}
               enabled={connected}
             />
+          </div>
+          {/* Copyable UID Pill */}
+          <button
+            type="button"
+            onClick={() => void handleCopyUid()}
+            title="Bấm để sao chép UID"
+            className="btn-tonal inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono-code tabular-nums cursor-pointer max-w-24"
+          >
+            {copiedUid ? (
+              <>
+                <Check className="w-2.5 h-2.5 text-accent shrink-0" />
+                <span className="text-accent font-semibold truncate">Đã chép</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-2.5 h-2.5 opacity-65 shrink-0" />
+                <span className="truncate">#{entity.uid}</span>
+              </>
+            )}
+          </button>
           </div>
 
           {/* Entity Identity + Inline CA/PA or Reputation Pills + Action Bar */}
@@ -567,7 +590,7 @@ export const EntityHeroCard: React.FC<EntityHeroCardProps> = ({
                         ? "bg-violet-500/18 text-violet-300"
                         : "bg-violet-500/14 text-violet-700"
                     }`}
-                    title="Cầu thủ/Nhân sự tái sinh (Regenerated / Newgen trong RAM FM27)"
+                    title="Cầu thủ/Nhân sự tái sinh (Regen / Newgen trong FM27)"
                   >
                     Newgen
                   </span>
@@ -725,70 +748,16 @@ export const EntityHeroCard: React.FC<EntityHeroCardProps> = ({
                     </button>
                   )}
 
-                {/* Copyable UID Pill */}
-                <button
-                  type="button"
-                  onClick={() => void handleCopyUid()}
-                  title="Bấm để sao chép UID"
-                  className="btn-tonal inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-mono-code tabular-nums cursor-pointer"
-                >
-                  {copiedUid ? (
-                    <>
-                      <Check className="w-2.5 h-2.5 text-accent" />
-                      <span className="text-accent font-semibold">
-                        Đã chép #{entity.uid}
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-2.5 h-2.5 opacity-65" />
-                      <span>UID #{entity.uid}</span>
-                    </>
-                  )}
-                </button>
-
-                <span className="ink-muted tabular-nums">
-                  · {entity.fields.length} thuộc tính
-                </span>
-
                 {syncingDetails && (
                   <span
                     className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10.5px] font-semibold"
-                    title="Chỉ số, Vị trí và Chỉ số ẩn đã sẵn sàng để sửa ngay qua RAM Turbo — Hồ sơ chi tiết & Bảng đang tự đồng bộ nền"
+                    title="Chỉ số, Vị trí và Chỉ số ẩn đã sẵn sàng để sửa ngay — Hồ sơ chi tiết & Bảng đang tự đồng bộ nền"
                   >
                     <Loader2 className="w-2.5 h-2.5 animate-spin shrink-0" />
-                    <span>RAM tức thì · Đang nạp Hồ sơ &amp; Bảng...</span>
+                    <span>Đang nạp Hồ sơ &amp; Bảng...</span>
                   </span>
                 )}
 
-                {/* Vault Status Pill & Restore Entity Button */}
-                {activeVaultCount > 0 && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={onOpenVault}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-soft text-accent font-semibold cursor-pointer hover:brightness-110 transition"
-                      title="Mở Change Vault để xem bản gốc đã lưu"
-                    >
-                      <History className="w-2.5 h-2.5" />
-                      {activeVaultCount} bản gốc đã lưu
-                    </button>
-                    <button
-                      type="button"
-                      disabled={restoringAll}
-                      onClick={() => void handleRestoreEntityAllClick()}
-                      className="btn-ghost inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10.5px] font-semibold cursor-pointer disabled:opacity-50"
-                      title="Khôi phục toàn bộ thuộc tính đã lưu về bản gốc"
-                    >
-                      {restoringAll ? (
-                        <Loader2 className="w-2.5 h-2.5 animate-spin" />
-                      ) : (
-                        <RotateCcw className="w-2.5 h-2.5" />
-                      )}
-                      Khôi phục gốc
-                    </button>
-                  </>
-                )}
               </div>
 
               <div className="flex shrink-0 items-center gap-1">
@@ -806,7 +775,7 @@ export const EntityHeroCard: React.FC<EntityHeroCardProps> = ({
                       active={showPersonIntelDrawer}
                       onClick={() => runHeroMenuAction(() => setShowPersonIntelDrawer((open) => !open))}
                     >
-                      Intel RAM
+                      Thông tin chi tiết
                     </EntityHeroMenuItem>
                   )}
                   {isPlayer && radarAxes.length >= 3 && (
@@ -838,6 +807,18 @@ export const EntityHeroCard: React.FC<EntityHeroCardProps> = ({
                       <span className="ml-auto text-accent tabular-nums">{activeVaultCount}/{pendingCount}</span>
                     )}
                   </EntityHeroMenuItem>
+                  {activeVaultCount > 0 && (
+                    <EntityHeroMenuItem
+                      icon={restoringAll
+                        ? <Loader2 className="size-4 animate-spin" />
+                        : <RotateCcw className="size-4" />}
+                      disabled={restoringAll}
+                      onClick={() => runHeroMenuAction(() => setConfirmRestoreAll(true))}
+                    >
+                      Khôi phục gốc
+                      <span className="ml-auto text-accent tabular-nums">{activeVaultCount}</span>
+                    </EntityHeroMenuItem>
+                  )}
                   <EntityHeroMenuItem
                     icon={<BookmarkPlus className="size-4" />}
                     onClick={() => runHeroMenuAction(() => setShowPresetModal((open) => !open))}
@@ -1012,23 +993,15 @@ export const EntityHeroCard: React.FC<EntityHeroCardProps> = ({
               </div>
             </div>
 
-            {/* Entity Name + Compact ♂/♀ Icon + Official FM27 Club Kits + Inline Best-Role Pills */}
+            {/* Entity Name + Squad Number + Official FM27 Club Kits + Inline Best-Role Pills */}
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 min-w-0">
               <h1 className="text-xl md:text-2xl font-bold leading-tight tracking-[-0.02em] ink-primary truncate max-w-full inline-flex items-center gap-1.5">
-                {isPerson && (
+                {isPlayer && (entity.squadNumber ?? 0) > 0 && (
                   <span
-                    className={`text-[15px] font-extrabold leading-none shrink-0 ${
-                      entity.isFemale
-                        ? dark
-                          ? "text-pink-400"
-                          : "text-pink-600"
-                        : dark
-                        ? "text-sky-400/80"
-                        : "text-sky-600/80"
-                    }`}
-                    title={entity.isFemale ? "Giới tính: Nữ (♀)" : "Giới tính: Nam (♂)"}
+                    className="text-accent font-extrabold tabular-nums shrink-0"
+                    title={`Số áo ${entity.squadNumber}`}
                   >
-                    {entity.isFemale ? "♀" : "♂"}
+                    #{entity.squadNumber}
                   </span>
                 )}
                 <span className="truncate">{entity.name}</span>
@@ -1565,6 +1538,23 @@ export const EntityHeroCard: React.FC<EntityHeroCardProps> = ({
           </div>
         </div>
       )}
+      <ConfirmDialog
+        open={confirmRestoreAll}
+        title="Khôi phục gốc?"
+        message={
+          <>
+            Đưa <b>{activeVaultCount}</b> thuộc tính đã sửa của <b>{entity.name}</b> về giá trị
+            gốc đã lưu trong Change Vault. Các thay đổi hiện tại sẽ bị ghi đè.
+          </>
+        }
+        confirmLabel="Khôi phục"
+        danger
+        busy={restoringAll}
+        onCancel={() => setConfirmRestoreAll(false)}
+        onConfirm={() => {
+          void handleRestoreEntityAllClick().finally(() => setConfirmRestoreAll(false));
+        }}
+      />
     </section>
   );
 };

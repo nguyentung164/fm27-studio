@@ -39,6 +39,7 @@ export interface GlobalShortcutContext {
 export type GlobalShortcutAction =
   | "block_reload"
   | "reload_data"
+  | "toggle_sidebar"
   | "toggle_shortcuts_modal"
   | "close_shortcuts_modal"
   | "exit_scout_overlay"
@@ -111,6 +112,11 @@ export function resolveGlobalShortcutAction(
   if (key === "F5" || (mod && !alt && lower === "r")) {
     // Ctrl/Cmd+Shift+R reloads Studio data from FM27 instead of the webview.
     return mod && shift ? "reload_data" : "block_reload";
+  }
+
+  // Ctrl/Cmd+B toggles the navigation sidebar (unless typing in a text field)
+  if (mod && !shift && !alt && lower === "b" && !ctx.isTypingInInput) {
+    return "toggle_sidebar";
   }
 
   // Escape priority: Shortcuts modal -> Scout Overlay -> Spotlight -> Matchday HUD
@@ -258,6 +264,7 @@ export interface UseGlobalShortcutsOptions {
   onCloseShortcutsModal?: () => void;
   onToggleHudMode: (force?: boolean) => void;
   onReloadData?: () => void;
+  onToggleSidebar?: () => void;
   onToggleScoutOverlay?: () => void;
   onExitScoutOverlay?: () => void;
   onLoadViewed: () => void;
@@ -309,6 +316,11 @@ export function useGlobalShortcuts(opts: UseGlobalShortcutsOptions): void {
         case "reload_data":
           e.preventDefault();
           current.onReloadData?.();
+          return;
+        case "toggle_sidebar":
+          if (!current.onToggleSidebar) return;
+          e.preventDefault();
+          current.onToggleSidebar();
           return;
         case "toggle_shortcuts_modal":
           e.preventDefault();

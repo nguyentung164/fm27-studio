@@ -292,9 +292,13 @@ const DYNAMIC_PA_TABLE: Readonly<
   [-6]: { effective: 105, ceiling: 120, rangeText: "90–120" },
   [-55]: { effective: 95, ceiling: 110, rangeText: "80–110" },
   [-5]: { effective: 85, ceiling: 100, rangeText: "70–100" },
+  [-45]: { effective: 75, ceiling: 90, rangeText: "60–90" },
   [-4]: { effective: 70, ceiling: 80, rangeText: "50–90" },
+  [-35]: { effective: 60, ceiling: 70, rangeText: "45–75" },
   [-3]: { effective: 55, ceiling: 60, rangeText: "40–70" },
+  [-25]: { effective: 45, ceiling: 50, rangeText: "30–60" },
   [-2]: { effective: 40, ceiling: 40, rangeText: "20–60" },
+  [-15]: { effective: 30, ceiling: 30, rangeText: "15–45" },
   [-1]: { effective: 25, ceiling: 20, rangeText: "10–40" },
 };
 

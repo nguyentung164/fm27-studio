@@ -34,7 +34,7 @@ const ENTITY_PANEL_CHUNK_FILES = [
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   define: {
-    __APP_VERSION__: JSON.stringify(appPkg.version || "7.1.0"),
+    __APP_VERSION__: JSON.stringify(appPkg.version || "7.3.0"),
   },
   clearScreen: false,
   build: {

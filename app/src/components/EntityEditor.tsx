@@ -6,6 +6,7 @@ import {
   Loader2,
   Lock,
   Search,
+  Snowflake,
   Sparkles,
   Table2,
   TrendingUp,
@@ -47,10 +48,13 @@ import {
   computeRadarAxes,
   detectAttributeColumn,
   estimateAttributeLoad,
+  formatFieldDisplay,
   formatPotentialBadge,
+  getDynamicPaCeiling,
   isClubFacility20,
   isCorePlayerAttr20,
   isGoalkeeperEntity,
+  isRecommendedCaField,
   isValidIsoDate,
   isWritableGameDate,
   NEGATIVE_HIDDEN_ATTR_RX,
@@ -103,7 +107,7 @@ import {
   draftsToPendingEntries,
   vaultRecordsToAppliedEntries,
 } from "./EditHistorySplitPanel";
-import { canAllowIncreaseOnlyRule } from "./FreezeView";
+import { canAllowIncreaseOnlyRule } from "../utils/freezeRules";
 import {
   NationDualFootballPanel,
   type NationDualData,
@@ -178,6 +182,14 @@ export interface EntityEditorProps {
   onRestoreField: (record: VaultRecord) => Promise<void>;
   onRestoreEntityAll: () => Promise<void>;
   onToggleFreezeField: (field: FieldItem, currentValue: string) => void;
+  onSetFreezeFields?: (
+    items: { field: FieldItem; value: string }[],
+    freeze: boolean
+  ) => void | Promise<void>;
+  freezeAutoEnabled?: boolean;
+  enforcingFreezes?: boolean;
+  onEnableFreezeAuto?: () => void;
+  onEnforceEntityFreezes?: () => Promise<void>;
   onOpenVault: () => void;
   dark: boolean;
   connected?: boolean;
@@ -345,6 +357,11 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
   onRestoreField,
   onRestoreEntityAll,
   onToggleFreezeField,
+  onSetFreezeFields,
+  freezeAutoEnabled = true,
+  enforcingFreezes = false,
+  onEnableFreezeAuto,
+  onEnforceEntityFreezes,
   onOpenVault,
   dark,
   connected = true,
@@ -457,7 +474,6 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
           title: "Chi tiết & Danh tiếng",
         },
         ...tablesTab,
-        { id: "all", key: "all", label: "Tất cả" },
       ];
     }
     if (isCompetition) {
@@ -476,7 +492,6 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         },
         { id: "rules", key: "rules", label: "Luật lệ", title: "Luật & Quy định" },
         ...tablesTab,
-        { id: "all", key: "all", label: "Tất cả" },
       ];
     }
     if (isNationalTeam) {
@@ -495,7 +510,6 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
           title: "Tài chính & Liên đoàn",
         },
         ...tablesTab,
-        { id: "all", key: "all", label: "Tất cả" },
       ];
     }
     if (isNation) {
@@ -509,8 +523,8 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         {
           id: "nation_dual",
           key: "nation_dual",
-          label: "Nam & Nữ (RAM)",
-          title: "Bóng đá Nam & Nữ + Luật nhập tịch (C++ RAM ~1ms)",
+          label: "Nam & Nữ",
+          title: "Bóng đá Nam & Nữ + Luật nhập tịch",
         },
         {
           id: "youth",
@@ -525,7 +539,6 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
           title: "Kinh tế & Tài chính",
         },
         ...tablesTab,
-        { id: "all", key: "all", label: "Tất cả" },
       ];
     }
     if (isPlayer) {
@@ -582,7 +595,6 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
           title: "Nhật ký tăng trưởng",
         },
         ...tablesTab,
-        { id: "all", key: "all", label: "Tất cả" },
       ];
     }
     return [
@@ -601,7 +613,6 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       { id: "roles", key: "roles", label: "Vai trò", title: "Vai trò nhân viên" },
       { id: "details", key: "details", label: "Hồ sơ" },
       ...tablesTab,
-      { id: "all", key: "all", label: "Tất cả" },
     ];
   }, [
     isClub,
@@ -719,7 +730,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       setClubTeamsError(
         /404|not found|unknown/i.test(rawMsg)
           ? "Tính năng Đội bóng CLB cần bản FM27StudioBridge.dll mới nhất (tắt FM27, chạy deploy rồi mở lại game)."
-          : rawMsg || "Không thể đọc danh sách đội hình CLB từ RAM."
+          : rawMsg || "Không thể đọc danh sách đội hình CLB từ game."
       );
     } finally {
       setLoadingClubTeams(false);
@@ -748,7 +759,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         setNationRamValues(next);
       } else {
         setNationRamValues({});
-        setNationRamError(res.error || "Không thể đọc dữ liệu Quốc gia từ RAM.");
+        setNationRamError(res.error || "Không thể đọc dữ liệu Quốc gia từ game.");
       }
     } catch (err) {
       setNationRamValues({});
@@ -2283,6 +2294,44 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     !isSearching &&
     (activeTabObj.key === "details" || activeTabObj.key === "all");
 
+  // Active & genuinely drifted freeze rules on the currently open entity.
+  // Subtract fields already repaired in local batch drafts so the strip never contradicts the rows.
+  const enabledEntityFreezeCount = Object.values(entityFreezeMap).filter(
+    (r) => r.enabled
+  ).length;
+  const driftedFrozenItems =
+    enabledEntityFreezeCount > 0
+      ? entity.fields
+          .map((f) => {
+            const rule = getFreezeRule(f);
+            if (!rule?.enabled || f.isReadOnly) return null;
+            if (!hasFreezeValueConflict(f, f.value, rule)) return null;
+            const draftVal = drafts[f.id];
+            if (
+              draftVal !== undefined &&
+              !hasFreezeValueConflict(f, draftVal, rule)
+            ) {
+              return null;
+            }
+            return {
+              field: f,
+              rule,
+              tabKey: classifyEditorTab(f, entity.kind, isPlayer),
+            };
+          })
+          .filter(
+            (x): x is { field: FieldItem; rule: FreezeRule; tabKey: string } =>
+              x !== null
+          )
+      : [];
+  const driftedFrozenCount = driftedFrozenItems.length;
+  const rcaField = isPlayer
+    ? entity.fields.find((f) => isRecommendedCaField(f))
+    : undefined;
+  const liveRca = rcaField
+    ? parseInt(getValue(rcaField) || "0", 10) || 0
+    : 0;
+
   // Non-empty displayable fields
   const allDisplayableFields = entity.fields.filter(
     (f) => !(f.kind === "null" && !f.value && !f.displayValue)
@@ -3222,6 +3271,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
     },
     onRestoreField,
     onToggleFreezeField,
+    onSetFreezeFields,
     onUpdateFreezeTarget,
     hasLoadFieldMeta: Boolean(onLoadFieldMeta),
     hasToggleOptionalField: Boolean(onToggleOptionalField),
@@ -3715,6 +3765,199 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
       </div>
 
       {/* =================================================================
+          FREEZE DRIFT / AUTO-KEEP / CA-RCA PROTECTION STRIP
+         ================================================================= */}
+      {(() => {
+        const isEditableTab =
+          activeTabObj.key !== "stats" &&
+          activeTabObj.key !== "growth" &&
+          activeTabObj.key !== "tables";
+        const rcaPressure = Boolean(
+          isPlayer &&
+            enabledEntityFreezeCount >= 3 &&
+            caField &&
+            !caField.isReadOnly &&
+            liveRca > liveCa + 3 &&
+            liveCa > 0
+        );
+        const showStrip =
+          !readOnlyMode &&
+          isEditableTab &&
+          (driftedFrozenCount > 0 ||
+            (enabledEntityFreezeCount > 0 && !freezeAutoEnabled) ||
+            rcaPressure);
+        if (!showStrip) return null;
+
+        const targetRcaCa = Math.max(1, Math.min(200, liveRca));
+        const dynCeiling = getDynamicPaCeiling(livePa);
+        const rcaNeedsPaBump = Boolean(
+          paField &&
+            !paField.isReadOnly &&
+            ((livePa > 0 && livePa < targetRcaCa) ||
+              (dynCeiling !== null && targetRcaCa > dynCeiling))
+        );
+        const isAlertTone = driftedFrozenCount > 0 || rcaPressure;
+
+        return (
+          <div
+            className={`surface-card rounded-xl px-3.5 py-2.5 space-y-2 ${
+              isAlertTone
+                ? dark
+                  ? "bg-amber-500/[0.08]"
+                  : "bg-amber-500/[0.08]"
+                : dark
+                ? "bg-sky-500/[0.08]"
+                : "bg-sky-500/[0.08]"
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-start gap-2 min-w-0">
+                <Snowflake
+                  className={`w-4 h-4 shrink-0 mt-0.5 ${
+                    isAlertTone
+                      ? dark
+                        ? "text-amber-300"
+                        : "text-amber-600"
+                      : dark
+                      ? "text-sky-300"
+                      : "text-sky-600"
+                  }`}
+                />
+                <div className="min-w-0">
+                  <div className="text-[12px] font-bold ink-primary">
+                    {driftedFrozenCount > 0
+                      ? `${driftedFrozenCount} chỉ số đã tụt xuống dưới mức đóng băng`
+                      : !freezeAutoEnabled
+                      ? `Auto-Keep đang tắt (${enabledEntityFreezeCount} chỉ số đã khóa chưa tự bảo vệ)`
+                      : `Áp lực CA < RCA (${liveCa} < ${liveRca}) trên ${enabledEntityFreezeCount} chỉ số đang đóng băng`}
+                  </div>
+                  <p className="text-[11px] ink-secondary leading-snug">
+                    {!freezeAutoEnabled
+                      ? "Auto-Keep đang tắt nên FM27 tự gọt chỉ số khi RCA vượt CA. Bấm 'Khóa lại ngay' hoặc bật Auto-Keep để tự bơm đệm và giữ ổn định mỗi khi qua ngày."
+                      : rcaPressure
+                      ? `RCA (${liveRca}) đang vượt CA (${liveCa}) +${liveRca - liveCa} điểm — FM27 sẽ liên tục ép giảm chỉ số. Nên bấm 'Đồng bộ CA = RCA' để hết xung đột với Auto-Keep.`
+                      : "FM27 vừa điều chỉnh chỉ số theo giới hạn CA/tập luyện. Bấm 'Khóa lại ngay' để phục hồi về mốc khóa, hoặc 'Hạ mốc theo FM27' nếu muốn giữ mức mới."}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                {driftedFrozenCount > 0 && onEnforceEntityFreezes && (
+                  <button
+                    type="button"
+                    disabled={!connected || enforcingFreezes}
+                    onClick={() => void onEnforceEntityFreezes()}
+                    className="btn-primary h-7.5 px-3 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
+                  >
+                    {enforcingFreezes ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Snowflake className="w-3.5 h-3.5" />
+                    )}
+                    <span>Khóa lại ngay ({driftedFrozenCount})</span>
+                  </button>
+                )}
+                {driftedFrozenCount > 0 && onUpdateFreezeTarget && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      for (const item of driftedFrozenItems) {
+                        onUpdateFreezeTarget(
+                          item.rule.id,
+                          item.field.value,
+                          formatFieldDisplay(
+                            item.field,
+                            item.field.value,
+                            currencySymbol
+                          )
+                        );
+                      }
+                    }}
+                    title="Chấp nhận các giá trị hiện tại trong FM27 làm mốc đóng băng mới"
+                    className="btn-tonal h-7.5 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <span>Hạ mốc theo FM27</span>
+                  </button>
+                )}
+                {rcaPressure && caField && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const updates: Array<{ field: FieldItem; value: string }> = [
+                        { field: caField, value: String(targetRcaCa) },
+                      ];
+                      if (rcaNeedsPaBump && paField) {
+                        updates.push({ field: paField, value: String(targetRcaCa) });
+                      }
+                      commitBatchChanges(updates);
+                    }}
+                    title={
+                      rcaNeedsPaBump
+                        ? `Đồng bộ CA = RCA (${targetRcaCa}) và nâng PA lên ${targetRcaCa}`
+                        : `Đồng bộ 1-click CA = RCA (${targetRcaCa})`
+                    }
+                    className="btn-tonal h-7.5 px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <span>
+                      CA = RCA ({targetRcaCa})
+                      {rcaNeedsPaBump ? " + PA" : ""}
+                    </span>
+                  </button>
+                )}
+                {!freezeAutoEnabled && onEnableFreezeAuto && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onEnableFreezeAuto();
+                      if (
+                        driftedFrozenCount > 0 &&
+                        connected &&
+                        onEnforceEntityFreezes
+                      ) {
+                        void onEnforceEntityFreezes();
+                      }
+                    }}
+                    className="btn-tonal h-7.5 px-3 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <span>Bật Auto-Keep</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {driftedFrozenItems.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1 pl-6">
+                {driftedFrozenItems.slice(0, 8).map(({ field, rule, tabKey }) => (
+                  <button
+                    key={field.id}
+                    type="button"
+                    onClick={() => {
+                      const targetTab = tabs.find((t) => t.key === tabKey);
+                      if (targetTab) setSubTab(targetTab.id);
+                      setFilter(field.name);
+                    }}
+                    title={`Nhảy tới ${field.name} (FM27: ${field.value} · Mốc khóa: ${rule.targetValue})`}
+                    className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold tabular-nums transition cursor-pointer ${
+                      dark
+                        ? "bg-amber-500/18 text-amber-200 hover:bg-amber-500/30"
+                        : "bg-amber-500/18 text-amber-900 hover:bg-amber-500/30"
+                    }`}
+                  >
+                    {field.name}: {field.value}
+                    <span className="opacity-70"> / ❄{rule.targetValue}</span>
+                  </button>
+                ))}
+                {driftedFrozenItems.length > 8 && (
+                  <span className="text-[10.5px] font-semibold ink-muted px-1">
+                    +{driftedFrozenItems.length - 8} chỉ số khác
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
+      {/* =================================================================
           MAIN EDITOR STAGE
          ================================================================= */}
       {isPerson && entity.interestedClubs && entity.interestedClubs.length > 0 && (
@@ -3838,7 +4081,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
         loadingNationRam && !nationRamValues ? (
           <div className="surface-card rounded-xl py-10 flex items-center justify-center gap-2 text-[12px] ink-muted">
             <Loader2 className="w-4 h-4 animate-spin text-accent" />
-            <span>Đang đọc dữ liệu Bóng đá Nam &amp; Nữ từ C++ RAM...</span>
+            <span>Đang đọc dữ liệu Bóng đá Nam &amp; Nữ từ game...</span>
           </div>
         ) : (
           <div className="space-y-2.5">
@@ -3881,21 +4124,21 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
                   });
                   if (res.ok) {
                     onToast?.(
-                      `⚡ Đã lưu Quốc gia Nam & Nữ (${res.elapsedMs}ms RAM)`,
+                      `⚡ Đã lưu Quốc gia Nam & Nữ (${res.elapsedMs}ms)`,
                       `Đã ghi ${res.applied} trường thành công`,
                       "success"
                     );
                     await loadNationRamData();
                   } else {
                     onToast?.(
-                      "Không thể lưu Quốc gia qua RAM",
+                      "Không thể lưu Quốc gia vào game",
                       res.error || "Bridge từ chối ghi",
                       "error"
                     );
                   }
                 } catch (err) {
                   onToast?.(
-                    "Lỗi lưu Quốc gia RAM",
+                    "Lỗi lưu Quốc gia",
                     err instanceof Error ? err.message : String(err),
                     "error"
                   );
@@ -4334,7 +4577,7 @@ export const EntityEditor: React.FC<EntityEditorProps> = ({
             onToast?.(
               summary.failed > 0
                 ? "Sao chép chỉ số hoàn tất (có lỗi một phần)"
-                : "Đã sao chép chỉ số qua RAM",
+                : "Đã sao chép chỉ số",
               `${summary.applied} lượt ghi cho ${summary.targets} cầu thủ${
                 summary.failed > 0 ? ` · ${summary.failed} lỗi` : ""
               }`,

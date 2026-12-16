@@ -91,6 +91,7 @@ namespace BridgeTests
             TestSmartScoutBuildScanIndices();
             TestSmartScoutCompareResults();
             TestParseScoutFilterCriteria();
+            TestPositionTokenExtractionAndScoutPositionMatching();
             TestFinanceEditorTableClassification();
             TestFinanceEditorValueParsers();
             TestFinanceEditorSponsorParsing();
@@ -123,6 +124,8 @@ namespace BridgeTests
             TestTrainingCoachReadback();
             TestClubAuditUnhappiness();
             TestRecordEventHelper();
+            TestPartnershipsTargetIndexAndStaleGuard();
+            TestAutoSimHelperAndSafety();
 
             Console.WriteLine($"BridgeTests summary: {_passed} passed, {_failed} failed (total {_passed + _failed})");
             if (_failed > 0)
@@ -174,11 +177,17 @@ namespace BridgeTests
             Equal(4.5, TrainingCoachReadback.StarsFromRating(18), "18/20 is 4.5 stars");
             Equal(4.5, TrainingCoachReadback.StarsFromRating(19), "19/20 is still 4.5 stars");
             Equal(5.0, TrainingCoachReadback.StarsFromRating(20), "20/20 is 5 stars");
+
+            Equal<int?>(97, TeamCohesionHelper.NormalizePct(97), "Cohesion 97 stays 97%");
+            Equal<int?>(55, TeamCohesionHelper.NormalizePct(5500), "Cohesion on 0-10000 scale is scaled");
+            Equal<int?>(null, TeamCohesionHelper.NormalizePct(-1), "Negative cohesion is unknown");
+            Equal<int?>(null, TeamCohesionHelper.NormalizePct(null), "Missing cohesion is unknown");
+            Equal(0x41316B51u, TeamCohesionHelper.CohesionValueKey, "Cohesion key is FourCC A1kQ");
         }
 
         private static void TestPluginVersionAndCapabilities()
         {
-            Equal("7.2.0", Plugin.BridgeVersion, "Plugin.BridgeVersion is 7.2.0");
+            Equal("7.3.0", Plugin.BridgeVersion, "Plugin.BridgeVersion is 7.3.0");
             Check(Plugin.BridgeCapabilities.Contains("ram_injuries"), "Capabilities include ram_injuries");
             Check(Plugin.BridgeCapabilities.Contains("ram_club_finances"), "Capabilities include ram_club_finances");
             Check(Plugin.BridgeCapabilities.Contains("ram_person_intel"), "Capabilities include ram_person_intel");
@@ -884,6 +893,79 @@ namespace BridgeTests
 
             var badQs = new NameValueCollection { ["attrs"] = "NotARealAttr:15" };
             Check(!BridgeController.ParseScoutFilterCriteria(badQs, out _, out string badErr) && !string.IsNullOrEmpty(badErr), "ParseScoutFilterCriteria rejects invalid attrs");
+        }
+
+        private static void TestPositionTokenExtractionAndScoutPositionMatching()
+        {
+            // Multi-clause slash/space separated positions must not drop clauses after ')'
+            var amSt = SimilarityHelper.ExtractPositionTokens("AM (RL) / ST (C)");
+            Check(amSt.Contains("AML") && amSt.Contains("AMR") && amSt.Contains("ST") && amSt.Count == 3,
+                "ExtractPositionTokens('AM (RL) / ST (C)') keeps AML, AMR, ST");
+
+            var dcDm = SimilarityHelper.ExtractPositionTokens("D (C) / DM");
+            Check(dcDm.Contains("DC") && dcDm.Contains("DM") && dcDm.Count == 2,
+                "ExtractPositionTokens('D (C) / DM') keeps DC and DM");
+
+            var dWb = SimilarityHelper.ExtractPositionTokens("D (RL) / WB (R)");
+            Check(dWb.Contains("DL") && dWb.Contains("DR") && dWb.Contains("WBR") && !dWb.Contains("WBL"),
+                "ExtractPositionTokens('D (RL) / WB (R)') keeps DL, DR, WBR without WBL");
+
+            // D/WB (RLC) must NEVER emit invalid 'WBC' (which breaks RamTurboScanner.TryCompilePositionMask)
+            var dWbRlc = SimilarityHelper.ExtractPositionTokens("D/WB (RLC)");
+            Check(dWbRlc.Contains("DL") && dWbRlc.Contains("DC") && dWbRlc.Contains("DR")
+                  && dWbRlc.Contains("WBL") && dWbRlc.Contains("WBR") && !dWbRlc.Contains("WBC"),
+                "ExtractPositionTokens('D/WB (RLC)') emits DL/DC/DR/WBL/WBR and never WBC");
+
+            // Aliases: CDM -> DM, FW -> ST, LIB -> SW
+            var aliases = SimilarityHelper.ExtractPositionTokens("CDM, FW, LIB, LWB, RWB, CB, LW, RW, CAM");
+            Check(aliases.Contains("DM") && aliases.Contains("ST") && aliases.Contains("SW")
+                  && aliases.Contains("WBL") && aliases.Contains("WBR") && aliases.Contains("DC")
+                  && aliases.Contains("AML") && aliases.Contains("AMR") && aliases.Contains("AMC"),
+                "ExtractPositionTokens maps CDM/FW/LIB/LWB/RWB/CB/LW/RW/CAM aliases");
+
+            // Vietnamese FM27 localized PositionCombinedString
+            var vnCb = SimilarityHelper.ExtractPositionTokens("HV (G)");
+            Check(vnCb.Contains("DC") && vnCb.Count == 1, "ExtractPositionTokens('HV (G)') -> DC");
+
+            var vnWb = SimilarityHelper.ExtractPositionTokens("HVC (T)");
+            Check(vnWb.Contains("WBL") && vnWb.Count == 1, "ExtractPositionTokens('HVC (T)') -> WBL");
+
+            var vnAmSt = SimilarityHelper.ExtractPositionTokens("TVTC (TP) / TĐ (G)");
+            Check(vnAmSt.Contains("AML") && vnAmSt.Contains("AMR") && vnAmSt.Contains("ST") && vnAmSt.Count == 3,
+                "ExtractPositionTokens('TVTC (TP) / TĐ (G)') -> AML, AMR, ST");
+
+            var vnDmGk = SimilarityHelper.ExtractPositionTokens("TM, TVPN, HV/HVC (P)");
+            Check(vnDmGk.Contains("GK") && vnDmGk.Contains("DM") && vnDmGk.Contains("DR") && vnDmGk.Contains("WBR"),
+                "ExtractPositionTokens handles TM, TVPN, HV/HVC (P)");
+
+            // MatchesPerson Stage 2 position matching (English + Vietnamese + composite + zone)
+            var fDc = new ScoutFilterCriteria { Position = "DC" };
+            Check(ScoutFilterHelper.MatchesPerson(fDc, 1, 1001, "Test CB", 150, 165, 22, "D (C)", "England", true, false, false, false),
+                "MatchesPerson DC matches 'D (C)'");
+            Check(ScoutFilterHelper.MatchesPerson(fDc, 2, 1002, "Test Multi CB", 150, 165, 22, "D/WB (RLC)", "England", true, false, false, false),
+                "MatchesPerson DC matches 'D/WB (RLC)'");
+            Check(ScoutFilterHelper.MatchesPerson(fDc, 3, 1003, "Test VN CB", 150, 165, 22, "HV (G)", "Vietnam", true, false, false, false),
+                "MatchesPerson DC matches Vietnamese 'HV (G)'");
+            Check(!ScoutFilterHelper.MatchesPerson(fDc, 4, 1004, "Test ST", 150, 165, 22, "ST (C)", "England", true, false, false, false),
+                "MatchesPerson DC rejects 'ST (C)'");
+
+            var fSt = new ScoutFilterCriteria { Position = "ST" };
+            Check(ScoutFilterHelper.MatchesPerson(fSt, 5, 1005, "Test Winger ST", 150, 165, 22, "AM (RL) / ST (C)", "Brazil", true, false, false, false),
+                "MatchesPerson ST matches 'AM (RL) / ST (C)'");
+            Check(ScoutFilterHelper.MatchesPerson(fSt, 6, 1006, "Test VN ST", 150, 165, 22, "TĐ (G)", "Vietnam", true, false, false, false),
+                "MatchesPerson ST matches Vietnamese 'TĐ (G)'");
+
+            var fDm = new ScoutFilterCriteria { Position = "CDM" };
+            Check(ScoutFilterHelper.MatchesPerson(fDm, 7, 1007, "Test CB DM", 150, 165, 22, "D (C) / DM", "Spain", true, false, false, false),
+                "MatchesPerson CDM matches 'D (C) / DM'");
+
+            var fSw = new ScoutFilterCriteria { Position = "SW" };
+            Check(ScoutFilterHelper.MatchesPerson(fSw, 8, 1008, "Test Libero", 150, 165, 22, "LIB", "Italy", true, false, false, false),
+                "MatchesPerson SW matches 'LIB'");
+
+            var fGkRole = new ScoutFilterCriteria { Role = "gk" };
+            Check(ScoutFilterHelper.MatchesPerson(fGkRole, 9, 1009, "Test VN GK", 140, 155, 21, "Thủ môn", "Vietnam", true, false, false, false),
+                "MatchesPerson role=gk matches Vietnamese 'Thủ môn'");
         }
 
         private static void TestFinanceEditorTableClassification()
@@ -2139,6 +2221,39 @@ namespace BridgeTests
 
             string json = HybridRamEngine.SerializeDirectBatchJson(summary);
             Check(json.Contains("\"engine\":\"ram\"") && json.Contains("\"applied\":4") && json.Contains("\"write_rejected\""), "SerializeDirectBatchJson emits expected payload");
+
+            // Verify enforce_exact: skips when RAM already equals target (0 writes) and writes when drifted!
+            var exactBatch = new List<RamDirectBatchRequestItem>
+            {
+                new RamDirectBatchRequestItem { Key = "cond_same", RefKey = "p_1001_db_2", Name = "Thể trạng chung", Value = "10000", Mode = "enforce_exact" },
+                new RamDirectBatchRequestItem { Key = "pass_drift", RefKey = "p_1001_db_2", Name = "Chuyền bóng", Value = "18", Mode = "enforce_exact" }
+            };
+            var exactSummary = engine.ExecuteDirectBatch(exactBatch);
+            Check(exactSummary.Ok, "enforce_exact batch Ok");
+            Equal(1, exactSummary.Skipped, "enforce_exact skipped unchanged Condition=10000");
+            Equal(1, exactSummary.Applied, "enforce_exact applied drifted Passing 15 -> 18");
+            Check(exactSummary.Results[0].Skipped && !exactSummary.Results[0].Written, "enforce_exact unchanged result marked Skipped");
+            Check(exactSummary.Results[1].Written && exactSummary.Results[1].Value == "18", "enforce_exact drifted result written to 18");
+            Equal((byte)90, mem.ReadByte(new IntPtr(apFull.ToInt64() + 0x150 + 22)), "enforce_exact Passing written to scaled 90 (18)");
+
+            // Verify raw-byte decay cushion top-up: Passing eroded to raw 88 (still decodes to 18, 1 tick above 87->17)
+            // -> BOTH enforce_exact and enforce_min silently top raw byte back up to 90 while keeping Skipped=true!
+            IntPtr passAddr = new IntPtr(apFull.ToInt64() + 0x150 + 22);
+            mem.PutByteRaw(passAddr, 88);
+            var cushionExact = engine.ExecuteDirectBatch(new List<RamDirectBatchRequestItem>
+            {
+                new RamDirectBatchRequestItem { Key = "pass_c1", RefKey = "p_1001_db_2", Name = "Chuyền bóng", Value = "18", Mode = "enforce_exact" }
+            });
+            Check(cushionExact.Results[0].Skipped && !cushionExact.Results[0].Written, "enforce_exact raw cushion top-up stays Skipped (no false toast)");
+            Equal((byte)90, mem.ReadByte(passAddr), "enforce_exact topped eroded raw 88 back up to 90");
+
+            mem.PutByteRaw(passAddr, 88);
+            var cushionMin = engine.ExecuteDirectBatch(new List<RamDirectBatchRequestItem>
+            {
+                new RamDirectBatchRequestItem { Key = "pass_c2", RefKey = "p_1001_db_2", Name = "Chuyền bóng", Value = "18", Mode = "enforce_min" }
+            });
+            Check(cushionMin.Results[0].Skipped && !cushionMin.Results[0].Written, "enforce_min raw cushion top-up stays Skipped");
+            Equal((byte)90, mem.ReadByte(passAddr), "enforce_min topped eroded raw 88 back up to 90");
         }
 
         private static void TestRamTurboWorldScanners()
@@ -2377,8 +2492,15 @@ namespace BridgeTests
 
             mem.PutInt64(new IntPtr(full.ToInt64() + 0x148), ModBase + PlayingDataVtRva);
             mem.PutByteRaw(new IntPtr(full.ToInt64() + 0x278), 0x80); // scaled 1..100
+            for (int posI = 0; posI < 15; posI++)
+                mem.PutByteRaw(new IntPtr(full.ToInt64() + 0x150 + posI), 1); // baseline unplayable
+            mem.PutByteRaw(new IntPtr(full.ToInt64() + 0x150 + 2), 20);  // DL = 20 (Natural)
+            mem.PutByteRaw(new IntPtr(full.ToInt64() + 0x150 + 3), 15);  // DC = 15 (Accomplished)
+            mem.PutByteRaw(new IntPtr(full.ToInt64() + 0x150 + 13), 18); // WBL = 18 (Natural)
             for (int a = 15; a < 69; a++)
                 mem.PutByteRaw(new IntPtr(full.ToInt64() + 0x150 + a), 60); // baseline 12
+            mem.PutByteRaw(new IntPtr(full.ToInt64() + 0x150 + 39), 20 * 5); // LeftFoot = 20
+            mem.PutByteRaw(new IntPtr(full.ToInt64() + 0x150 + 40), 7 * 5);  // RightFoot = 7
             mem.PutByteRaw(new IntPtr(full.ToInt64() + 0x150 + 17), 85); // Finishing = 17
             mem.PutByteRaw(new IntPtr(full.ToInt64() + 0x150 + 22), 95); // Passing = 19
             mem.PutByteRaw(new IntPtr(full.ToInt64() + 0x150 + 53), 90); // Pace = 18
@@ -2426,6 +2548,13 @@ namespace BridgeTests
             Equal(19, tacSnap.Attrs["passing"], "Tactics RAM passing == 19");
             Equal(18, tacSnap.Attrs["pace"], "Tactics RAM pace == 18");
             Equal(20, tacSnap.Attrs["determination"], "Tactics RAM determination == 20");
+            Equal(20, tacSnap.LeftFoot, "Tactics RAM LeftFoot == 20");
+            Equal(7, tacSnap.RightFoot, "Tactics RAM RightFoot == 7");
+            Check(tacSnap.PositionRatings != null && tacSnap.PositionRatings.Count == 15, $"Tactics RAM PositionRatings count == 15 (got {tacSnap.PositionRatings?.Count})");
+            Equal(20, tacSnap.PositionRatings["DL"], "Tactics RAM pos DL == 20");
+            Equal(15, tacSnap.PositionRatings["DC"], "Tactics RAM pos DC == 15");
+            Equal(18, tacSnap.PositionRatings["WBL"], "Tactics RAM pos WBL == 18");
+            Equal(1, tacSnap.PositionRatings["DR"], "Tactics RAM pos DR == 1");
 
             // 2. Dynamics Bulk RAM Reader (8 personality bytes + hidden + mental + scalars)
             Check(engine.TryReadPlayerDynamicsRam(-1, 777001, out var dynSnap) && dynSnap != null, "TryReadPlayerDynamicsRam succeeds with uid-only lookup");
@@ -5647,6 +5776,535 @@ namespace BridgeTests
                 "SerializeNationClubsJson emits valid schema and excludes foreign clubs", json);
 
             Equal(writesBefore, mem.WriteOps, "ScanNationClubsInRam performed ZERO RAM writes");
+        }
+
+        private static void TestPartnershipsTargetIndexAndStaleGuard()
+        {
+            Check(BridgeController.IsNativeReadEndpointPath("/api/partnerships"), "/api/partnerships is Native read gated");
+
+            var mem = new SyntheticRamAccessor();
+            const long ModBase = 0x140000000L;
+            const uint DbRva = 0x10000u;
+            const int PersonTblOff = 0x80;
+            const int VecOff = 0x10;
+            const uint PersonTblVtRva = 0x2000u;
+            const uint HumanNonPlayerTdRva = 0x3300u;
+            const uint PlayerVtRva = 0x4000u;
+
+            mem.Allocate(ModBase, 0x20000, readOnly: true);
+            long tblPtr = 0x20000000L;
+            mem.Allocate(tblPtr, 0x200);
+            long vecObj = 0x20001000L;
+            mem.Allocate(vecObj, 0x100);
+            long arrPtr = 0x20002000L;
+            mem.Allocate(arrPtr, 0x100);
+
+            mem.PutInt64(new IntPtr(ModBase + DbRva + PersonTblOff), tblPtr);
+            mem.PutInt64(new IntPtr(tblPtr), ModBase + PersonTblVtRva);
+            mem.PutInt64(new IntPtr(tblPtr + VecOff), vecObj);
+            mem.PutInt64(new IntPtr(vecObj), arrPtr);
+            mem.PutInt64(new IntPtr(vecObj + 8), arrPtr + 3 * 8);
+
+            // RTTI metadata for HumanNonPlayer (subObjOffset = 0xF8)
+            var hmCol = mem.Allocate(0x21020000L, 32);
+            var hmVtMeta = mem.Allocate(0x21021000L, 32);
+            mem.PutInt32(hmCol, 1);
+            mem.PutInt32(new IntPtr(hmCol.ToInt64() + 4), 0xF8);
+            mem.PutInt32(new IntPtr(hmCol.ToInt64() + 12), (int)HumanNonPlayerTdRva);
+            mem.PutInt64(hmVtMeta, hmCol.ToInt64());
+
+            // dbIdx=0: HumanNonPlayer manager (uid=777001), fullObj size >= 0x340 for partnership vector at +0x308
+            var mgrFull = mem.Allocate(0x32000000L, 0x400);
+            var mgrPer = new IntPtr(mgrFull.ToInt64() + 0xF8);
+            mem.PutInt64(mgrPer, hmVtMeta.ToInt64() + 8);
+            mem.PutInt32(new IntPtr(mgrPer.ToInt64() + 0x08), 0);
+            mem.PutInt32(new IntPtr(mgrPer.ToInt64() + 0x0C), 777001);
+
+            // dbIdx=1 & dbIdx=2: Two players (uid=100101, 100202)
+            var p1 = mem.Allocate(0x33000000L, 0x40);
+            mem.PutInt64(p1, ModBase + PlayerVtRva);
+            mem.PutInt32(new IntPtr(p1.ToInt64() + 0x08), 1);
+            mem.PutInt32(new IntPtr(p1.ToInt64() + 0x0C), 100101);
+
+            var p2 = mem.Allocate(0x33001000L, 0x40);
+            mem.PutInt64(p2, ModBase + PlayerVtRva);
+            mem.PutInt32(new IntPtr(p2.ToInt64() + 0x08), 2);
+            mem.PutInt32(new IntPtr(p2.ToInt64() + 0x0C), 100202);
+
+            mem.PutInt64(new IntPtr(arrPtr + 0), mgrPer.ToInt64());
+            mem.PutInt64(new IntPtr(arrPtr + 8), p1.ToInt64());
+            mem.PutInt64(new IntPtr(arrPtr + 16), p2.ToInt64());
+
+            // Two duplicate-pair role-variant PARTNERSHIP records for (100101, 100202) at vector index 0 and 1
+            var rec0 = mem.Allocate(0x34000000L, 40);
+            mem.PutInt64(rec0, p1.ToInt64());
+            mem.PutInt64(new IntPtr(rec0.ToInt64() + 8), p2.ToInt64());
+            mem.PutInt16Raw(new IntPtr(rec0.ToInt64() + 0x10 + 0), 951);   // role 1
+            mem.PutInt16Raw(new IntPtr(rec0.ToInt64() + 0x10 + 2), 454);   // role 2
+            mem.PutInt16Raw(new IntPtr(rec0.ToInt64() + 0x10 + 4), 11554); // score
+            mem.PutInt16Raw(new IntPtr(rec0.ToInt64() + 0x10 + 6), 42);    // games
+
+            var rec1 = mem.Allocate(0x34001000L, 40);
+            mem.PutInt64(rec1, p1.ToInt64());
+            mem.PutInt64(new IntPtr(rec1.ToInt64() + 8), p2.ToInt64());
+            mem.PutInt16Raw(new IntPtr(rec1.ToInt64() + 0x10 + 0), 6455);  // alternate role 1
+            mem.PutInt16Raw(new IntPtr(rec1.ToInt64() + 0x10 + 2), 454);   // role 2
+            mem.PutInt16Raw(new IntPtr(rec1.ToInt64() + 0x10 + 4), 218);   // score
+            mem.PutInt16Raw(new IntPtr(rec1.ToInt64() + 0x10 + 6), 3);     // games
+
+            var pVecData = mem.Allocate(0x34002000L, 32);
+            mem.PutInt64(pVecData, rec0.ToInt64());
+            mem.PutInt64(new IntPtr(pVecData.ToInt64() + 8), rec1.ToInt64());
+
+            long pVecSlot = mgrFull.ToInt64() + HybridRamEngine.PartnershipVectorOffset;
+            mem.PutInt64(new IntPtr(pVecSlot), pVecData.ToInt64());
+            mem.PutInt64(new IntPtr(pVecSlot + 8), pVecData.ToInt64() + 16);
+            mem.PutInt64(new IntPtr(pVecSlot + 16), pVecData.ToInt64() + 32);
+
+            var engine = new HybridRamEngine(mem);
+            engine.InjectResolvedLayoutForTests(new IntPtr(ModBase), new ResolvedGamePluginLayout
+            {
+                IsValid = true,
+                ImageBase = (ulong)ModBase,
+                DatabaseInstanceRva = DbRva,
+                PersonTableOffset = PersonTblOff,
+                PersonTableVecOffset = VecOff,
+                PersonDbTableVtableRva = PersonTblVtRva,
+                HumanNonPlayerTypeDescRva = HumanNonPlayerTdRva
+            });
+            engine.RamWritesDisabled = false;
+
+            // 1. Read both role variants
+            Check(engine.TryReadPartnerships(777001, out var readRecs, out string readErr) && string.IsNullOrEmpty(readErr),
+                "TryReadPartnerships reads both role variants", readErr);
+            Equal(2, readRecs.Count, "TryReadPartnerships returns 2 records for duplicate pair");
+            Equal(42, (int)readRecs[0].Fields[3], "Record 0 games == 42");
+            Equal(3, (int)readRecs[1].Fields[3], "Record 1 games == 3");
+
+            // 2. Write specifically to targetIndex=1 -> must update rec1 ONLY and leave rec0 untouched!
+            var patch = new Dictionary<int, int> { { 2, 12000 }, { 3, 50 } };
+            Check(engine.TryWritePartnership(777001, 100101, 100202, patch, out var updated, out string wErr, targetIndex: 1),
+                "TryWritePartnership with targetIndex=1 succeeds", wErr);
+            Equal(1, updated.Index, "Updated record index == 1");
+            Equal(12000, (int)mem.ReadInt16(new IntPtr(rec1.ToInt64() + 0x10 + 4)), "rec1 score updated to 12000");
+            Equal(50, (int)mem.ReadInt16(new IntPtr(rec1.ToInt64() + 0x10 + 6)), "rec1 games updated to 50");
+            Equal(11554, (int)mem.ReadInt16(new IntPtr(rec0.ToInt64() + 0x10 + 4)), "rec0 score untouched");
+            Equal(42, (int)mem.ReadInt16(new IntPtr(rec0.ToInt64() + 0x10 + 6)), "rec0 games untouched");
+
+            // 3. Stale targetIndex=5 must fail with partnership_index_stale and write 0 bytes!
+            int writesBeforeStale = mem.WriteOps;
+            Check(!engine.TryWritePartnership(777001, 100101, 100202, patch, out _, out string staleErr, targetIndex: 5)
+                && staleErr == "partnership_index_stale",
+                "Stale targetIndex fails with partnership_index_stale", staleErr);
+            Equal(writesBeforeStale, mem.WriteOps, "Stale targetIndex performs 0 RAM writes");
+
+            // 4. Corrupt/retired PERSON* in record 0 MUST be skipped gracefully instead of wiping record 1!
+            mem.PutInt64(rec0, 0);
+            Check(engine.TryReadPartnerships(777001, out var resilientRecs, out string resErr) && string.IsNullOrEmpty(resErr),
+                "TryReadPartnerships skips corrupt record instead of failing all", resErr);
+            Equal(1, resilientRecs.Count, "Remaining valid partnership record survives corrupt sibling");
+            Equal(1, resilientRecs[0].Index, "Surviving valid record preserves original vector index 1");
+        }
+
+        private static void TestAutoSimHelperAndSafety()
+        {
+            Check(BridgeController.IsNativeReadEndpointPath("/api/sim/state"), "/api/sim/state is Native read gated");
+            Check(!BridgeController.IsNativeReadEndpointPath("/api/sim/continue"), "/api/sim/continue is not a read endpoint");
+
+            // Default config: all Pre-Match Buffs MUST default to false!
+            var defCfg = AutoSimHelper.ParseConfig(new Dictionary<string, string>(), "2026-11-01");
+            Equal("autopilot", defCfg.Mode, "Default mode is autopilot");
+            Equal("fix_unavailable", defCfg.LineupStrategy, "Default lineupStrategy is fix_unavailable");
+            Check(!defCfg.BuffHealTeam && !defCfg.BuffMaxFitness && !defCfg.BuffRemoveBans && !defCfg.BuffMaxMorale,
+                "All Pre-Match Studio Buffs default to OFF");
+
+            // Days & milestone date derivation
+            var daysCfg = AutoSimHelper.ParseConfig(new Dictionary<string, string>
+            {
+                ["stopMode"] = "days",
+                ["targetDays"] = "14",
+                ["buffHealTeam"] = "true",
+                ["keyPlayerMinCa"] = "999"
+            }, "2026-11-01");
+            Equal("2026-11-15", daysCfg.TargetDate, "Days mode computes TargetDate +14 days");
+            Check(daysCfg.BuffHealTeam, "buffHealTeam parses true");
+            Equal(200, daysCfg.KeyPlayerMinCa, "keyPlayerMinCa clamps to 200");
+
+            var winCfg = AutoSimHelper.ParseConfig(new Dictionary<string, string> { ["stopMode"] = "transfer_window" }, "2026-11-01");
+            Equal("2027-02-01", winCfg.TargetDate, "Winter transfer window milestone from Nov 2026 -> 2027-02-01");
+            var eosCfg = AutoSimHelper.ParseConfig(new Dictionary<string, string> { ["stopMode"] = "end_of_season" }, "2026-11-01");
+            Equal("2027-06-01", eosCfg.TargetDate, "End-of-season milestone from Nov 2026 -> 2027-06-01");
+
+            // ISO date comparisons
+            Check(AutoSimHelper.IsDateAtOrPast("2026-11-15", "2026-11-15"), "Equal ISO date is at-or-past");
+            Check(AutoSimHelper.IsDateAtOrPast("2026-11-16", "2026-11-15"), "Later ISO date is at-or-past");
+            Check(!AutoSimHelper.IsDateAtOrPast("2026-11-14", "2026-11-15"), "Earlier ISO date is not at-or-past");
+            Equal(14, AutoSimHelper.DaysBetweenIso("2026-11-01", "2026-11-15"), "DaysBetweenIso == 14");
+
+            // State classification (Vietnamese + English)
+            Equal("holiday", AutoSimHelper.ClassifyFlowState("OnHoliday", "", "", false, false, false, false, true, false, 0), "Classifies holiday");
+            Equal("processing", AutoSimHelper.ClassifyFlowState("Processing", "", "", false, false, true, false, false, false, 0), "Classifies processing");
+            Equal("press_conference", AutoSimHelper.ClassifyFlowState("NeedAction", "Cần phản hồi", "Mời tham dự Họp báo trước trận", true, false, false, false, false, false, 0), "Classifies Vietnamese press conference");
+            Equal("squad_numbers", AutoSimHelper.ClassifyFlowState("SquadNumbers", "", "", true, false, false, false, false, false, 2), "Classifies SquadNumbers state");
+            Equal("squad_registration", AutoSimHelper.ClassifyFlowState("NeedAction", "Cần phản hồi", "Đăng ký đội hình UEFA Champions League", true, false, false, false, false, true, 0), "Classifies squad registration");
+            Equal("submit_team", AutoSimHelper.ClassifyFlowState("SubmitTeam", "Nộp đội hình", "", false, true, false, false, false, false, 0), "Classifies SubmitTeam");
+            Equal("cup_draw", AutoSimHelper.ClassifyFlowState("NeedAction", "Cần phản hồi", "Bốc thăm vòng bảng Cúp C1", true, false, false, false, false, false, 0), "Classifies cup draw");
+            Equal("youth_intake", AutoSimHelper.ClassifyFlowState("NeedAction", "Cần phản hồi", "Lò đào tạo trẻ: ứng viên trẻ mới", true, false, false, false, false, false, 0), "Classifies youth intake");
+            Equal("transfer_offer", AutoSimHelper.ClassifyFlowState("NeedAction", "Cần phản hồi", "Đề nghị chuyển nhượng cho Bellingham", true, false, false, false, false, false, 0), "Classifies transfer offer");
+            Equal("forced_screen", AutoSimHelper.ClassifyFlowState("NewsAggregator", "", "", false, false, false, false, false, false, 0), "Classifies forced screen");
+            Equal("post_match", AutoSimHelper.ClassifyFlowState("PostMatchReaction", "", "", false, false, false, false, false, false, 0), "Classifies post match");
+            Equal("unknown_must_respond", AutoSimHelper.ClassifyFlowState("NeedAction", "Cần phản hồi", "Vấn đề lạ không xác định", true, false, false, false, false, false, 0), "Classifies unknown must respond");
+            Equal("can_continue", AutoSimHelper.ClassifyFlowState("Messages", "Tiếp tục", "", false, false, false, false, false, false, 0), "Classifies Messages without immediate task as can_continue");
+
+            // Forced screen mapping
+            Check(AutoSimHelper.TryGetForcedScreenEvent("CompetitionHub", out var fEv) && fEv == InteropEventIDs.EventFmxRemoveCompetitionHubForcedScreen,
+                "Maps CompetitionHub forced screen event");
+            Check(!AutoSimHelper.TryGetForcedScreenEvent("CanContinue", out _), "CanContinue is not a forced screen");
+            Equal("Lịch thi đấu Hôm nay", AutoSimHelper.FormatForcedScreenLabel("Fixtures"), "Formats Fixtures screen label in Vietnamese");
+            Equal("Tổng hợp Tin tức", AutoSimHelper.FormatForcedScreenLabel("NewsAggregator"), "Formats NewsAggregator screen label in Vietnamese");
+
+            // Exhaustive 46/46 ContinueFlowState coverage audit
+            Equal("no_human_manager", AutoSimHelper.ClassifyFlowState("NeedHumanManager", "", "", false, false, false, false, false, false, 0), "Classifies NeedHumanManager");
+            Equal("no_human_manager", AutoSimHelper.ClassifyFlowState("AddingHumanManager", "", "", false, false, false, false, false, false, 0), "Classifies AddingHumanManager");
+            Equal("disabled", AutoSimHelper.ClassifyFlowState("Disabled", "", "", false, false, false, false, false, false, 0), "Classifies Disabled");
+            Equal("penalty_takers", AutoSimHelper.ClassifyFlowState("PenaltyTakers", "", "", false, false, false, false, false, false, 0), "Classifies PenaltyTakers");
+            Equal("processing", AutoSimHelper.ClassifyFlowState("NeedHumanManagerAndSaving", "", "", false, false, false, false, false, false, 0), "Classifies NeedHumanManagerAndSaving");
+            Equal("forced_screen", AutoSimHelper.ClassifyFlowState("AttendMatch", "", "", false, false, false, false, false, false, 0), "Classifies AttendMatch");
+            Equal("submit_team", AutoSimHelper.ClassifyFlowState("Tactics", "", "", false, false, false, false, false, false, 0, true), "Matchday Tactics with canConfirmTeamSelection classified as submit_team");
+            Equal("injury_treatment", AutoSimHelper.ClassifyFlowState("NeedAction", "Xử lý chấn thương", "Amad chấn thương", false, false, false, false, false, false, 0), "Classifies Vietnamese injury treatment");
+            Equal("injury_treatment", AutoSimHelper.ClassifyFlowState("NeedAction", "Treat Injury", "Saka Injured", true, false, false, false, false, false, 0), "Classifies English injury treatment");
+            var injBtns = new[]
+            {
+                "Giao cho chuyên viên vật lý trị liệu (Miễn phí) Nghỉ 3 đến 4 tuần",
+                "Tiêm thuốc (£850) Có thể ra sân ở trận tới",
+            };
+            Equal(0, AutoSimHelper.SelectInjuryTreatmentButtonIndex(injBtns, "physio"), "physio selects Physio button");
+            Equal(0, AutoSimHelper.SelectInjuryTreatmentButtonIndex(injBtns, "specialist"), "specialist falls back safely to Physio when no Specialist option");
+            Equal(1, AutoSimHelper.SelectInjuryTreatmentButtonIndex(injBtns, "injection"), "injection selects Injection button");
+            Equal(-1, AutoSimHelper.SelectInjuryTreatmentButtonIndex(injBtns, "pause"), "pause returns -1");
+            var severeBtns = new[]
+            {
+                "Send to Physio (Free) 6-8 weeks",
+                "Send to Specialist (£3,500) 4-5 weeks",
+                "Give Protective Injection (£850) Play next match",
+            };
+            Equal(1, AutoSimHelper.SelectInjuryTreatmentButtonIndex(severeBtns, "specialist"), "specialist selects Specialist on severe injury");
+            Equal(0, AutoSimHelper.SelectInjuryTreatmentButtonIndex(severeBtns, "physio"), "physio selects Physio on severe injury");
+            Equal("Xử lý chấn thương", AutoSimHelper.PickBestWaitingTitle("", "Xử lý chấn thương", "Cần phản hồi", "NeedAction"), "PickBestWaitingTitle prefers specific ContinueButtonText over generic Cần phản hồi");
+            Equal("Amad chấn thương", AutoSimHelper.PickBestWaitingTitle("Amad chấn thương", "Xử lý chấn thương", "Cần phản hồi", "NeedAction"), "PickBestWaitingTitle prefers NewsTitleString first");
+            var all46States = new[]
+            {
+                "CanContinue","NeedAction","NeedHumanManager","PressConference","Tactics","TeamNews","TeamTalk",
+                "TunnelInterview","Processing","Disabled","Match","Waiting","Saving","OnHoliday","StepOntoThePitch",
+                "WarmUp","SecondHalf","ExtraTime","Penalties","LatestScores","Portal","NeedHumanManagerAndSaving",
+                "AddingHumanManager","PostMatchReaction","SubmitTeam","Fixtures","Results","NewsAggregator",
+                "FullTimeTeamTalk","MatchLoading","LeaveMatch","SquadNumbers","Messages","NextUnreadMessage",
+                "PenaltyTakers","FullTimeMatchReport","Training","CompetitionHub","TransferHub","ManagerVacancies",
+                "AroundTheWorld","NewsForYou","CompetitionOverview","DataHub","YouthSetup","AttendMatch"
+            };
+            Equal(46, all46States.Length, "Audits all 46 FM27 ContinueFlowState enum values");
+            foreach (var stName in all46States)
+            {
+                string cls = AutoSimHelper.ClassifyFlowState(stName, "", "", false, false, false, false, false, false, 0);
+                Check(!string.IsNullOrEmpty(cls), $"ContinueFlowState '{stName}' maps to non-empty kind ({cls})");
+            }
+
+            // Lineup event resolution
+            var fixEvs = AutoSimHelper.ResolveLineupEvents("fix_unavailable", false);
+            Equal(2, fixEvs.Length, "fix_unavailable emits 2 events");
+            Check(fixEvs[0] == InteropEventIDs.EventFmxClearUnavailable && fixEvs[1] == InteropEventIDs.EventFmxQuickPickUnpickedOnly,
+                "fix_unavailable runs ClearUnavailable then QuickPickUnpickedOnly");
+            Equal(0, AutoSimHelper.ResolveLineupEvents("keep", false).Length, "keep emits 0 lineup events");
+            Check(AutoSimHelper.ResolveLineupEvents("smart_opponent", true)[0] == InteropEventIDs.EventFmxQuickPickEntireTeam,
+                "smart_opponent picks Best Available XI (EventFmxQuickPickEntireTeam) for big matches");
+            Check(AutoSimHelper.ResolveLineupEvents("smart_opponent", false)[0] == InteropEventIDs.EventFmxQuickPickRotatedSlight,
+                "smart_opponent rotates slightly for non-big matches");
+
+            // Big match detection & holiday mapping & detail levels
+            Check(AutoSimHelper.IsBigMatch("UEFA Champions League", "Porto"), "UCL detected as big match");
+            Check(AutoSimHelper.IsBigMatch("Premier League", "Liverpool"), "Liverpool detected as big match");
+            Check(!AutoSimHelper.IsBigMatch("Carabao Cup", "Plymouth"), "Lower cup vs Plymouth not big match");
+            Check(AutoSimHelper.TryMapHolidayReturnType("next_match_squad", out int rt5) && rt5 == 5, "Maps next_match_squad -> 5");
+            Check(AutoSimHelper.TryMapHolidayReturnType("on_date", out int rt4) && rt4 == 4, "Maps on_date -> 4");
+            Equal(1, AutoSimHelper.ClampDetailLevel(0), "ClampDetailLevel min 1");
+            Equal(5, AutoSimHelper.ClampDetailLevel(9), "ClampDetailLevel max 5");
+            Check(AutoSimHelper.BuildConfigJson(defCfg).Contains("\"mode\":\"autopilot\""), "BuildConfigJson serializes mode");
+
+            // Strict StopMode precedence (stale targetDate must NOT override days/milestones/matches/next_match!)
+            var daysWithStale = AutoSimHelper.ParseConfig(new Dictionary<string, string>
+            {
+                ["stopMode"] = "days",
+                ["targetDays"] = "10",
+                ["targetDate"] = "2025-01-01"
+            }, "2026-11-01");
+            Equal("2026-11-11", daysWithStale.TargetDate, "Days mode ignores stale targetDate");
+
+            var eosWithStale = AutoSimHelper.ParseConfig(new Dictionary<string, string>
+            {
+                ["stopMode"] = "end_of_season",
+                ["targetDate"] = "2025-01-01"
+            }, "2026-11-01");
+            Equal("2027-06-01", eosWithStale.TargetDate, "end_of_season ignores stale targetDate");
+
+            var winWithStale = AutoSimHelper.ParseConfig(new Dictionary<string, string>
+            {
+                ["stopMode"] = "transfer_window",
+                ["targetDate"] = "2025-01-01"
+            }, "2026-11-01");
+            Equal("2027-02-01", winWithStale.TargetDate, "transfer_window ignores stale targetDate");
+
+            var matchWithStale = AutoSimHelper.ParseConfig(new Dictionary<string, string>
+            {
+                ["stopMode"] = "matches",
+                ["targetMatches"] = "3",
+                ["targetDate"] = "2025-01-01"
+            }, "2026-11-01");
+            Equal("", matchWithStale.TargetDate, "matches mode clears stale targetDate");
+
+            var dateExplicit = AutoSimHelper.ParseConfig(new Dictionary<string, string>
+            {
+                ["stopMode"] = "date",
+                ["targetDate"] = "2026-12-25"
+            }, "2026-11-01");
+            Equal("2026-12-25", dateExplicit.TargetDate, "date mode preserves explicit targetDate");
+
+            // Form code mapping & trailing loss streak counter
+            Equal("W", AutoSimHelper.MapFormCode(3), "MapFormCode(3) == W");
+            Equal("D", AutoSimHelper.MapFormCode(1), "MapFormCode(1) == D");
+            Equal("L", AutoSimHelper.MapFormCode(0), "MapFormCode(0) == L");
+            Equal("", AutoSimHelper.MapFormCode(99), "MapFormCode(99) == empty");
+            Equal(3, AutoSimHelper.CountTrailingLosses(new[] { "W", "D", "L", "L", "L" }), "CountTrailingLosses == 3");
+            Equal(0, AutoSimHelper.CountTrailingLosses(new[] { "L", "L", "W" }), "CountTrailingLosses resets after W");
+            Equal(2, AutoSimHelper.CountTrailingLosses(new[] { "L", "L" }), "CountTrailingLosses == 2");
+
+            // Read-Only safety: Stop/Pause/Exit Holiday/Clear Logs remain allowed while Start/Continue stay mutating
+            Check(!BridgeController.IsMutatingEndpointPath("/api/sim/autopilot/stop"), "autopilot/stop allowed in Read-Only Lock");
+            Check(!BridgeController.IsMutatingEndpointPath("/api/sim/autopilot/pause"), "autopilot/pause allowed in Read-Only Lock");
+            Check(!BridgeController.IsMutatingEndpointPath("/api/sim/holiday/return"), "holiday/return allowed in Read-Only Lock");
+            Check(!BridgeController.IsMutatingEndpointPath("/api/sim/logs/clear"), "logs/clear allowed in Read-Only Lock");
+            Check(BridgeController.IsMutatingEndpointPath("/api/sim/autopilot/start"), "autopilot/start blocked in Read-Only Lock");
+            Check(BridgeController.IsMutatingEndpointPath("/api/sim/continue"), "sim/continue blocked in Read-Only Lock");
+            Check(BridgeController.IsMutatingEndpointPath("/api/sim/instant-result"), "sim/instant-result blocked in Read-Only Lock");
+
+            // Save/Quit game lifecycle guards & option parsing
+            Check(AutoSimHelper.CanSaveGameNow(false, false, false, true, out var rOk) && rOk == "", "CanSaveGameNow allows clean idle save");
+            Check(AutoSimHelper.CanSaveGameNow(false, false, false, null, out _), "CanSaveGameNow allows when CanSave prop unavailable");
+            Check(!AutoSimHelper.CanSaveGameNow(true, false, false, true, out var rSav) && rSav.Contains("đang lưu"), "CanSaveGameNow blocks while saving");
+            Check(!AutoSimHelper.CanSaveGameNow(false, true, false, true, out var rProc) && rProc.Contains("xử lý"), "CanSaveGameNow blocks while processing");
+            Check(!AutoSimHelper.CanSaveGameNow(false, false, true, true, out var rMatch) && rMatch.Contains("trận đấu"), "CanSaveGameNow blocks during match");
+            Check(!AutoSimHelper.CanSaveGameNow(false, false, false, false, out var rCant) && rCant.Contains("chưa cho phép"), "CanSaveGameNow blocks when CanSave=false");
+
+            AutoSimHelper.ParseQuitOptions(new Dictionary<string, string> { ["saveBeforeQuit"] = "true", ["mode"] = "exit" }, out bool sbq1, out bool tss1);
+            Check(sbq1 && !tss1, "ParseQuitOptions parses saveBeforeQuit=true, mode=exit");
+            AutoSimHelper.ParseQuitOptions(new Dictionary<string, string> { ["saveBeforeQuit"] = "false", ["mode"] = "start_screen" }, out bool sbq2, out bool tss2);
+            Check(!sbq2 && tss2, "ParseQuitOptions parses mode=start_screen");
+            AutoSimHelper.ParseQuitOptions(new Dictionary<string, string>(), out bool sbq3, out bool tss3);
+            Check(!sbq3 && !tss3, "ParseQuitOptions defaults to exit without save");
+            Check(Array.IndexOf(Plugin.BridgeCapabilities, "game_lifecycle") >= 0, "BridgeCapabilities includes game_lifecycle");
+            Check(!BridgeController.IsMutatingEndpointPath("/api/sim/save-game"), "/api/sim/save-game stays available in Read-Only mode");
+            Check(!BridgeController.IsMutatingEndpointPath("/api/sim/quit-game"), "/api/sim/quit-game stays available in Read-Only mode");
+
+            // 7 Pro Feature Suites — Helper & Routing Safety Tests
+            Check(BridgeController.IsNativeReadEndpointPath("/api/analytics/match-maps"), "match-maps is native read");
+            Check(BridgeController.IsNativeReadEndpointPath("/api/transfers/intel"), "transfers/intel is native read");
+            Check(BridgeController.IsNativeReadEndpointPath("/api/training/pro"), "training/pro is native read");
+            Check(BridgeController.IsNativeReadEndpointPath("/api/intel/radar"), "intel/radar is native read");
+            Check(BridgeController.IsNativeReadEndpointPath("/api/intel/work-permit"), "intel/work-permit is native read");
+            Check(BridgeController.IsNativeReadEndpointPath("/api/intel/fixture-conditions"), "intel/fixture-conditions is native read");
+            Check(BridgeController.IsNativeReadEndpointPath("/api/club/governance"), "club/governance is native read");
+            Check(BridgeController.IsNativeReadEndpointPath("/api/match/dugout"), "match/dugout is native read");
+            Check(BridgeController.IsNativeReadEndpointPath("/api/inbox/messages"), "inbox/messages is native read");
+            Check(BridgeController.IsMutatingEndpointPath("/api/transfers/intel/action"), "transfers/intel/action is mutating");
+            Check(BridgeController.IsMutatingEndpointPath("/api/training/pro/action"), "training/pro/action is mutating");
+            Check(BridgeController.IsMutatingEndpointPath("/api/intel/action"), "intel/action is mutating");
+            Check(BridgeController.IsMutatingEndpointPath("/api/club/governance/action"), "club/governance/action is mutating");
+            Check(BridgeController.IsMutatingEndpointPath("/api/setpieces/sync"), "setpieces/sync is mutating");
+            Check(BridgeController.IsMutatingEndpointPath("/api/match/touchline-action"), "match/touchline-action is mutating");
+            Check(BridgeController.IsMutatingEndpointPath("/api/inbox/respond"), "inbox/respond is mutating");
+            Check(BridgeController.IsMutatingEndpointPath("/api/inbox/action"), "inbox/action is mutating");
+
+            // TransferIntelHelper
+            Check(TransferIntelHelper.NormalizeTransferIntelActionOp("persuade_agent_reengage", out var tiAct) && tiAct == ActionID.PersuadePlayerAgentToDisregardFailedContractNegotiations, "Maps persuade_agent_reengage");
+            Check(TransferIntelHelper.NormalizeTransferIntelActionOp("trigger_auto_extend", out var tiExt) && tiExt == ActionID.PersonTriggerAutoExtendContractClause, "Maps trigger_auto_extend");
+            Check(!TransferIntelHelper.NormalizeTransferIntelActionOp("invalid_op", out _), "Rejects invalid transfer intel op");
+            Equal(5, TransferIntelHelper.ClausePersonProps.Length, "ClausePersonProps targets exact 5 ClubTransferClausesPersonReference props");
+            Check(TransferIntelHelper.ClausePersonProps.Contains("TransferPersonClauses"), "ClausePersonProps includes TransferPersonClauses");
+
+            // TrainingProHelper
+            Equal("praise", TrainingProHelper.ClassifyTrainingPerformance(8.4), "Training >= 8.0 is praise");
+            Equal("warn", TrainingProHelper.ClassifyTrainingPerformance(6.2), "Training < 6.5 is warn");
+            Equal("warn", TrainingProHelper.ClassifyTrainingPerformance(6.5), "Training == 6.50 boundary classifies as warn");
+            Equal("normal", TrainingProHelper.ClassifyTrainingPerformance(6.51), "Training 6.51 classifies as normal");
+            Equal("normal", TrainingProHelper.ClassifyTrainingPerformance(0.0), "Unrated 0.0 is normal not warn");
+            Equal("", TrainingProHelper.FormatMentoringEffect("0"), "MentoringEffect 0 maps to empty");
+            Equal("Ít ảnh hưởng", TrainingProHelper.FormatMentoringEffect("1"), "MentoringEffect 1 maps to Ít ảnh hưởng");
+            Equal("Ảnh hưởng vừa", TrainingProHelper.FormatMentoringEffect("2"), "MentoringEffect 2 maps to Ảnh hưởng vừa");
+            Equal("Ảnh hưởng lớn", TrainingProHelper.FormatMentoringEffect("3"), "MentoringEffect 3 maps to Ảnh hưởng lớn");
+            Equal("Ảnh hưởng rất lớn", TrainingProHelper.FormatMentoringEffect("4"), "MentoringEffect 4 maps to Ảnh hưởng rất lớn");
+            Equal("", TrainingProHelper.FormatUnitType("0"), "Numeric unit.type 0 clears to empty");
+            Equal("", TrainingProHelper.FormatUnitType("3"), "Numeric unit.type 3 clears to empty");
+            var tipAttrs = TrainingProHelper.ParseTooltipAttributes("Tấn công - Chiến thuật Bình tĩnh, Chạy chỗ, Ngẫu hứng", 5);
+            Equal(3, tipAttrs.Count, "Parses 3 attributes from Vietnamese tooltip");
+            Equal("Bình tĩnh", tipAttrs[0], "Strips category prefix from first tooltip attribute");
+            var weekGrid = TrainingProHelper.ParseCurrentWeekStringGrid(new[]
+            {
+                "Thứ Hai", "Chuyền bóng", "Triển khai", "",
+                "Thứ Ba", "Dứt điểm", "", "",
+                "Thứ Tư", "Phòng ngự", "", "",
+                "Thứ Năm", "Tình huống cố định", "", "",
+                "Thứ Sáu", "Chuẩn bị trận", "", "",
+                "Thứ Bảy", "Thi đấu", "", "",
+                "Chủ Nhật", "Nghỉ ngơi", "", ""
+            });
+            Equal(7, weekGrid.Count, "Parses 28-cell training grid into 7 days");
+            Equal("Chuyền bóng · Triển khai", weekGrid[0].Label, "Joins non-empty sessions for Monday");
+            Check(TrainingProHelper.NormalizeTrainingProAction("praise_training", out var tpKind, out var tpAct, out _) && tpKind == "player_action" && tpAct == ActionID.PraisePlayerTrainingDevelopment, "Maps praise_training");
+            Check(TrainingProHelper.NormalizeTrainingProAction("copy_week", out var twKind, out _, out var twEv) && twKind == "event" && twEv == InteropEventIDs.EventFmxCopyTrainingWeek, "Maps copy_week");
+
+            // SecretIntelHelper
+            Check(SecretIntelHelper.GetSugarDaddyLabel(1).Contains("Foreground"), "SugarDaddy 1 label");
+            var loanCrit = SecretIntelHelper.EvaluateLoanRecallAlert(1, 6.1, "Unhappy", "DC", "ST");
+            Equal("critical", loanCrit.Severity, "Low apps + poor rating triggers critical recall alert");
+            Check(SecretIntelHelper.FormatLoanHappiness("-44").Contains("Không hài lòng"), "Negative numeric loan happiness maps to Vietnamese unhappy label");
+            Check(SecretIntelHelper.FormatLoanHappiness("79").Contains("Rất hài lòng"), "High numeric loan happiness maps to Vietnamese happy label");
+            Equal("ST", SecretIntelHelper.DecodeLoanPositionBitmask("16384"), "Bit 14 decodes to ST");
+            Equal("GK", SecretIntelHelper.DecodeLoanPositionBitmask("1"), "Bit 0 decodes to GK");
+            Equal("", SecretIntelHelper.DecodeLoanPositionBitmask("0"), "Mask 0 decodes to empty");
+            Equal("Ra sân thường xuyên • Đá đúng vị trí", SecretIntelHelper.JoinCleanLoanComments(new[] { "Ra sân thường xuyên", "System.Collections.Generic.List`1[SI.Core.TypedValue]", "Đá đúng vị trí" }), "Filters raw C# type leaks from loan comments");
+            Equal("Khô ráo", SecretIntelHelper.FormatWeatherEnum("0", true), "Precipitation 0 maps to Khô ráo");
+            Equal("Mưa phùn", SecretIntelHelper.FormatWeatherEnum("1", true), "Precipitation 1 maps to Mưa phùn");
+            Equal("Mưa vừa", SecretIntelHelper.FormatWeatherEnum("2", true), "Precipitation 2 maps to Mưa vừa");
+            Equal("Mưa to", SecretIntelHelper.FormatWeatherEnum("3", true), "Precipitation 3 maps to Mưa to");
+            Equal("", SecretIntelHelper.FormatWeatherEnum("2", false), "Non-precipitation bare digit 2 maps to empty");
+            Equal("", SecretIntelHelper.FormatWeatherEnum("0", false), "Non-precipitation bare digit 0 maps to empty");
+            Equal("Nắng nhẹ", SecretIntelHelper.FormatWeatherEnum("Nắng nhẹ", false), "Descriptive weather string preserved");
+            Equal("", SecretIntelHelper.SanitizeWorkPermitText("0"), "WorkPermit text '0' sanitized to empty");
+            Equal("", SecretIntelHelper.SanitizeWorkPermitText("-"), "WorkPermit text '-' sanitized to empty");
+            var wpNegPts = SecretIntelHelper.ClassifyWorkPermitVerdict(true, "", "", -1);
+            Check(!wpNegPts.Summary.Contains("-1"), "Negative GBE points (-1) never leaks into WorkPermit verdict summary");
+
+            // MatchAnalyticsProHelper & Raw Type Leak Guard
+            Equal("Sân nhà", MatchAnalyticsProHelper.SanitizeVenue("1"), "Venue digit 1 maps to Sân nhà");
+            Equal("Sân khách", MatchAnalyticsProHelper.SanitizeVenue("0"), "Venue digit 0 maps to Sân khách");
+            Equal("Sân khách", MatchAnalyticsProHelper.SanitizeVenue("2"), "Venue digit 2 maps to Sân khách");
+            Check(DynamicValueHelper.IsRawTypeNameDump("System.Collections.Generic.List`1[SI.Core.TypedValue]"), "Detects IL2CPP List<TypedValue> type dump");
+            Equal("", DynamicValueHelper.SanitizeText("System.Collections.Generic.List`1[SI.Core.TypedValue]"), "SanitizeText clears IL2CPP List<TypedValue> leak");
+
+            // ClubGovernanceHelper
+            Equal("critical", ClubGovernanceHelper.ClassifyPromiseRisk(5, 92.0, "Unhappy", true), "Imminent unhappy promise is critical");
+            Equal("completed", ClubGovernanceHelper.ClassifyPromiseRisk(-18, 100.0, "", false, "Đã hoàn thành"), "Completed promise with durationText classifies as completed");
+            Equal("completed", ClubGovernanceHelper.ClassifyPromiseRisk(-18, 100.0, "", false), "Non-ongoing past-due promise without broken status classifies as completed");
+            Equal("critical", ClubGovernanceHelper.ClassifyPromiseRisk(-5, 100.0, "Broken", false, "Đã hoàn thành"), "Broken promise stays critical even if expired");
+            Equal("", ClubGovernanceHelper.FormatBoardRequestStatus("5", "Đã chấp thuận"), "Bare numeric BoardRequest status cleared when outcome present");
+            Equal("Chưa áp dụng", ClubGovernanceHelper.FormatCodeOfConductStatus("0", 0), "CodeOfConduct status 0 maps to Chưa áp dụng");
+            Equal("Đang áp dụng", ClubGovernanceHelper.FormatCodeOfConductStatus("1", 1), "CodeOfConduct status 1 maps to Đang áp dụng");
+            Equal("Cần xem xét", ClubGovernanceHelper.FormatCodeOfConductStatus("2", 2), "CodeOfConduct status 2 maps to Cần xem xét");
+            Check(ClubGovernanceHelper.NormalizeGovernanceAction("make_board_request", out var govAct) && govAct == ActionID.MakeBoardRequest, "Maps make_board_request");
+            Check(ClubGovernanceHelper.NormalizeSetPieceSyncOp("captain_quick_pick", out var spEv) && spEv == InteropEventIDs.EventFmxCaptainQuickPick, "Maps captain_quick_pick");
+
+            // TouchlineConsoleHelper
+            Check(TouchlineConsoleHelper.NormalizeTouchlineAction("shout", out var tlEv, out bool tlNeedsVal) && tlEv == InteropEventIDs.EventFmxChangeTeamTouchlineTalk && tlNeedsVal, "Maps touchline shout");
+            Equal(8, TouchlineConsoleHelper.GetStandardTouchlineShouts().Length, "8 standard touchline shouts");
+
+            // PortalInboxHelper
+            Equal("must_respond", PortalInboxHelper.CategorizeInboxMessage("Cần phản hồi", "Chọn phương án", "", true, true), "Priority respondable message is must_respond");
+            Equal("injury", PortalInboxHelper.CategorizeInboxMessage("Amad chấn thương bắp chân", "Nghỉ 3 tuần", "", false, false), "Vietnamese injury categorized as injury");
+            Equal("unread", PortalInboxHelper.NormalizeInboxScope("UNREAD"), "Normalizes inbox scope");
+            Equal("", PortalInboxHelper.SanitizeTagToken("27"), "Purely numeric inbox tag token cleared");
+            Equal("", PortalInboxHelper.SanitizeTagsString("9, 27"), "Purely numeric inbox tags list cleared");
+            Equal("Chuyển nhượng", PortalInboxHelper.SanitizeTagsString("9, Chuyển nhượng, 27"), "Preserves textual tags while stripping numeric tokens");
+            Equal("Đoạn 1 đã hoàn tất.\n\nĐoạn 2 chi tiết.", PortalInboxHelper.MergeInboxBubbleAndBody("Đoạn 1   đã hoàn tất.", "Đoạn 1 đã hoàn tất.\n\nĐoạn 2 chi tiết."), "Whitespace-normalized merge prevents duplicating paragraph 1");
+            Equal("Đoạn mở đầu.\n\nNội dung chi tiết khác.", PortalInboxHelper.MergeInboxBubbleAndBody("Đoạn mở đầu.", "Nội dung chi tiết khác."), "Distinct bubble and body merge cleanly");
+
+            // MiniJson.CleanRichText — preserve prose between SI.Text embedded links while stripping genuine control metadata
+            Equal("Trận đấu giữa Man Utd gặp Shakhtar", MiniJson.CleanRichText("Trận đấu giữa \u0002Man Utd\u0001 gặp \u0002Shakhtar\u0001"), "CleanRichText preserves Vietnamese prose between \\u0002...\\u0001 links");
+            string b64ManUtd = "AwAAACAxMTEBIgMgMDExHAAAAGRpdUeTQSMAZmVyZBsCABhZY09PAQMBdG5paAEaIgAAAE5o4bqlbiDEkeG7gyB4ZW0gTWFuY2hlc3RlciBVbml0ZWQ=";
+            string b64Shakhtar = "AwAAACAxMTEBIgMgMDExHAAAAGRpdUeTQSMAZmVyZNEFABhZY09PAQMBdG5paAEaIQAAAE5o4bqlbiDEkeG7gyB4ZW0gU2hha2h0YXIgRG9uZXRzaw==";
+            Equal("Trận đấu giữa Man Utd và Shakhtar được phát sóng trực tiếp", MiniJson.CleanRichText("Trận đấu giữa \u0001" + b64ManUtd + "\u0002Man Utd\u0001 và \u0001" + b64Shakhtar + "\u0002Shakhtar\u0001 được phát sóng trực tiếp"), "CleanRichText strips 116-char FM27 Base64 SI record metadata while preserving prose between links");
+            Equal("Man Utd và Shakhtar", MiniJson.CleanRichText("\u0001<link#1>\u0002Man Utd\u0001 và \u0001<link#2>\u0002Shakhtar\u0001"), "CleanRichText preserves Vietnamese prose between \\u0001<tag>\\u0002...\\u0001 links");
+            Equal("Match between Man Utd vs Shakhtar", MiniJson.CleanRichText("Match between \u0002Man Utd\u0001 vs \u0002Shakhtar\u0001"), "CleanRichText preserves English prose with spaces between links");
+            Equal("Lammens (Bỉ) - Club Brugge", MiniJson.CleanRichText("\u0002Lammens\u0001 (\u0002Bỉ\u0001) - \u0002Club Brugge\u0001"), "CleanRichText preserves punctuation/parens between links");
+            Equal("10% of Man Utd", MiniJson.CleanRichText("\u000210\u0001% of \u0002Man Utd\u0001"), "CleanRichText preserves percent prose starting with %");
+            Equal("Cảnh báo chấn thương", MiniJson.CleanRichText("\u0001color:red\u0002Cảnh báo chấn thương"), "CleanRichText still strips genuine \\u0001color:red\\u0002 control tags");
+            Equal("Man Utd", MiniJson.CleanRichText("\u0001<link#1>\u0002Man Utd\u0001"), "CleanRichText still strips genuine \\u0001<link#1>\\u0002 tags");
+            Equal("Hello", MiniJson.CleanRichText("\u0001\u0002Hello"), "CleanRichText strips empty \\u0001\\u0002 control pair");
+
+            // TransferIntelHelper — sentinel date, agent response time, agent scope
+            Check(TransferIntelHelper.IsSentinelDate("1900-01-01"), "IsSentinelDate detects 1900-01-01");
+            Check(TransferIntelHelper.IsSentinelDate("1900-01-02"), "IsSentinelDate detects 1900-01-02");
+            Check(TransferIntelHelper.IsSentinelDate("0001-01-01"), "IsSentinelDate detects 0001-01-01");
+            Check(TransferIntelHelper.IsSentinelDate("1901-12-31"), "IsSentinelDate detects year <= 1901");
+            Check(TransferIntelHelper.IsSentinelDate(""), "IsSentinelDate treats empty string as sentinel");
+            Check(!TransferIntelHelper.IsSentinelDate("2027-07-06"), "IsSentinelDate allows valid modern ISO date");
+            Equal("", TransferIntelHelper.SanitizeAgentResponseTime("46344 ngày trước"), "SanitizeAgentResponseTime strips unset 1900-epoch days (VN)");
+            Equal("", TransferIntelHelper.SanitizeAgentResponseTime("46,343 days ago"), "SanitizeAgentResponseTime strips comma-formatted 1900-epoch days");
+            Equal("", TransferIntelHelper.SanitizeAgentResponseTime("1900-01-01"), "SanitizeAgentResponseTime strips 1900-01-01");
+            Equal("", TransferIntelHelper.SanitizeAgentResponseTime("0"), "SanitizeAgentResponseTime strips bare 0");
+            Equal("", TransferIntelHelper.SanitizeAgentResponseTime("-"), "SanitizeAgentResponseTime strips bare dash");
+            Equal("2 ngày", TransferIntelHelper.SanitizeAgentResponseTime("2 ngày"), "SanitizeAgentResponseTime preserves normal response time");
+            Equal("Nội địa", TransferIntelHelper.FormatAgentScope("0"), "FormatAgentScope 0 -> Nội địa");
+            Equal("Khu vực", TransferIntelHelper.FormatAgentScope("1"), "FormatAgentScope 1 -> Khu vực");
+            Equal("Quốc tế", TransferIntelHelper.FormatAgentScope("2"), "FormatAgentScope 2 -> Quốc tế");
+            Equal("Toàn cầu", TransferIntelHelper.FormatAgentScope("3"), "FormatAgentScope 3 -> Toàn cầu");
+            Equal("", TransferIntelHelper.FormatAgentScope("99"), "FormatAgentScope unknown bare digit -> empty");
+            Equal("Châu Âu", TransferIntelHelper.FormatAgentScope("Châu Âu"), "FormatAgentScope preserves descriptive text");
+
+            // SecretIntelHelper — position-aware squad attribute gaps
+            var gkAttrs = new Dictionary<string, int>
+            {
+                ["pace"] = 6, ["acceleration"] = 6, ["stamina"] = 8, ["passing"] = 9,
+                ["tackling"] = 3, ["finishing"] = 2, ["decisions"] = 14, ["composure"] = 14,
+                ["workRate"] = 10, ["positioning"] = 14
+            };
+            var gkPos = new Dictionary<string, int> { ["GK"] = 20, ["DC"] = 1, ["ST"] = 1 };
+            Check(SecretIntelHelper.BuildPositionAwareSquadGapAttrMap(gkAttrs, gkPos, true) == null, "Pure GK excluded from outfield squad gaps");
+
+            var cbAttrs = new Dictionary<string, int>
+            {
+                ["pace"] = 15, ["acceleration"] = 14, ["stamina"] = 15, ["passing"] = 14,
+                ["tackling"] = 17, ["finishing"] = 4, ["decisions"] = 15, ["composure"] = 15,
+                ["workRate"] = 15, ["positioning"] = 17
+            };
+            var cbPos = new Dictionary<string, int> { ["DC"] = 20, ["DM"] = 10, ["MC"] = 8, ["ST"] = 3 };
+            var cbMap = SecretIntelHelper.BuildPositionAwareSquadGapAttrMap(cbAttrs, cbPos, false);
+            Check(cbMap != null && !cbMap.ContainsKey("finishing") && cbMap.ContainsKey("tackling") && cbMap.ContainsKey("positioning"), "CB excludes finishing and keeps tackling/positioning");
+
+            var stAttrs = new Dictionary<string, int>
+            {
+                ["pace"] = 17, ["acceleration"] = 17, ["stamina"] = 15, ["passing"] = 14,
+                ["tackling"] = 5, ["finishing"] = 17, ["decisions"] = 15, ["composure"] = 16,
+                ["workRate"] = 15, ["positioning"] = 6
+            };
+            var stPos = new Dictionary<string, int> { ["ST"] = 20, ["AML"] = 15, ["DC"] = 1, ["MC"] = 5 };
+            var stMap = SecretIntelHelper.BuildPositionAwareSquadGapAttrMap(stAttrs, stPos, false);
+            Check(stMap != null && stMap.ContainsKey("finishing") && !stMap.ContainsKey("tackling") && !stMap.ContainsKey("positioning"), "ST keeps finishing and excludes tackling/positioning");
+
+            var cmAttrs = new Dictionary<string, int>
+            {
+                ["pace"] = 15, ["acceleration"] = 15, ["stamina"] = 17, ["passing"] = 16,
+                ["tackling"] = 15, ["finishing"] = 14, ["decisions"] = 16, ["composure"] = 16,
+                ["workRate"] = 17, ["positioning"] = 15
+            };
+            var cmPos = new Dictionary<string, int> { ["MC"] = 20, ["DM"] = 16, ["AMC"] = 14, ["DC"] = 8 };
+            var cmMap = SecretIntelHelper.BuildPositionAwareSquadGapAttrMap(cmAttrs, cmPos, false);
+            Check(cmMap != null && cmMap.ContainsKey("finishing") && cmMap.ContainsKey("tackling") && cmMap.ContainsKey("positioning"), "Box-to-box CM included in finishing, tackling, and positioning");
+
+            var posGaps = SecretIntelHelper.ComputeSquadAttributeGaps(new List<Dictionary<string, int>> { cbMap, stMap, cmMap }, 14.5);
+            var finGap = posGaps.FirstOrDefault(r => r.Key == "finishing");
+            var tklGap = posGaps.FirstOrDefault(r => r.Key == "tackling");
+            var pacGap = posGaps.FirstOrDefault(r => r.Key == "pace");
+            Check(finGap != null && finGap.SampleSize == 2 && finGap.SquadAverage == 15.5, "Finishing gap averages only attackers/mids (sampleSize=2, avg=15.5)");
+            Check(tklGap != null && tklGap.SampleSize == 2 && tklGap.SquadAverage == 16.0, "Tackling gap averages only defenders/mids (sampleSize=2, avg=16.0)");
+            Check(pacGap != null && pacGap.SampleSize == 3, "Pace gap averages all 3 outfield players (sampleSize=3)");
+
+            // AutoSimHelper — continue blocked detection
+            Check(!AutoSimHelper.IsContinueBlockedByActionableTask("CanContinue", "can_continue", false, false), "CanContinue is not blocked");
+            Check(!AutoSimHelper.IsContinueBlockedByActionableTask("Fixtures", "forced_screen", false, false), "Forced screen Fixtures is not blocked");
+            Check(AutoSimHelper.IsContinueBlockedByActionableTask("NeedAction", "injury_treatment", true, false), "NeedAction / injury_treatment is blocked");
+            Check(AutoSimHelper.IsContinueBlockedByActionableTask("SubmitTeam", "submit_team", false, true), "SubmitTeam is blocked");
+            Check(AutoSimHelper.IsContinueBlockedByActionableTask("Tactics", "can_continue", false, false), "Tactics state is blocked");
+            Check(AutoSimHelper.IsContinueBlockedByActionableTask("Registration", "can_continue", false, false), "Registration state is blocked");
+            Check(AutoSimHelper.IsContinueBlockedByActionableTask("SquadNumbers", "squad_numbers", false, false), "SquadNumbers state is blocked");
         }
     }
 }

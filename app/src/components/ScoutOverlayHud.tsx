@@ -530,7 +530,7 @@ export const ScoutOverlayHud: React.FC<ScoutOverlayHudProps> = ({
                   ? "bg-emerald-500/16 text-emerald-300"
                   : "bg-emerald-500/14 text-emerald-700"
               }`}
-              title="Tốc độ đọc RAM trực tiếp"
+              title="Tốc độ đọc trực tiếp từ game"
             >
               {activeLatencyMs < 1 ? "<1ms" : `${Math.round(activeLatencyMs)}ms`}
             </span>
@@ -826,7 +826,7 @@ export const ScoutOverlayHud: React.FC<ScoutOverlayHudProps> = ({
               {isDetailLoading && !personIntel ? (
                 <span className="inline-flex items-center gap-1.5 ink-muted">
                   <Loader2 className="w-3 h-3 animate-spin text-accent" />
-                  Đang đọc hợp đồng & chỉ số ẩn RAM...
+                  Đang đọc hợp đồng & chỉ số ẩn...
                 </span>
               ) : personMetrics.contract ? (
                 <>

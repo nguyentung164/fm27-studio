@@ -42,6 +42,7 @@ import {
   NATION_RAM_READ_FIELDS,
 } from "../utils/ramEntityMappers";
 
+import { AppSelect } from "./ui/AppSelect";
 export interface RamTurboStudioPanelProps {
   dark: boolean;
   connected: boolean;
@@ -314,7 +315,7 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
               setOrigValues(nextVals);
               if (label || detail.name) setEntityLabel(label || detail.name);
               onToast(
-                `⚡ Đọc RAM Sân vận động thành công`,
+                `⚡ Đọc Sân vận động thành công`,
                 `${label || detail.name || `UID #${uidNum}`} · ${
                   detail.hasStandsData ? "8 khán đài R/S/T sẵn sàng" : "Chỉ số sân + kích thước"
                 }`,
@@ -360,20 +361,20 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
           setOrigValues(nextVals);
           if (label) setEntityLabel(label);
           onToast(
-            `⚡ Đọc RAM thành công (${res.elapsedMs}ms)`,
+            `⚡ Đọc dữ liệu thành công (${res.elapsedMs}ms)`,
             `${label || `UID #${uidNum}`} · ${res.readCount ?? Object.keys(nextVals).length} trường C++`,
             "success"
           );
         } else {
           onToast(
-            "Không thể đọc RAM thực thể này",
+            "Không thể đọc dữ liệu mục này",
             res.error || res.results[0]?.error || "Kiểm tra lại UID hoặc kết nối save.",
             "error"
           );
         }
       } catch (e) {
         if (tabSeqRef.current !== reqSeq) return;
-        onToast("Lỗi đọc RAM Turbo", e instanceof Error ? e.message : String(e), "error");
+        onToast("Lỗi đọc dữ liệu", e instanceof Error ? e.message : String(e), "error");
       } finally {
         if (tabSeqRef.current === reqSeq) setBusy(false);
       }
@@ -490,11 +491,11 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
     }
 
     if (items.length === 0) {
-      onToast("Không có thay đổi", "Hãy sửa ít nhất một trường trước khi ghi RAM.", "info");
+      onToast("Không có thay đổi", "Hãy sửa ít nhất một trường trước khi ghi.", "info");
       return;
     }
 
-    await executeRamItems(activeTab, uidNum, items, "Ghi RAM tùy chỉnh");
+    await executeRamItems(activeTab, uidNum, items, "Ghi tùy chỉnh");
   };
 
   const executeRamItems = async (
@@ -528,19 +529,19 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
         setOrigValues(updatedOrig);
         const fbCount = res.fallbackNeeded ?? 0;
         onToast(
-          `⚡ ${presetTitle} (${res.elapsedMs ?? 0}ms RAM)`,
+          `⚡ ${presetTitle} (${res.elapsedMs ?? 0}ms)`,
           `Đã ghi ${res.applied ?? 0} trường · Bỏ qua ${res.skipped ?? 0} · Fallback ${fbCount}`,
           fbCount > 0 && (res.applied ?? 0) === 0 ? "info" : "success"
         );
       } else {
         onToast(
-          `Không thể ghi RAM: ${presetTitle}`,
+          `Không thể ghi: ${presetTitle}`,
           res.error || res.results[0]?.error || "Bridge từ chối ghi.",
           "error"
         );
       }
     } catch (e) {
-      onToast("Lỗi ghi RAM Turbo", e instanceof Error ? e.message : String(e), "error");
+      onToast("Lỗi ghi dữ liệu", e instanceof Error ? e.message : String(e), "error");
     } finally {
       setBusy(false);
     }
@@ -602,14 +603,14 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
         <div className="flex items-center gap-1.5">
           <Cpu className="w-3.5 h-3.5 text-accent shrink-0" />
           <h3 className="text-[11px] font-bold uppercase tracking-wider ink-muted">
-            C++ RAM Turbo Studio — Đa bảng (~1ms)
+            Studio Đọc nhanh — Đa bảng
           </h3>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {tablesStatus?.ready && (
             <span className="text-[10.5px] font-semibold text-emerald-400 tabular-nums">
               PE+RTTI sẵn sàng ({tablesStatus.resolutionMs ?? 0}ms) ·{" "}
-              {(tablesStatus.writes ?? 0).toLocaleString()} lượt ghi RAM
+              {(tablesStatus.writes ?? 0).toLocaleString()} lượt ghi
             </span>
           )}
           <button
@@ -619,7 +620,7 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
             className="btn-tonal h-6.5 px-2 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
           >
             <RefreshCw className={`w-3 h-3 ${loadingStatus ? "animate-spin" : ""}`} />
-            <span>Đồng bộ bảng RAM</span>
+            <span>Đồng bộ bảng</span>
           </button>
         </div>
       </div>
@@ -741,7 +742,7 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
               className="bg-accent-soft text-accent h-7 px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 ml-auto cursor-pointer disabled:opacity-45"
             >
               {busy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Zap className="w-3 h-3" />}
-              <span>Đọc RAM ~1ms</span>
+              <span>Đọc dữ liệu</span>
             </button>
           </div>
         </div>
@@ -972,7 +973,7 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
                 className="btn-primary h-7.5 px-3.5 rounded-lg text-[11.5px] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
               >
                 {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-                <span>Ghi thay đổi RAM ~1ms</span>
+                <span>Ghi thay đổi</span>
               </button>
             )}
         </div>
@@ -1105,17 +1106,17 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
                   if (stRes.ok) {
                     totalApplied += stRes.applied ?? 0;
                   } else {
-                    onToast("Không thể ghi khán đài", stRes.error || "Lỗi ghi RAM khán đài", "error");
+                    onToast("Không thể ghi khán đài", stRes.error || "Lỗi ghi khán đài", "error");
                   }
                 }
                 onToast(
                   "⚡ Đã cập nhật Sân vận động",
-                  `Đã ghi ${totalApplied} thông số RAM thành công`,
+                  `Đã ghi ${totalApplied} thông số thành công`,
                   "success"
                 );
                 await handleReadEntity("stadium", uidNum, entityLabel, selectedDbIndex);
               } catch (err) {
-                onToast("Lỗi ghi RAM SVĐ", err instanceof Error ? err.message : String(err), "error");
+                onToast("Lỗi ghi SVĐ", err instanceof Error ? err.message : String(err), "error");
               } finally {
                 setBusy(false);
               }
@@ -1177,21 +1178,16 @@ export const RamTurboStudioPanel: React.FC<RamTurboStudioPanelProps> = ({
                     {val === "1" ? "Bật (Có)" : val === "0" ? "Tắt (Không)" : "Chưa đọc"}
                   </button>
                 ) : sp.kind === "select" && sp.options ? (
-                  <select
+                  <AppSelect
                     value={val}
                     disabled={writeDisabled}
-                    onChange={(e) =>
-                      setFieldValues((prev) => ({ ...prev, [sp.key]: e.target.value }))
-                    }
-                    className="w-full h-7.5 surface-card rounded-lg px-2 text-[11.5px] font-semibold ink-primary outline-none cursor-pointer"
-                  >
-                    <option value="">— Chưa đọc —</option>
-                    {sp.options.map((opt) => (
-                      <option key={opt.value} value={String(opt.value)}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(v) => setFieldValues((prev) => ({ ...prev, [sp.key]: v }))}
+                    options={[
+                      { value: "", label: "— Chưa đọc —" },
+                      ...sp.options.map((opt) => ({ value: String(opt.value), label: opt.label })),
+                    ]}
+                    className="w-full h-7.5 surface-card rounded-lg px-2 text-[11.5px] font-semibold ink-primary outline-none"
+                  />
                 ) : sp.kind === "money" ? (
                   <MoneyInput
                     value={val}

@@ -545,32 +545,23 @@ namespace FM27StudioBridge
             }
 
             string targetDate = (dict.GetValueOrDefault("targetDate") ?? dict.GetValueOrDefault("date") ?? "").Trim();
-            if (!DateWriteHelper.TryParseIsoDate(targetDate, out int year, out int month, out int day, out string dErr))
+            if (!DateWriteHelper.TryParseIsoDate(targetDate, out _, out _, out _, out string dErr))
             {
                 onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(dErr ?? "Invalid targetDate (YYYY-MM-DD)")}}}");
                 return;
             }
 
-            EnsureContextRefsThen(() =>
+            // EventFmxDebugRunToDate is stripped in retail game_plugin.dll; execute real GoOnHoliday to targetDate instead!
+            ExecuteGoOnHolidayCore(4, targetDate, 1, true, true, false, -1, false, 0, (ok, used, hErr) =>
             {
-                InteropReference gameRef = null;
-                try { gameRef = GameReference.Instance; } catch { }
-                if (gameRef == null)
+                if (ok)
                 {
-                    onDone("{\"ok\":false,\"error\":\"GameReference not available\"}");
-                    return;
+                    Plugin.WriteLog($"RunToDate (real GoOnHoliday) dispatched -> {targetDate} via {used}");
+                    onDone($"{{\"ok\":true,\"targetDate\":{MiniJson.Esc(targetDate)},\"event\":{MiniJson.Esc(used)}}}");
                 }
-
-                try
+                else
                 {
-                    var gd = new FM.GamePlugin.GameDate(new Il2CppSystem.DateTime(year, month, day));
-                    _interop.SendEvent((uint)InteropEventIDs.EventFmxDebugRunToDate, gameRef, TypedValue.Create<FM.GamePlugin.GameDate>(gd));
-                    Plugin.WriteLog($"RunToDate dispatched: {targetDate}");
-                    onDone($"{{\"ok\":true,\"targetDate\":{MiniJson.Esc(targetDate)},\"event\":\"EventFmxDebugRunToDate\"}}");
-                }
-                catch (Exception ex)
-                {
-                    onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)}}}");
+                    onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(hErr ?? "Could not start holiday to target date")}}}");
                 }
             });
         }
@@ -953,26 +944,36 @@ namespace FM27StudioBridge
                 slotIndex = sIdx;
 
             string rawValue = (dict.GetValueOrDefault("value") ?? "").Trim();
+            string teamScope = (dict.GetValueOrDefault("scope") ?? "club").Trim().ToLowerInvariant();
+            int teamIndex = int.TryParse((dict.GetValueOrDefault("teamIndex") ?? "").Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int tIdx) ? tIdx : 0;
+            bool customTeam = teamScope == "nation" || teamIndex > 0;
 
             EnsureContextRefsThen(() =>
+            ResolveTacticsTeam(teamScope, teamIndex, (teamRef, _, teamErr) =>
             {
-                var teamRef = _cachedTeamRef;
                 if (teamRef == null)
                 {
-                    onDone("{\"ok\":false,\"error\":\"No active managed team found\"}");
+                    onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(teamErr ?? "No active managed team found")}}}");
                     return;
                 }
 
                 try
                 {
+                    // Canonical team actions resolve their target by refKey; register the chosen team under a synthetic key.
+                    string teamKey = "";
+                    if (customTeam)
+                    {
+                        teamKey = $"tactics_team_{teamScope}_{teamIndex}";
+                        CacheEntity(teamKey, teamRef);
+                    }
                     if (op == "maximise_familiarity")
                     {
-                        DispatchCanonicalAction(ActionID.TeamMaximiseTacticalUnderstanding, "team", "", onDone);
+                        DispatchCanonicalAction(ActionID.TeamMaximiseTacticalUnderstanding, "team", teamKey, onDone);
                         return;
                     }
                     if (op == "improve_cohesion")
                     {
-                        DispatchCanonicalAction(ActionID.TeamImproveTeamCohesion, "team", "", onDone);
+                        DispatchCanonicalAction(ActionID.TeamImproveTeamCohesion, "team", teamKey, onDone);
                         return;
                     }
 
@@ -1018,14 +1019,14 @@ namespace FM27StudioBridge
                     }
 
                     _interop.SendEvent((uint)evId, teamRef, payload);
-                    Plugin.WriteLog($"Tactics edit dispatched: {op} ({evId})");
+                    Plugin.WriteLog($"Tactics edit dispatched: {op} ({evId}) team={teamScope}:{teamIndex}");
                     onDone($"{{\"ok\":true,\"op\":{MiniJson.Esc(op)},\"event\":{MiniJson.Esc(evId.ToString())}}}");
                 }
                 catch (Exception ex)
                 {
                     onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(ex.Message)}}}");
                 }
-            });
+            }));
         }
 
         // ==================== POST /api/dynamics/edit ====================

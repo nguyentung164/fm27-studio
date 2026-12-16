@@ -1,6 +1,6 @@
-mod ai_copilot;
 mod bridge_http;
 mod game_assets;
+mod game_launcher;
 mod storage;
 mod win32;
 
@@ -644,8 +644,8 @@ fn resolve_allowed_studio_store(store_name: &str) -> Result<(&'static str, &'sta
         "scout_filters.json" => Ok(("scout_filters.json", "[]")),
         "role_weights.json" => Ok(("role_weights.json", "[]")),
         "alerts.json" => Ok(("alerts.json", "{}")),
-        "copilot.json" => Ok(("copilot.json", "{}")),
         "scenario.json" => Ok(("scenario.json", "{}")),
+        "autosim.json" => Ok(("autosim.json", "{}")),
         other => Err(format!("Unsupported studio store: {other}")),
     }
 }
@@ -716,19 +716,37 @@ async fn pick_folder_dialog(
 }
 
 #[tauri::command]
-async fn check_ai_subscription_clis() -> Result<ai_copilot::AiSubscriptionCheckResponse, String> {
-    run_blocking("Check AI subscription CLIs", || {
-        Ok(ai_copilot::check_ai_subscription_clis_sync())
+async fn get_game_launch_status() -> Result<game_launcher::GameLaunchStatus, String> {
+    run_blocking("Get game launch status", || {
+        Ok(game_launcher::get_game_launch_status())
     })
     .await
 }
 
 #[tauri::command]
-async fn ask_ai_copilot(
-    request: ai_copilot::AiCoPilotRequest,
-) -> Result<ai_copilot::AiCoPilotResponse, String> {
-    run_blocking("Ask AI Co-Pilot", move || {
-        Ok(ai_copilot::ask_ai_copilot_sync(request))
+async fn set_game_launch_config(
+    app: AppHandle,
+    exe_path: String,
+    launch_args: String,
+) -> Result<game_launcher::GameLaunchStatus, String> {
+    run_blocking("Set game launch config", move || {
+        let cfg = game_launcher::validate_and_normalize_launch_config(&exe_path, &launch_args)?;
+        storage::save_game_launch_config(&app, &cfg)?;
+        game_launcher::set_launch_config(cfg);
+        Ok(game_launcher::get_game_launch_status())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn launch_fm27_game() -> Result<game_launcher::LaunchGameResult, String> {
+    run_blocking("Launch FM27 game", game_launcher::launch_fm27_game_sync).await
+}
+
+#[tauri::command]
+async fn close_fm27_game(force: Option<bool>) -> Result<game_launcher::CloseGameResult, String> {
+    run_blocking("Close FM27 game", move || {
+        game_launcher::close_fm27_game_sync(force.unwrap_or(false))
     })
     .await
 }
@@ -796,6 +814,8 @@ pub fn run() {
         .setup(|app| {
             let initial_asset_config = storage::load_asset_path_config_or_default(app.handle());
             game_assets::set_path_config(initial_asset_config);
+            let initial_launch_config = storage::load_game_launch_config_or_default(app.handle());
+            game_launcher::set_launch_config(initial_launch_config);
             game_assets::warm_index_background();
             game_assets::start_local_image_server();
             #[cfg(target_os = "macos")]
@@ -817,6 +837,10 @@ pub fn run() {
             set_asset_paths,
             rescan_game_assets,
             pick_folder_dialog,
+            get_game_launch_status,
+            set_game_launch_config,
+            launch_fm27_game,
+            close_fm27_game,
             get_platform,
             set_window_theme,
             set_hud_window_mode,
@@ -835,9 +859,7 @@ pub fn run() {
             load_dev_snapshots,
             save_dev_snapshots,
             load_studio_store,
-            save_studio_store,
-            check_ai_subscription_clis,
-            ask_ai_copilot
+            save_studio_store
         ])
         .run(tauri::generate_context!())
         .expect("error while running FM27 Studio");
@@ -1284,16 +1306,16 @@ mod tests {
             Ok(("alerts.json", "{}"))
         );
         assert_eq!(
-            resolve_allowed_studio_store("copilot.json"),
-            Ok(("copilot.json", "{}"))
-        );
-        assert_eq!(
             resolve_allowed_studio_store("scenario.json"),
             Ok(("scenario.json", "{}"))
         );
         assert_eq!(
-            resolve_allowed_studio_store("  copilot.json  "),
-            Ok(("copilot.json", "{}"))
+            resolve_allowed_studio_store("autosim.json"),
+            Ok(("autosim.json", "{}"))
+        );
+        assert_eq!(
+            resolve_allowed_studio_store("  alerts.json  "),
+            Ok(("alerts.json", "{}"))
         );
 
         assert!(resolve_allowed_studio_store("unknown.json").is_err());

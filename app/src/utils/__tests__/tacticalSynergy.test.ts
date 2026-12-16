@@ -404,7 +404,7 @@ describe("tacticalSynergy — 6-axis FM27 tactical chemistry engine", () => {
 
     const langAxis = getAxis(report.axes, "language_chemistry");
     expect(langAxis.score).toBe(70);
-    expect(langAxis.summary).toContain("Quét Ngôn ngữ RAM");
+    expect(langAxis.summary).toContain("Quét lại Ngôn ngữ");
     expect(report.dominantLanguage).toBeNull();
     expect(report.sharedLanguageCoveragePct).toBe(0);
     expect(report.isolatedPlayers).toEqual([]);

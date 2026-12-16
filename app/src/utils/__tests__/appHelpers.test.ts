@@ -32,6 +32,7 @@ import type {
 import {
   bridgeApi,
   bridgeHasRamDirectBatch,
+  bridgeHasRamEnforceExact,
   chunkBatchEdits,
   clearClientBridgeTelemetry,
   DEFAULT_SETTINGS,
@@ -426,13 +427,33 @@ describe("appHelpers — extracted pure utilities", () => {
       )
     ).toBe("enforce_max");
 
-    // Negative dynamic PA (-9) stays on strict "set" rather than enforce_min
+    // Negative dynamic PA (-9) stays on strict "set" (or "enforce_exact" when Bridge supports it) rather than enforce_min
     expect(
       resolveFreezeRamBatchMode(
         { fieldName: "Potential Ability", targetValue: "-9", allowIncreaseOnly: true },
         isInverseFreezeField({ fieldName: "Potential Ability" })
       )
     ).toBe("set");
+
+    // When Bridge advertises ram_enforce_exact, strict locks use enforce_exact to skip unchanged RAM writes
+    expect(bridgeHasRamEnforceExact(new Set(["ram_direct_batch"]))).toBe(false);
+    expect(bridgeHasRamEnforceExact(new Set(["ram_direct_batch", "ram_enforce_exact"]))).toBe(true);
+    expect(
+      resolveFreezeRamBatchMode(
+        { fieldName: "Finishing", targetValue: "18", allowIncreaseOnly: false },
+        false,
+        true
+      )
+    ).toBe("enforce_exact");
+    expect(
+      resolveFreezeRamBatchMode(
+        { fieldName: "Potential Ability", targetValue: "-9", allowIncreaseOnly: true },
+        false,
+        true
+      )
+    ).toBe("enforce_exact");
+    // Fresh installs default Auto-Keep ON so freezing an attribute actively protects it
+    expect(DEFAULT_SETTINGS.freezeAutoEnabled).toBe(true);
   });
 
   it("partitions RAM Direct Batch results into written, skipped, fallback, and write_rejected cleanly", () => {
@@ -1300,7 +1321,7 @@ describe("appHelpers — extracted pure utilities", () => {
         inMatch: false,
         circuitOpen: true,
       })
-    ).toEqual({ paused: true, reason: "RAM Circuit Breaker đang mở" });
+    ).toEqual({ paused: true, reason: "Ngắt an toàn đang bật" });
 
     // 5. All clear -> active
     expect(

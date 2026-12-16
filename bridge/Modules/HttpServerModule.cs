@@ -377,7 +377,13 @@ namespace FM27StudioBridge
                                     HandleExtendedDbTables(done);
                                     break;
                                 case "/api/tactics":
-                                    HandleTactics(qs["clubRefKey"] ?? qs["refKey"], done);
+                                    HandleTactics(qs["clubRefKey"] ?? qs["refKey"], done, qs["scope"], qs["teamIndex"]);
+                                    break;
+                                case "/api/tactics/grid":
+                                    HandleTacticsGrid(qs["phase"], done);
+                                    break;
+                                case "/api/tactics/teams":
+                                    HandleTacticsTeams(done);
                                     break;
                                 case "/api/datahub":
                                     HandleDataHub(qs["clubRefKey"] ?? qs["refKey"], done);
@@ -397,8 +403,32 @@ namespace FM27StudioBridge
                                 case "/api/training/coach-assign":
                                     HandleCoachAssign(body, done);
                                     break;
+                                case "/api/partnerships":
+                                    HandlePartnerships(isCancelled, done);
+                                    break;
+                                case "/api/partnerships/set":
+                                    HandlePartnershipSet(body, done);
+                                    break;
+                                case "/api/diag/person-ptr":
+                                    HandleDiagPersonPtr(qs["dbIndex"], done);
+                                    break;
+                                case "/api/diag/mem":
+                                    HandleDiagMem(qs["addr"], qs["len"], done);
+                                    break;
+                                case "/api/diag/memscan":
+                                    HandleDiagMemScan(qs["value"], qs["size"], qs["max"], qs["align"], done);
+                                    break;
+                                case "/api/diag/prop-names":
+                                    HandleDiagPropNames(qs["filter"], done);
+                                    break;
+                                case "/api/diag/ref-props":
+                                    HandleDiagRefProps(qs["type"], done);
+                                    break;
+                                case "/api/diag/tactics-panel":
+                                    HandleDiagTacticsPanel(done);
+                                    break;
                                 case "/api/diag/bind":
-                                    HandleDiagBind(qs["path"], qs["index"], qs["props"], done);
+                                    HandleDiagBind(qs["path"], qs["index"], qs["props"], done, qs["ctx"], qs["xctx"]);
                                     break;
                                 case "/api/training/coaches":
                                     HandleTrainingCoaches(qs["clubUid"], done);
@@ -544,6 +574,113 @@ namespace FM27StudioBridge
                                     break;
                                 case "/api/youth/boost":
                                     HandleYouthBoost(body, done);
+                                    break;
+                                case "/api/sim/state":
+                                    HandleSimState(ScoutFilterHelper.ParseBoolFlag(qs["full"]), done);
+                                    break;
+                                case "/api/sim/continue":
+                                    HandleSimContinue(body, done);
+                                    break;
+                                case "/api/sim/instant-result":
+                                    HandleSimInstantResult(body, done);
+                                    break;
+                                case "/api/sim/holiday":
+                                    HandleSimHoliday(body, done);
+                                    break;
+                                case "/api/sim/holiday/return":
+                                    HandleSimHolidayReturn(done);
+                                    break;
+                                case "/api/sim/resolve-task":
+                                    HandleSimResolveTask(body, done);
+                                    break;
+                                case "/api/sim/news-respond":
+                                    HandleSimNewsRespond(body, done);
+                                    break;
+                                case "/api/sim/detail-levels":
+                                    HandleSimDetailLevels(body, done);
+                                    break;
+                                case "/api/sim/responsibilities":
+                                    HandleSimResponsibilities(body, done);
+                                    break;
+                                case "/api/sim/live-match-assist":
+                                    HandleSimLiveMatchAssist(body, done);
+                                    break;
+                                case "/api/sim/autopilot/start":
+                                    HandleSimAutoPilotStart(body, done);
+                                    break;
+                                case "/api/sim/autopilot/pause":
+                                    HandleSimAutoPilotPause(done);
+                                    break;
+                                case "/api/sim/autopilot/resume":
+                                    HandleSimAutoPilotResume(done);
+                                    break;
+                                case "/api/sim/autopilot/stop":
+                                    HandleSimAutoPilotStop(body, done);
+                                    break;
+                                case "/api/sim/load-last-save":
+                                    HandleSimLoadLastSave(done);
+                                    break;
+                                case "/api/sim/save-game":
+                                    HandleSimSaveGame(body, done);
+                                    break;
+                                case "/api/sim/quit-game":
+                                    HandleSimQuitGame(body, done);
+                                    break;
+                                case "/api/sim/logs/clear":
+                                    HandleSimClearLogs(done);
+                                    break;
+                                case "/api/analytics/match-maps":
+                                    HandleMatchAnalyticsMaps(qs["side"] ?? "auto", done);
+                                    break;
+                                case "/api/transfers/intel":
+                                    HandleTransferIntel(qs["refKey"] ?? qs["personRefKey"] ?? "", done);
+                                    break;
+                                case "/api/transfers/intel/action":
+                                    HandleTransferIntelAction(body, done);
+                                    break;
+                                case "/api/training/pro":
+                                    HandleTrainingPro(done);
+                                    break;
+                                case "/api/training/pro/action":
+                                    HandleTrainingProAction(body, done);
+                                    break;
+                                case "/api/intel/radar":
+                                    int intelLim = int.TryParse(qs["limit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int il) && il > 0 ? il : 60;
+                                    HandleSecretIntelRadar(intelLim, done);
+                                    break;
+                                case "/api/intel/work-permit":
+                                    HandleWorkPermitIntel(qs["refKey"] ?? qs["personRefKey"] ?? "", done);
+                                    break;
+                                case "/api/intel/fixture-conditions":
+                                    HandleFixtureConditions(done);
+                                    break;
+                                case "/api/intel/action":
+                                    HandleSecretIntelAction(body, done);
+                                    break;
+                                case "/api/club/governance":
+                                    HandleClubGovernance(done);
+                                    break;
+                                case "/api/club/governance/action":
+                                    HandleClubGovernanceAction(body, done);
+                                    break;
+                                case "/api/setpieces/sync":
+                                    HandleSetPiecesSync(body, done);
+                                    break;
+                                case "/api/match/dugout":
+                                    HandleMatchDugout(done);
+                                    break;
+                                case "/api/match/touchline-action":
+                                    HandleTouchlineAction(body, done);
+                                    break;
+                                case "/api/inbox/messages":
+                                    int inboxLim = int.TryParse(qs["limit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int inl) && inl > 0 ? inl : 25;
+                                    HandlePortalInboxMessages(inboxLim, qs["scope"] ?? "all", done);
+                                    break;
+                                case "/api/inbox/respond":
+                                    HandlePortalInboxRespond(body, done);
+                                    break;
+                                case "/api/inbox/action":
+                                    HandlePortalInboxAction(body, done);
                                     break;
                                 default:
                                     done("{\"ok\":false,\"error\":\"Unknown endpoint\"}");

@@ -251,10 +251,10 @@ export function OppositionScoutView({
             .map((r) => r.key.split("_")[1] || r.key)
         ).size;
         setInterventionMsg(
-          `Đã rút thể lực & hạ tinh thần ${writtenCount || players.length} trụ cột đối thủ qua RAM.`
+          `Đã rút thể lực & hạ tinh thần ${writtenCount || players.length} trụ cột đối thủ.`
         );
       } else {
-        setInterventionMsg(res.error || "RAM Turbo chưa sẵn sàng hoặc đang bật Chế độ Chỉ Đọc.");
+        setInterventionMsg(res.error || "Chế độ ghi nhanh chưa sẵn sàng hoặc đang bật Chế độ Chỉ Đọc.");
       }
     } catch (e) {
       setInterventionMsg(e instanceof Error ? e.message : String(e));
@@ -971,7 +971,7 @@ export function OppositionScoutView({
                   ) : (
                     <Zap className="w-3 h-3" />
                   )}
-                  <span>Rút thể lực &amp; tinh thần Best XI đối thủ (RAM)</span>
+                  <span>Rút thể lực &amp; tinh thần Best XI đối thủ</span>
                 </button>
 
                 <button

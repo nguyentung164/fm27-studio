@@ -4,6 +4,7 @@
 //! `dev_snapshots.json`, `settings.json`, `asset_paths.json`).
 
 use crate::game_assets;
+use crate::game_launcher;
 use serde::de::{self, MapAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -22,6 +23,7 @@ pub(crate) const MAX_EXPORT_STEM_BYTES: usize = 200;
 pub(crate) const DEV_SNAPSHOTS_FILE: &str = "dev_snapshots.json";
 pub(crate) const DEV_SNAPSHOTS_DEFAULT: &str = "[]";
 pub(crate) const ASSET_PATHS_FILE: &str = "asset_paths.json";
+pub(crate) const GAME_LAUNCH_FILE: &str = "game_launch.json";
 pub(crate) const MONITORED_STORAGE_FILES: [&str; 6] = [
     "vault.json",
     "freezes.json",
@@ -967,6 +969,57 @@ pub(crate) fn load_existing_asset_path_config(
         .ok()
         .filter(|p| p.exists())
         .and_then(|p| load_asset_path_config_from_path(&p).ok())
+}
+
+fn load_game_launch_config_from_path(
+    path: &Path,
+) -> Result<game_launcher::GameLaunchConfig, String> {
+    if !path.exists() {
+        return Ok(game_launcher::GameLaunchConfig::default());
+    }
+    let content = fs::read_to_string(path)
+        .map_err(|e| format!("Failed to read {GAME_LAUNCH_FILE}: {e}"))?;
+    let parsed = serde_json::from_str::<serde_json::Value>(&content)
+        .ok()
+        .filter(|val| val.is_object())
+        .and_then(|val| serde_json::from_value::<game_launcher::GameLaunchConfig>(val).ok());
+    match parsed {
+        Some(mut cfg) => {
+            cfg.custom_exe_path = cfg.custom_exe_path.trim().to_string();
+            cfg.custom_args = cfg.custom_args.trim().to_string();
+            Ok(cfg)
+        }
+        None => {
+            backup_corrupt_file(path)?;
+            Ok(game_launcher::GameLaunchConfig::default())
+        }
+    }
+}
+
+pub(crate) fn save_game_launch_config(
+    app: &AppHandle,
+    config: &game_launcher::GameLaunchConfig,
+) -> Result<(), String> {
+    let _guard = STORAGE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = app_data_file(app, GAME_LAUNCH_FILE)?;
+    let json = serde_json::to_string_pretty(config)
+        .map_err(|e| format!("Serialize error for {GAME_LAUNCH_FILE}: {e}"))?;
+    atomic_write_string(&path, &json)
+}
+
+pub(crate) fn load_game_launch_config_or_default(
+    app: &AppHandle,
+) -> game_launcher::GameLaunchConfig {
+    let _guard = STORAGE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    match app_data_file(app, GAME_LAUNCH_FILE)
+        .and_then(|path| load_game_launch_config_from_path(&path))
+    {
+        Ok(cfg) => cfg,
+        Err(e) => {
+            eprintln!("[FM27 Studio] Failed to load {GAME_LAUNCH_FILE}: {e}");
+            game_launcher::GameLaunchConfig::default()
+        }
+    }
 }
 
 #[cfg(test)]

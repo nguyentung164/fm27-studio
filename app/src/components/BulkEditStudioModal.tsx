@@ -77,6 +77,7 @@ import {
 import { matchesQuery } from "../utils/text";
 import { TemplateEditorModal } from "./TemplateEditorModal";
 
+import { AppSelect } from "./ui/AppSelect";
 export interface BulkEditTargetPlayer {
   refKey: string;
   uid: number;
@@ -790,7 +791,7 @@ export const BulkEditStudioModal: React.FC<BulkEditStudioModalProps> = ({
         traitCount: 0,
         label:
           totalRam > 0
-            ? `[${modeTag}] ${selectiveRules.length} trường × ${nTargets} cầu thủ = ${totalRam} ghi RAM`
+            ? `[${modeTag}] ${selectiveRules.length} trường × ${nTargets} cầu thủ = ${totalRam} lượt ghi`
             : "Nhập ít nhất 1 chỉ số, CA/PA hoặc Thể lực để áp dụng",
       };
     }
@@ -814,7 +815,7 @@ export const BulkEditStudioModal: React.FC<BulkEditStudioModalProps> = ({
           totalRam > 0
             ? `Preset "${selectedPreset.name}": ${enabledPresetRules.length} trường${
                 relCount > 0 ? ` (${relCount} tương đối)` : ""
-              } × ${nTargets} cầu thủ = ${totalRam} RAM`
+              } × ${nTargets} cầu thủ = ${totalRam} lượt ghi`
             : "Chọn ít nhất 1 chỉ số trong Preset để áp dụng",
       };
     }
@@ -840,7 +841,7 @@ export const BulkEditStudioModal: React.FC<BulkEditStudioModalProps> = ({
         traitCount,
         label:
           totalOps > 0
-            ? `Sao chép từ ${cloneSourceEntity.name}: ${ramCount} RAM${
+            ? `Sao chép từ ${cloneSourceEntity.name}: ${ramCount} lượt ghi${
                 traitCount > 0 ? ` + ${traitCount} thói quen` : ""
               }`
             : "Chọn ít nhất 1 nhóm dữ liệu để sao chép",
@@ -875,7 +876,7 @@ export const BulkEditStudioModal: React.FC<BulkEditStudioModalProps> = ({
       canApply: edits.length + traitCount > 0,
       ramCount: edits.length,
       traitCount,
-      label: `Mẫu "${selectedTemplate.name}" → ${nTargets} cầu thủ (${edits.length} RAM${
+      label: `Mẫu "${selectedTemplate.name}" → ${nTargets} cầu thủ (${edits.length} lượt ghi${
         traitCount > 0 ? ` + ${traitCount} thói quen` : ""
       })`,
     };
@@ -998,7 +999,7 @@ export const BulkEditStudioModal: React.FC<BulkEditStudioModalProps> = ({
       const res = await bridgeApi.ramDirectBatch(readReqs);
       if (!res.ok && (!Array.isArray(res.results) || res.results.length === 0)) {
         setRamReadError(
-          res.error || "Không thể đọc giá trị RAM hiện tại từ FM27 Bridge."
+          res.error || "Không thể đọc giá trị hiện tại từ game FM27."
         );
         return;
       }
@@ -1008,14 +1009,14 @@ export const BulkEditStudioModal: React.FC<BulkEditStudioModalProps> = ({
       if (okReads === 0) {
         setRamReadError(
           res.error ||
-            "RAM Turbo chưa trả về dữ liệu cho các trường đã chọn (hãy kiểm tra kết nối game)."
+            "Game chưa trả về dữ liệu cho các trường đã chọn (hãy kiểm tra kết nối game)."
         );
       }
     } catch (err) {
       setRamReadError(
         err instanceof Error && err.message
           ? err.message
-          : "Lỗi khi đọc RAM xem trước từ FM27 Bridge."
+          : "Lỗi khi đọc dữ liệu xem trước từ game FM27."
       );
     } finally {
       setRamReading(false);
@@ -1113,7 +1114,7 @@ export const BulkEditStudioModal: React.FC<BulkEditStudioModalProps> = ({
 
         if (missingReads.length > 0) {
           setProgressText(
-            `Đang đọc ${missingReads.length.toLocaleString("en-US")} giá trị hiện tại từ RAM để tính tăng/giảm...`
+            `Đang đọc ${missingReads.length.toLocaleString("en-US")} giá trị hiện tại từ game để tính tăng/giảm...`
           );
           const readRes = await bridgeApi.ramDirectBatch(missingReads);
           if (
@@ -1122,7 +1123,7 @@ export const BulkEditStudioModal: React.FC<BulkEditStudioModalProps> = ({
           ) {
             throw new Error(
               readRes.error ||
-                "Không thể đọc chỉ số hiện tại từ FM27 RAM để áp dụng phép tính tương đối."
+                "Không thể đọc chỉ số hiện tại từ game FM27 để áp dụng phép tính tương đối."
             );
           }
           effectiveRamValues = parseMassEditRamReadResults(
@@ -1141,7 +1142,7 @@ export const BulkEditStudioModal: React.FC<BulkEditStudioModalProps> = ({
 
         if (ramEdits.length === 0 && built.skippedMissingCurrent > 0) {
           throw new Error(
-            `Không đọc được giá trị hiện tại từ RAM cho ${built.skippedMissingCurrent} trường tương đối — không ghi để bảo vệ dữ liệu.`
+            `Không đọc được giá trị hiện tại từ game cho ${built.skippedMissingCurrent} trường tương đối — không ghi để bảo vệ dữ liệu.`
           );
         }
 
@@ -1189,7 +1190,7 @@ export const BulkEditStudioModal: React.FC<BulkEditStudioModalProps> = ({
 
       if (ramEdits.length > 0) {
         setProgressText(
-          `Đang ghi ${ramEdits.length.toLocaleString("en-US")} trường RAM cho ${matchedTargets.length} cầu thủ...`
+          `Đang ghi ${ramEdits.length.toLocaleString("en-US")} trường cho ${matchedTargets.length} cầu thủ...`
         );
         const res = await onApplyRamEdits(ramEdits, summaryLabel);
         if (typeof res === "number") {
@@ -1251,7 +1252,7 @@ export const BulkEditStudioModal: React.FC<BulkEditStudioModalProps> = ({
       const detailParts: string[] = [];
       if (ramEdits.length > 0) {
         detailParts.push(
-          `Đã ghi ${appliedRam.toLocaleString("en-US")}/${ramEdits.length.toLocaleString("en-US")} trường RAM`
+          `Đã ghi ${appliedRam.toLocaleString("en-US")}/${ramEdits.length.toLocaleString("en-US")} trường`
         );
       }
       if (skippedRam > 0) {
@@ -1276,7 +1277,7 @@ export const BulkEditStudioModal: React.FC<BulkEditStudioModalProps> = ({
         detail:
           err instanceof Error && err.message
             ? err.message
-            : "Đã xảy ra lỗi khi gửi lệnh RAM tới FM27 Bridge.",
+            : "Đã xảy ra lỗi khi gửi lệnh ghi tới game FM27.",
       });
     } finally {
       setApplying(false);
@@ -1322,7 +1323,7 @@ export const BulkEditStudioModal: React.FC<BulkEditStudioModalProps> = ({
                     : "bg-amber-500/16 text-amber-800"
                 }`}
               >
-                {totalPendingReads} ô cần đọc RAM
+                {totalPendingReads} ô cần đọc từ game
               </span>
             )}
           </button>
@@ -1332,7 +1333,7 @@ export const BulkEditStudioModal: React.FC<BulkEditStudioModalProps> = ({
             disabled={ramReading || matchedTargets.length === 0 || rules.length === 0}
             onClick={() => void handleReadRamForPreview(rules)}
             className="btn-tonal h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
-            title="Đọc nhanh giá trị hiện tại từ RAM (~1–5ms) để hiện chính xác số Trước → Sau"
+            title="Đọc nhanh giá trị hiện tại từ game để hiện chính xác số Trước → Sau"
           >
             {ramReading ? (
               <Loader2 className="w-3 h-3 animate-spin text-accent" />
@@ -1340,7 +1341,7 @@ export const BulkEditStudioModal: React.FC<BulkEditStudioModalProps> = ({
               <RefreshCw className="w-3 h-3 text-accent" />
             )}
             <span>
-              {ramReading ? "Đang đọc RAM..." : "Đọc RAM xem trước"}
+              {ramReading ? "Đang đọc..." : "Đọc giá trị xem trước"}
             </span>
           </button>
         </div>
@@ -1789,7 +1790,7 @@ export const BulkEditStudioModal: React.FC<BulkEditStudioModalProps> = ({
                       )}
                     </div>
                     <p className="text-[11.5px] ink-muted truncate">
-                      Ghi trực tiếp qua FM27 RAM Batch (~1ms) · Chỉ ghi đè các
+                      Ghi trực tiếp vào game · Chỉ ghi đè các
                       mục bạn chọn
                     </p>
                   </div>
@@ -2099,7 +2100,7 @@ export const BulkEditStudioModal: React.FC<BulkEditStudioModalProps> = ({
                 <div className="bg-accent-soft rounded-xl px-3.5 py-2.5 flex items-center gap-2.5">
                   <Loader2 className="w-4 h-4 animate-spin text-accent shrink-0" />
                   <span className="text-[12.5px] font-semibold text-accent">
-                    {progressText || "Đang áp dụng thay đổi qua RAM..."}
+                    {progressText || "Đang áp dụng thay đổi vào game..."}
                   </span>
                 </div>
               )}
@@ -2379,8 +2380,8 @@ export const BulkEditStudioModal: React.FC<BulkEditStudioModalProps> = ({
                         {selectiveOpMode === "set"
                           ? "Chế độ gán thẳng · Trống/0 = giữ nguyên"
                           : selectiveOpMode === "add"
-                          ? "Tự động đọc RAM trước khi cộng/trừ · Nhập số âm để giảm"
-                          : "Tự động đọc RAM trước khi nhân % · VD: +10 hoặc -15"}
+                          ? "Tự động đọc giá trị hiện tại trước khi cộng/trừ · Nhập số âm để giảm"
+                          : "Tự động đọc giá trị hiện tại trước khi nhân % · VD: +10 hoặc -15"}
                       </span>
                     </div>
                   </div>
@@ -2886,20 +2887,21 @@ export const BulkEditStudioModal: React.FC<BulkEditStudioModalProps> = ({
                               </button>
 
                               <div className="flex items-center gap-1 shrink-0">
-                                <select
+                                <AppSelect
                                   value={rule.op}
                                   aria-label={`Phép toán ${rule.label}`}
-                                  onChange={(e) =>
+                                  onChange={(v) =>
                                     handleUpdatePresetRule(rule.fieldKey, {
-                                      op: e.target.value as MassEditOpMode,
+                                      op: v as MassEditOpMode,
                                     })
                                   }
-                                  className="h-6.5 px-1.5 rounded-md surface-card text-[11px] font-bold ink-primary outline-none cursor-pointer"
-                                >
-                                  <option value="set">=</option>
-                                  <option value="add">+/-</option>
-                                  <option value="percent">%</option>
-                                </select>
+                                  options={[
+                                    { value: "set", label: "=" },
+                                    { value: "add", label: "+/-" },
+                                    { value: "percent", label: "%" },
+                                  ]}
+                                  className="h-6.5 px-1.5 rounded-md surface-card text-[11px] font-bold ink-primary outline-none"
+                                />
                                 <input
                                   type="number"
                                   value={rule.amountDraft}
@@ -3107,7 +3109,7 @@ export const BulkEditStudioModal: React.FC<BulkEditStudioModalProps> = ({
                           </h3>
                           <span className="text-[11px] ink-muted inline-flex items-center gap-1">
                             <Zap className="w-3 h-3 text-accent" />
-                            Chỉ số, Vị trí, CA/PA chạy trực tiếp trên RAM (~1ms)
+                            Chỉ số, Vị trí, CA/PA được ghi trực tiếp vào game
                           </span>
                         </div>
 

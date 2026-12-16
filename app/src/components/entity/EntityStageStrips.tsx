@@ -234,7 +234,7 @@ export const ClubYouthIntakeCard: React.FC<ClubYouthIntakeCardProps> = ({
                 setBoostingYouth(false);
               }
             }}
-            title="Nâng cấp đồng loạt toàn bộ cầu thủ ≤19 tuổi của CLB lên PA ≥185, Determination ≥17, Professionalism ≥17 qua RAM"
+            title="Nâng cấp đồng loạt toàn bộ cầu thủ ≤19 tuổi của CLB lên PA ≥185, Determination ≥17, Professionalism ≥17"
             className="btn-primary inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11.5px] font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
           >
             {boostingYouth ? (

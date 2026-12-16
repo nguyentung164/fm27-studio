@@ -10,6 +10,7 @@ import {
   Users,
 } from "lucide-react";
 
+import { AppSelect } from "./ui/AppSelect";
 export interface NationFootballProfile {
   importance: string | number;
   fifaPoints: number;
@@ -283,21 +284,13 @@ const FootballProfileColumn: React.FC<FootballProfileColumnProps> = ({
             label="Tầm quan trọng (Importance)"
             dirty={dirtySet.has(`${prefix}.importance`)}
           >
-            <select
+            <AppSelect
               disabled={readOnly}
               value={String(profile.importance ?? "")}
-              onChange={(e) => onPatch("importance", e.target.value)}
-              className="w-full h-7 px-2 rounded-lg surface-card text-[12px] font-medium ink-primary outline-none cursor-pointer disabled:opacity-65 disabled:cursor-default"
-            >
-              {withCurrentOption(
-                importanceOptions,
-                String(profile.importance ?? "")
-              ).map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+              onChange={(v) => onPatch("importance", v)}
+              options={withCurrentOption(importanceOptions, String(profile.importance ?? ""))}
+              className="w-full h-7 px-2 rounded-lg surface-card text-[12px] font-medium ink-primary outline-none disabled:cursor-default"
+            />
           </FieldShell>
 
           {/* FIFA Points + Reputation */}
@@ -740,21 +733,13 @@ export const NationDualFootballPanel: React.FC<NationDualFootballPanelProps> = (
               label="Mức độ phát triển (State of Development)"
               dirty={dirtySet.has("stateOfDevelopment")}
             >
-              <select
+              <AppSelect
                 disabled={readOnly}
                 value={draft.stateOfDevelopment}
-                onChange={(e) => patchTop("stateOfDevelopment", e.target.value)}
-                className="w-full h-7 px-2 rounded-lg surface-card text-[12px] font-medium ink-primary outline-none cursor-pointer disabled:opacity-65 disabled:cursor-default"
-              >
-                {withCurrentOption(
-                  developmentOptions,
-                  draft.stateOfDevelopment
-                ).map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+                onChange={(v) => patchTop("stateOfDevelopment", v)}
+                options={withCurrentOption(developmentOptions, draft.stateOfDevelopment)}
+                className="w-full h-7 px-2 rounded-lg surface-card text-[12px] font-medium ink-primary outline-none disabled:cursor-default"
+              />
             </FieldShell>
 
             <div className="grid grid-cols-2 gap-2">
@@ -853,21 +838,13 @@ export const NationDualFootballPanel: React.FC<NationDualFootballPanelProps> = (
               label="Kiểu nhập tịch (Nationality Gain Type)"
               dirty={dirtySet.has("nationalityGainType")}
             >
-              <select
+              <AppSelect
                 disabled={readOnly}
                 value={draft.nationalityGainType}
-                onChange={(e) => patchTop("nationalityGainType", e.target.value)}
-                className="w-full h-7 px-2 rounded-lg surface-card text-[12px] font-medium ink-primary outline-none cursor-pointer disabled:opacity-65 disabled:cursor-default"
-              >
-                {withCurrentOption(
-                  nationalityGainTypeOptions,
-                  draft.nationalityGainType
-                ).map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+                onChange={(v) => patchTop("nationalityGainType", v)}
+                options={withCurrentOption(nationalityGainTypeOptions, draft.nationalityGainType)}
+                className="w-full h-7 px-2 rounded-lg surface-card text-[12px] font-medium ink-primary outline-none disabled:cursor-default"
+              />
             </FieldShell>
           </div>
         </div>

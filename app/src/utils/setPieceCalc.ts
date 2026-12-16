@@ -502,7 +502,7 @@ export function computeSetPieceLab(
       const hasLiveImpM = readValidAttr(player.importantMatches) !== null || readValidAttr(player.attrs?.importantMatches) !== null;
       const note =
         hasLivePressure && hasLiveImpM
-          ? "Đã tính Pressure & Trận lớn (RAM)"
+          ? "Đã tính Áp lực & Trận lớn"
           : hasLivePressure || hasLiveImpM
           ? "Một phần chỉ số ẩn (mặc định 11 nếu thiếu)"
           : "Ước tính trung tính (11) cho chỉ số ẩn";

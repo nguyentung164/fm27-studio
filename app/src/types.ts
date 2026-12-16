@@ -15,10 +15,12 @@ export type NavTab =
   | "compare"
   | "opposition"
   | "chronicle"
-  | "copilot"
   | "sandbox"
   | "vault"
-  | "freeze"
+  | "autosim"
+  | "training"
+  | "intel"
+  | "inbox"
   | "actions";
 
 export type ThemeAccent = "emerald" | "sapphire" | "gold" | "crimson";
@@ -133,6 +135,21 @@ export interface SafetySettingsResponse {
   error?: string;
 }
 
+export interface AutoSimStatusFragment {
+  running: boolean;
+  paused: boolean;
+  status: string;
+  stopReason?: string;
+  waitingKind?: string;
+  waitingTitle?: string;
+  daysAdvanced?: number;
+  matchesSimulated?: number;
+  tasksResolved?: number;
+  turboActive?: boolean;
+  canInstantResult?: boolean;
+  isSaving?: boolean;
+}
+
 export interface StatusResponse {
   connected: boolean;
   ready: boolean;
@@ -152,6 +169,7 @@ export interface StatusResponse {
   capabilities?: string[];
   ramTurbo?: RamTurboStatus;
   safety?: { readOnlyMode: boolean; ramWritesDisabled: boolean };
+  autoSim?: AutoSimStatusFragment;
   inMatch?: boolean;
   error?: string;
 }
@@ -579,6 +597,7 @@ export interface AppSettings {
   heightUnit?: HeightUnit;
   weightUnit?: WeightUnit;
   autoSnapshotEnabled?: boolean;
+  freezeAutoMigratedV2?: boolean;
 }
 
 export interface SetFieldResponse {
@@ -988,7 +1007,12 @@ export interface DevSnapshot {
 // FM27 Studio v6.2 Direct RAM Multi-Person Batch Types (POST /api/ram/batch)
 // ---------------------------------------------------------------------------
 
-export type RamDirectBatchMode = "set" | "enforce_min" | "enforce_max" | "read";
+export type RamDirectBatchMode =
+  | "set"
+  | "enforce_exact"
+  | "enforce_min"
+  | "enforce_max"
+  | "read";
 
 export interface RamDirectBatchEdit {
   key: string;
@@ -1885,14 +1909,16 @@ export type StudioStoreName =
   | "scout_filters.json"
   | "role_weights.json"
   | "alerts.json"
-  | "copilot.json"
-  | "scenario.json";
+  | "scenario.json"
+  | "autosim.json";
 
 export interface CustomWeightProfile {
   id: string;
   name: string;
   description?: string;
   positionGroup: "ALL" | "GK" | "DEF" | "MID" | "ATT";
+  /** For positionGroup="ALL": automatically exclude cross-line irrelevant stats (e.g. tackling on ST, finishing on CB). Defaults to true. */
+  autoRoleFilter?: boolean;
   /** Attribute key (e.g. "pace", "acceleration", "passing") -> weight 0..5 */
   weights: Record<string, number>;
   updatedAt: string;
@@ -2025,69 +2051,6 @@ export interface CareerChronicleStore {
 // FM27 Studio v7.3 — AI Sporting Director Co-Pilot, Live Alerts & Sandbox
 // ---------------------------------------------------------------------------
 
-export type AiProviderId = "anthropic" | "openai" | "google" | "offline";
-export type AiAuthMode = "subscription_cli" | "api_key" | "offline";
-
-export interface AiCliToolStatus {
-  provider: "anthropic" | "openai" | "google";
-  cliName: string;
-  installed: boolean;
-  path?: string | null;
-  version?: string | null;
-  subscriptionLabel: string;
-  installCommand: string;
-  loginCommand: string;
-}
-
-export interface AiSubscriptionCheckResponse {
-  ok: boolean;
-  providers: AiCliToolStatus[];
-  recommendedProvider: AiProviderId;
-  checkedAt?: string;
-}
-
-export interface AiCoPilotRequest {
-  provider: AiProviderId;
-  authMode: AiAuthMode;
-  model?: string;
-  apiKey?: string;
-  systemPrompt: string;
-  userPrompt: string;
-  contextSummary: string;
-  history?: Array<{ role: "user" | "assistant"; content: string }>;
-  timeoutSec?: number;
-}
-
-export interface AiCoPilotResponse {
-  ok: boolean;
-  provider: AiProviderId;
-  authMode: AiAuthMode;
-  modelUsed?: string;
-  reply: string;
-  elapsedMs: number;
-  error?: string;
-  hint?: string;
-}
-
-export interface AiChatMessage {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-  createdAt: string;
-  provider?: AiProviderId;
-  authMode?: AiAuthMode;
-  modelUsed?: string;
-  elapsedMs?: number;
-}
-
-export interface AiCoPilotStore {
-  preferredProvider: AiProviderId;
-  preferredAuthMode: AiAuthMode;
-  models: Partial<Record<"anthropic" | "openai" | "google", string>>;
-  apiKeys: Partial<Record<"anthropic" | "openai" | "google", string>>;
-  threadsBySave: Record<string, AiChatMessage[]>;
-}
-
 export type LiveAlertCategory =
   | "contract"
   | "development"
@@ -2171,4 +2134,342 @@ export interface ScenarioStore {
   targetNationName?: string;
   targetNationUid?: number;
   snapshots: BuildANationSnapshot[];
+}
+
+/**
+ * One player partnership remembered by the human manager (drives FM27's tactics-pitch
+ * partnership lines). fields = raw int16 values from RAM:
+ * [0],[1] role/position codes, [2] accumulated score, [3] games together, [4] goals for, [5] goals against.
+ */
+export interface PartnershipItem {
+  index: number;
+  uid1: number;
+  dbIndex1: number;
+  uid2: number;
+  dbIndex2: number;
+  name1?: string;
+  name2?: string;
+  pos1?: string;
+  pos2?: string;
+  fields: number[];
+}
+
+/** One cell of FM27's tactical analysis grid (Tactics screen "analysis" toggle). */
+export interface TacticsGridPlayer {
+  uid: number;
+  name: string;
+  score: number | null;
+  position: number;
+  text: string;
+}
+
+export interface TacticsGridCell {
+  /** Depth band 0..5: 0 = own goal area, 5 = attacking third. */
+  col: number;
+  /** Lane 0..4 from left to right. */
+  row: number;
+  score: number | null;
+  /** FM27 rating band (higher is better; 2 = "Vấn đề lớn"). */
+  rating: number;
+  secondary: number | null;
+  flag: boolean;
+  summary: string;
+  players: TacticsGridPlayer[];
+}
+
+export interface TacticsGridResponse {
+  ok: boolean;
+  phase?: "ip" | "oop";
+  tacticName?: string;
+  cells: TacticsGridCell[];
+  error?: string;
+  code?: string;
+}
+
+// ===========================================================================
+// Auto-Sim, Instant Result Pro, Go on Holiday Pro & Must-Respond Automation
+// ===========================================================================
+
+export type AutoSimMode = "autopilot" | "holiday";
+export type AutoSimStopMode =
+  | "date"
+  | "days"
+  | "matches"
+  | "next_match_before"
+  | "next_match_after"
+  | "transfer_window"
+  | "end_of_season"
+  | "indefinite";
+export type AutoSimLineupStrategy =
+  | "keep"
+  | "fix_unavailable"
+  | "best_xi"
+  | "rotated_slight"
+  | "rotated_more"
+  | "rotated_full"
+  | "youngsters"
+  | "smart_opponent";
+export type AutoSimPressPolicy = "assistant" | "no_comment" | "early_exit" | "pause";
+export type AutoSimSquadNumbersPolicy = "auto_number" | "pause";
+export type AutoSimRegistrationPolicy = "auto_select" | "pause";
+export type AutoSimCupDrawPolicy = "draw_all" | "pause";
+export type AutoSimAdvicePolicy = "apply_all" | "acknowledge" | "ignore";
+export type AutoSimTransferOfferPolicy = "pause" | "delay_week" | "reject_all";
+export type AutoSimExpiringContractPolicy = "ignore" | "dof_negotiate" | "pause";
+export type AutoSimCaptainPolicy = "quick_pick" | "pause";
+export type AutoSimBonusPolicy = "high" | "normal" | "low" | "pause";
+export type AutoSimInjuryTreatmentPolicy = "physio" | "specialist" | "injection" | "pause";
+export type AutoSimUnknownFallback = "pause" | "holiday_1day";
+export type AutoSimPresetId =
+  | "matchday_turbo"
+  | "smart_season"
+  | "unattended_fast"
+  | "holiday_pro";
+
+export type PositionScoutProfileMode = "all" | "starter" | "wonderkid" | "bargain";
+
+export interface PositionScoutIntent {
+  id: number;
+  positions: string[];
+  slotCode?: string;
+  slotLabel?: string;
+  roleCode?: string;
+  roleNameVi?: string;
+  keyAttrKeys?: string[];
+  referenceCa?: number;
+  profileMode?: PositionScoutProfileMode;
+  sourceTab?: "tactics" | "planner";
+}
+
+export interface AutoSimConfig {
+  mode: AutoSimMode;
+  stopMode: AutoSimStopMode;
+  targetDate: string;
+  targetDays: number;
+  targetMatches: number;
+
+  instantResultEnabled: boolean;
+  lineupStrategy: AutoSimLineupStrategy;
+  matchPlanIndex: number;
+  applyOppInstructions: boolean;
+  handOverTeamTalk: boolean;
+  autoSkipPostMatch: boolean;
+
+  pressPolicy: AutoSimPressPolicy;
+  squadNumbersPolicy: AutoSimSquadNumbersPolicy;
+  registrationPolicy: AutoSimRegistrationPolicy;
+  cupDrawPolicy: AutoSimCupDrawPolicy;
+  advicePolicy: AutoSimAdvicePolicy;
+  transferOfferPolicy: AutoSimTransferOfferPolicy;
+  expiringContractPolicy: AutoSimExpiringContractPolicy;
+  captainPolicy: AutoSimCaptainPolicy;
+  bonusPolicy: AutoSimBonusPolicy;
+  injuryTreatmentPolicy: AutoSimInjuryTreatmentPolicy;
+  dismissForcedScreens: boolean;
+  markInboxRead: boolean;
+  unknownTaskFallback: AutoSimUnknownFallback;
+
+  stopBeforeBigMatch: boolean;
+  stopOnKeyInjury: boolean;
+  keyPlayerMinCa: number;
+  stopOnLosingStreak: number;
+  stopOnTransferOffer: boolean;
+  stopOnYouthIntake: boolean;
+  stopOnPivotalMoment: boolean;
+
+  buffHealTeam: boolean;
+  buffMaxFitness: boolean;
+  buffRemoveBans: boolean;
+  buffMaxMorale: boolean;
+  buffOnlyCongested: boolean;
+
+  turboDetailLevels: boolean;
+  autoSaveBeforeStart: boolean;
+  autoSaveEveryMatches: number;
+
+  holidayUseCurrentTactics: boolean;
+  holidayUseTeamSelection: boolean;
+  holidayOnlySellListed: boolean;
+  holidayTransferOffersType: number;
+  holidayApplyForJobs: boolean;
+  holidayApplyForJobsOption: number;
+}
+
+export interface AutoSimPreset {
+  id: AutoSimPresetId;
+  name: string;
+  badge: string;
+  subtitle: string;
+  accent: "emerald" | "sky" | "violet" | "amber";
+  patch: Partial<AutoSimConfig>;
+}
+
+export interface AutoSimDropdownOption {
+  index: number;
+  value: number;
+  label: string;
+}
+
+export interface AutoSimNewsResponseButton {
+  index: number;
+  title: string;
+  subtitle?: string;
+  responseId: number;
+  responseValue: number;
+  actionId?: number;
+  checked?: boolean;
+}
+
+export interface AutoSimLogEntry {
+  seq: number;
+  time: string;
+  gameDate: string;
+  kind: "info" | "action" | "match" | "task" | "warn" | "stop" | "buff" | "error" | string;
+  title: string;
+  detail: string;
+}
+
+export interface AutoPilotRuntimeSnapshot {
+  running: boolean;
+  paused: boolean;
+  status: "idle" | "running" | "paused" | "waiting_user" | "completed" | "stopped" | "error" | string;
+  stopReason: string;
+  startDate: string;
+  lastDate: string;
+  daysAdvanced: number;
+  matchesSimulated: number;
+  tasksResolved: number;
+  waitingKind: string;
+  waitingTitle: string;
+  turboActive: boolean;
+  holidayBypassActive: boolean;
+  config?: Partial<AutoSimConfig>;
+  logs: AutoSimLogEntry[];
+}
+
+export interface AutoSimStateResponse {
+  ok: boolean;
+  error?: string;
+  code?: string;
+  gameDate: string;
+  continueState: string;
+  continueButtonText: string;
+  mustRespondGrouping: number;
+  classifiedKind: string;
+  isProcessing: boolean;
+  isWaiting: boolean;
+  isDuringMatch: boolean;
+  isViewingMatch: boolean;
+  isOnHoliday: boolean;
+  isProcessingInstantResult: boolean;
+  hasTeamSelectionTask: boolean;
+  hasImmediateTask: boolean;
+  immediateTaskButtonText: string;
+  immediateTaskTitle: string;
+  immediateTaskBody?: string;
+  immediateTaskNewsId: number;
+  immediateTaskButtons?: AutoSimNewsResponseButton[];
+  hasPivotalMoment: boolean;
+  unreadMessages: number;
+  agendaTaskCount: number;
+  playersNeedNumbers: number;
+  registration: {
+    windowOpen: boolean;
+    canConfirm: boolean;
+    meetsRule: boolean;
+    deadline: string;
+    ruleText: string;
+  };
+  nextMatch: {
+    opponent: string;
+    competition: string;
+    daysText: string;
+    location: string;
+    isBigMatch: boolean;
+  };
+  teamSelection: {
+    canConfirm: boolean;
+    valid: boolean;
+    allFilled: boolean;
+  };
+  recentForm?: string[];
+  detailLevels: {
+    club: number;
+    clubLabel: string;
+    intl: number;
+    intlLabel: string;
+    turboActive: boolean;
+  };
+  autosaveText: string;
+  holiday: {
+    isOnHoliday: boolean;
+    returnDateText: string;
+    canConfirm: boolean;
+    returnDateType: number;
+    returnDays: number;
+    useCurrentTactics: boolean;
+    useTeamSelection: boolean;
+    onlySellListed: boolean;
+    applyForJobs: boolean;
+    earliestDate: string;
+    latestDate: string;
+    returnOptions: AutoSimDropdownOption[];
+    jobOptions: AutoSimDropdownOption[];
+  };
+  matchPlans: AutoSimDropdownOption[];
+  autoPilot: AutoPilotRuntimeSnapshot;
+}
+
+export interface SimActionResult {
+  ok: boolean;
+  error?: string;
+  code?: string;
+  method?: string;
+  summary?: string;
+  action?: string;
+  blocked?: boolean;
+  waitingKind?: string;
+  waitingTitle?: string;
+  waitingButtonText?: string;
+  message?: string;
+  savingFirst?: boolean;
+  alreadyQuitting?: boolean;
+  previousSaveDate?: string;
+  kind?: string;
+  op?: string;
+  turboActive?: boolean;
+  club?: number;
+  intl?: number;
+  autoPilot?: AutoPilotRuntimeSnapshot;
+}
+
+export type SimContinueResponse = SimActionResult;
+
+export interface GameLaunchStatus {
+  ok: boolean;
+  isRunning: boolean;
+  pid?: number | null;
+  detectedExePath: string;
+  detectedArgs: string;
+  detectedSource: "custom" | "shortcut" | "assets" | "standard" | "none" | string;
+  customExePath: string;
+  customArgs: string;
+}
+
+export interface LaunchGameResult {
+  ok: boolean;
+  launched: boolean;
+  alreadyRunning: boolean;
+  pid?: number | null;
+  exePath: string;
+  args: string;
+  message: string;
+}
+
+export interface CloseGameResult {
+  ok: boolean;
+  closed: boolean;
+  alreadyClosed: boolean;
+  method: string;
+  message: string;
 }

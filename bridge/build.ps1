@@ -74,6 +74,7 @@ $refs = @(
     "$core\Il2CppInterop.Common.dll",
     "$interop\Il2Cppmscorlib.dll",
     "$interop\UnityEngine.CoreModule.dll",
+    "$interop\UnityEngine.UIElementsModule.dll",
     "$interop\UnityEngine.ImageConversionModule.dll",
     "$interop\Unity.Addressables.dll",
     "$interop\Unity.ResourceManager.dll",

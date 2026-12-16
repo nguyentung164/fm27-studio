@@ -385,7 +385,7 @@ function buildActionLivePreview(
 
   const nativeNote = spec.warningNote
     ? `${spec.warningNote}. Lệnh chạy trực tiếp trong nhân C++ của FM27 — hãy lưu file save trước nếu muốn quay lại trạng thái cũ.`
-    : "Thực thi trực tiếp qua Native ActionID của FM27 (không lưu trong Kho gốc — nên lưu file save trước khi chạy).";
+    : "Thực thi trực tiếp bằng lệnh gốc của FM27 (không lưu trong Kho gốc — nên lưu file save trước khi chạy).";
 
   const make = (
     beforeHeadline: string,
@@ -1735,7 +1735,7 @@ export const QuickActionsView: React.FC<QuickActionsViewProps> = ({
         {(
           [
             { id: "commands", label: "Lệnh nhanh", hint: "Cheat 1-Click & Presets", icon: Zap },
-            { id: "ram", label: "RAM Turbo Studio", hint: "Sửa đa bảng CLB, Quốc gia, SVĐ, Giải đấu", icon: Cpu },
+            { id: "ram", label: "Studio Đọc nhanh", hint: "Sửa đa bảng CLB, Quốc gia, SVĐ, Giải đấu", icon: Cpu },
             { id: "hidden", label: "Tính năng ẩn FM27", hint: "Tua ngày, Store, Giải đấu, Lịch tập, Lứa trẻ", icon: Wrench },
           ] as const
         ).map((tab) => {

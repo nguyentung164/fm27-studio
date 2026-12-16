@@ -1,4 +1,9 @@
-import type { SquadPlayer } from "../types";
+import type {
+  PartnershipItem,
+  SquadPlayer,
+  TacticsGridCell,
+} from "../types";
+import { extractCanonicalPositionTokens } from "./scoutQueryBuilder";
 import { normalizeSearch } from "./text";
 
 // ============================================================================
@@ -121,7 +126,14 @@ export interface TacticalPlayer {
   name: string;
   age: number;
   position: string;
+  /** Primary natural position(s) from FM27 NaturalPositionShortString when available. */
+  naturalPosition?: string;
   positions: string[];
+  /** Exact 1..20 per-position proficiency ratings read directly from FM27 RAM (PLAYING_DATA[0..14]). */
+  positionRatings?: Partial<Record<CanonicalPos | "SW", number>>;
+  /** Exact 1..20 left/right foot ratings read from FM27 RAM (PLAYING_DATA[39..40]). */
+  leftFoot?: number;
+  rightFoot?: number;
   isGoalkeeper?: boolean;
   ca: number;
   pa: number;
@@ -145,8 +157,22 @@ export interface TacticsResponse {
   tacticalStyle: string;
   mentality: string;
   familiarity: number;
+  /** Team cohesion 0–100 from FM27 (null/undefined when unknown). */
+  cohesion?: number | null;
+  /** Name of the team the tactics belong to (e.g. "Man Utd U21s"). */
+  teamName?: string;
   players: TacticalPlayer[];
   source?: "live" | "fallback";
+}
+
+/** A team whose tactics can be read/edited: managed club teams or managed national teams. */
+export interface TacticsTeamOption {
+  scope: "club" | "nation";
+  index: number;
+  name: string;
+  label: string;
+  clubName: string;
+  playerCount: number;
 }
 
 export type CanonicalPos =
@@ -183,7 +209,9 @@ export type PositionSlotCode =
   | "MCR"
   | "MR"
   | "AML"
+  | "AMCL"
   | "AMC"
+  | "AMCR"
   | "AMR"
   | "STL"
   | "ST"
@@ -1036,9 +1064,9 @@ export const FORMATIONS: Record<FormationId, FormationDef> = {
       { id: "DR", code: "DR", canonicalPos: "DR", labelVi: "Hậu vệ phải", x: 86, y: 74, defaultRole: "WB", allowedRoles: ["WB", "FB", "IWB"] },
       { id: "DML", code: "DML", canonicalPos: "DM", labelVi: "Tiền vệ trụ trái", x: 37, y: 57, defaultRole: "DLP", allowedRoles: ["DLP", "DM", "BWM", "A", "BBM", "CM"] },
       { id: "DMR", code: "DMR", canonicalPos: "DM", labelVi: "Tiền vệ trụ phải", x: 63, y: 57, defaultRole: "BWM", allowedRoles: ["BWM", "DM", "DLP", "A", "BBM", "CM"] },
-      { id: "AML", code: "AML", canonicalPos: "AML", labelVi: "Tiền đạo cánh trái", x: 16, y: 33, defaultRole: "IF", allowedRoles: ["IF", "IW", "W", "AP"] },
-      { id: "AMC", code: "AMC", canonicalPos: "AMC", labelVi: "Tiền vệ công", x: 50, y: 34, defaultRole: "AP", allowedRoles: ["AP", "SS", "MEZ", "DLF"] },
-      { id: "AMR", code: "AMR", canonicalPos: "AMR", labelVi: "Tiền đạo cánh phải", x: 84, y: 33, defaultRole: "IW", allowedRoles: ["IW", "IF", "W", "AP"] },
+      { id: "AML", code: "AML", canonicalPos: "AML", labelVi: "Tiền đạo cánh trái", x: 16, y: 28, defaultRole: "IF", allowedRoles: ["IF", "IW", "W", "AP"] },
+      { id: "AMC", code: "AMC", canonicalPos: "AMC", labelVi: "Tiền vệ công", x: 50, y: 30, defaultRole: "AP", allowedRoles: ["AP", "SS", "MEZ", "DLF"] },
+      { id: "AMR", code: "AMR", canonicalPos: "AMR", labelVi: "Tiền đạo cánh phải", x: 84, y: 28, defaultRole: "IW", allowedRoles: ["IW", "IF", "W", "AP"] },
       { id: "ST", code: "ST", canonicalPos: "ST", labelVi: "Tiền đạo cắm", x: 50, y: 14, defaultRole: "AF", allowedRoles: ["AF", "PF", "CF", "DLF", "TF"] },
     ],
   },
@@ -1097,10 +1125,10 @@ export const FORMATIONS: Record<FormationId, FormationDef> = {
       { id: "DCL", code: "DCL", canonicalPos: "DC", labelVi: "Trung vệ trái", x: 37, y: 76, defaultRole: "CD", allowedRoles: ["CD", "BPD", "WCB"] },
       { id: "DCR", code: "DCR", canonicalPos: "DC", labelVi: "Trung vệ phải", x: 63, y: 76, defaultRole: "CD", allowedRoles: ["CD", "BPD", "WCB"] },
       { id: "DR", code: "DR", canonicalPos: "DR", labelVi: "Hậu vệ phải", x: 86, y: 74, defaultRole: "FB", allowedRoles: ["FB", "WB", "IWB"] },
-      { id: "ML", code: "ML", canonicalPos: "ML", labelVi: "Tiền vệ trái", x: 14, y: 48, defaultRole: "W", allowedRoles: ["W", "IW", "IF"] },
-      { id: "MCL", code: "MCL", canonicalPos: "MC", labelVi: "Tiền vệ trung tâm trái", x: 37, y: 50, defaultRole: "BBM", allowedRoles: ["BBM", "CM", "BWM", "DLP", "MEZ"] },
-      { id: "MCR", code: "MCR", canonicalPos: "MC", labelVi: "Tiền vệ trung tâm phải", x: 63, y: 50, defaultRole: "CM", allowedRoles: ["CM", "DLP", "BBM", "BWM", "AP"] },
-      { id: "MR", code: "MR", canonicalPos: "MR", labelVi: "Tiền vệ phải", x: 86, y: 48, defaultRole: "W", allowedRoles: ["W", "IW", "IF"] },
+      { id: "ML", code: "ML", canonicalPos: "ML", labelVi: "Tiền vệ trái", x: 14, y: 45, defaultRole: "W", allowedRoles: ["W", "IW", "IF"] },
+      { id: "MCL", code: "MCL", canonicalPos: "MC", labelVi: "Tiền vệ trung tâm trái", x: 37, y: 46, defaultRole: "BBM", allowedRoles: ["BBM", "CM", "BWM", "DLP", "MEZ"] },
+      { id: "MCR", code: "MCR", canonicalPos: "MC", labelVi: "Tiền vệ trung tâm phải", x: 63, y: 46, defaultRole: "CM", allowedRoles: ["CM", "DLP", "BBM", "BWM", "AP"] },
+      { id: "MR", code: "MR", canonicalPos: "MR", labelVi: "Tiền vệ phải", x: 86, y: 45, defaultRole: "W", allowedRoles: ["W", "IW", "IF"] },
       { id: "STL", code: "STL", canonicalPos: "ST", labelVi: "Tiền đạo trái", x: 36, y: 17, defaultRole: "DLF", allowedRoles: ["DLF", "PF", "TF", "CF", "AF"] },
       { id: "STR", code: "STR", canonicalPos: "ST", labelVi: "Tiền đạo phải", x: 64, y: 17, defaultRole: "AF", allowedRoles: ["AF", "CF", "PF", "DLF", "TF"] },
     ],
@@ -1117,11 +1145,11 @@ export const FORMATIONS: Record<FormationId, FormationDef> = {
       { id: "DCL", code: "DCL", canonicalPos: "DC", labelVi: "Trung vệ lệch trái", x: 24, y: 76, defaultRole: "WCB", allowedRoles: ["WCB", "BPD", "CD"] },
       { id: "DC", code: "DC", canonicalPos: "DC", labelVi: "Trung vệ giữa", x: 50, y: 78, defaultRole: "BPD", allowedRoles: ["BPD", "CD", "WCB"] },
       { id: "DCR", code: "DCR", canonicalPos: "DC", labelVi: "Trung vệ lệch phải", x: 76, y: 76, defaultRole: "WCB", allowedRoles: ["WCB", "BPD", "CD"] },
-      { id: "WBL", code: "WBL", canonicalPos: "WBL", labelVi: "Wing-Back trái", x: 12, y: 50, defaultRole: "WB", allowedRoles: ["WB", "FB", "W"] },
+      { id: "WBL", code: "WBL", canonicalPos: "WBL", labelVi: "Wing-Back trái", x: 13, y: 54, defaultRole: "WB", allowedRoles: ["WB", "FB", "W"] },
       { id: "DM", code: "DM", canonicalPos: "DM", labelVi: "Tiền vệ trụ", x: 50, y: 60, defaultRole: "DLP", allowedRoles: ["DLP", "A", "DM", "BWM"] },
       { id: "MCL", code: "MCL", canonicalPos: "MC", labelVi: "Tiền vệ trái", x: 33, y: 42, defaultRole: "MEZ", allowedRoles: ["MEZ", "BBM", "CM", "AP", "BWM"] },
       { id: "MCR", code: "MCR", canonicalPos: "MC", labelVi: "Tiền vệ phải", x: 67, y: 42, defaultRole: "BBM", allowedRoles: ["BBM", "CM", "MEZ", "AP", "BWM"] },
-      { id: "WBR", code: "WBR", canonicalPos: "WBR", labelVi: "Wing-Back phải", x: 88, y: 50, defaultRole: "WB", allowedRoles: ["WB", "FB", "W"] },
+      { id: "WBR", code: "WBR", canonicalPos: "WBR", labelVi: "Wing-Back phải", x: 87, y: 54, defaultRole: "WB", allowedRoles: ["WB", "FB", "W"] },
       { id: "STL", code: "STL", canonicalPos: "ST", labelVi: "Tiền đạo trái", x: 36, y: 17, defaultRole: "AF", allowedRoles: ["AF", "PF", "DLF", "CF", "TF"] },
       { id: "STR", code: "STR", canonicalPos: "ST", labelVi: "Tiền đạo phải", x: 64, y: 17, defaultRole: "CF", allowedRoles: ["CF", "TF", "DLF", "AF", "PF"] },
     ],
@@ -1141,8 +1169,8 @@ export const FORMATIONS: Record<FormationId, FormationDef> = {
       { id: "DR", code: "DR", canonicalPos: "DR", labelVi: "Hậu vệ phải", x: 86, y: 74, defaultRole: "WB", allowedRoles: ["WB", "FB", "IWB"] },
       { id: "DML", code: "DML", canonicalPos: "DM", labelVi: "Tiền vệ trụ trái", x: 36, y: 58, defaultRole: "BWM", allowedRoles: ["BWM", "DM", "DLP", "A", "BBM"] },
       { id: "DMR", code: "DMR", canonicalPos: "DM", labelVi: "Tiền vệ trụ phải", x: 64, y: 58, defaultRole: "DLP", allowedRoles: ["DLP", "DM", "BWM", "A", "BBM"] },
-      { id: "AML", code: "AML", canonicalPos: "AMC", labelVi: "Tiền vệ công trái", x: 31, y: 37, defaultRole: "AP", allowedRoles: ["AP", "SS", "MEZ", "IW", "IF"] },
-      { id: "AMR", code: "AMR", canonicalPos: "AMC", labelVi: "Tiền vệ công phải", x: 69, y: 37, defaultRole: "SS", allowedRoles: ["SS", "AP", "MEZ", "IF", "IW"] },
+      { id: "AML", code: "AML", canonicalPos: "AMC", labelVi: "Tiền vệ công trái", x: 31, y: 30, defaultRole: "AP", allowedRoles: ["AP", "SS", "MEZ", "IW", "IF"] },
+      { id: "AMR", code: "AMR", canonicalPos: "AMC", labelVi: "Tiền vệ công phải", x: 69, y: 30, defaultRole: "SS", allowedRoles: ["SS", "AP", "MEZ", "IF", "IW"] },
       { id: "STL", code: "STL", canonicalPos: "ST", labelVi: "Tiền đạo trái", x: 36, y: 16, defaultRole: "PF", allowedRoles: ["PF", "DLF", "AF", "CF", "TF"] },
       { id: "STR", code: "STR", canonicalPos: "ST", labelVi: "Tiền đạo phải", x: 64, y: 16, defaultRole: "AF", allowedRoles: ["AF", "CF", "PF", "DLF", "TF"] },
     ],
@@ -1171,74 +1199,69 @@ export function getRolesForSlot(slot: FormationSlot): TacticalRoleDef[] {
 }
 
 // ============================================================================
-// Position String Parser & Familiarity Matrix
+// Position String Parser, RAM 1..20 Familiarity & Footedness Matrix
 // ============================================================================
 
-const ADJACENT_POSITIONS: Record<CanonicalPos, CanonicalPos[]> = {
+const CANONICAL_POS_SET = new Set<string>([
+  "GK",
+  "DL",
+  "DC",
+  "DR",
+  "WBL",
+  "WBR",
+  "DM",
+  "ML",
+  "MC",
+  "MR",
+  "AML",
+  "AMC",
+  "AMR",
+  "ST",
+]);
+
+/**
+ * Same-corridor vertical neighbors (e.g. DL <-> WBL, DM <-> MC, ML <-> AML).
+ * Only used as fallback when exact FM27 RAM `positionRatings` are unavailable.
+ * Deliberately excludes cross-flank (DL <-> DR) and cross-role (DL <-> DC, AMC <-> ST)
+ * so specialists are never displaced by out-of-position stars.
+ */
+const VERTICAL_NEIGHBORS: Record<CanonicalPos, CanonicalPos[]> = {
   GK: [],
-  DL: ["WBL", "DC", "DR", "ML"],
+  DL: ["WBL"],
+  DC: [],
+  DR: ["WBR"],
+  WBL: ["DL", "ML"],
+  WBR: ["DR", "MR"],
+  DM: ["MC"],
+  ML: ["AML", "WBL"],
+  MC: ["DM", "AMC"],
+  MR: ["AMR", "WBR"],
+  AML: ["ML"],
+  AMC: ["MC"],
+  AMR: ["MR"],
+  ST: [],
+};
+
+/**
+ * Cross-corridor emergency shifts (still clearly out_of_position with heavy penalty,
+ * distinguishable only from completely unrelated lines like ST at DC).
+ */
+const CROSS_CORRIDOR_NEIGHBORS: Record<CanonicalPos, CanonicalPos[]> = {
+  GK: [],
+  DL: ["DC", "DR", "ML"],
   DC: ["DL", "DR", "DM"],
-  DR: ["WBR", "DC", "DL", "MR"],
-  WBL: ["DL", "ML", "AML", "WBR"],
-  WBR: ["DR", "MR", "AMR", "WBL"],
-  DM: ["MC", "DC"],
-  ML: ["AML", "WBL", "DL", "MR", "MC"],
-  MC: ["DM", "AMC", "ML", "MR"],
-  MR: ["AMR", "WBR", "DR", "ML", "MC"],
-  AML: ["ML", "AMC", "AMR", "ST", "WBL"],
-  AMC: ["MC", "AML", "AMR", "ST"],
-  AMR: ["MR", "AMC", "AML", "ST", "WBR"],
+  DR: ["DC", "DL", "MR"],
+  WBL: ["AML", "WBR"],
+  WBR: ["AMR", "WBL"],
+  DM: ["DC"],
+  ML: ["DL", "MR", "MC"],
+  MC: ["ML", "MR"],
+  MR: ["DR", "ML", "MC"],
+  AML: ["AMC", "AMR", "ST", "WBL"],
+  AMC: ["AML", "AMR", "ST"],
+  AMR: ["AMC", "AML", "ST", "WBR"],
   ST: ["AMC", "AML", "AMR"],
 };
-
-const BAND_NEIGHBORS: Record<CanonicalPos, CanonicalPos[]> = {
-  GK: [],
-  DL: ["DM", "AML"],
-  DC: ["WBL", "WBR", "MC"],
-  DR: ["DM", "AMR"],
-  WBL: ["DC", "MC"],
-  WBR: ["DC", "MC"],
-  DM: ["DL", "DR", "AMC"],
-  ML: ["AMC", "ST"],
-  MC: ["AML", "AMR", "WBL", "WBR"],
-  MR: ["AMC", "ST"],
-  AML: ["MC", "DL"],
-  AMC: ["DM", "ML", "MR"],
-  AMR: ["MC", "DR"],
-  ST: ["ML", "MR", "MC"],
-};
-
-function addSidePositions(
-  set: Set<CanonicalPos>,
-  base: "D" | "WB" | "M" | "AM",
-  sidesRaw: string
-): void {
-  const s = sidesRaw.toUpperCase();
-  const hasL = s.includes("L") || s.includes("T"); // English Left or Vietnamese Trái
-  const hasR = s.includes("R") || s.includes("P"); // English Right or Vietnamese Phải
-  const hasC = s.includes("C") || s.includes("G"); // English Center or Vietnamese Giữa
-
-  if (base === "D") {
-    if (hasL) set.add("DL");
-    if (hasR) set.add("DR");
-    if (hasC || (!hasL && !hasR)) set.add("DC");
-  } else if (base === "WB") {
-    if (hasL) set.add("WBL");
-    if (hasR) set.add("WBR");
-    if (!hasL && !hasR) {
-      set.add("WBL");
-      set.add("WBR");
-    }
-  } else if (base === "M") {
-    if (hasL) set.add("ML");
-    if (hasR) set.add("MR");
-    if (hasC || (!hasL && !hasR)) set.add("MC");
-  } else if (base === "AM") {
-    if (hasL) set.add("AML");
-    if (hasR) set.add("AMR");
-    if (hasC || (!hasL && !hasR)) set.add("AMC");
-  }
-}
 
 export function parsePlayerPositions(
   posStr: string,
@@ -1256,74 +1279,39 @@ export function parsePlayerPositions(
 
   if (!combined) return result;
 
+  // Use the unified canonical position extractor (handles slash multi-clauses,
+  // FM composite notation, and Vietnamese FM27 localization seamlessly).
+  const extracted = extractCanonicalPositionTokens(combined);
+  for (const tok of extracted) {
+    if (tok === "SW") {
+      result.add("DC");
+    } else if (CANONICAL_POS_SET.has(tok)) {
+      result.add(tok as CanonicalPos);
+    } else if (tok === "D") {
+      result.add("DC");
+    } else if (tok === "WB") {
+      result.add("WBL");
+      result.add("WBR");
+    } else if (tok === "M") {
+      result.add("MC");
+    } else if (tok === "AM") {
+      result.add("AMC");
+    }
+  }
+
+  // Fallback for verbose prose phrases (e.g. "Trung vệ", "Defender (Left)", "Wing-Back (R)")
   const norm = normalizeSearch(combined).toUpperCase();
-  if (/\b(GK|GOALKEEPER|TM|THU MON)\b/.test(norm)) {
-    result.add("GK");
-  }
-
-  // Direct canonical codes (e.g., "AML", "DCL", "WBL", "ST", "DM", "MC")
-  const directChecks: Array<[RegExp, CanonicalPos]> = [
-    [/\bWBL\b|\bWB\s*\(?L\)?\b|\bWING[\s-]?BACK\s*\(?L/i, "WBL"],
-    [/\bWBR\b|\bWB\s*\(?R\)?\b|\bWING[\s-]?BACK\s*\(?R/i, "WBR"],
-    [/\bDL\b|\bLB\b|\bDEFENDER\s*\(?L/i, "DL"],
-    [/\bDR\b|\bRB\b|\bDEFENDER\s*\(?R/i, "DR"],
-    [/\bDC[LR]?\b|\bCB\b|\bSW\b|\bTRUNG VE\b|\bDEFENDER\s*\(?C/i, "DC"],
-    [/\bDM[CLR]?\b|\bCDM\b|\bTVPN\b/i, "DM"],
-    [/\bAML\b|\bLW\b/i, "AML"],
-    [/\bAMR\b|\bRW\b/i, "AMR"],
-    [/\bAMC\b|\bCAM\b/i, "AMC"],
-    [/\bML\b|\bLM\b/i, "ML"],
-    [/\bMR\b|\bRM\b/i, "MR"],
-    [/\bMC[LR]?\b|\bCM\b/i, "MC"],
-    [/\bST[CLR]?\b|\bCF\b|\bFC\b|\bSTRIKER\b|\bTIEN DAO\b|\bTD\b/i, "ST"],
-  ];
-  for (const [rx, pos] of directChecks) {
-    if (rx.test(norm)) {
-      result.add(pos);
-    }
-  }
-
-  // FM composite notation: "D/WB (RL)", "M/AM (RLC)", "D (RC)", "AM (LC)", "ST (C)"
-  const segments = norm.split(/[,;]+/);
-  for (const rawSeg of segments) {
-    const seg = rawSeg.trim();
-    if (!seg) continue;
-
-    // Match e.g. "D/WB (RL)" or "AM (RLC)" or "M (C)"
-    const parenMatch = seg.match(
-      /^([A-Z/\s]+?)\s*\(([RLCGTP\s/]+)\)$/
-    );
-    if (parenMatch) {
-      const prefixes = parenMatch[1]
-        .split("/")
-        .map((x) => x.trim())
-        .filter(Boolean);
-      const sides = parenMatch[2].replace(/[\s/]+/g, "");
-      for (const prefix of prefixes) {
-        if (prefix === "D" || prefix === "HV" || prefix === "HAU VE") {
-          addSidePositions(result, "D", sides);
-        } else if (prefix === "WB" || prefix === "HVC") {
-          addSidePositions(result, "WB", sides);
-        } else if (prefix === "DM") {
-          result.add("DM");
-        } else if (prefix === "M" || prefix === "TV") {
-          addSidePositions(result, "M", sides);
-        } else if (prefix === "AM" || prefix === "TVTC") {
-          addSidePositions(result, "AM", sides);
-        } else if (prefix === "ST" || prefix === "F" || prefix === "TD") {
-          result.add("ST");
-        }
-      }
-      continue;
-    }
-
-    // Bare tokens without parens like "DM", "ST", "GK"
-    if (seg === "DM") result.add("DM");
-    if (seg === "ST" || seg === "CF") result.add("ST");
-    if (seg === "DC" || seg === "CB") result.add("DC");
-    if (seg === "MC" || seg === "CM") result.add("MC");
-    if (seg === "AMC") result.add("AMC");
-  }
+  if (/\b(GK|GOALKEEPER|TM|THU MON)\b/.test(norm)) result.add("GK");
+  if (/\bWING[\s-]?BACK\s*\(?L/i.test(norm)) result.add("WBL");
+  if (/\bWING[\s-]?BACK\s*\(?R/i.test(norm)) result.add("WBR");
+  if (/\bDEFENDER\s*\(?L/i.test(norm)) result.add("DL");
+  if (/\bDEFENDER\s*\(?R/i.test(norm)) result.add("DR");
+  if (/\bTRUNG VE\b|\bDEFENDER\s*\(?C/i.test(norm)) result.add("DC");
+  if (/\bDCL\b|\bDCR\b/i.test(norm)) result.add("DC");
+  if (/\bDML\b|\bDMR\b/i.test(norm)) result.add("DM");
+  if (/\bMCL\b|\bMCR\b/i.test(norm)) result.add("MC");
+  if (/\bAMCL\b|\bAMCR\b/i.test(norm)) result.add("AMC");
+  if (/\bSTL\b|\bSTR\b/i.test(norm)) result.add("ST");
 
   return result;
 }
@@ -1341,53 +1329,355 @@ const FAMILIARITY_LABEL_VI: Record<PositionFamiliarity, string> = {
   out_of_position: "Trái sở trường",
 };
 
+function resolveBestRamPositionRating(
+  ratings: Partial<Record<CanonicalPos | "SW", number>> | undefined,
+  targetPositions: CanonicalPos[]
+): number | undefined {
+  if (!ratings) return undefined;
+  let hasAny = false;
+  let best = 0;
+  for (const v of Object.values(ratings)) {
+    if (typeof v === "number" && Number.isFinite(v) && v > 0) {
+      hasAny = true;
+      break;
+    }
+  }
+  if (!hasAny) return undefined;
+
+  for (const target of targetPositions) {
+    const val = ratings[target];
+    if (typeof val === "number" && Number.isFinite(val) && val > best) {
+      best = val;
+    }
+    if (target === "DC") {
+      const sw = ratings.SW;
+      if (typeof sw === "number" && Number.isFinite(sw) && sw > best) {
+        best = sw;
+      }
+    }
+  }
+  return best > 0 ? clamp(Math.round(best), 1, 20) : 1;
+}
+
 function evaluatePositionFamiliarity(
+  player: TacticalPlayer,
   playerPositions: Set<CanonicalPos>,
   targetPositions: CanonicalPos[],
   isGkRole: boolean,
   playerIsGk: boolean
-): { familiarity: PositionFamiliarity; bonus: number } {
+): {
+  familiarity: PositionFamiliarity;
+  bonus: number;
+  exactBonus: number;
+  positionRating?: number;
+} {
+  const ramRating = resolveBestRamPositionRating(
+    player.positionRatings,
+    targetPositions
+  );
+
   if (isGkRole) {
-    if (playerIsGk || playerPositions.has("GK")) {
-      return { familiarity: "natural", bonus: 5 };
+    if (ramRating !== undefined) {
+      if (ramRating >= 18) {
+        return {
+          familiarity: "natural",
+          bonus: 5,
+          exactBonus: 5 + (ramRating - 18) * 0.6,
+          positionRating: ramRating,
+        };
+      }
+      if (ramRating >= 15) {
+        return {
+          familiarity: "accomplished",
+          bonus: -1 + (ramRating - 15) * 1.5,
+          exactBonus: -1 + (ramRating - 15) * 1.5,
+          positionRating: ramRating,
+        };
+      }
+      return {
+        familiarity: "out_of_position",
+        bonus: -68,
+        exactBonus: -68,
+        positionRating: ramRating,
+      };
     }
-    return { familiarity: "out_of_position", bonus: -68 };
+    if (playerIsGk || playerPositions.has("GK")) {
+      return { familiarity: "natural", bonus: 5, exactBonus: 5 };
+    }
+    return { familiarity: "out_of_position", bonus: -68, exactBonus: -68 };
   }
 
   // Non-GK role: heavily penalize pure goalkeepers
-  if (playerIsGk && playerPositions.size <= 1) {
-    return { familiarity: "out_of_position", bonus: -68 };
+  if (playerIsGk && playerPositions.size <= 1 && (ramRating === undefined || ramRating < 12)) {
+    return {
+      familiarity: "out_of_position",
+      bonus: -68,
+      exactBonus: -68,
+      positionRating: ramRating,
+    };
   }
 
+  // 1. Primary path: Exact FM27 1..20 RAM Position Ratings (100% authentic!)
+  if (ramRating !== undefined) {
+    if (ramRating >= 18) {
+      return {
+        familiarity: "natural",
+        bonus: 5,
+        exactBonus: 5 + (ramRating - 18) * 0.7, // 20 -> +6.4, 19 -> +5.7, 18 -> +5.0
+        positionRating: ramRating,
+      };
+    }
+    if (ramRating >= 15) {
+      // Accomplished secondary (15..17): clearly below a 20/20 Natural specialist
+      const b = -2 + (ramRating - 15) * 1.5; // 15 -> -2.0, 16 -> -0.5, 17 -> +1.0
+      return {
+        familiarity: "accomplished",
+        bonus: Math.round(b),
+        exactBonus: b,
+        positionRating: ramRating,
+      };
+    }
+    if (ramRating >= 12) {
+      // Competent emergency cover (12..14)
+      const b = -13 + (ramRating - 12) * 2; // 12 -> -13, 13 -> -11, 14 -> -9
+      return {
+        familiarity: "unfamiliar",
+        bonus: b,
+        exactBonus: b,
+        positionRating: ramRating,
+      };
+    }
+    if (ramRating >= 9) {
+      // Awkward (9..11)
+      const b = -26 + (ramRating - 9) * 3; // 9 -> -26, 10 -> -23, 11 -> -20
+      return {
+        familiarity: "out_of_position",
+        bonus: b,
+        exactBonus: b,
+        positionRating: ramRating,
+      };
+    }
+    // Unplayable (1..8)
+    return {
+      familiarity: "out_of_position",
+      bonus: -42,
+      exactBonus: -42,
+      positionRating: ramRating,
+    };
+  }
+
+  // 2. Fallback path: Position strings (with naturalPosition vs secondary separation)
   if (playerPositions.size === 0) {
-    return { familiarity: "unfamiliar", bonus: -8 };
+    return { familiarity: "unfamiliar", bonus: -12, exactBonus: -12 };
+  }
+
+  const naturalPositions = player.naturalPosition
+    ? parsePlayerPositions(player.naturalPosition, undefined, player.isGoalkeeper)
+    : null;
+  const hasDistinctNatural = Boolean(naturalPositions && naturalPositions.size > 0);
+
+  if (hasDistinctNatural) {
+    for (const target of targetPositions) {
+      if (naturalPositions!.has(target)) {
+        return { familiarity: "natural", bonus: 5, exactBonus: 5.8 };
+      }
+    }
   }
 
   for (const target of targetPositions) {
     if (playerPositions.has(target)) {
-      return { familiarity: "natural", bonus: 5 };
+      if (hasDistinctNatural) {
+        // Explicitly listed secondary position (not primary naturalPosition)
+        return { familiarity: "accomplished", bonus: -1, exactBonus: -1.5 };
+      }
+      return { familiarity: "natural", bonus: 5, exactBonus: 5 };
     }
   }
 
+  // Unlisted same-corridor vertical neighbor (e.g. DL -> WBL, DM -> MC)
   for (const target of targetPositions) {
-    const adj = ADJACENT_POSITIONS[target] ?? [];
-    for (const a of adj) {
-      if (playerPositions.has(a)) {
-        return { familiarity: "accomplished", bonus: -4 };
+    const vert = VERTICAL_NEIGHBORS[target] ?? [];
+    for (const v of vert) {
+      if (playerPositions.has(v)) {
+        return { familiarity: "unfamiliar", bonus: -14, exactBonus: -14 };
       }
     }
   }
 
+  // Unlisted cross-corridor shift (e.g. DL -> DC/DR, AMC -> ST): strictly out of position
   for (const target of targetPositions) {
-    const band = BAND_NEIGHBORS[target] ?? [];
-    for (const b of band) {
-      if (playerPositions.has(b)) {
-        return { familiarity: "unfamiliar", bonus: -13 };
+    const cross = CROSS_CORRIDOR_NEIGHBORS[target] ?? [];
+    for (const c of cross) {
+      if (playerPositions.has(c)) {
+        return { familiarity: "out_of_position", bonus: -28, exactBonus: -28 };
       }
     }
   }
 
-  return { familiarity: "out_of_position", bonus: -28 };
+  return { familiarity: "out_of_position", bonus: -42, exactBonus: -42 };
+}
+
+/**
+ * Evaluates Left/Right footedness & flank-side affinity for a specific pitch slot & role.
+ * Prevents putting pure left-footed players at DCR (e.g. Luke Shaw at Right CB) or wrong-footed
+ * fullbacks/wingers, while rewarding authentic FM inverted/touchline combinations.
+ */
+function evaluateFootednessFit(
+  player: TacticalPlayer,
+  roleId: RoleId,
+  slotCode: PositionSlotCode | undefined,
+  parsedPositions: Set<CanonicalPos>
+): { bonus: number; noteVi?: string; isWrongFoot: boolean } {
+  if (!slotCode || slotCode === "GK" || slotCode === "DC" || slotCode === "DM" || slotCode === "MC" || slotCode === "AMC" || slotCode === "ST") {
+    return { bonus: 0, isWrongFoot: false };
+  }
+
+  const L = typeof player.leftFoot === "number" && player.leftFoot > 0 ? player.leftFoot : 0;
+  const R = typeof player.rightFoot === "number" && player.rightFoot > 0 ? player.rightFoot : 0;
+
+  if (L > 0 && R > 0) {
+    // Truly two-footed players thrive on either side
+    if (L >= 15 && R >= 15) {
+      return { bonus: 2, noteVi: "Thuận hai chân", isWrongFoot: false };
+    }
+
+    const leftStrong = L >= 15 && L > R;
+    const rightStrong = R >= 15 && R > L;
+    const rightWeak = R <= 10;
+    const leftWeak = L <= 10;
+
+    if (slotCode === "DCR") {
+      if (rightStrong) return { bonus: 2, noteVi: "Chân phải · Hợp DCR", isWrongFoot: false };
+      if (leftStrong) {
+        const isBallPlaying = roleId === "BPD" || roleId === "WCB";
+        const penalty = rightWeak ? (isBallPlaying ? -7.5 : -6) : -3.5;
+        return {
+          bonus: penalty,
+          noteVi: rightWeak
+            ? "Thuận chân trái · Trái kèo DCR"
+            : "Thiên chân trái · Hơi trái kèo DCR",
+          isWrongFoot: true,
+        };
+      }
+      return { bonus: 0, isWrongFoot: false };
+    }
+
+    if (slotCode === "DCL") {
+      if (leftStrong) return { bonus: 2.5, noteVi: "Chân trái · Rất hợp DCL", isWrongFoot: false };
+      return { bonus: 0, isWrongFoot: false };
+    }
+
+    if (slotCode === "DL" || slotCode === "WBL" || slotCode === "ML") {
+      if (roleId === "IWB") {
+        if (rightStrong) return { bonus: 2.5, noteVi: "Chân phải · Hợp IWB trái", isWrongFoot: false };
+        if (leftStrong && rightWeak) return { bonus: -2, noteVi: "IWB trái ưu tiên chân phải", isWrongFoot: false };
+        return { bonus: 0, isWrongFoot: false };
+      }
+      if (leftStrong) return { bonus: 2.5, noteVi: "Chân trái · Hợp hành lang trái", isWrongFoot: false };
+      if (rightStrong) {
+        return {
+          bonus: leftWeak ? -6 : -3,
+          noteVi: "Chân phải · Trái kèo biên trái",
+          isWrongFoot: true,
+        };
+      }
+      return { bonus: 0, isWrongFoot: false };
+    }
+
+    if (slotCode === "DR" || slotCode === "WBR" || slotCode === "MR") {
+      if (roleId === "IWB") {
+        if (leftStrong) return { bonus: 2.5, noteVi: "Chân trái · Hợp IWB phải", isWrongFoot: false };
+        if (rightStrong && leftWeak) return { bonus: -2, noteVi: "IWB phải ưu tiên chân trái", isWrongFoot: false };
+        return { bonus: 0, isWrongFoot: false };
+      }
+      if (rightStrong) return { bonus: 2.5, noteVi: "Chân phải · Hợp hành lang phải", isWrongFoot: false };
+      if (leftStrong) {
+        return {
+          bonus: rightWeak ? -6 : -3,
+          noteVi: "Chân trái · Trái kèo biên phải",
+          isWrongFoot: true,
+        };
+      }
+      return { bonus: 0, isWrongFoot: false };
+    }
+
+    if (slotCode === "AML") {
+      if (roleId === "IF" || roleId === "IW") {
+        if (rightStrong) return { bonus: 2.5, noteVi: "Chân phải · Hợp cắt trong cánh trái", isWrongFoot: false };
+        if (leftStrong && rightWeak) return { bonus: -2.5, noteVi: "IF/IW trái ưu tiên chân phải", isWrongFoot: false };
+        return { bonus: 0, isWrongFoot: false };
+      }
+      if (roleId === "W") {
+        if (leftStrong) return { bonus: 2.5, noteVi: "Chân trái · Hợp bám biên trái", isWrongFoot: false };
+        if (rightStrong && leftWeak) return { bonus: -4, noteVi: "Winger trái ưu tiên chân trái", isWrongFoot: true };
+        return { bonus: 0, isWrongFoot: false };
+      }
+      return { bonus: 0, isWrongFoot: false };
+    }
+
+    if (slotCode === "AMR") {
+      if (roleId === "IF" || roleId === "IW") {
+        if (leftStrong) return { bonus: 2.5, noteVi: "Chân trái · Hợp cắt trong cánh phải", isWrongFoot: false };
+        if (rightStrong && leftWeak) return { bonus: -2.5, noteVi: "IF/IW phải ưu tiên chân trái", isWrongFoot: false };
+        return { bonus: 0, isWrongFoot: false };
+      }
+      if (roleId === "W") {
+        if (rightStrong) return { bonus: 2.5, noteVi: "Chân phải · Hợp bám biên phải", isWrongFoot: false };
+        if (leftStrong && rightWeak) return { bonus: -4, noteVi: "Winger phải ưu tiên chân phải", isWrongFoot: true };
+        return { bonus: 0, isWrongFoot: false };
+      }
+      return { bonus: 0, isWrongFoot: false };
+    }
+
+    if (slotCode === "DML" || slotCode === "MCL" || slotCode === "AMCL" || slotCode === "STL") {
+      return leftStrong ? { bonus: 1.2, isWrongFoot: false } : { bonus: 0, isWrongFoot: false };
+    }
+    if (slotCode === "DMR" || slotCode === "MCR" || slotCode === "AMCR" || slotCode === "STR") {
+      if (rightStrong) return { bonus: 1.0, isWrongFoot: false };
+      if (leftStrong && rightWeak) return { bonus: -1.5, isWrongFoot: false };
+      return { bonus: 0, isWrongFoot: false };
+    }
+    return { bonus: 0, isWrongFoot: false };
+  }
+
+  // Fallback when RAM foot bytes aren't loaded yet: infer side affinity from wing/fullback positions
+  const hasLeftDef =
+    parsedPositions.has("DL") ||
+    parsedPositions.has("WBL") ||
+    (player.positionRatings?.DL ?? 0) >= 15 ||
+    (player.positionRatings?.WBL ?? 0) >= 15;
+  const hasRightDef =
+    parsedPositions.has("DR") ||
+    parsedPositions.has("WBR") ||
+    (player.positionRatings?.DR ?? 0) >= 15 ||
+    (player.positionRatings?.WBR ?? 0) >= 15;
+
+  if (slotCode === "DCR") {
+    if (hasLeftDef && !hasRightDef) {
+      return {
+        bonus: -5.5,
+        noteVi: "Thiên cánh trái · Trái kèo DCR",
+        isWrongFoot: true,
+      };
+    }
+    if (hasRightDef && !hasLeftDef) {
+      return { bonus: 1.5, noteVi: "Quen cánh phải · Hợp DCR", isWrongFoot: false };
+    }
+  }
+  if (slotCode === "DCL") {
+    if (hasLeftDef && !hasRightDef) {
+      return { bonus: 1.5, noteVi: "Quen cánh trái · Hợp DCL", isWrongFoot: false };
+    }
+    if (hasRightDef && !hasLeftDef) {
+      return {
+        bonus: -2.5,
+        noteVi: "Thiên cánh phải · Hợp DCR hơn",
+        isWrongFoot: true,
+      };
+    }
+  }
+
+  return { bonus: 0, isWrongFoot: false };
 }
 
 // ============================================================================
@@ -1407,9 +1697,20 @@ export interface AttrContribution {
 export interface RoleFitScore {
   player: TacticalPlayer;
   roleId: RoleId;
-  score: number; // 0..100
+  score: number; // 0..100 display score
+  /** Uncapped continuous 0..100 attribute score so 180-200 CA stars don't collapse at 99%. */
+  exactRawScore: number;
   rawAttrScore: number; // 0..100
   positionBonus: number;
+  /** Continuous position bonus (differentiates RAM 20 vs 18 vs 15 vs 12) for Hungarian tie-breaking. */
+  exactPositionBonus: number;
+  /** Exact 1..20 FM27 RAM rating at this slot position when available. */
+  positionRating?: number;
+  /** Footedness & flank-side tactical modifier (e.g. Left foot at DCR penalty). */
+  footBonus: number;
+  /** Human-readable Vietnamese footedness/side note for Inspector transparency. */
+  footNoteVi?: string;
+  isWrongFoot: boolean;
   familiarity: PositionFamiliarity;
   familiarityLabelVi: string;
   grade: FitGrade;
@@ -1453,7 +1754,8 @@ function estimateAttrFromCa(ca: number, pa: number, age: number): number {
 export function scorePlayerForRole(
   player: TacticalPlayer,
   roleId: RoleId,
-  slotCanonicalPos?: CanonicalPos
+  slotCanonicalPos?: CanonicalPos,
+  slotCode?: PositionSlotCode
 ): RoleFitScore {
   const role = TACTICAL_ROLES[roleId];
   const parsedPos = parsePlayerPositions(
@@ -1463,17 +1765,26 @@ export function scorePlayerForRole(
   );
   const playerIsGk =
     Boolean(player.isGoalkeeper) ||
+    (player.positionRatings?.GK ?? 0) >= 15 ||
     (parsedPos.has("GK") && parsedPos.size === 1);
   const targetPositions: CanonicalPos[] = slotCanonicalPos
     ? [slotCanonicalPos]
     : role.compatiblePositions;
 
-  const { familiarity, bonus: positionBonus } = evaluatePositionFamiliarity(
+  const {
+    familiarity,
+    bonus: positionBonus,
+    exactBonus: exactPositionBonus,
+    positionRating,
+  } = evaluatePositionFamiliarity(
+    player,
     parsedPos,
     targetPositions,
     role.group === "GK",
     playerIsGk
   );
+
+  const footEval = evaluateFootednessFit(player, roleId, slotCode, parsedPos);
 
   const hasFull = playerHasFullAttrs(player);
   const keySet = new Set<AttrKey>(role.keyAttrs);
@@ -1523,9 +1834,11 @@ export function scorePlayerForRole(
   const weightedAvg = totalWeight > 0 ? weightedSum / totalWeight : 10;
 
   let rawAttrScore: number;
+  let exactRawScore: number;
   if (hasFull) {
     // 17.0 avg -> 93, 15.0 -> 82, 13.0 -> 71, 11.0 -> 60, 9.0 -> 49
     rawAttrScore = clamp(Math.round((weightedAvg / 18.2) * 100), 10, 98);
+    exactRawScore = clamp((weightedAvg / 20) * 100, 5, 100);
   } else {
     // Fallback CA/PA calibration (CA 175 -> 90, 150 -> 80, 130 -> 72, 110 -> 63)
     const ca = player.ca > 0 ? player.ca : 110;
@@ -1533,10 +1846,16 @@ export function scorePlayerForRole(
       player.age > 0 && player.age <= 22 && player.pa > ca + 20
         ? Math.min(3, Math.round((player.pa - ca) / 18))
         : 0;
-    rawAttrScore = clamp(Math.round(25 + (ca / 200) * 72 + paBonus), 15, 95);
+    const fallbackRaw = 25 + (ca / 200) * 72 + paBonus;
+    rawAttrScore = clamp(Math.round(fallbackRaw), 15, 95);
+    exactRawScore = clamp(fallbackRaw, 15, 100);
   }
 
-  const finalScore = clamp(Math.round(rawAttrScore + positionBonus), 5, 99);
+  const finalScore = clamp(
+    Math.round(rawAttrScore + positionBonus + footEval.bonus),
+    5,
+    99
+  );
 
   // Sort breakdown: key attrs first, then by weight desc
   breakdown.sort((a, b) => {
@@ -1571,8 +1890,14 @@ export function scorePlayerForRole(
     player,
     roleId,
     score: finalScore,
+    exactRawScore,
     rawAttrScore,
     positionBonus,
+    exactPositionBonus,
+    ...(positionRating !== undefined ? { positionRating } : {}),
+    footBonus: footEval.bonus,
+    ...(footEval.noteVi ? { footNoteVi: footEval.noteVi } : {}),
+    isWrongFoot: footEval.isWrongFoot,
     familiarity,
     familiarityLabelVi: FAMILIARITY_LABEL_VI[familiarity],
     grade: gradeFromScore(finalScore),
@@ -1705,10 +2030,14 @@ export interface SlotAssignment {
   slot: FormationSlot;
   roleId: RoleId;
   role: TacticalRoleDef;
+  /** Exact in-game FM27 role label when reading live TacticsGrid lineup (e.g. "Playmaking Wing-Back"). */
+  liveRoleLabel?: string;
   starter: RoleFitScore | null;
   backup: CandidateRankItem | null;
   thirdChoice: CandidateRankItem | null;
   topCandidates: CandidateRankItem[];
+  /** Full squad ranked by fit for this slot (used by the manual player swap picker). */
+  allCandidates?: CandidateRankItem[];
   depthStatus: DepthStatus;
   depthLabelVi: string;
   missingAttrs: AttrContribution[];
@@ -1755,41 +2084,15 @@ export function normalizePercentStat(raw: number | undefined): number {
   return clamp(Math.round(raw), 0, 100);
 }
 
-export function computeOptimalBestXI(
-  players: TacticalPlayer[],
-  formationId: FormationId,
-  excludeUnavailable: boolean,
-  roleOverrides?: Partial<Record<string, RoleId>>
+function finalizeLineupResult(
+  formation: FormationDef,
+  eligible: TacticalPlayer[],
+  unavailablePlayers: TacticalPlayer[],
+  resolvedRoles: RoleId[],
+  scoreGrid: RoleFitScore[][],
+  assignment: number[],
+  liveRoleLabels?: (string | undefined)[]
 ): BestXIResult {
-  const formation = FORMATIONS[formationId] ?? FORMATIONS["4-2-3-1-gegenpress"];
-  const unavailablePlayers = players.filter((p) => p.injured || p.suspended);
-  const eligible = excludeUnavailable
-    ? players.filter((p) => !p.injured && !p.suspended)
-    : [...players];
-
-  const resolvedRoles: RoleId[] = formation.slots.map(
-    (slot) => roleOverrides?.[slot.id] ?? slot.defaultRole
-  );
-
-  // Score matrix: [slotIdx][playerIdx]
-  const scoreGrid: RoleFitScore[][] = formation.slots.map((slot, sIdx) =>
-    eligible.map((p) =>
-      scorePlayerForRole(p, resolvedRoles[sIdx], slot.canonicalPos)
-    )
-  );
-
-  // Weight matrix for Hungarian assignment (include subtle CA & condition tie-breakers so identical scores prefer stronger/fitter players)
-  const weightMatrix: number[][] = scoreGrid.map((row) =>
-    row.map((fit) => {
-      const caTie = (fit.player.ca || 100) * 0.015;
-      const availPenalty =
-        fit.player.injured || fit.player.suspended ? -6 : 0;
-      return fit.score * 10 + caTie + availPenalty;
-    })
-  );
-
-  const assignment = solveMaxWeightAssignment(weightMatrix);
-
   // Map player key -> starting slot info
   const starterSlotByPlayer = new Map<
     string,
@@ -1837,9 +2140,15 @@ export function computeOptimalBestXI(
         ? scoreGrid[sIdx][assignedIdx]
         : null;
 
-    // Rank all eligible players for this slot
+    // Rank all eligible players for this slot (break 99% ties with uncapped attribute, position & foot score)
     const rankedAll: CandidateRankItem[] = [...scoreGrid[sIdx]]
-      .sort((a, b) => b.score - a.score || b.player.ca - a.player.ca)
+      .sort(
+        (a, b) =>
+          b.score - a.score ||
+          b.exactPositionBonus + b.footBonus - (a.exactPositionBonus + a.footBonus) ||
+          b.exactRawScore - a.exactRawScore ||
+          b.player.ca - a.player.ca
+      )
       .map((fit) => {
         const startInfo = starterSlotByPlayer.get(fit.player.refKey);
         const isStarterHere = startInfo?.slotId === slot.id;
@@ -1941,10 +2250,12 @@ export function computeOptimalBestXI(
       slot,
       roleId,
       role,
+      liveRoleLabel: liveRoleLabels?.[sIdx],
       starter,
       backup,
       thirdChoice,
       topCandidates,
+      allCandidates: rankedAll,
       depthStatus,
       depthLabelVi: DEPTH_STATUS_LABELS_VI[depthStatus],
       missingAttrs: finalMissingAttrs,
@@ -2053,6 +2364,886 @@ export function computeOptimalBestXI(
     benchPlayers,
     isEstimated,
   };
+}
+
+export type BestXIStrategy =
+  | "balanced"
+  | "meta"
+  | "chemistry"
+  | "matchday"
+  | "youth";
+
+export const BEST_XI_STRATEGIES: ReadonlyArray<{
+  id: BestXIStrategy;
+  labelVi: string;
+  descVi: string;
+}> = [
+  {
+    id: "balanced",
+    labelVi: "Toàn diện",
+    descVi: "Cân bằng Chỉ số vai trò (không bị trần 99%), FM-Arena Meta và đẳng cấp CA",
+  },
+  {
+    id: "meta",
+    labelVi: "Meta FM-Arena",
+    descVi: "Ưu tiên tối đa tốc độ, bứt tốc, không chiến & các chỉ số Meta thắng trận",
+  },
+  {
+    id: "chemistry",
+    labelVi: "Giữ ăn ý",
+    descVi: "Ưu tiên giữ các cặp có liên kết ăn ý và ít xáo trộn vị trí đang đá trong FM27",
+  },
+  {
+    id: "matchday",
+    labelVi: "Thể lực thi đấu",
+    descVi: "Ưu tiên cầu thủ đạt thể trạng & cảm giác bóng tốt nhất cho trận kế tiếp",
+  },
+  {
+    id: "youth",
+    labelVi: "Ươm mầm U23",
+    descVi: "Ưu tiên tài năng trẻ U23 có tiềm năng PA cao mà vẫn đảm bảo độ hợp vai trò",
+  },
+];
+
+export interface BestXIOptions {
+  strategy?: BestXIStrategy;
+  /** Optional precomputed FM-Arena Meta (or custom weight) score 0..100 keyed by player refKey. */
+  metaScoreByRefKey?: ReadonlyMap<string, number>;
+  partnerships?: readonly PartnershipItem[];
+  /** Current in-game slotId by player UID so tied wingers/CBs keep their real FM27 side. */
+  liveSlotByUid?: ReadonlyMap<number, string>;
+  /** Optional custom formation geometry (e.g. FM27's active formation). */
+  customFormation?: FormationDef | null;
+  /** Manual player locks (slotId -> player.refKey); remaining slots re-optimize around them. */
+  playerOverrides?: Partial<Record<string, string>>;
+}
+
+function estimateFallbackMetaScore(p: TacticalPlayer): number {
+  const a = p.attrs;
+  if (!a || Object.keys(a).length === 0) {
+    return p.ca > 0 ? clamp((p.ca / 200) * 100, 20, 100) : 60;
+  }
+  const vals = p.isGoalkeeper
+    ? [
+        (a.reflexes ?? 10) * 0.25,
+        (a.agility ?? 10) * 0.2,
+        (a.aerialReach ?? 10) * 0.2,
+        (a.oneOnOnes ?? 10) * 0.15,
+        (a.anticipation ?? 10) * 0.1,
+        (a.concentration ?? 10) * 0.1,
+      ]
+    : [
+        (a.pace ?? 10) * 0.22,
+        (a.acceleration ?? 10) * 0.22,
+        (a.jumpingReach ?? 10) * 0.14,
+        (a.dribbling ?? 10) * 0.12,
+        (a.anticipation ?? 10) * 0.1,
+        (a.concentration ?? 10) * 0.1,
+        (a.agility ?? 10) * 0.05,
+        (a.balance ?? 10) * 0.05,
+      ];
+  const avg20 = vals.reduce((s, v) => s + v, 0);
+  return clamp((avg20 / 20) * 100, 10, 100);
+}
+
+export function computeOptimalBestXI(
+  players: TacticalPlayer[],
+  formationId: FormationId,
+  excludeUnavailable: boolean,
+  roleOverrides?: Partial<Record<string, RoleId>>,
+  options?: BestXIOptions
+): BestXIResult {
+  const formation =
+    options?.customFormation ??
+    FORMATIONS[formationId] ??
+    FORMATIONS["4-2-3-1-gegenpress"];
+  const strategy: BestXIStrategy = options?.strategy ?? "balanced";
+  const unavailablePlayers = players.filter((p) => p.injured || p.suspended);
+  const overrideRefKeys = new Set(
+    Object.values(options?.playerOverrides ?? {}).filter(
+      (rk): rk is string => Boolean(rk)
+    )
+  );
+  const eligible = excludeUnavailable
+    ? players.filter(
+        (p) => (!p.injured && !p.suspended) || overrideRefKeys.has(p.refKey)
+      )
+    : [...players];
+
+  const resolvedRoles: RoleId[] = formation.slots.map(
+    (slot) => roleOverrides?.[slot.id] ?? slot.defaultRole
+  );
+
+  // Score matrix: [slotIdx][playerIdx] (passes full slot.code for DCL/DCR & wing footedness!)
+  const scoreGrid: RoleFitScore[][] = formation.slots.map((slot, sIdx) =>
+    eligible.map((p) =>
+      scorePlayerForRole(p, resolvedRoles[sIdx], slot.canonicalPos, slot.code)
+    )
+  );
+
+  // Resolve FM-Arena Meta score (0..100) per eligible player (no circular import with metaScore.ts)
+  const metaByPlayerIdx = eligible.map((p) => {
+    const provided = options?.metaScoreByRefKey?.get(p.refKey);
+    return typeof provided === "number" && Number.isFinite(provided)
+      ? provided
+      : estimateFallbackMetaScore(p);
+  });
+
+  // Precompute active strong partnership count per UID (only among eligible squadmates)
+  const strongPartnerCountByUid = new Map<number, number>();
+  if (options?.partnerships && options.partnerships.length > 0) {
+    const eligibleUids = new Set(eligible.map((p) => p.uid).filter((u) => u > 0));
+    for (const pair of options.partnerships) {
+      if (
+        pair.uid1 === pair.uid2 ||
+        !eligibleUids.has(pair.uid1) ||
+        !eligibleUids.has(pair.uid2)
+      ) {
+        continue;
+      }
+      const games = pair.fields[3] ?? 0;
+      const totalScore = pair.fields[2] ?? 0;
+      const avg = games > 0 && totalScore <= 32767 ? totalScore / games : 0;
+      if (games >= 10 && avg >= 200) {
+        strongPartnerCountByUid.set(
+          pair.uid1,
+          (strongPartnerCountByUid.get(pair.uid1) ?? 0) + 1
+        );
+        strongPartnerCountByUid.set(
+          pair.uid2,
+          (strongPartnerCountByUid.get(pair.uid2) ?? 0) + 1
+        );
+      }
+    }
+  }
+
+  // Multi-factor continuous Hungarian weight matrix (no 99% ceiling collapse!)
+  const weightMatrix: number[][] = scoreGrid.map((row, sIdx) => {
+    const slotId = formation.slots[sIdx].id;
+    return row.map((fit, pIdx) => {
+      const p = fit.player;
+      const exactRaw = fit.exactRawScore;
+      const posBonus = fit.exactPositionBonus;
+      const footBonus = fit.footBonus;
+      const isOutOfPos = fit.familiarity === "out_of_position";
+      const metaVal = metaByPlayerIdx[pIdx] ?? exactRaw;
+      const caScore = p.ca > 0 ? clamp((p.ca / 200) * 100, 20, 100) : exactRaw;
+      const paScore = p.pa > 0 ? clamp((p.pa / 200) * 100, 20, 100) : caScore;
+      const cond = normalizePercentStat(p.condition) || 95;
+      const sharp = normalizePercentStat(p.sharpness) || 90;
+      const availPenalty = p.injured || p.suspended ? -14 : 0;
+      const partnerCount = isOutOfPos ? 0 : strongPartnerCountByUid.get(p.uid) ?? 0;
+      const sameLiveSlot =
+        !isOutOfPos &&
+        options?.liveSlotByUid &&
+        p.uid > 0
+          ? options.liveSlotByUid.get(p.uid) === slotId
+          : false;
+
+      let composite: number;
+      switch (strategy) {
+        case "meta":
+          // Heavy FM-Arena Meta priority while strictly preserving positional & footedness integrity
+          composite =
+            exactRaw * 0.35 +
+            metaVal * 0.55 +
+            caScore * 0.1 +
+            posBonus +
+            footBonus +
+            (sameLiveSlot ? 0.6 : 0);
+          break;
+        case "chemistry":
+          // Preserve active FM27 partnership links & current lineup roles
+          composite =
+            exactRaw * 0.52 +
+            metaVal * 0.22 +
+            caScore * 0.26 +
+            posBonus +
+            footBonus +
+            Math.min(8, partnerCount * 3.8) +
+            (sameLiveSlot ? 3.2 : 0);
+          break;
+        case "matchday": {
+          // Strongly penalize tired/unsharp players for next-match readiness
+          const fitnessDelta = (cond - 90) * 0.65 + (sharp - 85) * 0.2;
+          composite =
+            exactRaw * 0.52 +
+            metaVal * 0.24 +
+            caScore * 0.24 +
+            posBonus +
+            footBonus +
+            fitnessDelta +
+            (sameLiveSlot ? 0.8 : 0);
+          break;
+        }
+        case "youth": {
+          const age = p.age > 0 ? p.age : 25;
+          const rawYouthBonus =
+            age <= 20
+              ? 10
+              : age <= 22
+              ? 7.5
+              : age <= 24
+              ? 3.5
+              : age >= 30
+              ? -4
+              : 0;
+          const rawUpsideBonus =
+            age <= 24 && p.pa > p.ca ? Math.min(6, (p.pa - p.ca) * 0.18) : 0;
+          // Dampen youth bonus when out of position so wonderkids don't play wrong positions
+          const youthScale = isOutOfPos ? 0.2 : 1;
+          composite =
+            exactRaw * 0.48 +
+            metaVal * 0.2 +
+            paScore * 0.32 +
+            posBonus +
+            footBonus +
+            rawYouthBonus * youthScale +
+            rawUpsideBonus * youthScale;
+          break;
+        }
+        case "balanced":
+        default:
+          // Balanced: Uncapped Role Fit + FM-Arena Meta + CA quality + position/foot integrity
+          composite =
+            exactRaw * 0.54 +
+            metaVal * 0.24 +
+            caScore * 0.22 +
+            posBonus +
+            footBonus +
+            Math.min(2.5, partnerCount * 1.1) +
+            (sameLiveSlot ? 1.2 : 0);
+          break;
+      }
+
+      return (composite + availPenalty) * 10;
+    });
+  });
+
+  // Apply manual player locks (slotId -> player.refKey) so Hungarian keeps locked picks
+  // and optimally fills every other slot around them.
+  if (options?.playerOverrides) {
+    const eligibleIdxByRefKey = new Map(eligible.map((p, idx) => [p.refKey, idx]));
+    const lockedPlayerIdxs = new Set<number>();
+    const lockedSlots = new Map<number, number>();
+    formation.slots.forEach((slot, sIdx) => {
+      const targetRef = options.playerOverrides?.[slot.id];
+      if (!targetRef) return;
+      const pIdx = eligibleIdxByRefKey.get(targetRef);
+      if (pIdx === undefined || lockedPlayerIdxs.has(pIdx)) return;
+      lockedPlayerIdxs.add(pIdx);
+      lockedSlots.set(sIdx, pIdx);
+    });
+    for (const [sIdx, pIdx] of lockedSlots) {
+      weightMatrix[sIdx][pIdx] = 1_000_000;
+      for (let otherRow = 0; otherRow < weightMatrix.length; otherRow++) {
+        if (otherRow !== sIdx) {
+          weightMatrix[otherRow][pIdx] = -500_000;
+        }
+      }
+    }
+  }
+
+  const assignment = solveMaxWeightAssignment(weightMatrix);
+  return finalizeLineupResult(
+    formation,
+    eligible,
+    unavailablePlayers,
+    resolvedRoles,
+    scoreGrid,
+    assignment
+  );
+}
+
+// ============================================================================
+// Live FM27 Starting XI Decoder (from TacticsGrid position bitmasks & role texts)
+// ============================================================================
+
+const FM_POS_LEFT_SIDE = 0x100000;
+const FM_POS_RIGHT_SIDE = 0x200000;
+
+interface DecodedFmSlot {
+  code: PositionSlotCode;
+  canonicalPos: CanonicalPos;
+  labelVi: string;
+  x: number;
+  y: number;
+  lineBand: 0 | 1 | 2 | 3 | 4 | 5; // 0=GK, 1=DEF, 2=WB/DM, 3=MID, 4=AM/W, 5=ST
+  defaultRole: RoleId;
+  allowedRoles: RoleId[];
+}
+
+export function decodeFmPositionMask(mask: number): DecodedFmSlot | null {
+  if (!Number.isFinite(mask) || mask <= 0) return null;
+  const base = mask & 0xffff;
+  const isLeft = (mask & FM_POS_LEFT_SIDE) !== 0;
+  const isRight = (mask & FM_POS_RIGHT_SIDE) !== 0;
+
+  if (base & 0x0001) {
+    return {
+      code: "GK",
+      canonicalPos: "GK",
+      labelVi: "Thủ môn",
+      x: 50,
+      y: 89,
+      lineBand: 0,
+      defaultRole: "SK",
+      allowedRoles: ["SK", "GK"],
+    };
+  }
+  if (base & 0x0008) {
+    return {
+      code: "DL",
+      canonicalPos: "DL",
+      labelVi: "Hậu vệ trái",
+      x: 14,
+      y: 74,
+      lineBand: 1,
+      defaultRole: "FB",
+      allowedRoles: ["WB", "FB", "IWB"],
+    };
+  }
+  if (base & 0x0004) {
+    return {
+      code: "DR",
+      canonicalPos: "DR",
+      labelVi: "Hậu vệ phải",
+      x: 86,
+      y: 74,
+      lineBand: 1,
+      defaultRole: "FB",
+      allowedRoles: ["WB", "FB", "IWB"],
+    };
+  }
+  if (base & 0x0012) {
+    // DC (0x10) or legacy SW (0x02)
+    return {
+      code: isLeft ? "DCL" : isRight ? "DCR" : "DC",
+      canonicalPos: "DC",
+      labelVi: isLeft ? "Trung vệ trái" : isRight ? "Trung vệ phải" : "Trung vệ giữa",
+      x: isLeft ? 37 : isRight ? 63 : 50,
+      y: 76,
+      lineBand: 1,
+      defaultRole: "CD",
+      allowedRoles: ["BPD", "CD", "WCB"],
+    };
+  }
+  if (base & 0x0040) {
+    return {
+      code: "WBL",
+      canonicalPos: "WBL",
+      labelVi: "Hậu vệ cánh trái",
+      x: 14,
+      y: 57,
+      lineBand: 2,
+      defaultRole: "WB",
+      allowedRoles: ["WB", "FB", "IWB"],
+    };
+  }
+  if (base & 0x0020) {
+    return {
+      code: "WBR",
+      canonicalPos: "WBR",
+      labelVi: "Hậu vệ cánh phải",
+      x: 86,
+      y: 57,
+      lineBand: 2,
+      defaultRole: "WB",
+      allowedRoles: ["WB", "FB", "IWB"],
+    };
+  }
+  if (base & 0x0080) {
+    return {
+      code: isLeft ? "DML" : isRight ? "DMR" : "DM",
+      canonicalPos: "DM",
+      labelVi: isLeft
+        ? "Tiền vệ trụ trái"
+        : isRight
+        ? "Tiền vệ trụ phải"
+        : "Tiền vệ trụ",
+      x: isLeft ? 37 : isRight ? 63 : 50,
+      y: 57,
+      lineBand: 2,
+      defaultRole: "DM",
+      allowedRoles: ["DM", "DLP", "BWM", "A", "BBM", "CM"],
+    };
+  }
+  if (base & 0x0200) {
+    return {
+      code: "ML",
+      canonicalPos: "ML",
+      labelVi: "Tiền vệ cánh trái",
+      x: 14,
+      y: 45,
+      lineBand: 3,
+      defaultRole: "W",
+      allowedRoles: ["W", "IW", "IF", "AP"],
+    };
+  }
+  if (base & 0x0100) {
+    return {
+      code: "MR",
+      canonicalPos: "MR",
+      labelVi: "Tiền vệ cánh phải",
+      x: 86,
+      y: 45,
+      lineBand: 3,
+      defaultRole: "W",
+      allowedRoles: ["W", "IW", "IF", "AP"],
+    };
+  }
+  if (base & 0x0400) {
+    return {
+      code: isLeft ? "MCL" : isRight ? "MCR" : "MC",
+      canonicalPos: "MC",
+      labelVi: isLeft
+        ? "Tiền vệ trung tâm trái"
+        : isRight
+        ? "Tiền vệ trung tâm phải"
+        : "Tiền vệ trung tâm",
+      x: isLeft ? 34 : isRight ? 66 : 50,
+      y: 45,
+      lineBand: 3,
+      defaultRole: "CM",
+      allowedRoles: ["BBM", "CM", "MEZ", "AP", "DLP", "BWM"],
+    };
+  }
+  if (base & 0x1000) {
+    return {
+      code: "AML",
+      canonicalPos: "AML",
+      labelVi: "Tiền đạo cánh trái",
+      x: 16,
+      y: 28,
+      lineBand: 4,
+      defaultRole: "IF",
+      allowedRoles: ["IF", "IW", "W", "AP"],
+    };
+  }
+  if (base & 0x0800) {
+    return {
+      code: "AMR",
+      canonicalPos: "AMR",
+      labelVi: "Tiền đạo cánh phải",
+      x: 84,
+      y: 28,
+      lineBand: 4,
+      defaultRole: "IW",
+      allowedRoles: ["IW", "IF", "W", "AP"],
+    };
+  }
+  if (base & 0x2000) {
+    return {
+      code: isLeft ? "AMCL" : isRight ? "AMCR" : "AMC",
+      canonicalPos: "AMC",
+      labelVi: isLeft
+        ? "Tiền vệ công trái"
+        : isRight
+        ? "Tiền vệ công phải"
+        : "Tiền vệ công",
+      x: isLeft ? 36 : isRight ? 64 : 50,
+      y: 30,
+      lineBand: 4,
+      defaultRole: "AP",
+      allowedRoles: ["AP", "SS", "MEZ", "DLF"],
+    };
+  }
+  if (base & 0x4000) {
+    return {
+      code: isLeft ? "STL" : isRight ? "STR" : "ST",
+      canonicalPos: "ST",
+      labelVi: isLeft ? "Tiền đạo trái" : isRight ? "Tiền đạo phải" : "Tiền đạo cắm",
+      x: isLeft ? 38 : isRight ? 62 : 50,
+      y: 14,
+      lineBand: 5,
+      defaultRole: "AF",
+      allowedRoles: ["AF", "PF", "CF", "DLF", "TF"],
+    };
+  }
+  return null;
+}
+
+export function extractRoleLabelFromGridTexts(texts: readonly string[]): string | undefined {
+  for (const raw of texts) {
+    const text = (raw || "").trim();
+    if (!text) continue;
+    // Vietnamese FM27 phrasing: "phù hợp với vai trò <ROLE> và/vừa..."
+    const viRole = text.match(/với vai trò\s+([^.,]+?)(?:\s+(?:và|vừa|nhưng|khi|để)\b|[.,]|$)/i);
+    if (viRole?.[1]) return viRole[1].trim();
+    // "khi chơi ở vị trí <ROLE>."
+    const viPos = text.match(/chơi ở (?:vị trí|vai trò)\s+([^.,]+?)(?:\s+(?:và|vừa|nhưng)\b|[.,]|$)/i);
+    if (viPos?.[1]) return viPos[1].trim();
+    // "nhiệm vụ (của vai trò )?<ROLE> để"
+    const viDuty = text.match(/nhiệm vụ\s+(?:của vai trò\s+)?([^.,]+?)\s+để/i);
+    if (viDuty?.[1]) return viDuty[1].trim();
+    // English FM27 phrasing: "suited to the <ROLE> role" / "as a <ROLE>"
+    const enRole = text.match(/(?:suited to the|playing in the|in the)\s+([^.,]+?)\s+role/i);
+    if (enRole?.[1]) return enRole[1].trim();
+  }
+  return undefined;
+}
+
+function mapLiveRoleTextToRoleId(
+  roleText: string | undefined,
+  allowed: readonly RoleId[],
+  fallback: RoleId
+): RoleId {
+  if (!roleText) return fallback;
+  const norm = normalizeSearch(roleText);
+  const pick = (...ids: RoleId[]): RoleId =>
+    ids.find((id) => allowed.includes(id)) ?? fallback;
+
+  if (norm.includes("sweeper") || norm.includes("ball-playing goalkeeper") || norm.includes("ball playing goalkeeper")) {
+    return pick("SK", "GK");
+  }
+  if (norm.includes("goalkeeper") || norm.includes("thu mon")) {
+    return pick("GK", "SK");
+  }
+  if (norm.includes("ball-playing") || norm.includes("ball playing")) {
+    return pick("BPD", "CD");
+  }
+  if (norm.includes("wide centre") || norm.includes("wide center") || norm.includes("overlapping centre")) {
+    return pick("WCB", "BPD", "CD");
+  }
+  if (norm.includes("centre-back") || norm.includes("center-back") || norm.includes("central defender") || norm.includes("trung ve")) {
+    return pick("CD", "BPD");
+  }
+  if (norm.includes("inside full") || norm.includes("inverted wing") || norm.includes("inverted full")) {
+    return pick("IWB", "FB", "WB");
+  }
+  if (norm.includes("wing-back") || norm.includes("wing back")) {
+    return pick("WB", "IWB", "FB");
+  }
+  if (norm.includes("full-back") || norm.includes("full back") || norm.includes("hau ve bien")) {
+    return pick("FB", "WB");
+  }
+  if (norm.includes("box-to-box") || norm.includes("box to box")) {
+    return pick("BBM", "CM", "DM");
+  }
+  if (norm.includes("mezzala")) {
+    return pick("MEZ", "CM", "AP");
+  }
+  if (norm.includes("ball winning") || norm.includes("ball-winning")) {
+    return pick("BWM", "DM", "CM");
+  }
+  if (norm.includes("anchor") || norm.includes("half-back") || norm.includes("half back")) {
+    return pick("A", "DM");
+  }
+  if (norm.includes("deep-lying playmaker") || norm.includes("deep lying playmaker") || norm.includes("regista")) {
+    return pick("DLP", "DM", "CM");
+  }
+  if (norm.includes("advanced playmaker") || norm.includes("free-roaming playmaker") || norm.includes("playmaker")) {
+    return pick("AP", "DLP", "CM");
+  }
+  if (norm.includes("shadow striker") || norm.includes("second striker")) {
+    return pick("SS", "AP");
+  }
+  if (norm.includes("inside forward") || norm.includes("wide forward") || norm.includes("inside winger")) {
+    return pick("IF", "IW", "W");
+  }
+  if (norm.includes("inverted winger")) {
+    return pick("IW", "IF", "W");
+  }
+  if (norm.includes("winger") || norm.includes("tien ve canh")) {
+    return pick("W", "IW", "IF");
+  }
+  if (norm.includes("pressing forward")) {
+    return pick("PF", "AF", "CF");
+  }
+  if (norm.includes("deep-lying forward") || norm.includes("deep lying forward") || norm.includes("false nine")) {
+    return pick("DLF", "CF", "AF");
+  }
+  if (norm.includes("target forward") || norm.includes("target man")) {
+    return pick("TF", "CF", "AF");
+  }
+  if (norm.includes("centre forward") || norm.includes("center forward") || norm.includes("complete forward")) {
+    return pick("CF", "AF");
+  }
+  if (norm.includes("advanced forward") || norm.includes("poacher") || norm.includes("channel forward")) {
+    return pick("AF", "CF", "PF");
+  }
+  if (norm.includes("defensive midfielder") || norm.includes("tien ve phong ngu") || norm.includes("holding")) {
+    return pick("DM", "A", "DLP");
+  }
+  return fallback;
+}
+
+export interface LiveLineupExtract {
+  formation: FormationDef;
+  starters: Array<{
+    slotId: string;
+    uid: number;
+    name: string;
+    liveRoleLabel?: string;
+    inferredRoleId: RoleId;
+  }>;
+}
+
+/**
+ * Extracts FM27's actual active Starting XI, formation geometry, and per-player roles
+ * directly from `/api/tactics/grid` cells without guessing via Hungarian assignment.
+ */
+export function extractLiveLineupFromGrid(
+  cells: readonly TacticsGridCell[],
+  tacticName?: string
+): LiveLineupExtract | null {
+  if (!cells || cells.length === 0) return null;
+
+  const byUid = new Map<
+    number,
+    { uid: number; name: string; position: number; texts: string[] }
+  >();
+
+  for (const cell of cells) {
+    for (const p of cell.players) {
+      if (!p.uid || p.uid <= 0 || !p.position) continue;
+      let entry = byUid.get(p.uid);
+      if (!entry) {
+        entry = {
+          uid: p.uid,
+          name: p.name?.trim() || `UID #${p.uid}`,
+          position: p.position,
+          texts: [],
+        };
+        byUid.set(p.uid, entry);
+      }
+      if (p.text && !entry.texts.includes(p.text)) {
+        entry.texts.push(p.text);
+      }
+    }
+  }
+
+  if (byUid.size < 7) return null;
+
+  const rawEntries = Array.from(byUid.values())
+    .map((entry) => {
+      const decoded = decodeFmPositionMask(entry.position);
+      return decoded ? { entry, decoded } : null;
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  if (rawEntries.length < 7) return null;
+
+  // Evenly distribute x-coordinates within every crowded lineBand (3..5 players)
+  // so 5-back, 5-mid, 3-DM, 3-AMC, and 3-ST formations never overlap cards on the pitch.
+  const entriesByBand = new Map<number, typeof rawEntries>();
+  for (const e of rawEntries) {
+    const band = e.decoded.lineBand;
+    const list = entriesByBand.get(band);
+    if (list) list.push(e);
+    else entriesByBand.set(band, [e]);
+  }
+  for (const [band, group] of entriesByBand) {
+    if (band === 0 || group.length < 3) continue;
+    group.sort((a, b) => a.decoded.x - b.decoded.x);
+    const hasWide = group.some((e) => e.decoded.x <= 18 || e.decoded.x >= 82);
+    if (group.length >= 5) {
+      const spanMin = 12;
+      const spanMax = 88;
+      group.forEach((e, idx) => {
+        e.decoded.x = Math.round(
+          spanMin + (idx / (group.length - 1)) * (spanMax - spanMin)
+        );
+      });
+    } else if (group.length === 4) {
+      const xs = hasWide ? [14, 38, 62, 86] : [20, 40, 60, 80];
+      group.forEach((e, idx) => {
+        e.decoded.x = xs[idx];
+      });
+    } else if (group.length === 3) {
+      const xs = hasWide ? [16, 50, 84] : [24, 50, 76];
+      group.forEach((e, idx) => {
+        e.decoded.x = xs[idx];
+      });
+    }
+  }
+
+  // Sort from GK -> DEF -> DM -> MID -> AM -> ST, left to right
+  rawEntries.sort(
+    (a, b) => a.decoded.lineBand - b.decoded.lineBand || a.decoded.x - b.decoded.x
+  );
+
+  // Build unique slot IDs and resolve duplicate positions gracefully
+  const usedIds = new Set<string>();
+  const slots: FormationSlot[] = [];
+  const starters: LiveLineupExtract["starters"] = [];
+  const bandCounts: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+
+  for (const { entry, decoded } of rawEntries) {
+    if (decoded.lineBand >= 1 && decoded.lineBand <= 5) {
+      bandCounts[decoded.lineBand] = (bandCounts[decoded.lineBand] ?? 0) + 1;
+    }
+    let slotId: string = decoded.code;
+    let suffix = 2;
+    while (usedIds.has(slotId)) {
+      slotId = `${decoded.code}_${suffix++}`;
+    }
+    usedIds.add(slotId);
+
+    const liveRoleLabel = extractRoleLabelFromGridTexts(entry.texts);
+    const inferredRoleId = mapLiveRoleTextToRoleId(
+      liveRoleLabel,
+      decoded.allowedRoles,
+      decoded.defaultRole
+    );
+
+    slots.push({
+      id: slotId,
+      code: decoded.code,
+      canonicalPos: decoded.canonicalPos,
+      labelVi: decoded.labelVi,
+      x: decoded.x,
+      y: decoded.y,
+      defaultRole: inferredRoleId,
+      allowedRoles: decoded.allowedRoles,
+    });
+    starters.push({
+      slotId,
+      uid: entry.uid,
+      name: entry.name,
+      liveRoleLabel,
+      inferredRoleId,
+    });
+  }
+
+  const formationNumbers = [1, 2, 3, 4, 5]
+    .map((band) => bandCounts[band])
+    .filter((n) => n > 0)
+    .join("-");
+
+  const cleanTacticName = (tacticName ?? "").trim();
+  const displayName = formationNumbers || "Đội hình FM27";
+
+  const formation: FormationDef = {
+    id: detectFormationId(displayName),
+    name: cleanTacticName ? `${displayName} · ${cleanTacticName}` : `${displayName} (FM27)`,
+    shortName: displayName,
+    styleTagVi: "Đội hình thực tế FM27",
+    descriptionVi:
+      "Đội hình 11 cầu thủ đang được bố trí thực tế trong màn Chiến thuật của FM27.",
+    slots,
+  };
+
+  return { formation, starters };
+}
+
+/**
+ * Evaluates FM27's actual in-game Starting XI using the same 47-attribute Fit %,
+ * Depth Matrix, and Top 5 Candidates scoring engine as Best XI.
+ */
+export function computeLiveLineupFit(
+  cells: readonly TacticsGridCell[],
+  tacticName: string | undefined,
+  players: TacticalPlayer[],
+  excludeUnavailable: boolean,
+  roleOverrides?: Partial<Record<string, RoleId>>,
+  playerOverrides?: Partial<Record<string, string>>
+): BestXIResult | null {
+  const extracted = extractLiveLineupFromGrid(cells, tacticName);
+  if (!extracted) return null;
+
+  const { formation, starters } = extracted;
+  const unavailablePlayers = players.filter((p) => p.injured || p.suspended);
+  const overrideRefKeys = new Set(
+    Object.values(playerOverrides ?? {}).filter(
+      (rk): rk is string => Boolean(rk)
+    )
+  );
+
+  const playerByUid = new Map<number, TacticalPlayer>();
+  const playerByNormName = new Map<string, TacticalPlayer>();
+  for (const p of players) {
+    if (p.uid > 0) playerByUid.set(p.uid, p);
+    if (p.name) playerByNormName.set(normalizeSearch(p.name), p);
+  }
+
+  // Ensure every live starter and manually picked override is present in the candidate pool
+  const poolMap = new Map<string, TacticalPlayer>();
+  for (const p of players) {
+    if (
+      !excludeUnavailable ||
+      (!p.injured && !p.suspended) ||
+      overrideRefKeys.has(p.refKey)
+    ) {
+      poolMap.set(p.refKey, p);
+    }
+  }
+
+  const matchedStarters: TacticalPlayer[] = starters.map((st, idx) => {
+    const slot = formation.slots[idx];
+    const existing =
+      playerByUid.get(st.uid) ?? playerByNormName.get(normalizeSearch(st.name));
+    if (existing) {
+      poolMap.set(existing.refKey, existing);
+      return existing;
+    }
+    const synthetic: TacticalPlayer = {
+      refKey: `person_uid_${st.uid}`,
+      uid: st.uid,
+      name: st.name,
+      age: 0,
+      position: slot.canonicalPos,
+      positions: [slot.canonicalPos],
+      isGoalkeeper: slot.canonicalPos === "GK",
+      ca: 0,
+      pa: 0,
+      condition: 100,
+      sharpness: 100,
+      injured: false,
+      suspended: false,
+      shirtNumber: 0,
+      attrs: {},
+      hasFullAttrs: false,
+    };
+    poolMap.set(synthetic.refKey, synthetic);
+    return synthetic;
+  });
+
+  const eligible = Array.from(poolMap.values());
+  const indexByRefKey = new Map(eligible.map((p, i) => [p.refKey, i]));
+
+  const resolvedRoles: RoleId[] = formation.slots.map(
+    (slot) => roleOverrides?.[slot.id] ?? slot.defaultRole
+  );
+  const scoreGrid: RoleFitScore[][] = formation.slots.map((slot, sIdx) =>
+    eligible.map((p) =>
+      scorePlayerForRole(p, resolvedRoles[sIdx], slot.canonicalPos, slot.code)
+    )
+  );
+  const assignment = matchedStarters.map(
+    (starter) => indexByRefKey.get(starter.refKey) ?? -1
+  );
+
+  // Apply manual slot player swaps/overrides without introducing duplicate starters
+  if (playerOverrides) {
+    const slotIdxById = new Map(formation.slots.map((s, i) => [s.id, i]));
+    const lockedSlots = new Set<number>();
+    for (const [slotId, targetRefKey] of Object.entries(playerOverrides)) {
+      if (!targetRefKey) continue;
+      const sIdx = slotIdxById.get(slotId);
+      const targetIdx = indexByRefKey.get(targetRefKey);
+      if (sIdx === undefined || targetIdx === undefined) continue;
+      const existingSlot = assignment.indexOf(targetIdx);
+      if (existingSlot >= 0 && existingSlot !== sIdx && !lockedSlots.has(existingSlot)) {
+        // Swap displaced starter into the vacated slot
+        assignment[existingSlot] = assignment[sIdx];
+      }
+      assignment[sIdx] = targetIdx;
+      lockedSlots.add(sIdx);
+    }
+  }
+
+  const liveRoleLabels = starters.map((s) => s.liveRoleLabel);
+
+  return finalizeLineupResult(
+    formation,
+    eligible,
+    unavailablePlayers,
+    resolvedRoles,
+    scoreGrid,
+    assignment,
+    liveRoleLabels
+  );
 }
 
 // ============================================================================

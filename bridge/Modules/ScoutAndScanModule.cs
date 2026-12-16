@@ -292,8 +292,7 @@ namespace FM27StudioBridge
                 else if (role == "gk" || role == "goalkeeper")
                 {
                     bool posGk = !string.IsNullOrEmpty(position)
-                        && (position.IndexOf("GK", StringComparison.OrdinalIgnoreCase) >= 0
-                            || position.IndexOf("TM", StringComparison.OrdinalIgnoreCase) >= 0);
+                        && SimilarityHelper.ExtractPositionTokens(position).Contains("GK");
                     if (!isGoalkeeper && !posGk) return false;
                 }
             }
@@ -301,16 +300,36 @@ namespace FM27StudioBridge
             if (!string.IsNullOrEmpty(f.Position))
             {
                 if (string.IsNullOrEmpty(position)) return false;
-                string[] tokens = f.Position.Split(new[] { ',', '|' }, StringSplitOptions.RemoveEmptyEntries);
+                var filterTokens = SimilarityHelper.ExtractPositionTokens(f.Position);
+                var personTokens = SimilarityHelper.ExtractPositionTokens(position);
                 bool anyPos = false;
-                for (int i = 0; i < tokens.Length; i++)
+                if (filterTokens.Count > 0 && personTokens.Count > 0)
                 {
-                    string tok = tokens[i].Trim();
-                    if (tok.Length == 0) continue;
-                    if (position.IndexOf(tok, StringComparison.OrdinalIgnoreCase) >= 0)
+                    foreach (string fTok in filterTokens)
                     {
-                        anyPos = true;
-                        break;
+                        if (personTokens.Contains(fTok)) { anyPos = true; break; }
+                        if (fTok == "D" && (personTokens.Contains("DL") || personTokens.Contains("DC") || personTokens.Contains("DR"))) { anyPos = true; break; }
+                        if (fTok == "WB" && (personTokens.Contains("WBL") || personTokens.Contains("WBR"))) { anyPos = true; break; }
+                        if (fTok == "M" && (personTokens.Contains("ML") || personTokens.Contains("MC") || personTokens.Contains("MR"))) { anyPos = true; break; }
+                        if (fTok == "AM" && (personTokens.Contains("AML") || personTokens.Contains("AMC") || personTokens.Contains("AMR"))) { anyPos = true; break; }
+                        if ((fTok == "DL" || fTok == "DC" || fTok == "DR") && personTokens.Contains("D")) { anyPos = true; break; }
+                        if ((fTok == "WBL" || fTok == "WBR") && personTokens.Contains("WB")) { anyPos = true; break; }
+                        if ((fTok == "ML" || fTok == "MC" || fTok == "MR") && personTokens.Contains("M")) { anyPos = true; break; }
+                        if ((fTok == "AML" || fTok == "AMC" || fTok == "AMR") && personTokens.Contains("AM")) { anyPos = true; break; }
+                    }
+                }
+                else
+                {
+                    string[] tokens = f.Position.Split(new[] { ',', '|' }, StringSplitOptions.RemoveEmptyEntries);
+                    for (int i = 0; i < tokens.Length; i++)
+                    {
+                        string tok = tokens[i].Trim();
+                        if (tok.Length == 0) continue;
+                        if (position.IndexOf(tok, StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            anyPos = true;
+                            break;
+                        }
                     }
                 }
                 if (!anyPos) return false;

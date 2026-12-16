@@ -441,7 +441,7 @@ export const PersonIntelCard: React.FC<PersonIntelCardProps> = ({
           setIntel(res);
           setRefreshError(null);
         } else if (isManualRefresh) {
-          setRefreshError(res?.error || "Không thể làm mới Intel RAM.");
+          setRefreshError(res?.error || "Không thể làm mới thông tin chi tiết.");
         } else {
           setIntel(null);
         }
@@ -449,7 +449,7 @@ export const PersonIntelCard: React.FC<PersonIntelCardProps> = ({
         if (fetchSeqRef.current !== seq) return;
         if (isManualRefresh) {
           setRefreshError(
-            err instanceof Error ? err.message : "Lỗi kết nối RAM Intel."
+            err instanceof Error ? err.message : "Lỗi kết nối khi đọc thông tin chi tiết."
           );
         } else {
           setIntel(null);
@@ -502,7 +502,7 @@ export const PersonIntelCard: React.FC<PersonIntelCardProps> = ({
       <div className="surface-card rounded-xl p-3 flex items-center gap-2.5">
         <Loader2 className="w-3.5 h-3.5 animate-spin text-accent shrink-0" />
         <span className="text-xs ink-secondary">
-          Đang đọc Intel RAM siêu tốc...
+          Đang đọc thông tin chi tiết...
         </span>
       </div>
     );
@@ -531,7 +531,7 @@ export const PersonIntelCard: React.FC<PersonIntelCardProps> = ({
             <Zap className="w-3.5 h-3.5" />
           </span>
           <span className="text-xs font-bold ink-primary tracking-tight">
-            Intel RAM Siêu Tốc
+            Thông tin chi tiết
           </span>
           <span
             className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold tabular-nums ${
@@ -567,7 +567,7 @@ export const PersonIntelCard: React.FC<PersonIntelCardProps> = ({
           type="button"
           onClick={() => void fetchIntel(true)}
           disabled={loading}
-          title="Làm mới Intel RAM"
+          title="Làm mới thông tin chi tiết"
           className="btn-ghost rounded-lg p-1.5 cursor-pointer disabled:opacity-50 shrink-0"
         >
           <RefreshCw
@@ -854,7 +854,7 @@ export const PersonIntelCard: React.FC<PersonIntelCardProps> = ({
 
       {!hasContract && !hasHiddenMetrics && !hasRelationships && (
         <p className="text-[11px] ink-muted">
-          Không có dữ liệu hợp đồng hay quan hệ mở rộng trong RAM cho nhân sự này.
+          Không có dữ liệu hợp đồng hay quan hệ mở rộng cho nhân sự này.
         </p>
       )}
     </div>

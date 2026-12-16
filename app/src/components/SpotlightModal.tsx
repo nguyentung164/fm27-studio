@@ -573,22 +573,11 @@ export const SpotlightModal: React.FC<SpotlightModalProps> = ({
       {
         id: "nav_vault",
         icon: ArchiveRestore,
-        title: "Kho giá trị gốc & Hoàn tác",
-        subtitle: "Original Values Vault",
-        searchText: "kho goc vault hoan tac restore lich su",
+        title: "Kho gốc & Đóng băng",
+        subtitle: "Khôi phục bản gốc · Giữ chỉ số",
+        searchText: "kho goc vault hoan tac restore lich su dong bang freeze khoa chi so auto keep",
         run: () => {
           onNavigate("vault");
-          onClose();
-        },
-      },
-      {
-        id: "nav_freeze",
-        icon: Snowflake,
-        title: "Đóng băng chỉ số",
-        subtitle: "Auto-Freeze Engine",
-        searchText: "dong bang freeze khoa chi so",
-        run: () => {
-          onNavigate("freeze");
           onClose();
         },
       },

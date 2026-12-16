@@ -47,6 +47,7 @@ export const ACCENT_THEMES: Array<{
 export type MassEditMode =
   | { type: "boost_ca_pa"; delta: number }
   | { type: "pa_190" }
+  | { type: "ca_to_rca" }
   | { type: "peak_fitness" }
   | { type: "extend_contract"; years: number }
   | { type: "heal_injuries" }
@@ -1369,7 +1370,7 @@ export function shouldPauseAutoFreeze(ctx: {
     return { paused: true, reason: "Đang trong trận đấu trực tiếp" };
   }
   if (ctx.circuitOpen) {
-    return { paused: true, reason: "RAM Circuit Breaker đang mở" };
+    return { paused: true, reason: "Ngắt an toàn đang bật" };
   }
   return { paused: false, reason: null };
 }

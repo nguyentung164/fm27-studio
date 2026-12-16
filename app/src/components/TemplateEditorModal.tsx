@@ -576,7 +576,7 @@ export const TemplateEditorModal: React.FC<TemplateEditorModalProps> = ({
                 </span>
               </div>
               <p className="text-[11.5px] ink-muted truncate">
-                Thiết lập chỉ số, vị trí &amp; thói quen chuẩn RAM FM27 · Để 0 nếu
+                Thiết lập chỉ số, vị trí &amp; thói quen chuẩn FM27 · Để 0 nếu
                 muốn bỏ qua chỉ số đó
               </p>
             </div>

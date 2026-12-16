@@ -257,12 +257,12 @@ export const WorldClubFinancePanel: React.FC<WorldClubFinancePanelProps> = ({
         setFixedData(res);
       } else {
         setFixedData(null);
-        setFixedError(res?.error || "Không thể đọc tài chính CLB qua RAM.");
+        setFixedError(res?.error || "Không thể đọc tài chính CLB từ game.");
       }
     } catch (err) {
       if (fixedSeqRef.current !== seq) return;
       setFixedError(
-        err instanceof Error ? err.message : "Lỗi đọc tài chính CLB qua RAM."
+        err instanceof Error ? err.message : "Lỗi đọc tài chính CLB từ game."
       );
     } finally {
       if (fixedSeqRef.current === seq) {
@@ -464,7 +464,7 @@ export const WorldClubFinancePanel: React.FC<WorldClubFinancePanelProps> = ({
         <div className="surface-card rounded-2xl p-4 flex items-center gap-2.5">
           <Loader2 className="w-4 h-4 animate-spin text-accent" />
           <span className="text-xs ink-secondary">
-            Đang tải Tài chính & Cơ sở vật chất CLB qua RAM...
+            Đang tải Tài chính & Cơ sở vật chất CLB...
           </span>
         </div>
       );
@@ -524,7 +524,7 @@ export const WorldClubFinancePanel: React.FC<WorldClubFinancePanelProps> = ({
                       : "bg-emerald-500/14 text-emerald-700"
                   }`}
                 >
-                  RAM {formatLatency(fixedData.elapsedMs)}
+                  Đọc {formatLatency(fixedData.elapsedMs)}
                 </span>
               </div>
               {typeof repVal === "number" && repVal >= 0 && (
@@ -552,7 +552,7 @@ export const WorldClubFinancePanel: React.FC<WorldClubFinancePanelProps> = ({
             type="button"
             onClick={() => void loadFixedClub()}
             disabled={fixedLoading}
-            title="Làm mới tài chính RAM"
+            title="Làm mới tài chính"
             className="btn-ghost p-1.5 rounded-lg cursor-pointer disabled:opacity-50"
           >
             <RefreshCw
@@ -733,7 +733,7 @@ export const WorldClubFinancePanel: React.FC<WorldClubFinancePanelProps> = ({
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h3 className="text-sm font-bold ink-primary">
-                So Sánh Tài Chính CLB Toàn Cầu (RAM)
+                So Sánh Tài Chính CLB Toàn Cầu
               </h3>
               {targetFinances && (
                 <span
@@ -847,7 +847,7 @@ export const WorldClubFinancePanel: React.FC<WorldClubFinancePanelProps> = ({
               <div className="space-y-1">
                 <div className="text-xs font-semibold ink-primary flex items-center gap-1.5">
                   <Building2 className="w-3.5 h-3.5 text-accent" />
-                  {myDisplayName} (RAM)
+                  {myDisplayName}
                 </div>
                 {renderClubStatusPills(myFinances, dark)}
               </div>
@@ -895,7 +895,7 @@ export const WorldClubFinancePanel: React.FC<WorldClubFinancePanelProps> = ({
       {selectedClub && targetLoading && !targetFinances && (
         <div className="surface-well rounded-xl p-4 flex items-center gap-2.5 text-xs ink-secondary">
           <Loader2 className="w-4 h-4 animate-spin text-accent" />
-          Đang đọc dữ liệu tài chính RAM cho{" "}
+          Đang đọc dữ liệu tài chính cho{" "}
           <strong className="ink-primary">{selectedClub.name}</strong>...
         </div>
       )}
@@ -962,7 +962,7 @@ export const WorldClubFinancePanel: React.FC<WorldClubFinancePanelProps> = ({
                 renderClubStatusPills(myFinances, dark)
               ) : (
                 <span className="text-[11px] ink-muted">
-                  Chưa có dữ liệu RAM CLB của bạn
+                  Chưa có dữ liệu CLB của bạn
                 </span>
               )}
             </div>

@@ -16,6 +16,7 @@ import {
   type ScatterQuadrant,
 } from "../../utils/customAnalytics";
 
+import { AppSelect } from "../ui/AppSelect";
 export interface CustomScatterLabProps {
   players: Array<Record<string, unknown>>;
   dark: boolean;
@@ -408,17 +409,12 @@ export const CustomScatterLab: React.FC<CustomScatterLabProps> = React.memo(
             <span className="block text-[10px] font-semibold uppercase tracking-wider ink-muted">
               Trục ngang (X)
             </span>
-            <select
+            <AppSelect
               value={xMetricId}
-              onChange={(e) => setXMetricId(e.target.value)}
+              onChange={(v) => setXMetricId(v)}
+              options={SCATTER_METRICS.map((m) => ({ value: m.id, label: m.label }))}
               className="w-full h-9 px-3 rounded-xl surface-well text-xs font-medium ink-primary focus:outline-none"
-            >
-              {SCATTER_METRICS.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
+            />
           </label>
 
           <button
@@ -435,17 +431,12 @@ export const CustomScatterLab: React.FC<CustomScatterLabProps> = React.memo(
             <span className="block text-[10px] font-semibold uppercase tracking-wider ink-muted">
               Trục dọc (Y)
             </span>
-            <select
+            <AppSelect
               value={yMetricId}
-              onChange={(e) => setYMetricId(e.target.value)}
+              onChange={(v) => setYMetricId(v)}
+              options={SCATTER_METRICS.map((m) => ({ value: m.id, label: m.label }))}
               className="w-full h-9 px-3 rounded-xl surface-well text-xs font-medium ink-primary focus:outline-none"
-            >
-              {SCATTER_METRICS.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
+            />
           </label>
         </div>
 

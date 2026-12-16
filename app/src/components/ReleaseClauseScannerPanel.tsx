@@ -38,6 +38,7 @@ import {
 } from "../utils/releaseClauseScanner";
 import { formatMoney } from "../utils/text";
 
+import { AppSelect } from "./ui/AppSelect";
 export interface ReleaseClauseScannerPanelProps {
   dark: boolean;
   connected: boolean;
@@ -195,7 +196,7 @@ export const ReleaseClauseScannerPanel: React.FC<
         if (!res || !res.ok) {
           const errMsg =
             res?.error ||
-            "Không thể đọc danh sách điều khoản phá vỡ từ Bridge RAM.";
+            "Không thể đọc danh sách điều khoản phá vỡ từ game.";
           setScanError(errMsg);
           setHasScannedOnce(true);
           if (showToast) {
@@ -220,7 +221,7 @@ export const ReleaseClauseScannerPanel: React.FC<
             `Đã quét ${items.length} điều khoản phá vỡ`,
             `${formatLatencyText(res.elapsedMs)}${
               typeof res.scannedPersons === "number" && res.scannedPersons > 0
-                ? ` · ${res.scannedPersons.toLocaleString("en-US")} nhân sự RAM`
+                ? ` · ${res.scannedPersons.toLocaleString("en-US")} nhân sự`
                 : ""
             }`,
             "success"
@@ -229,7 +230,7 @@ export const ReleaseClauseScannerPanel: React.FC<
       } catch (err) {
         if (fetchSeqRef.current !== seq) return;
         const msg =
-          err instanceof Error ? err.message : "Lỗi kết nối RAM Release Clause.";
+          err instanceof Error ? err.message : "Lỗi kết nối khi quét điều khoản phá vỡ.";
         setScanError(msg);
         setHasScannedOnce(true);
         if (showToast) {
@@ -315,7 +316,7 @@ export const ReleaseClauseScannerPanel: React.FC<
           <p className="text-xs ink-secondary max-w-md mx-auto">
             Hãy mở Football Manager 27 kèm{" "}
             <strong className="ink-primary">FM27StudioBridge.dll</strong> để
-            quét toàn bộ điều khoản phá vỡ hợp đồng trực tiếp từ RAM dưới 50ms.
+            quét toàn bộ điều khoản phá vỡ hợp đồng trực tiếp từ game chỉ trong tích tắc.
           </p>
         </div>
       </div>
@@ -334,7 +335,7 @@ export const ReleaseClauseScannerPanel: React.FC<
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm font-bold ink-primary tracking-tight">
-                  Quét Phí Phá Vỡ Hợp Đồng (RAM &lt;50ms)
+                  Quét Phí Phá Vỡ Hợp Đồng
                 </h2>
                 {typeof meta.elapsedMs === "number" && (
                   <span
@@ -355,7 +356,7 @@ export const ReleaseClauseScannerPanel: React.FC<
                   )}
               </div>
               <p className="text-[11.5px] ink-secondary truncate">
-                Đọc trực tiếp hợp đồng trong RAM FM27, định giá thị trường theo
+                Đọc trực tiếp hợp đồng trong game FM27, định giá thị trường theo
                 CA/PA/Tuổi và phát hiện kèo phá vỡ giá hời.
               </p>
             </div>
@@ -381,12 +382,12 @@ export const ReleaseClauseScannerPanel: React.FC<
               {loading ? (
                 <>
                   <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                  Đang quét RAM...
+                  Đang quét...
                 </>
               ) : (
                 <>
                   <RefreshCw className="w-3.5 h-3.5 shrink-0" />
-                  Quét RAM (&lt;50ms)
+                  Quét nhanh
                 </>
               )}
             </button>
@@ -405,8 +406,8 @@ export const ReleaseClauseScannerPanel: React.FC<
             </div>
             <div className="text-[11px] ink-secondary tabular-nums">
               {meta.matchedTotal && meta.matchedTotal > rawItems.length
-                ? `Hiển thị từ ${rawItems.length}/${meta.matchedTotal} khớp RAM`
-                : `Trong ${rawItems.length} kết quả nạp từ RAM`}
+                ? `Hiển thị từ ${rawItems.length}/${meta.matchedTotal} kết quả khớp`
+                : `Trong ${rawItems.length} kết quả đã nạp`}
             </div>
           </div>
 
@@ -558,21 +559,17 @@ export const ReleaseClauseScannerPanel: React.FC<
               Phí phá vỡ tối đa
             </label>
             <div className="relative h-9 surface-well rounded-xl flex items-center">
-              <select
-                value={filter.maxFee}
-                onChange={(e) =>
-                  updateFilter({ maxFee: Number(e.target.value) || 0 })
-                }
-                className="w-full h-full appearance-none bg-transparent pl-3 pr-7 text-xs font-semibold ink-primary cursor-pointer outline-none"
-              >
-                {FEE_CAP_PRESETS.map((cap) => (
-                  <option key={cap} value={cap}>
-                    {cap === 0
-                      ? "Mọi mức phí"
-                      : `≤ ${formatMoney(cap, currencySymbol)}`}
-                  </option>
-                ))}
-              </select>
+              <AppSelect
+                value={String(filter.maxFee)}
+                onChange={(v) => updateFilter({ maxFee: Number(v) || 0 })}
+                options={FEE_CAP_PRESETS.map((cap) => ({
+                  value: String(cap),
+                  label: cap === 0 ? "Mọi mức phí" : `≤ ${formatMoney(cap, currencySymbol)}`,
+                }))}
+                aria-label="Phí phá vỡ tối đa"
+                hideChevron
+                className="w-full h-full bg-transparent pl-3 pr-7 text-xs font-semibold ink-primary outline-none"
+              />
               <ChevronDown className="w-3.5 h-3.5 ink-muted pointer-events-none absolute right-2.5" />
             </div>
           </div>
@@ -633,17 +630,14 @@ export const ReleaseClauseScannerPanel: React.FC<
               Loại điều khoản
             </label>
             <div className="relative h-9 surface-well rounded-xl flex items-center">
-              <select
+              <AppSelect
                 value={filter.clauseType}
-                onChange={(e) => updateFilter({ clauseType: e.target.value })}
-                className="w-full h-full appearance-none bg-transparent pl-3 pr-7 text-xs font-semibold ink-primary cursor-pointer outline-none"
-              >
-                {RELEASE_CLAUSE_TYPE_OPTIONS.map((opt) => (
-                  <option key={opt.code} value={opt.code}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+                onChange={(v) => updateFilter({ clauseType: v })}
+                options={RELEASE_CLAUSE_TYPE_OPTIONS.map((opt) => ({ value: opt.code, label: opt.label }))}
+                aria-label="Loại điều khoản"
+                hideChevron
+                className="w-full h-full bg-transparent pl-3 pr-7 text-xs font-semibold ink-primary outline-none"
+              />
               <ChevronDown className="w-3.5 h-3.5 ink-muted pointer-events-none absolute right-2.5" />
             </div>
           </div>
@@ -654,21 +648,18 @@ export const ReleaseClauseScannerPanel: React.FC<
               Sắp xếp theo
             </label>
             <div className="relative h-9 surface-well rounded-xl flex items-center">
-              <select
+              <AppSelect
                 value={filter.sortBy}
-                onChange={(e) =>
+                onChange={(v) =>
                   updateFilter({
-                    sortBy: e.target.value as ReleaseClauseSortBy,
+                    sortBy: v as ReleaseClauseSortBy,
                   })
                 }
-                className="w-full h-full appearance-none bg-transparent pl-3 pr-7 text-xs font-semibold ink-primary cursor-pointer outline-none"
-              >
-                {SORT_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+                options={SORT_OPTIONS}
+                aria-label="Sắp xếp theo"
+                hideChevron
+                className="w-full h-full bg-transparent pl-3 pr-7 text-xs font-semibold ink-primary outline-none"
+              />
               <ChevronDown className="w-3.5 h-3.5 ink-muted pointer-events-none absolute right-2.5" />
             </div>
           </div>
@@ -724,12 +715,12 @@ export const ReleaseClauseScannerPanel: React.FC<
               <div className="space-y-0.5">
                 <p className="font-semibold">
                   {isPhase4UpgradeError(scanError)
-                    ? "FM27StudioBridge.dll hiện chưa hỗ trợ RAM Phase 4 (/api/ram/release-clauses)"
-                    : "Không thể hoàn tất quét điều khoản phá vỡ từ RAM"}
+                    ? "FM27StudioBridge.dll hiện chưa hỗ trợ quét điều khoản phá vỡ hợp đồng"
+                    : "Không thể hoàn tất quét điều khoản phá vỡ"}
                 </p>
                 <p className="text-[11px] opacity-90">
                   {isPhase4UpgradeError(scanError)
-                    ? "Hãy cập nhật FM27StudioBridge.dll lên bản RAM Phase 4 rồi khởi động lại game FM27 để mở khóa quét Release Clause <50ms."
+                    ? "Hãy cập nhật FM27StudioBridge.dll lên bản mới rồi khởi động lại game FM27 để mở khóa quét điều khoản phá vỡ hợp đồng."
                     : scanError}
                 </p>
               </div>
@@ -801,7 +792,7 @@ export const ReleaseClauseScannerPanel: React.FC<
           <div className="py-12 px-6 text-center space-y-2.5">
             <Loader2 className="w-6 h-6 animate-spin text-accent mx-auto" />
             <p className="text-xs font-semibold ink-primary">
-              Đang quét điều khoản phá vỡ trực tiếp từ RAM FM27...
+              Đang quét điều khoản phá vỡ trực tiếp từ game FM27...
             </p>
           </div>
         ) : displayedItems.length === 0 ? (
@@ -815,7 +806,7 @@ export const ReleaseClauseScannerPanel: React.FC<
               </p>
               <p className="text-xs ink-secondary max-w-md mx-auto">
                 Hãy nới lỏng mức phí tối đa, PA, độ tuổi hoặc nhấn{" "}
-                <strong className="ink-primary">Quét RAM (&lt;50ms)</strong> để
+                <strong className="ink-primary">Quét nhanh</strong> để
                 nạp lại danh sách mới nhất từ save FM27.
               </p>
             </div>
@@ -835,7 +826,7 @@ export const ReleaseClauseScannerPanel: React.FC<
                 onClick={() => void runScan(undefined, true)}
                 className="btn-primary h-8 px-3.5 rounded-xl text-xs cursor-pointer disabled:opacity-50"
               >
-                Quét lại RAM
+                Quét lại
               </button>
             </div>
           </div>

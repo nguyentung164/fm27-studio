@@ -4,6 +4,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Gamepad2,
   Image as ImageIcon,
   Keyboard,
   LayoutGrid,
@@ -11,9 +12,11 @@ import {
   Palette,
   PictureInPicture2,
   Pin,
+  Power,
   Radar,
   Radio,
   Ruler,
+  Save,
   Sun,
 } from "lucide-react";
 import type { ThemeAccent } from "../types";
@@ -42,6 +45,12 @@ export interface TitlebarMenuProps {
   accent: ThemeAccent;
   onSetAccent: (accent: ThemeAccent) => void;
   unitPrefs: UnitPrefsPopoverProps;
+  gameConnected?: boolean;
+  gameReady?: boolean;
+  fmProcessRunning?: boolean;
+  onLaunchGame?: () => void;
+  onRequestSaveGame?: () => void;
+  onRequestQuitGame?: () => void;
 }
 
 type View = "main" | "units" | "theme";
@@ -69,6 +78,12 @@ export const TitlebarMenu: React.FC<TitlebarMenuProps> = ({
   accent,
   onSetAccent,
   unitPrefs,
+  gameConnected,
+  gameReady,
+  fmProcessRunning,
+  onLaunchGame,
+  onRequestSaveGame,
+  onRequestQuitGame,
 }) => {
   const [view, setView] = useState<View>("main");
   useEffect(() => {
@@ -138,10 +153,39 @@ export const TitlebarMenu: React.FC<TitlebarMenuProps> = ({
       {open && (
         <div
           role="menu"
-          className="animate-enter surface-modal absolute right-0 top-8 z-50 w-[272px] rounded-2xl p-2"
+          className="animate-enter surface-modal absolute right-0 top-8 z-50 w-[308px] min-w-[296px] rounded-2xl p-2"
         >
           {view === "main" && (
             <div className="space-y-0.5">
+              {(onLaunchGame || onRequestSaveGame || onRequestQuitGame) && (
+                <>
+                  {onLaunchGame && !gameConnected && (
+                    item(
+                      "launch-game",
+                      <Gamepad2 className="w-3.5 h-3.5 text-accent" />,
+                      fmProcessRunning ? "Chuyển sang cửa sổ FM27" : "Mở game FM27",
+                      run(onLaunchGame)
+                    )
+                  )}
+                  {onRequestSaveGame && gameReady && (
+                    item(
+                      "save-game",
+                      <Save className="w-3.5 h-3.5 text-emerald-400" />,
+                      "Lưu game FM27...",
+                      run(onRequestSaveGame)
+                    )
+                  )}
+                  {onRequestQuitGame && (gameConnected || fmProcessRunning) && (
+                    item(
+                      "quit-game",
+                      <Power className="w-3.5 h-3.5 text-rose-400" />,
+                      "Thoát game FM27...",
+                      run(onRequestQuitGame)
+                    )
+                  )}
+                  <div className="my-1 border-t border-[var(--border-subtle,rgba(127,127,127,0.14))]" />
+                </>
+              )}
               {item(
                 "write-mode",
                 <Radio className={`w-3.5 h-3.5 ${instantMode ? "text-accent" : ""}`} />,
@@ -157,7 +201,7 @@ export const TitlebarMenu: React.FC<TitlebarMenuProps> = ({
               {item(
                 "diagnostics",
                 <Activity className="w-3.5 h-3.5" />,
-                "Chẩn đoán RAM Turbo & Bridge",
+                "Chẩn đoán kết nối & Bridge",
                 run(onOpenDiagnostics),
                 diagnosticsWarning ? <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" /> : undefined
               )}

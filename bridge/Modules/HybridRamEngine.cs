@@ -1961,6 +1961,9 @@ namespace FM27StudioBridge
         public int Fatigue;
         public int Morale;
         public int Height;
+        public int LeftFoot;
+        public int RightFoot;
+        public Dictionary<string, int> PositionRatings = new Dictionary<string, int>(15, StringComparer.Ordinal);
         public Dictionary<string, int> Attrs = new Dictionary<string, int>(47, StringComparer.Ordinal);
     }
 
@@ -2043,6 +2046,12 @@ namespace FM27StudioBridge
 
         private static readonly RamFieldSpec NonPlayerScaledAttrDecodeSpec = new RamFieldSpec(
             "staff_attr", RamFieldTargetBase.ActualNonPlayerBase, 0, RamFieldEncoding.ByteScaledNonPlayer, 1, 20);
+
+        private static readonly string[] TacticsRamPosKeys = new[]
+        {
+            "GK", "SW", "DL", "DC", "DR", "DM", "ML", "MC", "MR",
+            "AML", "AMC", "AMR", "ST", "WBL", "WBR"
+        };
 
         private static readonly (string Key, int AttrIndex)[] TacticsRamAttrSpecs = new[]
         {
@@ -2428,6 +2437,26 @@ namespace FM27StudioBridge
             return TryGetPersonVector(out _, out int count, out _) ? count : 0;
         }
 
+        public bool TryReadPersonUidByDbIdx(int dbIdx, out long uid)
+        {
+            uid = 0;
+            if (dbIdx < 0) return false;
+            if (!TryGetPersonVectorCore(false, out IntPtr beginPtr, out int count, out _))
+                return false;
+            if (dbIdx >= count) return false;
+
+            IntPtr slotAddr = new IntPtr(beginPtr.ToInt64() + (long)dbIdx * 8L);
+            if (!_mem.IsReadable(slotAddr, 8)) return false;
+            IntPtr personPtr = _mem.ReadPtr(slotAddr);
+            if (personPtr == IntPtr.Zero || !_mem.IsReadable(personPtr, 0x10)) return false;
+
+            int liveDbIdx = _mem.ReadInt32(new IntPtr(personPtr.ToInt64() + 0x08));
+            int liveUid = _mem.ReadInt32(new IntPtr(personPtr.ToInt64() + 0x0C));
+            if (liveDbIdx != dbIdx || liveUid <= 0) return false;
+            uid = liveUid;
+            return true;
+        }
+
         public bool TryResolvePerson(int dbIdx, long expectedUid, out ResolvedPersonRam person, out string error)
         {
             person = default;
@@ -2587,8 +2616,18 @@ namespace FM27StudioBridge
                 Condition = _mem.ReadInt16(new IntPtr(fullAddr + 0x25C)),
                 Ca = _mem.ReadInt16(new IntPtr(fullAddr + 0x264)),
                 Pa = _mem.ReadInt16(new IntPtr(fullAddr + 0x266)),
-                Morale = _mem.ReadByte(new IntPtr(fullAddr + 0x26C))
+                Morale = _mem.ReadByte(new IntPtr(fullAddr + 0x26C)),
+                LeftFoot = ReadScaledPlayerAttr(person.FullObjPtr, 39, person.PlayerScaled),
+                RightFoot = ReadScaledPlayerAttr(person.FullObjPtr, 40, person.PlayerScaled)
             };
+
+            long posBase = fullAddr + RamFieldRegistry.ActualPlayerAttrBaseOffset;
+            for (int p = 0; p < TacticsRamPosKeys.Length; p++)
+            {
+                int posVal = _mem.ReadByte(new IntPtr(posBase + p));
+                if (posVal > 20) posVal = 20;
+                snap.PositionRatings[TacticsRamPosKeys[p]] = posVal;
+            }
 
             for (int i = 0; i < TacticsRamAttrSpecs.Length; i++)
             {
@@ -3374,7 +3413,7 @@ namespace FM27StudioBridge
                 }
                 res.SpecKey = spec.CanonicalKey;
 
-                if (mode != "set" && mode != "enforce_min" && mode != "enforce_max" && mode != "read")
+                if (mode != "set" && mode != "enforce_exact" && mode != "enforce_min" && mode != "enforce_max" && mode != "read")
                 {
                     res.FallbackNeeded = true;
                     res.Code = "fallback_needed";
@@ -3487,11 +3526,53 @@ namespace FM27StudioBridge
                     }
                 }
 
-                // 8. Clamp/encode & evaluate enforce_min / enforce_max
+                // 8. Clamp/encode & evaluate enforce_exact / enforce_min / enforce_max
                 int encoded = RamFieldCodec.EncodeFieldValue(spec, targetVal, isScaled, out int clampedTarget);
+
+                if (mode == "enforce_exact" && livePreVal == clampedTarget)
+                {
+                    // Scaled 1..100 bytes decode via (raw+2)/5 (e.g. 18 == 88..92, 87 drops to 17).
+                    // Silently top up eroded raw bytes (e.g. 88/89 -> 90, 98/99 -> 100) so a single
+                    // FM27 training/CA tick can't push a frozen stat across the cliff edge to -1.
+                    if (isScaled &&
+                        (spec.Encoding == RamFieldEncoding.ByteScaledPlayer || spec.Encoding == RamFieldEncoding.ByteScaledNonPlayer) &&
+                        liveRawVal < encoded)
+                    {
+                        IntPtr topAddr = ComputeFieldAddress(person, spec);
+                        if (_mem.IsWritable(topAddr, 1))
+                        {
+                            _mem.WriteByte(topAddr, (byte)(encoded & 0xFF));
+                            Interlocked.Increment(ref _writesCount);
+                        }
+                    }
+                    res.Ok = true;
+                    res.Written = false;
+                    res.Skipped = true;
+                    res.FallbackNeeded = false;
+                    res.Value = preStr;
+                    res.DisplayValue = preStr;
+                    res.Engine = "ram";
+                    summary.Skipped++;
+                    summary.Results.Add(res);
+                    continue;
+                }
 
                 if (mode == "enforce_min" && livePreVal >= clampedTarget)
                 {
+                    // When sitting right at the locked floor (e.g. display 18 with eroded raw 88),
+                    // restore the centered raw cushion (90) without pushing toward 19 or spamming toasts.
+                    if (livePreVal == clampedTarget &&
+                        isScaled &&
+                        (spec.Encoding == RamFieldEncoding.ByteScaledPlayer || spec.Encoding == RamFieldEncoding.ByteScaledNonPlayer) &&
+                        liveRawVal < encoded)
+                    {
+                        IntPtr topAddr = ComputeFieldAddress(person, spec);
+                        if (_mem.IsWritable(topAddr, 1))
+                        {
+                            _mem.WriteByte(topAddr, (byte)(encoded & 0xFF));
+                            Interlocked.Increment(ref _writesCount);
+                        }
+                    }
                     res.Ok = true;
                     res.Written = false;
                     res.Skipped = true;

@@ -11,12 +11,13 @@ import {
 import {
   bridgeApi,
   bridgeHasRamDirectBatch,
+  bridgeHasRamEnforceExact,
   DEFAULT_SETTINGS,
   desktopApi,
   partitionRamBatchResults,
   resolveFreezeRamBatchMode,
 } from "../api";
-import { canAllowIncreaseOnlyRule, type SmartFreezePresetId } from "../components/FreezeView";
+import { canAllowIncreaseOnlyRule, type SmartFreezePresetId } from "../utils/freezeRules";
 import type {
   EntityKind,
   EntityResponse,
@@ -103,6 +104,7 @@ export interface UseFreezeEngineDeps {
   instantTimersRef: MutableRefObject<
     Record<string, ReturnType<typeof setTimeout>>
   >;
+  isInstantEditBusy?: () => boolean;
   hydrationPromiseRef: MutableRefObject<Promise<void>>;
   editorScopeDirtyRef: MutableRefObject<boolean>;
   readOnlyModeRef: MutableRefObject<boolean>;
@@ -189,6 +191,10 @@ export interface UseFreezeEngineResult {
     field: FieldItem,
     currentValue: string
   ) => Promise<void>;
+  handleSetFreezeFields: (
+    items: { field: FieldItem; value: string }[],
+    freeze: boolean
+  ) => Promise<void>;
   handleUpdateFreezeTarget: (
     ruleId: string,
     newValue: string,
@@ -201,7 +207,10 @@ export interface UseFreezeEngineResult {
   handleRemoveFreezeRule: (id: string) => Promise<void>;
   handleClearFreezeRules: () => Promise<void>;
   handleApplySmartFreezePreset: (presetId: SmartFreezePresetId) => Promise<void>;
-  handleEnforceFreezes: (silent?: boolean) => Promise<void>;
+  handleEnforceFreezes: (
+    silent?: boolean,
+    filterEntity?: { kind: EntityKind; uid: number }
+  ) => Promise<void>;
   /** Convenience manual enforce wrapper (`handleEnforceFreezes(false)`) */
   handleEnforceFreezeNow: () => Promise<void>;
 }
@@ -321,10 +330,19 @@ export function useFreezeEngine(
     useState<FreezeEnforceProgress | null>(null);
 
   const freezesRef = useRef<FreezeRule[]>([]);
+  const freezeAutoEnabledRef = useRef<boolean>(freezeAutoEnabled);
   const inMatchRef = useRef<boolean>(false);
   const enforcingRef = useRef<boolean>(false);
 
   freezesRef.current = freezes;
+  freezeAutoEnabledRef.current = freezeAutoEnabled;
+
+  const ensureAutoKeepEnabledOnFreeze = useCallback((): boolean => {
+    if (freezeAutoEnabledRef.current) return false;
+    freezeAutoEnabledRef.current = true;
+    setFreezeAutoEnabled(true);
+    return true;
+  }, []);
 
   const setInMatchSynced = useCallback((active: boolean) => {
     inMatchRef.current = active;
@@ -530,12 +548,13 @@ export function useFreezeEngine(
             }
           : r
       );
+      const autoTurnedOn = ensureAutoKeepEnabledOnFreeze();
       freezesRef.current = nextFreezes;
       setFreezes(nextFreezes);
       await desktopApi.saveFreezes(nextFreezes).catch(() => {});
       d.pushToast(
         `Đã cập nhật mốc đóng băng cho ${existing.fieldName} → ${finalDisplay}`,
-        existing.entityName,
+        `${existing.entityName}${autoTurnedOn ? " · Đã tự bật Auto-Keep" : ""}`,
         "info"
       );
     },
@@ -588,6 +607,7 @@ export function useFreezeEngine(
 
         if (existingRule && !existingRule.enabled) {
           // Fix [M4]: Re-enable paused rule & update its targetValue instead of deleting it
+          const autoTurnedOn = ensureAutoKeepEnabledOnFreeze();
           next = freezesRef.current.map((r) =>
             isSameRule(r)
               ? {
@@ -602,10 +622,13 @@ export function useFreezeEngine(
           );
           d.pushToast(
             `Đã bật lại đóng băng: ${field.name}`,
-            `Khóa ở mức ${displayVal} (${currentEntity.name})`,
+            `Khóa ở mức ${displayVal} (${currentEntity.name})${
+              autoTurnedOn ? " · Đã tự bật Auto-Keep" : ""
+            }`,
             "success"
           );
         } else {
+          const autoTurnedOn = ensureAutoKeepEnabledOnFreeze();
           const id = `${saveGuid}::${category}::${currentEntity.uid}::${field.path}::${field.name}`;
           const rule: FreezeRule = {
             id,
@@ -628,9 +651,11 @@ export function useFreezeEngine(
           next = [rule, ...freezesRef.current.filter((r) => r.id !== id)];
           d.pushToast(
             `Đã đóng băng: ${field.name}`,
-            rule.allowIncreaseOnly
-              ? `Chỉ chặn giảm dưới ${rule.displayValue}, vẫn cho phép tăng (${currentEntity.name})`
-              : `Khóa ở mức ${rule.displayValue} (${currentEntity.name})`,
+            `${
+              rule.allowIncreaseOnly
+                ? `Chỉ chặn giảm dưới ${rule.displayValue}, vẫn cho phép tăng (${currentEntity.name})`
+                : `Khóa ở mức ${rule.displayValue} (${currentEntity.name})`
+            }${autoTurnedOn ? " · Đã tự bật Auto-Keep" : ""}`,
             "success"
           );
         }
@@ -643,15 +668,118 @@ export function useFreezeEngine(
     []
   );
 
+  /**
+   * Freeze (or unfreeze) a whole group of fields of the current entity at once,
+   * with a single toast and a single persist.
+   */
+  const handleSetFreezeFields = useCallback(
+    async (items: { field: FieldItem; value: string }[], freeze: boolean) => {
+      const d = depsRef.current;
+      const currentEntity = d.entityRef.current;
+      if (!currentEntity || items.length === 0) return;
+
+      await d.hydrationPromiseRef.current;
+
+      const saveGuid = d.getActiveSaveGuid();
+      const currencySym = d.getActiveCurrencySymbol();
+      const category = getEntityCategory(currentEntity);
+      const matches = (r: FreezeRule, field: FieldItem) =>
+        r.saveGuid === saveGuid &&
+        r.entityUid === currentEntity.uid &&
+        r.entityKind === currentEntity.kind &&
+        r.fieldPath === field.path &&
+        r.fieldName === field.name;
+
+      let next = freezesRef.current;
+      let changed = 0;
+
+      if (!freeze) {
+        next = next.filter((r) => {
+          const hit = items.some(({ field }) => matches(r, field));
+          if (hit) changed++;
+          return !hit;
+        });
+      } else {
+        const created: FreezeRule[] = [];
+        for (const { field, value } of items) {
+          const sanitized = sanitizeOutgoingFieldValue(field, (value ?? "").trim());
+          if (!sanitized.ok) continue;
+          const targetVal = sanitized.value;
+          const displayVal = formatFieldDisplay(field, targetVal, currencySym);
+          const existing = next.find((r) => matches(r, field));
+          if (existing) {
+            if (existing.enabled) continue;
+            next = next.map((r) =>
+              r === existing
+                ? { ...r, targetValue: targetVal, displayValue: displayVal, enabled: true }
+                : r
+            );
+            changed++;
+            continue;
+          }
+          const id = `${saveGuid}::${category}::${currentEntity.uid}::${field.path}::${field.name}`;
+          const rule: FreezeRule = {
+            id,
+            saveGuid,
+            entityCategory: category,
+            entityKind: currentEntity.kind,
+            entityUid: currentEntity.uid,
+            entityRefKey: currentEntity.refKey,
+            entityName: currentEntity.name,
+            fieldPath: field.path,
+            fieldName: field.name,
+            fieldKind: field.kind,
+            targetValue: targetVal,
+            displayValue: displayVal,
+            enabled: true,
+            createdAt: new Date().toISOString(),
+          };
+          rule.allowIncreaseOnly = canAllowIncreaseOnlyRule(rule);
+          created.push(rule);
+          changed++;
+        }
+        const createdIds = new Set(created.map((r) => r.id));
+        next = [...created, ...next.filter((r) => !createdIds.has(r.id))];
+      }
+
+      if (changed === 0) return;
+      const autoTurnedOn = freeze ? ensureAutoKeepEnabledOnFreeze() : false;
+      freezesRef.current = next;
+      setFreezes(next);
+      await desktopApi.saveFreezes(next).catch(() => {});
+      d.pushToast(
+        freeze ? `Đã đóng băng ${changed} chỉ số` : `Đã bỏ đóng băng ${changed} chỉ số`,
+        freeze
+          ? `${currentEntity.name} — chặn giảm, vẫn cho phép tăng${
+              autoTurnedOn ? " · Đã tự bật Auto-Keep" : ""
+            }`
+          : currentEntity.name,
+        freeze ? "success" : "info"
+      );
+    },
+    []
+  );
+
   const handleToggleFreezeRule = useCallback(async (id: string) => {
-    await depsRef.current.hydrationPromiseRef.current;
+    const d = depsRef.current;
+    await d.hydrationPromiseRef.current;
+    const prev = freezesRef.current.find((r) => r.id === id);
+    const turningOn = Boolean(prev && !prev.enabled);
     const next = freezesRef.current.map((r) =>
       r.id === id ? { ...r, enabled: !r.enabled } : r
     );
+    const autoTurnedOn = turningOn ? ensureAutoKeepEnabledOnFreeze() : false;
     freezesRef.current = next;
     setFreezes(next);
     await desktopApi.saveFreezes(next).catch(() => {});
-  }, []);
+    if (autoTurnedOn) {
+      d.pushToast(
+        "Đã tự bật Auto-Keep",
+        "Hệ thống sẽ tự động kiểm tra và giữ nguyên các chỉ số đang đóng băng.",
+        "info"
+      );
+    }
+  }, [ensureAutoKeepEnabledOnFreeze]);
 
   const handleToggleFreezeAllowIncrease = useCallback(
     async (ruleId: string) => {
@@ -965,6 +1093,7 @@ export function useFreezeEngine(
         return;
       }
 
+      const autoTurnedOn = ensureAutoKeepEnabledOnFreeze();
       const incomingIds = new Set(createdRules.map((r) => r.id));
       const next = [
         ...createdRules,
@@ -975,14 +1104,20 @@ export function useFreezeEngine(
       await desktopApi.saveFreezes(next).catch(() => {});
       d.pushToast(
         `Đã thêm ${createdRules.length} quy tắc đóng băng thông minh`,
-        "Bật Auto-Keep hoặc bấm 'Áp dụng ngay' để duy trì tự động.",
+        autoTurnedOn
+          ? "Đã tự động bật Auto-Keep để duy trì chỉ số liên tục."
+          : "Auto-Keep sẽ tự động giữ nguyên các chỉ số này khi qua ngày trong FM27.",
         "success"
       );
     },
     []
   );
 
-  const handleEnforceFreezes = useCallback(async (silent = false) => {
+  const handleEnforceFreezes = useCallback(
+    async (
+      silent = false,
+      filterEntity?: { kind: EntityKind; uid: number }
+    ) => {
     const d = depsRef.current;
     if (!d.statusRef.current?.ready) {
       if (!silent) {
@@ -994,14 +1129,32 @@ export function useFreezeEngine(
       }
       return;
     }
-    if (enforcingRef.current) return;
+    if (enforcingRef.current) {
+      if (!silent) {
+        d.pushToast(
+          "Đang kiểm tra đóng băng",
+          "Lượt Auto-Keep nền đang chạy — vui lòng chờ giây lát.",
+          "info"
+        );
+      }
+      return;
+    }
 
     await d.hydrationPromiseRef.current;
     const startSaveGuid = d.getActiveSaveGuid();
 
     await d.runExclusiveBridgeJob(async () => {
       const live = depsRef.current;
-      if (enforcingRef.current) return;
+      if (enforcingRef.current) {
+      if (!silent) {
+        d.pushToast(
+          "Đang kiểm tra đóng băng",
+          "Lượt Auto-Keep nền đang chạy — vui lòng chờ giây lát.",
+          "info"
+        );
+      }
+      return;
+    }
       if (!live.statusRef.current?.ready) {
         if (!silent) {
           live.pushToast(
@@ -1023,10 +1176,38 @@ export function useFreezeEngine(
         return;
       }
 
-      const enabledRules = freezesRef.current.filter(
-        (r) =>
-          r.enabled && (startSaveGuid === 0 || r.saveGuid === startSaveGuid)
-      );
+      // Collect any fields with unsaved local drafts on the open entity so silent Auto-Keep
+      // skips ONLY those exact fields instead of stalling globally on unrelated edits.
+      const dirtyOpenKeys = new Set<string>();
+      const openEntAtStart = live.entityRef.current;
+      if (silent && openEntAtStart && Object.keys(live.draftsRef.current).length > 0) {
+        for (const f of openEntAtStart.fields) {
+          const dv = live.draftsRef.current[f.id];
+          if (dv !== undefined && dv !== f.value) {
+            dirtyOpenKeys.add(
+              `${openEntAtStart.kind}::${openEntAtStart.uid}::${f.path.toLowerCase()}::${f.name.toLowerCase()}`
+            );
+          }
+        }
+      }
+
+      const enabledRules = freezesRef.current.filter((r) => {
+        if (!r.enabled) return false;
+        const saveMatches =
+          startSaveGuid === 0 ? r.saveGuid === 0 : r.saveGuid === startSaveGuid;
+        if (!saveMatches) return false;
+        if (
+          filterEntity &&
+          (r.entityKind !== filterEntity.kind || r.entityUid !== filterEntity.uid)
+        ) {
+          return false;
+        }
+        if (dirtyOpenKeys.size > 0) {
+          const rKey = `${r.entityKind}::${r.entityUid}::${r.fieldPath.toLowerCase()}::${r.fieldName.toLowerCase()}`;
+          if (dirtyOpenKeys.has(rKey)) return false;
+        }
+        return true;
+      });
 
       if (enabledRules.length === 0) {
         if (!silent) {
@@ -1084,16 +1265,17 @@ export function useFreezeEngine(
             setEnforceProgress({
               current: 1,
               total: Math.max(1, ramCandidateRules.length),
-              label: `Xác minh RAM trực tiếp (${ramCandidateRules.length} quy tắc)...`,
+              label: `Xác minh trực tiếp trong game (${ramCandidateRules.length} quy tắc)...`,
             });
 
             const modeByRuleId = new Map<
               string,
               ReturnType<typeof resolveFreezeRamBatchMode>
             >();
+            const supportsExact = bridgeHasRamEnforceExact();
             const ramEdits: RamDirectBatchEdit[] = ramCandidateRules.map((r) => {
               const isInverse = isInverseFreezeField(r);
-              const mode = resolveFreezeRamBatchMode(r, isInverse);
+              const mode = resolveFreezeRamBatchMode(r, isInverse, supportsExact);
               modeByRuleId.set(r.id, mode);
               const sectionGroup =
                 r.entityCategory === "staff"
@@ -1164,11 +1346,16 @@ export function useFreezeEngine(
                     result.previousValue !== ""
                       ? result.previousValue
                       : finalVal;
-                  driftedFixedCount += 1;
                   verifiedRules += 1;
                   if (postRamActiveIds.has(rule.id)) {
                     enforcedTimestamps.set(rule.id, ramNow);
                   }
+                  // On older Bridges lacking enforce_exact, hard-lock "set" writes even when unchanged;
+                  // skip counting no-op rewrites as drifted so Auto-Keep never spams false toasts.
+                  if (prevVal.trim() === finalVal.trim()) {
+                    continue;
+                  }
+                  driftedFixedCount += 1;
                   openMutations.push({
                     uid: rule.entityUid,
                     refKey: rule.entityRefKey,
@@ -1212,15 +1399,47 @@ export function useFreezeEngine(
                   verifiedRules += 1;
                   enforcedTimestamps.set(rule.id, ramNow);
 
+                  const liveValStr =
+                    result.value !== undefined && result.value !== ""
+                      ? result.value
+                      : result.previousValue;
+
+                  // Reconcile open EntityEditor whenever live RAM differs from its displayed value
+                  // (prevents false drift alerts after growth floor-raises or stale UI state).
+                  const openEntNow = live.entityRef.current;
+                  if (
+                    liveValStr !== undefined &&
+                    liveValStr.trim() !== "" &&
+                    openEntNow &&
+                    openEntNow.kind === rule.entityKind &&
+                    openEntNow.uid === rule.entityUid
+                  ) {
+                    const openField = findMatchingLiveField(
+                      openEntNow.fields,
+                      rule.fieldPath,
+                      rule.fieldName
+                    );
+                    if (
+                      openField &&
+                      normalizeComparableValue(openField, openField.value) !==
+                        normalizeComparableValue(openField, liveValStr)
+                    ) {
+                      openMutations.push({
+                        uid: rule.entityUid,
+                        refKey: rule.entityRefKey,
+                        fieldPath: rule.fieldPath,
+                        fieldName: rule.fieldName,
+                        value: liveValStr,
+                        displayValue: result.displayValue,
+                      });
+                    }
+                  }
+
                   // Preserve allowIncreaseOnly growth-floor raising when live RAM > locked target
                   if (
                     modeByRuleId.get(rule.id) === "enforce_min" &&
                     !isInverseFreezeField(rule)
                   ) {
-                    const liveValStr =
-                      result.value !== undefined && result.value !== ""
-                        ? result.value
-                        : result.previousValue;
                     if (liveValStr !== undefined && liveValStr.trim() !== "") {
                       const liveNum = Number(liveValStr.trim());
                       const targetNum = Number(
@@ -1369,9 +1588,11 @@ export function useFreezeEngine(
             }
 
             // ALWAYS read live FM27 RAM (never skip fetch using stale React state!)
+            // Use sections="all" so PlayerAttributeSections, ClubContractSections & pure-staff
+            // StaffDetailsSections are all loaded cleanly during native fallback.
             const liveEntity = await bridgeApi.loadEntity({
               ...params,
-              sections: "details",
+              sections: "all",
             });
             live.markBackgroundBridgeEntityLoad(liveEntity);
 
@@ -1567,13 +1788,16 @@ export function useFreezeEngine(
               await live.recordVaultEdits(liveEntity, enforcedVaultEdits);
             }
 
-            // Sync open Editor cleanly (Fix [M6]: defer via editorScopeDirtyRef if instantTimers active!)
+            // Sync open Editor cleanly (Fix [M6]: defer via editorScopeDirtyRef if instant edits active!)
             if (
               live.entityRef.current &&
               live.entityRef.current.uid === group.entityUid &&
               live.entityRef.current.kind === group.entityKind
             ) {
-              if (Object.keys(live.instantTimersRef.current).length > 0) {
+              if (
+                Object.keys(live.instantTimersRef.current).length > 0 ||
+                live.isInstantEditBusy?.()
+              ) {
                 live.editorScopeDirtyRef.current = true;
               } else {
                 const nextFields = liveEntity.fields.map(
@@ -1638,7 +1862,7 @@ export function useFreezeEngine(
           } else {
             live.pushToast(
               `Đã khóa lại ${driftedFixedCount} chỉ số bị trôi`,
-              `Đã xác minh ${verifiedRules} quy tắc trực tiếp từ RAM FM27${raisedNote}.`,
+              `Đã xác minh ${verifiedRules} quy tắc trực tiếp từ game FM27${raisedNote}.`,
               "success"
             );
           }
@@ -1650,7 +1874,7 @@ export function useFreezeEngine(
           if (!silent) {
             live.pushToast(
               `Đã nâng sàn ${raisedFloorCount} chỉ số tăng tự nhiên`,
-              `Giữ nguyên đà phát triển và xác minh ${verifiedRules} quy tắc từ RAM FM27.`,
+              `Giữ nguyên đà phát triển và xác minh ${verifiedRules} quy tắc từ game FM27.`,
               "success"
             );
           }
@@ -1674,7 +1898,7 @@ export function useFreezeEngine(
           if (verifiedRules > 0) {
             live.pushToast(
               "Tất cả chỉ số đóng băng đều đang đúng giá trị",
-              `Đã xác minh trực tiếp ${verifiedRules} quy tắc từ RAM FM27.`,
+              `Đã xác minh trực tiếp ${verifiedRules} quy tắc từ game FM27.`,
               "info"
             );
           } else {
@@ -1727,7 +1951,7 @@ export function useFreezeEngine(
 
   // Refresh live match status when opening Freeze view with Auto-Freeze active
   useEffect(() => {
-    if (tab !== "freeze" || !freezeAutoEnabled || !isReady) return;
+    if (tab !== "vault" || !freezeAutoEnabled || !isReady) return;
     let active = true;
     bridgeApi
       .getLiveMatch()
@@ -1762,6 +1986,49 @@ export function useFreezeEngine(
     ]
   );
 
+  // Match-exit recovery: when Auto-Keep pauses because FM27 entered a live match,
+  // poll /api/live-match periodically (and on gameDate tick) so Auto-Keep resumes automatically once the match ends!
+  useEffect(() => {
+    if (
+      !freezeAutoEnabled ||
+      activeFreezeCount === 0 ||
+      !isReady ||
+      readOnlyMode ||
+      status?.ramTurbo?.circuitOpen ||
+      !inMatch
+    ) {
+      return;
+    }
+    let cancelled = false;
+    const probeMatchExit = () => {
+      void bridgeApi
+        .getLiveMatch()
+        .then((res) => {
+          if (cancelled || !res?.ok) return;
+          if (!res.inMatch && inMatchRef.current) {
+            inMatchRef.current = false;
+            setInMatch(false);
+          }
+        })
+        .catch(() => {});
+    };
+    const initial = setTimeout(probeMatchExit, 3000);
+    const poll = setInterval(probeMatchExit, 10000);
+    return () => {
+      cancelled = true;
+      clearTimeout(initial);
+      clearInterval(poll);
+    };
+  }, [
+    freezeAutoEnabled,
+    activeFreezeCount,
+    isReady,
+    readOnlyMode,
+    status?.ramTurbo?.circuitOpen,
+    status?.gameDate,
+    inMatch,
+  ]);
+
   // Auto-Enforce Interval Timer (strictly skips when user is editing, busy, or safety-paused)
   useEffect(() => {
     if (
@@ -1772,27 +2039,30 @@ export function useFreezeEngine(
     ) {
       return;
     }
+    let cancelled = false;
     const ms = Math.max(5, freezeIntervalSec) * 1000;
-    const timer = setInterval(() => {
-      const d = depsRef.current;
-      if (
-        !d.statusRef.current?.ready ||
-        d.readOnlyModeRef.current ||
-        d.statusRef.current?.ramTurbo?.circuitOpen ||
-        d.statusRef.current?.inMatch ||
-        inMatchRef.current ||
-        enforcingRef.current ||
-        d.applyingRef.current ||
-        d.massEditingRef.current ||
-        d.restoringRef.current ||
-        d.loadingEntityRef.current ||
-        Object.keys(d.draftsRef.current).length > 0 ||
-        Object.keys(d.instantTimersRef.current).length > 0
-      ) {
-        return;
-      }
+    const isBlockedNow = (d: UseFreezeEngineDeps) =>
+      cancelled ||
+      !freezeAutoEnabledRef.current ||
+      !d.statusRef.current?.ready ||
+      d.readOnlyModeRef.current ||
+      Boolean(d.statusRef.current?.ramTurbo?.circuitOpen) ||
+      Boolean(d.statusRef.current?.inMatch) ||
+      Boolean(d.statusRef.current?.autoSim?.running) ||
+      inMatchRef.current ||
+      enforcingRef.current ||
+      d.applyingRef.current ||
+      d.massEditingRef.current ||
+      d.restoringRef.current ||
+      d.loadingEntityRef.current ||
+      Object.keys(d.instantTimersRef.current).length > 0 ||
+      Boolean(d.isInstantEditBusy?.());
+
+    const runSafeAutoCheck = () => {
+      if (isBlockedNow(depsRef.current)) return;
       void (async () => {
         const liveMatch = await bridgeApi.getLiveMatch().catch(() => null);
+        if (cancelled) return;
         if (liveMatch?.ok && liveMatch.inMatch) {
           inMatchRef.current = true;
           setInMatch(true);
@@ -1802,24 +2072,28 @@ export function useFreezeEngine(
           inMatchRef.current = false;
           setInMatch(false);
         }
-        const latest = depsRef.current;
-        if (
-          latest.readOnlyModeRef.current ||
-          !latest.statusRef.current?.ready ||
-          latest.statusRef.current?.ramTurbo?.circuitOpen
-        ) {
-          return;
-        }
+        // Re-check every guard after the async round-trip to avoid TOCTOU races with user edits
+        if (isBlockedNow(depsRef.current)) return;
         void handleEnforceFreezes(true);
       })();
-    }, ms);
-    return () => clearInterval(timer);
+    };
+
+    // Immediate debounced verification on connect / Auto-Keep activation / in-game date advance
+    const immediateTimer = setTimeout(runSafeAutoCheck, 850);
+    const timer = setInterval(runSafeAutoCheck, ms);
+    return () => {
+      cancelled = true;
+      clearTimeout(immediateTimer);
+      clearInterval(timer);
+    };
   }, [
     freezeAutoEnabled,
     freezeIntervalSec,
     activeFreezeCount,
     isReady,
     autoFreezePause.paused,
+    status?.gameDate,
+    currentSaveGuid,
     handleEnforceFreezes,
   ]);
 
@@ -1846,6 +2120,7 @@ export function useFreezeEngine(
     syncFreezeRulesForCommittedEdits,
     pauseFreezeRulesForRestoredRecords,
     handleToggleFreezeField,
+    handleSetFreezeFields,
     handleUpdateFreezeTarget,
     handleToggleFreezeRule,
     handleToggleFreezeAllowIncrease,

@@ -4,10 +4,12 @@ import {
   FastForward,
   HeartPulse,
   Loader2,
+  Lock,
   Maximize2,
   RefreshCw,
   Save,
   ShieldCheck,
+  SkipForward,
   Sparkles,
   WifiOff,
   Zap,
@@ -22,6 +24,7 @@ export interface MatchdayHudProps {
   status: StatusResponse | null;
   squad: SquadPlayer[];
   connected: boolean;
+  readOnlyMode?: boolean;
   dark: boolean;
   onExitHud: () => void;
   onRefresh: () => void;
@@ -35,10 +38,17 @@ export interface MatchdayHudProps {
     label: string,
     target: string
   ) => Promise<void>;
+  onSimContinue?: () => Promise<void>;
+  onSimInstantResult?: () => Promise<void>;
   onHealPlayer: (player: SquadPlayer) => Promise<void>;
   onMaxFitnessPlayer: (player: SquadPlayer) => Promise<void>;
   onOpenPlayerFull: (player: SquadPlayer) => void;
   onFetchLiveMatch?: () => Promise<LiveMatchResponse | null>;
+  onToast?: (
+    title: string,
+    detail?: string,
+    tone?: "success" | "error" | "info" | "warning"
+  ) => void;
   renderAvatar?: (
     uid: number,
     name: string,
@@ -77,15 +87,19 @@ export function MatchdayHud({
   status,
   squad,
   connected,
+  readOnlyMode = false,
   dark,
   onExitHud,
   onRefresh,
   onRunQuickAction,
   onRunEvent,
+  onSimContinue,
+  onSimInstantResult,
   onHealPlayer,
   onMaxFitnessPlayer,
   onOpenPlayerFull,
   onFetchLiveMatch,
+  onToast,
   renderAvatar,
 }: MatchdayHudProps) {
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -117,14 +131,14 @@ export function MatchdayHud({
   }, []);
 
   useEffect(() => {
-    if (!connected && armedInstant) {
+    if ((!connected || readOnlyMode) && armedInstant) {
       setArmedInstant(false);
       if (armedTimerRef.current !== null) {
         window.clearTimeout(armedTimerRef.current);
         armedTimerRef.current = null;
       }
     }
-  }, [connected, armedInstant]);
+  }, [connected, readOnlyMode, armedInstant]);
 
   useEffect(() => {
     if (!armedInstant) return;
@@ -152,7 +166,7 @@ export function MatchdayHud({
   };
 
   const runControl = async (key: string, fn: () => Promise<void>) => {
-    if (!connected || busyKey !== null) return;
+    if (!connected || readOnlyMode || busyKey !== null) return;
     disarmInstant();
     setBusyKey(key);
     try {
@@ -165,7 +179,7 @@ export function MatchdayHud({
   };
 
   const handleInstantResultClick = () => {
-    if (!connected || busyKey !== null) return;
+    if (!connected || readOnlyMode || busyKey !== null) return;
     if (!armedInstant) {
       setArmedInstant(true);
       if (armedTimerRef.current !== null) {
@@ -181,11 +195,13 @@ export function MatchdayHud({
     }
 
     void runControl("instant-result", () =>
-      onRunEvent(
-        "EventFmxRequestInstantResult",
-        "Đấu nhanh — Instant Result",
-        "game"
-      )
+      onSimInstantResult
+        ? onSimInstantResult()
+        : onRunEvent(
+            "EventFmxRequestInstantResult",
+            "Đấu nhanh — Instant Result",
+            "game"
+          )
     );
   };
 
@@ -206,7 +222,7 @@ export function MatchdayHud({
     player: SquadPlayer,
     kind: "heal" | "fit"
   ) => {
-    if (!connected || playerBusyRef.current[player.refKey]) return;
+    if (!connected || readOnlyMode || playerBusyRef.current[player.refKey]) return;
     if (kind === "fit" && fitnessBusyRef.current) return;
     playerBusyRef.current[player.refKey] = true;
     if (kind === "fit") {
@@ -316,6 +332,19 @@ export function MatchdayHud({
               <span className="text-[9px] font-extrabold tracking-wider uppercase px-1.5 py-0.5 rounded-md bg-accent-soft text-accent shrink-0 leading-none">
                 HUD
               </span>
+              {readOnlyMode && (
+                <span
+                  title="Chế độ Chỉ Đọc đang bật — mọi lệnh ghi bị khóa an toàn"
+                  className={`inline-flex items-center gap-0.5 text-[9px] font-extrabold px-1.5 py-0.5 rounded-md shrink-0 leading-none ${
+                    dark
+                      ? "bg-amber-500/20 text-amber-300"
+                      : "bg-amber-500/18 text-amber-800"
+                  }`}
+                >
+                  <Lock className="w-2.5 h-2.5" />
+                  <span>Chỉ đọc</span>
+                </span>
+              )}
               <span className="text-[12px] font-bold ink-primary truncate leading-tight">
                 {status?.club?.name || "FM27"}
               </span>
@@ -362,7 +391,7 @@ export function MatchdayHud({
         {/* Button 1: Heal All Injuries */}
         <button
           type="button"
-          disabled={!connected || busyKey !== null}
+          disabled={!connected || readOnlyMode || busyKey !== null}
           onClick={() =>
             void runControl("heal-team", () =>
               onRunQuickAction(
@@ -391,7 +420,7 @@ export function MatchdayHud({
         {/* Button 2: Max Morale */}
         <button
           type="button"
-          disabled={!connected || busyKey !== null}
+          disabled={!connected || readOnlyMode || busyKey !== null}
           onClick={() =>
             void runControl("morale-team", () =>
               onRunQuickAction(
@@ -420,7 +449,7 @@ export function MatchdayHud({
         {/* Button 3: Instant Result (2-click safety confirm) */}
         <button
           type="button"
-          disabled={!connected || busyKey !== null}
+          disabled={!connected || readOnlyMode || busyKey !== null}
           onClick={handleInstantResultClick}
           title={
             armedInstant
@@ -449,28 +478,55 @@ export function MatchdayHud({
           </span>
         </button>
 
-        {/* Button 4: Quick Save */}
-        <button
-          type="button"
-          disabled={!connected || busyKey !== null}
-          onClick={() =>
-            void runControl("quick-save", () =>
-              onRunEvent("EventFmxSaveGame", "Lưu game nhanh", "game")
-            )
-          }
-          className={`rounded-xl px-2.5 py-2 flex items-center gap-1.5 text-left transition-all active:scale-[0.98] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed min-w-0 ${
-            dark
-              ? "bg-violet-500/16 hover:bg-violet-500/24 text-violet-300"
-              : "bg-violet-500/12 hover:bg-violet-500/20 text-violet-700"
-          }`}
-        >
-          {busyKey === "quick-save" ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-          ) : (
-            <Save className="w-3.5 h-3.5 shrink-0" />
-          )}
-          <span className="text-[12px] font-bold truncate leading-none">Lưu nhanh</span>
-        </button>
+        {/* Button 4: Quick Save / Next Date */}
+        <div className="grid grid-cols-2 gap-1.5 min-w-0">
+          <button
+            type="button"
+            disabled={!connected || readOnlyMode || busyKey !== null}
+            onClick={() =>
+              void runControl("next-date", () =>
+                onSimContinue
+                  ? onSimContinue()
+                  : onRunEvent("EventFmxContinueGame", "Qua ngày (Next Date)", "game")
+              )
+            }
+            title="Qua ngày (Continue) trong FM27"
+            className={`rounded-xl px-2 py-2 flex items-center justify-center gap-1 transition-all active:scale-[0.98] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed min-w-0 ${
+              dark
+                ? "bg-emerald-500/18 hover:bg-emerald-500/26 text-emerald-300"
+                : "bg-emerald-500/14 hover:bg-emerald-500/22 text-emerald-700"
+            }`}
+          >
+            {busyKey === "next-date" ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+            ) : (
+              <SkipForward className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span className="text-[11px] font-bold truncate leading-none">Qua ngày</span>
+          </button>
+          <button
+            type="button"
+            disabled={!connected || readOnlyMode || busyKey !== null}
+            onClick={() =>
+              void runControl("quick-save", () =>
+                onRunEvent("EventFmxSaveGame", "Lưu game nhanh", "game")
+              )
+            }
+            title="Lưu game FM27 nhanh"
+            className={`rounded-xl px-2 py-2 flex items-center justify-center gap-1 transition-all active:scale-[0.98] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed min-w-0 ${
+              dark
+                ? "bg-violet-500/16 hover:bg-violet-500/24 text-violet-300"
+                : "bg-violet-500/12 hover:bg-violet-500/20 text-violet-700"
+            }`}
+          >
+            {busyKey === "quick-save" ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+            ) : (
+              <Save className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span className="text-[11px] font-bold truncate leading-none">Lưu</span>
+          </button>
+        </div>
       </section>
 
       {/* 3. Live Matchday Watchlist */}
@@ -540,6 +596,7 @@ export function MatchdayHud({
               gameDate={status?.gameDate}
               squad={squad}
               compact
+              readOnlyMode={readOnlyMode}
               bridgeVersion={status?.version}
               onFetchLiveMatch={onFetchLiveMatch}
               onHealPlayer={async (refKey, name) => {
@@ -562,6 +619,7 @@ export function MatchdayHud({
                 const found = squad.find((p) => p.refKey === refKey);
                 if (found) onOpenPlayerFull(found);
               }}
+              onToast={onToast}
               renderAvatar={renderAvatar}
             />
           ) : !connected ? (
@@ -698,7 +756,7 @@ export function MatchdayHud({
                     {injured && (
                       <button
                         type="button"
-                        disabled={!connected || Boolean(rowBusy)}
+                        disabled={!connected || readOnlyMode || Boolean(rowBusy)}
                         onClick={() => void handlePlayerAction(p, "heal")}
                         title="Chữa chấn thương ngay"
                         className={`rounded-lg px-2 py-1 text-[10px] font-bold inline-flex items-center gap-1 transition-all active:scale-95 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
@@ -720,6 +778,7 @@ export function MatchdayHud({
                       type="button"
                       disabled={
                         !connected ||
+                        readOnlyMode ||
                         Boolean(rowBusy) ||
                         fitnessBusyKey !== null
                       }

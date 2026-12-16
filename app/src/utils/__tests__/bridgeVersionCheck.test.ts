@@ -53,16 +53,16 @@ describe("bridgeVersionCheck — Semver parsing, comparison & live drift detecti
   });
 
   describe("evaluateBridgeVersionDrift", () => {
-    it("returns 'ok' on exact version match with all required v7.1.0 capabilities", () => {
+    it("returns 'ok' on exact version match with all required v7.3.0 capabilities", () => {
       const res = evaluateBridgeVersionDrift({
         connected: true,
-        bridgeVersion: "7.2.0",
+        bridgeVersion: "7.3.0",
         capabilities: [...REQUIRED_V710_CAPABILITIES, "ram_turbo"],
       });
 
       expect(res.status).toBe("ok");
       expect(res.isOutdated).toBe(false);
-      expect(res.bridgeVersion).toBe("7.2.0");
+      expect(res.bridgeVersion).toBe("7.3.0");
       expect(res.expectedVersion).toBe(EXPECTED_BRIDGE_VERSION);
       expect(res.missingCapabilities).toEqual([]);
       expect(res.deployCommand).toBe(BRIDGE_DEPLOY_COMMAND);
@@ -71,12 +71,12 @@ describe("bridgeVersionCheck — Semver parsing, comparison & live drift detecti
     it("returns 'ok' on exact version match when capabilities list is omitted", () => {
       const res = evaluateBridgeVersionDrift({
         connected: true,
-        bridgeVersion: "v7.2.0",
+        bridgeVersion: "v7.3.0",
       });
 
       expect(res.status).toBe("ok");
       expect(res.isOutdated).toBe(false);
-      expect(res.bridgeVersion).toBe("7.2.0");
+      expect(res.bridgeVersion).toBe("7.3.0");
       expect(res.missingCapabilities).toEqual([]);
     });
 
@@ -99,12 +99,11 @@ describe("bridgeVersionCheck — Semver parsing, comparison & live drift detecti
       });
       expect(outdatedMinor.status).toBe("outdated");
       expect(outdatedMinor.isOutdated).toBe(true);
-      expect(outdatedMinor.missingCapabilities).toEqual([
-        "ram_languages",
-        "bulk_add_language",
-        "contextual_db_search",
-        "ram_person_intel",
-      ]);
+      expect(outdatedMinor.missingCapabilities).toEqual(
+        REQUIRED_V710_CAPABILITIES.filter(
+          (c) => c !== "ram_injuries" && c !== "ram_club_finances"
+        )
+      );
 
       const outdatedMajor = evaluateBridgeVersionDrift({
         connected: true,
@@ -117,38 +116,42 @@ describe("bridgeVersionCheck — Semver parsing, comparison & live drift detecti
         ...REQUIRED_V710_CAPABILITIES,
       ]);
       expect(outdatedMajor.message).toContain("v6.3.3");
-      expect(outdatedMajor.message).toContain("v7.2.0");
+      expect(outdatedMajor.message).toContain("v7.3.0");
       expect(outdatedMajor.deployCommand).toBe(BRIDGE_DEPLOY_COMMAND);
     });
 
-    it("flags 'outdated' when Bridge reports 7.2.0 but is missing required v7.1.0 capabilities", () => {
+    it("flags 'outdated' when Bridge reports 7.3.0 but is missing required capabilities", () => {
       const res = evaluateBridgeVersionDrift({
         connected: true,
-        bridgeVersion: "7.2.0",
+        bridgeVersion: "7.3.0",
         capabilities: ["ram_injuries", "ram_club_finances", "ram_person_intel"],
       });
 
       expect(res.status).toBe("outdated");
       expect(res.isOutdated).toBe(true);
-      expect(res.missingCapabilities).toEqual([
-        "ram_languages",
-        "bulk_add_language",
-        "contextual_db_search",
-      ]);
+      expect(res.missingCapabilities).toEqual(
+        REQUIRED_V710_CAPABILITIES.filter(
+          (c) =>
+            c !== "ram_injuries" &&
+            c !== "ram_club_finances" &&
+            c !== "ram_person_intel"
+        )
+      );
       expect(res.message).toContain("ram_languages");
+      expect(res.message).toContain("match_maps_pro");
       expect(res.message).toContain("build.ps1 -Deploy");
     });
 
     it("returns 'ahead' when live Bridge version is newer than expected version", () => {
       const res = evaluateBridgeVersionDrift({
         connected: true,
-        bridgeVersion: "7.3.0",
+        bridgeVersion: "7.4.0",
         capabilities: [...REQUIRED_V710_CAPABILITIES],
       });
 
       expect(res.status).toBe("ahead");
       expect(res.isOutdated).toBe(false);
-      expect(res.bridgeVersion).toBe("7.3.0");
+      expect(res.bridgeVersion).toBe("7.4.0");
       expect(res.missingCapabilities).toEqual([]);
     });
 

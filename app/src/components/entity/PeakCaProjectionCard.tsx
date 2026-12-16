@@ -704,7 +704,7 @@ export const PeakCaProjectionCard: React.FC<PeakCaProjectionCardProps> = ({
           ))}
           {!extended.personality && !extended.player && (
             <span
-              title="Sử dụng giá trị mặc định cho chỉ số ẩn vì chưa có dữ liệu Intel RAM."
+              title="Sử dụng giá trị mặc định cho chỉ số ẩn vì chưa có dữ liệu Thông tin chi tiết."
               className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium surface-well ink-muted"
             >
               <Award className="w-2.5 h-2.5 shrink-0" />

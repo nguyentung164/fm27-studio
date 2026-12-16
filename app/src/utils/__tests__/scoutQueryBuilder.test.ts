@@ -303,4 +303,117 @@ describe("scoutQueryBuilder — evaluateScoutQueryGroup logic & fields", () => {
       )
     ).toBe(false);
   });
+
+  it("handles FM composite slash positions, Vietnamese positions, eq/neq on position, and avoids substring false positives", () => {
+    // Composite slash positions
+    expect(
+      evaluateScoutQueryGroup(makePlayer({ position: "D/WB (L)" }), {
+        logic: "AND",
+        rules: [{ id: "p1", field: "position", op: "contains", value: "DL" }],
+      })
+    ).toBe(true);
+    expect(
+      evaluateScoutQueryGroup(makePlayer({ position: "D/WB/M (R)" }), {
+        logic: "AND",
+        rules: [{ id: "p2", field: "position", op: "contains", value: "RWB" }],
+      })
+    ).toBe(true);
+    expect(
+      evaluateScoutQueryGroup(makePlayer({ position: "M/AM (C)" }), {
+        logic: "AND",
+        rules: [{ id: "p3", field: "position", op: "contains", value: "MC" }],
+      })
+    ).toBe(true);
+    expect(
+      evaluateScoutQueryGroup(makePlayer({ position: "D (C)" }), {
+        logic: "AND",
+        rules: [{ id: "p4", field: "position", op: "contains", value: "D (C)" }],
+      })
+    ).toBe(true);
+
+    // No substring false positives: AM (C) must NOT match MC; AM (L) must NOT match ML; DM must NOT match D/M
+    expect(
+      evaluateScoutQueryGroup(makePlayer({ position: "AM (C)" }), {
+        logic: "AND",
+        rules: [{ id: "fp1", field: "position", op: "contains", value: "MC" }],
+      })
+    ).toBe(false);
+    expect(
+      evaluateScoutQueryGroup(makePlayer({ position: "AM (L)" }), {
+        logic: "AND",
+        rules: [{ id: "fp2", field: "position", op: "contains", value: "ML" }],
+      })
+    ).toBe(false);
+    expect(
+      evaluateScoutQueryGroup(makePlayer({ position: "DM" }), {
+        logic: "AND",
+        rules: [{ id: "fp3", field: "position", op: "contains", value: "D" }],
+      })
+    ).toBe(false);
+
+    // eq & neq use structured token matching ("ST (C)" == "ST", neq "ST" excludes "ST (C)")
+    expect(
+      evaluateScoutQueryGroup(makePlayer({ position: "ST (C)" }), {
+        logic: "AND",
+        rules: [{ id: "eq1", field: "position", op: "eq", value: "ST" }],
+      })
+    ).toBe(true);
+    expect(
+      evaluateScoutQueryGroup(makePlayer({ position: "AM (RL), ST (C)" }), {
+        logic: "AND",
+        rules: [{ id: "eq2", field: "position", op: "eq", value: "ST" }],
+      })
+    ).toBe(false);
+    expect(
+      evaluateScoutQueryGroup(makePlayer({ position: "ST (C)" }), {
+        logic: "AND",
+        rules: [{ id: "neq1", field: "position", op: "neq", value: "ST" }],
+      })
+    ).toBe(false);
+    expect(
+      evaluateScoutQueryGroup(makePlayer({ position: "D (C)" }), {
+        logic: "AND",
+        rules: [{ id: "neq2", field: "position", op: "neq", value: "ST" }],
+      })
+    ).toBe(true);
+
+    // Vietnamese localized positions + space-insensitive nationality ("Việt Nam" <-> "Vietnam")
+    expect(
+      evaluateScoutQueryGroup(
+        makePlayer({ position: "TVTC (TP) / TĐ (G)", nationality: "Vietnam" }),
+        {
+          logic: "AND",
+          rules: [
+            { id: "vn1", field: "position", op: "contains", value: "ST" },
+            { id: "vn2", field: "nationality", op: "eq", value: "Việt Nam" },
+          ],
+        }
+      )
+    ).toBe(true);
+  });
+
+  it("parses FM27 DD/MM/YYYY EndDateShortText in contractMonths rules", () => {
+    const soonDate = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000);
+    const soonDmy = `${soonDate.getUTCDate()}/${soonDate.getUTCMonth() + 1}/${soonDate.getUTCFullYear()}`;
+    const farDate = new Date(Date.now() + 900 * 24 * 60 * 60 * 1000);
+    const farDmy = `${farDate.getUTCDate()}/${farDate.getUTCMonth() + 1}/${farDate.getUTCFullYear()}`;
+
+    const group: ScoutQueryGroup = {
+      logic: "AND",
+      rules: [{ id: "cm_dmy", field: "contractMonths", op: "lte", value: "6" }],
+    };
+
+    expect(
+      evaluateScoutQueryGroup(
+        makePlayer({ contractMonths: undefined, contractExpiry: soonDmy }),
+        group
+      )
+    ).toBe(true);
+    expect(
+      evaluateScoutQueryGroup(
+        makePlayer({ contractMonths: undefined, contractExpiry: farDmy }),
+        group
+      )
+    ).toBe(false);
+  });
 });

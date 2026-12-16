@@ -286,7 +286,14 @@ namespace FM27StudioBridge
                 return true;
             }
 
-            // Guard against any CLR proxy ToString() namespace dump (no whitespace, starts with engine namespace)
+            // Guard against any CLR proxy ToString() namespace dump (no whitespace, starts with engine/collection namespace)
+            if (t.StartsWith("System.Collections.Generic.List", StringComparison.Ordinal)
+                || t.StartsWith("System.Collections.", StringComparison.Ordinal)
+                || t.StartsWith("Il2CppSystem.Collections.", StringComparison.Ordinal))
+            {
+                return true;
+            }
+
             if (t.IndexOf(' ') < 0
                 && (t.StartsWith("SI.Bindable.", StringComparison.Ordinal)
                     || t.StartsWith("SI.Core.", StringComparison.Ordinal)

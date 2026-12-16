@@ -14,10 +14,12 @@ namespace FM27StudioBridge
     {
         /// <summary>
         /// Read-only binding probe used to discover FM27 UI binding paths.
-        /// GET /api/diag/bind?path=game.X[&index=N][&props=A,B.C]
+        /// GET /api/diag/bind?path=game.X[&index=N][&props=A,B.C][&ctx=1]
+        /// ctx=1 binds with the [human, team, club] sibling contexts many screens need.
         /// </summary>
-        private void HandleDiagBind(string path, string indexText, string propsText, Action<string> onDone)
+        private void HandleDiagBind(string path, string indexText, string propsText, Action<string> onDone, string ctxText = null, string xctxText = null)
         {
+            bool withCtx = (ctxText ?? "").Trim() == "1";
             void fail(string error) => onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(error)}}}");
             if (string.IsNullOrWhiteSpace(path)) { fail("path is required"); return; }
             if (!EnsureSubsystems(out var err)) { fail(err); return; }
@@ -64,7 +66,7 @@ namespace FM27StudioBridge
                     }
                     if (target == null) { fail("target is null"); return; }
 
-                    BindObjProps(target, props, 900, false, (vals, __) =>
+                    void emit(Dictionary<string, TypedValue> vals)
                     {
                         try
                         {
@@ -72,12 +74,33 @@ namespace FM27StudioBridge
                             foreach (var p in props)
                             {
                                 if (sb.Length > 0) sb.Append(',');
-                                sb.Append(MiniJson.Esc(p)).Append(':').Append(DescribeTypedValue(vals.GetValueOrDefault(p)));
+                                var v = vals.GetValueOrDefault(p);
+                                bool isDyn = false;
+                                try { isDyn = v?.Get()?.TryCast<DynamicReference>() != null; } catch { }
+                                sb.Append(MiniJson.Esc(p)).Append(':').Append(isDyn ? DescribeDynamicTree(v, 0) : DescribeTypedValue(v));
                             }
-                            onDone($"{{\"ok\":true,\"path\":{MiniJson.Esc(path)},\"value\":{rootJson},\"props\":{{{sb}}}}}");
+                            string ptr = "0x" + target.Pointer.ToInt64().ToString("X", CultureInfo.InvariantCulture);
+                            onDone($"{{\"ok\":true,\"path\":{MiniJson.Esc(path)},\"ctx\":{(withCtx ? "true" : "false")},\"ptr\":{MiniJson.Esc(ptr)},\"value\":{rootJson},\"props\":{{{sb}}}}}");
                         }
                         catch (Exception ex) { fail(ex.Message); }
-                    });
+                    }
+                    Dictionary<string, TypedValue> xctx = null;
+                    // xctx=Name:true;Other:3  (bool or number extra contexts, keyed by context name)
+                    foreach (var part in (xctxText ?? "").Split(';'))
+                    {
+                        int c = part.IndexOf(':');
+                        if (c <= 0) continue;
+                        string k = part.Substring(0, c).Trim();
+                        string v = part.Substring(c + 1).Trim();
+                        xctx ??= new Dictionary<string, TypedValue>();
+                        if (bool.TryParse(v, out bool bv)) xctx[k] = TypedValue.Create(bv);
+                        else if (int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out int iv)) xctx[k] = TypedValue.Create(iv);
+                    }
+                    if (withCtx || xctx != null)
+                        EnsureContextRefsThen(() =>
+                            BindObjPropsWithContextCore(target, props, 1200, false, _cachedMgrRef, _cachedTeamRef, _cachedClubRef, xctx, null, SettleDebounceMs, (vals, _, __) => emit(vals)));
+                    else
+                        BindObjProps(target, props, 900, false, (vals, __) => emit(vals));
                 }
                 catch (Exception ex) { fail(ex.Message); }
             });

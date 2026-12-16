@@ -21,6 +21,7 @@ export interface UseLiveAlertsParams {
   currencySymbol?: string;
   squad: SquadPlayer[];
   devSnapshots?: DevSnapshot[];
+  pauseAutoScan?: boolean;
 }
 
 export interface UseLiveAlertsResult {
@@ -50,6 +51,7 @@ export function useLiveAlerts({
   currencySymbol = "£",
   squad,
   devSnapshots,
+  pauseAutoScan = false,
 }: UseLiveAlertsParams): UseLiveAlertsResult {
   const [prefs, setPrefs] = useState<LiveAlertPrefs>(() =>
     sanitizeLiveAlertPrefs(DEFAULT_LIVE_ALERT_PREFS)
@@ -176,6 +178,7 @@ export function useLiveAlerts({
     if (
       !connected ||
       !hydrated ||
+      pauseAutoScan ||
       !prefs.enabled ||
       !prefs.categories.release_clause
     ) {
@@ -198,6 +201,7 @@ export function useLiveAlerts({
   }, [
     connected,
     hydrated,
+    pauseAutoScan,
     normalizedSaveGuid,
     normalizedGameDate,
     prefs.enabled,

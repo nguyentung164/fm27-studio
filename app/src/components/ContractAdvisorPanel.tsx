@@ -1,10 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Calculator,
-  Check,
   CheckCircle2,
-  ChevronDown,
   Coins,
   Crown,
   RotateCcw,
@@ -26,6 +24,7 @@ import {
 import { formatWageByPeriod, getWagePeriodLabel } from "../utils/displayUnits";
 import { formatMoney } from "../utils/text";
 import { MoneyInput } from "./MoneyInput";
+import { AppSelect, type AppSelectOption } from "./ui/AppSelect";
 
 export interface ContractAdvisorPanelProps {
   squad: SquadPlayer[];
@@ -128,81 +127,42 @@ export const ContractAdvisorPanel: React.FC<ContractAdvisorPanelProps> = ({
 
   const isRenewalMode = selectedPlayerKey !== "__new__";
 
-  // Custom (non-native) mode/player picker state
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const pickerRef = useRef<HTMLDivElement | null>(null);
-  const pickerListRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!pickerOpen) return;
-    const handleMouseDown = (e: MouseEvent) => {
-      if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) {
-        setPickerOpen(false);
-      }
-    };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.keyCode === 229) return;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        setPickerOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handleMouseDown);
-    document.addEventListener("keydown", handleKeyDown, true);
-    // Focus the selected option when opening for keyboard navigation
-    const raf = requestAnimationFrame(() => {
-      const list = pickerListRef.current;
-      const target =
-        list?.querySelector<HTMLButtonElement>('[aria-selected="true"]') ??
-        list?.querySelector<HTMLButtonElement>('[role="option"]');
-      target?.focus();
-      target?.scrollIntoView({ block: "nearest" });
-    });
-    return () => {
-      cancelAnimationFrame(raf);
-      document.removeEventListener("mousedown", handleMouseDown);
-      document.removeEventListener("keydown", handleKeyDown, true);
-    };
-  }, [pickerOpen]);
-
-  const handlePickerListKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
-    const items = Array.from(
-      pickerListRef.current?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? []
-    );
-    if (items.length === 0) return;
-    e.preventDefault();
-    const idx = items.indexOf(document.activeElement as HTMLButtonElement);
-    let next = 0;
-    if (e.key === "Home") next = 0;
-    else if (e.key === "End") next = items.length - 1;
-    else if (e.key === "ArrowDown") next = idx < 0 ? 0 : Math.min(items.length - 1, idx + 1);
-    else next = idx < 0 ? items.length - 1 : Math.max(0, idx - 1);
-    items[next].focus();
-    items[next].scrollIntoView({ block: "nearest" });
-  };
-
-  const selectedPickerLabel = (() => {
-    if (selectedPlayerKey === "__new__") return "Tân binh / Chuyển nhượng mới";
-    if (selectedPlayerKey === "__initial__" && initialPlayer) {
-      return `Gia hạn: ${initialPlayer.name}`;
-    }
-    const match = squadWithWages.find((s) => s.player.refKey === selectedPlayerKey);
-    return match ? `Gia hạn: ${match.player.name}` : "Tân binh / Chuyển nhượng mới";
-  })();
-
   const pickPlayerKey = (value: string) => {
-    setPickerOpen(false);
     if (value !== selectedPlayerKey) handleSelectModeOrPlayer(value);
   };
 
-  const pickerOptionClass = (selected: boolean) =>
-    `w-full min-h-8 py-1.5 flex items-center justify-between gap-3 px-2.5 rounded-lg text-[11.5px] text-left transition cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
-      selected
-        ? "bg-accent-soft text-accent font-semibold"
-        : "ink-primary hover:bg-[var(--bg-row-hover)] focus:bg-[var(--bg-row-hover)] font-medium"
-    }`;
+  const pickerOptions = useMemo<AppSelectOption[]>(() => {
+    const opts: AppSelectOption[] = [
+      {
+        value: "__new__",
+        label: "Tân binh / Chuyển nhượng mới",
+        icon: <UserPlus className="w-3.5 h-3.5" />,
+      },
+    ];
+    if (initialPlayer) {
+      opts.push({
+        value: "__initial__",
+        label: `Gia hạn: ${initialPlayer.name}`,
+        icon: <UserCheck className="w-3.5 h-3.5" />,
+      });
+    }
+    for (const { player, weeklyWage } of squadWithWages) {
+      opts.push({
+        value: player.refKey,
+        label: player.name,
+        searchText: player.name,
+        triggerLabel: `Gia hạn: ${player.name}`,
+        group: "Gia hạn cầu thủ trong đội",
+        hint: (
+          <>
+            {player.position || "—"} ·{" "}
+            {weeklyWage > 0 ? `${formatMoney(weeklyWage, currencySymbol)}/w` : "—"}
+          </>
+        ),
+      });
+    }
+    return opts;
+  }, [initialPlayer, squadWithWages, currencySymbol]);
 
   const handleSelectModeOrPlayer = (value: string) => {
     setSelectedPlayerKey(value);
@@ -448,106 +408,16 @@ export const ContractAdvisorPanel: React.FC<ContractAdvisorPanelProps> = ({
             ) : (
               <UserPlus className="w-3.5 h-3.5 text-accent shrink-0" />
             )}
-            <div ref={pickerRef} className="relative">
-              <button
-                type="button"
-                aria-label="Chọn chế độ hoặc cầu thủ để mô phỏng gia hạn"
-                aria-haspopup="listbox"
-                aria-expanded={pickerOpen}
-                onClick={() => setPickerOpen((o) => !o)}
-                onKeyDown={(e) => {
-                  if (!pickerOpen && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
-                    e.preventDefault();
-                    setPickerOpen(true);
-                  }
-                }}
-                className="inline-flex items-center gap-1 bg-transparent text-[12px] font-semibold ink-primary focus:outline-none cursor-pointer max-w-[220px]"
-              >
-                <span className="truncate">{selectedPickerLabel}</span>
-                <ChevronDown
-                  className={`w-3 h-3 shrink-0 opacity-75 transition-transform ${
-                    pickerOpen ? "rotate-180" : ""
-                  }`}
-                />
-              </button>
-              {pickerOpen && (
-                <div
-                  ref={pickerListRef}
-                  role="listbox"
-                  aria-label="Chọn chế độ hoặc cầu thủ để mô phỏng gia hạn"
-                  onKeyDown={handlePickerListKeyDown}
-                  className="surface-modal absolute right-0 top-[calc(100%+9px)] z-30 w-[300px] max-h-[340px] overflow-y-auto rounded-xl p-1 space-y-0.5 animate-enter"
-                >
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={selectedPlayerKey === "__new__"}
-                    onClick={() => pickPlayerKey("__new__")}
-                    className={pickerOptionClass(selectedPlayerKey === "__new__")}
-                  >
-                    <span className="inline-flex items-center gap-1.5 min-w-0">
-                      <UserPlus className="w-3.5 h-3.5 shrink-0 opacity-80" />
-                      <span className="truncate">Tân binh / Chuyển nhượng mới</span>
-                    </span>
-                    {selectedPlayerKey === "__new__" && (
-                      <Check className="w-3.5 h-3.5 text-accent shrink-0" />
-                    )}
-                  </button>
-                  {initialPlayer && (
-                    <button
-                      type="button"
-                      role="option"
-                      aria-selected={selectedPlayerKey === "__initial__"}
-                      onClick={() => pickPlayerKey("__initial__")}
-                      className={pickerOptionClass(selectedPlayerKey === "__initial__")}
-                    >
-                      <span className="inline-flex items-center gap-1.5 min-w-0">
-                        <UserCheck className="w-3.5 h-3.5 shrink-0 opacity-80" />
-                        <span className="truncate">Gia hạn: {initialPlayer.name}</span>
-                      </span>
-                      {selectedPlayerKey === "__initial__" && (
-                        <Check className="w-3.5 h-3.5 text-accent shrink-0" />
-                      )}
-                    </button>
-                  )}
-                  {squadWithWages.length > 0 && (
-                    <div role="group" aria-label="Gia hạn cầu thủ trong đội">
-                      <div className="px-2.5 pt-2 pb-1 text-[10.5px] font-bold uppercase tracking-wider ink-muted">
-                        Gia hạn cầu thủ trong đội
-                      </div>
-                      <div className="space-y-0.5">
-                        {squadWithWages.map(({ player, weeklyWage }) => {
-                          const selected = selectedPlayerKey === player.refKey;
-                          return (
-                            <button
-                              key={player.refKey}
-                              type="button"
-                              role="option"
-                              aria-selected={selected}
-                              onClick={() => pickPlayerKey(player.refKey)}
-                              className={pickerOptionClass(selected)}
-                            >
-                              <span className="min-w-0 flex-1 flex items-baseline justify-between gap-2">
-                                <span className="truncate">{player.name}</span>
-                                <span className={`shrink-0 text-[10.5px] tabular-nums ${selected ? "opacity-80" : "ink-muted"}`}>
-                                  {player.position || "—"} ·{" "}
-                                  {weeklyWage > 0
-                                    ? `${formatMoney(weeklyWage, currencySymbol)}/w`
-                                    : "—"}
-                                </span>
-                              </span>
-                              {selected && (
-                                <Check className="w-3.5 h-3.5 text-accent shrink-0" />
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
+            <AppSelect
+              value={pickerOptions.some((o) => o.value === selectedPlayerKey) ? selectedPlayerKey : "__new__"}
+              onChange={pickPlayerKey}
+              options={pickerOptions}
+              searchable={false}
+              aria-label="Chọn chế độ hoặc cầu thủ để mô phỏng gia hạn"
+              menuWidth={300}
+              align="end"
+              className="bg-transparent text-[12px] font-semibold ink-primary focus:outline-none max-w-[220px]"
+            />
           </div>
 
           <button

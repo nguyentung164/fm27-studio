@@ -930,6 +930,8 @@ namespace FM27StudioBridge
                                     else if (rawCoh.Value <= 10000) cohPct = (int)((rawCoh.Value + 50) / 100);
                                 }
                                 if (!cohPct.HasValue)
+                                    cohPct = TeamCohesionHelper.ReadCohesionPct(vals.GetValueOrDefault("MatchCohesionFeedback"));
+                                if (!cohPct.HasValue)
                                 {
                                     string cohStr = TvToStrOrDyn(vals.GetValueOrDefault("MatchCohesionFeedback"));
                                     cohPct = ParseCohesionFeedbackPercent(cohStr);

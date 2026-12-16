@@ -691,7 +691,7 @@ export const BulkLanguageModal: React.FC<BulkLanguageModalProps> = ({
                   </span>
                   <span className="text-[10.5px] font-medium ink-muted tabular-nums">
                     {effectiveCatalog.length > 0
-                      ? `RAM · ${effectiveCatalog.length} ngôn ngữ`
+                      ? `Từ game · ${effectiveCatalog.length} ngôn ngữ`
                       : useDbFallback
                       ? "CSDL FM27"
                       : catalogLoading
@@ -754,7 +754,7 @@ export const BulkLanguageModal: React.FC<BulkLanguageModalProps> = ({
                       <Loader2 className="w-4 h-4 text-accent animate-spin" />
                       <span>
                         {catalogLoading
-                          ? "Đang đọc danh mục ngôn ngữ từ RAM..."
+                          ? "Đang đọc danh mục ngôn ngữ từ game..."
                           : "Đang tìm ngôn ngữ trong CSDL FM27..."}
                       </span>
                     </div>
