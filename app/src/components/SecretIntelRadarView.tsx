@@ -3,6 +3,9 @@ import {
   Activity,
   AlertOctagon,
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   ArrowUpRight,
   Award,
   BarChart3,
@@ -55,6 +58,7 @@ import {
   rankLoanRecallUrgency,
   type AttributeGapSeverity,
   type ClubGenderFilter,
+  type ClubSortDirection,
   type FixtureConditionsResponse,
   type LoanAlertSeverity,
   type SecretIntelActionOp,
@@ -657,10 +661,12 @@ const CLUB_GENDER_OPTIONS: AppSelectOption[] = [
 ];
 
 const SUGAR_SORT_OPTIONS: AppSelectOption[] = [
-  { value: "tier", label: "Ưu tiên Hạng Sugar Daddy" },
-  { value: "transferBudget", label: "Quỹ chuyển nhượng cao nhất" },
-  { value: "balance", label: "Số dư ngân hàng cao nhất" },
-  { value: "reputation", label: "Danh tiếng cao nhất" },
+  { value: "tier", label: "Hạng Chủ sở hữu / Khủng hoảng" },
+  { value: "transferBudget", label: "Quỹ chuyển nhượng" },
+  { value: "balance", label: "Số dư ngân hàng" },
+  { value: "reputation", label: "Danh tiếng" },
+  { value: "facilities", label: "Cơ sở vật chất" },
+  { value: "name", label: "Tên CLB" },
 ];
 
 const LIMIT_OPTIONS: AppSelectOption[] = [
@@ -705,7 +711,61 @@ export const SecretIntelRadarView: React.FC<SecretIntelRadarViewProps> = ({
   const [clubGenderFilter, setClubGenderFilter] =
     useState<ClubGenderFilter>("all");
   const [clubSortBy, setClubSortBy] = useState<SugarDaddySortKey>("tier");
+  const [clubSortDir, setClubSortDir] = useState<ClubSortDirection>("desc");
   const [clubQuery, setClubQuery] = useState("");
+
+  const handleSelectClubSection = useCallback((section: ClubRadarSection) => {
+    setClubSection(section);
+    if (section === "richest") {
+      setClubSortBy("transferBudget");
+      setClubSortDir("desc");
+    } else {
+      setClubSortBy("tier");
+      setClubSortDir("desc");
+    }
+  }, []);
+
+  const handleClubHeaderSort = useCallback((col: SugarDaddySortKey) => {
+    const normalized: SugarDaddySortKey =
+      col === "budget"
+        ? "transferBudget"
+        : col === "sugar_daddy"
+        ? "tier"
+        : col;
+    setClubSortBy((prev) => {
+      if (prev === normalized) {
+        setClubSortDir((d) => (d === "desc" ? "asc" : "desc"));
+        return prev;
+      }
+      setClubSortDir(normalized === "name" ? "asc" : "desc");
+      return normalized;
+    });
+  }, []);
+
+  const handleClubSortDropdownChange = useCallback((val: string) => {
+    const next = val as SugarDaddySortKey;
+    setClubSortBy(next);
+    setClubSortDir(next === "name" ? "asc" : "desc");
+  }, []);
+
+  const renderClubSortIcon = (col: SugarDaddySortKey) => {
+    const normalized: SugarDaddySortKey =
+      col === "budget"
+        ? "transferBudget"
+        : col === "sugar_daddy"
+        ? "tier"
+        : col;
+    if (clubSortBy !== normalized) {
+      return (
+        <ArrowUpDown className="w-3 h-3 opacity-35 group-hover/sort:opacity-75 shrink-0 transition-opacity" />
+      );
+    }
+    return clubSortDir === "asc" ? (
+      <ArrowUp className="w-3 h-3 text-accent shrink-0" />
+    ) : (
+      <ArrowDown className="w-3 h-3 text-accent shrink-0" />
+    );
+  };
 
   // Subtab 2: Loan Watch state
   const [loanFilter, setLoanFilter] = useState<LoanSeverityFilter>("all");
@@ -1088,7 +1148,8 @@ export const SecretIntelRadarView: React.FC<SecretIntelRadarViewProps> = ({
       tier: clubSection === "sugar" ? sugarTierFilter : "all",
       gender: clubGenderFilter,
       query: clubQuery,
-      sortBy: clubSection === "richest" ? "transferBudget" : clubSortBy,
+      sortBy: clubSortBy,
+      sortDir: clubSortDir,
     });
   }, [
     radarData,
@@ -1097,6 +1158,7 @@ export const SecretIntelRadarView: React.FC<SecretIntelRadarViewProps> = ({
     clubGenderFilter,
     clubQuery,
     clubSortBy,
+    clubSortDir,
   ]);
 
   const rankedLoans = useMemo(
@@ -1525,10 +1587,10 @@ export const SecretIntelRadarView: React.FC<SecretIntelRadarViewProps> = ({
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setClubSection("sugar")}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 ${
+                  onClick={() => handleSelectClubSection("sugar")}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
                     clubSection === "sugar"
-                      ? "bg-accent"
+                      ? "bg-accent text-[var(--accent-fg)]"
                       : "surface-well ink-secondary hover:ink-primary"
                   }`}
                 >
@@ -1537,8 +1599,8 @@ export const SecretIntelRadarView: React.FC<SecretIntelRadarViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setClubSection("crisis")}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 ${
+                  onClick={() => handleSelectClubSection("crisis")}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
                     clubSection === "crisis"
                       ? "bg-rose-500 text-white"
                       : "surface-well ink-secondary hover:ink-primary"
@@ -1549,8 +1611,8 @@ export const SecretIntelRadarView: React.FC<SecretIntelRadarViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setClubSection("richest")}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 ${
+                  onClick={() => handleSelectClubSection("richest")}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
                     clubSection === "richest"
                       ? "bg-emerald-600 text-white"
                       : "surface-well ink-secondary hover:ink-primary"
@@ -1591,15 +1653,13 @@ export const SecretIntelRadarView: React.FC<SecretIntelRadarViewProps> = ({
                   aria-label="Giới tính CLB"
                 />
 
-                {clubSection !== "richest" && (
-                  <AppSelect
-                    value={clubSortBy}
-                    onChange={(v) => setClubSortBy(v as SugarDaddySortKey)}
-                    options={SUGAR_SORT_OPTIONS}
-                    size="sm"
-                    aria-label="Sắp xếp CLB"
-                  />
-                )}
+                <AppSelect
+                  value={clubSortBy}
+                  onChange={handleClubSortDropdownChange}
+                  options={SUGAR_SORT_OPTIONS}
+                  size="sm"
+                  aria-label="Sắp xếp CLB"
+                />
               </div>
             </div>
 
@@ -1624,14 +1684,88 @@ export const SecretIntelRadarView: React.FC<SecretIntelRadarViewProps> = ({
                 <table className="w-full text-left text-xs">
                   <thead>
                     <tr className="ink-muted text-[11px] uppercase tracking-wider">
-                      <th className="py-2.5 px-3 font-semibold">CLB</th>
-                      <th className="py-2.5 px-3 font-semibold">
-                        {clubSection === "crisis" ? "Tình trạng Khủng hoảng" : "Hạng Chủ sở hữu"}
+                      <th className="py-2.5 px-3 font-semibold whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => handleClubHeaderSort("name")}
+                          className={`group/sort inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                            clubSortBy === "name" ? "text-accent" : "hover:ink-primary"
+                          }`}
+                        >
+                          <span>CLB</span>
+                          {renderClubSortIcon("name")}
+                        </button>
                       </th>
-                      <th className="py-2.5 px-3 font-semibold text-right">Quỹ CN</th>
-                      <th className="py-2.5 px-3 font-semibold text-right">Số dư NH</th>
-                      <th className="py-2.5 px-3 font-semibold text-right">Danh tiếng</th>
-                      <th className="py-2.5 px-3 font-semibold text-center">Cơ sở vật chất</th>
+                      <th className="py-2.5 px-3 font-semibold whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => handleClubHeaderSort("tier")}
+                          className={`group/sort inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                            clubSortBy === "tier" ? "text-accent" : "hover:ink-primary"
+                          }`}
+                        >
+                          <span>
+                            {clubSection === "crisis"
+                              ? "Tình trạng Khủng hoảng"
+                              : "Hạng Chủ sở hữu"}
+                          </span>
+                          {renderClubSortIcon("tier")}
+                        </button>
+                      </th>
+                      <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => handleClubHeaderSort("transferBudget")}
+                          className={`group/sort inline-flex items-center justify-end gap-1 cursor-pointer transition-colors ${
+                            clubSortBy === "transferBudget"
+                              ? "text-accent"
+                              : "hover:ink-primary"
+                          }`}
+                        >
+                          <span>Quỹ CN</span>
+                          {renderClubSortIcon("transferBudget")}
+                        </button>
+                      </th>
+                      <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => handleClubHeaderSort("balance")}
+                          className={`group/sort inline-flex items-center justify-end gap-1 cursor-pointer transition-colors ${
+                            clubSortBy === "balance" ? "text-accent" : "hover:ink-primary"
+                          }`}
+                        >
+                          <span>Số dư NH</span>
+                          {renderClubSortIcon("balance")}
+                        </button>
+                      </th>
+                      <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => handleClubHeaderSort("reputation")}
+                          className={`group/sort inline-flex items-center justify-end gap-1 cursor-pointer transition-colors ${
+                            clubSortBy === "reputation"
+                              ? "text-accent"
+                              : "hover:ink-primary"
+                          }`}
+                        >
+                          <span>Danh tiếng</span>
+                          {renderClubSortIcon("reputation")}
+                        </button>
+                      </th>
+                      <th className="py-2.5 px-3 font-semibold text-center whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => handleClubHeaderSort("facilities")}
+                          className={`group/sort inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                            clubSortBy === "facilities"
+                              ? "text-accent"
+                              : "hover:ink-primary"
+                          }`}
+                        >
+                          <span>Cơ sở vật chất</span>
+                          {renderClubSortIcon("facilities")}
+                        </button>
+                      </th>
                       <th className="py-2.5 px-3 font-semibold text-right">Mở</th>
                     </tr>
                   </thead>

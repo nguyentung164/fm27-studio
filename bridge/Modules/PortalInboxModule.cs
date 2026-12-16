@@ -16,7 +16,7 @@ namespace FM27StudioBridge
     {
         public const int MinInboxLimit = 5;
         public const int DefaultInboxLimit = 25;
-        public const int MaxInboxLimit = 40;
+        public const int MaxInboxLimit = 50;
 
         private static readonly string[] InjuryKeywords = new[]
         {
@@ -124,6 +124,13 @@ namespace FM27StudioBridge
                     op = "";
                     return false;
             }
+        }
+
+        public static string FilterEffectiveDeadlineText(string rawDeadline, bool isPriority, bool hasButtons, bool hasResponded)
+        {
+            if (hasResponded || (!isPriority && !hasButtons))
+                return "";
+            return MiniJson.CleanRichText(rawDeadline ?? "").Trim();
         }
 
         public static string CategorizeInboxMessage(string title, string body, string tags, bool isPriority, bool canRespond)
@@ -363,6 +370,7 @@ namespace FM27StudioBridge
             public long Uid;
             public string Title = "";
             public string Subtitle = "";
+            public string Sender = "";
             public string Body = "";
             public string Date = "";
             public string AgeText = "";
@@ -483,11 +491,12 @@ namespace FM27StudioBridge
             }
         }
 
-        private static string PortalInboxBuildMessagesJson(int unreadCount, string scope, List<PortalInboxItemRecord> items)
+        private static string PortalInboxBuildMessagesJson(int unreadCount, int agendaTaskCount, string scope, List<PortalInboxItemRecord> items)
         {
             var sb = new StringBuilder(256 + items.Count * 384);
             sb.Append("{\"ok\":true,");
             sb.Append($"\"unreadCount\":{MiniJson.Num(unreadCount)},");
+            sb.Append($"\"agendaTaskCount\":{MiniJson.Num(agendaTaskCount)},");
             sb.Append($"\"totalReturned\":{MiniJson.Num(items.Count)},");
             sb.Append($"\"scope\":{MiniJson.Esc(scope)},");
             sb.Append("\"messages\":[");
@@ -501,6 +510,7 @@ namespace FM27StudioBridge
                 sb.Append($"\"uid\":{MiniJson.Num(m.Uid)},");
                 sb.Append($"\"title\":{MiniJson.Esc(m.Title)},");
                 sb.Append($"\"subtitle\":{MiniJson.Esc(m.Subtitle)},");
+                sb.Append($"\"sender\":{MiniJson.Esc(m.Sender)},");
                 sb.Append($"\"body\":{MiniJson.Esc(m.Body)},");
                 sb.Append($"\"date\":{MiniJson.Esc(m.Date)},");
                 sb.Append($"\"ageText\":{MiniJson.Esc(m.AgeText)},");
@@ -549,18 +559,21 @@ namespace FM27StudioBridge
 
             if (!EnsureSubsystems(out var err))
             {
-                finish($"{{\"ok\":false,\"unreadCount\":0,\"totalReturned\":0,\"messages\":[],\"error\":{MiniJson.Esc(err)}}}");
+                finish($"{{\"ok\":false,\"unreadCount\":0,\"agendaTaskCount\":0,\"totalReturned\":0,\"messages\":[],\"error\":{MiniJson.Esc(err)}}}");
                 return;
             }
 
             int clampedLimit = PortalInboxHelper.ClampInboxLimit(limit > 0 ? limit : PortalInboxHelper.DefaultInboxLimit);
             string normalizedScope = PortalInboxHelper.NormalizeInboxScope(scope);
+            int scanCap = (normalizedScope == "unread" || normalizedScope == "priority")
+                ? Math.Min(PortalInboxHelper.MaxInboxLimit, Math.Max(clampedLimit, 40))
+                : clampedLimit;
 
             EnsureContextRefsThen(() =>
             {
                 if (_cachedMgrRef == null)
                 {
-                    finish("{\"ok\":false,\"unreadCount\":0,\"totalReturned\":0,\"messages\":[],\"error\":\"Manager reference unavailable\"}");
+                    finish("{\"ok\":false,\"unreadCount\":0,\"agendaTaskCount\":0,\"totalReturned\":0,\"messages\":[],\"error\":\"Manager reference unavailable\"}");
                     return;
                 }
 
@@ -569,6 +582,8 @@ namespace FM27StudioBridge
                 var mgrProps = new List<string>
                 {
                     "NumberUnreadMessages",
+                    "HumanPortalAgendaTaskCount",
+                    "AllNews",
                     "HumanPortalUnreadMessages",
                     "HumanPortalNewMessages",
                     "HumanPortalNextPriorityMessage",
@@ -588,49 +603,60 @@ namespace FM27StudioBridge
                     (mv, _mgrScope) =>
                     {
                         int unreadCount = 0;
-                        var refs = new List<InteropReference>(clampedLimit);
+                        int agendaTaskCount = 0;
+                        var refs = new List<InteropReference>(scanCap);
                         var seenRefKeys = new HashSet<string>(StringComparer.Ordinal);
 
                         try
                         {
                             unreadCount = (int)Math.Max(0L, TvToLong(mv.GetValueOrDefault("NumberUnreadMessages")) ?? 0L);
+                            agendaTaskCount = (int)Math.Max(0L, TvToLong(mv.GetValueOrDefault("HumanPortalAgendaTaskCount")) ?? 0L);
 
                             var nextPriorityRef = AsLiveRef(mv.GetValueOrDefault("HumanPortalNextPriorityMessage"));
                             var currentOpenRef = AsLiveRef(mv.GetValueOrDefault("HumanPortalCurrentMessageToOpen"));
                             var lastSelectedRef = AsLiveRef(mv.GetValueOrDefault("HumanPortalLastSelectedMessageReference"));
+                            var allNewsTv = mv.GetValueOrDefault("AllNews");
                             var unreadListTv = mv.GetValueOrDefault("HumanPortalUnreadMessages");
                             var newListTv = mv.GetValueOrDefault("HumanPortalNewMessages");
                             var incomingListTv = mv.GetValueOrDefault("HumanIncomingNews");
 
-                            // Priority message ALWAYS first so urgent decisions appear at the top!
-                            PortalInboxTryAddRef(nextPriorityRef, seenRefKeys, refs, clampedLimit);
+                            Action<TypedValue> tryAddIncoming = tv =>
+                            {
+                                if (tv == null || tv.IsNull) return;
+                                PortalInboxTryAddRef(AsLiveRef(tv), seenRefKeys, refs, scanCap);
+                                PortalInboxTryAddListRefs(tv, seenRefKeys, refs, scanCap);
+                            };
 
                             if (normalizedScope == "priority")
                             {
-                                PortalInboxTryAddRef(currentOpenRef, seenRefKeys, refs, clampedLimit);
-                                PortalInboxTryAddListRefs(unreadListTv, seenRefKeys, refs, clampedLimit);
-                                PortalInboxTryAddRef(lastSelectedRef, seenRefKeys, refs, clampedLimit);
+                                PortalInboxTryAddRef(nextPriorityRef, seenRefKeys, refs, scanCap);
+                                PortalInboxTryAddListRefs(allNewsTv, seenRefKeys, refs, scanCap);
+                                PortalInboxTryAddListRefs(unreadListTv, seenRefKeys, refs, scanCap);
                             }
                             else if (normalizedScope == "unread")
                             {
-                                PortalInboxTryAddListRefs(unreadListTv, seenRefKeys, refs, clampedLimit);
-                                PortalInboxTryAddListRefs(newListTv, seenRefKeys, refs, clampedLimit);
-                                PortalInboxTryAddRef(currentOpenRef, seenRefKeys, refs, clampedLimit);
+                                PortalInboxTryAddListRefs(unreadListTv, seenRefKeys, refs, scanCap);
+                                PortalInboxTryAddListRefs(newListTv, seenRefKeys, refs, scanCap);
+                                PortalInboxTryAddListRefs(allNewsTv, seenRefKeys, refs, scanCap);
+                                PortalInboxTryAddRef(currentOpenRef, seenRefKeys, refs, scanCap);
                             }
                             else if (normalizedScope == "new")
                             {
-                                PortalInboxTryAddListRefs(newListTv, seenRefKeys, refs, clampedLimit);
-                                PortalInboxTryAddListRefs(incomingListTv, seenRefKeys, refs, clampedLimit);
-                                PortalInboxTryAddListRefs(unreadListTv, seenRefKeys, refs, clampedLimit);
+                                PortalInboxTryAddListRefs(newListTv, seenRefKeys, refs, scanCap);
+                                tryAddIncoming(incomingListTv);
+                                PortalInboxTryAddListRefs(unreadListTv, seenRefKeys, refs, scanCap);
+                                PortalInboxTryAddListRefs(allNewsTv, seenRefKeys, refs, scanCap);
                             }
                             else
                             {
-                                // "all": priority -> unread -> new -> incoming -> currently open / last selected
-                                PortalInboxTryAddListRefs(unreadListTv, seenRefKeys, refs, clampedLimit);
-                                PortalInboxTryAddListRefs(newListTv, seenRefKeys, refs, clampedLimit);
-                                PortalInboxTryAddListRefs(incomingListTv, seenRefKeys, refs, clampedLimit);
-                                PortalInboxTryAddRef(currentOpenRef, seenRefKeys, refs, clampedLimit);
-                                PortalInboxTryAddRef(lastSelectedRef, seenRefKeys, refs, clampedLimit);
+                                // "all": nextPriority (only if non-null) -> AllNews -> unread -> new -> incoming (single + list) -> currentOpen -> lastSelected
+                                PortalInboxTryAddRef(nextPriorityRef, seenRefKeys, refs, scanCap);
+                                PortalInboxTryAddListRefs(allNewsTv, seenRefKeys, refs, scanCap);
+                                PortalInboxTryAddListRefs(unreadListTv, seenRefKeys, refs, scanCap);
+                                PortalInboxTryAddListRefs(newListTv, seenRefKeys, refs, scanCap);
+                                tryAddIncoming(incomingListTv);
+                                PortalInboxTryAddRef(currentOpenRef, seenRefKeys, refs, scanCap);
+                                PortalInboxTryAddRef(lastSelectedRef, seenRefKeys, refs, scanCap);
                             }
                         }
                         catch (Exception ex)
@@ -640,7 +666,7 @@ namespace FM27StudioBridge
 
                         if (refs.Count == 0)
                         {
-                            finish(PortalInboxBuildMessagesJson(unreadCount, normalizedScope, new List<PortalInboxItemRecord>()));
+                            finish(PortalInboxBuildMessagesJson(unreadCount, agendaTaskCount, normalizedScope, new List<PortalInboxItemRecord>()));
                             return;
                         }
 
@@ -651,6 +677,7 @@ namespace FM27StudioBridge
                             "NewsItemId",
                             "NewsTitleString",
                             "HeadlineSubTitle",
+                            "NewsPersonSender",
                             "NewsBodyString",
                             "NewsFirstBubbleSpeechString",
                             "Date",
@@ -701,6 +728,8 @@ namespace FM27StudioBridge
                                     {
                                         var rec = new PortalInboxItemRecord { NewsRef = newsRef };
                                         InteropReference speakToRef = null;
+                                        InteropReference senderRef = null;
+                                        string rawDeadlineText = "";
                                         bool shouldReadButtons = false;
 
                                         try
@@ -741,8 +770,13 @@ namespace FM27StudioBridge
                                             rec.IsImportant = TvToBool(nv.GetValueOrDefault("NewsItemIsImportant"));
                                             rec.CanRespond = TvToBool(nv.GetValueOrDefault("CanRespond"));
                                             rec.HasResponded = TvToBool(nv.GetValueOrDefault("NewsHasResponded"));
-                                            rec.DeadlineText = MiniJson.CleanRichText(TvToStr(nv.GetValueOrDefault("ManagerTaskDeadlineDateText")));
+                                            rawDeadlineText = TvToStr(nv.GetValueOrDefault("ManagerTaskDeadlineDateText"));
                                             rec.Tags = PortalInboxExtractTagsString(nv.GetValueOrDefault("TagsList"));
+
+                                            var senderTv = nv.GetValueOrDefault("NewsPersonSender");
+                                            senderRef = AsLiveRef(senderTv);
+                                            if (senderRef == null)
+                                                rec.Sender = MiniJson.CleanRichText(TvToStrOrDyn(senderTv)).Trim();
 
                                             speakToRef = AsLiveRef(nv.GetValueOrDefault("SpeakTo"));
                                             shouldReadButtons = speakToRef != null && (rec.CanRespond || rec.IsPriority || !rec.HasResponded);
@@ -754,9 +788,13 @@ namespace FM27StudioBridge
 
                                         Action commitRec = () =>
                                         {
-                                            bool hasAction = rec.CanRespond || rec.Buttons.Count > 0;
-                                            bool actionablePriority = rec.IsPriority && hasAction && !rec.HasResponded;
-                                            bool actionableRespond = hasAction && !rec.HasResponded;
+                                            bool actionablePriority = rec.IsPriority && !rec.HasResponded;
+                                            bool actionableRespond = rec.Buttons.Count > 0 && !rec.HasResponded;
+                                            rec.DeadlineText = PortalInboxHelper.FilterEffectiveDeadlineText(
+                                                rawDeadlineText,
+                                                rec.IsPriority,
+                                                rec.Buttons.Count > 0,
+                                                rec.HasResponded);
                                             rec.Category = PortalInboxHelper.CategorizeInboxMessage(
                                                 !string.IsNullOrEmpty(rec.Title) ? rec.Title : rec.TaskTitle,
                                                 rec.Body,
@@ -767,31 +805,95 @@ namespace FM27StudioBridge
                                             completeSlot();
                                         };
 
-                                        if (!shouldReadButtons || speakToRef == null)
+                                        bool runButtons = shouldReadButtons && speakToRef != null;
+                                        bool runSender = senderRef != null;
+                                        int subRemaining = (runButtons ? 1 : 0) + (runSender ? 1 : 0);
+
+                                        if (subRemaining == 0)
                                         {
                                             commitRec();
                                             return;
                                         }
 
-                                        BindObjPropsWithContext(
-                                            speakToRef,
-                                            new List<string> { "Actions", "HasActions" },
-                                            280,
-                                            false,
-                                            _cachedMgrRef,
-                                            _cachedTeamRef,
-                                            _cachedClubRef,
-                                            (sv, _speakScope) =>
-                                            {
-                                                try
-                                                {
-                                                    var btns = ExtractNewsResponseButtonsFromSpeakTo(sv.GetValueOrDefault("Actions"));
-                                                    if (btns != null && btns.Count > 0)
-                                                        rec.Buttons = btns;
-                                                }
-                                                catch { }
+                                        Action finishSub = () =>
+                                        {
+                                            if (Interlocked.Decrement(ref subRemaining) == 0)
                                                 commitRec();
-                                            });
+                                        };
+
+                                        if (runButtons)
+                                        {
+                                            int btnDone = 0;
+                                            Action doneBtn = () =>
+                                            {
+                                                if (Interlocked.Exchange(ref btnDone, 1) == 0)
+                                                    finishSub();
+                                            };
+                                            try
+                                            {
+                                                BindObjPropsWithContext(
+                                                    speakToRef,
+                                                    new List<string> { "Actions", "HasActions" },
+                                                    280,
+                                                    false,
+                                                    _cachedMgrRef,
+                                                    _cachedTeamRef,
+                                                    _cachedClubRef,
+                                                    (sv, _speakScope) =>
+                                                    {
+                                                        try
+                                                        {
+                                                            var btns = ExtractNewsResponseButtonsFromSpeakTo(sv.GetValueOrDefault("Actions"));
+                                                            if (btns != null && btns.Count > 0)
+                                                                rec.Buttons = btns;
+                                                        }
+                                                        catch { }
+                                                        doneBtn();
+                                                    });
+                                            }
+                                            catch
+                                            {
+                                                doneBtn();
+                                            }
+                                        }
+
+                                        if (runSender)
+                                        {
+                                            int senderDone = 0;
+                                            Action doneSender = () =>
+                                            {
+                                                if (Interlocked.Exchange(ref senderDone, 1) == 0)
+                                                    finishSub();
+                                            };
+                                            try
+                                            {
+                                                BindObjPropsWithContext(
+                                                    senderRef,
+                                                    new List<string> { "Name", "FullName" },
+                                                    240,
+                                                    false,
+                                                    _cachedMgrRef,
+                                                    _cachedTeamRef,
+                                                    _cachedClubRef,
+                                                    (pv, _senderScope) =>
+                                                    {
+                                                        try
+                                                        {
+                                                            string senderName = FirstNonEmptyText(
+                                                                MiniJson.CleanRichText(TvToStr(pv.GetValueOrDefault("Name"))),
+                                                                MiniJson.CleanRichText(TvToStr(pv.GetValueOrDefault("FullName"))));
+                                                            if (!string.IsNullOrEmpty(senderName))
+                                                                rec.Sender = senderName;
+                                                        }
+                                                        catch { }
+                                                        doneSender();
+                                                    });
+                                            }
+                                            catch
+                                            {
+                                                doneSender();
+                                            }
+                                        }
                                     });
                             },
                             () =>
@@ -799,18 +901,20 @@ namespace FM27StudioBridge
                                 try
                                 {
                                     PortalInboxEnsureCacheForSave();
-                                    var finalList = new List<PortalInboxItemRecord>(slots.Length);
+                                    var finalList = new List<PortalInboxItemRecord>(Math.Min(slots.Length, clampedLimit));
                                     var seenIds = new HashSet<long>();
 
-                                    for (int i = 0; i < slots.Length; i++)
+                                    for (int i = 0; i < slots.Length && finalList.Count < clampedLimit; i++)
                                     {
                                         var item = slots[i];
                                         if (item == null) continue;
                                         if (string.IsNullOrEmpty(item.Title) && string.IsNullOrEmpty(item.Body)) continue;
 
+                                        bool hasActivePriority = item.IsPriority && !item.HasResponded;
+                                        bool hasActiveButtons = item.Buttons.Count > 0 && !item.HasResponded;
+
                                         if (normalizedScope == "priority"
                                             && !item.IsPriority
-                                            && !item.CanRespond
                                             && item.Buttons.Count == 0)
                                         {
                                             continue;
@@ -818,8 +922,8 @@ namespace FM27StudioBridge
 
                                         if (normalizedScope == "unread"
                                             && item.IsRead
-                                            && !item.IsPriority
-                                            && !item.CanRespond)
+                                            && !hasActivePriority
+                                            && !hasActiveButtons)
                                         {
                                             continue;
                                         }
@@ -836,11 +940,11 @@ namespace FM27StudioBridge
                                         finalList.Add(item);
                                     }
 
-                                    finish(PortalInboxBuildMessagesJson(unreadCount, normalizedScope, finalList));
+                                    finish(PortalInboxBuildMessagesJson(unreadCount, agendaTaskCount, normalizedScope, finalList));
                                 }
                                 catch (Exception ex)
                                 {
-                                    finish($"{{\"ok\":false,\"unreadCount\":0,\"totalReturned\":0,\"messages\":[],\"error\":{MiniJson.Esc(ex.Message)}}}");
+                                    finish($"{{\"ok\":false,\"unreadCount\":0,\"agendaTaskCount\":0,\"totalReturned\":0,\"messages\":[],\"error\":{MiniJson.Esc(ex.Message)}}}");
                                 }
                             });
                     });

@@ -3113,6 +3113,13 @@ export default function App() {
     ]
   );
 
+  const handleNavigateStringTab = useCallback(
+    (nextTab: string) => {
+      handleNavigate(nextTab as NavTab);
+    },
+    [handleNavigate]
+  );
+
   const handleScoutForPosition = useCallback(
     (intent: Omit<PositionScoutIntent, "id">) => {
       setPositionScoutIntent({ ...intent, id: Date.now() });
@@ -11700,6 +11707,7 @@ export default function App() {
                 bridgeVersion={status?.version}
                 onFetchDynamics={handleFetchDynamics}
                 onOpenEntity={handleOpenDynamicsEntity}
+                onNavigateTab={handleNavigateStringTab}
                 onRunQuickAction={handleQuickActionSimple}
                 onToast={pushToast}
                 renderAvatar={renderGameAvatar}
@@ -11742,6 +11750,7 @@ export default function App() {
                 dark={dark}
                 connected={isReady}
                 readOnlyMode={readOnlyMode}
+                gameDate={status?.gameDate}
                 onLoadMessages={handleLoadPortalInbox}
                 onRespondMessage={handleRespondPortalInbox}
                 onRunInboxAction={handleRunPortalInboxAction}

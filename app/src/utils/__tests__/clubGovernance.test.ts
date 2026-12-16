@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  classifyPromiseActionKind,
   classifyPromiseRisk,
   computeCaptainAgeBonus,
   filterGovernancePromises,
+  formatVisionObjectiveMeta,
   GOVERNANCE_BOARD_ACTIONS,
   normalizeTimePassedPct,
   rankCaptainCandidates,
@@ -202,6 +204,101 @@ describe("clubGovernance — Promise Guardian", () => {
     expect(filterGovernancePromises(items, "critical").map((x) => x.id)).toEqual(["p1", "b1"]);
     expect(filterGovernancePromises(items, "completed").map((x) => x.id)).toEqual(["m1"]);
   });
+
+  it("classifies contextual promise quick action kinds for player and non-player promises", () => {
+    // Loan promises
+    expect(
+      classifyPromiseActionKind(
+        makePromise({ id: "l1", title: "Tìm bến đỗ mới cho cầu thủ", category: "player" })
+      )
+    ).toBe("loan_list");
+    expect(
+      classifyPromiseActionKind(
+        makePromise({ id: "l2", title: "Đưa đi cho mượn tích lũy kinh nghiệm", category: "player" })
+      )
+    ).toBe("loan_list");
+    expect(
+      classifyPromiseActionKind(
+        makePromise({ id: "l3", title: "Send player out on loan", description: "Leave on loan", category: "player" })
+      )
+    ).toBe("loan_list");
+
+    // Transfer / sell promises
+    expect(
+      classifyPromiseActionKind(
+        makePromise({ id: "t1", title: "Chấp nhận để cầu thủ ra đi", category: "player" })
+      )
+    ).toBe("transfer_list");
+    expect(
+      classifyPromiseActionKind(
+        makePromise({ id: "t2", title: "Bán cầu thủ nếu có đề nghị phù hợp", category: "player" })
+      )
+    ).toBe("transfer_list");
+    expect(
+      classifyPromiseActionKind(
+        makePromise({ id: "t3", title: "Đưa lên danh sách chuyển nhượng", category: "player" })
+      )
+    ).toBe("transfer_list");
+    expect(
+      classifyPromiseActionKind(
+        makePromise({ id: "t4", title: "Place on transfer list", category: "player" })
+      )
+    ).toBe("transfer_list");
+    expect(
+      classifyPromiseActionKind(
+        makePromise({ id: "t5", title: "Allow player to leave", description: "Sell in summer", category: "player" })
+      )
+    ).toBe("transfer_list");
+
+    // Tactics / playing time promises
+    expect(
+      classifyPromiseActionKind(
+        makePromise({ id: "tac1", title: "Chơi đúng vị trí sở trường", category: "player" })
+      )
+    ).toBe("tactics");
+    expect(
+      classifyPromiseActionKind(
+        makePromise({ id: "tac2", title: "Trao vai trò đá chính thường xuyên", category: "player" })
+      )
+    ).toBe("tactics");
+    expect(
+      classifyPromiseActionKind(
+        makePromise({ id: "tac3", title: "Tăng thời gian ra sân thi đấu", category: "player" })
+      )
+    ).toBe("tactics");
+    expect(
+      classifyPromiseActionKind(
+        makePromise({ id: "tac4", title: "Increase playing time in first team", category: "player" })
+      )
+    ).toBe("tactics");
+    expect(
+      classifyPromiseActionKind(
+        makePromise({ id: "tac5", title: "Preferred position and role", description: "More starts & appearances", category: "player" })
+      )
+    ).toBe("tactics");
+
+    // Profile-only promises (non-player categories or generic player promises)
+    expect(
+      classifyPromiseActionKind(
+        makePromise({ id: "p_other", title: "Cải thiện chất lượng đội ngũ HLV", category: "player" })
+      )
+    ).toBe("profile_only");
+    expect(
+      classifyPromiseActionKind(
+        makePromise({ id: "p_semi", title: "Lọt vào bán kết Champions League", category: "player" })
+      )
+    ).toBe("profile_only");
+    expect(
+      classifyPromiseActionKind(
+        makePromise({ id: "b1", title: "Send youth players on loan", category: "board" })
+      )
+    ).toBe("profile_only");
+    expect(
+      classifyPromiseActionKind(
+        makePromise({ id: "m1", title: "Sell players for profit", category: "manager" })
+      )
+    ).toBe("profile_only");
+  });
 });
 
 describe("clubGovernance — Captain Candidate Ranking", () => {
@@ -339,5 +436,35 @@ describe("clubGovernance — Action Catalogs", () => {
     expect(ops).toContain("refresh_responsibilities");
     expect(ops).toContain("request_tactic_update");
     expect(ops).toContain("confirm_strategy");
+  });
+
+  it("formats FM27 Club Vision numeric importance/status/progress codes into readable Vietnamese labels", () => {
+    const req = formatVisionObjectiveMeta({
+      importance: "5",
+      status: "0",
+      progress: "6",
+      year: "Mùa giải hiện tại",
+    });
+    expect(req.importanceLabel).toBe("Bắt buộc");
+    expect(req.importanceTone).toBe("rose");
+    expect(req.statusLabel).toBeNull();
+    expect(req.progressLabel).toBeNull();
+    expect(req.yearLabel).toBe("Mùa giải hiện tại");
+
+    const imp = formatVisionObjectiveMeta({
+      importance: "4",
+      status: "Đang đạt",
+      progress: "Đang đạt",
+      year: "N/A",
+    });
+    expect(imp.importanceLabel).toBe("Quan trọng");
+    expect(imp.importanceTone).toBe("amber");
+    expect(imp.statusLabel).toBe("Đang đạt");
+    expect(imp.progressLabel).toBeNull();
+    expect(imp.yearLabel).toBe("Dài hạn");
+
+    expect(formatVisionObjectiveMeta({ importance: "3" }).importanceLabel).toBe("Ưu tiên");
+    expect(formatVisionObjectiveMeta({ importance: "2" }).importanceLabel).toBe("Mong muốn");
+    expect(formatVisionObjectiveMeta({ importance: "1" }).importanceLabel).toBe("Tham khảo");
   });
 });

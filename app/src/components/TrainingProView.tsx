@@ -2,6 +2,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   Activity,
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   BedDouble,
   Calendar,
   Check,
@@ -99,12 +102,19 @@ const SORT_OPTIONS: ReadonlyArray<AppSelectOption> = [
   { value: "rating_desc", label: "Điểm tập (Cao → Thấp)" },
   { value: "rating_asc", label: "Điểm tập (Thấp → Cao)" },
   { value: "ca_desc", label: "CA (Cao → Thấp)" },
-  { value: "headroom_desc", label: "Tiềm năng PA − CA" },
-  { value: "pro_desc", label: "Chuyên nghiệp (Pro)" },
-  { value: "det_desc", label: "Quyết tâm (Det)" },
+  { value: "ca_asc", label: "CA (Thấp → Cao)" },
+  { value: "headroom_desc", label: "Tiềm năng PA − CA (Cao → Thấp)" },
+  { value: "headroom_asc", label: "Tiềm năng PA − CA (Thấp → Cao)" },
+  { value: "pro_desc", label: "Chuyên nghiệp Pro (Cao → Thấp)" },
+  { value: "pro_asc", label: "Chuyên nghiệp Pro (Thấp → Cao)" },
+  { value: "det_desc", label: "Quyết tâm Det (Cao → Thấp)" },
+  { value: "det_asc", label: "Quyết tâm Det (Thấp → Cao)" },
   { value: "condition_asc", label: "Thể lực (Mệt nhất trước)" },
+  { value: "condition_desc", label: "Thể lực (Khỏe nhất trước)" },
   { value: "age_asc", label: "Tuổi (Trẻ → Già)" },
+  { value: "age_desc", label: "Tuổi (Già → Trẻ)" },
   { value: "name_asc", label: "Tên (A → Z)" },
+  { value: "name_desc", label: "Tên (Z → A)" },
 ];
 
 function getRatingPillClass(rating: number, dark: boolean, praiseT: number, warnT: number): string {
@@ -458,21 +468,43 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
 
   const isBusy = (key: string) => busyActionKey === key;
 
+  const toggleColumnSort = useCallback(
+    (primary: TrainingPlayerSortKey, secondary: TrainingPlayerSortKey) => {
+      setSortBy((prev) => (prev === primary ? secondary : primary));
+    },
+    []
+  );
+
+  const renderSortIcon = (
+    ascKey: TrainingPlayerSortKey,
+    descKey: TrainingPlayerSortKey
+  ) => {
+    if (sortBy === ascKey) {
+      return <ArrowUp className="w-3 h-3 text-accent shrink-0" />;
+    }
+    if (sortBy === descKey) {
+      return <ArrowDown className="w-3 h-3 text-accent shrink-0" />;
+    }
+    return (
+      <ArrowUpDown className="w-3 h-3 opacity-35 group-hover/sort:opacity-75 shrink-0 transition-opacity" />
+    );
+  };
+
   // Disconnected state
   if (!connected) {
     return (
-      <div className="p-6 max-w-5xl mx-auto animate-enter">
-        <div className="surface-hero rounded-3xl p-10 text-center flex flex-col items-center gap-4">
+      <div className="p-4 sm:p-5 max-w-5xl mx-auto animate-enter">
+        <div className="surface-hero rounded-2xl p-8 text-center flex flex-col items-center gap-3">
           <div
-            className={`w-14 h-14 rounded-2xl flex items-center justify-center ${
+            className={`w-12 h-12 rounded-2xl flex items-center justify-center ${
               dark ? "bg-slate-500/18 text-slate-300" : "bg-slate-500/12 text-slate-600"
             }`}
           >
-            <WifiOff className="w-7 h-7" />
+            <WifiOff className="w-6 h-6" />
           </div>
           <div>
-            <h2 className="text-xl font-bold ink-primary">Chưa kết nối FM27 Bridge</h2>
-            <p className="text-sm ink-secondary mt-1 max-w-md mx-auto">
+            <h2 className="text-base font-bold ink-primary">Chưa kết nối FM27 Bridge</h2>
+            <p className="text-xs ink-secondary mt-1 max-w-md mx-auto">
               Hãy mở Football Manager 27 và kết nối Bridge để quản lý Lịch tập Tuần, theo dõi danh sách Khen/Nhắc Tập luyện và tối ưu Mentoring bằng chỉ số ẩn RAM trực tiếp.
             </p>
           </div>
@@ -482,20 +514,20 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
   }
 
   return (
-    <div className="p-4 sm:p-6 max-w-[1440px] mx-auto space-y-5 animate-enter">
+    <div className="p-3.5 sm:p-5 max-w-[1440px] mx-auto space-y-4 animate-enter">
       {/* Top Hero Header */}
-      <div className="surface-hero rounded-3xl p-5 sm:p-6">
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-          <div className="flex items-center gap-4 min-w-0">
-            <ClubCrest name={displayClubName} size="lg" dark={dark} />
+      <div className="surface-hero rounded-2xl p-4">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <ClubCrest name={displayClubName} size="md" dark={dark} />
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight ink-primary truncate">
+                <h1 className="text-base font-extrabold tracking-tight ink-primary truncate">
                   Training &amp; Mentoring Studio Pro
                 </h1>
                 {data?.ramTurbo && (
                   <span
-                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold ${
                       dark ? "bg-emerald-500/18 text-emerald-300" : "bg-emerald-500/14 text-emerald-700"
                     }`}
                   >
@@ -505,7 +537,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                 )}
                 {readOnlyMode && (
                   <span
-                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold ${
                       dark ? "bg-amber-500/18 text-amber-300" : "bg-amber-500/14 text-amber-700"
                     }`}
                   >
@@ -513,7 +545,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                   </span>
                 )}
               </div>
-              <p className="text-xs sm:text-sm ink-secondary mt-0.5 truncate">
+              <p className="text-xs ink-secondary mt-0.5 truncate">
                 {displayClubName}
                 {gameDate ? ` · ${gameDate}` : ""}
                 {data?.facilities ? ` · ${data.facilities}` : ""}
@@ -524,7 +556,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
 
           <div className="flex flex-wrap items-center gap-2">
             {/* Subtab Segmented Pill */}
-            <div className="surface-well p-1 rounded-2xl inline-flex items-center gap-1">
+            <div className="surface-well p-1 rounded-xl inline-flex items-center gap-1">
               {(
                 [
                   { id: "overview" as const, label: "Tổng quan & Lịch tuần", icon: Calendar },
@@ -547,7 +579,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                     key={tab.id}
                     type="button"
                     onClick={() => setActiveTab(tab.id)}
-                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                       active
                         ? "bg-accent text-[var(--accent-fg)] shadow-sm"
                         : "ink-secondary hover:ink-primary"
@@ -564,7 +596,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
               type="button"
               onClick={() => void loadTrainingPro(true)}
               disabled={loading}
-              className="btn-tonal px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              className="btn-tonal px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
               <span>Làm mới</span>
@@ -575,7 +607,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
         {/* Error strip */}
         {error && (
           <div
-            className={`mt-4 rounded-2xl px-4 py-3 text-xs flex items-center gap-2.5 ${
+            className={`mt-3 rounded-xl px-3.5 py-2.5 text-xs flex items-center gap-2 ${
               dark ? "bg-rose-500/18 text-rose-200" : "bg-rose-500/14 text-rose-800"
             }`}
           >
@@ -587,11 +619,11 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
 
       {/* Initial Loading Skeleton */}
       {loading && !data && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {[0, 1, 2, 3].map((idx) => (
-            <div key={idx} className="surface-card rounded-2xl p-5 animate-pulse space-y-3">
+            <div key={idx} className="surface-card rounded-2xl p-3.5 animate-pulse space-y-2.5">
               <div className="h-3 w-24 rounded-full surface-elevated" />
-              <div className="h-8 w-20 rounded-xl surface-elevated" />
+              <div className="h-7 w-20 rounded-xl surface-elevated" />
               <div className="h-3 w-36 rounded-full surface-elevated" />
             </div>
           ))}
@@ -600,30 +632,30 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
 
       {/* ==================== SUBTAB 1: OVERVIEW & WEEKLY SCHEDULE ==================== */}
       {activeTab === "overview" && (
-        <div className="space-y-5 animate-enter">
+        <div className="space-y-4 animate-enter">
           {/* 4 Hero KPI Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
             {/* Avg Training Rating */}
-            <div className="surface-card rounded-2xl p-5 flex flex-col justify-between gap-3">
+            <div className="surface-card rounded-2xl p-3.5 flex flex-col justify-between gap-2">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider ink-muted">
+                <span className="text-[11px] font-semibold uppercase tracking-wider ink-muted">
                   Điểm tập Trung bình
                 </span>
                 <div
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center ${
+                  className={`w-8 h-8 rounded-xl flex items-center justify-center ${
                     dark ? "bg-emerald-500/16 text-emerald-300" : "bg-emerald-500/12 text-emerald-700"
                   }`}
                 >
                   <Activity className="w-4 h-4" />
                 </div>
               </div>
-              <div className="flex items-baseline gap-2.5">
-                <span className="text-3xl font-extrabold tabular-nums font-mono-code ink-primary">
+              <div className="flex items-baseline gap-2">
+                <span className="text-2xl font-extrabold tabular-nums font-mono-code ink-primary">
                   {effectiveAvgRating > 0 ? effectiveAvgRating.toFixed(2) : "—"}
                 </span>
                 {summary?.statusText && (
                   <span
-                    className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold truncate ${
+                    className={`px-2 py-0.5 rounded-lg text-[10.5px] font-semibold truncate ${
                       dark ? "bg-sky-500/18 text-sky-300" : "bg-sky-500/14 text-sky-700"
                     }`}
                   >
@@ -631,19 +663,19 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                   </span>
                 )}
               </div>
-              <p className="text-xs ink-secondary truncate">
+              <p className="text-[11px] ink-secondary truncate">
                 {summary?.monthlyText || `Đang theo dõi ${players.length} cầu thủ đội một`}
               </p>
             </div>
 
             {/* Improved vs Regressed */}
-            <div className="surface-card rounded-2xl p-5 flex flex-col justify-between gap-3">
+            <div className="surface-card rounded-2xl p-3.5 flex flex-col justify-between gap-2">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider ink-muted">
+                <span className="text-[11px] font-semibold uppercase tracking-wider ink-muted">
                   Tiến bộ / Sa sút
                 </span>
                 <div
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center ${
+                  className={`w-8 h-8 rounded-xl flex items-center justify-center ${
                     dark ? "bg-sky-500/16 text-sky-300" : "bg-sky-500/12 text-sky-700"
                   }`}
                 >
@@ -651,20 +683,20 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                 </div>
               </div>
               <div className="flex items-center gap-4 tabular-nums font-mono-code">
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1">
                   <TrendingUp className={`w-4 h-4 ${dark ? "text-emerald-400" : "text-emerald-600"}`} />
-                  <span className={`text-2xl font-extrabold ${dark ? "text-emerald-300" : "text-emerald-700"}`}>
+                  <span className={`text-xl font-extrabold ${dark ? "text-emerald-300" : "text-emerald-700"}`}>
                     +{summary?.improvedCount ?? 0}
                   </span>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1">
                   <TrendingDown className={`w-4 h-4 ${dark ? "text-rose-400" : "text-rose-600"}`} />
-                  <span className={`text-2xl font-extrabold ${dark ? "text-rose-300" : "text-rose-700"}`}>
+                  <span className={`text-xl font-extrabold ${dark ? "text-rose-300" : "text-rose-700"}`}>
                     -{summary?.regressedCount ?? 0}
                   </span>
                 </div>
               </div>
-              <p className="text-xs ink-secondary truncate">
+              <p className="text-[11px] ink-secondary truncate">
                 {summary?.notableDevelopments || "Tổng hợp phát triển chỉ số cá nhân gần đây"}
               </p>
             </div>
@@ -676,14 +708,14 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                 setTierFilter("praise");
                 setActiveTab("individual");
               }}
-              className="surface-card rounded-2xl p-5 text-left flex flex-col justify-between gap-3 hover:brightness-105 transition-all cursor-pointer"
+              className="surface-card rounded-2xl p-3.5 text-left flex flex-col justify-between gap-2 hover:brightness-105 transition-all cursor-pointer"
             >
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider ink-muted">
+                <span className="text-[11px] font-semibold uppercase tracking-wider ink-muted">
                   Đáng khen (≥ {praiseThreshold.toFixed(1)})
                 </span>
                 <div
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center ${
+                  className={`w-8 h-8 rounded-xl flex items-center justify-center ${
                     dark ? "bg-emerald-500/18 text-emerald-300" : "bg-emerald-500/14 text-emerald-700"
                   }`}
                 >
@@ -692,15 +724,15 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
               </div>
               <div className="flex items-baseline gap-2">
                 <span
-                  className={`text-3xl font-extrabold tabular-nums font-mono-code ${
+                  className={`text-2xl font-extrabold tabular-nums font-mono-code ${
                     dark ? "text-emerald-300" : "text-emerald-700"
                   }`}
                 >
                   {partition.praise.length}
                 </span>
-                <span className="text-xs ink-secondary">cầu thủ nên khen trong FM27</span>
+                <span className="text-[11px] ink-secondary">cầu thủ nên khen trong FM27</span>
               </div>
-              <p className="text-xs text-accent font-semibold">Mở danh sách cần Khen →</p>
+              <p className="text-[11px] text-accent font-semibold">Mở danh sách cần Khen →</p>
             </button>
 
             {/* Warn Candidates */}
@@ -710,14 +742,14 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                 setTierFilter("warn");
                 setActiveTab("individual");
               }}
-              className="surface-card rounded-2xl p-5 text-left flex flex-col justify-between gap-3 hover:brightness-105 transition-all cursor-pointer"
+              className="surface-card rounded-2xl p-3.5 text-left flex flex-col justify-between gap-2 hover:brightness-105 transition-all cursor-pointer"
             >
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider ink-muted">
+                <span className="text-[11px] font-semibold uppercase tracking-wider ink-muted">
                   Cần nhắc (≤ {warnThreshold.toFixed(1)})
                 </span>
                 <div
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center ${
+                  className={`w-8 h-8 rounded-xl flex items-center justify-center ${
                     dark ? "bg-rose-500/18 text-rose-300" : "bg-rose-500/14 text-rose-700"
                   }`}
                 >
@@ -726,33 +758,33 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
               </div>
               <div className="flex items-baseline gap-2">
                 <span
-                  className={`text-3xl font-extrabold tabular-nums font-mono-code ${
+                  className={`text-2xl font-extrabold tabular-nums font-mono-code ${
                     dark ? "text-rose-300" : "text-rose-700"
                   }`}
                 >
                   {partition.warn.length}
                 </span>
-                <span className="text-xs ink-secondary">cầu thủ tập luyện dưới mức</span>
+                <span className="text-[11px] ink-secondary">cầu thủ tập luyện dưới mức</span>
               </div>
-              <p className={`text-xs font-semibold ${dark ? "text-rose-300" : "text-rose-600"}`}>
+              <p className={`text-[11px] font-semibold ${dark ? "text-rose-300" : "text-rose-600"}`}>
                 Mở danh sách cần Nhắc →
               </p>
             </button>
           </div>
 
           {/* 1-Click Native Training Toolbar */}
-          <div className="surface-card rounded-2xl p-5 space-y-3.5">
+          <div className="surface-card rounded-2xl p-3.5 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Wand2 className="w-4 h-4 text-accent" />
-                <h2 className="text-sm font-bold ink-primary">Điều khiển Lịch tập &amp; Cường độ Native (1-Click)</h2>
+                <h2 className="text-[13px] font-bold ink-primary">Điều khiển Lịch tập &amp; Cường độ Native (1-Click)</h2>
               </div>
-              <span className="text-xs ink-muted">
+              <span className="text-[11px] ink-muted">
                 Gửi trực tiếp ActionID / InteropEvent vào FM27
               </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 disabled={readOnlyMode || isBusy("set_recommended_intensity")}
@@ -765,7 +797,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                     true
                   )
                 }
-                className="btn-primary px-4 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
+                className="btn-primary px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
               >
                 {isBusy("set_recommended_intensity") ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -787,7 +819,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                     true
                   )
                 }
-                className="btn-tonal px-3.5 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
+                className="btn-tonal px-3 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
               >
                 {isBusy("assistant_assign_individual") ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -803,7 +835,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                 onClick={() =>
                   void executeAction("auto_select_focus", "auto_select_focus", undefined, "Tự chọn Focus tập luyện", true)
                 }
-                className="btn-tonal px-3.5 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
+                className="btn-tonal px-3 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
               >
                 {isBusy("auto_select_focus") ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -819,7 +851,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                 type="button"
                 disabled={readOnlyMode || isBusy("copy_week")}
                 onClick={() => void executeAction("copy_week", "copy_week", undefined, "Sao chép tuần tập")}
-                className="btn-tonal px-3.5 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
+                className="btn-tonal px-3 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
               >
                 {isBusy("copy_week") ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -833,7 +865,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                 type="button"
                 disabled={readOnlyMode || isBusy("paste_week")}
                 onClick={() => void executeAction("paste_week", "paste_week", undefined, "Dán tuần tập", true)}
-                className="btn-tonal px-3.5 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
+                className="btn-tonal px-3 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
               >
                 {isBusy("paste_week") ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -847,7 +879,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                 type="button"
                 disabled={readOnlyMode || isBusy("reset_week")}
                 onClick={() => void executeAction("reset_week", "reset_week", undefined, "Reset tuần tập", true)}
-                className={`px-3.5 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed ${
+                className={`px-3 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed ${
                   dark
                     ? "bg-rose-500/18 text-rose-300 hover:bg-rose-500/26"
                     : "bg-rose-500/14 text-rose-700 hover:bg-rose-500/22"
@@ -864,23 +896,23 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
           </div>
 
           {/* Weekly Schedule Card */}
-          <div className="surface-card rounded-2xl p-5 space-y-4">
+          <div className="surface-card rounded-2xl p-3.5 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   <Calendar className="w-4 h-4 text-accent" />
-                  <h2 className="text-sm font-bold ink-primary">
+                  <h2 className="text-[13px] font-bold ink-primary">
                     Lịch tập Tuần hiện tại
                     {data?.calendar?.scheduleName ? ` · ${data.calendar.scheduleName}` : ""}
                   </h2>
                   {data?.calendar?.scheduleCategory && (
-                    <span className="bg-accent-soft text-accent px-2.5 py-0.5 rounded-full text-[11px] font-semibold">
+                    <span className="bg-accent-soft text-accent px-2 py-0.5 rounded-full text-[10.5px] font-semibold">
                       {data.calendar.scheduleCategory}
                     </span>
                   )}
                   {data?.calendar && (
                     <span
-                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                      className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold ${
                         data.calendar.humanControlled
                           ? dark
                             ? "bg-emerald-500/18 text-emerald-300"
@@ -895,7 +927,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                   )}
                 </div>
                 {(data?.calendar?.scheduleDescription || data?.calendar?.weekStartDate) && (
-                  <p className="text-xs ink-secondary mt-1">
+                  <p className="text-[11px] ink-secondary mt-0.5">
                     {data.calendar.weekStartDate ? `Bắt đầu tuần: ${data.calendar.weekStartDate}` : ""}
                     {data.calendar.weekStartDate && data.calendar.scheduleDescription ? " · " : ""}
                     {data.calendar.scheduleDescription}
@@ -904,7 +936,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
               </div>
 
               {(summary?.lastWeekTemplate || summary?.lastWeekCategory) && (
-                <div className="surface-elevated rounded-xl px-3.5 py-2 text-xs">
+                <div className="surface-elevated rounded-xl px-3 py-1.5 text-[11px]">
                   <span className="ink-muted">Tuần trước: </span>
                   <span className="font-semibold ink-primary">
                     {summary.lastWeekTemplate || summary.lastWeekCategory}
@@ -917,11 +949,11 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
             </div>
 
             {data?.calendar?.days && data.calendar.days.length > 0 ? (
-              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
                 {data.calendar.days.map((day, idx) => (
                   <div
                     key={`${day.dayOfWeek}_${idx}`}
-                    className={`rounded-2xl p-3.5 flex flex-col justify-between gap-2 transition-all ${
+                    className={`rounded-xl p-2.5 flex flex-col justify-between gap-1.5 transition-all ${
                       day.isCurrent
                         ? "bg-accent-soft"
                         : day.hasPassed
@@ -938,12 +970,12 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                         {day.dayOfWeek}
                       </span>
                       {day.dayOfMonth && (
-                        <span className="text-[11px] font-mono-code tabular-nums ink-muted">
+                        <span className="text-[10.5px] font-mono-code tabular-nums ink-muted">
                           {day.dayOfMonth}
                         </span>
                       )}
                     </div>
-                    <p className="text-[11px] ink-secondary line-clamp-3 min-h-[32px]">
+                    <p className="text-[11px] ink-secondary line-clamp-3 min-h-[28px]">
                       {day.label || (day.isCurrent ? "Hôm nay" : "Buổi tập thường kỳ")}
                     </p>
                     <div className="flex items-center justify-between">
@@ -966,7 +998,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                 ))}
               </div>
             ) : (
-              <div className="surface-well rounded-2xl p-4 text-xs ink-secondary flex items-center justify-between gap-3">
+              <div className="surface-well rounded-xl p-3 text-xs ink-secondary flex items-center justify-between gap-3">
                 <span>
                   {data?.calendar?.daysOverviewText ||
                     "Lịch tập chi tiết từng ngày sẽ hiển thị khi màn hình Training Calendar của FM27 được mở hoặc làm mới."}
@@ -981,24 +1013,24 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
           </div>
 
           {/* 4 Training Units Cards */}
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Users className="w-4 h-4 text-accent" />
-                <h2 className="text-sm font-bold ink-primary">4 Nhóm tập chuyên môn (Training Units)</h2>
+                <h2 className="text-[13px] font-bold ink-primary">4 Nhóm tập chuyên môn (Training Units)</h2>
               </div>
-              <span className="text-xs ink-muted">Attacking · Midfield · Defending · Goalkeeping</span>
+              <span className="text-[11px] ink-muted">Attacking · Midfield · Defending · Goalkeeping</span>
             </div>
 
             {units.length > 0 ? (
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
                 {units.map((unit: TrainingUnitSummary) => {
                   const tone = getUnitAccent(unit.id, dark);
                   return (
-                    <div key={unit.id} className="surface-card rounded-2xl p-5 flex flex-col gap-3.5">
+                    <div key={unit.id} className="surface-card rounded-2xl p-3.5 flex flex-col gap-2.5">
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${tone.iconBg}`}>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${tone.iconBg}`}>
                             {unit.id === "goalkeeping" ? (
                               <Shield className="w-4 h-4" />
                             ) : unit.id === "attacking" ? (
@@ -1010,43 +1042,43 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                             )}
                           </div>
                           <div className="min-w-0">
-                            <h3 className="text-sm font-bold ink-primary truncate">{unit.name}</h3>
+                            <h3 className="text-[13px] font-bold ink-primary truncate">{unit.name}</h3>
                             {unit.type && !/^\d+$/.test(unit.type.trim()) && (
-                              <p className="text-[11px] ink-muted truncate">{unit.type}</p>
+                              <p className="text-[10.5px] ink-muted truncate">{unit.type}</p>
                             )}
                           </div>
                         </div>
                         {unit.involvement && (
-                          <span className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 ${tone.badge}`}>
+                          <span className={`px-2 py-0.5 rounded-lg text-[10.5px] font-semibold shrink-0 ${tone.badge}`}>
                             {unit.involvement}
                           </span>
                         )}
                       </div>
 
                       {unit.nextWeekInvolvement && (
-                        <div className="surface-well rounded-xl px-3 py-2 text-[11px] flex items-center justify-between">
+                        <div className="surface-well rounded-xl px-2.5 py-1.5 text-[11px] flex items-center justify-between">
                           <span className="ink-muted">Tuần tới</span>
                           <span className="font-semibold ink-primary">{unit.nextWeekInvolvement}</span>
                         </div>
                       )}
 
-                      <div className="space-y-1.5">
-                        <span className="text-[11px] font-semibold uppercase tracking-wide ink-muted">
+                      <div className="space-y-1">
+                        <span className="text-[10.5px] font-semibold uppercase tracking-wide ink-muted">
                           Chỉ số trọng tâm tuần này
                         </span>
                         {unit.topAttributes.length > 0 ? (
-                          <div className="flex flex-wrap gap-1.5">
+                          <div className="flex flex-wrap gap-1">
                             {unit.topAttributes.slice(0, 6).map((attr) => (
                               <span
                                 key={attr}
-                                className="surface-elevated px-2 py-0.5 rounded-lg text-[11px] font-medium ink-primary"
+                                className="surface-elevated px-2 py-0.5 rounded-lg text-[10.5px] font-medium ink-primary"
                               >
                                 {attr}
                               </span>
                             ))}
                           </div>
                         ) : (
-                          <p className="text-xs ink-muted">Chưa có chỉ số nổi bật</p>
+                          <p className="text-[11px] ink-muted">Chưa có chỉ số nổi bật</p>
                         )}
                       </div>
 
@@ -1072,7 +1104,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                 })}
               </div>
             ) : (
-              <div className="surface-card rounded-2xl p-6 text-center text-xs ink-secondary">
+              <div className="surface-card rounded-2xl p-5 text-center text-xs ink-secondary">
                 FM27 chưa trả về dữ liệu 4 nhóm tập (Attacking / Midfield / Defending / Goalkeeping). Hãy nhấn Làm mới khi đang ở giao diện CLB.
               </div>
             )}
@@ -1082,44 +1114,44 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
 
       {/* ==================== SUBTAB 2: INDIVIDUAL TRAINING & BULK PRAISE / WARN ==================== */}
       {activeTab === "individual" && (
-        <div className="space-y-5 animate-enter">
+        <div className="space-y-3.5 animate-enter">
           {/* Interactive Praise & Warn In-Game Conversation Checklists */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
             {/* Praise Checklist Card */}
             <div
-              className={`rounded-3xl p-5 flex flex-col justify-between gap-4 ${
+              className={`rounded-2xl p-3.5 flex flex-col justify-between gap-2.5 ${
                 dark ? "bg-emerald-500/14" : "bg-emerald-500/12"
               }`}
             >
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-start gap-3 min-w-0">
+              <div className="flex items-start justify-between gap-2.5">
+                <div className="flex items-start gap-2.5 min-w-0">
                   <div
-                    className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
                       dark ? "bg-emerald-500/24 text-emerald-300" : "bg-emerald-500/20 text-emerald-700"
                     }`}
                   >
-                    <ThumbsUp className="w-5 h-5" />
+                    <ThumbsUp className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className={`text-base font-extrabold ${dark ? "text-emerald-200" : "text-emerald-900"}`}>
-                        Danh sách cần Khen thưởng (≥ {praiseThreshold.toFixed(1)})
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <h2 className={`text-[13px] font-bold leading-snug ${dark ? "text-emerald-200" : "text-emerald-900"}`}>
+                        Cần Khen thưởng (≥ {praiseThreshold.toFixed(1)})
                       </h2>
                       <span
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold ${
+                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${
                           dark ? "bg-emerald-500/22 text-emerald-200" : "bg-white/75 text-emerald-800"
                         }`}
                       >
-                        <MessageSquare className="w-3 h-3" />
-                        Hội thoại trong FM27
+                        <MessageSquare className="w-2.5 h-2.5" />
+                        Hội thoại FM27
                       </span>
                     </div>
-                    <p className={`text-xs mt-1 leading-relaxed ${dark ? "text-emerald-300/85" : "text-emerald-800/80"}`}>
-                      FM27 yêu cầu chọn câu thoại trực tiếp trong game. Bấm tick từng cầu thủ sau khi khen xong để theo dõi tiến độ.
+                    <p className={`text-[11px] mt-0.5 truncate ${dark ? "text-emerald-300/85" : "text-emerald-800/80"}`}>
+                      Chọn câu khen trong game rồi tick lại từng cầu thủ để theo dõi tiến độ.
                     </p>
                   </div>
                 </div>
-                <div className="w-44 shrink-0">
+                <div className="w-40 shrink-0">
                   <AppSelect
                     value={String(praiseThreshold)}
                     onChange={(v) => setPraiseThreshold(Number(v) || DEFAULT_PRAISE_THRESHOLD)}
@@ -1130,13 +1162,13 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5 max-h-36 overflow-y-auto pr-1">
+              <div className="flex flex-wrap items-center gap-1 max-h-28 overflow-y-auto pr-1">
                 {partition.praise.map((p) => {
                   const checked = Boolean(checkedTalkKeys[p.refKey]);
                   return (
                     <div
                       key={p.refKey}
-                      className={`inline-flex items-center gap-1.5 pl-1.5 pr-2.5 py-1 rounded-xl text-[11px] font-semibold transition-all ${
+                      className={`inline-flex items-center gap-1 pl-1 pr-2 py-0.5 rounded-lg text-[11px] font-semibold transition-all ${
                         checked
                           ? dark
                             ? "bg-emerald-500/10 text-emerald-300/65"
@@ -1151,7 +1183,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                         onClick={() => toggleTalkChecked(p.refKey)}
                         aria-label={checked ? `Bỏ đánh dấu ${p.name}` : `Đánh dấu đã khen ${p.name}`}
                         title={checked ? "Đã khen trong FM27 (bấm để bỏ tick)" : "Đánh dấu đã khen trong FM27"}
-                        className={`w-4 h-4 rounded-md flex items-center justify-center shrink-0 transition cursor-pointer ${
+                        className={`w-3.5 h-3.5 rounded flex items-center justify-center shrink-0 transition cursor-pointer ${
                           checked
                             ? "bg-emerald-500 text-slate-950"
                             : dark
@@ -1159,7 +1191,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                               : "bg-emerald-900/12 hover:bg-emerald-900/20"
                         }`}
                       >
-                        {checked && <Check className="w-3 h-3 stroke-[3]" />}
+                        {checked && <Check className="w-2.5 h-2.5 stroke-[3]" />}
                       </button>
                       <button
                         type="button"
@@ -1176,13 +1208,13 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                   );
                 })}
                 {partition.praise.length === 0 && (
-                  <span className="text-xs ink-secondary">Không có cầu thủ nào đạt ngưỡng này</span>
+                  <span className="text-[11px] ink-secondary">Không có cầu thủ nào đạt ngưỡng này</span>
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                 <span
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold tabular-nums ${
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold tabular-nums ${
                     praiseDoneCount > 0 && praiseDoneCount === partition.praise.length
                       ? dark
                         ? "bg-emerald-500/30 text-emerald-200"
@@ -1192,7 +1224,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                         : "bg-white/70 text-emerald-900"
                   }`}
                 >
-                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <CheckCircle2 className="w-3 h-3" />
                   <span>
                     Đã xử lý {praiseDoneCount}/{partition.praise.length}
                   </span>
@@ -1208,10 +1240,10 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                         partition.praise
                       )
                     }
-                    className="btn-tonal px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                    className="btn-tonal px-2.5 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>Sao chép danh sách</span>
+                    <Copy className="w-3 h-3" />
+                    <span>Sao chép</span>
                   </button>
                   <button
                     type="button"
@@ -1222,9 +1254,9 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                         "Đã bỏ tick danh sách cần khen thưởng"
                       )
                     }
-                    className="btn-ghost px-2.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                    className="btn-ghost px-2 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
-                    <RotateCcw className="w-3.5 h-3.5" />
+                    <RotateCcw className="w-3 h-3" />
                     <span>Đặt lại</span>
                   </button>
                 </div>
@@ -1233,39 +1265,39 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
 
             {/* Warn Checklist Card */}
             <div
-              className={`rounded-3xl p-5 flex flex-col justify-between gap-4 ${
+              className={`rounded-2xl p-3.5 flex flex-col justify-between gap-2.5 ${
                 dark ? "bg-rose-500/14" : "bg-rose-500/11"
               }`}
             >
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-start gap-3 min-w-0">
+              <div className="flex items-start justify-between gap-2.5">
+                <div className="flex items-start gap-2.5 min-w-0">
                   <div
-                    className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
                       dark ? "bg-rose-500/24 text-rose-300" : "bg-rose-500/20 text-rose-700"
                     }`}
                   >
-                    <ThumbsDown className="w-5 h-5" />
+                    <ThumbsDown className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className={`text-base font-extrabold ${dark ? "text-rose-200" : "text-rose-900"}`}>
-                        Danh sách cần Nhắc nhở (≤ {warnThreshold.toFixed(1)})
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <h2 className={`text-[13px] font-bold leading-snug ${dark ? "text-rose-200" : "text-rose-900"}`}>
+                        Cần Nhắc nhở (≤ {warnThreshold.toFixed(1)})
                       </h2>
                       <span
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold ${
+                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${
                           dark ? "bg-rose-500/22 text-rose-200" : "bg-white/75 text-rose-800"
                         }`}
                       >
-                        <MessageSquare className="w-3 h-3" />
-                        Hội thoại trong FM27
+                        <MessageSquare className="w-2.5 h-2.5" />
+                        Hội thoại FM27
                       </span>
                     </div>
-                    <p className={`text-xs mt-1 leading-relaxed ${dark ? "text-rose-300/85" : "text-rose-800/80"}`}>
-                      Nhắc cầu thủ tập luyện dưới mức trực tiếp trong FM27 — tick lại sau khi chấn chỉnh để không bỏ sót ai.
+                    <p className={`text-[11px] mt-0.5 truncate ${dark ? "text-rose-300/85" : "text-rose-800/80"}`}>
+                      Nhắc cầu thủ tập dưới mức trong game — tick sau khi chấn chỉnh để không sót ai.
                     </p>
                   </div>
                 </div>
-                <div className="w-44 shrink-0">
+                <div className="w-40 shrink-0">
                   <AppSelect
                     value={String(warnThreshold)}
                     onChange={(v) => setWarnThreshold(Number(v) || DEFAULT_WARN_THRESHOLD)}
@@ -1276,13 +1308,13 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5 max-h-36 overflow-y-auto pr-1">
+              <div className="flex flex-wrap items-center gap-1 max-h-28 overflow-y-auto pr-1">
                 {partition.warn.map((p) => {
                   const checked = Boolean(checkedTalkKeys[p.refKey]);
                   return (
                     <div
                       key={p.refKey}
-                      className={`inline-flex items-center gap-1.5 pl-1.5 pr-2.5 py-1 rounded-xl text-[11px] font-semibold transition-all ${
+                      className={`inline-flex items-center gap-1 pl-1 pr-2 py-0.5 rounded-lg text-[11px] font-semibold transition-all ${
                         checked
                           ? dark
                             ? "bg-rose-500/10 text-rose-300/65"
@@ -1297,7 +1329,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                         onClick={() => toggleTalkChecked(p.refKey)}
                         aria-label={checked ? `Bỏ đánh dấu ${p.name}` : `Đánh dấu đã nhắc ${p.name}`}
                         title={checked ? "Đã nhắc nhở trong FM27 (bấm để bỏ tick)" : "Đánh dấu đã nhắc nhở trong FM27"}
-                        className={`w-4 h-4 rounded-md flex items-center justify-center shrink-0 transition cursor-pointer ${
+                        className={`w-3.5 h-3.5 rounded flex items-center justify-center shrink-0 transition cursor-pointer ${
                           checked
                             ? "bg-rose-500 text-white"
                             : dark
@@ -1305,7 +1337,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                               : "bg-rose-900/12 hover:bg-rose-900/20"
                         }`}
                       >
-                        {checked && <Check className="w-3 h-3 stroke-[3]" />}
+                        {checked && <Check className="w-2.5 h-2.5 stroke-[3]" />}
                       </button>
                       <button
                         type="button"
@@ -1322,13 +1354,13 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                   );
                 })}
                 {partition.warn.length === 0 && (
-                  <span className="text-xs ink-secondary">Cả đội đang tập luyện rất tốt!</span>
+                  <span className="text-[11px] ink-secondary">Cả đội đang tập luyện rất tốt!</span>
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                 <span
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold tabular-nums ${
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold tabular-nums ${
                     warnDoneCount > 0 && warnDoneCount === partition.warn.length
                       ? dark
                         ? "bg-emerald-500/24 text-emerald-200"
@@ -1338,7 +1370,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                         : "bg-white/70 text-rose-900"
                   }`}
                 >
-                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <CheckCircle2 className="w-3 h-3" />
                   <span>
                     Đã xử lý {warnDoneCount}/{partition.warn.length}
                   </span>
@@ -1354,10 +1386,10 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                         partition.warn
                       )
                     }
-                    className="btn-tonal px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                    className="btn-tonal px-2.5 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>Sao chép danh sách</span>
+                    <Copy className="w-3 h-3" />
+                    <span>Sao chép</span>
                   </button>
                   <button
                     type="button"
@@ -1368,9 +1400,9 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                         "Đã bỏ tick danh sách cần nhắc nhở"
                       )
                     }
-                    className="btn-ghost px-2.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                    className="btn-ghost px-2 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
-                    <RotateCcw className="w-3.5 h-3.5" />
+                    <RotateCcw className="w-3 h-3" />
                     <span>Đặt lại</span>
                   </button>
                 </div>
@@ -1378,17 +1410,17 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
             </div>
           </div>
 
-          {/* Search, Tier Filter Chips & Sort Bar */}
-          <div className="surface-card rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="surface-well rounded-xl px-3 py-2 inline-flex items-center gap-2 w-full sm:w-64">
+          {/* Balanced 1-Row Search, Tier Filter Chips, Weak Foot Toggle & Sort Bar */}
+          <div className="surface-card rounded-2xl px-3 py-2.5 flex flex-wrap xl:flex-nowrap items-center justify-between gap-2">
+            <div className="flex flex-wrap xl:flex-nowrap items-center gap-1.5 min-w-0">
+              <div className="surface-well rounded-xl px-2.5 py-1.5 inline-flex items-center gap-1.5 w-44 xl:w-52 shrink-0">
                 <Search className="w-3.5 h-3.5 ink-muted shrink-0" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Tìm tên, vị trí, tính cách..."
-                  className="bg-transparent outline-none text-xs ink-primary w-full placeholder:ink-muted"
+                  className="bg-transparent outline-none text-[11px] ink-primary w-full placeholder:ink-muted"
                 />
               </div>
 
@@ -1407,7 +1439,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                     key={chip.id}
                     type="button"
                     onClick={() => setTierFilter(chip.id)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                    className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
                       active ? "bg-accent text-[var(--accent-fg)]" : "surface-elevated ink-secondary hover:ink-primary"
                     }`}
                   >
@@ -1419,7 +1451,8 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
               <button
                 type="button"
                 onClick={() => setWeakFootOnly((prev) => !prev)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                title="Chỉ hiển thị cầu thủ nên tập chân không thuận"
+                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-all cursor-pointer ${
                   weakFootOnly
                     ? dark
                       ? "bg-amber-500/24 text-amber-200"
@@ -1427,12 +1460,12 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                     : "surface-elevated ink-secondary hover:ink-primary"
                 }`}
               >
-                <Footprints className="w-3.5 h-3.5" />
-                <span>Cần tập chân thuận</span>
+                <Footprints className="w-3 h-3 shrink-0" />
+                <span>Chân thuận</span>
               </button>
             </div>
 
-            <div className="w-full sm:w-56 shrink-0">
+            <div className="w-44 xl:w-48 shrink-0">
               <AppSelect
                 value={sortBy}
                 onChange={(v) => setSortBy(v as TrainingPlayerSortKey)}
@@ -1443,19 +1476,84 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
             </div>
           </div>
 
-          {/* Squad Individual Training Table */}
-          <div className="surface-card rounded-3xl overflow-hidden">
+          {/* Compact & Click-Sortable Squad Individual Training Table */}
+          <div className="surface-card rounded-2xl overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left">
                 <thead>
-                  <tr className="surface-well text-[11px] font-bold uppercase tracking-wider ink-muted">
-                    <th className="py-3.5 pl-5 pr-3">Cầu thủ</th>
-                    <th className="py-3.5 px-3 text-center">Điểm tập</th>
-                    <th className="py-3.5 px-3 text-center whitespace-nowrap">CA / PA</th>
-                    <th className="py-3.5 px-3">Thể lực &amp; Tải</th>
-                    <th className="py-3.5 px-3 text-center">Det / Pro</th>
-                    <th className="py-3.5 px-3">Tính cách &amp; Chân thuận</th>
-                    <th className="py-3.5 pl-3 pr-5 text-right">Thao tác nhanh (FM27)</th>
+                  <tr className="surface-well text-[10.5px] font-bold uppercase tracking-wider ink-muted">
+                    <th className="py-2 pl-3.5 pr-2.5 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => toggleColumnSort("name_asc", "name_desc")}
+                        className={`group/sort inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                          sortBy === "name_asc" || sortBy === "name_desc"
+                            ? "text-accent"
+                            : "hover:ink-primary"
+                        }`}
+                      >
+                        <span>Cầu thủ</span>
+                        {renderSortIcon("name_asc", "name_desc")}
+                      </button>
+                    </th>
+                    <th className="py-2 px-2.5 text-center whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => toggleColumnSort("rating_desc", "rating_asc")}
+                        className={`group/sort inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                          sortBy === "rating_desc" || sortBy === "rating_asc"
+                            ? "text-accent"
+                            : "hover:ink-primary"
+                        }`}
+                      >
+                        <span>Điểm tập</span>
+                        {renderSortIcon("rating_asc", "rating_desc")}
+                      </button>
+                    </th>
+                    <th className="py-2 px-2.5 text-center whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => toggleColumnSort("ca_desc", "ca_asc")}
+                        className={`group/sort inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                          sortBy === "ca_desc" || sortBy === "ca_asc"
+                            ? "text-accent"
+                            : "hover:ink-primary"
+                        }`}
+                      >
+                        <span>CA / PA</span>
+                        {renderSortIcon("ca_asc", "ca_desc")}
+                      </button>
+                    </th>
+                    <th className="py-2 px-2.5 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => toggleColumnSort("condition_asc", "condition_desc")}
+                        className={`group/sort inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                          sortBy === "condition_asc" || sortBy === "condition_desc"
+                            ? "text-accent"
+                            : "hover:ink-primary"
+                        }`}
+                      >
+                        <span>Thể lực &amp; Tải</span>
+                        {renderSortIcon("condition_asc", "condition_desc")}
+                      </button>
+                    </th>
+                    <th className="py-2 px-2.5 text-center whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => toggleColumnSort("pro_desc", "pro_asc")}
+                        className={`group/sort inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                          sortBy === "pro_desc" || sortBy === "pro_asc"
+                            ? "text-accent"
+                            : "hover:ink-primary"
+                        }`}
+                      >
+                        <span>Det / Pro</span>
+                        {renderSortIcon("pro_asc", "pro_desc")}
+                      </button>
+                    </th>
+                    <th className="py-2 px-2.5 whitespace-nowrap">Tính cách &amp; Chân thuận</th>
+                    <th className="py-2 pl-2.5 pr-3.5 text-right whitespace-nowrap">Thao tác nhanh</th>
                   </tr>
                 </thead>
                 <tbody className="text-xs">
@@ -1467,25 +1565,25 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
 
                     return (
                       <tr key={p.refKey} className="row-zebra row-interactive transition-colors">
-                        {/* Player identity */}
-                        <td className="py-3 pl-5 pr-3">
-                          <div className="flex items-center gap-3 min-w-[200px]">
-                            <GameAvatar uid={p.uid} refKey={p.refKey} name={p.name} kind="person" size="sm" dark={dark} />
+                        {/* Player identity — crisp 2-line compact */}
+                        <td className="py-2 pl-3.5 pr-2.5">
+                          <div className="flex items-center gap-2 min-w-[175px]">
+                            <GameAvatar uid={p.uid} refKey={p.refKey} name={p.name} kind="person" size="xs" dark={dark} />
                             <div className="min-w-0">
                               <button
                                 type="button"
                                 onClick={() => onOpenEntity?.(p.refKey, p.name, p.uid)}
-                                className="font-bold ink-primary hover:text-accent transition-colors text-left truncate block max-w-[190px] cursor-pointer"
+                                className="text-xs font-semibold ink-primary hover:text-accent transition-colors text-left truncate block max-w-[175px] leading-tight cursor-pointer"
                               >
                                 {p.name}
                               </button>
-                              <div className="flex items-center gap-1.5 text-[11px] ink-muted">
-                                <span className="font-semibold ink-secondary">{p.position || "—"}</span>
+                              <div className="flex items-center gap-1 text-[10.5px] ink-muted leading-tight mt-0.5">
+                                <span className="font-medium ink-secondary">{p.position || "—"}</span>
                                 <span>·</span>
                                 <span className="tabular-nums">{p.age}t</span>
                                 {p.injuryPreventingTraining && (
                                   <span
-                                    className={`px-1.5 py-0.2 rounded text-[10px] font-bold ${
+                                    className={`px-1 py-0.2 rounded text-[9.5px] font-bold ${
                                       dark ? "bg-rose-500/22 text-rose-300" : "bg-rose-500/16 text-rose-700"
                                     }`}
                                   >
@@ -1497,11 +1595,11 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                           </div>
                         </td>
 
-                        {/* Training rating */}
-                        <td className="py-3 px-3 text-center">
-                          <div className="inline-flex flex-col items-center gap-0.5">
+                        {/* Training rating — compact single-line pill + inline status */}
+                        <td className="py-2 px-2.5 text-center whitespace-nowrap">
+                          <div className="inline-flex items-center justify-center gap-1.5">
                             <span
-                              className={`px-2.5 py-1 rounded-xl font-extrabold font-mono-code tabular-nums text-xs ${getRatingPillClass(
+                              className={`px-2 py-0.5 rounded-lg font-bold font-mono-code tabular-nums text-[11px] ${getRatingPillClass(
                                 p.trainingRating,
                                 dark,
                                 praiseThreshold,
@@ -1511,27 +1609,31 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                               {p.trainingRating > 0 ? p.trainingRating.toFixed(2) : "—"}
                             </span>
                             {p.happinessTraining && (
-                              <span className="text-[10px] ink-muted truncate max-w-[110px]" title={p.happinessTraining}>
+                              <span
+                                className="text-[10.5px] ink-muted truncate max-w-[80px]"
+                                title={p.happinessTraining}
+                              >
                                 {p.happinessTraining}
                               </span>
                             )}
                           </div>
                         </td>
 
-                        {/* CA / PA */}
-                        <td className="py-3 px-3 text-center font-mono-code tabular-nums whitespace-nowrap">
+                        {/* CA / PA — compact single-line */}
+                        <td className="py-2 px-2.5 text-center font-mono-code tabular-nums whitespace-nowrap">
                           {p.ca > 0 || p.pa > 0 ? (
-                            <div className="inline-flex flex-col items-center whitespace-nowrap">
-                              <span className="font-bold ink-primary whitespace-nowrap">
+                            <div className="inline-flex items-center justify-center gap-1">
+                              <span className="text-xs font-bold ink-primary">
                                 {p.ca} / <span className="text-accent">{p.pa}</span>
                               </span>
                               {headroom >= 15 && p.age <= 22 && (
                                 <span
-                                  className={`text-[10px] font-semibold whitespace-nowrap ${
+                                  title={`Còn +${headroom} điểm tiềm năng`}
+                                  className={`text-[10px] font-semibold ${
                                     dark ? "text-emerald-300" : "text-emerald-700"
                                   }`}
                                 >
-                                  +{headroom} trần
+                                  +{headroom}
                                 </span>
                               )}
                             </div>
@@ -1540,16 +1642,16 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                           )}
                         </td>
 
-                        {/* Condition & Match Load */}
-                        <td className="py-3 px-3 min-w-[140px]">
+                        {/* Condition & Match Load — slim bar */}
+                        <td className="py-2 px-2.5 min-w-[115px] max-w-[150px]">
                           <div className="space-y-1">
-                            <div className="flex items-center justify-between text-[11px] tabular-nums">
+                            <div className="flex items-center justify-between gap-1.5 text-[10.5px] tabular-nums leading-none">
                               <span className="font-semibold ink-primary">
                                 {condPct > 0 ? `${condPct}%` : "—"}
                               </span>
-                              {p.fatigue >= 300 && (
+                              {p.fatigue >= 300 ? (
                                 <span
-                                  className={`text-[10px] font-semibold ${
+                                  className={`text-[10px] font-semibold truncate ${
                                     p.fatigue >= 500
                                       ? dark
                                         ? "text-rose-300"
@@ -1561,9 +1663,13 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                                 >
                                   {p.fatigue >= 500 ? "Quá tải" : "Mệt"}
                                 </span>
-                              )}
+                              ) : p.matchLoad ? (
+                                <span className="text-[10px] ink-muted truncate" title={p.matchLoad}>
+                                  {p.matchLoad}
+                                </span>
+                              ) : null}
                             </div>
-                            <div className="h-1.5 rounded-full surface-well overflow-hidden">
+                            <div className="h-1 rounded-full surface-well overflow-hidden">
                               <div
                                 className={`h-full rounded-full transition-all ${
                                   condPct >= 85
@@ -1575,17 +1681,12 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                                 style={{ width: `${Math.max(4, condPct)}%` }}
                               />
                             </div>
-                            {p.matchLoad && (
-                              <span className="text-[10px] ink-muted block truncate max-w-[140px]">
-                                {p.matchLoad}
-                              </span>
-                            )}
                           </div>
                         </td>
 
-                        {/* Determination / Professionalism */}
-                        <td className="py-3 px-3 text-center font-mono-code tabular-nums">
-                          <div className="inline-flex items-center gap-1.5 surface-well px-2.5 py-1 rounded-xl">
+                        {/* Determination / Professionalism — compact */}
+                        <td className="py-2 px-2.5 text-center font-mono-code tabular-nums whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1 surface-well px-2 py-0.5 rounded-lg text-[11px]">
                             <span className={`font-bold ${getAttrColorClass(p.determination, dark)}`} title="Quyết tâm (Determination)">
                               {p.determination || "—"}
                             </span>
@@ -1596,12 +1697,12 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                           </div>
                         </td>
 
-                        {/* Personality & Weak Foot */}
-                        <td className="py-3 px-3 min-w-[165px]">
-                          <div className="flex flex-col gap-1 items-start">
+                        {/* Personality & Weak Foot — compact 1-line */}
+                        <td className="py-2 px-2.5 whitespace-nowrap">
+                          <div className="flex items-center gap-1.5 flex-nowrap">
                             <span
                               title={archetype.shortNote}
-                              className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold ${getArchetypePillClass(
+                              className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold ${getArchetypePillClass(
                                 archetype.tone,
                                 dark
                               )}`}
@@ -1610,23 +1711,28 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                             </span>
                             {wf.weakScore > 0 && (
                               <span
-                                className={`text-[10px] ${
+                                title={wf.label}
+                                className={`px-1.5 py-0.5 rounded-md text-[10px] ${
                                   wf.shouldTrain
                                     ? dark
-                                      ? "text-amber-300 font-semibold"
-                                      : "text-amber-700 font-semibold"
-                                    : "ink-muted"
+                                      ? "bg-amber-500/18 text-amber-300 font-semibold"
+                                      : "bg-amber-500/15 text-amber-800 font-semibold"
+                                    : "surface-well ink-muted"
                                 }`}
                               >
-                                {wf.label}
+                                {wf.shouldTrain
+                                  ? wf.weakFoot === "left"
+                                    ? `Trái ${wf.weakScore}`
+                                    : `Phải ${wf.weakScore}`
+                                  : `${p.leftFoot}/${p.rightFoot}`}
                               </span>
                             )}
                           </div>
                         </td>
 
-                        {/* Quick Per-Player Actions */}
-                        <td className="py-3 pl-3 pr-5">
-                          <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                        {/* Quick Per-Player Actions — strict single-row compact */}
+                        <td className="py-2 pl-2.5 pr-3.5 whitespace-nowrap">
+                          <div className="flex items-center justify-end gap-1 flex-nowrap">
                             {(() => {
                               const rowTier =
                                 p.trainingRating > 0
@@ -1647,7 +1753,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                                         ? "Đã đánh dấu khen trong FM27 (bấm để bỏ tick)"
                                         : "Đánh dấu đã khen trong hội thoại FM27"
                                     }
-                                    className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition ${
+                                    className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap ${
                                       talkDone
                                         ? dark
                                           ? "bg-emerald-500/26 text-emerald-200"
@@ -1676,7 +1782,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                                         ? "Đã đánh dấu nhắc nhở trong FM27 (bấm để bỏ tick)"
                                         : "Đánh dấu đã nhắc nhở trong hội thoại FM27"
                                     }
-                                    className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition ${
+                                    className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap ${
                                       talkDone
                                         ? dark
                                           ? "bg-emerald-500/24 text-emerald-200"
@@ -1704,7 +1810,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                                       ? "Đã trao đổi tập luyện trong FM27 (bấm để bỏ tick)"
                                       : "Đánh dấu đã trao đổi tập luyện trong FM27"
                                   }
-                                  className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition ${
+                                  className={`px-1.5 py-1 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap ${
                                     talkDone
                                       ? dark
                                         ? "bg-emerald-500/22 text-emerald-300"
@@ -1730,7 +1836,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                                 )
                               }
                               title="Cho nghỉ tập (PersonRestTrainingSchedule)"
-                              className="btn-tonal px-2 py-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
+                              className="btn-tonal px-2 py-1 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
                             >
                               <BedDouble className="w-3 h-3" />
                               <span>Nghỉ tập</span>
@@ -1748,10 +1854,10 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                                 )
                               }
                               title="Tập Player Trait mới (PersonTrainingNewPreferredMove)"
-                              className="btn-tonal px-2 py-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
+                              className="btn-tonal px-2 py-1 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
                             >
                               <Sparkles className="w-3 h-3" />
-                              <span>Tập Trait</span>
+                              <span>Trait</span>
                             </button>
 
                             <button
@@ -1766,7 +1872,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                                 )
                               }
                               title="Tập chân không thuận (PlayerFootednessTraitTraining)"
-                              className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed ${
+                              className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed ${
                                 wf.shouldTrain
                                   ? dark
                                     ? "bg-amber-500/22 text-amber-200 hover:bg-amber-500/32"
@@ -1775,7 +1881,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                               }`}
                             >
                               <Footprints className="w-3 h-3" />
-                              <span>Tập chân thuận</span>
+                              <span>Chân yếu</span>
                             </button>
 
                             <button
@@ -1790,7 +1896,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                                 )
                               }
                               title="Tập vị trí mới (PersonTrainingNewPosition)"
-                              className="btn-ghost px-2 py-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
+                              className="btn-ghost p-1 rounded-lg text-[10.5px] font-semibold inline-flex items-center cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
                             >
                               <Compass className="w-3 h-3" />
                             </button>
@@ -1802,7 +1908,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
 
                   {filteredPlayers.length === 0 && (
                     <tr>
-                      <td colSpan={7} className="py-12 text-center ink-secondary text-sm">
+                      <td colSpan={7} className="py-10 text-center ink-secondary text-xs">
                         Không tìm thấy cầu thủ nào phù hợp bộ lọc hiện tại.
                       </td>
                     </tr>
@@ -1816,24 +1922,24 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
 
       {/* ==================== SUBTAB 3: MENTORING STUDIO PRO ==================== */}
       {activeTab === "mentoring" && (
-        <div className="space-y-5 animate-enter">
+        <div className="space-y-4 animate-enter">
           {/* Mentoring Toolbar & Summary */}
-          <div className="surface-card rounded-2xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="surface-card rounded-2xl p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
                 <HeartHandshake className="w-4 h-4 text-accent" />
-                <h2 className="text-base font-bold ink-primary">Mentoring Studio Pro · Phân tích Tính cách ẩn RAM</h2>
+                <h2 className="text-[13px] font-bold ink-primary">Mentoring Studio Pro · Phân tích Tính cách ẩn RAM</h2>
               </div>
-              <div className="flex flex-wrap items-center gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                 <span
-                  className={`px-2.5 py-0.5 rounded-full font-semibold ${
+                  className={`px-2 py-0.5 rounded-full font-semibold ${
                     dark ? "bg-emerald-500/18 text-emerald-300" : "bg-emerald-500/14 text-emerald-700"
                   }`}
                 >
                   {mentoringHealth.optimalCount} nhóm tối ưu
                 </span>
                 <span
-                  className={`px-2.5 py-0.5 rounded-full font-semibold ${
+                  className={`px-2 py-0.5 rounded-full font-semibold ${
                     dark ? "bg-amber-500/18 text-amber-300" : "bg-amber-500/14 text-amber-700"
                   }`}
                 >
@@ -1841,7 +1947,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                 </span>
                 {mentoringHealth.dangerCount > 0 && (
                   <span
-                    className={`px-2.5 py-0.5 rounded-full font-semibold ${
+                    className={`px-2 py-0.5 rounded-full font-semibold ${
                       dark ? "bg-rose-500/22 text-rose-300" : "bg-rose-500/16 text-rose-700"
                     }`}
                   >
@@ -1859,12 +1965,12 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                 onClick={() =>
                   void executeAction("add_mentoring_group", "add_mentoring_group", undefined, "Tạo nhóm Mentoring mới", true)
                 }
-                className="btn-primary px-4 py-2.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
+                className="btn-primary px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
               >
                 {isBusy("add_mentoring_group") ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 ) : (
-                  <Plus className="w-4 h-4" />
+                  <Plus className="w-3.5 h-3.5" />
                 )}
                 <span>Tạo nhóm mới</span>
               </button>
@@ -1881,7 +1987,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                     true
                   )
                 }
-                className="btn-tonal px-3.5 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
+                className="btn-tonal px-3 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
               >
                 {isBusy("set_recommended_mentoring") ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1896,35 +2002,35 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
           {/* Toxic Senior Warning Banner */}
           {(mentoringHealth.toxicAlertsInGroups.length > 0 || mentoringHealth.toxicSquadVeterans.length > 0) && (
             <div
-              className={`rounded-3xl p-5 space-y-3 ${
+              className={`rounded-2xl p-3.5 space-y-2.5 ${
                 dark ? "bg-rose-500/16" : "bg-rose-500/12"
               }`}
             >
-              <div className="flex items-center gap-2.5">
-                <ShieldAlert className={`w-5 h-5 shrink-0 ${dark ? "text-rose-300" : "text-rose-700"}`} />
+              <div className="flex items-center gap-2">
+                <ShieldAlert className={`w-4 h-4 shrink-0 ${dark ? "text-rose-300" : "text-rose-700"}`} />
                 <div>
-                  <h3 className={`text-sm font-extrabold ${dark ? "text-rose-200" : "text-rose-900"}`}>
+                  <h3 className={`text-[13px] font-bold ${dark ? "text-rose-200" : "text-rose-900"}`}>
                     Cảnh báo Đàn anh tính cách xấu (Nguy cơ hỏng Wonderkid!)
                   </h3>
-                  <p className={`text-xs ${dark ? "text-rose-300/85" : "text-rose-800/80"}`}>
+                  <p className={`text-[11px] ${dark ? "text-rose-300/85" : "text-rose-800/80"}`}>
                     Những cầu thủ giàu kinh nghiệm có Chuyên nghiệp &lt; 8, Tham vọng &lt; 7 hoặc Khí chất &lt; 7 sẽ kéo tụt tiềm năng của đàn em nếu xếp chung nhóm Mentoring.
                   </p>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
                 {[...mentoringHealth.toxicAlertsInGroups, ...mentoringHealth.toxicSquadVeterans]
                   .filter((item, idx, arr) => arr.findIndex((x) => x.uid === item.uid && x.name === item.name) === idx)
                   .slice(0, 6)
                   .map((alert) => (
                     <div
                       key={`${alert.refKey}_${alert.name}`}
-                      className={`rounded-2xl p-3.5 flex items-center justify-between gap-3 ${
+                      className={`rounded-xl p-2.5 flex items-center justify-between gap-2.5 ${
                         dark ? "bg-black/25" : "bg-white/75"
                       }`}
                     >
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => onOpenEntity?.(alert.refKey, alert.name, alert.uid)}
@@ -1932,7 +2038,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                           >
                             {alert.name}
                           </button>
-                          <span className="text-[11px] ink-muted">
+                          <span className="text-[10.5px] ink-muted">
                             {alert.position} · {alert.age}t
                           </span>
                           {alert.groupName && (
@@ -1945,11 +2051,11 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                             </span>
                           )}
                         </div>
-                        <p className={`text-[11px] mt-1 ${dark ? "text-rose-300" : "text-rose-700"}`}>
+                        <p className={`text-[10.5px] mt-0.5 ${dark ? "text-rose-300" : "text-rose-700"}`}>
                           {alert.reasons.join(" · ")}
                         </p>
                       </div>
-                      <div className="text-right font-mono-code text-[11px] tabular-nums shrink-0">
+                      <div className="text-right font-mono-code text-[10.5px] tabular-nums shrink-0">
                         <div className={getAttrColorClass(alert.professionalism, dark)}>Pro {alert.professionalism}</div>
                         <div className={getAttrColorClass(alert.temperament, dark)}>Tem {alert.temperament}</div>
                       </div>
@@ -1960,14 +2066,14 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
           )}
 
           {/* Live FM27 Mentoring Groups */}
-          <div className="space-y-3">
-            <h3 className="text-sm font-bold ink-primary flex items-center gap-2">
+          <div className="space-y-2.5">
+            <h3 className="text-[13px] font-bold ink-primary flex items-center gap-2">
               <Users className="w-4 h-4 text-accent" />
               <span>Nhóm Mentoring đang hoạt động trong FM27 ({mentoringHealth.groups.length})</span>
             </h3>
 
             {mentoringHealth.groups.length > 0 ? (
-              <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
                 {mentoringHealth.groups.map((report: MentoringGroupHealthReport) => {
                   const grp = report.group;
                   const statusTone =
@@ -1991,20 +2097,20 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                         : "Cần chỉnh";
 
                   return (
-                    <div key={grp.refKey} className="surface-card rounded-3xl p-5 flex flex-col gap-4">
+                    <div key={grp.refKey} className="surface-card rounded-2xl p-3.5 flex flex-col gap-3">
                       {/* Card Header */}
-                      <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="flex flex-wrap items-start justify-between gap-2.5">
                         <div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <h4 className="text-base font-extrabold ink-primary">{grp.name}</h4>
-                            <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${statusTone}`}>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <h4 className="text-[13px] font-bold ink-primary">{grp.name}</h4>
+                            <span className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold ${statusTone}`}>
                               {statusLabel} · {report.healthScore}/100
                             </span>
-                            <span className="surface-well px-2 py-0.5 rounded-full text-[11px] font-mono-code tabular-nums ink-secondary">
+                            <span className="surface-well px-2 py-0.5 rounded-full text-[10.5px] font-mono-code tabular-nums ink-secondary">
                               {grp.members.length}/{grp.maxCount || 6}
                             </span>
                           </div>
-                          <div className="flex flex-wrap items-center gap-3 mt-1.5 text-xs ink-secondary tabular-nums">
+                          <div className="flex flex-wrap items-center gap-2.5 mt-1 text-[11px] ink-secondary tabular-nums">
                             <span>
                               TB Chuyên nghiệp:{" "}
                               <strong className={getAttrColorClass(Math.round(report.avgProfessionalism), dark)}>
@@ -2037,7 +2143,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                                   true
                                 )
                               }
-                              className="btn-tonal px-2.5 py-1.5 rounded-xl text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
+                              className="btn-tonal px-2.5 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
                             >
                               <Sparkles className="w-3 h-3" />
                               <span>Tự chọn</span>
@@ -2056,7 +2162,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                               )
                             }
                             title="Xóa nhóm Mentoring này trong FM27"
-                            className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed ${
+                            className={`px-2 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed ${
                               dark
                                 ? "bg-rose-500/18 text-rose-300 hover:bg-rose-500/28"
                                 : "bg-rose-500/12 text-rose-700 hover:bg-rose-500/20"
@@ -2068,7 +2174,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                       </div>
 
                       {/* Member List */}
-                      <div className="space-y-2">
+                      <div className="space-y-1.5">
                         {grp.members.map((m) => {
                           const qm = computeMentorQualityScore(m);
                           const arch = getPersonalityArchetypeLabel(m);
@@ -2078,10 +2184,10 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                           return (
                             <div
                               key={`${grp.refKey}_${m.refKey}`}
-                              className="surface-elevated rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-3"
+                              className="surface-elevated rounded-xl px-3 py-2 flex items-center justify-between gap-2.5"
                             >
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                <GameAvatar uid={m.uid} refKey={m.refKey} name={m.name} kind="person" size="sm" dark={dark} />
+                              <div className="flex items-center gap-2 min-w-0">
+                                <GameAvatar uid={m.uid} refKey={m.refKey} name={m.name} kind="person" size="xs" dark={dark} />
                                 <div className="min-w-0">
                                   <div className="flex flex-wrap items-center gap-1.5">
                                     <button
@@ -2091,12 +2197,12 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                                     >
                                       {m.name}
                                     </button>
-                                    <span className="text-[11px] ink-muted">
+                                    <span className="text-[10.5px] ink-muted">
                                       {m.position} · {m.age}t
                                     </span>
                                     {qm.isToxic ? (
                                       <span
-                                        className={`px-2 py-0.5 rounded-lg text-[10px] font-bold ${
+                                        className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold ${
                                           dark ? "bg-rose-500/26 text-rose-200" : "bg-rose-500/18 text-rose-700"
                                         }`}
                                       >
@@ -2104,7 +2210,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                                       </span>
                                     ) : isMentor ? (
                                       <span
-                                        className={`px-2 py-0.5 rounded-lg text-[10px] font-bold inline-flex items-center gap-1 ${
+                                        className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold inline-flex items-center gap-1 ${
                                           dark ? "bg-emerald-500/22 text-emerald-300" : "bg-emerald-500/15 text-emerald-700"
                                         }`}
                                       >
@@ -2113,7 +2219,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                                       </span>
                                     ) : isMentee ? (
                                       <span
-                                        className={`px-2 py-0.5 rounded-lg text-[10px] font-bold inline-flex items-center gap-1 ${
+                                        className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold inline-flex items-center gap-1 ${
                                           dark ? "bg-sky-500/22 text-sky-300" : "bg-sky-500/15 text-sky-700"
                                         }`}
                                       >
@@ -2121,12 +2227,12 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                                         Đàn em
                                       </span>
                                     ) : (
-                                      <span className="surface-well px-2 py-0.5 rounded-lg text-[10px] font-semibold ink-secondary">
+                                      <span className="surface-well px-1.5 py-0.5 rounded-md text-[10px] font-semibold ink-secondary">
                                         Đồng trang lứa
                                       </span>
                                     )}
                                   </div>
-                                  <div className="flex flex-wrap items-center gap-2 mt-0.5 text-[11px] ink-muted">
+                                  <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[10.5px] ink-muted">
                                     <span className={getArchetypePillClass(arch.tone, dark) + " px-1.5 py-0.2 rounded-md text-[10px]"}>
                                       {arch.label}
                                     </span>
@@ -2138,7 +2244,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                                 </div>
                               </div>
 
-                              <div className="flex items-center gap-2 font-mono-code tabular-nums text-[11px] shrink-0">
+                              <div className="flex items-center gap-2 font-mono-code tabular-nums text-[10.5px] shrink-0">
                                 <div className="text-center">
                                   <div className="text-[9px] ink-muted">PRO</div>
                                   <div className={`font-bold ${getAttrColorClass(m.professionalism, dark)}`}>
@@ -2171,7 +2277,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
 
                       {/* Advice & Warnings */}
                       {report.advice.length > 0 && (
-                        <div className="surface-well rounded-2xl p-3 space-y-1">
+                        <div className="surface-well rounded-xl p-2.5 space-y-1">
                           {report.advice.map((tip, i) => (
                             <div key={i} className="text-[11px] ink-secondary flex items-start gap-1.5">
                               {isMentoringWarningTip(tip) ? (
@@ -2189,8 +2295,8 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                 })}
               </div>
             ) : (
-              <div className="surface-card rounded-3xl p-8 text-center space-y-3">
-                <p className="text-sm font-semibold ink-primary">CLB hiện chưa có nhóm Mentoring nào đang hoạt động</p>
+              <div className="surface-card rounded-2xl p-6 text-center space-y-2">
+                <p className="text-[13px] font-semibold ink-primary">CLB hiện chưa có nhóm Mentoring nào đang hoạt động</p>
                 <p className="text-xs ink-secondary max-w-lg mx-auto">
                   Sử dụng gợi ý ghép cặp tối ưu bên dưới dựa trên dữ liệu RAM trực tiếp hoặc bấm &ldquo;Tạo nhóm mới&rdquo; để khởi tạo trong FM27.
                 </p>
@@ -2199,23 +2305,23 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
           </div>
 
           {/* Ideal Mentor + Wonderkid Recommendations */}
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold ink-primary flex items-center gap-2">
+              <h3 className="text-[13px] font-bold ink-primary flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-accent" />
                 <span>Gợi ý ghép nhóm Mentoring tối ưu (Đàn anh mẫu mực ≥24t + Wonderkid ≤21t)</span>
               </h3>
-              <span className="text-xs ink-muted">Từ các cầu thủ đội một chưa thuộc nhóm nào</span>
+              <span className="text-[11px] ink-muted">Từ các cầu thủ đội một chưa thuộc nhóm nào</span>
             </div>
 
             {mentoringHealth.recommendations.length > 0 ? (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
                 {mentoringHealth.recommendations.map((rec: MentoringPairingRecommendation) => (
-                  <div key={rec.id} className="surface-card rounded-3xl p-5 flex flex-col justify-between gap-4">
-                    <div className="space-y-3.5">
+                  <div key={rec.id} className="surface-card rounded-2xl p-3.5 flex flex-col justify-between gap-3">
+                    <div className="space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
-                          <span className="bg-accent-soft text-accent px-2.5 py-1 rounded-xl text-xs font-extrabold">
+                          <span className="bg-accent-soft text-accent px-2.5 py-0.5 rounded-lg text-xs font-bold">
                             {rec.unitLabel}
                           </span>
                           <span className="text-xs font-bold tabular-nums ink-primary">
@@ -2223,7 +2329,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                           </span>
                         </div>
 
-                        <div className="flex items-center gap-1.5 text-[11px] font-mono-code tabular-nums">
+                        <div className="flex items-center gap-1.5 text-[10.5px] font-mono-code tabular-nums">
                           {rec.expectedProGain > 0 && (
                             <span
                               className={`px-2 py-0.5 rounded-lg font-bold ${
@@ -2246,17 +2352,17 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                       </div>
 
                       {/* Mentors */}
-                      <div className="space-y-1.5">
+                      <div className="space-y-1">
                         <div className="text-[10px] font-bold uppercase tracking-wider ink-muted">
                           Đàn anh dẫn dắt (Mentor)
                         </div>
-                        <div className="flex flex-wrap gap-2">
+                        <div className="flex flex-wrap gap-1.5">
                           {rec.mentors.map((m) => (
                             <button
                               key={m.refKey}
                               type="button"
                               onClick={() => onOpenEntity?.(m.refKey, m.name, m.uid)}
-                              className={`px-3 py-2 rounded-2xl inline-flex items-center gap-2 text-left cursor-pointer transition-all hover:brightness-105 ${
+                              className={`px-2.5 py-1.5 rounded-xl inline-flex items-center gap-2 text-left cursor-pointer transition-all hover:brightness-105 ${
                                 dark ? "bg-emerald-500/16 text-emerald-200" : "bg-emerald-500/12 text-emerald-900"
                               }`}
                             >
@@ -2273,17 +2379,17 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                       </div>
 
                       {/* Mentees */}
-                      <div className="space-y-1.5">
+                      <div className="space-y-1">
                         <div className="text-[10px] font-bold uppercase tracking-wider ink-muted">
                           Tài năng trẻ được kèm (Wonderkid / Mentee)
                         </div>
-                        <div className="flex flex-wrap gap-2">
+                        <div className="flex flex-wrap gap-1.5">
                           {rec.mentees.map((y) => (
                             <button
                               key={y.refKey}
                               type="button"
                               onClick={() => onOpenEntity?.(y.refKey, y.name, y.uid)}
-                              className={`px-3 py-2 rounded-2xl inline-flex items-center gap-2 text-left cursor-pointer transition-all hover:brightness-105 ${
+                              className={`px-2.5 py-1.5 rounded-xl inline-flex items-center gap-2 text-left cursor-pointer transition-all hover:brightness-105 ${
                                 dark ? "bg-sky-500/16 text-sky-200" : "bg-sky-500/12 text-sky-900"
                               }`}
                             >
@@ -2300,7 +2406,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                       </div>
 
                       {/* Rationale */}
-                      <div className="surface-well rounded-2xl p-3 space-y-1">
+                      <div className="surface-well rounded-xl p-2.5 space-y-1">
                         {rec.rationale.map((line, idx) => (
                           <p key={idx} className="text-[11px] ink-secondary flex items-start gap-1.5">
                             <CheckCircle2 className="w-3.5 h-3.5 text-accent shrink-0 mt-0.5" />
@@ -2323,7 +2429,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                             true
                           )
                         }
-                        className="btn-tonal px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
+                        className="btn-tonal px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>Tạo nhóm mới trong FM27</span>
@@ -2333,7 +2439,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                 ))}
               </div>
             ) : (
-              <div className="surface-card rounded-2xl p-6 text-center text-xs ink-secondary">
+              <div className="surface-card rounded-2xl p-5 text-center text-xs ink-secondary">
                 Chưa đủ cặp Đàn anh mẫu mực (≥24 tuổi, Chuyên nghiệp ≥12) và Tài năng trẻ (≤21 tuổi) chưa vào nhóm để tạo gợi ý ghép mới.
               </div>
             )}

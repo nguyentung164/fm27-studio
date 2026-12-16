@@ -502,12 +502,14 @@ namespace FM27StudioBridge
 
     internal static class CanonicalActionHelper
     {
-        // [v6.0.7] In FM27, ActionID values (235 non-None menu action IDs) have ZERO overlap with
+        // [v6.0.7 / v7.3.1] In FM27, ActionID values (235 non-None menu action IDs) have ZERO overlap with
         // InteropEventIDs (882 event IDs). Sending (uint)actionId directly via _interop.SendEvent is
-        // silently ignored by FM27 C++; EVERY valid ActionID (including PlayerRemoveAllInjuries,
-        // PlayerRemoveAllBans, PlayerRemoveAllUnhappiness, TeamRemoveAll*, TeamContainer*,
-        // PersonFreezeAttributes, etc.) must execute canonically through GameReference.Action ->
-        // Items -> Event (EventFmxDoAction = 44) + ActionData unless explicitly overridden.
+        // silently ignored by FM27 C++; EVERY valid ActionID (including PlayerMakeCaptain,
+        // PlayerMakeViceCaptain, PersonSetPlayersTransferStatus, PersonRemovePlayersFromLoanList,
+        // PersonRemovePlayersFromTransferList, PlayerRemoveAllInjuries, PlayerRemoveAllBans,
+        // PlayerRemoveAllUnhappiness, TeamRemoveAll*, TeamContainer*, PersonFreezeAttributes, etc.)
+        // must execute canonically through GameReference.Action -> Items -> Event (EventFmxDoAction = 44)
+        // + ActionData unless explicitly overridden.
         public static bool IsDefaultCanonicalAction(ActionID actionId)
         {
             return actionId != ActionID.None;

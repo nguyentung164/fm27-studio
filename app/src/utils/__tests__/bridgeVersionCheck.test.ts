@@ -53,16 +53,16 @@ describe("bridgeVersionCheck — Semver parsing, comparison & live drift detecti
   });
 
   describe("evaluateBridgeVersionDrift", () => {
-    it("returns 'ok' on exact version match with all required v7.3.0 capabilities", () => {
+    it("returns 'ok' on exact version match with all required v7.3.1 capabilities", () => {
       const res = evaluateBridgeVersionDrift({
         connected: true,
-        bridgeVersion: "7.3.0",
+        bridgeVersion: EXPECTED_BRIDGE_VERSION,
         capabilities: [...REQUIRED_V710_CAPABILITIES, "ram_turbo"],
       });
 
       expect(res.status).toBe("ok");
       expect(res.isOutdated).toBe(false);
-      expect(res.bridgeVersion).toBe("7.3.0");
+      expect(res.bridgeVersion).toBe(EXPECTED_BRIDGE_VERSION);
       expect(res.expectedVersion).toBe(EXPECTED_BRIDGE_VERSION);
       expect(res.missingCapabilities).toEqual([]);
       expect(res.deployCommand).toBe(BRIDGE_DEPLOY_COMMAND);
@@ -71,12 +71,12 @@ describe("bridgeVersionCheck — Semver parsing, comparison & live drift detecti
     it("returns 'ok' on exact version match when capabilities list is omitted", () => {
       const res = evaluateBridgeVersionDrift({
         connected: true,
-        bridgeVersion: "v7.3.0",
+        bridgeVersion: `v${EXPECTED_BRIDGE_VERSION}`,
       });
 
       expect(res.status).toBe("ok");
       expect(res.isOutdated).toBe(false);
-      expect(res.bridgeVersion).toBe("7.3.0");
+      expect(res.bridgeVersion).toBe(EXPECTED_BRIDGE_VERSION);
       expect(res.missingCapabilities).toEqual([]);
     });
 
@@ -116,14 +116,14 @@ describe("bridgeVersionCheck — Semver parsing, comparison & live drift detecti
         ...REQUIRED_V710_CAPABILITIES,
       ]);
       expect(outdatedMajor.message).toContain("v6.3.3");
-      expect(outdatedMajor.message).toContain("v7.3.0");
+      expect(outdatedMajor.message).toContain(`v${EXPECTED_BRIDGE_VERSION}`);
       expect(outdatedMajor.deployCommand).toBe(BRIDGE_DEPLOY_COMMAND);
     });
 
-    it("flags 'outdated' when Bridge reports 7.3.0 but is missing required capabilities", () => {
+    it("flags 'outdated' when Bridge reports current version but is missing required capabilities", () => {
       const res = evaluateBridgeVersionDrift({
         connected: true,
-        bridgeVersion: "7.3.0",
+        bridgeVersion: EXPECTED_BRIDGE_VERSION,
         capabilities: ["ram_injuries", "ram_club_finances", "ram_person_intel"],
       });
 

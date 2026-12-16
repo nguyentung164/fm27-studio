@@ -7,11 +7,16 @@ export type SugarDaddyFilterMode =
   | "background"
   | "underwriter";
 export type ClubGenderFilter = "all" | "male" | "female";
+export type ClubSortDirection = "asc" | "desc";
 export type SugarDaddySortKey =
+  | "name"
   | "tier"
+  | "sugar_daddy"
   | "transferBudget"
+  | "budget"
   | "balance"
-  | "reputation";
+  | "reputation"
+  | "facilities";
 export type LoanAlertSeverity = "critical" | "warning" | "ok";
 export type AttributeGapSeverity = "critical" | "warning" | "ok" | "strength";
 export type AttributeGapCategory = "physical" | "technical" | "mental";
@@ -240,6 +245,7 @@ export interface FilterSugarDaddyOptions {
   query?: string;
   minTransferBudget?: number;
   sortBy?: SugarDaddySortKey;
+  sortDir?: ClubSortDirection;
 }
 
 export interface LoanRecallRankedItem {
@@ -347,6 +353,102 @@ export function classifySugarDaddyTier(code: number): SugarDaddyTierInfo {
   }
 }
 
+function getClubTierRank(club: SecretIntelClubItem): number {
+  const sugarScore =
+    club.sugarDaddy === 1
+      ? 30
+      : club.sugarDaddy === 2
+      ? 20
+      : club.sugarDaddy === 3
+      ? 10
+      : 0;
+  const crisisScore =
+    (club.inAdministration ? 100 : 0) +
+    (club.transferEmbargoType > 0 ? 50 + Math.min(20, club.transferEmbargoType) : 0);
+  return crisisScore + sugarScore;
+}
+
+function getClubFacilitiesScore(club: SecretIntelClubItem): number | null {
+  const t =
+    typeof club.trainingFacilities === "number" &&
+    Number.isFinite(club.trainingFacilities)
+      ? club.trainingFacilities
+      : null;
+  const y =
+    typeof club.youthFacilities === "number" &&
+    Number.isFinite(club.youthFacilities)
+      ? club.youthFacilities
+      : null;
+  if (t === null && y === null) return null;
+  if (t !== null && y !== null) return (t + y) / 2;
+  return t ?? y;
+}
+
+export function sortSugarDaddyClubs(
+  clubs: ReadonlyArray<SecretIntelClubItem>,
+  sortBy: SugarDaddySortKey = "tier",
+  sortDir?: ClubSortDirection
+): SecretIntelClubItem[] {
+  const effectiveDir: ClubSortDirection =
+    sortDir ?? (sortBy === "name" ? "asc" : "desc");
+  const sign = effectiveDir === "desc" ? -1 : 1;
+
+  const sorted = [...(clubs ?? [])];
+  sorted.sort((a, b) => {
+    const fallbackTie = () =>
+      (b.transferBudget ?? 0) - (a.transferBudget ?? 0) ||
+      (b.balance ?? 0) - (a.balance ?? 0) ||
+      (b.reputation ?? 0) - (a.reputation ?? 0) ||
+      (a.name ?? "").localeCompare(b.name ?? "", "vi", { sensitivity: "base" });
+
+    if (sortBy === "name") {
+      const cmp = (a.name ?? "").localeCompare(b.name ?? "", "vi", {
+        sensitivity: "base",
+      });
+      return cmp * sign || fallbackTie();
+    }
+
+    if (sortBy === "transferBudget" || sortBy === "budget") {
+      const diff = (a.transferBudget ?? 0) - (b.transferBudget ?? 0);
+      if (diff !== 0) return diff * sign;
+      return fallbackTie();
+    }
+
+    if (sortBy === "balance") {
+      const diff = (a.balance ?? 0) - (b.balance ?? 0);
+      if (diff !== 0) return diff * sign;
+      return fallbackTie();
+    }
+
+    if (sortBy === "reputation") {
+      const diff = (a.reputation ?? 0) - (b.reputation ?? 0);
+      if (diff !== 0) return diff * sign;
+      return fallbackTie();
+    }
+
+    if (sortBy === "facilities") {
+      const fa = getClubFacilitiesScore(a);
+      const fb = getClubFacilitiesScore(b);
+      if (fa === null && fb === null) return fallbackTie();
+      if (fa === null) return 1;
+      if (fb === null) return -1;
+      if (fa !== fb) return (fa - fb) * sign;
+      const sumA = (a.trainingFacilities ?? 0) + (a.youthFacilities ?? 0);
+      const sumB = (b.trainingFacilities ?? 0) + (b.youthFacilities ?? 0);
+      if (sumA !== sumB) return (sumA - sumB) * sign;
+      return fallbackTie();
+    }
+
+    // "tier" / "sugar_daddy": desc = Foreground (30) -> Background (20) -> Underwriter (10) -> Standard (0),
+    // and Administration (100+) -> Embargo (50+) for crisis clubs
+    const rankDiff = getClubTierRank(a) - getClubTierRank(b);
+    if (rankDiff !== 0) return rankDiff * sign;
+    return fallbackTie();
+  });
+
+  return sorted;
+}
+
 export function filterSugarDaddyClubs(
   clubs: ReadonlyArray<SecretIntelClubItem>,
   options: FilterSugarDaddyOptions = {}
@@ -357,6 +459,7 @@ export function filterSugarDaddyClubs(
     query = "",
     minTransferBudget = 0,
     sortBy = "tier",
+    sortDir,
   } = options;
 
   const filtered = (clubs ?? []).filter((club) => {
@@ -380,39 +483,7 @@ export function filterSugarDaddyClubs(
     return true;
   });
 
-  const sorted = [...filtered];
-  sorted.sort((a, b) => {
-    if (sortBy === "transferBudget") {
-      return (
-        (b.transferBudget ?? 0) - (a.transferBudget ?? 0) ||
-        (b.balance ?? 0) - (a.balance ?? 0) ||
-        (b.reputation ?? 0) - (a.reputation ?? 0)
-      );
-    }
-    if (sortBy === "balance") {
-      return (
-        (b.balance ?? 0) - (a.balance ?? 0) ||
-        (b.transferBudget ?? 0) - (a.transferBudget ?? 0)
-      );
-    }
-    if (sortBy === "reputation") {
-      return (
-        (b.reputation ?? 0) - (a.reputation ?? 0) ||
-        (b.transferBudget ?? 0) - (a.transferBudget ?? 0)
-      );
-    }
-    // Default "tier": Foreground (1) -> Background (2) -> Underwriter (3), then TransferBudget desc
-    const tierA = a.sugarDaddy > 0 ? a.sugarDaddy : 99;
-    const tierB = b.sugarDaddy > 0 ? b.sugarDaddy : 99;
-    return (
-      tierA - tierB ||
-      (b.transferBudget ?? 0) - (a.transferBudget ?? 0) ||
-      (b.balance ?? 0) - (a.balance ?? 0) ||
-      (b.reputation ?? 0) - (a.reputation ?? 0)
-    );
-  });
-
-  return sorted;
+  return sortSugarDaddyClubs(filtered, sortBy, sortDir);
 }
 
 const UNHAPPY_PATTERNS = [

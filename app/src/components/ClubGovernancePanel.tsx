@@ -1,42 +1,55 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   ArrowUpRight,
   Award,
   Briefcase,
   Building2,
   CheckCircle2,
   Clock,
+  Compass,
   Cpu,
   Crown,
   Flame,
   Gavel,
   Handshake,
+  HeartHandshake,
   Landmark,
   Loader2,
   Lock,
   RefreshCw,
   Scale,
+  Send,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Tag,
   Target,
+  User,
   Users,
   Wand2,
   WifiOff,
+  X,
 } from "lucide-react";
+import { bridgeApi } from "../api";
 import { ClubCrest, GameAvatar } from "./GameAvatar";
+import { formatJobSecurityStatus } from "../utils/dynamicsOptimizer";
 import {
+  classifyPromiseActionKind,
   filterGovernancePromises,
+  formatVisionObjectiveMeta,
   GOVERNANCE_BOARD_ACTIONS,
   normalizeTimePassedPct,
   rankCaptainCandidates,
-  SET_PIECE_SYNC_ACTIONS,
   summarizePromiseRisks,
   type AffiliateClubItem,
   type BoardRequestItem,
   type CaptainCandidateItem,
   type ClubGovernanceResponse,
+  type ClubVisionObjectiveItem,
   type GovernancePromiseItem,
   type PromiseFilterKey,
   type PromiseRiskLevel,
@@ -51,7 +64,8 @@ export interface ClubGovernancePanelProps {
   onLoadData: () => Promise<ClubGovernanceResponse>;
   onRunGovernanceAction: (
     op: string,
-    label: string
+    label: string,
+    refKey?: string
   ) => Promise<{ ok: boolean; error?: string }>;
   onRunSetPieceSync: (
     op: SetPieceSyncOp,
@@ -63,6 +77,7 @@ export interface ClubGovernancePanelProps {
     kind?: "person" | "club",
     uid?: number
   ) => void;
+  onNavigateTab?: (tab: string) => void;
   onToast: (
     title: string,
     detail?: string,
@@ -71,6 +86,52 @@ export interface ClubGovernancePanelProps {
 }
 
 type SectionTabId = "promises" | "board" | "conduct" | "captains";
+type CaptainSortKey =
+  | "rank"
+  | "name"
+  | "age"
+  | "leadership"
+  | "determination"
+  | "teamwork"
+  | "score";
+
+function getJobSecurityVisuals(
+  tone: "emerald" | "sky" | "amber" | "rose" | "slate",
+  dark: boolean
+) {
+  switch (tone) {
+    case "emerald":
+      return {
+        pill: dark ? "bg-emerald-500/20 text-emerald-300" : "bg-emerald-500/14 text-emerald-700",
+        bar: "bg-emerald-500",
+        text: dark ? "text-emerald-300" : "text-emerald-700",
+      };
+    case "sky":
+      return {
+        pill: dark ? "bg-sky-500/20 text-sky-300" : "bg-sky-500/14 text-sky-700",
+        bar: "bg-sky-500",
+        text: dark ? "text-sky-300" : "text-sky-700",
+      };
+    case "amber":
+      return {
+        pill: dark ? "bg-amber-500/20 text-amber-300" : "bg-amber-500/15 text-amber-800",
+        bar: "bg-amber-500",
+        text: dark ? "text-amber-300" : "text-amber-700",
+      };
+    case "rose":
+      return {
+        pill: dark ? "bg-rose-500/20 text-rose-300" : "bg-rose-500/14 text-rose-700",
+        bar: "bg-rose-500",
+        text: dark ? "text-rose-300" : "text-rose-700",
+      };
+    default:
+      return {
+        pill: "surface-well ink-secondary",
+        bar: "bg-slate-400",
+        text: "ink-secondary",
+      };
+  }
+}
 
 function getRiskVisuals(risk: PromiseRiskLevel, dark: boolean) {
   switch (risk) {
@@ -177,6 +238,7 @@ export const ClubGovernancePanel: React.FC<ClubGovernancePanelProps> = ({
   onRunGovernanceAction,
   onRunSetPieceSync,
   onOpenEntity,
+  onNavigateTab,
   onToast,
 }) => {
   const [activeSection, setActiveSection] = useState<SectionTabId>("promises");
@@ -185,6 +247,13 @@ export const ClubGovernancePanel: React.FC<ClubGovernancePanelProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busyActionKey, setBusyActionKey] = useState<string | null>(null);
+  const [captainSortKey, setCaptainSortKey] = useState<CaptainSortKey>("rank");
+  const [captainSortAsc, setCaptainSortAsc] = useState(true);
+  const [pendingCaptainAssign, setPendingCaptainAssign] = useState<{
+    candidate: RankedCaptainCandidate;
+    role: "captain" | "vice";
+  } | null>(null);
+  const [assigningCaptain, setAssigningCaptain] = useState(false);
 
   const reqSeqRef = useRef(0);
   const mountedRef = useRef(true);
@@ -204,6 +273,15 @@ export const ClubGovernancePanel: React.FC<ClubGovernancePanelProps> = ({
       mountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!pendingCaptainAssign || assigningCaptain) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPendingCaptainAssign(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [pendingCaptainAssign, assigningCaptain]);
 
   const loadGovernance = useCallback(
     async (silent = false) => {
@@ -292,6 +370,110 @@ export const ClubGovernancePanel: React.FC<ClubGovernancePanelProps> = ({
     [busyActionKey, connected, loadGovernance, readOnlyMode]
   );
 
+  const handlePromiseClearUnhappiness = useCallback(
+    async (item: GovernancePromiseItem) => {
+      if (!connected || readOnlyMode || busyActionKey || !item.promiserRefKey) return;
+      const label = "Xoa dịu bất mãn";
+      const key = `prom:unhappy:${item.id}`;
+      const isClubRef =
+        item.category === "board" || item.promiserRefKey.startsWith("c_");
+      setBusyActionKey(key);
+      try {
+        let res = isClubRef
+          ? await bridgeApi.editDynamics({ op: "resolve_concerns" })
+          : await bridgeApi.runAction(
+              "PlayerRemoveAllUnhappiness",
+              "person",
+              item.promiserRefKey
+            );
+        if (!isClubRef && !res.ok && res.code !== "read_only_mode") {
+          res = await bridgeApi.editDynamics({ op: "resolve_concerns" });
+        }
+        if (!mountedRef.current) return;
+        if (res.ok) {
+          onToastRef.current(
+            label,
+            `Đã xoa dịu bất mãn liên quan đến ${item.promiser || "lời hứa này"} trong FM27.`,
+            "success"
+          );
+          void loadGovernance(true);
+        } else {
+          onToastRef.current(
+            label,
+            res.error || "FM27 không thể xoa dịu bất mãn lúc này.",
+            "warning"
+          );
+        }
+      } catch (e) {
+        if (!mountedRef.current) return;
+        onToastRef.current(
+          label,
+          e instanceof Error ? e.message : "Lỗi kết nối khi xử lý bất mãn cầu thủ.",
+          "error"
+        );
+      } finally {
+        if (mountedRef.current) setBusyActionKey(null);
+      }
+    },
+    [busyActionKey, connected, loadGovernance, readOnlyMode]
+  );
+
+  const handleConfirmCaptainAssign = useCallback(async () => {
+    if (!pendingCaptainAssign || !connected || readOnlyMode || assigningCaptain) return;
+    const { candidate, role } = pendingCaptainAssign;
+    if (!candidate.refKey) {
+      onToastRef.current(
+        "Chỉ định Ban Cán sự",
+        "Thiếu mã định danh cầu thủ (refKey) để gửi tới FM27.",
+        "warning"
+      );
+      return;
+    }
+    const op = role === "captain" ? "make_captain" : "make_vice_captain";
+    const roleLabel = role === "captain" ? "Đội trưởng" : "Đội phó";
+    setAssigningCaptain(true);
+    try {
+      const res = await bridgeApi.runClubGovernanceAction(op, candidate.refKey);
+      if (!mountedRef.current) return;
+      if (res.ok) {
+        setPendingCaptainAssign(null);
+        onToastRef.current(
+          `Đã chỉ định ${roleLabel}`,
+          `Đã trao băng ${roleLabel.toLowerCase()} cho ${candidate.name} trực tiếp trong FM27.`,
+          "success"
+        );
+        void loadGovernance(true);
+      } else {
+        onToastRef.current(
+          `Không thể chỉ định ${roleLabel}`,
+          res.error || "FM27 không thể thay đổi Ban Cán sự lúc này.",
+          "warning"
+        );
+      }
+    } catch (e) {
+      if (!mountedRef.current) return;
+      onToastRef.current(
+        `Lỗi chỉ định ${roleLabel}`,
+        e instanceof Error ? e.message : "Lỗi kết nối khi gửi lệnh chỉ định Ban Cán sự.",
+        "error"
+      );
+    } finally {
+      if (mountedRef.current) setAssigningCaptain(false);
+    }
+  }, [assigningCaptain, connected, loadGovernance, pendingCaptainAssign, readOnlyMode]);
+
+  const handleCaptainSort = useCallback(
+    (key: CaptainSortKey) => {
+      if (captainSortKey === key) {
+        setCaptainSortAsc((prev) => !prev);
+      } else {
+        setCaptainSortKey(key);
+        setCaptainSortAsc(key === "rank" || key === "name");
+      }
+    },
+    [captainSortKey]
+  );
+
   const promisesSummary = useMemo(() => {
     if (!data) {
       return { activeCount: 0, completedCount: 0, criticalCount: 0, warningCount: 0, safeCount: 0 };
@@ -311,6 +493,38 @@ export const ClubGovernancePanel: React.FC<ClubGovernancePanelProps> = ({
   const rankedCandidates = useMemo(
     () => rankCaptainCandidates(data?.captains?.candidates || []),
     [data]
+  );
+
+  const sortedCaptainCandidates = useMemo(() => {
+    const dir = captainSortAsc ? 1 : -1;
+    return [...rankedCandidates].sort((a, b) => {
+      switch (captainSortKey) {
+        case "rank":
+          return (a.rank - b.rank) * dir;
+        case "score":
+          return (a.score - b.score) * dir || a.rank - b.rank;
+        case "name":
+          return (a.name || "").localeCompare(b.name || "", "vi") * dir;
+        case "age":
+          return (a.age - b.age) * dir || a.rank - b.rank;
+        case "leadership":
+          return (a.leadership - b.leadership) * dir || a.rank - b.rank;
+        case "determination":
+          return (a.determination - b.determination) * dir || a.rank - b.rank;
+        case "teamwork":
+          return (a.teamwork - b.teamwork) * dir || a.rank - b.rank;
+      }
+    });
+  }, [rankedCandidates, captainSortKey, captainSortAsc]);
+
+  const jobSecurity = useMemo(
+    () => formatJobSecurityStatus(data?.clubClimate?.jobSecurityStatus),
+    [data?.clubClimate?.jobSecurityStatus]
+  );
+
+  const visionObjectives: readonly ClubVisionObjectiveItem[] = useMemo(
+    () => (Array.isArray(data?.visionObjectives) ? data.visionObjectives : []),
+    [data?.visionObjectives]
   );
 
   const sectionTabs: ReadonlyArray<{
@@ -850,6 +1064,156 @@ export const ClubGovernancePanel: React.FC<ClubGovernancePanelProps> = ({
                           />
                         </div>
                       </div>
+
+                      {/* Contextual Quick Action Strip (Active Promises Only) */}
+                      {item.risk !== "completed" &&
+                        (() => {
+                          const actionKind = classifyPromiseActionKind(item);
+                          const isClubRef =
+                            item.category === "board" ||
+                            item.promiserRefKey.startsWith("c_");
+                          const showClearUnhappy =
+                            (item.risk === "critical" || item.risk === "warning") &&
+                            Boolean(item.promiserRefKey);
+                          const showProfileBtn = Boolean(
+                            item.promiserRefKey && onOpenEntity
+                          );
+                          if (
+                            actionKind === "profile_only" &&
+                            !showClearUnhappy &&
+                            !showProfileBtn
+                          ) {
+                            return null;
+                          }
+
+                          const unhappyBusy =
+                            busyActionKey === `prom:unhappy:${item.id}`;
+
+                          return (
+                            <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+                              {actionKind === "tactics" && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (onNavigateTab) {
+                                      onNavigateTab("tactics");
+                                    } else {
+                                      onToastRef.current(
+                                        "Mở Chiến thuật",
+                                        "Hãy mở tab Chiến thuật ở thanh điều hướng để điều chỉnh đội hình.",
+                                        "info"
+                                      );
+                                    }
+                                  }}
+                                  className="px-2.5 py-1.5 rounded-xl text-[11px] font-semibold bg-accent-soft text-accent hover:brightness-110 transition-all inline-flex items-center gap-1.5 cursor-pointer"
+                                >
+                                  <Compass className="w-3.5 h-3.5" />
+                                  <span>Mở Chiến thuật</span>
+                                </button>
+                              )}
+
+                              {actionKind === "loan_list" && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (showProfileBtn && onOpenEntity) {
+                                      onOpenEntity(
+                                        item.promiserRefKey,
+                                        item.promiser || item.title,
+                                        "person",
+                                        item.promiserUid || undefined
+                                      );
+                                    } else if (onNavigateTab) {
+                                      onNavigateTab("club");
+                                    }
+                                  }}
+                                  title="Mở hồ sơ cầu thủ để xem tình trạng cho mượn, TransferRoom & đề nghị CLB"
+                                  className="btn-tonal px-2.5 py-1.5 rounded-xl text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                                >
+                                  <Send className="w-3.5 h-3.5 text-accent" />
+                                  <span>Hồ sơ &amp; Cho mượn</span>
+                                </button>
+                              )}
+
+                              {actionKind === "transfer_list" && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (showProfileBtn && onOpenEntity) {
+                                      onOpenEntity(
+                                        item.promiserRefKey,
+                                        item.promiser || item.title,
+                                        "person",
+                                        item.promiserUid || undefined
+                                      );
+                                    } else if (onNavigateTab) {
+                                      onNavigateTab("club");
+                                    }
+                                  }}
+                                  title="Mở hồ sơ cầu thủ để xem định giá, Agent Intel & TransferRoom"
+                                  className="btn-tonal px-2.5 py-1.5 rounded-xl text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                                >
+                                  <Tag className="w-3.5 h-3.5 text-accent" />
+                                  <span>Hồ sơ &amp; Chuyển nhượng</span>
+                                </button>
+                              )}
+
+                              {(actionKind === "loan_list" || actionKind === "transfer_list") &&
+                                onNavigateTab && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onNavigateTab("club")}
+                                    title="Mở trang Câu lạc bộ & TransferRoom"
+                                    className="surface-well hover:bg-accent-soft px-2.5 py-1.5 rounded-xl text-[11px] font-semibold ink-secondary hover:text-accent transition-colors inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Briefcase className="w-3 h-3" />
+                                    <span>TransferRoom</span>
+                                  </button>
+                                )}
+
+                              {showClearUnhappy && (
+                                <button
+                                  type="button"
+                                  disabled={readOnlyMode || busyActionKey !== null}
+                                  onClick={() => void handlePromiseClearUnhappiness(item)}
+                                  className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                                    dark
+                                      ? "bg-amber-500/18 text-amber-200 hover:bg-amber-500/26"
+                                      : "bg-amber-500/14 text-amber-800 hover:bg-amber-500/22"
+                                  }`}
+                                >
+                                  {unhappyBusy ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <HeartHandshake className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>Xoa dịu bất mãn</span>
+                                </button>
+                              )}
+
+                              {showProfileBtn &&
+                                onOpenEntity &&
+                                actionKind !== "loan_list" &&
+                                actionKind !== "transfer_list" && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onOpenEntity(
+                                      item.promiserRefKey,
+                                      item.promiser || item.title,
+                                      isClubRef ? "club" : "person",
+                                      item.promiserUid || undefined
+                                    )
+                                  }
+                                  className="surface-well hover:bg-accent-soft px-2.5 py-1.5 rounded-xl text-[11px] font-semibold ink-secondary hover:text-accent transition-colors inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <User className="w-3 h-3" />
+                                  <span>Hồ sơ</span>
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })()}
                     </div>
                   );
                 })}
@@ -862,11 +1226,12 @@ export const ClubGovernancePanel: React.FC<ClubGovernancePanelProps> = ({
       {/* ===================== SECTION 2: BOARD & AFFILIATES ===================== */}
       {data && activeSection === "board" && (
         <div className="space-y-4">
-          {/* Club Climate & Takeover Alert */}
+          {/* Club Climate, Job Security & Takeover Alert */}
           {(data.clubClimate.isInTakeoverProcess ||
             data.clubClimate.chairmanLookingToSell ||
             data.clubClimate.boardCulture ||
-            data.clubClimate.supporterBoardInfluence) && (
+            data.clubClimate.supporterBoardInfluence ||
+            jobSecurity !== null) && (
             <div className="surface-card rounded-2xl p-4 space-y-3">
               {(data.clubClimate.isInTakeoverProcess ||
                 data.clubClimate.chairmanLookingToSell) && (
@@ -886,7 +1251,43 @@ export const ClubGovernancePanel: React.FC<ClubGovernancePanelProps> = ({
                 </div>
               )}
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div
+                className={`grid grid-cols-1 gap-3 ${
+                  jobSecurity ? "md:grid-cols-3" : "md:grid-cols-2"
+                }`}
+              >
+                {jobSecurity &&
+                  (() => {
+                    const secVis = getJobSecurityVisuals(jobSecurity.tone, dark);
+                    const secCode = Math.max(
+                      0,
+                      Math.min(6, Math.trunc(data.clubClimate.jobSecurityStatus ?? 0))
+                    );
+                    const secPct = Math.round(((secCode + 1) / 7) * 100);
+                    return (
+                      <div className="surface-elevated rounded-xl p-3.5 flex flex-col justify-between gap-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="text-[11px] font-semibold uppercase tracking-wider ink-muted">
+                            An toàn ghế HLV
+                          </div>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${secVis.pill}`}
+                          >
+                            {jobSecurity.label}
+                          </span>
+                        </div>
+                        <div className={`text-sm font-extrabold ${secVis.text}`}>
+                          {jobSecurity.label}
+                        </div>
+                        <div className="h-1.5 w-full rounded-full surface-well overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all duration-300 ${secVis.bar}`}
+                            style={{ width: `${secPct}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })()}
                 <div className="surface-elevated rounded-xl p-3.5">
                   <div className="text-[11px] font-semibold uppercase tracking-wider ink-muted">
                     Văn hóa Ban Lãnh Đạo (Board Culture)
@@ -903,6 +1304,94 @@ export const ClubGovernancePanel: React.FC<ClubGovernancePanelProps> = ({
                     {data.clubClimate.supporterBoardInfluence || "Chưa có dữ liệu ảnh hưởng CĐV"}
                   </p>
                 </div>
+              </div>
+            </div>
+          )}
+
+          {/* Club Vision & Board Objectives */}
+          {visionObjectives.length > 0 && (
+            <div className="surface-card rounded-2xl p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold ink-primary flex items-center gap-2">
+                    <Target className="w-4 h-4 text-accent" />
+                    Tầm nhìn &amp; Mục tiêu Ban Lãnh Đạo ({visionObjectives.length})
+                  </h3>
+                  <p className="mt-0.5 text-[11px] ink-muted">
+                    Kế hoạch chiến lược và tiêu chuẩn đánh giá trực tiếp từ Club Vision FM27.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                {visionObjectives.map((obj, idx) => {
+                  const meta = formatVisionObjectiveMeta(obj);
+                  const impToneClass =
+                    meta.importanceTone === "rose"
+                      ? dark
+                        ? "bg-rose-500/20 text-rose-300"
+                        : "bg-rose-500/14 text-rose-700"
+                      : meta.importanceTone === "amber"
+                      ? dark
+                        ? "bg-amber-500/20 text-amber-300"
+                        : "bg-amber-500/14 text-amber-800"
+                      : meta.importanceTone === "sky"
+                      ? dark
+                        ? "bg-sky-500/18 text-sky-300"
+                        : "bg-sky-500/14 text-sky-700"
+                      : meta.importanceTone === "emerald"
+                      ? dark
+                        ? "bg-emerald-500/18 text-emerald-300"
+                        : "bg-emerald-500/14 text-emerald-700"
+                      : "surface-well ink-secondary";
+
+                  return (
+                    <div
+                      key={`${obj.title}_${obj.year || ""}_${idx}`}
+                      className="surface-elevated rounded-xl p-3.5 flex flex-col justify-between gap-2"
+                    >
+                      <div className="flex items-start justify-between gap-2.5">
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold ink-primary leading-snug">
+                            {obj.title}
+                          </div>
+                          {obj.description && obj.description !== obj.title && (
+                            <p className="mt-1 text-[11px] ink-secondary leading-relaxed">
+                              {obj.description}
+                            </p>
+                          )}
+                        </div>
+                        {meta.yearLabel && (
+                          <span className="px-2 py-0.5 rounded-md surface-well text-[10px] font-semibold ink-muted shrink-0 tabular-nums">
+                            {meta.yearLabel}
+                          </span>
+                        )}
+                      </div>
+
+                      {(meta.importanceLabel || meta.statusLabel || meta.progressLabel) && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          {meta.importanceLabel && (
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-semibold ${impToneClass}`}
+                            >
+                              {meta.importanceLabel}
+                            </span>
+                          )}
+                          {meta.statusLabel && (
+                            <span className="px-2 py-0.5 rounded-md surface-well text-[10px] font-semibold ink-primary">
+                              {meta.statusLabel}
+                            </span>
+                          )}
+                          {meta.progressLabel && (
+                            <span className="px-2 py-0.5 rounded-md surface-well text-[10px] font-medium ink-secondary">
+                              {meta.progressLabel}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -1242,15 +1731,15 @@ export const ClubGovernancePanel: React.FC<ClubGovernancePanelProps> = ({
           </div>
 
           {/* 1-Click Direct Sync Bar */}
-          <div className="surface-card rounded-2xl p-5 space-y-4">
+          <div className="surface-card rounded-2xl p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold ink-primary flex items-center gap-2">
                   <Target className="w-4 h-4 text-accent" />
-                  Đồng bộ Trực tiếp Ban Cán sự & Cố định vào FM27
+                  Đồng bộ Trực tiếp Ban Cán sự &amp; Cố định vào FM27
                 </h3>
                 <p className="mt-0.5 text-[11px] ink-muted">
-                  Gửi trực tiếp InteropEvent tới hệ thống Set Pieces / Captains của FM27.
+                  Tự chọn nhanh Đội trưởng hoặc đồng bộ lại phân công Tình huống cố định trực tiếp trong FM27.
                 </p>
               </div>
 
@@ -1277,7 +1766,7 @@ export const ClubGovernancePanel: React.FC<ClubGovernancePanelProps> = ({
                   onClick={() =>
                     void handleSetPieceSync(
                       "refresh_responsibilities",
-                      "Làm mới Phân công Cố định"
+                      "Đồng bộ Phân công Cố định"
                     )
                   }
                   className="btn-tonal px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
@@ -1287,31 +1776,9 @@ export const ClubGovernancePanel: React.FC<ClubGovernancePanelProps> = ({
                   ) : (
                     <RefreshCw className="w-3.5 h-3.5" />
                   )}
-                  Làm mới Phân công Cố định
+                  Đồng bộ Phân công Cố định
                 </button>
               </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
-              {SET_PIECE_SYNC_ACTIONS.filter((a) => !a.primary).map((act) => {
-                const isBusy = busyActionKey === `sp:${act.op}`;
-                return (
-                  <button
-                    key={act.op}
-                    type="button"
-                    disabled={readOnlyMode || busyActionKey !== null}
-                    onClick={() => void handleSetPieceSync(act.op, act.label)}
-                    title={act.description}
-                    className="surface-elevated hover:bg-accent-soft rounded-xl px-3 py-2.5 text-left transition-all cursor-pointer disabled:opacity-45"
-                  >
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span className="text-[11.5px] font-bold ink-primary">{act.label}</span>
-                      {isBusy && <Loader2 className="w-3 h-3 animate-spin text-accent shrink-0" />}
-                    </div>
-                    <p className="mt-0.5 text-[10px] ink-muted line-clamp-2">{act.description}</p>
-                  </button>
-                );
-              })}
             </div>
           </div>
 
@@ -1325,7 +1792,7 @@ export const ClubGovernancePanel: React.FC<ClubGovernancePanelProps> = ({
                 </h3>
                 <p className="text-[11px] ink-muted">
                   Công thức chấm điểm: Leadership × 45% + Determination × 25% + Teamwork × 20% +
-                  Kinh nghiệm tuổi × 10%.
+                  Kinh nghiệm tuổi × 10%. Bấm tiêu đề cột để sắp xếp hoặc chỉ định trực tiếp.
                 </p>
               </div>
               {data.ramTurbo && (
@@ -1336,147 +1803,291 @@ export const ClubGovernancePanel: React.FC<ClubGovernancePanelProps> = ({
               )}
             </div>
 
-            {rankedCandidates.length === 0 ? (
+            {sortedCaptainCandidates.length === 0 ? (
               <div className="surface-well rounded-xl p-6 text-center text-xs ink-muted">
                 <Users className="w-6 h-6 mx-auto mb-1.5 opacity-60" />
                 Chưa có danh sách ứng viên Đội trưởng từ FM27.
               </div>
             ) : (
               <div className="overflow-x-auto rounded-xl surface-well">
-                <table className="w-full text-left text-xs">
+                <table className="w-full text-left text-xs min-w-[780px]">
                   <thead>
                     <tr className="ink-muted text-[11px] uppercase tracking-wider">
-                      <th className="py-2.5 px-3 font-semibold w-10">#</th>
-                      <th className="py-2.5 px-3 font-semibold">Cầu thủ</th>
-                      <th className="py-2.5 px-3 font-semibold text-center">Tuổi</th>
-                      <th className="py-2.5 px-3 font-semibold text-center">Leadership</th>
-                      <th className="py-2.5 px-3 font-semibold text-center">Determination</th>
-                      <th className="py-2.5 px-3 font-semibold text-center">Teamwork</th>
-                      <th className="py-2.5 px-3 font-semibold text-right">Điểm Thủ lĩnh</th>
+                      {(
+                        [
+                          { key: "rank", label: "#", align: "left", width: "w-12" },
+                          { key: "name", label: "Cầu thủ", align: "left" },
+                          { key: "age", label: "Tuổi", align: "center" },
+                          { key: "leadership", label: "Leadership", align: "center" },
+                          { key: "determination", label: "Determination", align: "center" },
+                          { key: "teamwork", label: "Teamwork", align: "center" },
+                          { key: "score", label: "Điểm Thủ lĩnh", align: "right" },
+                        ] as ReadonlyArray<{
+                          key: CaptainSortKey;
+                          label: string;
+                          align: "left" | "center" | "right";
+                          width?: string;
+                        }>
+                      ).map((col) => {
+                        const isSorted = captainSortKey === col.key;
+                        return (
+                          <th
+                            key={col.key}
+                            className={`py-2.5 px-3 font-semibold whitespace-nowrap ${
+                              col.width ?? ""
+                            } ${
+                              col.align === "center"
+                                ? "text-center"
+                                : col.align === "right"
+                                ? "text-right"
+                                : "text-left"
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => handleCaptainSort(col.key)}
+                              className={`inline-flex items-center gap-1 cursor-pointer hover:ink-primary transition-colors ${
+                                isSorted ? "text-accent" : "ink-muted"
+                              }`}
+                            >
+                              <span>{col.label}</span>
+                              {isSorted ? (
+                                captainSortAsc ? (
+                                  <ArrowUp className="w-3 h-3" />
+                                ) : (
+                                  <ArrowDown className="w-3 h-3" />
+                                )
+                              ) : (
+                                <ArrowUpDown className="w-3 h-3 opacity-45" />
+                              )}
+                            </button>
+                          </th>
+                        );
+                      })}
+                      <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
+                        Chỉ định
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
-                    {rankedCandidates.map((cand: RankedCaptainCandidate) => (
-                      <tr
-                        key={`${cand.refKey}_${cand.uid}`}
-                        className="row-zebra row-interactive"
-                      >
-                        <td className="py-2.5 px-3">
-                          <span
-                            className={`inline-flex items-center justify-center w-6 h-6 rounded-lg text-[11px] font-bold tabular-nums ${getRankBadgeClass(
-                              cand.rank,
-                              dark
-                            )}`}
-                          >
-                            {cand.rank}
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-3">
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <GameAvatar
-                              uid={cand.uid}
-                              refKey={cand.refKey}
-                              name={cand.name}
-                              kind="person"
-                              size="xs"
-                              dark={dark}
-                            />
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                {onOpenEntity && cand.refKey ? (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      onOpenEntity(cand.refKey, cand.name, "person", cand.uid || undefined)
-                                    }
-                                    className="font-bold ink-primary hover:text-accent transition-colors truncate inline-flex items-center gap-1 cursor-pointer"
-                                  >
-                                    <span className="truncate">{cand.name}</span>
-                                    <ArrowUpRight className="w-3 h-3 shrink-0 opacity-60" />
-                                  </button>
-                                ) : (
-                                  <span className="font-bold ink-primary truncate">
-                                    {cand.name}
-                                  </span>
-                                )}
+                    {sortedCaptainCandidates.map((cand: RankedCaptainCandidate) => {
+                      const curCap = data.captains.captain;
+                      const curVice = data.captains.viceCaptain;
+                      const isCurrentCaptain =
+                        Boolean(cand.isCaptain) ||
+                        Boolean(
+                          curCap &&
+                            ((cand.uid > 0 && cand.uid === curCap.uid) ||
+                              (cand.refKey && cand.refKey === curCap.refKey))
+                        );
+                      const isCurrentVice =
+                        Boolean(cand.isViceCaptain) ||
+                        Boolean(
+                          curVice &&
+                            ((cand.uid > 0 && cand.uid === curVice.uid) ||
+                              (cand.refKey && cand.refKey === curVice.refKey))
+                        );
 
-                                {cand.isCaptain && (
-                                  <span
-                                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold ${
-                                      dark
-                                        ? "bg-amber-400/22 text-amber-200"
-                                        : "bg-amber-500/20 text-amber-800"
-                                    }`}
-                                  >
-                                    Đội trưởng
-                                  </span>
-                                )}
-                                {cand.isViceCaptain && (
-                                  <span
-                                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold ${
-                                      dark
-                                        ? "bg-sky-500/20 text-sky-300"
-                                        : "bg-sky-500/15 text-sky-700"
-                                    }`}
-                                  >
-                                    Đội phó
-                                  </span>
+                      return (
+                        <tr
+                          key={`${cand.refKey}_${cand.uid}`}
+                          className="row-zebra row-interactive"
+                        >
+                          <td className="py-2.5 px-3">
+                            <span
+                              className={`inline-flex items-center justify-center w-6 h-6 rounded-lg text-[11px] font-bold tabular-nums ${getRankBadgeClass(
+                                cand.rank,
+                                dark
+                              )}`}
+                            >
+                              {cand.rank}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <GameAvatar
+                                uid={cand.uid}
+                                refKey={cand.refKey}
+                                name={cand.name}
+                                kind="person"
+                                size="xs"
+                                dark={dark}
+                              />
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  {onOpenEntity && cand.refKey ? (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onOpenEntity(
+                                          cand.refKey,
+                                          cand.name,
+                                          "person",
+                                          cand.uid || undefined
+                                        )
+                                      }
+                                      className="font-bold ink-primary hover:text-accent transition-colors truncate inline-flex items-center gap-1 cursor-pointer"
+                                    >
+                                      <span className="truncate">{cand.name}</span>
+                                      <ArrowUpRight className="w-3 h-3 shrink-0 opacity-60" />
+                                    </button>
+                                  ) : (
+                                    <span className="font-bold ink-primary truncate">
+                                      {cand.name}
+                                    </span>
+                                  )}
+
+                                  {isCurrentCaptain && (
+                                    <span
+                                      className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${
+                                        dark
+                                          ? "bg-amber-400/22 text-amber-200"
+                                          : "bg-amber-500/20 text-amber-800"
+                                      }`}
+                                    >
+                                      Đội trưởng
+                                    </span>
+                                  )}
+                                  {isCurrentVice && (
+                                    <span
+                                      className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${
+                                        dark
+                                          ? "bg-sky-500/20 text-sky-300"
+                                          : "bg-sky-500/15 text-sky-700"
+                                      }`}
+                                    >
+                                      Đội phó
+                                    </span>
+                                  )}
+                                </div>
+                                {cand.position && (
+                                  <div className="text-[10.5px] ink-muted">{cand.position}</div>
                                 )}
                               </div>
-                              {cand.position && (
-                                <div className="text-[10.5px] ink-muted">{cand.position}</div>
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 text-center tabular-nums ink-secondary">
+                            {cand.age > 0 ? cand.age : "—"}
+                          </td>
+                          <td className="py-2.5 px-3 text-center tabular-nums">
+                            <span
+                              className={`inline-block min-w-[28px] px-1.5 py-0.5 rounded-md font-bold ${getAttrPillClass(
+                                cand.leadership,
+                                dark
+                              )}`}
+                            >
+                              {cand.leadership}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 text-center tabular-nums">
+                            <span
+                              className={`inline-block min-w-[28px] px-1.5 py-0.5 rounded-md font-semibold ${getAttrPillClass(
+                                cand.determination,
+                                dark
+                              )}`}
+                            >
+                              {cand.determination}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 text-center tabular-nums">
+                            <span
+                              className={`inline-block min-w-[28px] px-1.5 py-0.5 rounded-md font-semibold ${getAttrPillClass(
+                                cand.teamwork,
+                                dark
+                              )}`}
+                            >
+                              {cand.teamwork}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            <div className="inline-flex items-center gap-2">
+                              <div className="w-16 h-1.5 rounded-full surface-elevated overflow-hidden hidden sm:block">
+                                <div
+                                  className="h-full rounded-full bg-accent"
+                                  style={{ width: `${cand.scorePct}%` }}
+                                />
+                              </div>
+                              <span className="font-extrabold ink-primary tabular-nums min-w-[42px]">
+                                {cand.score.toFixed(1)}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              {isCurrentCaptain ? (
+                                <span
+                                  className={`px-2 py-1 rounded-lg text-[10.5px] font-bold inline-flex items-center gap-1 ${
+                                    dark
+                                      ? "bg-amber-400/18 text-amber-200"
+                                      : "bg-amber-500/16 text-amber-800"
+                                  }`}
+                                >
+                                  <Crown className="w-3 h-3" />
+                                  Đang giữ
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={
+                                    readOnlyMode ||
+                                    assigningCaptain ||
+                                    !cand.refKey
+                                  }
+                                  onClick={() =>
+                                    setPendingCaptainAssign({
+                                      candidate: cand,
+                                      role: "captain",
+                                    })
+                                  }
+                                  className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                                    dark
+                                      ? "bg-amber-400/16 text-amber-200 hover:bg-amber-400/26"
+                                      : "bg-amber-500/14 text-amber-800 hover:bg-amber-500/22"
+                                  }`}
+                                >
+                                  Đặt Đội trưởng
+                                </button>
+                              )}
+
+                              {isCurrentVice ? (
+                                <span
+                                  className={`px-2 py-1 rounded-lg text-[10.5px] font-bold inline-flex items-center gap-1 ${
+                                    dark
+                                      ? "bg-sky-500/18 text-sky-300"
+                                      : "bg-sky-500/15 text-sky-700"
+                                  }`}
+                                >
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  Đang giữ
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={
+                                    readOnlyMode ||
+                                    assigningCaptain ||
+                                    !cand.refKey
+                                  }
+                                  onClick={() =>
+                                    setPendingCaptainAssign({
+                                      candidate: cand,
+                                      role: "vice",
+                                    })
+                                  }
+                                  className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                                    dark
+                                      ? "bg-sky-500/16 text-sky-300 hover:bg-sky-500/26"
+                                      : "bg-sky-500/14 text-sky-700 hover:bg-sky-500/22"
+                                  }`}
+                                >
+                                  Đặt Đội phó
+                                </button>
                               )}
                             </div>
-                          </div>
-                        </td>
-                        <td className="py-2.5 px-3 text-center tabular-nums ink-secondary">
-                          {cand.age > 0 ? cand.age : "—"}
-                        </td>
-                        <td className="py-2.5 px-3 text-center tabular-nums">
-                          <span
-                            className={`inline-block min-w-[28px] px-1.5 py-0.5 rounded-md font-bold ${getAttrPillClass(
-                              cand.leadership,
-                              dark
-                            )}`}
-                          >
-                            {cand.leadership}
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-3 text-center tabular-nums">
-                          <span
-                            className={`inline-block min-w-[28px] px-1.5 py-0.5 rounded-md font-semibold ${getAttrPillClass(
-                              cand.determination,
-                              dark
-                            )}`}
-                          >
-                            {cand.determination}
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-3 text-center tabular-nums">
-                          <span
-                            className={`inline-block min-w-[28px] px-1.5 py-0.5 rounded-md font-semibold ${getAttrPillClass(
-                              cand.teamwork,
-                              dark
-                            )}`}
-                          >
-                            {cand.teamwork}
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-3 text-right">
-                          <div className="inline-flex items-center gap-2">
-                            <div className="w-16 h-1.5 rounded-full surface-elevated overflow-hidden hidden sm:block">
-                              <div
-                                className="h-full rounded-full bg-accent"
-                                style={{ width: `${cand.scorePct}%` }}
-                              />
-                            </div>
-                            <span className="font-extrabold ink-primary tabular-nums min-w-[42px]">
-                              {cand.score.toFixed(1)}
-                            </span>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -1484,6 +2095,189 @@ export const ClubGovernancePanel: React.FC<ClubGovernancePanelProps> = ({
           </div>
         </div>
       )}
+
+      {/* ===================== CAPTAIN ASSIGNMENT CONFIRMATION MODAL ===================== */}
+      {pendingCaptainAssign &&
+        (() => {
+          const { candidate, role } = pendingCaptainAssign;
+          const isCap = role === "captain";
+          const roleLabel = isCap ? "Đội trưởng" : "Đội phó";
+          const currentHolder = isCap
+            ? data?.captains?.captain ?? null
+            : data?.captains?.viceCaptain ?? null;
+
+          return (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm animate-enter"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="captain-assign-modal-title"
+              onClick={() => {
+                if (!assigningCaptain) setPendingCaptainAssign(null);
+              }}
+            >
+              <div
+                className="surface-modal rounded-2xl p-5 w-full max-w-md space-y-4"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <div
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                        isCap
+                          ? dark
+                            ? "bg-amber-400/20 text-amber-300"
+                            : "bg-amber-500/18 text-amber-700"
+                          : dark
+                          ? "bg-sky-400/20 text-sky-300"
+                          : "bg-sky-500/16 text-sky-700"
+                      }`}
+                    >
+                      <Crown className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h3
+                        id="captain-assign-modal-title"
+                        className="text-sm font-bold ink-primary"
+                      >
+                        Xác nhận chỉ định {roleLabel}
+                      </h3>
+                      <p className="text-[11px] ink-muted">
+                        Cập nhật trực tiếp Ban Cán sự trong FM27
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={assigningCaptain}
+                    onClick={() => setPendingCaptainAssign(null)}
+                    aria-label="Đóng"
+                    className="btn-ghost w-7 h-7 rounded-lg inline-flex items-center justify-center cursor-pointer disabled:opacity-45"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* Target Player Card */}
+                <div className="surface-elevated rounded-xl p-3.5 flex items-center gap-3">
+                  <GameAvatar
+                    uid={candidate.uid}
+                    refKey={candidate.refKey}
+                    name={candidate.name}
+                    kind="person"
+                    size="sm"
+                    dark={dark}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-sm font-bold ink-primary truncate">
+                        {candidate.name}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                          isCap
+                            ? dark
+                              ? "bg-amber-400/22 text-amber-200"
+                              : "bg-amber-500/20 text-amber-800"
+                            : dark
+                            ? "bg-sky-500/20 text-sky-300"
+                            : "bg-sky-500/15 text-sky-700"
+                        }`}
+                      >
+                        {roleLabel} mới
+                      </span>
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums">
+                      {candidate.position && (
+                        <span className="px-1.5 py-0.5 rounded-md surface-well ink-secondary">
+                          {candidate.position}
+                        </span>
+                      )}
+                      {candidate.age > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-md surface-well ink-muted">
+                          {candidate.age} tuổi
+                        </span>
+                      )}
+                      <span
+                        className={`px-1.5 py-0.5 rounded-md font-bold ${getAttrPillClass(
+                          candidate.leadership,
+                          dark
+                        )}`}
+                      >
+                        LĐ {candidate.leadership}
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded-md font-semibold ${getAttrPillClass(
+                          candidate.determination,
+                          dark
+                        )}`}
+                      >
+                        QT {candidate.determination}
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded-md font-semibold ${getAttrPillClass(
+                          candidate.teamwork,
+                          dark
+                        )}`}
+                      >
+                        ĐĐ {candidate.teamwork}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Replaced Holder Info */}
+                <div className="surface-well rounded-xl px-3.5 py-2.5 text-xs flex items-center justify-between gap-2">
+                  <span className="ink-muted">Thay thế {roleLabel.toLowerCase()} hiện tại:</span>
+                  <span className="font-bold ink-primary truncate">
+                    {currentHolder?.name || "Chưa chỉ định"}
+                  </span>
+                </div>
+
+                {/* Morale Warning */}
+                <div
+                  className={`rounded-xl p-3 flex items-start gap-2.5 text-xs leading-relaxed ${
+                    dark
+                      ? "bg-amber-500/16 text-amber-200"
+                      : "bg-amber-500/12 text-amber-900"
+                  }`}
+                >
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>
+                    Thay đổi ban cán sự giữa mùa có thể ảnh hưởng đến tinh thần của cầu thủ cũ và
+                    phòng thay đồ.
+                  </span>
+                </div>
+
+                {/* Modal Actions */}
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={assigningCaptain}
+                    onClick={() => setPendingCaptainAssign(null)}
+                    className="btn-tonal px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-45"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="button"
+                    disabled={readOnlyMode || assigningCaptain}
+                    onClick={() => void handleConfirmCaptainAssign()}
+                    className="btn-primary px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
+                  >
+                    {assigningCaptain ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Crown className="w-3.5 h-3.5" />
+                    )}
+                    <span>Xác nhận chỉ định</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
     </div>
   );
 };

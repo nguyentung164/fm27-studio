@@ -4603,17 +4603,19 @@ export const bridgeApi = {
   },
 
   runClubGovernanceAction: async (
-    op: string
+    op: string,
+    refKey?: string
   ): Promise<{ ok: boolean; error?: string }> => {
     if (clientReadOnlyMode) {
       return { ok: false, error: READ_ONLY_BLOCK_ERROR };
     }
+    const payload = refKey ? { op, refKey } : { op };
     return fetchJson<{ ok: boolean; error?: string }>(
       "/api/club/governance/action",
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(withExpectedSaveGuid({ op })),
+        body: JSON.stringify(withExpectedSaveGuid(payload)),
       }
     );
   },

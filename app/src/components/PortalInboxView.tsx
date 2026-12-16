@@ -48,6 +48,7 @@ export interface PortalInboxViewProps {
   dark: boolean;
   connected: boolean;
   readOnlyMode?: boolean;
+  gameDate?: string;
   onLoadMessages: (
     limit?: number,
     scope?: string
@@ -144,16 +145,30 @@ function renderResponseToneIcon(tone: ResponseButtonTone): React.ReactNode {
 
 function isInGameOnlyPriorityMessage(msg: PortalInboxMessage): boolean {
   return Boolean(
-    (msg.isPriority || msg.canRespond) &&
+    msg.isPriority &&
       !msg.hasResponded &&
       (!Array.isArray(msg.buttons) || msg.buttons.length === 0)
   );
+}
+
+function formatMessageListTimestamp(msg: PortalInboxMessage): string {
+  const time = (msg.timeSent ?? "").trim();
+  const age = (msg.ageText ?? "").trim();
+  const date = (msg.date ?? "").trim();
+  if (time && age) {
+    return age.includes(time) ? age : `${time} · ${age}`;
+  }
+  if (time && date) {
+    return date.includes(time) ? date : `${date} · ${time}`;
+  }
+  return age || time || date;
 }
 
 export const PortalInboxView: React.FC<PortalInboxViewProps> = ({
   dark,
   connected,
   readOnlyMode = false,
+  gameDate,
   onLoadMessages,
   onRespondMessage,
   onRunInboxAction,
@@ -168,6 +183,7 @@ export const PortalInboxView: React.FC<PortalInboxViewProps> = ({
 
   const [messages, setMessages] = useState<PortalInboxMessage[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [agendaTaskCount, setAgendaTaskCount] = useState(0);
   const [selectedId, setSelectedId] = useState<number | null>(null);
 
   const [loading, setLoading] = useState(false);
@@ -179,6 +195,11 @@ export const PortalInboxView: React.FC<PortalInboxViewProps> = ({
   const mountedRef = useRef(true);
   const requestSeqRef = useRef(0);
   const refreshTimerRef = useRef<number | null>(null);
+  const prevGameDateRef = useRef<string | undefined>(gameDate);
+  const busyActionRef = useRef<string | null>(busyAction);
+  busyActionRef.current = busyAction;
+  const respondingKeyRef = useRef<string | null>(respondingKey);
+  respondingKeyRef.current = respondingKey;
 
   const onLoadMessagesRef = useRef(onLoadMessages);
   onLoadMessagesRef.current = onLoadMessages;
@@ -204,6 +225,7 @@ export const PortalInboxView: React.FC<PortalInboxViewProps> = ({
       if (!connected) {
         setMessages([]);
         setUnreadCount(0);
+        setAgendaTaskCount(0);
         setLoadError(null);
         return;
       }
@@ -230,6 +252,11 @@ export const PortalInboxView: React.FC<PortalInboxViewProps> = ({
         setMessages(sorted);
         setUnreadCount(
           typeof res.unreadCount === "number" ? res.unreadCount : 0
+        );
+        setAgendaTaskCount(
+          typeof res.agendaTaskCount === "number" && res.agendaTaskCount > 0
+            ? res.agendaTaskCount
+            : 0
         );
         setLastUpdatedAt(
           new Date().toLocaleTimeString("vi-VN", {
@@ -267,10 +294,37 @@ export const PortalInboxView: React.FC<PortalInboxViewProps> = ({
     } else {
       setMessages([]);
       setUnreadCount(0);
+      setAgendaTaskCount(0);
       setSelectedId(null);
       setLoadError(null);
     }
   }, [connected, scope, loadInbox]);
+
+  // Silent auto-reload whenever FM27 gameDate advances (e.g. via Qua ngày / Auto)
+  useEffect(() => {
+    const prev = prevGameDateRef.current;
+    prevGameDateRef.current = gameDate;
+    if (connected && gameDate && prev && prev !== gameDate) {
+      void loadInbox({ silent: true });
+    }
+  }, [connected, gameDate, loadInbox]);
+
+  // Gentle periodic silent sync (15s) while visible & idle so in-game advances stay live
+  useEffect(() => {
+    if (!connected) return;
+    const intervalId = window.setInterval(() => {
+      if (
+        !mountedRef.current ||
+        busyActionRef.current !== null ||
+        respondingKeyRef.current !== null ||
+        (typeof document !== "undefined" && document.visibilityState !== "visible")
+      ) {
+        return;
+      }
+      void loadInbox({ silent: true });
+    }, 15_000);
+    return () => window.clearInterval(intervalId);
+  }, [connected, loadInbox]);
 
   const scheduleAutoRefresh = useCallback(
     (delayMs = 450) => {
@@ -460,6 +514,7 @@ export const PortalInboxView: React.FC<PortalInboxViewProps> = ({
     unreadOnly;
 
   const actionableCount = categoryCounts.must_respond;
+  const urgentActionCount = Math.max(agendaTaskCount, actionableCount);
 
   return (
     <div className="space-y-4 animate-enter">
@@ -487,16 +542,23 @@ export const PortalInboxView: React.FC<PortalInboxViewProps> = ({
                   <Mail className="w-3 h-3" />
                   {unreadCount} chưa đọc
                 </span>
-                {actionableCount > 0 && (
+                {urgentActionCount > 0 && (
                   <span
                     className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold tabular-nums ${
                       dark
                         ? "bg-amber-500/20 text-amber-200"
                         : "bg-amber-500/16 text-amber-900"
                     }`}
+                    title={
+                      agendaTaskCount > 0
+                        ? `${agendaTaskCount} nhiệm vụ FM27 Agenda · ${actionableCount} tin cần phản hồi`
+                        : undefined
+                    }
                   >
                     <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
-                    {actionableCount} cần phản hồi
+                    {actionableCount > 0
+                      ? `${urgentActionCount} cần phản hồi`
+                      : `${agendaTaskCount} nhiệm vụ`}
                   </span>
                 )}
                 {readOnlyMode && (
@@ -820,7 +882,9 @@ export const PortalInboxView: React.FC<PortalInboxViewProps> = ({
                 const enabledBtnCount = msg.buttons.filter(
                   (b) => b.enabled
                 ).length;
-                const previewText = msg.subtitle || msg.body;
+                const senderLabel = (msg.sender || msg.subtitle || "").trim();
+                const fallbackPreview = !senderLabel ? msg.body : "";
+                const timestampLabel = formatMessageListTimestamp(msg);
 
                 return (
                   <button
@@ -855,16 +919,22 @@ export const PortalInboxView: React.FC<PortalInboxViewProps> = ({
                           {msg.title || msg.taskTitle || `Tin nhắn #${msg.id}`}
                         </span>
                       </div>
-                      <span className="text-[11px] ink-muted shrink-0 tabular-nums">
-                        {msg.ageText || msg.timeSent || msg.date}
-                      </span>
+                      {timestampLabel && (
+                        <span className="text-[11px] ink-muted shrink-0 tabular-nums whitespace-nowrap">
+                          {timestampLabel}
+                        </span>
+                      )}
                     </div>
 
-                    {previewText && (
-                      <p className="text-[11px] ink-muted line-clamp-1 pl-4">
-                        {previewText}
+                    {senderLabel ? (
+                      <p className="text-[11px] font-medium ink-secondary line-clamp-1 pl-4">
+                        {senderLabel}
                       </p>
-                    )}
+                    ) : fallbackPreview ? (
+                      <p className="text-[11px] ink-muted line-clamp-1 pl-4">
+                        {fallbackPreview}
+                      </p>
+                    ) : null}
 
                     <div className="flex flex-wrap items-center gap-1.5 pl-4 pt-0.5">
                       <span
@@ -914,7 +984,7 @@ export const PortalInboxView: React.FC<PortalInboxViewProps> = ({
                         </span>
                       )}
 
-                      {msg.deadlineText && (
+                      {msg.deadlineText && actionable && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] surface-elevated ink-secondary">
                           <Clock className="w-2.5 h-2.5" />
                           {msg.deadlineText}
@@ -977,18 +1047,19 @@ export const PortalInboxView: React.FC<PortalInboxViewProps> = ({
                             </span>
                           )}
 
-                        {selectedMessage.deadlineText && (
-                          <span
-                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-medium ${
-                              dark
-                                ? "bg-rose-500/16 text-rose-200"
-                                : "bg-rose-500/12 text-rose-800"
-                            }`}
-                          >
-                            <Clock className="w-3.5 h-3.5" />
-                            {selectedMessage.deadlineText}
-                          </span>
-                        )}
+                        {selectedMessage.deadlineText &&
+                          isMessageActionable(selectedMessage) && (
+                            <span
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-medium ${
+                                dark
+                                  ? "bg-rose-500/16 text-rose-200"
+                                  : "bg-rose-500/12 text-rose-800"
+                              }`}
+                            >
+                              <Clock className="w-3.5 h-3.5" />
+                              {selectedMessage.deadlineText}
+                            </span>
+                          )}
 
                         {selectedMessage.hasResponded && (
                           <span
@@ -1004,16 +1075,20 @@ export const PortalInboxView: React.FC<PortalInboxViewProps> = ({
                         )}
                       </div>
 
-                      <div className="flex items-center gap-2 text-xs ink-muted tabular-nums">
+                      <div className="flex items-center gap-1.5 text-xs ink-muted tabular-nums">
                         {selectedMessage.date && (
                           <span>{selectedMessage.date}</span>
                         )}
                         {selectedMessage.timeSent && (
-                          <span>· {selectedMessage.timeSent}</span>
+                          <span>
+                            {selectedMessage.date ? "· " : ""}
+                            {selectedMessage.timeSent}
+                          </span>
                         )}
-                        {selectedMessage.ageText && (
-                          <span>({selectedMessage.ageText})</span>
-                        )}
+                        {selectedMessage.ageText &&
+                          selectedMessage.ageText !== selectedMessage.timeSent && (
+                            <span>({selectedMessage.ageText})</span>
+                          )}
                         {selectedMessage.uid > 0 && (
                           <span className="font-mono-code text-[11px] px-1.5 py-0.5 rounded-md surface-elevated">
                             #{selectedMessage.uid}
@@ -1028,9 +1103,9 @@ export const PortalInboxView: React.FC<PortalInboxViewProps> = ({
                           selectedMessage.taskTitle ||
                           `Tin nhắn #${selectedMessage.id}`}
                       </h3>
-                      {selectedMessage.subtitle && (
-                        <p className="text-sm ink-secondary mt-1">
-                          {selectedMessage.subtitle}
+                      {(selectedMessage.sender || selectedMessage.subtitle) && (
+                        <p className="text-xs font-medium ink-secondary mt-1">
+                          {selectedMessage.sender || selectedMessage.subtitle}
                         </p>
                       )}
                     </div>

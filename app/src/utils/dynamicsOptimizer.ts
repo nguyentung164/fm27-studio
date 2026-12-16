@@ -10,6 +10,16 @@ export interface DynamicsMetrics {
   managerSupport: number;
   boardConfidence: number;
   supporterConfidence: number;
+  atmosphereLabel?: string;
+  atmosphereDesc?: string;
+  cohesionLabel?: string;
+  cohesionDesc?: string;
+  managerSupportLabel?: string;
+  managerSupportDesc?: string;
+  supportiveCount?: number;
+  neutralCount?: number;
+  opposingCount?: number;
+  jobSecurityStatus?: number;
 }
 
 export interface DynamicsPromise {
@@ -270,6 +280,30 @@ const ARCHETYPES: Record<string, PersonalityArchetype> = {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+export function formatJobSecurityStatus(
+  code?: number
+): { label: string; tone: "emerald" | "sky" | "amber" | "rose" | "slate" } | null {
+  if (typeof code !== "number" || !Number.isFinite(code) || code < 0) return null;
+  switch (Math.trunc(code)) {
+    case 0:
+      return { label: "Rất nguy hiểm", tone: "rose" };
+    case 1:
+      return { label: "Bất ổn", tone: "rose" };
+    case 2:
+      return { label: "Áp lực", tone: "amber" };
+    case 3:
+      return { label: "Ổn định", tone: "sky" };
+    case 4:
+      return { label: "An toàn", tone: "emerald" };
+    case 5:
+      return { label: "Rất an toàn", tone: "emerald" };
+    case 6:
+      return { label: "Bất khả xâm phạm", tone: "emerald" };
+    default:
+      return null;
+  }
+}
 
 export function normalizeMoralePct(morale: number): number {
   if (!Number.isFinite(morale) || morale <= 0) return 0;

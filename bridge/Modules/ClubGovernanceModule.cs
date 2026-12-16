@@ -106,7 +106,8 @@ namespace FM27StudioBridge
             "Captain",
             "ViceCaptain",
             "CaptainCandidates",
-            "Players"
+            "Players",
+            "JobSecurityStatus"
         };
 
         public static readonly string[] CaptainPersonFullProps = new[]
@@ -280,10 +281,36 @@ namespace FM27StudioBridge
                 case "place_medical_advert":
                     actionId = ActionID.PlaceMedicalJobAdvert;
                     return true;
+                case "make_captain":
+                    actionId = ActionID.PlayerMakeCaptain;
+                    return true;
+                case "make_vice_captain":
+                    actionId = ActionID.PlayerMakeViceCaptain;
+                    return true;
+                // FM.GamePlugin.ActionID exposes PersonSetPlayersTransferStatus / PersonRemovePlayersFromLoanList / PersonRemovePlayersFromTransferList
+                // (there is no TransferLoanList / TransferTransferList enum member).
+                case "loan_list_player":
+                    actionId = ActionID.PersonSetPlayersTransferStatus;
+                    return true;
+                case "remove_loan_list":
+                    actionId = ActionID.PersonRemovePlayersFromLoanList;
+                    return true;
+                case "remove_transfer_list":
+                    actionId = ActionID.PersonRemovePlayersFromTransferList;
+                    return true;
                 default:
                     actionId = ActionID.None;
                     return false;
             }
+        }
+
+        public static bool IsPlayerTargetedGovernanceAction(ActionID actionId)
+        {
+            return actionId == ActionID.PlayerMakeCaptain
+                || actionId == ActionID.PlayerMakeViceCaptain
+                || actionId == ActionID.PersonSetPlayersTransferStatus
+                || actionId == ActionID.PersonRemovePlayersFromLoanList
+                || actionId == ActionID.PersonRemovePlayersFromTransferList;
         }
 
         public static bool NormalizeSetPieceSyncOp(string op, out InteropEventIDs eventId)
@@ -465,6 +492,7 @@ namespace FM27StudioBridge
             public int AffiliatedClubsCount;
             public List<string> BoardRequestJsons = new List<string>();
             public List<string> AffiliateJsons = new List<string>();
+            public List<string> VisionObjectiveJsons = new List<string>();
             public string CodeOfConductJson = "{\"available\":false,\"status\":\"\",\"statusCode\":0,\"offencesThisSeason\":\"\",\"offencesCount\":0,\"mostRecentOffence\":\"\",\"canEdit\":false}";
         }
 
@@ -490,6 +518,7 @@ namespace FM27StudioBridge
         private sealed class ClubGovCaptainsResult
         {
             public bool RamUsed;
+            public int JobSecurityStatus = -1;
             public ClubGovCaptainEntry Captain;
             public ClubGovCaptainEntry ViceCaptain;
             public List<ClubGovCaptainEntry> Candidates = new List<ClubGovCaptainEntry>();
@@ -542,6 +571,7 @@ namespace FM27StudioBridge
                                 sb.Append($"\"elapsedMs\":{MiniJson.Num(sw.ElapsedMilliseconds)},");
                                 sb.Append($"\"ramTurbo\":{(captainsRes.RamUsed ? "true" : "false")},");
                                 sb.Append($"\"gameDate\":{MiniJson.Esc(safeDate)},");
+                                sb.Append($"\"clubName\":{MiniJson.Esc(clubRes.ClubName)},");
 
                                 sb.Append("\"promisesSummary\":{");
                                 sb.Append($"\"activeCount\":{MiniJson.Num(activeCount)},");
@@ -554,6 +584,7 @@ namespace FM27StudioBridge
                                 sb.Append($"\"promises\":[{string.Join(",", promisesRes.PromiseJsons)}],");
                                 sb.Append($"\"boardRequests\":[{string.Join(",", clubRes.BoardRequestJsons)}],");
                                 sb.Append($"\"affiliates\":[{string.Join(",", clubRes.AffiliateJsons)}],");
+                                sb.Append($"\"visionObjectives\":[{string.Join(",", clubRes.VisionObjectiveJsons)}],");
                                 sb.Append($"\"codeOfConduct\":{clubRes.CodeOfConductJson},");
 
                                 sb.Append("\"clubClimate\":{");
@@ -564,7 +595,8 @@ namespace FM27StudioBridge
                                 sb.Append($"\"isInTakeoverProcess\":{(clubRes.IsInTakeoverProcess ? "true" : "false")},");
                                 sb.Append($"\"chairmanLookingToSell\":{(clubRes.ChairmanLookingToSell ? "true" : "false")},");
                                 sb.Append($"\"activeBoardRequestsCount\":{MiniJson.Num(clubRes.ActiveBoardRequestsCount)},");
-                                sb.Append($"\"affiliatedClubsCount\":{MiniJson.Num(clubRes.AffiliatedClubsCount)}");
+                                sb.Append($"\"affiliatedClubsCount\":{MiniJson.Num(clubRes.AffiliatedClubsCount)},");
+                                sb.Append($"\"jobSecurityStatus\":{MiniJson.Num(captainsRes.JobSecurityStatus)}");
                                 sb.Append("},");
 
                                 sb.Append("\"captains\":{");
@@ -907,7 +939,7 @@ namespace FM27StudioBridge
                             ?? TryGetTypedList(cVals.GetValueOrDefault("AffiliatedClubsList"));
                         var cocTv = cVals.GetValueOrDefault("CodeOfConduct");
 
-                        int subRemaining = 3;
+                        int subRemaining = 4;
                         Action finishSub = () =>
                         {
                             if (Interlocked.Decrement(ref subRemaining) == 0)
@@ -945,6 +977,13 @@ namespace FM27StudioBridge
                         {
                             if (!string.IsNullOrEmpty(cocJson))
                                 result.CodeOfConductJson = cocJson;
+                            finishSub();
+                        });
+
+                        // Sub-branch D: Club Vision Objectives (BoardRecruitmentObjectives with VisionIsUsingPerformanceData=false)
+                        ReadClubVisionObjectives(clubRef, _cachedTeamRef, null, visList =>
+                        {
+                            result.VisionObjectiveJsons = visList;
                             finishSub();
                         });
                     }
@@ -1306,6 +1345,10 @@ namespace FM27StudioBridge
                 {
                     try
                     {
+                        long? jobSecRaw = TvToLongOrDyn(tVals.GetValueOrDefault("JobSecurityStatus"));
+                        if (jobSecRaw.HasValue)
+                            result.JobSecurityStatus = (int)jobSecRaw.Value;
+
                         InteropReference capRef = null;
                         InteropReference viceRef = null;
                         try { capRef = tVals.GetValueOrDefault("Captain")?.Get()?.TryCast<InteropReference>(); } catch { }
@@ -1647,15 +1690,15 @@ namespace FM27StudioBridge
 
         private static string ClubGovBuildEmptyResponse(bool ok, string error, string gameDate, long elapsedMs)
         {
-            var sb = new StringBuilder(384);
+            var sb = new StringBuilder(448);
             sb.Append($"{{\"ok\":{(ok ? "true" : "false")},\"elapsedMs\":{MiniJson.Num(elapsedMs)},\"ramTurbo\":false,");
             if (!string.IsNullOrEmpty(error))
                 sb.Append($"\"error\":{MiniJson.Esc(error)},");
-            sb.Append($"\"gameDate\":{MiniJson.Esc(gameDate ?? "")},");
+            sb.Append($"\"gameDate\":{MiniJson.Esc(gameDate ?? "")},\"clubName\":\"\",");
             sb.Append("\"promisesSummary\":{\"activeCount\":0,\"completedCount\":0,\"criticalCount\":0,\"warningCount\":0,\"safeCount\":0},");
-            sb.Append("\"promises\":[],\"boardRequests\":[],\"affiliates\":[],");
+            sb.Append("\"promises\":[],\"boardRequests\":[],\"affiliates\":[],\"visionObjectives\":[],");
             sb.Append("\"codeOfConduct\":{\"available\":false,\"status\":\"\",\"statusCode\":0,\"offencesThisSeason\":\"\",\"offencesCount\":0,\"mostRecentOffence\":\"\",\"canEdit\":false},");
-            sb.Append("\"clubClimate\":{\"clubName\":\"\",\"clubUid\":0,\"boardCulture\":\"\",\"supporterBoardInfluence\":\"\",\"isInTakeoverProcess\":false,\"chairmanLookingToSell\":false,\"activeBoardRequestsCount\":0,\"affiliatedClubsCount\":0},");
+            sb.Append("\"clubClimate\":{\"clubName\":\"\",\"clubUid\":0,\"boardCulture\":\"\",\"supporterBoardInfluence\":\"\",\"isInTakeoverProcess\":false,\"chairmanLookingToSell\":false,\"activeBoardRequestsCount\":0,\"affiliatedClubsCount\":0,\"jobSecurityStatus\":-1},");
             sb.Append("\"captains\":{\"captain\":null,\"viceCaptain\":null,\"candidates\":[]}}");
             return sb.ToString();
         }
@@ -1686,6 +1729,30 @@ namespace FM27StudioBridge
             if (!ClubGovernanceHelper.NormalizeGovernanceAction(rawOp, out ActionID actionId))
             {
                 finish($"{{\"ok\":false,\"op\":{MiniJson.Esc(rawOp)},\"error\":{MiniJson.Esc("Unsupported governance action: " + rawOp)}}}");
+                return;
+            }
+
+            if (ClubGovernanceHelper.IsPlayerTargetedGovernanceAction(actionId))
+            {
+                string playerRefKey = GetDictVal(dict, "refKey", "playerRefKey", "personRefKey").Trim();
+                if (string.IsNullOrEmpty(playerRefKey))
+                {
+                    finish($"{{\"ok\":false,\"op\":{MiniJson.Esc(rawOp)},\"error\":\"Missing required player refKey\"}}");
+                    return;
+                }
+
+                EnsureContextRefsThen(() =>
+                {
+                    ResolveEntity("person", playerRefKey, (personRef, rErr) =>
+                    {
+                        if (personRef == null)
+                        {
+                            finish($"{{\"ok\":false,\"op\":{MiniJson.Esc(rawOp)},\"error\":{MiniJson.Esc(rErr ?? "Player not found for refKey")}}}");
+                            return;
+                        }
+                        DispatchCanonicalAction(actionId, "person", playerRefKey, finish);
+                    });
+                });
                 return;
             }
 

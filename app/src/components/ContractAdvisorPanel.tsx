@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Coins,
   Crown,
+  Info,
   RotateCcw,
   Scale,
   ShieldAlert,
@@ -393,9 +394,19 @@ export const ContractAdvisorPanel: React.FC<ContractAdvisorPanelProps> = ({
               <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[11px] font-bold">
                 Chuẩn UEFA FFP (Trần khấu hao {UEFA_FFP_MAX_AMORTIZATION_YEARS} năm)
               </span>
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                  dark
+                    ? "bg-sky-500/15 text-sky-300"
+                    : "bg-sky-500/14 text-sky-700"
+                }`}
+              >
+                <Info className="w-3 h-3 shrink-0" />
+                Mô phỏng nháp · Không ghi vào game
+              </span>
             </div>
             <p className="text-[11.5px] ink-muted mt-0.5">
-              Tính chi phí FFP thật mỗi năm, tổng cam kết hợp đồng và cảnh báo phá cấu trúc lương CLB theo thời gian thực.
+              Bảng tính nháp độc lập — mọi con số nhập ở đây chỉ dùng mô phỏng tác động FFP &amp; cấu trúc lương CLB trước khi đàm phán trong FM27, không chỉnh sửa dữ liệu save.
             </p>
           </div>
         </div>
@@ -613,7 +624,7 @@ export const ContractAdvisorPanel: React.FC<ContractAdvisorPanelProps> = ({
                       onClick={() => setContractYears(yr)}
                       className={`h-8 rounded-xl text-[12px] font-bold transition cursor-pointer tabular-nums ${
                         active
-                          ? "bg-accent text-white shadow-sm"
+                          ? "bg-accent text-[var(--accent-fg)] shadow-sm"
                           : "surface-elevated ink-secondary hover:ink-primary"
                       }`}
                     >

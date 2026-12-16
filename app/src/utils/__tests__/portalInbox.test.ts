@@ -9,6 +9,7 @@ import {
   isMessageActionable,
   sortInboxMessages,
   type PortalInboxMessage,
+  type PortalInboxResponse,
 } from "../portalInbox";
 
 function makeMessage(
@@ -18,6 +19,7 @@ function makeMessage(
     id: overrides.id,
     uid: overrides.uid ?? overrides.id,
     title: overrides.title ?? "Thông báo chung",
+    sender: overrides.sender,
     subtitle: overrides.subtitle ?? "",
     body: overrides.body ?? "Nội dung mẫu từ Hộp thư FM27.",
     date: overrides.date ?? "2026-11-08",
@@ -149,6 +151,48 @@ describe("portalInbox utilities", () => {
       ],
     });
     expect(isMessageActionable(buttonOnlyMsg)).toBe(true);
+
+    // Non-priority message with canRespond=true and no native buttons (e.g. U21 availability / target update)
+    // must NOT be treated as urgent actionable or inflate must_respond!
+    const passiveCanRespondMsg = makeMessage({
+      id: 100,
+      sender: "Adam Lawrence",
+      subtitle: "Man Utd",
+      title: "Make players available for U21s",
+      category: "general",
+      canRespond: true,
+      isPriority: false,
+      hasResponded: false,
+      buttons: [],
+    });
+    expect(isMessageActionable(passiveCanRespondMsg)).toBe(false);
+
+    const countsWithPassive = countInboxCategories([
+      ...SAMPLE_MESSAGES,
+      passiveCanRespondMsg,
+    ]);
+    expect(countsWithPassive.must_respond).toBe(1);
+    expect(
+      filterInboxMessages([...SAMPLE_MESSAGES, passiveCanRespondMsg], {
+        category: "must_respond",
+      }).map((m) => m.id)
+    ).toEqual([1]);
+    expect(
+      filterInboxMessages([passiveCanRespondMsg], { query: "adam lawrence" }).map(
+        (m) => m.id
+      )
+    ).toEqual([100]);
+
+    // PortalInboxResponse supports optional agendaTaskCount
+    const sampleResponse: PortalInboxResponse = {
+      ok: true,
+      unreadCount: 3,
+      agendaTaskCount: 2,
+      totalReturned: 1,
+      messages: [passiveCanRespondMsg],
+    };
+    expect(sampleResponse.agendaTaskCount).toBe(2);
+    expect(sampleResponse.messages[0].sender).toBe("Adam Lawrence");
   });
 
   it("filters messages by category, mustRespondOnly, unreadOnly, and accent-insensitive Vietnamese search", () => {
@@ -316,7 +360,7 @@ describe("portalInbox utilities", () => {
     expect(classifyResponseButtonTone("")).toBe("neutral");
   });
 
-  it("formats paragraphs cleanly and sorts actionable & unread messages to the top", () => {
+  it("formats paragraphs cleanly and preserves FM27 chronological order while floating urgent priority tasks", () => {
     expect(formatInboxParagraphs("Đoạn 1\r\n\r\n  Đoạn 2 \n\n\nĐoạn 3")).toEqual([
       "Đoạn 1",
       "Đoạn 2",
@@ -324,12 +368,29 @@ describe("portalInbox utilities", () => {
     ]);
     expect(formatInboxParagraphs("   \n  ")).toEqual([]);
 
-    const unsorted = [
-      SAMPLE_MESSAGES[7], // read general
-      SAMPLE_MESSAGES[3], // unread scout
-      SAMPLE_MESSAGES[0], // actionable priority
-      SAMPLE_MESSAGES[1], // unread transfer
+    const passiveCanRespond = makeMessage({
+      id: 20,
+      sender: "Jesús Pérez",
+      title: "Cập nhật mục tiêu cầu thủ",
+      isRead: false,
+      isPriority: false,
+      canRespond: true,
+      buttons: [],
+    });
+
+    // Chronological newest-first order from FM27 AllNews: [8 (read), 4 (unread), 20 (canRespond non-priority), 1 (priority), 2 (unread), 7 (responded priority)]
+    const chronological = [
+      SAMPLE_MESSAGES[7], // id 8: read general (newest ordinary)
+      SAMPLE_MESSAGES[3], // id 4: unread scout
+      passiveCanRespond,  // id 20: non-priority canRespond=true, buttons=[]
+      SAMPLE_MESSAGES[0], // id 1: urgent unresponded priority
+      SAMPLE_MESSAGES[1], // id 2: unread transfer
+      SAMPLE_MESSAGES[6], // id 7: already-responded priority (stays in chronological place)
     ];
-    expect(sortInboxMessages(unsorted).map((m) => m.id)).toEqual([1, 4, 2, 8]);
+
+    // ONLY unresponded isPriority (id 1) floats to top; all others preserve exact FM27 order!
+    expect(sortInboxMessages(chronological).map((m) => m.id)).toEqual([
+      1, 8, 4, 20, 2, 7,
+    ]);
   });
 });

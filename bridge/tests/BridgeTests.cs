@@ -187,7 +187,7 @@ namespace BridgeTests
 
         private static void TestPluginVersionAndCapabilities()
         {
-            Equal("7.3.0", Plugin.BridgeVersion, "Plugin.BridgeVersion is 7.3.0");
+            Equal("7.3.1", Plugin.BridgeVersion, "Plugin.BridgeVersion is 7.3.1");
             Check(Plugin.BridgeCapabilities.Contains("ram_injuries"), "Capabilities include ram_injuries");
             Check(Plugin.BridgeCapabilities.Contains("ram_club_finances"), "Capabilities include ram_club_finances");
             Check(Plugin.BridgeCapabilities.Contains("ram_person_intel"), "Capabilities include ram_person_intel");
@@ -6305,6 +6305,79 @@ namespace BridgeTests
             Check(AutoSimHelper.IsContinueBlockedByActionableTask("Tactics", "can_continue", false, false), "Tactics state is blocked");
             Check(AutoSimHelper.IsContinueBlockedByActionableTask("Registration", "can_continue", false, false), "Registration state is blocked");
             Check(AutoSimHelper.IsContinueBlockedByActionableTask("SquadNumbers", "squad_numbers", false, false), "SquadNumbers state is blocked");
+
+            // [v7.3.1] DynamicsHelper — signed atmosphere conversion & Feedback DynamicReference extraction
+            Equal(0, DynamicsHelper.ConvertSignedAtmosphereToPct(-100), "ConvertSignedAtmosphereToPct(-100) == 0");
+            Equal(50, DynamicsHelper.ConvertSignedAtmosphereToPct(0), "ConvertSignedAtmosphereToPct(0) == 50");
+            Equal(62, DynamicsHelper.ConvertSignedAtmosphereToPct(24), "ConvertSignedAtmosphereToPct(24) == 62");
+            Equal(100, DynamicsHelper.ConvertSignedAtmosphereToPct(100), "ConvertSignedAtmosphereToPct(100) == 100");
+            Equal(0, DynamicsHelper.ConvertSignedAtmosphereToPct(-250), "ConvertSignedAtmosphereToPct clamps below -100 to 0");
+            Equal(100, DynamicsHelper.ConvertSignedAtmosphereToPct(250), "ConvertSignedAtmosphereToPct clamps above 100 to 100");
+
+            DynamicsHelper.ExtractFeedbackValues(62, 24, "Tốt", "Bầu không khí phòng thay đồ rất tích cực", true, out int fbPct1, out string fbLbl1, out string fbDesc1);
+            Equal(62, fbPct1, "ExtractFeedbackValues prefers pct100 over rawSigned");
+            Equal("Tốt", fbLbl1, "ExtractFeedbackValues returns cleaned short label");
+            Equal("Bầu không khí phòng thay đồ rất tích cực", fbDesc1, "ExtractFeedbackValues returns cleaned long description");
+
+            DynamicsHelper.ExtractFeedbackValues(140, 24, "Xuất sắc", "", true, out int fbPctClampHi, out _, out _);
+            Equal(100, fbPctClampHi, "ExtractFeedbackValues clamps pct100 > 100 to 100");
+            DynamicsHelper.ExtractFeedbackValues(-12, 24, "Kém", "", true, out int fbPctClampLo, out _, out _);
+            Equal(0, fbPctClampLo, "ExtractFeedbackValues clamps pct100 < 0 to 0");
+
+            DynamicsHelper.ExtractFeedbackValues(null, 24, "Tốt", "Desc", true, out int fbPctSigned, out string fbLblSigned, out _);
+            Equal(62, fbPctSigned, "ExtractFeedbackValues converts rawSigned when signedScale=true and pct100 is null");
+            Equal("Tốt", fbLblSigned, "ExtractFeedbackValues keeps label on rawSigned fallback");
+
+            DynamicsHelper.ExtractFeedbackValues(null, 15, "", "", false, out int fbPctUnsigned, out _, out _);
+            Equal(75, fbPctUnsigned, "ExtractFeedbackValues delegates rawSigned to NormalizeMetricPct when signedScale=false");
+
+            DynamicsHelper.ExtractFeedbackValues(null, null, "Very Good", "SI.Bindable.DynamicReference", true, out int fbPctText, out string fbLblText, out string fbDescLeak);
+            Equal(85, fbPctText, "ExtractFeedbackValues falls back to shortText tier parsing when numerics null");
+            Equal("Very Good", fbLblText, "ExtractFeedbackValues preserves shortText");
+            Equal("", fbDescLeak, "ExtractFeedbackValues strips raw type name dumps from description");
+
+            DynamicsHelper.ExtractFeedbackValues(null, null, "", "", true, out int fbPctEmpty, out _, out _);
+            Equal(-1, fbPctEmpty, "ExtractFeedbackValues returns -1 when all inputs empty");
+
+            Check(DynamicsHelper.TeamDynamicsProps.Contains("ClubAtmosphereFeedback"), "TeamDynamicsProps includes ClubAtmosphereFeedback");
+            Check(DynamicsHelper.TeamDynamicsProps.Contains("MatchCohesionFeedback"), "TeamDynamicsProps includes MatchCohesionFeedback");
+            Check(DynamicsHelper.TeamDynamicsProps.Contains("ManagerialSupportFeedback"), "TeamDynamicsProps includes ManagerialSupportFeedback");
+            Check(DynamicsHelper.TeamDynamicsProps.Contains("ManagerSupportPlayersSupportiveCount"), "TeamDynamicsProps includes ManagerSupportPlayersSupportiveCount");
+            Check(DynamicsHelper.TeamDynamicsProps.Contains("ManagerSupportPlayersNeutralCount"), "TeamDynamicsProps includes ManagerSupportPlayersNeutralCount");
+            Check(DynamicsHelper.TeamDynamicsProps.Contains("ManagerSupportPlayersOpposingCount"), "TeamDynamicsProps includes ManagerSupportPlayersOpposingCount");
+            Check(DynamicsHelper.TeamDynamicsProps.Contains("JobSecurityStatus"), "TeamDynamicsProps includes JobSecurityStatus");
+            Check(DynamicsHelper.ManagerPromiseProps.Contains("HumanActivePromisesMadeList"), "ManagerPromiseProps includes HumanActivePromisesMadeList");
+            Check(DynamicsHelper.ManagerPromiseProps.Contains("HumanPlayerPromises"), "ManagerPromiseProps includes HumanPlayerPromises");
+            Check(DynamicsHelper.ManagerPromiseProps.Contains("HumanBoardPromises"), "ManagerPromiseProps includes HumanBoardPromises");
+
+            // [v7.3.1] ClubGovernanceHelper & CanonicalActionHelper — direct captain/vice-captain & transfer status actions
+            Check(ClubGovernanceHelper.NormalizeGovernanceAction("make_captain", out var makeCapAct) && makeCapAct == ActionID.PlayerMakeCaptain, "Maps make_captain to ActionID.PlayerMakeCaptain");
+            Check(ClubGovernanceHelper.NormalizeGovernanceAction("make_vice_captain", out var makeVcAct) && makeVcAct == ActionID.PlayerMakeViceCaptain, "Maps make_vice_captain to ActionID.PlayerMakeViceCaptain");
+            Check(ClubGovernanceHelper.NormalizeGovernanceAction("loan_list_player", out var loanAct) && loanAct == ActionID.PersonSetPlayersTransferStatus, "Maps loan_list_player to ActionID.PersonSetPlayersTransferStatus");
+            Check(ClubGovernanceHelper.NormalizeGovernanceAction("remove_loan_list", out var rmLoanAct) && rmLoanAct == ActionID.PersonRemovePlayersFromLoanList, "Maps remove_loan_list to ActionID.PersonRemovePlayersFromLoanList");
+            Check(ClubGovernanceHelper.NormalizeGovernanceAction("remove_transfer_list", out var rmTrAct) && rmTrAct == ActionID.PersonRemovePlayersFromTransferList, "Maps remove_transfer_list to ActionID.PersonRemovePlayersFromTransferList");
+            Check(ClubGovernanceHelper.IsPlayerTargetedGovernanceAction(ActionID.PlayerMakeCaptain), "PlayerMakeCaptain is player-targeted");
+            Check(ClubGovernanceHelper.IsPlayerTargetedGovernanceAction(ActionID.PlayerMakeViceCaptain), "PlayerMakeViceCaptain is player-targeted");
+            Check(ClubGovernanceHelper.IsPlayerTargetedGovernanceAction(ActionID.PersonSetPlayersTransferStatus), "PersonSetPlayersTransferStatus is player-targeted");
+            Check(!ClubGovernanceHelper.IsPlayerTargetedGovernanceAction(ActionID.MakeBoardRequest), "MakeBoardRequest is NOT player-targeted");
+            Check(ClubGovernanceHelper.TeamLeadershipProps.Contains("JobSecurityStatus"), "TeamLeadershipProps includes JobSecurityStatus");
+
+            Equal(true, CanonicalActionHelper.ShouldUseCanonicalExecution(ActionID.PlayerMakeCaptain, null), "ShouldUseCanonicalExecution(PlayerMakeCaptain, null) == true");
+            Equal(true, CanonicalActionHelper.ShouldUseCanonicalExecution(ActionID.PlayerMakeViceCaptain, null), "ShouldUseCanonicalExecution(PlayerMakeViceCaptain, null) == true");
+            Equal(true, CanonicalActionHelper.ShouldUseCanonicalExecution(ActionID.PersonSetPlayersTransferStatus, null), "ShouldUseCanonicalExecution(PersonSetPlayersTransferStatus, null) == true");
+            Equal(true, CanonicalActionHelper.ShouldUseCanonicalExecution(ActionID.PersonRemovePlayersFromLoanList, null), "ShouldUseCanonicalExecution(PersonRemovePlayersFromLoanList, null) == true");
+            Equal(true, CanonicalActionHelper.ShouldUseCanonicalExecution(ActionID.PersonRemovePlayersFromTransferList, null), "ShouldUseCanonicalExecution(PersonRemovePlayersFromTransferList, null) == true");
+
+            // [v7.3.1] PortalInboxHelper — effective deadline filtering & inbox limits
+            Equal("", PortalInboxHelper.FilterEffectiveDeadlineText("Ngay bây giờ", false, false, false), "Non-priority no-button message suppresses fake 'Ngay bây giờ' deadline");
+            Equal("", PortalInboxHelper.FilterEffectiveDeadlineText("Ngay bây giờ", true, true, true), "Already-responded priority message suppresses deadline");
+            Equal("Ngay bây giờ", PortalInboxHelper.FilterEffectiveDeadlineText("Ngay bây giờ", true, false, false), "Active priority message preserves deadline");
+            Equal("20/11/2026", PortalInboxHelper.FilterEffectiveDeadlineText("20/11/2026", false, true, false), "Unresponded message with response buttons preserves deadline");
+            Equal("general", PortalInboxHelper.CategorizeInboxMessage("Đội U21 sẵn sàng cho trận đấu", "Danh sách cầu thủ có thể thi đấu", "", false, false), "Non-priority informational U21 message without buttons is general, not must_respond");
+            Equal(5, PortalInboxHelper.ClampInboxLimit(1), "ClampInboxLimit clamps below MinInboxLimit to 5");
+            Equal(25, PortalInboxHelper.ClampInboxLimit(25), "ClampInboxLimit preserves DefaultInboxLimit=25");
+            Equal(50, PortalInboxHelper.ClampInboxLimit(50), "ClampInboxLimit supports up to MaxInboxLimit=50");
+            Equal(50, PortalInboxHelper.ClampInboxLimit(99), "ClampInboxLimit clamps above MaxInboxLimit to 50");
         }
     }
 }

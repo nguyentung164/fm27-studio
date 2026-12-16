@@ -6,6 +6,7 @@ import {
   computeMentorScore,
   computeOptimalMentoringGroups,
   detectToxicInfluences,
+  formatJobSecurityStatus,
   getHierarchyWeight,
   normalizeMoralePct,
   type DynamicsPlayer,
@@ -668,5 +669,20 @@ describe("dynamicsOptimizer — dressing room health, morale & promise risk", ()
     expect(resEmpty.metrics.cohesion).toBeGreaterThan(0);
     expect(resEmpty.metrics.managerSupport).toBeGreaterThan(0);
     expect(computeOptimalMentoringGroups([])).toEqual([]);
+  });
+
+  it("maps FM27 jobSecurityStatus codes (0..6) to localized Vietnamese labels & tones and rejects invalid codes", () => {
+    expect(formatJobSecurityStatus(0)).toEqual({ label: "Rất nguy hiểm", tone: "rose" });
+    expect(formatJobSecurityStatus(1)).toEqual({ label: "Bất ổn", tone: "rose" });
+    expect(formatJobSecurityStatus(2)).toEqual({ label: "Áp lực", tone: "amber" });
+    expect(formatJobSecurityStatus(3)).toEqual({ label: "Ổn định", tone: "sky" });
+    expect(formatJobSecurityStatus(4)).toEqual({ label: "An toàn", tone: "emerald" });
+    expect(formatJobSecurityStatus(5)).toEqual({ label: "Rất an toàn", tone: "emerald" });
+    expect(formatJobSecurityStatus(6)).toEqual({ label: "Bất khả xâm phạm", tone: "emerald" });
+
+    expect(formatJobSecurityStatus(undefined)).toBeNull();
+    expect(formatJobSecurityStatus(-1)).toBeNull();
+    expect(formatJobSecurityStatus(7)).toBeNull();
+    expect(formatJobSecurityStatus(Number.NaN)).toBeNull();
   });
 });

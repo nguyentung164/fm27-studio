@@ -22,7 +22,9 @@ namespace FM27StudioBridge
         {
             "Name", "UniqueId", "MainTeam", "Teams",
             "CurrentDressingRoomAtmosphere", "CurrentDressingRoomAtmosphereLevel", "Atmosphere",
+            "ClubAtmosphereFeedback",
             "TeamCohesion", "MatchCohesionFeedback",
+            "ManagerialSupportFeedback",
             "CurrentDynamicSupportValue100", "CurrentDynamicSupportValue", "CurrentDynamicSupportLevel",
             "CurrentMonthManagerSupportLevel", "ManagerSupportScore", "ManagerSupport",
             "DebugBoardConfidenceOverallScore", "BoardConfidenceOverallGrade", "BoardConfidenceOverallString", "BoardConfidence",
@@ -37,7 +39,11 @@ namespace FM27StudioBridge
         {
             "Players",
             "CurrentDressingRoomAtmosphere", "CurrentDressingRoomAtmosphereLevel", "Atmosphere",
+            "ClubAtmosphereFeedback",
             "TeamCohesion", "MatchCohesionFeedback",
+            "ManagerialSupportFeedback",
+            "ManagerSupportPlayersSupportiveCount", "ManagerSupportPlayersNeutralCount", "ManagerSupportPlayersOpposingCount",
+            "JobSecurityStatus",
             "CurrentDynamicSupportValue100", "CurrentDynamicSupportValue", "CurrentDynamicSupportLevel",
             "CurrentMonthManagerSupportLevel", "ManagerSupportScore", "ManagerSupport",
             "DebugBoardConfidenceOverallScore", "BoardConfidenceOverallGrade", "BoardConfidenceOverallString", "BoardConfidence",
@@ -46,6 +52,14 @@ namespace FM27StudioBridge
             "HumanActivePromisesMadeList", "ActivePromisesMadeByManager", "HumanPlayerPromises", "Promises",
             "MentoringGroups",
             "ClubVisionObjectives"
+        };
+
+        public static readonly string[] ManagerPromiseProps = new[]
+        {
+            "HumanActivePromisesMadeList",
+            "HumanPlayerPromises",
+            "HumanBoardPromises",
+            "HumanOtherManagerPromises"
         };
 
         public static readonly string[] PlayerDynamicsProps = new[]
@@ -107,8 +121,47 @@ namespace FM27StudioBridge
         {
             "Title", "Description", "Name",
             "Importance", "Priority",
-            "Status", "Progress"
+            "Status", "Progress", "Year"
         };
+
+        public static int ConvertSignedAtmosphereToPct(long signedRaw)
+        {
+            long clamped = Math.Max(-100L, Math.Min(100L, signedRaw));
+            return (int)Math.Round((clamped + 100.0) / 2.0);
+        }
+
+        public static void ExtractFeedbackValues(
+            long? pct100,
+            long? rawSigned,
+            string shortText,
+            string longText,
+            bool signedScale,
+            out int pct,
+            out string label,
+            out string desc)
+        {
+            label = DynamicValueHelper.SanitizeText(shortText ?? "").Trim();
+            desc = DynamicValueHelper.SanitizeText(longText ?? "").Trim();
+
+            if (pct100.HasValue)
+            {
+                long clamped = pct100.Value;
+                if (clamped < 0L) clamped = 0L;
+                if (clamped > 100L) clamped = 100L;
+                pct = (int)clamped;
+                return;
+            }
+
+            if (rawSigned.HasValue)
+            {
+                pct = signedScale
+                    ? ConvertSignedAtmosphereToPct(rawSigned.Value)
+                    : NormalizeMetricPct(rawSigned, label);
+                return;
+            }
+
+            pct = NormalizeMetricPct(null, label);
+        }
 
         public static int NormalizeMetricPct(long? raw, string rawText)
         {
@@ -260,14 +313,49 @@ namespace FM27StudioBridge
                                         {
                                             try
                                             {
-                                                int atmosphere = ReadDynamicsMetricAny(tVals, cVals,
-                                                    "CurrentDressingRoomAtmosphere", "CurrentDressingRoomAtmosphereLevel", "Atmosphere");
-                                                int cohesion = ReadDynamicsMetricAny(tVals, cVals,
-                                                    "TeamCohesion", "MatchCohesionFeedback");
-                                                int managerSupport = ReadDynamicsMetricAny(tVals, cVals,
-                                                    "CurrentDynamicSupportValue100", "CurrentDynamicSupportValue",
-                                                    "CurrentDynamicSupportLevel", "CurrentMonthManagerSupportLevel",
-                                                    "ManagerSupportScore", "ManagerSupport");
+                                                ReadDynamicsFeedback(tVals, cVals, "ClubAtmosphereFeedback", true,
+                                                    out int atmosphere, out string atmosphereLabel, out string atmosphereDesc);
+                                                if (atmosphere < 0)
+                                                {
+                                                    long? rawSignedAtmo = TvToLongOrDyn(tVals.GetValueOrDefault("CurrentDressingRoomAtmosphere"))
+                                                        ?? TvToLongOrDyn(cVals.GetValueOrDefault("CurrentDressingRoomAtmosphere"));
+                                                    if (rawSignedAtmo.HasValue)
+                                                        atmosphere = DynamicsHelper.ConvertSignedAtmosphereToPct(rawSignedAtmo.Value);
+                                                }
+                                                if (atmosphere < 0)
+                                                {
+                                                    atmosphere = ReadDynamicsMetricAny(tVals, cVals,
+                                                        "CurrentDressingRoomAtmosphereLevel", "Atmosphere");
+                                                }
+
+                                                ReadDynamicsFeedback(tVals, cVals, "MatchCohesionFeedback", true,
+                                                    out int cohesion, out string cohesionLabel, out string cohesionDesc);
+                                                if (cohesion < 0)
+                                                {
+                                                    cohesion = ReadDynamicsMetricAny(tVals, cVals,
+                                                        "TeamCohesion", "MatchCohesionFeedback");
+                                                }
+
+                                                ReadDynamicsFeedback(tVals, cVals, "ManagerialSupportFeedback", true,
+                                                    out int managerSupport, out string managerSupportLabel, out string managerSupportDesc);
+                                                if (managerSupport < 0)
+                                                {
+                                                    managerSupport = ReadDynamicsMetricAny(tVals, cVals,
+                                                        "CurrentDynamicSupportValue100", "CurrentDynamicSupportValue",
+                                                        "CurrentDynamicSupportLevel", "CurrentMonthManagerSupportLevel",
+                                                        "ManagerSupportScore", "ManagerSupport");
+                                                }
+
+                                                long? suppCntRaw = TvToLongOrDyn(tVals.GetValueOrDefault("ManagerSupportPlayersSupportiveCount"));
+                                                long? neutCntRaw = TvToLongOrDyn(tVals.GetValueOrDefault("ManagerSupportPlayersNeutralCount"));
+                                                long? oppCntRaw = TvToLongOrDyn(tVals.GetValueOrDefault("ManagerSupportPlayersOpposingCount"));
+                                                int supportiveCount = suppCntRaw.HasValue && suppCntRaw.Value >= 0 ? (int)suppCntRaw.Value : -1;
+                                                int neutralCount = neutCntRaw.HasValue && neutCntRaw.Value >= 0 ? (int)neutCntRaw.Value : -1;
+                                                int opposingCount = oppCntRaw.HasValue && oppCntRaw.Value >= 0 ? (int)oppCntRaw.Value : -1;
+
+                                                long? jobSecRaw = TvToLongOrDyn(tVals.GetValueOrDefault("JobSecurityStatus"));
+                                                int jobSecurityStatus = jobSecRaw.HasValue ? (int)jobSecRaw.Value : -1;
+
                                                 int boardConfidence = ReadDynamicsMetricAny(cVals, tVals,
                                                     "DebugBoardConfidenceOverallScore", "BoardConfidenceOverallGrade",
                                                     "BoardConfidenceOverallString", "BoardConfidence");
@@ -278,23 +366,13 @@ namespace FM27StudioBridge
                                                 var playerList = tVals.GetValueOrDefault("Players")?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>();
                                                 int playerCount = ClubAuditHelper.ClampPlayerCount(playerList != null ? playerList.Count : 0);
 
-                                                var promiseList = FirstNonEmptyTvList(
-                                                    tVals.GetValueOrDefault("HumanActivePromisesMadeList"),
-                                                    cVals.GetValueOrDefault("HumanActivePromisesMadeList"),
-                                                    tVals.GetValueOrDefault("ActivePromisesMadeByManager"),
-                                                    cVals.GetValueOrDefault("ActivePromisesMadeByManager"),
-                                                    tVals.GetValueOrDefault("HumanPlayerPromises"),
-                                                    cVals.GetValueOrDefault("HumanPlayerPromises"),
-                                                    cVals.GetValueOrDefault("HumanBoardPromises"),
-                                                    tVals.GetValueOrDefault("Promises"),
-                                                    cVals.GetValueOrDefault("Promises"));
                                                 var socialList = FirstNonEmptyTvList(
                                                     tVals.GetValueOrDefault("SocialGroupList"),
                                                     cVals.GetValueOrDefault("SocialGroupList"),
                                                     tVals.GetValueOrDefault("SocialGroups"),
                                                     cVals.GetValueOrDefault("SocialGroups"));
                                                 var mentoringList = FirstNonEmptyTvList(tVals.GetValueOrDefault("MentoringGroups"), cVals.GetValueOrDefault("MentoringGroups"));
-                                                var objectiveList = FirstNonEmptyTvList(
+                                                var fallbackObjectiveList = FirstNonEmptyTvList(
                                                     cVals.GetValueOrDefault("ClubVisionObjectives"),
                                                     cVals.GetValueOrDefault("BoardObjectives"),
                                                     tVals.GetValueOrDefault("ClubVisionObjectives"));
@@ -354,8 +432,18 @@ namespace FM27StudioBridge
                                                         sb.Append($"\"gameDate\":{MiniJson.Esc(gameDate ?? "")},");
                                                         sb.Append("\"metrics\":{");
                                                         sb.Append($"\"atmosphere\":{MiniJson.Num(effAtmo)},");
+                                                        sb.Append($"\"atmosphereLabel\":{MiniJson.Esc(atmosphereLabel ?? "")},");
+                                                        sb.Append($"\"atmosphereDesc\":{MiniJson.Esc(atmosphereDesc ?? "")},");
                                                         sb.Append($"\"cohesion\":{MiniJson.Num(effCohesion)},");
+                                                        sb.Append($"\"cohesionLabel\":{MiniJson.Esc(cohesionLabel ?? "")},");
+                                                        sb.Append($"\"cohesionDesc\":{MiniJson.Esc(cohesionDesc ?? "")},");
                                                         sb.Append($"\"managerSupport\":{MiniJson.Num(effSupport)},");
+                                                        sb.Append($"\"managerSupportLabel\":{MiniJson.Esc(managerSupportLabel ?? "")},");
+                                                        sb.Append($"\"managerSupportDesc\":{MiniJson.Esc(managerSupportDesc ?? "")},");
+                                                        sb.Append($"\"supportiveCount\":{MiniJson.Num(supportiveCount)},");
+                                                        sb.Append($"\"neutralCount\":{MiniJson.Num(neutralCount)},");
+                                                        sb.Append($"\"opposingCount\":{MiniJson.Num(opposingCount)},");
+                                                        sb.Append($"\"jobSecurityStatus\":{MiniJson.Num(jobSecurityStatus)},");
                                                         sb.Append($"\"boardConfidence\":{MiniJson.Num(effBoard)},");
                                                         sb.Append($"\"supporterConfidence\":{MiniJson.Num(effSupporter)}");
                                                         sb.Append("},");
@@ -381,12 +469,53 @@ namespace FM27StudioBridge
                                                     finishSection();
                                                 });
 
-                                                // Section 2: Promises
-                                                ReadDynamicsPromises(promiseList, gameDate ?? "", teamRef, clubRef, list =>
+                                                // Section 2: Promises (live on _cachedMgrRef for managed club, fallback to team/club)
+                                                Action<List<TypedValue>> runPromises = collectedSeeds =>
                                                 {
-                                                    promiseJsons = list;
-                                                    finishSection();
-                                                });
+                                                    ReadDynamicsPromises(collectedSeeds, gameDate ?? "", teamRef, clubRef, list =>
+                                                    {
+                                                        promiseJsons = list;
+                                                        finishSection();
+                                                    });
+                                                };
+                                                if (isManagedClub && _cachedMgrRef != null)
+                                                {
+                                                    BindObjPropsWithContext(
+                                                        _cachedMgrRef,
+                                                        new List<string>(DynamicsHelper.ManagerPromiseProps),
+                                                        450,
+                                                        false,
+                                                        _cachedMgrRef,
+                                                        teamRef,
+                                                        clubRef,
+                                                        (mVals, ___) =>
+                                                        {
+                                                            var seeds = CollectUniqueTypedListItems(
+                                                                DynamicsHelper.MaxPromises,
+                                                                mVals.GetValueOrDefault("HumanPlayerPromises"),
+                                                                mVals.GetValueOrDefault("HumanBoardPromises"),
+                                                                mVals.GetValueOrDefault("HumanOtherManagerPromises"),
+                                                                mVals.GetValueOrDefault("HumanActivePromisesMadeList"),
+                                                                tVals.GetValueOrDefault("HumanActivePromisesMadeList"),
+                                                                cVals.GetValueOrDefault("HumanActivePromisesMadeList"));
+                                                            runPromises(seeds);
+                                                        });
+                                                }
+                                                else
+                                                {
+                                                    var seeds = CollectUniqueTypedListItems(
+                                                        DynamicsHelper.MaxPromises,
+                                                        tVals.GetValueOrDefault("HumanActivePromisesMadeList"),
+                                                        cVals.GetValueOrDefault("HumanActivePromisesMadeList"),
+                                                        tVals.GetValueOrDefault("ActivePromisesMadeByManager"),
+                                                        cVals.GetValueOrDefault("ActivePromisesMadeByManager"),
+                                                        tVals.GetValueOrDefault("HumanPlayerPromises"),
+                                                        cVals.GetValueOrDefault("HumanPlayerPromises"),
+                                                        cVals.GetValueOrDefault("HumanBoardPromises"),
+                                                        tVals.GetValueOrDefault("Promises"),
+                                                        cVals.GetValueOrDefault("Promises"));
+                                                    runPromises(seeds);
+                                                }
 
                                                 // Section 3: Social Groups
                                                 ReadDynamicsSocialGroups(socialList, teamRef, clubRef, list =>
@@ -402,8 +531,8 @@ namespace FM27StudioBridge
                                                     finishSection();
                                                 });
 
-                                                // Section 5: Board / Club Vision Objectives
-                                                ReadDynamicsBoardObjectives(objectiveList, teamRef, clubRef, list =>
+                                                // Section 5: Board / Club Vision Objectives (BoardRecruitmentObjectives with VisionIsUsingPerformanceData=false)
+                                                ReadClubVisionObjectives(clubRef, teamRef, fallbackObjectiveList, list =>
                                                 {
                                                     objectiveJsons = list;
                                                     finishSection();
@@ -693,13 +822,13 @@ namespace FM27StudioBridge
         }
 
         private void ReadDynamicsPromises(
-            Il2CppSystem.Collections.Generic.List<TypedValue> promiseList,
+            List<TypedValue> promiseSeeds,
             string gameDateIso,
             InteropReference teamRef,
             InteropReference clubRef,
             Action<List<string>> onComplete)
         {
-            int count = promiseList != null ? Math.Min(promiseList.Count, DynamicsHelper.MaxPromises) : 0;
+            int count = promiseSeeds != null ? Math.Min(promiseSeeds.Count, DynamicsHelper.MaxPromises) : 0;
             if (count <= 0)
             {
                 onComplete(new List<string>());
@@ -707,121 +836,167 @@ namespace FM27StudioBridge
             }
 
             var items = new string[count];
+            var dedupSigs = new string[count];
             int rem = count;
             var props = new List<string>(DynamicsHelper.PromiseProps);
 
             Action tick = () =>
             {
                 if (Interlocked.Decrement(ref rem) == 0)
-                    onComplete(items.Where(x => x != null).ToList());
+                {
+                    var outList = new List<string>(count);
+                    var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    for (int k = 0; k < count; k++)
+                    {
+                        if (string.IsNullOrEmpty(items[k])) continue;
+                        string sig = dedupSigs[k];
+                        if (!string.IsNullOrEmpty(sig) && !seen.Add(sig)) continue;
+                        outList.Add(items[k]);
+                    }
+                    onComplete(outList);
+                }
             };
 
             for (int i = 0; i < count; i++)
             {
                 int idx = i;
-                TypedValue rawTv = null;
-                InteropReference itemRef = null;
-                try
+                TypedValue rawTv = promiseSeeds[i];
+                if (rawTv == null || rawTv.IsNull)
                 {
-                    rawTv = promiseList[i];
-                    itemRef = rawTv?.Get()?.TryCast<InteropReference>();
-                }
-                catch { }
-
-                if (itemRef == null)
-                {
-                    string fallbackTitle = TvToStrOrDyn(rawTv);
-                    if (!string.IsNullOrEmpty(fallbackTitle))
-                    {
-                        items[idx] = BuildPromiseJson($"pr_{MiniJson.Num(idx)}", "", "", fallbackTitle, "", "", -1, "safe");
-                    }
                     tick();
                     continue;
                 }
 
-                try
+                Action<Dictionary<string, TypedValue>> processPromiseVals = vals =>
                 {
-                    BindObjPropsWithContext(itemRef, props, 350, false, _cachedMgrRef, teamRef, clubRef, (vals, _) =>
+                    try
                     {
-                        try
+                        string id = TvToStr(vals.GetValueOrDefault("UniqueId"));
+                        if (string.IsNullOrEmpty(id)) id = TvToStr(vals.GetValueOrDefault("Id"));
+                        if (string.IsNullOrEmpty(id)) id = $"pr_{MiniJson.Num(idx)}";
+
+                        string title = MiniJson.CleanRichText(FirstNonEmptyText(
+                            TvToStrOrDyn(vals.GetValueOrDefault("InteractionPromiseTitle")),
+                            TvToStrOrDyn(vals.GetValueOrDefault("Title")),
+                            TvToStrOrDyn(vals.GetValueOrDefault("InteractionPromiseDescription")),
+                            TvToStrOrDyn(vals.GetValueOrDefault("Description")),
+                            TvToStrOrDyn(vals.GetValueOrDefault("Name"))));
+
+                        string status = MiniJson.CleanRichText(FirstNonEmptyText(
+                            TvToStrOrDyn(vals.GetValueOrDefault("InteractionPromiseStatusText")),
+                            TvToStrOrDyn(vals.GetValueOrDefault("Status")),
+                            TvToStrOrDyn(vals.GetValueOrDefault("State"))));
+
+                        string dueRaw = FirstNonEmptyText(
+                            FormatDateOrStr(vals.GetValueOrDefault("DueDate")),
+                            FormatDateOrStr(vals.GetValueOrDefault("ExpiryDate")),
+                            FormatDateOrStr(vals.GetValueOrDefault("EndDate")));
+                        string dueIso = "";
+                        if (GameDateFormatHelper.TryParseToIsoDate(dueRaw, out string parsedIso))
+                            dueIso = parsedIso;
+                        else
+                            dueIso = MiniJson.CleanRichText(dueRaw ?? "");
+
+                        long? directDays = TvToLongOrDyn(vals.GetValueOrDefault("InteractionPromiseDaysRemaining"))
+                            ?? TvToLongOrDyn(vals.GetValueOrDefault("DaysLeft"))
+                            ?? TvToLongOrDyn(vals.GetValueOrDefault("DaysRemaining"));
+                        int daysLeft = DynamicsHelper.ComputeDaysLeft(dueIso, gameDateIso, directDays);
+                        string risk = DynamicsHelper.ClassifyPromiseRisk(daysLeft, status);
+
+                        string playerName = MiniJson.CleanRichText(FirstNonEmptyText(
+                            TvToStrOrDyn(vals.GetValueOrDefault("PlayerName")),
+                            TvToStrOrDyn(vals.GetValueOrDefault("InteractionPromisePromiser"))));
+                        string playerRefKey = "";
+
+                        var personRef = AsLiveRef(vals.GetValueOrDefault("InteractionPromisePromiser"))
+                            ?? AsLiveRef(vals.GetValueOrDefault("Player"))
+                            ?? AsLiveRef(vals.GetValueOrDefault("Person"));
+
+                        if (personRef != null && string.IsNullOrEmpty(playerName))
                         {
-                            string id = TvToStr(vals.GetValueOrDefault("UniqueId"));
-                            if (string.IsNullOrEmpty(id)) id = TvToStr(vals.GetValueOrDefault("Id"));
-                            if (string.IsNullOrEmpty(id)) id = $"pr_{MiniJson.Num(idx)}";
-
-                            string title = TvToStrOrDyn(vals.GetValueOrDefault("InteractionPromiseTitle"));
-                            if (string.IsNullOrEmpty(title)) title = TvToStrOrDyn(vals.GetValueOrDefault("Title"));
-                            if (string.IsNullOrEmpty(title)) title = TvToStrOrDyn(vals.GetValueOrDefault("InteractionPromiseDescription"));
-                            if (string.IsNullOrEmpty(title)) title = TvToStrOrDyn(vals.GetValueOrDefault("Description"));
-                            if (string.IsNullOrEmpty(title)) title = TvToStrOrDyn(vals.GetValueOrDefault("Name"));
-
-                            string status = TvToStrOrDyn(vals.GetValueOrDefault("InteractionPromiseStatusText"));
-                            if (string.IsNullOrEmpty(status)) status = TvToStrOrDyn(vals.GetValueOrDefault("Status"));
-                            if (string.IsNullOrEmpty(status)) status = TvToStrOrDyn(vals.GetValueOrDefault("State"));
-
-                            string dueRaw = FormatDateOrStr(vals.GetValueOrDefault("DueDate"));
-                            if (string.IsNullOrEmpty(dueRaw)) dueRaw = FormatDateOrStr(vals.GetValueOrDefault("ExpiryDate"));
-                            if (string.IsNullOrEmpty(dueRaw)) dueRaw = FormatDateOrStr(vals.GetValueOrDefault("EndDate"));
-                            string dueIso = "";
-                            if (GameDateFormatHelper.TryParseToIsoDate(dueRaw, out string parsedIso))
-                                dueIso = parsedIso;
-                            else
-                                dueIso = dueRaw ?? "";
-
-                            long? directDays = TvToLongOrDyn(vals.GetValueOrDefault("InteractionPromiseDaysRemaining"))
-                                ?? TvToLongOrDyn(vals.GetValueOrDefault("DaysLeft"))
-                                ?? TvToLongOrDyn(vals.GetValueOrDefault("DaysRemaining"));
-                            int daysLeft = DynamicsHelper.ComputeDaysLeft(dueIso, gameDateIso, directDays);
-                            string risk = DynamicsHelper.ClassifyPromiseRisk(daysLeft, status);
-
-                            string playerName = TvToStrOrDyn(vals.GetValueOrDefault("PlayerName"));
-                            if (string.IsNullOrEmpty(playerName)) playerName = TvToStrOrDyn(vals.GetValueOrDefault("InteractionPromisePromiser"));
-                            string playerRefKey = "";
-
-                            var personRef = vals.GetValueOrDefault("InteractionPromisePromiser")?.Get()?.TryCast<InteropReference>()
-                                ?? vals.GetValueOrDefault("Player")?.Get()?.TryCast<InteropReference>()
-                                ?? vals.GetValueOrDefault("Person")?.Get()?.TryCast<InteropReference>();
-
-                            if (personRef != null && string.IsNullOrEmpty(playerName))
+                            BindObjPropsWithContext(personRef, new List<string> { "UniqueId", "Name", "FullName" }, 250, false, _cachedMgrRef, teamRef, clubRef, (pv, __) =>
                             {
-                                BindObjPropsWithContext(personRef, new List<string> { "UniqueId", "Name", "FullName" }, 250, false, _cachedMgrRef, teamRef, clubRef, (pv, __) =>
+                                try
                                 {
-                                    try
-                                    {
-                                        long pUid = TvToLong(pv.GetValueOrDefault("UniqueId")) ?? 0;
-                                        int pDbIdx = ExtractCategoryDbIndex(personRef, EntityCategory.Person);
-                                        playerRefKey = RefKeyHelper.BuildRefKey(EntityCategory.Person, pUid, pDbIdx, "");
-                                        if (!string.IsNullOrEmpty(playerRefKey)) CacheEntity(playerRefKey, personRef);
-                                        playerName = TvToStr(pv.GetValueOrDefault("Name"));
-                                        if (string.IsNullOrEmpty(playerName)) playerName = TvToStr(pv.GetValueOrDefault("FullName"));
-                                    }
-                                    catch { }
-                                    if (!string.IsNullOrEmpty(title) || !string.IsNullOrEmpty(playerName))
-                                        items[idx] = BuildPromiseJson(id, playerName, playerRefKey, title, status, dueIso, daysLeft, risk);
-                                    tick();
-                                });
-                                return;
-                            }
-
-                            if (personRef != null)
-                            {
-                                int pDbIdx = ExtractCategoryDbIndex(personRef, EntityCategory.Person);
-                                if (pDbIdx >= 0)
-                                {
-                                    playerRefKey = RefKeyHelper.BuildRefKey(EntityCategory.Person, 0, pDbIdx, "");
+                                    long pUid = TvToLong(pv.GetValueOrDefault("UniqueId")) ?? 0;
+                                    int pDbIdx = ExtractCategoryDbIndex(personRef, EntityCategory.Person);
+                                    playerRefKey = RefKeyHelper.BuildRefKey(EntityCategory.Person, pUid, pDbIdx, "");
                                     if (!string.IsNullOrEmpty(playerRefKey)) CacheEntity(playerRefKey, personRef);
+                                    playerName = MiniJson.CleanRichText(FirstNonEmptyText(
+                                        TvToStr(pv.GetValueOrDefault("FullName")),
+                                        TvToStr(pv.GetValueOrDefault("Name"))));
                                 }
-                            }
-
-                            if (!string.IsNullOrEmpty(title) || !string.IsNullOrEmpty(playerName))
-                                items[idx] = BuildPromiseJson(id, playerName, playerRefKey, title, status, dueIso, daysLeft, risk);
+                                catch { }
+                                if (!string.IsNullOrEmpty(title) || !string.IsNullOrEmpty(playerName))
+                                {
+                                    items[idx] = BuildPromiseJson(id, playerName, playerRefKey, title, status, dueIso, daysLeft, risk);
+                                    dedupSigs[idx] = $"{title}|{playerName}|{dueIso}";
+                                }
+                                tick();
+                            });
+                            return;
                         }
-                        catch { }
-                        tick();
-                    });
-                }
-                catch
+
+                        if (personRef != null)
+                        {
+                            int pDbIdx = ExtractCategoryDbIndex(personRef, EntityCategory.Person);
+                            if (pDbIdx >= 0)
+                            {
+                                playerRefKey = RefKeyHelper.BuildRefKey(EntityCategory.Person, 0, pDbIdx, "");
+                                if (!string.IsNullOrEmpty(playerRefKey)) CacheEntity(playerRefKey, personRef);
+                            }
+                        }
+
+                        if (!string.IsNullOrEmpty(title) || !string.IsNullOrEmpty(playerName))
+                        {
+                            items[idx] = BuildPromiseJson(id, playerName, playerRefKey, title, status, dueIso, daysLeft, risk);
+                            dedupSigs[idx] = $"{title}|{playerName}|{dueIso}";
+                        }
+                    }
+                    catch { }
+                    tick();
+                };
+
+                InteropReference itemRef = AsLiveRef(rawTv);
+                DynamicReference dynRef = null;
+                if (itemRef == null)
                 {
+                    try { dynRef = rawTv.Get()?.TryCast<DynamicReference>(); } catch { }
+                }
+
+                if (itemRef != null)
+                {
+                    try
+                    {
+                        BindObjPropsWithContext(itemRef, props, 350, false, _cachedMgrRef, teamRef, clubRef, (vals, _) =>
+                        {
+                            processPromiseVals(vals);
+                        });
+                    }
+                    catch
+                    {
+                        tick();
+                    }
+                }
+                else if (dynRef != null)
+                {
+                    var dynVals = new Dictionary<string, TypedValue>(props.Count);
+                    for (int pi = 0; pi < props.Count; pi++)
+                    {
+                        string p = props[pi];
+                        var v = ReadDynamicProp(dynRef, p);
+                        if (v != null && !v.IsNull) dynVals[p] = v;
+                    }
+                    processPromiseVals(dynVals);
+                }
+                else
+                {
+                    string fallbackTitle = MiniJson.CleanRichText(TvToStrOrDyn(rawTv));
+                    if (!string.IsNullOrEmpty(fallbackTitle))
+                    {
+                        items[idx] = BuildPromiseJson($"pr_{MiniJson.Num(idx)}", "", "", fallbackTitle, "", "", -1, "safe");
+                        dedupSigs[idx] = fallbackTitle;
+                    }
                     tick();
                 }
             }
@@ -973,10 +1148,83 @@ namespace FM27StudioBridge
             }
         }
 
-        private void ReadDynamicsBoardObjectives(
+        private void ReadClubVisionObjectives(
+            InteropReference clubRef,
+            InteropReference teamRef,
+            Il2CppSystem.Collections.Generic.List<TypedValue> fallbackObjList,
+            Action<List<string>> onComplete)
+        {
+            int doneFlag = 0;
+            Action<List<string>> finishOnce = res =>
+            {
+                if (Interlocked.Exchange(ref doneFlag, 1) == 0)
+                    onComplete(res ?? new List<string>());
+            };
+
+            if (clubRef == null)
+            {
+                ReadDynamicsBoardObjectiveList(fallbackObjList, teamRef, clubRef, null, finishOnce);
+                return;
+            }
+
+            try
+            {
+                var visionCtx = new Dictionary<string, TypedValue>
+                {
+                    ["VisionIsUsingPerformanceData"] = TypedValue.Create(false)
+                };
+
+                BindObjPropsWithContextCore(
+                    clubRef,
+                    new List<string> { "BoardRecruitmentObjectives" },
+                    500,
+                    false,
+                    _cachedMgrRef,
+                    teamRef,
+                    clubRef,
+                    visionCtx,
+                    null,
+                    SettleDebounceMs,
+                    (vVals, _, __) =>
+                    {
+                        try
+                        {
+                            var rawObjectivesTv = vVals.GetValueOrDefault("BoardRecruitmentObjectives");
+                            var objList = TryGetTypedList(rawObjectivesTv);
+                            if (objList == null && rawObjectivesTv != null && !rawObjectivesTv.IsNull)
+                            {
+                                DynamicReference containerDyn = null;
+                                try { containerDyn = rawObjectivesTv.Get()?.TryCast<DynamicReference>(); } catch { }
+                                if (containerDyn != null)
+                                {
+                                    objList = TryGetTypedList(ReadDynamicProp(containerDyn, "List"))
+                                        ?? TryGetTypedList(ReadDynamicProp(containerDyn, "Items"))
+                                        ?? TryGetTypedList(ReadDynamicProp(containerDyn, "Objectives"));
+                                }
+                            }
+
+                            var effectiveList = (objList != null && objList.Count > 0) ? objList : fallbackObjList;
+                            ReadDynamicsBoardObjectiveList(effectiveList, teamRef, clubRef, visionCtx, finishOnce);
+                        }
+                        catch (Exception ex)
+                        {
+                            Plugin.WriteLog("ReadClubVisionObjectives parse error: " + ex.Message);
+                            finishOnce(new List<string>());
+                        }
+                    });
+            }
+            catch (Exception ex)
+            {
+                Plugin.WriteLog("ReadClubVisionObjectives bind error: " + ex.Message);
+                finishOnce(new List<string>());
+            }
+        }
+
+        private void ReadDynamicsBoardObjectiveList(
             Il2CppSystem.Collections.Generic.List<TypedValue> objList,
             InteropReference teamRef,
             InteropReference clubRef,
+            Dictionary<string, TypedValue> extraCtx,
             Action<List<string>> onComplete)
         {
             int count = objList != null ? Math.Min(objList.Count, DynamicsHelper.MaxBoardObjectives) : 0;
@@ -993,7 +1241,7 @@ namespace FM27StudioBridge
             Action tick = () =>
             {
                 if (Interlocked.Decrement(ref rem) == 0)
-                    onComplete(items.Where(x => x != null).ToList());
+                    onComplete(items.Where(x => !string.IsNullOrEmpty(x)).ToList());
             };
 
             for (int i = 0; i < count; i++)
@@ -1001,50 +1249,112 @@ namespace FM27StudioBridge
                 int idx = i;
                 TypedValue rawTv = null;
                 InteropReference oRef = null;
+                DynamicReference oDyn = null;
                 try
                 {
                     rawTv = objList[i];
-                    oRef = rawTv?.Get()?.TryCast<InteropReference>();
+                    oRef = AsLiveRef(rawTv);
+                    if (oRef == null)
+                        oDyn = rawTv?.Get()?.TryCast<DynamicReference>();
                 }
                 catch { }
 
+                if (oDyn != null)
+                {
+                    try
+                    {
+                        string title = CleanVisionObjectiveText(FirstNonEmptyText(
+                            TvToStrOrDyn(ReadDynamicProp(oDyn, "cvon", Cc("cvon"))),
+                            TvToStrOrDyn(ReadDynamicProp(oDyn, "Name", Cc("name"))),
+                            TvToStrOrDyn(ReadDynamicProp(oDyn, "Title", Cc("titl"))),
+                            TvToStrOrDyn(ReadDynamicProp(oDyn, "DisplayValue", Cc("qvJ6")))));
+                        string desc = CleanVisionObjectiveText(FirstNonEmptyText(
+                            TvToStrOrDyn(ReadDynamicProp(oDyn, "gWCC", Cc("gWCC"))),
+                            TvToStrOrDyn(ReadDynamicProp(oDyn, "Description", Cc("desc"))),
+                            TvToStrOrDyn(ReadDynamicProp(oDyn, "desc", Cc("desc")))));
+                        string importance = CleanVisionObjectiveText(FirstNonEmptyText(
+                            TvToStrOrDyn(ReadDynamicProp(oDyn, "coip", Cc("coip"))),
+                            TvToStrOrDyn(ReadDynamicProp(oDyn, "Importance")),
+                            TvToStrOrDyn(ReadDynamicProp(oDyn, "Priority"))));
+                        string status = CleanVisionObjectiveText(FirstNonEmptyText(
+                            TvToStrOrDyn(ReadDynamicProp(oDyn, "cvos", Cc("cvos"))),
+                            TvToStrOrDyn(ReadDynamicProp(oDyn, "Status"))));
+                        string progress = CleanVisionObjectiveText(FirstNonEmptyText(
+                            TvToStrOrDyn(ReadDynamicProp(oDyn, "cvop", Cc("cvop"))),
+                            TvToStrOrDyn(ReadDynamicProp(oDyn, "Progress"))));
+                        string year = CleanVisionObjectiveText(FirstNonEmptyText(
+                            TvToStrOrDyn(ReadDynamicProp(oDyn, "Viys", Cc("Viys"))),
+                            TvToStrOrDyn(ReadDynamicProp(oDyn, "Year"))));
+
+                        if (string.IsNullOrEmpty(title))
+                            title = desc;
+                        if (!string.IsNullOrEmpty(title) || !string.IsNullOrEmpty(desc))
+                            items[idx] = BuildBoardObjectiveJson(title, desc, importance, status, progress, year);
+                    }
+                    catch { }
+                    tick();
+                    continue;
+                }
+
                 if (oRef == null)
                 {
-                    string rawTitle = TvToStrOrDyn(rawTv);
+                    string rawTitle = CleanVisionObjectiveText(TvToStrOrDyn(rawTv));
                     if (!string.IsNullOrEmpty(rawTitle))
-                        items[idx] = BuildBoardObjectiveJson(rawTitle, "", "");
+                        items[idx] = BuildBoardObjectiveJson(rawTitle, "", "", "", "", "");
                     tick();
                     continue;
                 }
 
                 try
                 {
-                    BindObjPropsWithContext(oRef, props, 300, false, _cachedMgrRef, teamRef, clubRef, (vals, _) =>
-                    {
-                        try
+                    BindObjPropsWithContextCore(
+                        oRef,
+                        props,
+                        320,
+                        false,
+                        _cachedMgrRef,
+                        teamRef,
+                        clubRef,
+                        extraCtx,
+                        null,
+                        SettleDebounceMs,
+                        (vals, _, __) =>
                         {
-                            string title = TvToStrOrDyn(vals.GetValueOrDefault("Title"));
-                            if (string.IsNullOrEmpty(title)) title = TvToStrOrDyn(vals.GetValueOrDefault("Description"));
-                            if (string.IsNullOrEmpty(title)) title = TvToStrOrDyn(vals.GetValueOrDefault("Name"));
+                            try
+                            {
+                                string title = CleanVisionObjectiveText(FirstNonEmptyText(
+                                    TvToStrOrDyn(vals.GetValueOrDefault("Name")),
+                                    TvToStrOrDyn(vals.GetValueOrDefault("Title")),
+                                    TvToStrOrDyn(vals.GetValueOrDefault("Description"))));
+                                string desc = CleanVisionObjectiveText(TvToStrOrDyn(vals.GetValueOrDefault("Description")));
+                                string importance = CleanVisionObjectiveText(FirstNonEmptyText(
+                                    TvToStrOrDyn(vals.GetValueOrDefault("Importance")),
+                                    TvToStrOrDyn(vals.GetValueOrDefault("Priority"))));
+                                string status = CleanVisionObjectiveText(TvToStrOrDyn(vals.GetValueOrDefault("Status")));
+                                string progress = CleanVisionObjectiveText(TvToStrOrDyn(vals.GetValueOrDefault("Progress")));
+                                string year = CleanVisionObjectiveText(TvToStrOrDyn(vals.GetValueOrDefault("Year")));
 
-                            string importance = TvToStrOrDyn(vals.GetValueOrDefault("Importance"));
-                            if (string.IsNullOrEmpty(importance)) importance = TvToStrOrDyn(vals.GetValueOrDefault("Priority"));
-
-                            string status = TvToStrOrDyn(vals.GetValueOrDefault("Status"));
-                            if (string.IsNullOrEmpty(status)) status = TvToStrOrDyn(vals.GetValueOrDefault("Progress"));
-
-                            if (!string.IsNullOrEmpty(title))
-                                items[idx] = BuildBoardObjectiveJson(title, importance, status);
-                        }
-                        catch { }
-                        tick();
-                    });
+                                if (string.IsNullOrEmpty(title))
+                                    title = desc;
+                                if (!string.IsNullOrEmpty(title) || !string.IsNullOrEmpty(desc))
+                                    items[idx] = BuildBoardObjectiveJson(title, desc, importance, status, progress, year);
+                            }
+                            catch { }
+                            tick();
+                        });
                 }
                 catch
                 {
                     tick();
                 }
             }
+        }
+
+        private static string CleanVisionObjectiveText(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "";
+            string clean = DynamicValueHelper.SanitizeText(MiniJson.CleanRichText(raw)).Trim();
+            return DynamicValueHelper.IsRawTypeNameDump(clean) ? "" : clean;
         }
 
         private void ExtractMemberNames(
@@ -1108,6 +1418,101 @@ namespace FM27StudioBridge
                     tick();
                 }
             }
+        }
+
+        private bool ReadDynamicsFeedback(
+            Dictionary<string, TypedValue> primary,
+            Dictionary<string, TypedValue> secondary,
+            string prop,
+            bool signedScale,
+            out int pct,
+            out string label,
+            out string desc)
+        {
+            pct = -1;
+            label = "";
+            desc = "";
+
+            TypedValue[] candidates = new[]
+            {
+                primary != null ? primary.GetValueOrDefault(prop) : null,
+                secondary != null ? secondary.GetValueOrDefault(prop) : null
+            };
+
+            for (int i = 0; i < candidates.Length; i++)
+            {
+                var tv = candidates[i];
+                if (tv == null || tv.IsNull) continue;
+
+                DynamicReference dyn = null;
+                try { dyn = tv.Get()?.TryCast<DynamicReference>(); } catch { }
+                if (dyn == null) continue;
+
+                long? pct100 = TvToLongOrDyn(ReadDynamicProp(dyn, "CurrentDynamicSupportValue100", Cc("A1kV")));
+                long? rawSigned = TvToLongOrDyn(ReadDynamicProp(dyn, "CurrentDynamicSupportValue", Cc("A1kQ")));
+                string shortText = TvToStrOrDyn(ReadDynamicProp(dyn, "CurrentDynamicSupportStringShort", Cc("KfsX")));
+                string longText = TvToStrOrDyn(ReadDynamicProp(dyn, "CurrentDynamicSupportStringLong", Cc("MMb2")));
+                if (string.IsNullOrEmpty(longText))
+                    longText = TvToStrOrDyn(ReadDynamicProp(dyn, "Description", Cc("desc")));
+
+                DynamicsHelper.ExtractFeedbackValues(
+                    pct100, rawSigned, shortText, longText, signedScale,
+                    out int p, out string lbl, out string dsc);
+
+                if (pct < 0 && p >= 0) pct = p;
+                if (string.IsNullOrEmpty(label) && !string.IsNullOrEmpty(lbl)) label = lbl;
+                if (string.IsNullOrEmpty(desc) && !string.IsNullOrEmpty(dsc)) desc = dsc;
+
+                if (pct >= 0 && !string.IsNullOrEmpty(label) && !string.IsNullOrEmpty(desc))
+                    return true;
+            }
+
+            return pct >= 0 || !string.IsNullOrEmpty(label) || !string.IsNullOrEmpty(desc);
+        }
+
+        private List<TypedValue> CollectUniqueTypedListItems(int maxItems, params TypedValue[] listCandidates)
+        {
+            var collected = new List<TypedValue>();
+            if (listCandidates == null || maxItems <= 0) return collected;
+
+            var seenKeys = new HashSet<string>(StringComparer.Ordinal);
+            for (int c = 0; c < listCandidates.Length && collected.Count < maxItems; c++)
+            {
+                var list = TryGetTypedList(listCandidates[c]);
+                if (list == null || list.Count == 0) continue;
+
+                for (int i = 0; i < list.Count && collected.Count < maxItems; i++)
+                {
+                    TypedValue item = null;
+                    try { item = list[i]; } catch { }
+                    if (item == null || item.IsNull) continue;
+
+                    string key = "";
+                    try
+                    {
+                        var iref = AsLiveRef(item);
+                        if (iref != null)
+                        {
+                            key = SafePersistentId(iref);
+                            if (string.IsNullOrEmpty(key))
+                                key = "ref:" + iref.Pointer.ToInt64().ToString(CultureInfo.InvariantCulture);
+                        }
+                        else
+                        {
+                            var dyn = item.Get()?.TryCast<DynamicReference>();
+                            if (dyn != null && dyn.Pointer != IntPtr.Zero)
+                                key = "dyn:" + dyn.Pointer.ToInt64().ToString(CultureInfo.InvariantCulture);
+                        }
+                    }
+                    catch { }
+
+                    if (!string.IsNullOrEmpty(key) && !seenKeys.Add(key))
+                        continue;
+
+                    collected.Add(item);
+                }
+            }
+            return collected;
         }
 
         private int ReadDynamicsMetricAny(
@@ -1238,26 +1643,30 @@ namespace FM27StudioBridge
             return sb.ToString();
         }
 
-        private static string BuildBoardObjectiveJson(string title, string importance, string status)
+        private static string BuildBoardObjectiveJson(
+            string title, string description, string importance, string status, string progress, string year)
         {
-            var sb = new StringBuilder(192);
+            var sb = new StringBuilder(256);
             sb.Append("{");
             sb.Append($"\"title\":{MiniJson.Esc(title ?? "")},");
+            sb.Append($"\"description\":{MiniJson.Esc(description ?? "")},");
             sb.Append($"\"importance\":{MiniJson.Esc(importance ?? "")},");
-            sb.Append($"\"status\":{MiniJson.Esc(status ?? "")}");
+            sb.Append($"\"status\":{MiniJson.Esc(status ?? "")},");
+            sb.Append($"\"progress\":{MiniJson.Esc(progress ?? "")},");
+            sb.Append($"\"year\":{MiniJson.Esc(year ?? "")}");
             sb.Append("}");
             return sb.ToString();
         }
 
         private static string BuildEmptyDynamicsJson(bool ok, string error, string clubName, string gameDate, long elapsedMs = 0)
         {
-            var sb = new StringBuilder(256);
+            var sb = new StringBuilder(384);
             sb.Append($"{{\"ok\":{(ok ? "true" : "false")},\"ramTurbo\":false,\"elapsedMs\":{MiniJson.Num(elapsedMs)},");
             if (!string.IsNullOrEmpty(error))
                 sb.Append($"\"error\":{MiniJson.Esc(error)},");
             sb.Append($"\"clubName\":{MiniJson.Esc(clubName ?? "")},");
             sb.Append($"\"gameDate\":{MiniJson.Esc(gameDate ?? "")},");
-            sb.Append("\"metrics\":{\"atmosphere\":0,\"cohesion\":0,\"managerSupport\":0,\"boardConfidence\":0,\"supporterConfidence\":0},");
+            sb.Append("\"metrics\":{\"atmosphere\":0,\"atmosphereLabel\":\"\",\"atmosphereDesc\":\"\",\"cohesion\":0,\"cohesionLabel\":\"\",\"cohesionDesc\":\"\",\"managerSupport\":0,\"managerSupportLabel\":\"\",\"managerSupportDesc\":\"\",\"supportiveCount\":-1,\"neutralCount\":-1,\"opposingCount\":-1,\"jobSecurityStatus\":-1,\"boardConfidence\":0,\"supporterConfidence\":0},");
             sb.Append("\"promises\":[],\"socialGroups\":[],\"mentoringGroups\":[],\"boardObjectives\":[],\"players\":[]}");
             return sb.ToString();
         }

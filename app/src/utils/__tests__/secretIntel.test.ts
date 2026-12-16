@@ -7,6 +7,7 @@ import {
   normalizeOddsPercentages,
   parseWorkPermitVerdict,
   rankLoanRecallUrgency,
+  sortSugarDaddyClubs,
   type LoanWatchPlayer,
   type SecretIntelClubItem,
   type SquadAttributeGapItem,
@@ -163,6 +164,88 @@ describe("secretIntel — Sugar Daddy classification & filtering", () => {
       sortBy: "balance",
     });
     expect(richMale.map((c) => c.uid)).toEqual([1, 2]);
+  });
+
+  it("supports ascending and descending sorting across all club columns", () => {
+    const clubs: SecretIntelClubItem[] = [
+      makeClub({
+        uid: 1,
+        name: "Chelsea",
+        sugarDaddy: 2,
+        transferBudget: 140_000_000,
+        balance: 90_000_000,
+        reputation: 8900,
+        trainingFacilities: 19,
+        youthFacilities: 19,
+      }),
+      makeClub({
+        uid: 2,
+        name: "Arsenal",
+        sugarDaddy: 3,
+        transferBudget: 85_000_000,
+        balance: 210_000_000,
+        reputation: 9100,
+        trainingFacilities: 16,
+        youthFacilities: 14,
+      }),
+      makeClub({
+        uid: 3,
+        name: "Manchester City",
+        sugarDaddy: 1,
+        transferBudget: 230_000_000,
+        balance: 350_000_000,
+        reputation: 9500,
+        trainingFacilities: 20,
+        youthFacilities: 20,
+      }),
+      makeClub({
+        uid: 4,
+        name: "Everton",
+        sugarDaddy: 0,
+        transferBudget: 15_000_000,
+        balance: -40_000_000,
+        reputation: 7400,
+        trainingFacilities: null,
+        youthFacilities: null,
+      }),
+    ];
+
+    // Name (default asc, toggle desc)
+    expect(sortSugarDaddyClubs(clubs, "name").map((c) => c.uid)).toEqual([2, 1, 4, 3]);
+    expect(sortSugarDaddyClubs(clubs, "name", "asc").map((c) => c.uid)).toEqual([2, 1, 4, 3]);
+    expect(sortSugarDaddyClubs(clubs, "name", "desc").map((c) => c.uid)).toEqual([3, 4, 1, 2]);
+
+    // Tier (desc = Foreground -> Background -> Underwriter -> Standard, asc = reverse)
+    expect(sortSugarDaddyClubs(clubs, "tier", "desc").map((c) => c.uid)).toEqual([3, 1, 2, 4]);
+    expect(sortSugarDaddyClubs(clubs, "tier", "asc").map((c) => c.uid)).toEqual([4, 2, 1, 3]);
+
+    // Budget (both "budget" alias and "transferBudget")
+    expect(sortSugarDaddyClubs(clubs, "budget", "desc").map((c) => c.uid)).toEqual([3, 1, 2, 4]);
+    expect(sortSugarDaddyClubs(clubs, "budget", "asc").map((c) => c.uid)).toEqual([4, 2, 1, 3]);
+    expect(
+      filterSugarDaddyClubs(clubs, { sortBy: "transferBudget", sortDir: "asc" }).map((c) => c.uid)
+    ).toEqual([4, 2, 1, 3]);
+
+    // Balance (handles negative balances cleanly)
+    expect(sortSugarDaddyClubs(clubs, "balance", "desc").map((c) => c.uid)).toEqual([3, 2, 1, 4]);
+    expect(sortSugarDaddyClubs(clubs, "balance", "asc").map((c) => c.uid)).toEqual([4, 1, 2, 3]);
+
+    // Reputation
+    expect(sortSugarDaddyClubs(clubs, "reputation", "desc").map((c) => c.uid)).toEqual([3, 2, 1, 4]);
+    expect(sortSugarDaddyClubs(clubs, "reputation", "asc").map((c) => c.uid)).toEqual([4, 1, 2, 3]);
+
+    // Facilities (average of training + youth, nulls always pushed to the bottom)
+    expect(sortSugarDaddyClubs(clubs, "facilities", "desc").map((c) => c.uid)).toEqual([3, 1, 2, 4]);
+    expect(sortSugarDaddyClubs(clubs, "facilities", "asc").map((c) => c.uid)).toEqual([2, 1, 3, 4]);
+
+    // Crisis clubs sort by severity in tier column
+    const crisisClubs: SecretIntelClubItem[] = [
+      makeClub({ uid: 10, name: "Embargo FC", sugarDaddy: 0, transferEmbargoType: 2, inAdministration: false }),
+      makeClub({ uid: 11, name: "Bankrupt FC", sugarDaddy: 0, transferEmbargoType: 0, inAdministration: true }),
+      makeClub({ uid: 12, name: "Normal FC", sugarDaddy: 0, transferEmbargoType: 0, inAdministration: false }),
+    ];
+    expect(sortSugarDaddyClubs(crisisClubs, "tier", "desc").map((c) => c.uid)).toEqual([11, 10, 12]);
+    expect(sortSugarDaddyClubs(crisisClubs, "tier", "asc").map((c) => c.uid)).toEqual([12, 10, 11]);
   });
 });
 

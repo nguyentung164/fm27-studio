@@ -270,12 +270,19 @@ export type TrainingPlayerSortKey =
   | "rating_desc"
   | "rating_asc"
   | "ca_desc"
+  | "ca_asc"
   | "headroom_desc"
+  | "headroom_asc"
   | "pro_desc"
+  | "pro_asc"
   | "det_desc"
+  | "det_asc"
   | "condition_asc"
+  | "condition_desc"
   | "age_asc"
-  | "name_asc";
+  | "age_desc"
+  | "name_asc"
+  | "name_desc";
 
 export interface TrainingPlayerFilterState {
   query: string;
@@ -1094,22 +1101,36 @@ export function filterAndSortTrainingPlayers(
       case "rating_asc":
         return (a.trainingRating || 99) - (b.trainingRating || 99) || a.name.localeCompare(b.name);
       case "ca_desc":
-        return b.ca - a.ca || b.trainingRating - a.trainingRating;
+        return b.ca - a.ca || b.trainingRating - a.trainingRating || a.name.localeCompare(b.name);
+      case "ca_asc":
+        return (a.ca || 999) - (b.ca || 999) || a.trainingRating - b.trainingRating || a.name.localeCompare(b.name);
       case "headroom_desc":
-        return (b.pa - b.ca) - (a.pa - a.ca) || b.pa - a.pa;
+        return (b.pa - b.ca) - (a.pa - a.ca) || b.pa - a.pa || a.name.localeCompare(b.name);
+      case "headroom_asc":
+        return (a.pa - a.ca) - (b.pa - b.ca) || a.pa - b.pa || a.name.localeCompare(b.name);
       case "pro_desc":
-        return b.professionalism - a.professionalism || b.determination - a.determination;
+        return b.professionalism - a.professionalism || b.determination - a.determination || a.name.localeCompare(b.name);
+      case "pro_asc":
+        return (a.professionalism || 99) - (b.professionalism || 99) || (a.determination || 99) - (b.determination || 99) || a.name.localeCompare(b.name);
       case "det_desc":
-        return b.determination - a.determination || b.professionalism - a.professionalism;
+        return b.determination - a.determination || b.professionalism - a.professionalism || a.name.localeCompare(b.name);
+      case "det_asc":
+        return (a.determination || 99) - (b.determination || 99) || (a.professionalism || 99) - (b.professionalism || 99) || a.name.localeCompare(b.name);
       case "condition_asc":
-        return (normalizeConditionPct(a.condition) || 999) - (normalizeConditionPct(b.condition) || 999) || b.fatigue - a.fatigue;
+        return (normalizeConditionPct(a.condition) || 999) - (normalizeConditionPct(b.condition) || 999) || b.fatigue - a.fatigue || a.name.localeCompare(b.name);
+      case "condition_desc":
+        return normalizeConditionPct(b.condition) - normalizeConditionPct(a.condition) || a.fatigue - b.fatigue || a.name.localeCompare(b.name);
       case "age_asc":
-        return (a.age || 99) - (b.age || 99) || b.pa - a.pa;
+        return (a.age || 99) - (b.age || 99) || b.pa - a.pa || a.name.localeCompare(b.name);
+      case "age_desc":
+        return b.age - a.age || b.ca - a.ca || a.name.localeCompare(b.name);
       case "name_asc":
         return a.name.localeCompare(b.name);
+      case "name_desc":
+        return b.name.localeCompare(a.name);
       case "rating_desc":
       default:
-        return b.trainingRating - a.trainingRating || b.ca - a.ca;
+        return b.trainingRating - a.trainingRating || b.ca - a.ca || a.name.localeCompare(b.name);
     }
   });
 

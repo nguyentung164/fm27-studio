@@ -492,4 +492,69 @@ describe("trainingPro — Weak foot insight, Condition normalization & Filtering
     });
     expect(searchByPos.map((p) => p.refKey)).toEqual(["b"]);
   });
+
+  it("supports bidirectional column sorting across all sort keys", () => {
+    const squad = [
+      makePlayer({
+        refKey: "a",
+        name: "Alpha",
+        age: 19,
+        trainingRating: 8.6,
+        ca: 150,
+        pa: 185,
+        professionalism: 17,
+        determination: 14,
+        condition: 78,
+      }),
+      makePlayer({
+        refKey: "b",
+        name: "Bravo",
+        age: 28,
+        trainingRating: 7.4,
+        ca: 168,
+        pa: 170,
+        professionalism: 12,
+        determination: 18,
+        condition: 96,
+      }),
+      makePlayer({
+        refKey: "c",
+        name: "Charlie",
+        age: 23,
+        trainingRating: 6.3,
+        ca: 138,
+        pa: 155,
+        professionalism: 19,
+        determination: 11,
+        condition: 88,
+      }),
+    ];
+
+    const by = (sortBy: Parameters<typeof filterAndSortTrainingPlayers>[1]["sortBy"]) =>
+      filterAndSortTrainingPlayers(squad, { query: "", tier: "all", sortBy }).map((p) => p.refKey);
+
+    expect(by("rating_desc")).toEqual(["a", "b", "c"]);
+    expect(by("rating_asc")).toEqual(["c", "b", "a"]);
+
+    expect(by("ca_desc")).toEqual(["b", "a", "c"]);
+    expect(by("ca_asc")).toEqual(["c", "a", "b"]);
+
+    expect(by("headroom_desc")).toEqual(["a", "c", "b"]);
+    expect(by("headroom_asc")).toEqual(["b", "c", "a"]);
+
+    expect(by("pro_desc")).toEqual(["c", "a", "b"]);
+    expect(by("pro_asc")).toEqual(["b", "a", "c"]);
+
+    expect(by("det_desc")).toEqual(["b", "a", "c"]);
+    expect(by("det_asc")).toEqual(["c", "a", "b"]);
+
+    expect(by("condition_asc")).toEqual(["a", "c", "b"]);
+    expect(by("condition_desc")).toEqual(["b", "c", "a"]);
+
+    expect(by("age_asc")).toEqual(["a", "c", "b"]);
+    expect(by("age_desc")).toEqual(["b", "c", "a"]);
+
+    expect(by("name_asc")).toEqual(["a", "b", "c"]);
+    expect(by("name_desc")).toEqual(["c", "b", "a"]);
+  });
 });

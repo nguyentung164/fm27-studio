@@ -2,12 +2,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   AlertTriangle,
   ArrowDown,
-  ArrowRight,
   ArrowUp,
   ArrowUpDown,
-  Award,
   CheckCircle2,
-  Clock,
   Crown,
   Flame,
   GraduationCap,
@@ -20,9 +17,6 @@ import {
   ShieldCheck,
   Smile,
   Sparkles,
-  Star,
-  Target,
-  TrendingUp,
   UserCheck,
   Users,
   WifiOff,
@@ -37,14 +31,10 @@ import type { ClubAuditPlayer, SquadPlayer } from "../types";
 import {
   buildFallbackDynamicsFromSquad,
   classifyPersonality,
-  computeOptimalMentoringGroups,
   detectToxicInfluences,
+  formatJobSecurityStatus,
   normalizeMoralePct,
-  type DynamicsPlayer,
-  type DynamicsPromise,
   type DynamicsResponse,
-  type MentoringUnit,
-  type OptimalMentoringGroup,
   type PersonalityTier,
   type SocialGroupInfo,
   type ToxicInfluenceWarning,
@@ -61,6 +51,7 @@ export interface DynamicsViewProps {
   onFetchDynamics: (force?: boolean) => Promise<DynamicsResponse | null>;
   onOpenEntity: (refKey: string, name: string, kind?: "person" | "club") => void;
   onRunQuickAction?: (action: string, target: string, label: string) => Promise<void>;
+  onNavigateTab?: (tab: string) => void;
   readOnlyMode?: boolean;
   onToast?: (
     title: string,
@@ -70,14 +61,16 @@ export interface DynamicsViewProps {
   renderAvatar?: (uid: number, name: string, kind: "person" | "club") => React.ReactNode;
 }
 
-type SubTabId = "overview" | "matrix" | "mentoring" | "promises" | "governance" | "actions";
+type SubTabId = "overview" | "matrix" | "governance" | "actions";
 
 const DYNAMICS_TAB_STORAGE_KEY = "fm27studio.dynamics.activeTab";
-const DYNAMICS_TAB_IDS: readonly SubTabId[] = ["overview", "matrix", "mentoring", "promises", "governance", "actions"];
+const DYNAMICS_TAB_IDS: readonly SubTabId[] = ["overview", "matrix", "governance", "actions"];
 
 function readStoredDynamicsTab(): SubTabId {
   try {
     const raw = localStorage.getItem(DYNAMICS_TAB_STORAGE_KEY);
+    if (raw === "mentoring") return "overview";
+    if (raw === "promises") return "governance";
     if (raw && (DYNAMICS_TAB_IDS as readonly string[]).includes(raw)) return raw as SubTabId;
   } catch {
     // storage unavailable — fall back to the overview tab
@@ -96,8 +89,6 @@ type MatrixSortKey =
   | "loyalty"
   | "leadership"
   | "trainingRating";
-
-type PromiseFilter = "all" | "critical" | "warning" | "safe";
 
 // ---------------------------------------------------------------------------
 // Visual Helpers (Pure Tonal Surfaces & Translucent Tints)
@@ -157,14 +148,21 @@ function getTierBadgeClass(tier: PersonalityTier, dark: boolean): string {
   }
 }
 
-function getUnitBadgeClass(unit: MentoringUnit, dark: boolean): string {
-  switch (unit) {
-    case "GK":
-      return dark ? "bg-amber-500/20 text-amber-300" : "bg-amber-500/15 text-amber-700";
-    case "DEF":
-      return dark ? "bg-sky-500/20 text-sky-300" : "bg-sky-500/14 text-sky-700";
-    case "ATT_MID":
-      return dark ? "bg-emerald-500/20 text-emerald-300" : "bg-emerald-500/14 text-emerald-700";
+function getJobSecurityPillClass(
+  tone: "emerald" | "sky" | "amber" | "rose" | "slate",
+  dark: boolean
+): string {
+  switch (tone) {
+    case "emerald":
+      return dark ? "bg-emerald-500/18 text-emerald-300" : "bg-emerald-500/14 text-emerald-700";
+    case "sky":
+      return dark ? "bg-sky-500/18 text-sky-300" : "bg-sky-500/14 text-sky-700";
+    case "amber":
+      return dark ? "bg-amber-500/20 text-amber-300" : "bg-amber-500/15 text-amber-800";
+    case "rose":
+      return dark ? "bg-rose-500/20 text-rose-300" : "bg-rose-500/14 text-rose-700";
+    default:
+      return "surface-elevated ink-secondary";
   }
 }
 
@@ -188,32 +186,6 @@ function getTrainingRatingClass(rating: number, dark: boolean): string {
   if (rating >= 7.2) return dark ? "bg-sky-500/18 text-sky-300" : "bg-sky-500/14 text-sky-700";
   if (rating < 6.4) return dark ? "bg-rose-500/20 text-rose-300" : "bg-rose-500/15 text-rose-700";
   return "surface-elevated ink-secondary";
-}
-
-function getPromiseRiskMeta(risk: DynamicsPromise["risk"], dark: boolean) {
-  switch (risk) {
-    case "critical":
-      return {
-        label: "Khẩn cấp",
-        badge: dark ? "bg-rose-500/22 text-rose-300" : "bg-rose-500/15 text-rose-700",
-        bar: "bg-rose-500",
-        wash: dark ? "bg-rose-500/10" : "bg-rose-500/8",
-      };
-    case "warning":
-      return {
-        label: "Cảnh báo",
-        badge: dark ? "bg-amber-500/22 text-amber-300" : "bg-amber-500/15 text-amber-700",
-        bar: "bg-amber-500",
-        wash: dark ? "bg-amber-500/10" : "bg-amber-500/8",
-      };
-    case "safe":
-      return {
-        label: "An toàn",
-        badge: dark ? "bg-emerald-500/20 text-emerald-300" : "bg-emerald-500/15 text-emerald-700",
-        bar: "bg-emerald-500",
-        wash: dark ? "bg-emerald-500/8" : "bg-emerald-500/6",
-      };
-  }
 }
 
 function getSeverityMeta(severity: ToxicInfluenceWarning["severity"], dark: boolean) {
@@ -248,46 +220,6 @@ function getSocialTypeLabel(type: SocialGroupInfo["type"]): string {
     case "other":
       return "Nhóm Khác";
   }
-}
-
-function getConfidenceVerdict(pct: number): string {
-  if (pct >= 85) return "Tuyệt đối";
-  if (pct >= 70) return "Vững chắc";
-  if (pct >= 55) return "Ổn định";
-  if (pct >= 40) return "Lung lay";
-  return "Nguy cơ sa thải";
-}
-
-function StarRatingDisplay({ stars, dark }: { stars: number; dark: boolean }) {
-  const full = Math.floor(stars);
-  const hasHalf = stars - full >= 0.5;
-  return (
-    <div className="inline-flex items-center gap-1" title={`${stars.toFixed(1)} / 5.0 sao`}>
-      <div className="inline-flex items-center gap-0.5">
-        {[1, 2, 3, 4, 5].map((idx) => {
-          const filled = idx <= full;
-          const half = !filled && idx === full + 1 && hasHalf;
-          return (
-            <Star
-              key={idx}
-              className={`h-3.5 w-3.5 ${
-                filled
-                  ? "fill-amber-400 text-amber-400"
-                  : half
-                  ? "fill-amber-400/50 text-amber-400"
-                  : dark
-                  ? "text-slate-600"
-                  : "text-slate-300"
-              }`}
-            />
-          );
-        })}
-      </div>
-      <span className={`text-xs font-bold tabular-nums ${dark ? "text-amber-300" : "text-amber-700"}`}>
-        {stars.toFixed(1)}★
-      </span>
-    </div>
-  );
 }
 
 function PlayerAvatarSlot({
@@ -330,6 +262,7 @@ export function DynamicsView({
   onFetchDynamics,
   onOpenEntity,
   onRunQuickAction,
+  onNavigateTab,
   readOnlyMode = false,
   onToast,
   renderAvatar,
@@ -348,19 +281,13 @@ export function DynamicsView({
   const [liveData, setLiveData] = useState<DynamicsResponse | null>(null);
   const [fetchError, setFetchError] = useState<string | null>(null);
 
-  // Tab 1 state
-  const [unitFilter, setUnitFilter] = useState<"ALL" | MentoringUnit>("ALL");
-
-  // Tab 2 state
+  // Matrix tab state
   const [matrixSearch, setMatrixSearch] = useState("");
   const [tierFilter, setTierFilter] = useState<"all" | PersonalityTier>("all");
   const [socialFilter, setSocialFilter] = useState<string>("all");
   const [onlyUnhappy, setOnlyUnhappy] = useState(false);
   const [sortKey, setSortKey] = useState<MatrixSortKey>("professionalism");
   const [sortAsc, setSortAsc] = useState(false);
-
-  // Tab 3 state
-  const [promiseFilter, setPromiseFilter] = useState<PromiseFilter>("all");
 
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -418,25 +345,12 @@ export function DynamicsView({
   );
 
   // Analytics
-  const optimalGroups = useMemo(() => computeOptimalMentoringGroups(data.players), [data.players]);
   const toxicWarnings = useMemo(() => detectToxicInfluences(data.players), [data.players]);
 
   const unhappyCount = useMemo(
     () => data.players.filter((p) => p.isUnhappy).length,
     [data.players]
   );
-
-  const filteredGroups = useMemo(() => {
-    if (unitFilter === "ALL") return optimalGroups;
-    return optimalGroups.filter((g) => g.unit === unitFilter);
-  }, [optimalGroups, unitFilter]);
-
-  const groupSummaryStats = useMemo(() => {
-    const eliteGroups = optimalGroups.filter((g) => g.stars >= 4.5).length;
-    const totalMentees = optimalGroups.reduce((acc, g) => acc + g.mentees.length, 0);
-    const totalMentors = optimalGroups.reduce((acc, g) => acc + g.mentors.length, 0);
-    return { eliteGroups, totalMentees, totalMentors };
-  }, [optimalGroups]);
 
   // Matrix rows with archetype classification
   const enrichedPlayers = useMemo(() => {
@@ -488,26 +402,10 @@ export function DynamicsView({
     });
   }, [enrichedPlayers, matrixSearch, tierFilter, socialFilter, onlyUnhappy, sortKey, sortAsc]);
 
-  const filteredPromises = useMemo(() => {
-    const list =
-      promiseFilter === "all"
-        ? data.promises
-        : data.promises.filter((pr) => pr.risk === promiseFilter);
-    const rank = { critical: 0, warning: 1, safe: 2 };
-    return [...list].sort((a, b) => rank[a.risk] - rank[b.risk] || a.daysLeft - b.daysLeft);
-  }, [data.promises, promiseFilter]);
-
-  const promiseCounts = useMemo(() => {
-    let critical = 0;
-    let warning = 0;
-    let safe = 0;
-    for (const pr of data.promises) {
-      if (pr.risk === "critical") critical++;
-      else if (pr.risk === "warning") warning++;
-      else safe++;
-    }
-    return { critical, warning, safe, total: data.promises.length };
-  }, [data.promises]);
+  const criticalPromiseCount = useMemo(
+    () => data.promises.filter((pr) => pr.risk === "critical").length,
+    [data.promises]
+  );
 
   const handleSort = (key: MatrixSortKey) => {
     if (sortKey === key) {
@@ -534,7 +432,8 @@ export function DynamicsView({
     []
   );
   const handleRunGovernanceAction = useCallback(
-    (op: string) => bridgeApi.runClubGovernanceAction(op),
+    (op: string, _label: string, refKey?: string) =>
+      bridgeApi.runClubGovernanceAction(op, refKey),
     []
   );
   const handleRunGovernanceSetPieceSync = useCallback(
@@ -557,12 +456,35 @@ export function DynamicsView({
     [onToast]
   );
 
-  const hasAtmo = data.metrics.atmosphere > 0;
-  const hasCohesion = data.metrics.cohesion > 0;
-  const hasSupport = data.metrics.managerSupport > 0;
+  const hasAtmo =
+    typeof data.metrics.atmosphere === "number" &&
+    Number.isFinite(data.metrics.atmosphere) &&
+    data.metrics.atmosphere >= 0;
+  const hasCohesion =
+    typeof data.metrics.cohesion === "number" &&
+    Number.isFinite(data.metrics.cohesion) &&
+    data.metrics.cohesion >= 0;
+  const hasSupport =
+    typeof data.metrics.managerSupport === "number" &&
+    Number.isFinite(data.metrics.managerSupport) &&
+    data.metrics.managerSupport >= 0;
   const atmoTone = getMetricTone(data.metrics.atmosphere, dark, hasAtmo);
   const cohTone = getMetricTone(data.metrics.cohesion, dark, hasCohesion);
   const supTone = getMetricTone(data.metrics.managerSupport, dark, hasSupport);
+  const atmoBadgeLabel = (data.metrics.atmosphereLabel || "").trim() || atmoTone.label;
+  const cohBadgeLabel = (data.metrics.cohesionLabel || "").trim() || cohTone.label;
+  const supBadgeLabel = (data.metrics.managerSupportLabel || "").trim() || supTone.label;
+  const hasSupportBreakdown =
+    (typeof data.metrics.supportiveCount === "number" &&
+      Number.isFinite(data.metrics.supportiveCount) &&
+      data.metrics.supportiveCount >= 0) ||
+    (typeof data.metrics.neutralCount === "number" &&
+      Number.isFinite(data.metrics.neutralCount) &&
+      data.metrics.neutralCount >= 0) ||
+    (typeof data.metrics.opposingCount === "number" &&
+      Number.isFinite(data.metrics.opposingCount) &&
+      data.metrics.opposingCount >= 0);
+  const jobSecurity = formatJobSecurityStatus(data.metrics.jobSecurityStatus);
   const toxicCount = toxicWarnings.length;
   const toxicHasIssue = toxicCount > 0 || unhappyCount > 0;
 
@@ -581,20 +503,13 @@ export function DynamicsView({
       alert: toxicHasIssue,
     },
     { id: "matrix", label: "Tính cách & Bản đồ", icon: Crown, badge: data.players.length },
-    { id: "mentoring", label: "Mentoring", icon: GraduationCap, badge: optimalGroups.length },
     {
-      id: "promises",
-      label: "Lời hứa & BLĐ",
-      icon: Clock,
-      badge:
-        promiseCounts.critical > 0
-          ? `${promiseCounts.critical} gấp`
-          : promiseCounts.total > 0
-          ? promiseCounts.total
-          : undefined,
-      alert: promiseCounts.critical > 0,
+      id: "governance",
+      label: "Quản trị & Ban Cán sự",
+      icon: ShieldCheck,
+      badge: criticalPromiseCount > 0 ? `${criticalPromiseCount} gấp` : undefined,
+      alert: criticalPromiseCount > 0,
     },
-    { id: "governance", label: "Quản trị & Ban Cán sự Pro", icon: ShieldCheck },
     { id: "actions", label: "Hành động", icon: Wand2 },
   ];
 
@@ -621,7 +536,7 @@ export function DynamicsView({
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-lg font-bold tracking-tight ink-primary">
-                  Radar Phòng thay đồ, Lời hứa &amp; Mentoring 5★
+                  Radar Phòng thay đồ &amp; Quản trị CLB
                 </h1>
                 {isFallbackMode ? (
                   <span
@@ -642,6 +557,17 @@ export function DynamicsView({
                     Chỉ số ẩn Live đầy đủ
                   </span>
                 )}
+                {jobSecurity && (
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${getJobSecurityPillClass(
+                      jobSecurity.tone,
+                      dark
+                    )}`}
+                  >
+                    <ShieldCheck className="h-3 w-3" />
+                    Ghế HLV: {jobSecurity.label}
+                  </span>
+                )}
               </div>
               <p className="text-xs ink-secondary mt-0.5 flex flex-wrap items-center gap-2">
                 <span>{data.clubName || clubName || "Chưa chọn CLB"}</span>
@@ -658,6 +584,17 @@ export function DynamicsView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {onNavigateTab && (
+              <button
+                type="button"
+                onClick={() => onNavigateTab("training")}
+                className="btn-tonal inline-flex items-center gap-1.5 rounded-xl h-9 px-3 text-xs whitespace-nowrap cursor-pointer"
+                title="Mentoring Pro đã được chuyển sang mục Tập luyện"
+              >
+                <GraduationCap className="h-3.5 w-3.5 text-accent" />
+                <span>Mở Mentoring Pro</span>
+              </button>
+            )}
             {onRunQuickAction && (
               <button
                 type="button"
@@ -747,14 +684,17 @@ export function DynamicsView({
         {/* 4 Metric Gauges */}
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
           {/* Gauge 1: Atmosphere */}
-          <div className="surface-well h-full rounded-xl p-3.5 flex flex-col justify-between gap-2">
+          <div
+            title={data.metrics.atmosphereDesc || undefined}
+            className="surface-well h-full rounded-xl p-3.5 flex flex-col justify-between gap-2"
+          >
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold ink-secondary flex items-center gap-1.5">
                 <HeartHandshake className="h-3.5 w-3.5 text-accent" />
                 Bầu không khí
               </span>
               <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${atmoTone.pill}`}>
-                {atmoTone.label}
+                {atmoBadgeLabel}
               </span>
             </div>
             <div className="flex items-baseline justify-between">
@@ -763,23 +703,37 @@ export function DynamicsView({
               </span>
               <span className="text-[11px] ink-muted">Dressing Room</span>
             </div>
+            {data.metrics.atmosphereDesc && (
+              <p className="text-[11px] ink-muted line-clamp-2 leading-snug">
+                {data.metrics.atmosphereDesc}
+              </p>
+            )}
             <div className="h-2 w-full rounded-full surface-elevated overflow-hidden">
               <div
                 className={`h-full rounded-full transition-all duration-500 ${atmoTone.bar}`}
-                style={{ width: `${hasAtmo ? Math.max(4, Math.min(100, data.metrics.atmosphere)) : 0}%` }}
+                style={{
+                  width: `${
+                    hasAtmo
+                      ? Math.max(data.metrics.atmosphere > 0 ? 4 : 0, Math.min(100, data.metrics.atmosphere))
+                      : 0
+                  }%`,
+                }}
               />
             </div>
           </div>
 
           {/* Gauge 2: Cohesion */}
-          <div className="surface-well h-full rounded-xl p-3.5 flex flex-col justify-between gap-2">
+          <div
+            title={data.metrics.cohesionDesc || undefined}
+            className="surface-well h-full rounded-xl p-3.5 flex flex-col justify-between gap-2"
+          >
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold ink-secondary flex items-center gap-1.5">
                 <Users className="h-3.5 w-3.5 text-accent" />
                 Độ gắn kết
               </span>
               <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${cohTone.pill}`}>
-                {cohTone.label}
+                {cohBadgeLabel}
               </span>
             </div>
             <div className="flex items-baseline justify-between">
@@ -788,23 +742,37 @@ export function DynamicsView({
               </span>
               <span className="text-[11px] ink-muted">Team Cohesion</span>
             </div>
+            {data.metrics.cohesionDesc && (
+              <p className="text-[11px] ink-muted line-clamp-2 leading-snug">
+                {data.metrics.cohesionDesc}
+              </p>
+            )}
             <div className="h-2 w-full rounded-full surface-elevated overflow-hidden">
               <div
                 className={`h-full rounded-full transition-all duration-500 ${cohTone.bar}`}
-                style={{ width: `${hasCohesion ? Math.max(4, Math.min(100, data.metrics.cohesion)) : 0}%` }}
+                style={{
+                  width: `${
+                    hasCohesion
+                      ? Math.max(data.metrics.cohesion > 0 ? 4 : 0, Math.min(100, data.metrics.cohesion))
+                      : 0
+                  }%`,
+                }}
               />
             </div>
           </div>
 
           {/* Gauge 3: Manager Support */}
-          <div className="surface-well h-full rounded-xl p-3.5 flex flex-col justify-between gap-2">
+          <div
+            title={data.metrics.managerSupportDesc || undefined}
+            className="surface-well h-full rounded-xl p-3.5 flex flex-col justify-between gap-2"
+          >
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold ink-secondary flex items-center gap-1.5">
                 <UserCheck className="h-3.5 w-3.5 text-accent" />
                 Ủng hộ HLV
               </span>
               <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${supTone.pill}`}>
-                {supTone.label}
+                {supBadgeLabel}
               </span>
             </div>
             <div className="flex items-baseline justify-between">
@@ -813,10 +781,45 @@ export function DynamicsView({
               </span>
               <span className="text-[11px] ink-muted">Manager Support</span>
             </div>
+            {hasSupportBreakdown && (
+              <div className="text-[11px] ink-secondary tabular-nums flex flex-wrap items-center gap-1">
+                <span className={dark ? "text-emerald-300 font-medium" : "text-emerald-700 font-medium"}>
+                  {Math.max(0, data.metrics.supportiveCount ?? 0)} ủng hộ
+                </span>
+                <span className="ink-muted">·</span>
+                <span>{Math.max(0, data.metrics.neutralCount ?? 0)} trung lập</span>
+                <span className="ink-muted">·</span>
+                <span
+                  className={
+                    (data.metrics.opposingCount ?? 0) > 0
+                      ? dark
+                        ? "text-rose-300 font-medium"
+                        : "text-rose-700 font-medium"
+                      : "ink-muted"
+                  }
+                >
+                  {Math.max(0, data.metrics.opposingCount ?? 0)} phản đối
+                </span>
+              </div>
+            )}
+            {data.metrics.managerSupportDesc && (
+              <p className="text-[11px] ink-muted line-clamp-2 leading-snug">
+                {data.metrics.managerSupportDesc}
+              </p>
+            )}
             <div className="h-2 w-full rounded-full surface-elevated overflow-hidden">
               <div
                 className={`h-full rounded-full transition-all duration-500 ${supTone.bar}`}
-                style={{ width: `${hasSupport ? Math.max(4, Math.min(100, data.metrics.managerSupport)) : 0}%` }}
+                style={{
+                  width: `${
+                    hasSupport
+                      ? Math.max(
+                          data.metrics.managerSupport > 0 ? 4 : 0,
+                          Math.min(100, data.metrics.managerSupport)
+                        )
+                      : 0
+                  }%`,
+                }}
               />
             </div>
           </div>
@@ -857,7 +860,7 @@ export function DynamicsView({
                 {toxicCount}
               </span>
               <span className="text-[11px] ink-muted tabular-nums">
-                {unhappyCount} bất mãn • {promiseCounts.critical} lời hứa gấp
+                {unhappyCount} bất mãn • {criticalPromiseCount} lời hứa gấp
               </span>
             </div>
             <div className="h-2 w-full rounded-full surface-elevated overflow-hidden">
@@ -1016,128 +1019,6 @@ export function DynamicsView({
           dark={dark}
           onOpenPlayer={onOpenEntity}
         />
-      )}
-
-      {/* ==================== TAB 1: OPTIMAL MENTORING 5★ ==================== */}
-      {activeTab === "mentoring" && (
-        <div className="flex flex-col gap-5">
-          {/* Summary & Filter Bar */}
-          <div className="surface-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="surface-well rounded-xl px-3.5 py-2 flex items-center gap-2">
-                <Star className="h-4 w-4 fill-amber-400 text-amber-400" />
-                <div>
-                  <div className="text-[10px] uppercase tracking-wider ink-muted font-semibold">
-                    Nhóm 4.5★+
-                  </div>
-                  <div className="text-sm font-extrabold tabular-nums ink-primary">
-                    {groupSummaryStats.eliteGroups} / {optimalGroups.length}
-                  </div>
-                </div>
-              </div>
-              <div className="surface-well rounded-xl px-3.5 py-2 flex items-center gap-2">
-                <Award className="h-4 w-4 text-accent" />
-                <div>
-                  <div className="text-[10px] uppercase tracking-wider ink-muted font-semibold">
-                    Mentor tinh nhuệ
-                  </div>
-                  <div className="text-sm font-extrabold tabular-nums ink-primary">
-                    {groupSummaryStats.totalMentors}
-                  </div>
-                </div>
-              </div>
-              <div className="surface-well rounded-xl px-3.5 py-2 flex items-center gap-2">
-                <TrendingUp className="h-4 w-4 text-sky-400" />
-                <div>
-                  <div className="text-[10px] uppercase tracking-wider ink-muted font-semibold">
-                    Wonderkid được kèm
-                  </div>
-                  <div className="text-sm font-extrabold tabular-nums ink-primary">
-                    {groupSummaryStats.totalMentees}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="surface-well rounded-xl p-0.5 inline-flex flex-wrap gap-0.5">
-              {(
-                [
-                  { id: "ALL", label: "Tất cả tuyến" },
-                  { id: "ATT_MID", label: "Tấn công / Tiền vệ" },
-                  { id: "DEF", label: "Phòng ngự" },
-                  { id: "GK", label: "Thủ môn" },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setUnitFilter(tab.id)}
-                  className={`rounded-lg h-8 px-3 text-xs font-semibold inline-flex items-center transition-all cursor-pointer ${
-                    unitFilter === tab.id ? "bg-accent" : "btn-ghost"
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Optimal Groups List */}
-          {filteredGroups.length === 0 ? (
-            <div className="surface-card rounded-2xl p-8 text-center flex flex-col items-center gap-2">
-              <GraduationCap className="h-8 w-8 ink-muted" />
-              <div className="text-sm font-semibold ink-primary">
-                Chưa đủ cặp Mentor – Wonderkid phù hợp ở tuyến này
-              </div>
-              <p className="text-xs ink-secondary max-w-md">
-                Thuật toán yêu cầu Mentor từ 24 tuổi trở lên (Chuyên nghiệp ≥ 14, Quyết tâm ≥ 13, Tranh cãi ≤ 10) và cầu thủ trẻ ≤ 22 tuổi có tiềm năng PA cao.
-              </p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-4">
-              {filteredGroups.map((group) => (
-                <MentoringGroupCard
-                  key={group.id}
-                  group={group}
-                  dark={dark}
-                  hasHiddenAttrData={hasHiddenAttrData}
-                  onOpenEntity={onOpenEntity}
-                  renderAvatar={renderAvatar}
-                />
-              ))}
-            </div>
-          )}
-
-          {/* Current In-Game Mentoring Groups (if exposed by Bridge) */}
-          {data.mentoringGroups.length > 0 && (
-            <div className="surface-card rounded-2xl p-5 flex flex-col gap-3">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-bold ink-primary flex items-center gap-2">
-                  <Users className="h-4 w-4 text-accent" />
-                  Nhóm Mentoring hiện tại trong Game ({data.mentoringGroups.length})
-                </h3>
-                <span className="text-[11px] ink-muted">Đối chiếu với cấu hình tối ưu ở trên</span>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                {data.mentoringGroups.map((mg, idx) => (
-                  <div key={`${mg.name}_${idx}`} className="surface-well rounded-xl p-3.5 flex flex-col gap-2">
-                    <div className="text-xs font-bold ink-primary">{mg.name}</div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {mg.members.map((mName, mIdx) => (
-                        <span
-                          key={`${mName}_${mIdx}`}
-                          className="surface-elevated rounded-lg px-2 py-1 text-[11px] font-medium ink-secondary"
-                        >
-                          {mName}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
       )}
 
       {/* ==================== TAB 2: HIDDEN PERSONALITY MATRIX & SOCIAL GROUPS ==================== */}
@@ -1400,208 +1281,7 @@ export function DynamicsView({
         </div>
       )}
 
-      {/* ==================== TAB 3: PROMISES COUNTDOWN & BOARD VISION ==================== */}
-      {activeTab === "promises" && (
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-          {/* Left: Promises Countdown (7 cols) */}
-          <div className="xl:col-span-7 flex flex-col gap-4">
-            <div className="surface-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-sm font-bold ink-primary flex items-center gap-2">
-                  <Clock className="h-4 w-4 text-accent" />
-                  Đếm ngược Lời hứa &amp; Rủi ro Hợp đồng ({data.promises.length})
-                </h2>
-                <p className="text-xs ink-secondary mt-0.5">
-                  Theo dõi các lời hứa sắp đến hạn để kịp thời đáp ứng trước khi cầu thủ nổi loạn.
-                </p>
-              </div>
-
-              <div className="surface-well rounded-xl p-0.5 inline-flex flex-wrap gap-0.5">
-                {(
-                  [
-                    { id: "all", label: `Tất cả (${promiseCounts.total})` },
-                    { id: "critical", label: `Khẩn cấp (${promiseCounts.critical})` },
-                    { id: "warning", label: `Cảnh báo (${promiseCounts.warning})` },
-                    { id: "safe", label: `An toàn (${promiseCounts.safe})` },
-                  ] as const
-                ).map((pf) => (
-                  <button
-                    key={pf.id}
-                    type="button"
-                    onClick={() => setPromiseFilter(pf.id)}
-                    className={`rounded-[10px] h-7 px-2.5 text-[11px] font-semibold inline-flex items-center transition-all cursor-pointer ${
-                      promiseFilter === pf.id ? "bg-accent" : "btn-ghost"
-                    }`}
-                  >
-                    {pf.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {filteredPromises.length === 0 ? (
-              <div className="surface-card rounded-2xl p-8 text-center flex flex-col items-center gap-2.5">
-                <div
-                  className={`h-11 w-11 rounded-2xl flex items-center justify-center ${
-                    dark ? "bg-emerald-500/18 text-emerald-300" : "bg-emerald-500/14 text-emerald-700"
-                  }`}
-                >
-                  <ShieldCheck className="h-6 w-6" />
-                </div>
-                <div className="text-sm font-bold ink-primary">
-                  Phòng thay đồ yên bình — Không có lời hứa nào đe dọa!
-                </div>
-                <p className="text-xs ink-secondary max-w-md">
-                  Mọi cầu thủ đều đang hài lòng và không có lời hứa sắp hết hạn trong bộ lọc hiện tại.
-                </p>
-              </div>
-            ) : (
-              <div className="flex flex-col gap-3">
-                {filteredPromises.map((pr) => {
-                  const riskMeta = getPromiseRiskMeta(pr.risk, dark);
-                  const urgencyPct =
-                    pr.daysLeft < 0
-                      ? 30
-                      : pr.daysLeft <= 14
-                      ? 95
-                      : pr.daysLeft <= 45
-                      ? 65
-                      : Math.max(15, 100 - Math.min(85, Math.round(pr.daysLeft / 2)));
-
-                  return (
-                    <div
-                      key={pr.id}
-                      className="surface-card-interactive rounded-2xl p-4 flex flex-col gap-3"
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${riskMeta.badge}`}>
-                              {riskMeta.label}
-                            </span>
-                            {pr.playerName && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (pr.playerRefKey) onOpenEntity(pr.playerRefKey, pr.playerName);
-                                }}
-                                className={`text-xs font-bold transition-colors ${
-                                  pr.playerRefKey
-                                    ? "text-accent hover:underline cursor-pointer"
-                                    : "ink-primary cursor-default"
-                                }`}
-                              >
-                                {pr.playerName}
-                              </button>
-                            )}
-                          </div>
-                          <h3 className="text-sm font-bold ink-primary mt-1.5">{pr.title}</h3>
-                          {pr.status && (
-                            <p className="text-xs ink-secondary mt-0.5">{pr.status}</p>
-                          )}
-                        </div>
-
-                        <div className={`rounded-xl px-3 py-2 text-right shrink-0 ${riskMeta.wash}`}>
-                          <div className="text-[10px] font-semibold uppercase tracking-wider ink-muted">
-                            Thời hạn
-                          </div>
-                          <div className="text-sm font-extrabold tabular-nums ink-primary">
-                            {pr.daysLeft >= 0 ? `Còn ${pr.daysLeft} ngày` : "Đang theo dõi"}
-                          </div>
-                          {pr.dueDate && (
-                            <div className="text-[10px] ink-muted tabular-nums mt-0.5">
-                              Hạn: {pr.dueDate}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="h-1.5 w-full rounded-full surface-well overflow-hidden">
-                        <div
-                          className={`h-full rounded-full ${riskMeta.bar}`}
-                          style={{ width: `${urgencyPct}%` }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* Right: Board Confidence, Supporter Confidence & Club Vision (5 cols) */}
-          <div className="xl:col-span-5 flex flex-col gap-4">
-            {/* Confidence Gauges Card */}
-            <div className="surface-card rounded-2xl p-5 flex flex-col gap-4">
-              <h2 className="text-sm font-bold ink-primary flex items-center gap-2">
-                <Target className="h-4 w-4 text-accent" />
-                Niềm tin Ban lãnh đạo &amp; Cổ động viên
-              </h2>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <ConfidenceMeterCard
-                  title="Ban lãnh đạo"
-                  subtitle="Board Confidence"
-                  pct={data.metrics.boardConfidence}
-                  dark={dark}
-                />
-                <ConfidenceMeterCard
-                  title="Cổ động viên"
-                  subtitle="Supporter Confidence"
-                  pct={data.metrics.supporterConfidence}
-                  dark={dark}
-                />
-              </div>
-            </div>
-
-            {/* Club Vision Objectives */}
-            <div className="surface-card rounded-2xl p-5 flex flex-col gap-3.5">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-bold ink-primary flex items-center gap-2">
-                  <Award className="h-4 w-4 text-accent" />
-                  Mục tiêu Tầm nhìn CLB
-                </h2>
-                <span className="rounded-full surface-elevated px-2.5 py-0.5 text-[10px] font-bold tabular-nums ink-secondary">
-                  {data.boardObjectives.length} mục tiêu
-                </span>
-              </div>
-
-              {data.boardObjectives.length === 0 ? (
-                <div className="surface-well rounded-xl p-4 text-xs ink-secondary leading-relaxed">
-                  {isFallbackMode
-                    ? "Mục tiêu Tầm nhìn Ban lãnh đạo (Club Vision Objectives) sẽ tự động đồng bộ từ trong game khi Bridge v6.0 hoạt động."
-                    : "Ban lãnh đạo hiện chưa thiết lập mục tiêu Tầm nhìn nào mới cho mùa giải này."}
-                </div>
-              ) : (
-                <div className="flex flex-col gap-2.5">
-                  {data.boardObjectives.map((obj, idx) => (
-                    <div
-                      key={`${obj.title}_${idx}`}
-                      className="surface-well rounded-xl p-3.5 flex items-start justify-between gap-3"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs font-bold ink-primary">{obj.title}</div>
-                        {obj.importance && (
-                          <div className="text-[11px] ink-muted mt-0.5">
-                            Mức độ: {obj.importance}
-                          </div>
-                        )}
-                      </div>
-                      {obj.status && (
-                        <span className="surface-elevated rounded-full px-2.5 py-0.5 text-[10px] font-semibold ink-secondary shrink-0">
-                          {obj.status}
-                        </span>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ==================== TAB 6: QUẢN TRỊ CLB, LỜI HỨA & BAN CÁN SỰ PRO ==================== */}
+      {/* ==================== TAB 3: QUẢN TRỊ CLB, LỜI HỨA & BAN CÁN SỰ ==================== */}
       {activeTab === "governance" && (
         <ClubGovernancePanel
           dark={dark}
@@ -1611,6 +1291,7 @@ export function DynamicsView({
           onRunGovernanceAction={handleRunGovernanceAction}
           onRunSetPieceSync={handleRunGovernanceSetPieceSync}
           onOpenEntity={handleOpenGovernanceEntity}
+          onNavigateTab={onNavigateTab}
           onToast={handleGovernanceToast}
         />
       )}
@@ -1621,206 +1302,6 @@ export function DynamicsView({
 // ---------------------------------------------------------------------------
 // Sub-Components
 // ---------------------------------------------------------------------------
-
-function MentoringGroupCard({
-  group,
-  dark,
-  hasHiddenAttrData,
-  onOpenEntity,
-  renderAvatar,
-}: {
-  group: OptimalMentoringGroup;
-  dark: boolean;
-  hasHiddenAttrData: boolean;
-  onOpenEntity: (refKey: string, name: string) => void;
-  renderAvatar?: (uid: number, name: string, kind: "person" | "club") => React.ReactNode;
-}) {
-  return (
-    <article className="surface-card rounded-2xl p-5 flex flex-col gap-4">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <h3 className="text-sm font-bold ink-primary">{group.name}</h3>
-          <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${getUnitBadgeClass(group.unit, dark)}`}>
-            {group.unitLabel}
-          </span>
-          {group.sharedSocialGroup && (
-            <span
-              className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                dark ? "bg-indigo-500/20 text-indigo-300" : "bg-indigo-500/14 text-indigo-700"
-              }`}
-            >
-              Đồng bộ XH: {group.sharedSocialGroup}
-            </span>
-          )}
-        </div>
-
-        <div className="flex items-center gap-3">
-          <span className="surface-well rounded-lg px-2.5 py-1 text-[11px] font-semibold tabular-nums ink-secondary">
-            Tương thích {group.compatibilityScore}%
-          </span>
-          <StarRatingDisplay stars={group.stars} dark={dark} />
-        </div>
-      </div>
-
-      {/* Mentor -> Arrow -> Wonderkid Mentees */}
-      <div className="grid grid-cols-1 lg:grid-cols-11 gap-3 items-center">
-        {/* Mentors Column */}
-        <div className="lg:col-span-5 flex flex-col gap-2.5">
-          <div className="text-[10px] font-bold uppercase tracking-wider ink-muted flex items-center gap-1.5">
-            <Crown className="h-3.5 w-3.5 text-amber-400" />
-            Mentor dẫn dắt ({group.mentors.length})
-          </div>
-          {group.mentors.map((m) => (
-            <button
-              key={m.player.refKey}
-              type="button"
-              onClick={() => onOpenEntity(m.player.refKey, m.player.name)}
-              className="surface-well row-interactive rounded-xl p-3 text-left flex flex-col gap-2 cursor-pointer"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <PlayerAvatarSlot uid={m.player.uid} name={m.player.name} renderAvatar={renderAvatar} />
-                  <div className="min-w-0">
-                    <div className="text-xs font-bold ink-primary truncate">{m.player.name}</div>
-                    <div className="text-[10px] ink-muted tabular-nums">
-                      {m.player.position || "—"} • {m.player.age} tuổi • CA {m.player.ca}
-                    </div>
-                  </div>
-                </div>
-                <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold shrink-0 ${getTierBadgeClass(m.archetype.tier, dark)}`}>
-                  {m.archetype.viLabel}
-                </span>
-              </div>
-
-              <div className="flex flex-wrap gap-1.5">
-                {hasHiddenAttrData ? (
-                  <>
-                    <span className={`rounded-md px-2 py-0.5 text-[10px] font-bold tabular-nums ${getHiddenAttrPillClass(m.player.professionalism, dark)}`}>
-                      Chuyên nghiệp {m.player.professionalism}
-                    </span>
-                    <span className={`rounded-md px-2 py-0.5 text-[10px] font-bold tabular-nums ${getHiddenAttrPillClass(m.player.determination, dark)}`}>
-                      Quyết tâm {m.player.determination}
-                    </span>
-                    <span className={`rounded-md px-2 py-0.5 text-[10px] font-bold tabular-nums ${getHiddenAttrPillClass(m.player.pressure, dark)}`}>
-                      Áp lực {m.player.pressure}
-                    </span>
-                  </>
-                ) : (
-                  m.reasons.map((rs, idx) => (
-                    <span key={idx} className="surface-elevated rounded-md px-2 py-0.5 text-[10px] font-semibold ink-secondary">
-                      {rs}
-                    </span>
-                  ))
-                )}
-              </div>
-            </button>
-          ))}
-        </div>
-
-        {/* Center Connector */}
-        <div className="lg:col-span-1 flex lg:flex-col items-center justify-center gap-1 py-1">
-          <div className="h-9 w-9 rounded-full bg-accent-soft flex items-center justify-center text-accent">
-            <ArrowRight className="h-4 w-4 lg:rotate-0 rotate-90" />
-          </div>
-          <span className="text-[10px] font-bold ink-muted uppercase tracking-wider text-center">
-            Truyền lửa
-          </span>
-        </div>
-
-        {/* Mentees Column */}
-        <div className="lg:col-span-5 flex flex-col gap-2.5">
-          <div className="text-[10px] font-bold uppercase tracking-wider ink-muted flex items-center gap-1.5">
-            <Sparkles className="h-3.5 w-3.5 text-sky-400" />
-            Wonderkid được kèm ({group.mentees.length})
-          </div>
-          {group.mentees.map((mc) => (
-            <button
-              key={mc.player.refKey}
-              type="button"
-              onClick={() => onOpenEntity(mc.player.refKey, mc.player.name)}
-              className="surface-well row-interactive rounded-xl p-3 text-left flex flex-col gap-2 cursor-pointer"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <PlayerAvatarSlot uid={mc.player.uid} name={mc.player.name} renderAvatar={renderAvatar} />
-                  <div className="min-w-0">
-                    <div className="text-xs font-bold ink-primary truncate">{mc.player.name}</div>
-                    <div className="text-[10px] ink-muted tabular-nums">
-                      {mc.player.position || "—"} • {mc.player.age} tuổi • CA {mc.player.ca} → PA {mc.player.pa || "?"}
-                    </div>
-                  </div>
-                </div>
-                <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold shrink-0 ${getTierBadgeClass(mc.archetype.tier, dark)}`}>
-                  {mc.archetype.viLabel}
-                </span>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5">
-                {mc.expectedGains.professionalism > 0 && (
-                  <span
-                    className={`rounded-md px-2 py-0.5 text-[10px] font-bold tabular-nums ${
-                      dark ? "bg-emerald-500/20 text-emerald-300" : "bg-emerald-500/14 text-emerald-700"
-                    }`}
-                  >
-                    +{mc.expectedGains.professionalism} Chuyên nghiệp
-                  </span>
-                )}
-                {mc.expectedGains.determination > 0 && (
-                  <span
-                    className={`rounded-md px-2 py-0.5 text-[10px] font-bold tabular-nums ${
-                      dark ? "bg-sky-500/20 text-sky-300" : "bg-sky-500/14 text-sky-700"
-                    }`}
-                  >
-                    +{mc.expectedGains.determination} Quyết tâm
-                  </span>
-                )}
-                {mc.expectedGains.pressure > 0 && (
-                  <span
-                    className={`rounded-md px-2 py-0.5 text-[10px] font-bold tabular-nums ${
-                      dark ? "bg-indigo-500/20 text-indigo-300" : "bg-indigo-500/14 text-indigo-700"
-                    }`}
-                  >
-                    +{mc.expectedGains.pressure} Áp lực
-                  </span>
-                )}
-                {mc.expectedGains.controversy < 0 && (
-                  <span
-                    className={`rounded-md px-2 py-0.5 text-[10px] font-bold tabular-nums ${
-                      dark ? "bg-amber-500/20 text-amber-300" : "bg-amber-500/14 text-amber-700"
-                    }`}
-                  >
-                    {mc.expectedGains.controversy} Tranh cãi
-                  </span>
-                )}
-                {mc.expectedGains.professionalism === 0 &&
-                  mc.expectedGains.determination === 0 &&
-                  mc.expectedGains.pressure === 0 &&
-                  mc.expectedGains.controversy === 0 && (
-                    <span className="surface-elevated rounded-md px-2 py-0.5 text-[10px] font-semibold ink-secondary">
-                      Củng cố tính cách ổn định
-                    </span>
-                  )}
-              </div>
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Footer Rationale */}
-      {group.rationale.length > 0 && (
-        <div className="surface-well rounded-xl px-3.5 py-2.5 flex flex-col gap-1">
-          {group.rationale.map((line, idx) => (
-            <div key={idx} className="text-[11px] ink-secondary flex items-start gap-1.5">
-              <CheckCircle2 className="h-3.5 w-3.5 text-accent shrink-0 mt-0.5" />
-              <span>{line}</span>
-            </div>
-          ))}
-        </div>
-      )}
-    </article>
-  );
-}
 
 function SortableTh({
   label,
@@ -1883,39 +1364,5 @@ function AttrCell({
         {val > 0 ? val : "—"}
       </span>
     </td>
-  );
-}
-
-function ConfidenceMeterCard({
-  title,
-  subtitle,
-  pct,
-  dark,
-}: {
-  title: string;
-  subtitle: string;
-  pct: number;
-  dark: boolean;
-}) {
-  const tone = getMetricTone(pct, dark);
-  return (
-    <div className="surface-well rounded-xl p-4 flex flex-col gap-2.5">
-      <div className="flex items-center justify-between gap-2">
-        <div>
-          <div className="text-xs font-bold ink-primary">{title}</div>
-          <div className="text-[10px] ink-muted">{subtitle}</div>
-        </div>
-        <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${tone.pill}`}>
-          {getConfidenceVerdict(pct)}
-        </span>
-      </div>
-      <div className={`text-2xl font-extrabold tabular-nums ${tone.text}`}>{pct}%</div>
-      <div className="h-2 w-full rounded-full surface-elevated overflow-hidden">
-        <div
-          className={`h-full rounded-full transition-all duration-500 ${tone.bar}`}
-          style={{ width: `${Math.max(4, Math.min(100, pct))}%` }}
-        />
-      </div>
-    </div>
   );
 }

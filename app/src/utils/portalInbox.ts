@@ -36,6 +36,7 @@ export interface PortalInboxMessage {
   id: number;
   uid: number;
   title: string;
+  sender?: string;
   subtitle: string;
   body: string;
   date: string;
@@ -56,6 +57,7 @@ export interface PortalInboxMessage {
 export interface PortalInboxResponse {
   ok: boolean;
   unreadCount: number;
+  agendaTaskCount?: number;
   totalReturned: number;
   scope?: PortalInboxScope;
   messages: PortalInboxMessage[];
@@ -188,13 +190,8 @@ export function getInboxCategoryMeta(
 
 export function isMessageActionable(msg: PortalInboxMessage): boolean {
   if (!msg || msg.hasResponded) return false;
-  if (msg.category === "must_respond" || msg.isPriority || msg.canRespond) {
-    return true;
-  }
-  const buttons: ReadonlyArray<PortalInboxButton> = Array.isArray(msg.buttons)
-    ? msg.buttons
-    : [];
-  return buttons.some((b: PortalInboxButton) => b.enabled);
+  const hasButtons = Array.isArray(msg.buttons) && msg.buttons.length > 0;
+  return Boolean(msg.isPriority || hasButtons);
 }
 
 export function filterInboxMessages(
@@ -220,7 +217,7 @@ export function filterInboxMessages(
     }
     if (category !== "all") {
       if (category === "must_respond") {
-        if (msg.category !== "must_respond" && !isMessageActionable(msg)) {
+        if (!isMessageActionable(msg)) {
           return false;
         }
       } else if (msg.category !== category) {
@@ -238,6 +235,7 @@ export function filterInboxMessages(
         .join(" ");
       const haystack = [
         msg.title,
+        msg.sender ?? "",
         msg.subtitle,
         msg.body,
         msg.taskTitle ?? "",
@@ -274,8 +272,7 @@ export function countInboxCategories(
 
   counts.all = list.length;
   for (const msg of list) {
-    const actionable = isMessageActionable(msg);
-    if (msg.category === "must_respond" || actionable) {
+    if (isMessageActionable(msg)) {
       counts.must_respond += 1;
     }
     if (msg.category !== "must_respond" && msg.category in counts) {
@@ -443,17 +440,9 @@ export function sortInboxMessages(
   return list
     .map((msg, idx) => ({ msg, idx }))
     .sort((a, b) => {
-      const aAct = isMessageActionable(a.msg) ? 1 : 0;
-      const bAct = isMessageActionable(b.msg) ? 1 : 0;
-      if (aAct !== bAct) return bAct - aAct;
-
       const aPri = a.msg.isPriority && !a.msg.hasResponded ? 1 : 0;
       const bPri = b.msg.isPriority && !b.msg.hasResponded ? 1 : 0;
       if (aPri !== bPri) return bPri - aPri;
-
-      const aUnread = a.msg.isRead ? 0 : 1;
-      const bUnread = b.msg.isRead ? 0 : 1;
-      if (aUnread !== bUnread) return bUnread - aUnread;
 
       return a.idx - b.idx;
     })

@@ -77,6 +77,16 @@ export interface ClubClimateSummary {
   chairmanLookingToSell: boolean;
   activeBoardRequestsCount: number;
   affiliatedClubsCount: number;
+  jobSecurityStatus?: number;
+}
+
+export interface ClubVisionObjectiveItem {
+  title: string;
+  description?: string;
+  importance?: string;
+  status?: string;
+  progress?: string;
+  year?: string;
 }
 
 export interface CaptainCandidateItem {
@@ -123,6 +133,7 @@ export interface ClubGovernanceResponse {
   codeOfConduct: CodeOfConductSummary;
   clubClimate: ClubClimateSummary;
   captains: CaptainsSummary;
+  visionObjectives?: ClubVisionObjectiveItem[];
 }
 
 export type GovernanceActionOp =
@@ -135,7 +146,9 @@ export type GovernanceActionOp =
   | "remove_board_objective"
   | "place_coach_advert"
   | "place_scout_advert"
-  | "place_medical_advert";
+  | "place_medical_advert"
+  | "make_captain"
+  | "make_vice_captain";
 
 export interface GovernanceBoardActionItem {
   op: GovernanceActionOp;
@@ -464,6 +477,53 @@ export function summarizePromiseRisks(
   };
 }
 
+export type PromiseActionKind = "tactics" | "loan_list" | "transfer_list" | "profile_only";
+
+export function classifyPromiseActionKind(promise: GovernancePromiseItem): PromiseActionKind {
+  if (promise.category !== "player") return "profile_only";
+  const text = `${promise.title || ""} ${promise.description || ""} ${promise.targetTitle || ""}`
+    .trim()
+    .toLowerCase();
+  if (!text) return "profile_only";
+
+  if (
+    text.includes("cho mượn") ||
+    text.includes("bến đỗ") ||
+    /\bloan(?:ed|ing|s)?\b/i.test(text)
+  ) {
+    return "loan_list";
+  }
+
+  if (
+    text.includes("ra đi") ||
+    text.includes("chuyển nhượng") ||
+    text.includes("transfer list") ||
+    /\bsell(?:ing)?\b/i.test(text) ||
+    /\bleave\b|\bleaving\b/i.test(text) ||
+    /(?:^|[\s,.;:!?()'"/-])bán(?!\s+kết)(?=$|[\s,.;:!?()'"/-])/i.test(text)
+  ) {
+    return "transfer_list";
+  }
+
+  if (
+    text.includes("vị trí") ||
+    text.includes("vai trò") ||
+    text.includes("ra sân") ||
+    text.includes("đá chính") ||
+    text.includes("thi đấu") ||
+    /\bpositions?\b/i.test(text) ||
+    /\broles?\b/i.test(text) ||
+    text.includes("playing time") ||
+    /first[- ]team/i.test(text) ||
+    /\bappearances?\b/i.test(text) ||
+    /\bstarts?\b/i.test(text)
+  ) {
+    return "tactics";
+  }
+
+  return "profile_only";
+}
+
 export function filterGovernancePromises(
   promises: readonly GovernancePromiseItem[],
   filter: PromiseFilterKey
@@ -561,4 +621,83 @@ export function rankCaptainCandidates(
       tier,
     };
   });
+}
+
+export interface FormattedVisionObjectiveMeta {
+  importanceLabel: string | null;
+  importanceTone: "rose" | "amber" | "sky" | "emerald" | "slate";
+  statusLabel: string | null;
+  progressLabel: string | null;
+  yearLabel: string | null;
+}
+
+const BARE_INT_RE = /^-?\d+$/;
+
+export function formatVisionObjectiveMeta(
+  obj: Pick<ClubVisionObjectiveItem, "importance" | "status" | "progress" | "year">
+): FormattedVisionObjectiveMeta {
+  const impRaw = (obj.importance ?? "").trim();
+  let importanceLabel: string | null = null;
+  let importanceTone: FormattedVisionObjectiveMeta["importanceTone"] = "slate";
+
+  if (impRaw) {
+    if (BARE_INT_RE.test(impRaw)) {
+      const code = Number(impRaw);
+      switch (code) {
+        case 5:
+          importanceLabel = "Bắt buộc";
+          importanceTone = "rose";
+          break;
+        case 4:
+          importanceLabel = "Quan trọng";
+          importanceTone = "amber";
+          break;
+        case 3:
+          importanceLabel = "Ưu tiên";
+          importanceTone = "sky";
+          break;
+        case 2:
+          importanceLabel = "Mong muốn";
+          importanceTone = "emerald";
+          break;
+        case 1:
+          importanceLabel = "Tham khảo";
+          importanceTone = "slate";
+          break;
+        default:
+          importanceLabel = null;
+          break;
+      }
+    } else if (impRaw.toUpperCase() !== "N/A") {
+      importanceLabel = impRaw;
+      importanceTone = "sky";
+    }
+  }
+
+  const rawStatus = (obj.status ?? "").trim();
+  const statusLabel =
+    rawStatus && !BARE_INT_RE.test(rawStatus) && rawStatus.toUpperCase() !== "N/A"
+      ? rawStatus
+      : null;
+
+  const rawProgress = (obj.progress ?? "").trim();
+  const progressLabel =
+    rawProgress &&
+    !BARE_INT_RE.test(rawProgress) &&
+    rawProgress.toUpperCase() !== "N/A" &&
+    rawProgress !== statusLabel
+      ? rawProgress
+      : null;
+
+  const rawYear = (obj.year ?? "").trim();
+  const yearLabel =
+    rawYear && rawYear.toUpperCase() !== "N/A" && rawYear !== "—" ? rawYear : "Dài hạn";
+
+  return {
+    importanceLabel,
+    importanceTone,
+    statusLabel,
+    progressLabel,
+    yearLabel,
+  };
 }
