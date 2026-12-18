@@ -100,17 +100,17 @@ export interface TrainingProViewProps {
 type SubTabId = "overview" | "individual" | "mentoring";
 
 const PRAISE_THRESHOLD_OPTIONS: ReadonlyArray<AppSelectOption> = [
-  { value: "7.75", label: "Ngưỡng khen ≥ 7.75" },
-  { value: "8", label: "Ngưỡng khen ≥ 8.00" },
-  { value: "8.25", label: "Ngưỡng khen ≥ 8.25" },
-  { value: "8.5", label: "Ngưỡng khen ≥ 8.50" },
+  { value: "7.75", label: "Ngưỡng ≥ 7.75" },
+  { value: "8", label: "Ngưỡng ≥ 8.00" },
+  { value: "8.25", label: "Ngưỡng ≥ 8.25" },
+  { value: "8.5", label: "Ngưỡng ≥ 8.50" },
 ];
 
 const WARN_THRESHOLD_OPTIONS: ReadonlyArray<AppSelectOption> = [
-  { value: "6", label: "Ngưỡng nhắc ≤ 6.00" },
-  { value: "6.25", label: "Ngưỡng nhắc ≤ 6.25" },
-  { value: "6.5", label: "Ngưỡng nhắc ≤ 6.50" },
-  { value: "6.75", label: "Ngưỡng nhắc ≤ 6.75" },
+  { value: "6", label: "Ngưỡng ≤ 6.00" },
+  { value: "6.25", label: "Ngưỡng ≤ 6.25" },
+  { value: "6.5", label: "Ngưỡng ≤ 6.50" },
+  { value: "6.75", label: "Ngưỡng ≤ 6.75" },
 ];
 
 const SORT_OPTIONS: ReadonlyArray<AppSelectOption> = [
@@ -1341,421 +1341,571 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
       {/* ==================== SUBTAB 2: INDIVIDUAL TRAINING & BULK PRAISE / WARN ==================== */}
       {activeTab === "individual" && (
         <div className="space-y-3.5 animate-enter">
-          {/* Interactive Praise & Warn In-Game Conversation Checklists */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          {/* Interactive Praise & Warn In-Game Conversation Checklists — Balanced 3-Zone Cards */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 items-stretch">
             {/* Praise Card — 1-Click Native Bulk Praise */}
-            <div
-              className={`rounded-2xl p-3.5 flex flex-col justify-between gap-2.5 ${
-                dark ? "bg-emerald-500/14" : "bg-emerald-500/12"
-              }`}
-            >
-              <div className="flex items-start justify-between gap-2.5">
-                <div className="flex items-start gap-2.5 min-w-0">
+            {(() => {
+              const praiseTotal = partition.praise.length;
+              const praiseAllDone = praiseTotal > 0 && praiseDoneCount === praiseTotal;
+              const praiseProgressPct =
+                praiseTotal > 0 ? Math.round((praiseDoneCount / praiseTotal) * 100) : 0;
+              return (
+                <div
+                  className={`rounded-2xl p-3.5 flex flex-col gap-2.5 h-full ${
+                    dark ? "bg-emerald-500/12" : "bg-emerald-500/10"
+                  }`}
+                >
+                  {/* Zone 1: Aligned Compact Header */}
+                  <div className="flex items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div
+                        className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                          dark
+                            ? "bg-emerald-500/22 text-emerald-300"
+                            : "bg-emerald-500/20 text-emerald-700"
+                        }`}
+                      >
+                        <ThumbsUp className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <h2
+                            className={`text-[13px] font-bold leading-tight ${
+                              dark ? "text-emerald-100" : "text-emerald-950"
+                            }`}
+                          >
+                            Khen thưởng Tập luyện (≥ {praiseThreshold.toFixed(1)})
+                          </h2>
+                          <span
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${
+                              dark
+                                ? "bg-emerald-500/20 text-emerald-200"
+                                : "bg-white/75 text-emerald-800"
+                            }`}
+                          >
+                            <Zap className="w-2.5 h-2.5" />
+                            Tự động FM27
+                          </span>
+                        </div>
+                        <p
+                          className={`text-[11px] mt-0.5 leading-snug ${
+                            dark ? "text-emerald-200/75" : "text-emerald-900/75"
+                          }`}
+                        >
+                          {bulkTalkState?.kind === "praise"
+                            ? `Đang khen ${bulkTalkState.currentIndex}/${bulkTalkState.total}: ${bulkTalkState.currentName}...`
+                            : "Hội thoại tự động FM27 · tick sẵn để bỏ qua"}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="w-36 shrink-0">
+                      <AppSelect
+                        value={String(praiseThreshold)}
+                        onChange={(v) => setPraiseThreshold(Number(v) || DEFAULT_PRAISE_THRESHOLD)}
+                        options={PRAISE_THRESHOLD_OPTIONS}
+                        size="sm"
+                        aria-label="Ngưỡng khen thưởng"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Symmetrical Progress Track */}
                   <div
-                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                      dark ? "bg-emerald-500/24 text-emerald-300" : "bg-emerald-500/20 text-emerald-700"
+                    className={`h-1 w-full rounded-full overflow-hidden ${
+                      dark ? "bg-black/25" : "bg-emerald-950/10"
                     }`}
                   >
-                    <ThumbsUp className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <h2 className={`text-[13px] font-bold leading-snug ${dark ? "text-emerald-200" : "text-emerald-900"}`}>
-                        Khen thưởng Tập luyện (≥ {praiseThreshold.toFixed(1)})
-                      </h2>
-                      <span
-                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${
-                          dark ? "bg-emerald-500/22 text-emerald-200" : "bg-white/75 text-emerald-800"
-                        }`}
-                      >
-                        <Zap className="w-2.5 h-2.5" />
-                        Tự động FM27
-                      </span>
-                    </div>
-                    <p className={`text-[11px] mt-0.5 truncate ${dark ? "text-emerald-300/85" : "text-emerald-800/80"}`}>
-                      {bulkTalkState?.kind === "praise"
-                        ? `Đang khen ${bulkTalkState.currentIndex}/${bulkTalkState.total}: ${bulkTalkState.currentName}...`
-                        : "Tự động mở hội thoại & khen hàng loạt qua FM27 — tick sẵn nếu muốn bỏ qua cầu thủ nào."}
-                    </p>
-                  </div>
-                </div>
-                <div className="w-40 shrink-0">
-                  <AppSelect
-                    value={String(praiseThreshold)}
-                    onChange={(v) => setPraiseThreshold(Number(v) || DEFAULT_PRAISE_THRESHOLD)}
-                    options={PRAISE_THRESHOLD_OPTIONS}
-                    size="sm"
-                    aria-label="Ngưỡng khen thưởng"
-                  />
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1 max-h-28 overflow-y-auto pr-1">
-                {partition.praise.map((p) => {
-                  const checked = Boolean(checkedTalkKeys[p.refKey]);
-                  const fb = talkFeedbackByKey[p.refKey];
-                  const isCurrentRunning =
-                    bulkTalkState?.kind === "praise" && bulkTalkState.currentName === p.name;
-                  return (
                     <div
-                      key={p.refKey}
-                      title={
-                        fb?.text
-                          ? `${p.name}: ${fb.text}`
-                          : checked
-                            ? "Đã khen xong (bấm ô vuông để bỏ tick nếu muốn chạy lại)"
-                            : "Chưa khen — nằm trong danh sách chạy hàng loạt"
-                      }
-                      className={`inline-flex items-center gap-1 pl-1 pr-2 py-0.5 rounded-lg text-[11px] font-semibold transition-all ${
-                        isCurrentRunning
-                          ? dark
-                            ? "bg-emerald-400/35 text-emerald-100"
-                            : "bg-emerald-500/30 text-emerald-950"
-                          : checked
-                            ? dark
-                              ? "bg-emerald-500/10 text-emerald-300/65"
-                              : "bg-white/45 text-emerald-800/60"
-                            : dark
-                              ? "bg-emerald-500/22 text-emerald-100"
-                              : "bg-white/80 text-emerald-900"
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        disabled={bulkTalkState !== null}
-                        onClick={() => toggleTalkChecked(p.refKey)}
-                        aria-label={checked ? `Bỏ đánh dấu ${p.name}` : `Đánh dấu đã khen ${p.name}`}
-                        className={`w-3.5 h-3.5 rounded flex items-center justify-center shrink-0 transition cursor-pointer disabled:opacity-50 ${
-                          checked
-                            ? "bg-emerald-500 text-slate-950"
-                            : dark
-                              ? "bg-black/30 hover:bg-black/45"
-                              : "bg-emerald-900/12 hover:bg-emerald-900/20"
-                        }`}
-                      >
-                        {isCurrentRunning ? (
-                          <Loader2 className="w-2.5 h-2.5 animate-spin" />
-                        ) : (
-                          checked && <Check className="w-2.5 h-2.5 stroke-[3]" />
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onOpenEntity?.(p.refKey, p.name, p.uid)}
-                        className={`cursor-pointer hover:underline ${checked ? "line-through" : ""}`}
-                        title="Mở hồ sơ cầu thủ"
-                      >
-                        {p.name}
-                      </button>
-                      <span className="font-mono-code tabular-nums opacity-80">
-                        ({p.trainingRating.toFixed(2)})
-                      </span>
-                    </div>
-                  );
-                })}
-                {partition.praise.length === 0 && (
-                  <span className="text-[11px] ink-secondary">Không có cầu thủ nào đạt ngưỡng này</span>
-                )}
-              </div>
+                      className="h-full rounded-full bg-emerald-400 transition-all duration-300"
+                      style={{ width: `${praiseProgressPct}%` }}
+                    />
+                  </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                <div className="flex items-center gap-1.5">
-                  {bulkTalkState?.kind === "praise" ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        bulkTalkAbortRef.current = true;
-                      }}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer ${
-                        dark ? "bg-rose-500/28 text-rose-200 hover:bg-rose-500/38" : "bg-rose-500/20 text-rose-800 hover:bg-rose-500/30"
-                      }`}
-                    >
-                      <Square className="w-3 h-3 fill-current" />
-                      <span>
-                        Dừng ({bulkTalkState.currentIndex}/{bulkTalkState.total})
-                      </span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={
-                        readOnlyMode ||
-                        !connected ||
-                        partition.praise.length === 0 ||
-                        bulkTalkState !== null ||
-                        busyActionKey !== null
-                      }
-                      onClick={() => void runBulkTrainingTalk("praise", partition.praise)}
-                      className="btn-primary px-3 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                    >
-                      <ThumbsUp className="w-3 h-3" />
-                      <span>
-                        {praiseDoneCount > 0 && praiseDoneCount < partition.praise.length
-                          ? `Khen còn lại (${partition.praise.length - praiseDoneCount})`
-                          : `Khen hàng loạt (${partition.praise.length})`}
-                      </span>
-                    </button>
-                  )}
-
-                  <span
-                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold tabular-nums ${
-                      praiseDoneCount > 0 && praiseDoneCount === partition.praise.length
-                        ? dark
-                          ? "bg-emerald-500/30 text-emerald-200"
-                          : "bg-emerald-600/20 text-emerald-900"
-                        : dark
-                          ? "bg-black/25 text-emerald-200"
-                          : "bg-white/70 text-emerald-900"
+                  {/* Zone 2: Uniform Inset Player Tray (Top-Left Anchored) */}
+                  <div
+                    className={`rounded-xl p-2.5 flex-1 min-h-[112px] lg:h-[126px] lg:flex-none overflow-y-auto flex flex-col justify-between gap-2 ${
+                      dark ? "bg-black/22" : "bg-white/55"
                     }`}
                   >
-                    <CheckCircle2 className="w-3 h-3" />
-                    <span>
-                      {praiseDoneCount}/{partition.praise.length}
-                    </span>
-                  </span>
-                </div>
+                    {praiseTotal > 0 ? (
+                      <>
+                        <div className="flex flex-wrap items-start content-start gap-1.5">
+                          {partition.praise.map((p) => {
+                            const checked = Boolean(checkedTalkKeys[p.refKey]);
+                            const fb = talkFeedbackByKey[p.refKey];
+                            const isCurrentRunning =
+                              bulkTalkState?.kind === "praise" &&
+                              bulkTalkState.currentName === p.name;
+                            return (
+                              <div
+                                key={p.refKey}
+                                title={
+                                  fb?.text
+                                    ? `${p.name}: ${fb.text}`
+                                    : checked
+                                      ? "Đã khen xong (bấm ô vuông để bỏ tick nếu muốn chạy lại)"
+                                      : "Chưa khen — nằm trong danh sách chạy hàng loạt"
+                                }
+                                className={`inline-flex items-center gap-1.5 pl-1.5 pr-2 py-1 rounded-lg text-[11px] font-semibold leading-none transition-all ${
+                                  isCurrentRunning
+                                    ? dark
+                                      ? "bg-emerald-400/35 text-emerald-50"
+                                      : "bg-emerald-500/30 text-emerald-950"
+                                    : checked
+                                      ? dark
+                                        ? "bg-emerald-500/12 text-emerald-200/70"
+                                        : "bg-emerald-500/10 text-emerald-900/65"
+                                      : dark
+                                        ? "bg-emerald-500/22 text-emerald-50"
+                                        : "bg-white/90 text-emerald-950"
+                                }`}
+                              >
+                                <button
+                                  type="button"
+                                  disabled={bulkTalkState !== null}
+                                  onClick={() => toggleTalkChecked(p.refKey)}
+                                  aria-label={
+                                    checked
+                                      ? `Bỏ đánh dấu ${p.name}`
+                                      : `Đánh dấu đã khen ${p.name}`
+                                  }
+                                  className={`w-3.5 h-3.5 rounded flex items-center justify-center shrink-0 transition cursor-pointer disabled:opacity-50 ${
+                                    checked
+                                      ? "bg-emerald-500 text-slate-950"
+                                      : dark
+                                        ? "bg-black/35 hover:bg-black/50"
+                                        : "bg-emerald-900/15 hover:bg-emerald-900/25"
+                                  }`}
+                                >
+                                  {isCurrentRunning ? (
+                                    <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                  ) : (
+                                    checked && <Check className="w-2.5 h-2.5 stroke-[3]" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenEntity?.(p.refKey, p.name, p.uid)}
+                                  className={`cursor-pointer hover:underline ${
+                                    checked ? "line-through opacity-85" : ""
+                                  }`}
+                                  title="Mở hồ sơ cầu thủ"
+                                >
+                                  {p.name}
+                                </button>
+                                <span className="font-mono-code tabular-nums text-[10.5px] opacity-75">
+                                  {p.trainingRating.toFixed(2)}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                        {praiseTotal <= 3 && (
+                          <p
+                            className={`text-[10.5px] leading-snug ${
+                              dark ? "text-emerald-200/55" : "text-emerald-900/60"
+                            }`}
+                          >
+                            {praiseAllDone
+                              ? `Đã hoàn tất khen thưởng ${praiseTotal}/${praiseTotal} cầu thủ đạt ngưỡng.`
+                              : `Có ${praiseTotal} cầu thủ đạt ngưỡng — có thể hạ ngưỡng để khen thêm.`}
+                          </p>
+                        )}
+                      </>
+                    ) : (
+                      <div className="flex-1 flex items-center justify-center gap-1.5 text-[11.5px] ink-secondary">
+                        <ThumbsUp className="w-3.5 h-3.5 opacity-60" />
+                        <span>Không có cầu thủ nào đạt ngưỡng ≥ {praiseThreshold.toFixed(1)}</span>
+                      </div>
+                    )}
+                  </div>
 
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={partition.praise.length === 0}
-                    onClick={() =>
-                      void copyTalkChecklist(
-                        `Cần khen tập luyện (≥ ${praiseThreshold.toFixed(1)})`,
-                        partition.praise
-                      )
-                    }
-                    className="btn-tonal px-2.5 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    <Copy className="w-3 h-3" />
-                    <span>Sao chép</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={praiseDoneCount === 0 || bulkTalkState !== null}
-                    onClick={() =>
-                      resetTalkKeys(
-                        partition.praiseRefKeys,
-                        "Đã bỏ tick danh sách cần khen thưởng"
-                      )
-                    }
-                    className="btn-ghost px-2 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    <RotateCcw className="w-3 h-3" />
-                    <span>Đặt lại</span>
-                  </button>
+                  {/* Zone 3: Pinned Aligned Footer */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 shrink-0">
+                    <div className="flex items-center gap-1.5">
+                      {bulkTalkState?.kind === "praise" ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            bulkTalkAbortRef.current = true;
+                          }}
+                          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                            dark
+                              ? "bg-rose-500/28 text-rose-200 hover:bg-rose-500/38"
+                              : "bg-rose-500/20 text-rose-800 hover:bg-rose-500/30"
+                          }`}
+                        >
+                          <Square className="w-3 h-3 fill-current" />
+                          <span>
+                            Dừng ({bulkTalkState.currentIndex}/{bulkTalkState.total})
+                          </span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={
+                            readOnlyMode ||
+                            !connected ||
+                            praiseTotal === 0 ||
+                            bulkTalkState !== null ||
+                            busyActionKey !== null
+                          }
+                          onClick={() => void runBulkTrainingTalk("praise", partition.praise)}
+                          className={`${
+                            praiseAllDone
+                              ? dark
+                                ? "bg-emerald-500/22 text-emerald-100 hover:bg-emerald-500/32"
+                                : "bg-emerald-600/18 text-emerald-900 hover:bg-emerald-600/26"
+                              : "btn-primary"
+                          } px-3 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition disabled:opacity-40 disabled:cursor-not-allowed`}
+                        >
+                          <ThumbsUp className="w-3 h-3" />
+                          <span>
+                            {praiseAllDone
+                              ? `Khen lại (${praiseTotal})`
+                              : praiseDoneCount > 0
+                                ? `Khen còn lại (${praiseTotal - praiseDoneCount})`
+                                : `Khen hàng loạt (${praiseTotal})`}
+                          </span>
+                        </button>
+                      )}
+
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-bold tabular-nums ${
+                          praiseAllDone
+                            ? dark
+                              ? "bg-emerald-500/26 text-emerald-200"
+                              : "bg-emerald-600/18 text-emerald-900"
+                            : dark
+                              ? "bg-black/25 text-emerald-200"
+                              : "bg-white/75 text-emerald-900"
+                        }`}
+                      >
+                        <CheckCircle2 className="w-3 h-3" />
+                        <span>
+                          {praiseAllDone ? `Đã xong ${praiseDoneCount}/${praiseTotal}` : `${praiseDoneCount}/${praiseTotal}`}
+                        </span>
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={praiseTotal === 0}
+                        onClick={() =>
+                          void copyTalkChecklist(
+                            `Cần khen tập luyện (≥ ${praiseThreshold.toFixed(1)})`,
+                            partition.praise
+                          )
+                        }
+                        className="btn-tonal px-2.5 py-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        <Copy className="w-3 h-3" />
+                        <span>Sao chép</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={praiseDoneCount === 0 || bulkTalkState !== null}
+                        onClick={() =>
+                          resetTalkKeys(
+                            partition.praiseRefKeys,
+                            "Đã bỏ tick danh sách cần khen thưởng"
+                          )
+                        }
+                        className="btn-ghost px-2 py-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Đặt lại</span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
-              </div>
-            </div>
+              );
+            })()}
 
             {/* Warn Card — 1-Click Native Bulk Warn */}
-            <div
-              className={`rounded-2xl p-3.5 flex flex-col justify-between gap-2.5 ${
-                dark ? "bg-rose-500/14" : "bg-rose-500/11"
-              }`}
-            >
-              <div className="flex items-start justify-between gap-2.5">
-                <div className="flex items-start gap-2.5 min-w-0">
+            {(() => {
+              const warnTotal = partition.warn.length;
+              const warnAllDone = warnTotal > 0 && warnDoneCount === warnTotal;
+              const warnProgressPct =
+                warnTotal > 0 ? Math.round((warnDoneCount / warnTotal) * 100) : 0;
+              return (
+                <div
+                  className={`rounded-2xl p-3.5 flex flex-col gap-2.5 h-full ${
+                    dark ? "bg-rose-500/12" : "bg-rose-500/10"
+                  }`}
+                >
+                  {/* Zone 1: Aligned Compact Header */}
+                  <div className="flex items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div
+                        className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                          dark
+                            ? "bg-rose-500/22 text-rose-300"
+                            : "bg-rose-500/20 text-rose-700"
+                        }`}
+                      >
+                        <ThumbsDown className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <h2
+                            className={`text-[13px] font-bold leading-tight ${
+                              dark ? "text-rose-100" : "text-rose-950"
+                            }`}
+                          >
+                            Nhắc nhở Tập luyện (≤ {warnThreshold.toFixed(1)})
+                          </h2>
+                          <span
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${
+                              dark
+                                ? "bg-rose-500/20 text-rose-200"
+                                : "bg-white/75 text-rose-800"
+                            }`}
+                          >
+                            <Zap className="w-2.5 h-2.5" />
+                            Tự động FM27
+                          </span>
+                        </div>
+                        <p
+                          className={`text-[11px] mt-0.5 leading-snug ${
+                            dark ? "text-rose-200/75" : "text-rose-900/75"
+                          }`}
+                        >
+                          {bulkTalkState?.kind === "warn"
+                            ? `Đang nhắc ${bulkTalkState.currentIndex}/${bulkTalkState.total}: ${bulkTalkState.currentName}...`
+                            : "Nhắc trực tiếp FM27 · gọn, không tạo mục tiêu"}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="w-36 shrink-0">
+                      <AppSelect
+                        value={String(warnThreshold)}
+                        onChange={(v) => setWarnThreshold(Number(v) || DEFAULT_WARN_THRESHOLD)}
+                        options={WARN_THRESHOLD_OPTIONS}
+                        size="sm"
+                        aria-label="Ngưỡng nhắc nhở"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Symmetrical Progress Track */}
                   <div
-                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                      dark ? "bg-rose-500/24 text-rose-300" : "bg-rose-500/20 text-rose-700"
+                    className={`h-1 w-full rounded-full overflow-hidden ${
+                      dark ? "bg-black/25" : "bg-rose-950/10"
                     }`}
                   >
-                    <ThumbsDown className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <h2 className={`text-[13px] font-bold leading-snug ${dark ? "text-rose-200" : "text-rose-900"}`}>
-                        Nhắc nhở Tập luyện (≤ {warnThreshold.toFixed(1)})
-                      </h2>
-                      <span
-                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${
-                          dark ? "bg-rose-500/22 text-rose-200" : "bg-white/75 text-rose-800"
-                        }`}
-                      >
-                        <Zap className="w-2.5 h-2.5" />
-                        Tự động FM27
-                      </span>
-                    </div>
-                    <p className={`text-[11px] mt-0.5 truncate ${dark ? "text-rose-300/85" : "text-rose-800/80"}`}>
-                      {bulkTalkState?.kind === "warn"
-                        ? `Đang nhắc ${bulkTalkState.currentIndex}/${bulkTalkState.total}: ${bulkTalkState.currentName}...`
-                        : "Phê bình tập luyện trực tiếp qua FM27 — tự đồng ý kết thúc, không tạo mục tiêu ngoài ý muốn."}
-                    </p>
-                  </div>
-                </div>
-                <div className="w-40 shrink-0">
-                  <AppSelect
-                    value={String(warnThreshold)}
-                    onChange={(v) => setWarnThreshold(Number(v) || DEFAULT_WARN_THRESHOLD)}
-                    options={WARN_THRESHOLD_OPTIONS}
-                    size="sm"
-                    aria-label="Ngưỡng nhắc nhở"
-                  />
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1 max-h-28 overflow-y-auto pr-1">
-                {partition.warn.map((p) => {
-                  const checked = Boolean(checkedTalkKeys[p.refKey]);
-                  const fb = talkFeedbackByKey[p.refKey];
-                  const isCurrentRunning =
-                    bulkTalkState?.kind === "warn" && bulkTalkState.currentName === p.name;
-                  return (
                     <div
-                      key={p.refKey}
-                      title={
-                        fb?.text
-                          ? `${p.name}: ${fb.text}`
-                          : checked
-                            ? "Đã nhắc nhở xong (bấm ô vuông để bỏ tick nếu muốn chạy lại)"
-                            : "Chưa nhắc — nằm trong danh sách chạy hàng loạt"
-                      }
-                      className={`inline-flex items-center gap-1 pl-1 pr-2 py-0.5 rounded-lg text-[11px] font-semibold transition-all ${
-                        isCurrentRunning
-                          ? dark
-                            ? "bg-rose-400/35 text-rose-100"
-                            : "bg-rose-500/30 text-rose-950"
-                          : checked
-                            ? dark
-                              ? "bg-rose-500/10 text-rose-300/65"
-                              : "bg-white/45 text-rose-800/60"
-                            : dark
-                              ? "bg-rose-500/22 text-rose-100"
-                              : "bg-white/80 text-rose-900"
+                      className={`h-full rounded-full transition-all duration-300 ${
+                        warnAllDone ? "bg-emerald-400" : "bg-rose-400"
                       }`}
-                    >
-                      <button
-                        type="button"
-                        disabled={bulkTalkState !== null}
-                        onClick={() => toggleTalkChecked(p.refKey)}
-                        aria-label={checked ? `Bỏ đánh dấu ${p.name}` : `Đánh dấu đã nhắc ${p.name}`}
-                        className={`w-3.5 h-3.5 rounded flex items-center justify-center shrink-0 transition cursor-pointer disabled:opacity-50 ${
-                          checked
-                            ? "bg-rose-500 text-slate-950"
-                            : dark
-                              ? "bg-black/30 hover:bg-black/45"
-                              : "bg-rose-900/12 hover:bg-rose-900/20"
-                        }`}
-                      >
-                        {isCurrentRunning ? (
-                          <Loader2 className="w-2.5 h-2.5 animate-spin" />
-                        ) : (
-                          checked && <Check className="w-2.5 h-2.5 stroke-[3]" />
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onOpenEntity?.(p.refKey, p.name, p.uid)}
-                        className={`cursor-pointer hover:underline ${checked ? "line-through" : ""}`}
-                        title="Mở hồ sơ cầu thủ"
-                      >
-                        {p.name}
-                      </button>
-                      <span className="font-mono-code tabular-nums opacity-80">
-                        ({p.trainingRating.toFixed(2)})
-                      </span>
-                    </div>
-                  );
-                })}
-                {partition.warn.length === 0 && (
-                  <span className="text-[11px] ink-secondary">Cả đội đang tập luyện rất tốt!</span>
-                )}
-              </div>
+                      style={{ width: `${warnProgressPct}%` }}
+                    />
+                  </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                <div className="flex items-center gap-1.5">
-                  {bulkTalkState?.kind === "warn" ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        bulkTalkAbortRef.current = true;
-                      }}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer ${
-                        dark ? "bg-amber-500/28 text-amber-200 hover:bg-amber-500/38" : "bg-amber-500/20 text-amber-900 hover:bg-amber-500/30"
-                      }`}
-                    >
-                      <Square className="w-3 h-3 fill-current" />
-                      <span>
-                        Dừng ({bulkTalkState.currentIndex}/{bulkTalkState.total})
-                      </span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={
-                        readOnlyMode ||
-                        !connected ||
-                        partition.warn.length === 0 ||
-                        bulkTalkState !== null ||
-                        busyActionKey !== null
-                      }
-                      onClick={() => void runBulkTrainingTalk("warn", partition.warn)}
-                      className={`px-3 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition disabled:opacity-40 disabled:cursor-not-allowed ${
-                        dark
-                          ? "bg-rose-500/30 text-rose-100 hover:bg-rose-500/42"
-                          : "bg-rose-600/20 text-rose-900 hover:bg-rose-600/30"
-                      }`}
-                    >
-                      <ThumbsDown className="w-3 h-3" />
-                      <span>
-                        {warnDoneCount > 0 && warnDoneCount < partition.warn.length
-                          ? `Nhắc còn lại (${partition.warn.length - warnDoneCount})`
-                          : `Nhắc hàng loạt (${partition.warn.length})`}
-                      </span>
-                    </button>
-                  )}
-
-                  <span
-                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold tabular-nums ${
-                      warnDoneCount > 0 && warnDoneCount === partition.warn.length
-                        ? dark
-                          ? "bg-emerald-500/24 text-emerald-200"
-                          : "bg-emerald-600/18 text-emerald-900"
-                        : dark
-                          ? "bg-black/25 text-rose-200"
-                          : "bg-white/70 text-rose-900"
+                  {/* Zone 2: Uniform Inset Player Tray (Top-Left Anchored) */}
+                  <div
+                    className={`rounded-xl p-2.5 flex-1 min-h-[112px] lg:h-[126px] lg:flex-none overflow-y-auto flex flex-col justify-between gap-2 ${
+                      dark ? "bg-black/22" : "bg-white/55"
                     }`}
                   >
-                    <CheckCircle2 className="w-3 h-3" />
-                    <span>
-                      {warnDoneCount}/{partition.warn.length}
-                    </span>
-                  </span>
-                </div>
+                    {warnTotal > 0 ? (
+                      <>
+                        <div className="flex flex-wrap items-start content-start gap-1.5">
+                          {partition.warn.map((p) => {
+                            const checked = Boolean(checkedTalkKeys[p.refKey]);
+                            const fb = talkFeedbackByKey[p.refKey];
+                            const isCurrentRunning =
+                              bulkTalkState?.kind === "warn" &&
+                              bulkTalkState.currentName === p.name;
+                            return (
+                              <div
+                                key={p.refKey}
+                                title={
+                                  fb?.text
+                                    ? `${p.name}: ${fb.text}`
+                                    : checked
+                                      ? "Đã nhắc nhở xong (bấm ô vuông để bỏ tick nếu muốn chạy lại)"
+                                      : "Chưa nhắc — nằm trong danh sách chạy hàng loạt"
+                                }
+                                className={`inline-flex items-center gap-1.5 pl-1.5 pr-2 py-1 rounded-lg text-[11px] font-semibold leading-none transition-all ${
+                                  isCurrentRunning
+                                    ? dark
+                                      ? "bg-rose-400/35 text-rose-50"
+                                      : "bg-rose-500/30 text-rose-950"
+                                    : checked
+                                      ? dark
+                                        ? "bg-rose-500/12 text-rose-200/70"
+                                        : "bg-rose-500/10 text-rose-900/65"
+                                      : dark
+                                        ? "bg-rose-500/22 text-rose-50"
+                                        : "bg-white/90 text-rose-950"
+                                }`}
+                              >
+                                <button
+                                  type="button"
+                                  disabled={bulkTalkState !== null}
+                                  onClick={() => toggleTalkChecked(p.refKey)}
+                                  aria-label={
+                                    checked
+                                      ? `Bỏ đánh dấu ${p.name}`
+                                      : `Đánh dấu đã nhắc ${p.name}`
+                                  }
+                                  className={`w-3.5 h-3.5 rounded flex items-center justify-center shrink-0 transition cursor-pointer disabled:opacity-50 ${
+                                    checked
+                                      ? "bg-rose-500 text-slate-950"
+                                      : dark
+                                        ? "bg-black/35 hover:bg-black/50"
+                                        : "bg-rose-900/15 hover:bg-rose-900/25"
+                                  }`}
+                                >
+                                  {isCurrentRunning ? (
+                                    <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                  ) : (
+                                    checked && <Check className="w-2.5 h-2.5 stroke-[3]" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenEntity?.(p.refKey, p.name, p.uid)}
+                                  className={`cursor-pointer hover:underline ${
+                                    checked ? "line-through opacity-85" : ""
+                                  }`}
+                                  title="Mở hồ sơ cầu thủ"
+                                >
+                                  {p.name}
+                                </button>
+                                <span className="font-mono-code tabular-nums text-[10.5px] opacity-75">
+                                  {p.trainingRating.toFixed(2)}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                        {warnTotal <= 3 && (
+                          <p
+                            className={`text-[10.5px] leading-snug ${
+                              dark ? "text-rose-200/55" : "text-rose-900/60"
+                            }`}
+                          >
+                            {warnAllDone
+                              ? `Đã nhắc nhở xong ${warnTotal}/${warnTotal} cầu thủ — phần còn lại tập luyện ổn định.`
+                              : `Chỉ ${warnTotal} cầu thủ dưới ngưỡng — phần còn lại tập luyện rất ổn định.`}
+                          </p>
+                        )}
+                      </>
+                    ) : (
+                      <div className="flex-1 flex items-center justify-center gap-1.5 text-[11.5px] ink-secondary">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>Cả đội đang tập luyện rất tốt!</span>
+                      </div>
+                    )}
+                  </div>
 
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={partition.warn.length === 0}
-                    onClick={() =>
-                      void copyTalkChecklist(
-                        `Cần nhắc nhở tập luyện (≤ ${warnThreshold.toFixed(1)})`,
-                        partition.warn
-                      )
-                    }
-                    className="btn-tonal px-2.5 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    <Copy className="w-3 h-3" />
-                    <span>Sao chép</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={warnDoneCount === 0 || bulkTalkState !== null}
-                    onClick={() =>
-                      resetTalkKeys(
-                        partition.warnRefKeys,
-                        "Đã bỏ tick danh sách cần nhắc nhở"
-                      )
-                    }
-                    className="btn-ghost px-2 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    <RotateCcw className="w-3 h-3" />
-                    <span>Đặt lại</span>
-                  </button>
+                  {/* Zone 3: Pinned Aligned Footer */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 shrink-0">
+                    <div className="flex items-center gap-1.5">
+                      {bulkTalkState?.kind === "warn" ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            bulkTalkAbortRef.current = true;
+                          }}
+                          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                            dark
+                              ? "bg-amber-500/28 text-amber-200 hover:bg-amber-500/38"
+                              : "bg-amber-500/20 text-amber-900 hover:bg-amber-500/30"
+                          }`}
+                        >
+                          <Square className="w-3 h-3 fill-current" />
+                          <span>
+                            Dừng ({bulkTalkState.currentIndex}/{bulkTalkState.total})
+                          </span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={
+                            readOnlyMode ||
+                            !connected ||
+                            warnTotal === 0 ||
+                            bulkTalkState !== null ||
+                            busyActionKey !== null
+                          }
+                          onClick={() => void runBulkTrainingTalk("warn", partition.warn)}
+                          className={`px-3 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition disabled:opacity-40 disabled:cursor-not-allowed ${
+                            warnAllDone
+                              ? dark
+                                ? "bg-rose-500/20 text-rose-200 hover:bg-rose-500/30"
+                                : "bg-rose-600/15 text-rose-900 hover:bg-rose-600/24"
+                              : dark
+                                ? "bg-rose-500/32 text-rose-50 hover:bg-rose-500/44"
+                                : "bg-rose-600/22 text-rose-950 hover:bg-rose-600/32"
+                          }`}
+                        >
+                          <ThumbsDown className="w-3 h-3" />
+                          <span>
+                            {warnAllDone
+                              ? `Nhắc lại (${warnTotal})`
+                              : warnDoneCount > 0
+                                ? `Nhắc còn lại (${warnTotal - warnDoneCount})`
+                                : `Nhắc hàng loạt (${warnTotal})`}
+                          </span>
+                        </button>
+                      )}
+
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-bold tabular-nums ${
+                          warnAllDone
+                            ? dark
+                              ? "bg-emerald-500/24 text-emerald-200"
+                              : "bg-emerald-600/18 text-emerald-900"
+                            : dark
+                              ? "bg-black/25 text-rose-200"
+                              : "bg-white/75 text-rose-900"
+                        }`}
+                      >
+                        <CheckCircle2 className="w-3 h-3" />
+                        <span>
+                          {warnAllDone ? `Đã xong ${warnDoneCount}/${warnTotal}` : `${warnDoneCount}/${warnTotal}`}
+                        </span>
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={warnTotal === 0}
+                        onClick={() =>
+                          void copyTalkChecklist(
+                            `Cần nhắc nhở tập luyện (≤ ${warnThreshold.toFixed(1)})`,
+                            partition.warn
+                          )
+                        }
+                        className="btn-tonal px-2.5 py-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        <Copy className="w-3 h-3" />
+                        <span>Sao chép</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={warnDoneCount === 0 || bulkTalkState !== null}
+                        onClick={() =>
+                          resetTalkKeys(
+                            partition.warnRefKeys,
+                            "Đã bỏ tick danh sách cần nhắc nhở"
+                          )
+                        }
+                        className="btn-ghost px-2 py-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Đặt lại</span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
-              </div>
-            </div>
+              );
+            })()}
           </div>
 
           {/* Balanced 1-Row Search, Tier Filter Chips, Weak Foot Toggle & Sort Bar */}

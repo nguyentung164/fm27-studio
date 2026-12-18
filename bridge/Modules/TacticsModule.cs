@@ -35,7 +35,7 @@ namespace FM27StudioBridge
             "CurrentAbility", "PotentialAbility",
             "Condition", "Sharpness", "MatchSharpness",
             "IsInjured", "CurrentInjury", "InjuryDescription",
-            "SuspensionsCount", "Suspensions", "SquadNumber", "PreferredSquadNumber", "ShirtNumber"
+            "BansOverview", "BanOverviewDefault", "SquadNumber", "PreferredSquadNumber", "ShirtNumber"
         };
 
         private static readonly string[] TacticsPlayerLiteMetaProps = new[]
@@ -44,7 +44,7 @@ namespace FM27StudioBridge
             "PositionCombinedString", "NaturalPositionShortString", "Position", "Positions",
             "IsGoalkeeper",
             "IsInjured", "CurrentInjury", "InjuryDescription",
-            "SuspensionsCount", "Suspensions", "SquadNumber", "PreferredSquadNumber", "ShirtNumber"
+            "BansOverview", "BanOverviewDefault", "SquadNumber", "PreferredSquadNumber", "ShirtNumber"
         };
 
         private static readonly (string JsonKey, string PrimaryProp, string FallbackProp)[] TacticsAttrMappings = new[]
@@ -306,8 +306,7 @@ namespace FM27StudioBridge
                 catch { }
             }
 
-            long suspensions = TvToLong(vals.GetValueOrDefault("SuspensionsCount"))
-                ?? TvToLong(vals.GetValueOrDefault("Suspensions")) ?? 0;
+            long suspensions = ExtractActiveSuspensionCount(vals);
             bool suspended = suspensions > 0;
             long shirtNumber = TvToLong(vals.GetValueOrDefault("SquadNumber"))
                 ?? TvToLong(vals.GetValueOrDefault("ShirtNumber"))
@@ -474,7 +473,7 @@ namespace FM27StudioBridge
             private void EmitTacticsForTeam(InteropReference teamRef, InteropReference clubRef, string clubName, Stopwatch sw, Action<string> safeDone)
         {
             var teamProps = new List<string>(TacticsTeamProps);
-            BindObjPropsWithContext(teamRef, teamProps, 550, false, _cachedMgrRef, teamRef, clubRef, (tVals, __) =>
+            BindObjPropsWithContext(teamRef, teamProps, 1000, false, _cachedMgrRef, teamRef, clubRef, (tVals, __) =>
             {
                 try
                 {
@@ -486,178 +485,203 @@ namespace FM27StudioBridge
 
                     InteropReference tacticRef = TryExtractTacticRef(tVals);
 
-                    Il2CppSystem.Collections.Generic.List<TypedValue> list = null;
-                    try { list = tVals.GetValueOrDefault("Players")?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>(); } catch { }
+                    Il2CppSystem.Collections.Generic.List<TypedValue> initialList = null;
+                    try { initialList = tVals.GetValueOrDefault("Players")?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>(); } catch { }
 
-                    int rawCount = list != null ? list.Count : 0;
-                    int count = Math.Min(Math.Max(0, rawCount), MaxTacticsPlayers);
-
-                    var playerJsons = new string[count];
-                    int ramHits = 0;
-                    int totalPending = (tacticRef != null ? 1 : 0) + count;
-
-                    Action emitTactics = () =>
-                    {
-                        sw.Stop();
-                        bool usedRamTurbo = Volatile.Read(ref ramHits) > 0;
-                        var valid = playerJsons.Where(x => x != null).ToList();
-                        var sb = new StringBuilder(Math.Max(512, valid.Count * 768));
-                        sb.Append("{\"ok\":true,");
-                        sb.Append($"\"ramTurbo\":{(usedRamTurbo ? "true" : "false")},");
-                        sb.Append($"\"elapsedMs\":{MiniJson.Num(sw.ElapsedMilliseconds)},");
-                        sb.Append($"\"clubName\":{MiniJson.Esc(clubName)},");
-                        sb.Append($"\"tacticName\":{MiniJson.Esc(tacticName)},");
-                        sb.Append($"\"formation\":{MiniJson.Esc(formation)},");
-                        sb.Append($"\"tacticalStyle\":{MiniJson.Esc(tacticalStyle)},");
-                        sb.Append($"\"mentality\":{MiniJson.Esc(mentality)},");
-                        sb.Append($"\"familiarity\":{MiniJson.Num(familiarity)},");
-                int? cohesionPct = TeamCohesionHelper.ReadCohesionPct(tVals.GetValueOrDefault("MatchCohesionFeedback"));
-                sb.Append($"\"cohesion\":{(cohesionPct.HasValue ? MiniJson.Num(cohesionPct.Value) : "null")},");
-                sb.Append($"\"teamName\":{MiniJson.Esc(TvToStrOrDyn(tVals.GetValueOrDefault("Name")))},");
-                        sb.Append("\"players\":[");
-                        for (int k = 0; k < valid.Count; k++)
-                        {
-                            if (k > 0) sb.Append(",");
-                            sb.Append(valid[k]);
-                        }
-                        sb.Append("]}");
-                        safeDone(sb.ToString());
-                    };
-
-                    if (totalPending == 0)
-                    {
-                        emitTactics();
-                        return;
-                    }
-
-                    Action partDone = () =>
-                    {
-                        if (Interlocked.Decrement(ref totalPending) == 0)
-                        {
-                            emitTactics();
-                        }
-                    };
-
-                    if (tacticRef != null)
+                    Action<Il2CppSystem.Collections.Generic.List<TypedValue>> proceedWithPlayers = list =>
                     {
                         try
                         {
-                            var tacProps = new List<string>(TacticsObjProps);
-                            BindObjPropsWithContext(tacticRef, tacProps, 400, false, _cachedMgrRef, teamRef, clubRef, (tacVals, ___) =>
+                            int rawCount = list != null ? list.Count : 0;
+                            int count = Math.Min(Math.Max(0, rawCount), MaxTacticsPlayers);
+
+                            var playerJsons = new string[count];
+                            int ramHits = 0;
+                            int branchesPending = (tacticRef != null ? 1 : 0) + (count > 0 ? 1 : 0);
+
+                            Action emitTactics = () =>
+                            {
+                                sw.Stop();
+                                bool usedRamTurbo = Volatile.Read(ref ramHits) > 0;
+                                var valid = playerJsons.Where(x => x != null).ToList();
+                                var sb = new StringBuilder(Math.Max(512, valid.Count * 768));
+                                sb.Append("{\"ok\":true,");
+                                sb.Append($"\"ramTurbo\":{(usedRamTurbo ? "true" : "false")},");
+                                sb.Append($"\"elapsedMs\":{MiniJson.Num(sw.ElapsedMilliseconds)},");
+                                sb.Append($"\"clubName\":{MiniJson.Esc(clubName)},");
+                                sb.Append($"\"tacticName\":{MiniJson.Esc(tacticName)},");
+                                sb.Append($"\"formation\":{MiniJson.Esc(formation)},");
+                                sb.Append($"\"tacticalStyle\":{MiniJson.Esc(tacticalStyle)},");
+                                sb.Append($"\"mentality\":{MiniJson.Esc(mentality)},");
+                                sb.Append($"\"familiarity\":{MiniJson.Num(familiarity)},");
+                                int? cohesionPct = TeamCohesionHelper.ReadCohesionPct(tVals.GetValueOrDefault("MatchCohesionFeedback"));
+                                sb.Append($"\"cohesion\":{(cohesionPct.HasValue ? MiniJson.Num(cohesionPct.Value) : "null")},");
+                                sb.Append($"\"teamName\":{MiniJson.Esc(TvToStrOrDyn(tVals.GetValueOrDefault("Name")))},");
+                                sb.Append("\"players\":[");
+                                for (int k = 0; k < valid.Count; k++)
+                                {
+                                    if (k > 0) sb.Append(",");
+                                    sb.Append(valid[k]);
+                                }
+                                sb.Append("]}");
+                                safeDone(sb.ToString());
+                            };
+
+                            if (branchesPending == 0)
+                            {
+                                emitTactics();
+                                return;
+                            }
+
+                            Action branchDone = () =>
+                            {
+                                if (Interlocked.Decrement(ref branchesPending) == 0)
+                                {
+                                    emitTactics();
+                                }
+                            };
+
+                            if (tacticRef != null)
                             {
                                 try
                                 {
-                                    tacticName = FirstNonEmpty(tacticName, TvToStrOrDyn(tacVals.GetValueOrDefault("Name")));
-                                    formation = FirstNonEmpty(
-                                        TvToStrOrDyn(tacVals.GetValueOrDefault("FormationName")),
-                                        TvToStrOrDyn(tacVals.GetValueOrDefault("Formation")),
-                                        formation);
-                                    tacticalStyle = FirstNonEmpty(
-                                        TvToStrOrDyn(tacVals.GetValueOrDefault("StyleName")),
-                                        TvToStrOrDyn(tacVals.GetValueOrDefault("TacticalStyle")),
-                                        tacticalStyle);
-                                    mentality = FirstNonEmpty(
-                                        TvToStrOrDyn(tacVals.GetValueOrDefault("Mentality")),
-                                        mentality);
-                                    long? famVal = TvToLongOrDyn(tacVals.GetValueOrDefault("Familiarity"));
-                                    if (famVal.HasValue && famVal.Value > 0)
+                                    var tacProps = new List<string>(TacticsObjProps);
+                                    BindObjPropsWithContext(tacticRef, tacProps, 550, false, _cachedMgrRef, teamRef, clubRef, (tacVals, ___) =>
                                     {
-                                        familiarity = famVal.Value;
-                                    }
-                                }
-                                catch { }
-                                finally { partDone(); }
-                            });
-                        }
-                        catch
-                        {
-                            partDone();
-                        }
-                    }
-
-                    bool useRamTurbo = _ramEngine != null && _ramEngine.IsReady;
-                    var liteProps = useRamTurbo ? new List<string>(TacticsPlayerLiteMetaProps) : null;
-                    List<string> fullProps = useRamTurbo ? null : BuildTacticsPlayerPropList();
-
-                    for (int i = 0; i < count; i++)
-                    {
-                        int idx = i;
-                        InteropReference pref = null;
-                        try { pref = list[i]?.Get()?.TryCast<InteropReference>(); } catch { }
-                        if (pref == null)
-                        {
-                            partDone();
-                            continue;
-                        }
-
-                        int itemDone = 0;
-                        Action completeItem = () =>
-                        {
-                            if (Interlocked.Exchange(ref itemDone, 1) == 0)
-                                partDone();
-                        };
-
-                        try
-                        {
-                            CaptureSaveGuid(pref);
-                            if (useRamTurbo)
-                            {
-                                BindObjPropsWithContext(pref, liteProps, 650, false, _cachedMgrRef, teamRef, clubRef, (vals, ___) =>
-                                {
-                                    bool handedOffToFallback = false;
-                                    try
-                                    {
-                                        long uid = TvToLong(vals.GetValueOrDefault("UniqueId")) ?? 0;
-                                        int dbIdx = ExtractCategoryDbIndex(pref, EntityCategory.Person);
-                                        if (_ramEngine != null && _ramEngine.IsReady && uid > 0
-                                            && _ramEngine.TryReadPlayerTacticsRam(dbIdx, uid, out var ramSnap))
+                                        try
                                         {
-                                            Interlocked.Increment(ref ramHits);
-                                            playerJsons[idx] = BuildTacticsPlayerJson(idx, pref, vals, ramSnap);
-                                        }
-                                        else
-                                        {
-                                            var fallbackProps = fullProps ?? (fullProps = BuildTacticsPlayerPropList());
-                                            handedOffToFallback = true;
-                                            BindObjPropsWithContext(pref, fallbackProps, 650, false, _cachedMgrRef, teamRef, clubRef, (fVals, ____) =>
+                                            tacticName = FirstNonEmpty(tacticName, TvToStrOrDyn(tacVals.GetValueOrDefault("Name")));
+                                            formation = FirstNonEmpty(
+                                                TvToStrOrDyn(tacVals.GetValueOrDefault("FormationName")),
+                                                TvToStrOrDyn(tacVals.GetValueOrDefault("Formation")),
+                                                formation);
+                                            tacticalStyle = FirstNonEmpty(
+                                                TvToStrOrDyn(tacVals.GetValueOrDefault("StyleName")),
+                                                TvToStrOrDyn(tacVals.GetValueOrDefault("TacticalStyle")),
+                                                tacticalStyle);
+                                            mentality = FirstNonEmpty(
+                                                TvToStrOrDyn(tacVals.GetValueOrDefault("Mentality")),
+                                                mentality);
+                                            long? famVal = TvToLongOrDyn(tacVals.GetValueOrDefault("Familiarity"));
+                                            if (famVal.HasValue && famVal.Value > 0)
                                             {
-                                                try
-                                                {
-                                                    playerJsons[idx] = BuildTacticsPlayerJson(idx, pref, fVals, null);
-                                                }
-                                                catch { }
-                                                finally { completeItem(); }
-                                            });
+                                                familiarity = famVal.Value;
+                                            }
                                         }
-                                    }
-                                    catch
-                                    {
-                                        handedOffToFallback = false;
-                                    }
-                                    finally
-                                    {
-                                        if (!handedOffToFallback)
-                                            completeItem();
-                                    }
-                                });
-                            }
-                            else
-                            {
-                                BindObjPropsWithContext(pref, fullProps, 650, false, _cachedMgrRef, teamRef, clubRef, (vals, ___) =>
+                                        catch { }
+                                        finally { branchDone(); }
+                                    });
+                                }
+                                catch
                                 {
-                                    try
+                                    branchDone();
+                                }
+                            }
+
+                            if (count > 0)
+                            {
+                                bool useRamTurbo = _ramEngine != null && _ramEngine.IsReady;
+                                var liteProps = useRamTurbo ? new List<string>(TacticsPlayerLiteMetaProps) : null;
+                                List<string> fullProps = useRamTurbo ? null : BuildTacticsPlayerPropList();
+
+                                BoundedAsyncWindow.Run(
+                                    count,
+                                    BoundedAsyncWindow.DefaultBindWindow,
+                                    (idx, finishSlot) =>
                                     {
-                                        playerJsons[idx] = BuildTacticsPlayerJson(idx, pref, vals, null);
-                                    }
-                                    catch { }
-                                    finally { completeItem(); }
-                                });
+                                        InteropReference pref = null;
+                                        try { pref = list[idx]?.Get()?.TryCast<InteropReference>(); } catch { }
+                                        if (pref == null)
+                                        {
+                                            finishSlot();
+                                            return;
+                                        }
+
+                                        int itemDone = 0;
+                                        Action completeItem = () =>
+                                        {
+                                            if (Interlocked.Exchange(ref itemDone, 1) == 0)
+                                                finishSlot();
+                                        };
+
+                                        try
+                                        {
+                                            CaptureSaveGuid(pref);
+                                            if (useRamTurbo)
+                                            {
+                                                BindObjPropsWithContext(pref, liteProps, 750, false, _cachedMgrRef, teamRef, clubRef, (vals, ___) =>
+                                                {
+                                                    bool handedOffToFallback = false;
+                                                    try
+                                                    {
+                                                        long uid = TvToLong(vals.GetValueOrDefault("UniqueId")) ?? 0;
+                                                        int dbIdx = ExtractCategoryDbIndex(pref, EntityCategory.Person);
+                                                        if (_ramEngine != null && _ramEngine.IsReady && uid > 0
+                                                            && _ramEngine.TryReadPlayerTacticsRam(dbIdx, uid, out var ramSnap))
+                                                        {
+                                                            Interlocked.Increment(ref ramHits);
+                                                            playerJsons[idx] = BuildTacticsPlayerJson(idx, pref, vals, ramSnap);
+                                                        }
+                                                        else
+                                                        {
+                                                            var fallbackProps = fullProps ?? (fullProps = BuildTacticsPlayerPropList());
+                                                            handedOffToFallback = true;
+                                                            BindObjPropsWithContext(pref, fallbackProps, 750, false, _cachedMgrRef, teamRef, clubRef, (fVals, ____) =>
+                                                            {
+                                                                try
+                                                                {
+                                                                    playerJsons[idx] = BuildTacticsPlayerJson(idx, pref, fVals, null);
+                                                                }
+                                                                catch { }
+                                                                finally { completeItem(); }
+                                                            });
+                                                        }
+                                                    }
+                                                    catch
+                                                    {
+                                                        handedOffToFallback = false;
+                                                    }
+                                                    finally
+                                                    {
+                                                        if (!handedOffToFallback)
+                                                            completeItem();
+                                                    }
+                                                });
+                                            }
+                                            else
+                                            {
+                                                BindObjPropsWithContext(pref, fullProps, 750, false, _cachedMgrRef, teamRef, clubRef, (vals, ___) =>
+                                                {
+                                                    try
+                                                    {
+                                                        playerJsons[idx] = BuildTacticsPlayerJson(idx, pref, vals, null);
+                                                    }
+                                                    catch { }
+                                                    finally { completeItem(); }
+                                                });
+                                            }
+                                        }
+                                        catch
+                                        {
+                                            completeItem();
+                                        }
+                                    },
+                                    branchDone);
                             }
                         }
-                        catch
+                        catch (Exception ex)
                         {
-                            completeItem();
+                            safeDone(BuildTacticsErrorJson(ex.Message));
                         }
+                    };
+
+                    if (initialList != null && initialList.Count > 0)
+                    {
+                        proceedWithPlayers(initialList);
+                    }
+                    else
+                    {
+                        ResolveTeamPlayersListThen(teamRef, clubRef, proceedWithPlayers);
                     }
                 }
                 catch (Exception ex)

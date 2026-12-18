@@ -217,12 +217,10 @@ namespace FM27StudioBridge
 
             if (needPlayers)
             {
-                // [CRITICAL-3] TeamReference.Players requires [human] sibling context!
-                BindObjPropsWithContext(teamRef, new List<string> { "Players" }, 450, false, mgrRef, teamRef, clubRef, (pVals, _) =>
+                ResolveTeamPlayersListThen(teamRef, clubRef, pl =>
                 {
                     try
                     {
-                        var pl = pVals.GetValueOrDefault("Players")?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>();
                         if (pl != null) squadCount = pl.Count;
                     }
                     catch { }
@@ -607,7 +605,7 @@ namespace FM27StudioBridge
                             onDone($"{{\"ok\":false,\"error\":{MiniJson.Esc(rErr ?? "Club not found")},\"players\":[]}}");
                             return;
                         }
-                        BindObjPropsWithContext(clubRef, new List<string> { "MainTeam", "Teams" }, 500, false, _cachedMgrRef, _cachedTeamRef, clubRef, (vals, _) =>
+                        BindObjPropsWithContext(clubRef, new List<string> { "MainTeam", "Teams" }, 900, false, _cachedMgrRef, _cachedTeamRef, clubRef, (vals, _) =>
                         {
                             var teamRef = vals.GetValueOrDefault("MainTeam")?.Get()?.TryCast<InteropReference>();
                             if (teamRef == null)
@@ -621,9 +619,8 @@ namespace FM27StudioBridge
                                 onDone("{\"ok\":true,\"count\":0,\"players\":[]}");
                                 return;
                             }
-                            BindObjPropsWithContext(teamRef, new List<string> { "Players" }, 550, false, _cachedMgrRef, teamRef, clubRef, (tVals, __) =>
+                            ResolveTeamPlayersListThen(teamRef, clubRef, list =>
                             {
-                                var list = tVals.GetValueOrDefault("Players")?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>();
                                 LoadRichSquadFromList(list, _cachedMgrRef, teamRef, clubRef, onDone);
                             });
                         });
@@ -637,12 +634,10 @@ namespace FM27StudioBridge
                     return;
                 }
 
-                // [CRITICAL-3] Bind Team.Players with [human, team, club] sibling contexts!
-                BindObjPropsWithContext(_cachedTeamRef, new List<string> { "Players" }, 550, false, _cachedMgrRef, _cachedTeamRef, _cachedClubRef, (tVals, _) =>
+                ResolveTeamPlayersListThen(_cachedTeamRef, _cachedClubRef, list =>
                 {
                     try
                     {
-                        var list = tVals.GetValueOrDefault("Players")?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>();
                         LoadRichSquadFromList(list, _cachedMgrRef, _cachedTeamRef, _cachedClubRef, onDone);
                     }
                     catch (Exception ex)
@@ -678,7 +673,7 @@ namespace FM27StudioBridge
                 "Age", "NationalityText",
                 "Condition", "Sharpness", "Fatigue",
                 "Morale", "MoraleString",
-                "IsInjured", "SuspensionsCount",
+                "IsInjured", "BansOverview", "BanOverviewDefault",
                 "ContextContractWeeklyWage", "TransferValueRange",
                 "IsLoanIn", "PlayerWorldReputation", "IsGoalkeeper",
                 "Regenerated", "IsPersonFemale",
@@ -735,7 +730,7 @@ namespace FM27StudioBridge
                         string moraleText = TvToStrOrDyn(vals.GetValueOrDefault("MoraleString"));
                         if (string.IsNullOrEmpty(moraleText)) moraleText = TvToStrOrDyn(vals.GetValueOrDefault("Morale"));
                         bool isInjured = TvToBool(vals.GetValueOrDefault("IsInjured"));
-                        long suspensions = TvToLong(vals.GetValueOrDefault("SuspensionsCount")) ?? 0;
+                        long suspensions = ExtractActiveSuspensionCount(vals);
                         long wage = TvToLongOrDyn(vals.GetValueOrDefault("ContextContractWeeklyWage")) ?? 0;
                         // [HIGH-6] TransferValueRange is a DynamicReference keyed by TransferValueRangeString
                         string valueRange = TvToTransferValueRange(vals.GetValueOrDefault("TransferValueRange"));

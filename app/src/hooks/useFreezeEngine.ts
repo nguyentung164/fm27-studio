@@ -17,7 +17,13 @@ import {
   partitionRamBatchResults,
   resolveFreezeRamBatchMode,
 } from "../api";
-import { canAllowIncreaseOnlyRule, type SmartFreezePresetId } from "../utils/freezeRules";
+import {
+  buildNativeFreezeSignature,
+  canAllowIncreaseOnlyRule,
+  type NativeFreezeFallbackRunRecord,
+  shouldRunSilentNativeFreezeFallback,
+  type SmartFreezePresetId,
+} from "../utils/freezeRules";
 import type {
   EntityKind,
   EntityResponse,
@@ -318,6 +324,8 @@ export function useFreezeEngine(
 
   // Freeze rules & auto-keep state
   const [freezes, setFreezes] = useState<FreezeRule[]>([]);
+  const lastNativeFallbackRunRef =
+    useRef<NativeFreezeFallbackRunRecord | null>(null);
   const [freezeAutoEnabled, setFreezeAutoEnabled] = useState<boolean>(
     DEFAULT_SETTINGS.freezeAutoEnabled
   );
@@ -1521,7 +1529,22 @@ export function useFreezeEngine(
           }
         >();
 
-        if (!abortedSaveSwitch) {
+        const nativeSig = buildNativeFreezeSignature(
+          startSaveGuid,
+          live.statusRef.current?.gameDate,
+          nativeFallbackRules
+        );
+        const shouldRunNativeFallback =
+          !abortedSaveSwitch &&
+          shouldRunSilentNativeFreezeFallback({
+            silent,
+            rulesCount: nativeFallbackRules.length,
+            signature: nativeSig,
+            lastRun: lastNativeFallbackRunRef.current,
+            nowMs: Date.now(),
+          });
+
+        if (shouldRunNativeFallback) {
           for (const r of nativeFallbackRules) {
             const gKey = `${r.entityKind}::${r.entityUid}`;
             const existing = groups.get(gKey);
@@ -1590,9 +1613,12 @@ export function useFreezeEngine(
             // ALWAYS read live FM27 RAM (never skip fetch using stale React state!)
             // Use sections="all" so PlayerAttributeSections, ClubContractSections & pure-staff
             // StaffDetailsSections are all loaded cleanly during native fallback.
+            // During silent Auto-Keep, skip 4.2s+5.2s unnamed retry storms so background checks
+            // never hold runExclusiveBridgeJob or flood FM27 with consecutive IGE refreshes.
             const liveEntity = await bridgeApi.loadEntity({
               ...params,
               sections: "all",
+              skipUnnamedRetry: silent,
             });
             live.markBackgroundBridgeEntityLoad(liveEntity);
 
@@ -1814,6 +1840,14 @@ export function useFreezeEngine(
           } catch {
             failedGroups += 1;
           }
+        }
+
+        if (shouldRunNativeFallback && !abortedSaveSwitch) {
+          lastNativeFallbackRunRef.current = {
+            sig: nativeSig,
+            atMs: Date.now(),
+            failed: failedGroups > 0,
+          };
         }
 
         if (enforcedTimestamps.size > 0 || raisedFloors.size > 0) {
@@ -2078,8 +2112,9 @@ export function useFreezeEngine(
       })();
     };
 
-    // Immediate debounced verification on connect / Auto-Keep activation / in-game date advance
-    const immediateTimer = setTimeout(runSafeAutoCheck, 850);
+    // Debounced verification on connect / Auto-Keep activation / in-game date advance.
+    // Give initial startup & date-advance reads (squad, teams, staff, audit) clean priority first.
+    const immediateTimer = setTimeout(runSafeAutoCheck, 3500);
     const timer = setInterval(runSafeAutoCheck, ms);
     return () => {
       cancelled = true;

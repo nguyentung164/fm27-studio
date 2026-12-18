@@ -187,7 +187,7 @@ namespace BridgeTests
 
         private static void TestPluginVersionAndCapabilities()
         {
-            Equal("7.3.2", Plugin.BridgeVersion, "Plugin.BridgeVersion is 7.3.2");
+            Equal("7.3.3", Plugin.BridgeVersion, "Plugin.BridgeVersion is 7.3.3");
             Check(Plugin.BridgeCapabilities.Contains("ram_injuries"), "Capabilities include ram_injuries");
             Check(Plugin.BridgeCapabilities.Contains("ram_club_finances"), "Capabilities include ram_club_finances");
             Check(Plugin.BridgeCapabilities.Contains("ram_person_intel"), "Capabilities include ram_person_intel");
@@ -2572,6 +2572,15 @@ namespace BridgeTests
             Equal(20, dynSnap.Determination, "Dynamics RAM Determination");
             Equal(16, dynSnap.Leadership, "Dynamics RAM Leadership");
 
+            // 2b. Vietnamese FM27 IGE aliases for Pressure ("Khả năng chịu áp lực") & Temperament ("Tính khí") resolve directly in RAM (no slow native fallback!)
+            var viPers = engine.ExecuteDirectBatch(new[]
+            {
+                new RamDirectBatchRequestItem { Key = "vp1", RefKey = "p_777001_db_1", SectionGroup = "PlayerAttributeSections", Path = "Thuộc tính > Chỉ số ẩn > Chỉ số ẩn > Chung", Name = "Khả năng chịu áp lực", Value = "16", Mode = "enforce_min" },
+                new RamDirectBatchRequestItem { Key = "vp2", RefKey = "p_777001_db_1", SectionGroup = "PlayerAttributeSections", Path = "Thuộc tính > Chỉ số ẩn > Chỉ số ẩn > Chung", Name = "Tính khí", Value = "17", Mode = "enforce_min" },
+            });
+            Check(viPers.FallbackNeeded == 0 && viPers.Results[0].Ok && viPers.Results[0].Skipped && viPers.Results[0].SpecKey == "pressure", "Vietnamese 'Khả năng chịu áp lực' resolves directly to RAM 'pressure'");
+            Check(viPers.Results[1].Ok && viPers.Results[1].Written && viPers.Results[1].SpecKey == "temperament" && viPers.Results[1].Value == "17", "Vietnamese 'Tính khí' resolves & enforces directly via RAM 'temperament'");
+
             // 3. Per-Field Quarantine (2 consecutive pre_value_mismatch quarantines ONLY finishing)
             var bad1 = engine.ExecuteDirectBatch(new[]
             {
@@ -2777,8 +2786,8 @@ namespace BridgeTests
 
         private static void TestV632StaffAndOppositionRamReaders()
         {
-            // 1. OppositionPlayerLiteMetaProps is a strict 11-prop subset of OppositionPlayerProps
-            Equal(11, OppositionHelper.OppositionPlayerLiteMetaProps.Length, "OppositionPlayerLiteMetaProps has 11 metadata props");
+            // 1. OppositionPlayerLiteMetaProps is a strict 12-prop subset of OppositionPlayerProps
+            Equal(12, OppositionHelper.OppositionPlayerLiteMetaProps.Length, "OppositionPlayerLiteMetaProps has 12 metadata props");
             var fullOppSet = new HashSet<string>(OppositionHelper.OppositionPlayerProps, StringComparer.Ordinal);
             for (int i = 0; i < OppositionHelper.OppositionPlayerLiteMetaProps.Length; i++)
                 Check(fullOppSet.Contains(OppositionHelper.OppositionPlayerLiteMetaProps[i]), $"Lite prop {OppositionHelper.OppositionPlayerLiteMetaProps[i]} exists in OppositionPlayerProps");
@@ -6410,6 +6419,72 @@ namespace BridgeTests
             };
             Check(TrainingProHelper.IsExitTalkOption(exitTurn[1]), "Event 31 / Kết thúc trò chuyện is detected as exit option");
             Equal(1, TrainingProHelper.SelectTrainingTalkOption(exitTurn, 1, true), "Turn >= 1 immediately prefers Exit / End Conversation over follow-up replies");
+
+            // [v7.3.3] ActiveBanHelper — genuinely active bans via BansOverview / BanOverviewDefault (not historical SuspensionsCount)
+            Check(ClubAuditHelper.AuditPlayerProps.Contains("BansOverview"), "AuditPlayerProps binds BansOverview");
+            Check(ClubAuditHelper.AuditPlayerProps.Contains("BanOverviewDefault"), "AuditPlayerProps binds BanOverviewDefault");
+            Check(!ClubAuditHelper.AuditPlayerProps.Contains("SuspensionsCount"), "AuditPlayerProps does NOT rely on historical SuspensionsCount");
+            Equal(0L, ActiveBanHelper.ComputeActiveBanMatches(new[]
+            {
+                new ActiveBanHelper.ActiveBanEntry { IsActive = false, Duration = 2, DurationText = "2 trận", ScopeKey = "English" },
+                new ActiveBanHelper.ActiveBanEntry { IsActive = false, Duration = 1, DurationText = "1 trận", ScopeKey = "European" }
+            }), "Inactive yellow-card progress entries yield 0 active bans");
+            Equal(1L, ActiveBanHelper.ComputeActiveBanMatches(new[]
+            {
+                new ActiveBanHelper.ActiveBanEntry { IsActive = true, Duration = 1, DurationText = "1 trận", ScopeKey = "English" },
+                new ActiveBanHelper.ActiveBanEntry { IsActive = false, Duration = 1, DurationText = "1 trận", ScopeKey = "European" }
+            }), "Single active 1-match domestic ban yields 1");
+            Equal(1L, ActiveBanHelper.ComputeActiveBanMatches(new[]
+            {
+                new ActiveBanHelper.ActiveBanEntry { IsActive = true, Duration = 2, DurationText = "2 trận (còn 1)", ScopeKey = "English" }
+            }), "Partially served Vietnamese ban '2 trận (còn 1)' extracts 1 remaining match");
+            Equal(2L, ActiveBanHelper.ComputeActiveBanMatches(new[]
+            {
+                new ActiveBanHelper.ActiveBanEntry { IsActive = true, Duration = 3, DurationText = "3 matches (2 remaining)", ScopeKey = "English" }
+            }), "Partially served English ban '3 matches (2 remaining)' extracts 2 remaining matches");
+            Equal(3L, ActiveBanHelper.ComputeActiveBanMatches(new[]
+            {
+                new ActiveBanHelper.ActiveBanEntry { IsActive = true, Duration = 3, DurationText = "3 trận", ScopeKey = "English" },
+                new ActiveBanHelper.ActiveBanEntry { IsActive = true, Duration = 3, DurationText = "3 trận", ScopeKey = "English" }
+            }), "Duplicate scope entries deduplicate instead of double-counting");
+            Equal(4L, ActiveBanHelper.ComputeActiveBanMatches(new[]
+            {
+                new ActiveBanHelper.ActiveBanEntry { IsActive = true, Duration = 3, DurationText = "3 trận", ScopeKey = "English" },
+                new ActiveBanHelper.ActiveBanEntry { IsActive = true, Duration = 1, DurationText = "1 trận", ScopeKey = "European" }
+            }), "Distinct active competition scopes sum cleanly");
+            Equal(1L, ActiveBanHelper.ComputeActiveBanMatches(new[]
+            {
+                new ActiveBanHelper.ActiveBanEntry { IsActive = true, Duration = 0, DurationText = "", ScopeKey = "English" }
+            }), "Active ban with 0 duration still reports at least 1 match");
+
+            // [v7.3.3] AutoSimHelper — Priority News button selectors for Press Conference, Transfer Offers, Contracts, Advice & Captain
+            Equal(1, AutoSimHelper.SelectPressConferenceButtonIndex(new[] { "Tham dự họp báo", "Cử trợ lý" }, "assistant"), "Press assistant picks 'Cử trợ lý' and never 'Tham dự'");
+            Equal(1, AutoSimHelper.SelectPressConferenceButtonIndex(new[] { "Attend Press Conference", "Send Assistant" }, "assistant"), "English press assistant picks 'Send Assistant'");
+            Equal(2, AutoSimHelper.SelectPressConferenceButtonIndex(new[] { "Tham dự", "Cử trợ lý", "Từ chối phỏng vấn" }, "no_comment"), "Press no_comment prefers decline/refuse over assistant on invitation");
+            Equal(1, AutoSimHelper.SelectPressConferenceButtonIndex(new[] { "Tham dự họp báo", "Cử trợ lý" }, "early_exit"), "Press early_exit falls back to 'Cử trợ lý' when invitation has no decline button");
+            Equal(-1, AutoSimHelper.SelectPressConferenceButtonIndex(new[] { "Tham dự họp báo", "Cử trợ lý" }, "pause"), "Press pause returns -1");
+            Equal(-1, AutoSimHelper.SelectPressConferenceButtonIndex(new[] { "Tham dự họp báo" }, "assistant"), "Press assistant never clicks 'Tham dự họp báo'");
+
+            Equal(1, AutoSimHelper.SelectTransferOfferButtonIndex(new[] { "Chấp nhận tất cả đề nghị còn lại", "Từ chối tất cả đề nghị còn lại" }, "reject_all"), "Transfer reject_all picks 'Từ chối tất cả đề nghị còn lại'");
+            Equal(1, AutoSimHelper.SelectTransferOfferButtonIndex(new[] { "Accept Offer", "Delay for 1 Week", "Reject Offer" }, "delay_week"), "Transfer delay_week picks 'Delay for 1 Week'");
+            Equal(-1, AutoSimHelper.SelectTransferOfferButtonIndex(new[] { "Chấp nhận tất cả đề nghị còn lại" }, "reject_all"), "Transfer reject_all strictly never picks accept");
+            Equal("transfer_offer", AutoSimHelper.ClassifyFlowState("NeedAction", "Cần phản hồi", "Các lời đề nghị cho mượn đã được đưa ra cho McLaughlin", true, false, false, false, false, false, 0), "Vietnamese loan offer title classifies as transfer_offer");
+            Equal("press_conference", AutoSimHelper.ClassifyFlowState("NeedAction", "Cần phản hồi", "Họp báo trước trận đấu sắp bắt đầu", true, false, false, false, false, false, 0), "Vietnamese pre-match press invitation classifies as press_conference");
+
+            Equal(0, AutoSimHelper.SelectContractExpiringButtonIndex(new[] { "Giao Giám đốc thể thao gia hạn", "Bỏ qua" }, "dof_negotiate"), "Contract dof_negotiate picks DoF button");
+            Equal(1, AutoSimHelper.SelectContractExpiringButtonIndex(new[] { "Giao Giám đốc thể thao gia hạn", "Bỏ qua" }, "ignore"), "Contract ignore picks ignore button");
+            Equal(0, AutoSimHelper.SelectAdviceButtonIndex(new[] { "Áp dụng tất cả", "Xác nhận" }, "apply_all"), "Advice apply_all picks 'Áp dụng tất cả'");
+            Equal(1, AutoSimHelper.SelectAdviceButtonIndex(new[] { "Áp dụng tất cả", "Xác nhận" }, "acknowledge"), "Advice acknowledge picks 'Xác nhận'");
+            Equal(0, AutoSimHelper.SelectCaptainButtonIndex(new[] { "Chọn nhanh", "Xác nhận" }, "quick_pick"), "Captain quick_pick picks 'Chọn nhanh'");
+
+            // [v7.3.3] AutoSimHelper.ComputeEffectiveHasImmediateTask — ignore completed/invalidated ImmediateUserRequiredTask cards
+            Check(!AutoSimHelper.ComputeEffectiveHasImmediateTask(true, false, "CanContinue", 0, false, false, 0), "HasTask=true + IsValid=false (completed Rashford injury card) is NOT an active task");
+            Check(!AutoSimHelper.ComputeEffectiveHasImmediateTask(true, false, "NeedAction", 1, true, false, 2), "IsValid=false explicitly clears ImmediateUserRequiredTask");
+            Check(!AutoSimHelper.ComputeEffectiveHasImmediateTask(true, null, "CanContinue", 0, false, false, 0), "CanContinue + grouping=0 + no priority msg + 0 buttons is NOT an active task");
+            Check(!AutoSimHelper.ComputeEffectiveHasImmediateTask(true, true, "Messages", 0, false, true, 0), "Already responded news with 0 remaining buttons is NOT an active task");
+            Check(AutoSimHelper.ComputeEffectiveHasImmediateTask(true, true, "NeedAction", 1, true, false, 2), "Active NeedAction priority message with IsValid=true and 2 buttons IS an active task");
+            Check(AutoSimHelper.ComputeEffectiveHasImmediateTask(true, true, "CanContinue", 0, true, false, 2), "Active priority message with IsValid=true and 2 buttons IS an active task");
+            Check(!AutoSimHelper.ComputeEffectiveHasImmediateTask(false, true, "CanContinue", 0, false, false, 0), "HasTask=false is never an active task");
         }
     }
 }

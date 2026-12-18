@@ -75,7 +75,8 @@ namespace FM27StudioBridge
             "InjuryProneness",
             "IsInjured",
             "CurrentInjury",
-            "SuspensionsCount"
+            "BansOverview",
+            "BanOverviewDefault"
         };
 
         private static readonly string[] FixtureOpponentProps = new[]
@@ -209,7 +210,7 @@ namespace FM27StudioBridge
                                         };
                                         teamProps.AddRange(FixtureCollectionPropNames);
 
-                                        BindObjPropsWithContext(teamRef, teamProps, 600, false, _cachedMgrRef, teamRef, clubRef, (tVals, __) =>
+                                        BindObjPropsWithContext(teamRef, teamProps, 1000, false, _cachedMgrRef, teamRef, clubRef, (tVals, __) =>
                                         {
                                             try
                                             {
@@ -257,15 +258,33 @@ namespace FM27StudioBridge
                                                         finishBranch();
                                                     });
 
-                                                ResolveSquadReadinessThen(
-                                                    playerList,
-                                                    teamRef,
-                                                    clubRef,
-                                                    squadJsons =>
+                                                if (playerList != null && playerList.Count > 0)
+                                                {
+                                                    ResolveSquadReadinessThen(
+                                                        playerList,
+                                                        teamRef,
+                                                        clubRef,
+                                                        squadJsons =>
+                                                        {
+                                                            readySquad = squadJsons ?? new List<string>();
+                                                            finishBranch();
+                                                        });
+                                                }
+                                                else
+                                                {
+                                                    ResolveTeamPlayersListThen(teamRef, clubRef, fbList =>
                                                     {
-                                                        readySquad = squadJsons ?? new List<string>();
-                                                        finishBranch();
+                                                        ResolveSquadReadinessThen(
+                                                            fbList,
+                                                            teamRef,
+                                                            clubRef,
+                                                            squadJsons =>
+                                                            {
+                                                                readySquad = squadJsons ?? new List<string>();
+                                                                finishBranch();
+                                                            });
                                                     });
+                                                }
                                             }
                                             catch (Exception ex)
                                             {
@@ -380,35 +399,23 @@ namespace FM27StudioBridge
                 }
 
                 var items = new string[count];
-                int rem = count;
                 var pProps = new List<string>(FixtureSquadReadinessProps);
 
-                Action finishOne = () =>
-                {
-                    if (Interlocked.Decrement(ref rem) == 0)
+                BoundedAsyncWindow.Run(
+                    count,
+                    BoundedAsyncWindow.DefaultBindWindow,
+                    (idx, finishOne) =>
                     {
-                        var valid = new List<string>(count);
-                        for (int k = 0; k < items.Length; k++)
+                        InteropReference pref = null;
+                        try { pref = playerList[idx]?.Get()?.TryCast<InteropReference>(); } catch { }
+                        if (pref == null)
                         {
-                            if (items[k] != null) valid.Add(items[k]);
+                            finishOne();
+                            return;
                         }
-                        onReady(valid);
-                    }
-                };
 
-                for (int i = 0; i < count; i++)
-                {
-                    int idx = i;
-                    InteropReference pref = null;
-                    try { pref = playerList[i]?.Get()?.TryCast<InteropReference>(); } catch { }
-                    if (pref == null)
-                    {
-                        finishOne();
-                        continue;
-                    }
-
-                    CaptureSaveGuid(pref);
-                    BindObjPropsWithContext(pref, pProps, 500, false, _cachedMgrRef, teamRef, clubRef, (vals, _) =>
+                        CaptureSaveGuid(pref);
+                        BindObjPropsWithContext(pref, pProps, 700, false, _cachedMgrRef, teamRef, clubRef, (vals, _) =>
                     {
                         try
                         {
@@ -432,7 +439,7 @@ namespace FM27StudioBridge
                             long fatigue = TvToLongOrDyn(vals.GetValueOrDefault("Fatigue")) ?? 0;
                             int injuryProneness = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("InjuryProneness")));
                             bool isInjured = TvToBool(vals.GetValueOrDefault("IsInjured"));
-                            long suspensions = TvToLong(vals.GetValueOrDefault("SuspensionsCount")) ?? 0;
+                            long suspensions = ExtractActiveSuspensionCount(vals);
 
                             InteropReference injuryRef = null;
                             string syncInjText = isInjured
@@ -489,7 +496,16 @@ namespace FM27StudioBridge
                             finishOne();
                         }
                     });
-                }
+                    },
+                    () =>
+                    {
+                        var valid = new List<string>(count);
+                        for (int k = 0; k < items.Length; k++)
+                        {
+                            if (items[k] != null) valid.Add(items[k]);
+                        }
+                        onReady(valid);
+                    });
             }
             catch (Exception ex)
             {

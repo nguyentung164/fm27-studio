@@ -51,3 +51,53 @@ export function getAllowIncreaseDisallowReason(rule: FreezeRule): string | null 
 export function canAllowIncreaseOnlyRule(rule: FreezeRule): boolean {
   return getAllowIncreaseDisallowReason(rule) === null;
 }
+
+/**
+ * Heavy native fallback (`loadEntity(sections="all")` for Club / Human Manager hidden rules)
+ * invokes FM27's `EventFmxRefreshIgeProperties` and pins/disposes 100+ IGE bindings.
+ * During silent Auto-Keep ticks, skip re-running native fallback on the exact same
+ * `(saveGuid, gameDate, ruleset)` until `gameDate` advances or this safety cooldown elapses.
+ * Even if a silent native fallback attempt fails (e.g. transient FM27 IGE stall on 1 entity),
+ * apply a failure backoff so Auto-Keep NEVER enters an infinite 30s retry storm.
+ */
+export const NATIVE_FREEZE_FALLBACK_COOLDOWN_MS = 15 * 60 * 1000;
+export const NATIVE_FREEZE_FALLBACK_FAILURE_COOLDOWN_MS = 3 * 60 * 1000;
+
+export interface NativeFreezeFallbackRunRecord {
+  sig: string;
+  atMs: number;
+  failed?: boolean;
+}
+
+export function buildNativeFreezeSignature(
+  saveGuid: number,
+  gameDate: string | undefined,
+  rules: ReadonlyArray<FreezeRule>
+): string {
+  const parts = rules
+    .map(
+      (r) =>
+        `${r.id}=${String(r.targetValue ?? "").trim()}:${r.allowIncreaseOnly ? 1 : 0}`
+    )
+    .sort();
+  return `${saveGuid || 0}|${(gameDate ?? "").trim()}|${parts.join(";")}`;
+}
+
+export function shouldRunSilentNativeFreezeFallback(params: {
+  silent: boolean;
+  rulesCount: number;
+  signature: string;
+  lastRun: NativeFreezeFallbackRunRecord | null;
+  nowMs: number;
+  cooldownMs?: number;
+  failureCooldownMs?: number;
+}): boolean {
+  if (params.rulesCount <= 0) return false;
+  if (!params.silent) return true;
+  if (!params.lastRun) return true;
+  if (params.lastRun.sig !== params.signature) return true;
+  const cooldown = params.lastRun.failed
+    ? (params.failureCooldownMs ?? NATIVE_FREEZE_FALLBACK_FAILURE_COOLDOWN_MS)
+    : (params.cooldownMs ?? NATIVE_FREEZE_FALLBACK_COOLDOWN_MS);
+  return params.nowMs - params.lastRun.atMs >= cooldown;
+}

@@ -288,7 +288,7 @@ namespace FM27StudioBridge
                                 bool isManagedClub = string.IsNullOrWhiteSpace(clubRefKey);
                                 var clubProps = new List<string>(DynamicsHelper.ClubDynamicsProps);
 
-                                BindObjPropsWithContext(clubRef, clubProps, 550, false, _cachedMgrRef, _cachedTeamRef, clubRef, (cVals, _) =>
+                                BindObjPropsWithContext(clubRef, clubProps, 900, false, _cachedMgrRef, _cachedTeamRef, clubRef, (cVals, _) =>
                                 {
                                     try
                                     {
@@ -309,7 +309,7 @@ namespace FM27StudioBridge
                                         }
 
                                         var teamProps = new List<string>(DynamicsHelper.TeamDynamicsProps);
-                                        BindObjPropsWithContext(teamRef, teamProps, 550, false, _cachedMgrRef, teamRef, clubRef, (tVals, __) =>
+                                        BindObjPropsWithContext(teamRef, teamProps, 1000, false, _cachedMgrRef, teamRef, clubRef, (tVals, __) =>
                                         {
                                             try
                                             {
@@ -462,12 +462,33 @@ namespace FM27StudioBridge
                                                     }
                                                 };
 
-                                                // Section 1: Players (RAM Turbo when ready, per-player fallback to full Bindable)
-                                                ReadDynamicsPlayers(playerList, playerCount, teamRef, clubRef, playerRecords, ramUsed =>
+                                                // Section 1: Players (RAM Turbo when ready, resilient fallback if ctx=1 Players timed out)
+                                                if (playerCount > 0)
                                                 {
-                                                    if (ramUsed) Volatile.Write(ref usedRamTurboFlag, 1);
-                                                    finishSection();
-                                                });
+                                                    ReadDynamicsPlayers(playerList, playerCount, teamRef, clubRef, playerRecords, ramUsed =>
+                                                    {
+                                                        if (ramUsed) Volatile.Write(ref usedRamTurboFlag, 1);
+                                                        finishSection();
+                                                    });
+                                                }
+                                                else
+                                                {
+                                                    ResolveTeamPlayersListThen(teamRef, clubRef, fbPlayers =>
+                                                    {
+                                                        int fbCount = ClubAuditHelper.ClampPlayerCount(fbPlayers != null ? fbPlayers.Count : 0);
+                                                        if (fbCount <= 0)
+                                                        {
+                                                            finishSection();
+                                                            return;
+                                                        }
+                                                        playerRecords = new DynamicsPlayerRecord[fbCount];
+                                                        ReadDynamicsPlayers(fbPlayers, fbCount, teamRef, clubRef, playerRecords, ramUsed =>
+                                                        {
+                                                            if (ramUsed) Volatile.Write(ref usedRamTurboFlag, 1);
+                                                            finishSection();
+                                                        });
+                                                    });
+                                                }
 
                                                 // Section 2: Promises (live on _cachedMgrRef for managed club, fallback to team/club)
                                                 Action<List<TypedValue>> runPromises = collectedSeeds =>

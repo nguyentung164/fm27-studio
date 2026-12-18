@@ -444,10 +444,69 @@ function buildCoachRamSpecs(
   return Array.from(byKey.values());
 }
 
-/** FM27 disables "remove unhappiness" when the player has no unhappiness to clear. */
-function isNothingToClearResponse(action: string, res: { code?: string; errorCode?: string }): boolean {
-  return action === "PlayerRemoveAllUnhappiness" &&
-    (res.code === "action_disabled" || res.errorCode === "action_disabled");
+/** FM27 disables clear-all actions (bans/injuries/unhappiness) when the target currently has none to clear. */
+function getNothingToClearNotice(
+  action: string,
+  res: { code?: string; errorCode?: string },
+  subjectName?: string
+): { title: string; detail: string; shortReason: string } | null {
+  const isDisabled =
+    res.code === "action_disabled" || res.errorCode === "action_disabled";
+  if (!isDisabled) return null;
+  const who = subjectName?.trim();
+  switch (action) {
+    case "PlayerRemoveAllBans":
+      return {
+        title: "Không có án treo giò để gỡ",
+        detail: who
+          ? `${who}: FM27 xác nhận cầu thủ hiện không có án treo giò đang hiệu lực.`
+          : "FM27 xác nhận cầu thủ hiện không có án treo giò đang hiệu lực.",
+        shortReason: "Không bị treo giò",
+      };
+    case "TeamRemoveAllBans":
+      return {
+        title: "Không có án treo giò nào để gỡ",
+        detail: "FM27 xác nhận cả đội hiện không có cầu thủ nào đang bị treo giò.",
+        shortReason: "Không ai bị treo giò",
+      };
+    case "PlayerRemoveAllInjuries":
+      return {
+        title: "Không có chấn thương để chữa",
+        detail: who
+          ? `${who}: FM27 xác nhận cầu thủ hiện không bị chấn thương.`
+          : "FM27 xác nhận cầu thủ hiện không bị chấn thương.",
+        shortReason: "Không chấn thương",
+      };
+    case "TeamRemoveAllInjuries":
+      return {
+        title: "Không có chấn thương nào để chữa",
+        detail: "FM27 xác nhận cả đội hiện không có cầu thủ nào bị chấn thương.",
+        shortReason: "Không ai chấn thương",
+      };
+    case "PlayerRemoveAllUnhappiness":
+      return {
+        title: "Không có bất mãn để xóa",
+        detail: who
+          ? `${who}: FM27 xác nhận cầu thủ không bất mãn, nên không cần xử lý.`
+          : "FM27 xác nhận cầu thủ không bất mãn, nên không cần xử lý.",
+        shortReason: "Không bất mãn",
+      };
+    case "TeamRemoveAllUnhappiness":
+      return {
+        title: "Không có bất mãn nào để xóa",
+        detail: "FM27 xác nhận phòng thay đồ hiện không có cầu thủ nào bất mãn.",
+        shortReason: "Không ai bất mãn",
+      };
+    default:
+      return null;
+  }
+}
+
+function isNothingToClearResponse(
+  action: string,
+  res: { code?: string; errorCode?: string }
+): boolean {
+  return getNothingToClearNotice(action, res) !== null;
 }
 
 const NAV_COLLAPSED_STORAGE_KEY = "fm27studio.nav.collapsedGroups";
@@ -4778,7 +4837,15 @@ export default function App() {
             payload,
             options
           );
-          if (!res.ok) throw new Error(res.error || "Action failed");
+          if (!res.ok) {
+            const nothingNotice = getNothingToClearNotice(action, res, capturedEntityName);
+            if (nothingNotice) {
+              pushToast(nothingNotice.title, nothingNotice.detail, "info");
+              void refreshClubAudit(true);
+              return;
+            }
+            throw new Error(res.error || "Action failed");
+          }
 
           await appendActionLog({
             idPrefix: "act",
@@ -6242,6 +6309,15 @@ export default function App() {
                     editorScopeDirtyRef.current = true;
                   }
                 } else {
+                  const nothingNotice = getNothingToClearNotice(actionName, actionRes, target.name);
+                  if (nothingNotice) {
+                    reporter?.setItemStatus(
+                      confirmId,
+                      "skipped",
+                      nothingNotice.shortReason
+                    );
+                    continue;
+                  }
                   failedTargets += 1;
                   failedFieldWrites += 1;
                   if (actionRes.error) lastErrorMsg = actionRes.error;
@@ -7325,28 +7401,32 @@ export default function App() {
             undefined,
             { canonical: true }
           );
-          if (!res.ok && isNothingToClearResponse(action, res)) {
-            pushToast(
-              "Không có bất mãn để xóa",
-              `${player.name}: FM27 xác nhận cầu thủ không bất mãn, nên không cần xử lý.`,
-              "info"
-            );
-            void refreshClubAudit(true);
-            return;
+          if (!res.ok) {
+            const nothingNotice = getNothingToClearNotice(action, res, player.name);
+            if (nothingNotice) {
+              pushToast(nothingNotice.title, nothingNotice.detail, "info");
+              void refreshClubAudit(true);
+              return;
+            }
+            throw new Error(res.error || "Action failed");
           }
-          if (!res.ok) throw new Error(res.error || "Action failed");
+
+          const cleanLabel = label.replace(/^Đã\s+/i, "").trim();
+          const doneLabel = cleanLabel
+            ? `Đã ${cleanLabel.charAt(0).toLowerCase()}${cleanLabel.slice(1)}`
+            : label;
 
           await appendActionLog({
             idPrefix: "act",
             action,
-            label,
+            label: cleanLabel || label,
             target: "ref",
             entityName: player.name || player.refKey,
             entityUid: player.uid > 0 ? player.uid : undefined,
           });
 
           bumpCompareCache();
-          pushToast(label, player.name, "success");
+          pushToast(doneLabel, player.name, "success");
 
           // Wait briefly for FM27 C++ to propagate injury/ban/morale state before reading back
           await new Promise((resolve) => setTimeout(resolve, 320));
@@ -7434,7 +7514,7 @@ export default function App() {
       if (action === "heal_injury") {
         await runPlayerDirectAction(
           "PlayerRemoveAllInjuries",
-          "Đã chữa chấn thương",
+          "Chữa chấn thương",
           targetPlayer
         );
         return;
@@ -7442,7 +7522,7 @@ export default function App() {
       if (action === "remove_ban") {
         await runPlayerDirectAction(
           "PlayerRemoveAllBans",
-          "Đã gỡ án treo giò",
+          "Gỡ án treo giò",
           targetPlayer
         );
         return;
@@ -7450,7 +7530,7 @@ export default function App() {
       if (action === "clear_unhappiness") {
         await runPlayerDirectAction(
           "PlayerRemoveAllUnhappiness",
-          "Đã xóa bất mãn",
+          "Xóa bất mãn",
           targetPlayer
         );
         return;

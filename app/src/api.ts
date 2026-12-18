@@ -1275,6 +1275,7 @@ export const bridgeApi = {
     sections?: string;
     keepTeam?: boolean;
     skipCooldown?: boolean;
+    skipUnnamedRetry?: boolean;
     shouldAbort?: () => boolean;
   }): Promise<EntityResponse> => {
     return runSerializedEntityFetch(async () => {
@@ -1324,7 +1325,7 @@ export const bridgeApi = {
       if (raw.error) throw new Error(raw.error);
 
       let hydrated = hydrateUnnamedEntityFields(raw);
-      const retryDelays = [4200, 5200];
+      const retryDelays = params.skipUnnamedRetry ? [] : [4200, 5200];
       for (const delayMs of retryDelays) {
         const totalFields = Array.isArray(hydrated.raw.fields)
           ? hydrated.raw.fields.length

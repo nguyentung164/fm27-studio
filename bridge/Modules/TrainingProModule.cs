@@ -835,7 +835,7 @@ namespace FM27StudioBridge
                     };
 
                     var teamProps = new List<string>(TrainingProHelper.TeamRootProps);
-                    BindObjPropsWithContext(teamRef, teamProps, 550, false, mgrRef, teamRef, clubRef, (teamVals, teamScope) =>
+                    BindObjPropsWithContext(teamRef, teamProps, 1000, false, mgrRef, teamRef, clubRef, (teamVals, teamScope) =>
                     {
                         try
                         {
@@ -877,6 +877,22 @@ namespace FM27StudioBridge
                                             });
                                         return;
                                     }
+                                    ResolveTeamPlayersListThen(teamRef, clubRef, directList =>
+                                    {
+                                        if (directList != null && directList.Count > 0)
+                                        {
+                                            TrainingProReadSquad(directList, mgrRef, teamRef, clubRef,
+                                                (records, hits) =>
+                                                {
+                                                    playerRecords = records;
+                                                    if (hits > 0) Interlocked.Add(ref ramHits, hits);
+                                                    onSubDone();
+                                                });
+                                            return;
+                                        }
+                                        onSubDone();
+                                    });
+                                    return;
                                 }
                                 onSubDone();
                             });

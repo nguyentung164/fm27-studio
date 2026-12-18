@@ -13,6 +13,111 @@ using SI.Interop;
 
 namespace FM27StudioBridge
 {
+    internal static class ActiveBanHelper
+    {
+        public struct ActiveBanEntry
+        {
+            public bool IsActive;
+            public long Duration;
+            public long ExplicitRemaining;
+            public string DurationText;
+            public string ScopeKey;
+        }
+
+        /// <summary>
+        /// Parses remaining ban matches for an ACTIVE ban entry.
+        /// Recognizes parenthesized remaining counts such as "2 trận (còn 1)", "2 matches (1 remaining)", "3 games (2 left)".
+        /// Falls back to explicit remaining -> duration -> leading number in durationText -> 1 (minimum for an active ban).
+        /// </summary>
+        public static long ParseRemainingMatches(long explicitRemaining, long fallbackDuration, string durationText)
+        {
+            if (explicitRemaining > 0) return explicitRemaining;
+
+            string s = DynamicValueHelper.SanitizeText(durationText);
+            if (!string.IsNullOrWhiteSpace(s))
+            {
+                int openParen = s.IndexOf('(');
+                int closeParen = openParen >= 0 ? s.IndexOf(')', openParen + 1) : -1;
+                if (openParen >= 0 && closeParen > openParen + 1)
+                {
+                    string inner = s.Substring(openParen + 1, closeParen - openParen - 1).Trim();
+                    string lowerInner = inner.ToLowerInvariant();
+                    if (lowerInner.Contains("còn") || lowerInner.Contains("remain") || lowerInner.Contains("left"))
+                    {
+                        long innerNum = ExtractFirstPositiveInt(inner);
+                        if (innerNum > 0) return innerNum;
+                    }
+                }
+            }
+
+            if (fallbackDuration > 0) return fallbackDuration;
+
+            if (!string.IsNullOrWhiteSpace(s))
+            {
+                long firstNum = ExtractFirstPositiveInt(s);
+                if (firstNum > 0) return firstNum;
+            }
+
+            return 1;
+        }
+
+        private static long ExtractFirstPositiveInt(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return 0;
+            long val = 0;
+            bool inNum = false;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                if (c >= '0' && c <= '9')
+                {
+                    inNum = true;
+                    val = val * 10 + (c - '0');
+                    if (val > 999) return 999;
+                }
+                else if (inNum)
+                {
+                    break;
+                }
+            }
+            return val;
+        }
+
+        /// <summary>
+        /// Computes total active remaining suspension matches across all competition ban entries.
+        /// Entries with IsActive == false (e.g. yellow-card progress or historical season bans) are strictly ignored.
+        /// Duplicate entries for the same competition scope take the maximum remaining matches.
+        /// </summary>
+        public static long ComputeActiveBanMatches(IEnumerable<ActiveBanEntry> entries)
+        {
+            if (entries == null) return 0;
+
+            var byScope = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+            long unscopedTotal = 0;
+
+            foreach (var entry in entries)
+            {
+                if (!entry.IsActive) continue;
+                long remaining = ParseRemainingMatches(entry.ExplicitRemaining, entry.Duration, entry.DurationText);
+                if (remaining <= 0) remaining = 1;
+
+                string scope = (entry.ScopeKey ?? "").Trim();
+                if (scope.Length == 0)
+                {
+                    unscopedTotal += remaining;
+                }
+                else if (!byScope.TryGetValue(scope, out long prev) || remaining > prev)
+                {
+                    byScope[scope] = remaining;
+                }
+            }
+
+            long total = unscopedTotal;
+            foreach (var kv in byScope) total += kv.Value;
+            return total;
+        }
+    }
+
     internal static class ClubAuditHelper
     {
         public const int MaxAuditPlayers = 45;
@@ -24,7 +129,7 @@ namespace FM27StudioBridge
             "PlayerCurrentAbility", "PlayerPotentialAbility",
             "Condition", "Sharpness", "Fatigue",
             "Morale", "MoraleString",
-            "IsInjured", "CurrentInjury", "SuspensionsCount", "InjuryProneness",
+            "IsInjured", "CurrentInjury", "BansOverview", "BanOverviewDefault", "InjuryProneness",
             "ContextContractWeeklyWage", "TransferValueRange", "FullContract",
             "HierarchyOverallHappinessLevel", "HappinessNegativesCount", "IsUnhappy"
         };
@@ -219,18 +324,18 @@ namespace FM27StudioBridge
             "PlayerCurrentAbility", "PlayerPotentialAbility",
             "Condition", "Sharpness", "Fatigue",
             "Morale", "MoraleString",
-            "IsInjured", "CurrentInjury", "SuspensionsCount",
+            "IsInjured", "CurrentInjury", "BansOverview", "BanOverviewDefault",
             "AttributeComposure", "AttributeBravery", "AttributeConcentration", "AttributeAnticipation",
             "AttributePace", "AttributeAcceleration", "AttributeFinishing",
             "ImportantMatches", "Consistency", "Dirtiness", "InjuryProneness"
         };
 
-        // [v6.3.2] 11 Native metadata props when RAM Turbo reads all 17 numeric scalars & attributes
+        // [v7.3.3] 12 Native metadata props (uses active BansOverview/BanOverviewDefault instead of historical SuspensionsCount)
         public static readonly string[] OppositionPlayerLiteMetaProps = new[]
         {
             "UniqueId", "Name", "NameSortOrder", "Age",
             "PositionCombinedString", "NaturalPositionShortString", "IsGoalkeeper",
-            "MoraleString", "IsInjured", "CurrentInjury", "SuspensionsCount"
+            "MoraleString", "IsInjured", "CurrentInjury", "BansOverview", "BanOverviewDefault"
         };
 
         public static int ClampAttr(long? raw)
@@ -294,7 +399,7 @@ namespace FM27StudioBridge
 
                         bool isManagedClub = string.IsNullOrWhiteSpace(clubRefKey);
                         var clubProps = new List<string> { "Name", "UniqueId", "MainTeam", "Teams" };
-                        BindObjPropsWithContext(clubRef, clubProps, 500, false, _cachedMgrRef, _cachedTeamRef, clubRef, (cVals, _) =>
+                        BindObjPropsWithContext(clubRef, clubProps, 900, false, _cachedMgrRef, _cachedTeamRef, clubRef, (cVals, _) =>
                         {
                             try
                             {
@@ -314,11 +419,10 @@ namespace FM27StudioBridge
                                     return;
                                 }
 
-                                BindObjPropsWithContext(teamRef, new List<string> { "Players" }, 550, false, _cachedMgrRef, teamRef, clubRef, (tVals, __) =>
+                                ResolveTeamPlayersListThen(teamRef, clubRef, list =>
                                 {
                                     try
                                     {
-                                        var list = tVals.GetValueOrDefault("Players")?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>();
                                         int rawCount = list != null ? list.Count : 0;
                                         int count = ClubAuditHelper.ClampPlayerCount(rawCount);
                                         if (count == 0)
@@ -328,32 +432,24 @@ namespace FM27StudioBridge
                                         }
 
                                         var items = new string[count];
-                                        int rem = count;
                                         var pProps = new List<string>(ClubAuditHelper.AuditPlayerProps);
                                         var cProps = new List<string>(ClubAuditHelper.AuditContractProps);
 
-                                        Action finishAuditIfDone = () =>
-                                        {
-                                            if (Interlocked.Decrement(ref rem) == 0)
+                                        BoundedAsyncWindow.Run(
+                                            count,
+                                            BoundedAsyncWindow.DefaultBindWindow,
+                                            (idx, finishAuditIfDone) =>
                                             {
-                                                var valid = items.Where(x => x != null).ToList();
-                                                onDone($"{{\"ok\":true,\"clubName\":{MiniJson.Esc(clubName)},\"gameDate\":{MiniJson.Esc(gameDate ?? "")},\"count\":{MiniJson.Num(valid.Count)},\"players\":[{string.Join(",", valid)}]}}");
-                                            }
-                                        };
+                                                InteropReference pref = null;
+                                                try { pref = list[idx]?.Get()?.TryCast<InteropReference>(); } catch { }
+                                                if (pref == null)
+                                                {
+                                                    finishAuditIfDone();
+                                                    return;
+                                                }
+                                                CaptureSaveGuid(pref);
 
-                                        for (int i = 0; i < count; i++)
-                                        {
-                                            int idx = i;
-                                            InteropReference pref = null;
-                                            try { pref = list[i]?.Get()?.TryCast<InteropReference>(); } catch { }
-                                            if (pref == null)
-                                            {
-                                                finishAuditIfDone();
-                                                continue;
-                                            }
-                                            CaptureSaveGuid(pref);
-
-                                            BindObjPropsWithContext(pref, pProps, 550, false, _cachedMgrRef, teamRef, clubRef, (vals, ___) =>
+                                                BindObjPropsWithContext(pref, pProps, 750, false, _cachedMgrRef, teamRef, clubRef, (vals, ___) =>
                                             {
                                                 try
                                                 {
@@ -379,7 +475,7 @@ namespace FM27StudioBridge
                                                     string moraleText = TvToStrOrDyn(vals.GetValueOrDefault("MoraleString"));
                                                     if (string.IsNullOrEmpty(moraleText)) moraleText = TvToStrOrDyn(vals.GetValueOrDefault("Morale"));
                                                     bool isInjured = TvToBool(vals.GetValueOrDefault("IsInjured"));
-                                                    long suspensions = TvToLong(vals.GetValueOrDefault("SuspensionsCount")) ?? 0;
+                                                    long suspensions = ExtractActiveSuspensionCount(vals);
                                                     int injuryProneness = CoachingAttrHelper.ClampAttr(TvToAttrInt(vals.GetValueOrDefault("InjuryProneness")));
                                                     long wage = TvToLongOrDyn(vals.GetValueOrDefault("ContextContractWeeklyWage")) ?? 0;
 
@@ -493,7 +589,12 @@ namespace FM27StudioBridge
                                                     finishAuditIfDone();
                                                 }
                                             });
-                                        }
+                                            },
+                                            () =>
+                                            {
+                                                var valid = items.Where(x => x != null).ToList();
+                                                onDone($"{{\"ok\":true,\"clubName\":{MiniJson.Esc(clubName)},\"gameDate\":{MiniJson.Esc(gameDate ?? "")},\"count\":{MiniJson.Num(valid.Count)},\"players\":[{string.Join(",", valid)}]}}");
+                                            });
                                     }
                                     catch (Exception ex)
                                     {
@@ -691,7 +792,7 @@ namespace FM27StudioBridge
                                                     : TvToStrOrDyn(vals.GetValueOrDefault("Morale"));
                                             }
                                             bool isInjured = TvToBool(vals.GetValueOrDefault("IsInjured"));
-                                            long suspensions = TvToLong(vals.GetValueOrDefault("SuspensionsCount")) ?? 0;
+                                            long suspensions = ExtractActiveSuspensionCount(vals);
 
                                             InteropReference injuryRef = null;
                                             string syncInjText = isInjured

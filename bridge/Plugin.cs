@@ -23,10 +23,10 @@ using UnityEngine;
 
 namespace FM27StudioBridge
 {
-    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "7.3.2")]
+    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "7.3.3")]
     public class Plugin : BasePlugin
     {
-        internal const string BridgeVersion = "7.3.2";
+        internal const string BridgeVersion = "7.3.3";
         internal static readonly string[] BridgeCapabilities = new[]
         {
             "date", "color", "dynamic_ref", "batch_set", "reactive_readback",
@@ -1419,6 +1419,110 @@ namespace FM27StudioBridge
             return "";
         }
 
+        /// <summary>
+        /// Reads genuinely ACTIVE suspension matches from FM27's BansOverview / BanOverviewDefault DynamicReference(s).
+        /// Unlike SuspensionsCount (which tracks historical season suspensions already served), BanIsActive (QFaR)
+        /// matches FM27's own PlayerRemoveAllBans / TeamRemoveAllBans eligibility 1-to-1.
+        /// </summary>
+        private long ExtractActiveSuspensionCount(Dictionary<string, TypedValue> vals)
+        {
+            if (vals == null) return 0;
+
+            uint isActiveId = GetCachedPropertyId("BanIsActive");
+            if (isActiveId == 0) isActiveId = 0x51466152u; // QFaR
+            uint durationId = GetCachedPropertyId("BanDuration");
+            if (durationId == 0) durationId = 0x6E454C68u; // nELh
+            uint durationStrId = GetCachedPropertyId("BanDurationString");
+            if (durationStrId == 0) durationStrId = 0x42647553u; // BduS
+            uint remMatchesId = GetCachedPropertyId("ActiveBanMatchesRemaining");
+            if (remMatchesId == 0) remMatchesId = 0x704D6A77u; // pMjw
+            uint scopeStrId = GetCachedPropertyId("BanScopeString");
+            if (scopeStrId == 0) scopeStrId = 0x4F6D4376u; // OmCv
+            uint scopeId = GetCachedPropertyId("BanScope");
+            if (scopeId == 0) scopeId = 0x704D6A7Cu; // pMj|
+
+            var entries = new List<ActiveBanHelper.ActiveBanEntry>(4);
+
+            Action<DynamicReference> collectDyn = dyn =>
+            {
+                if (dyn == null) return;
+                try
+                {
+                    bool isActive = false;
+                    if (dyn.TryGetValue(isActiveId, out var activeTv) && activeTv != null && !activeTv.IsNull)
+                        isActive = TvToBool(activeTv);
+                    if (!isActive) return;
+
+                    long duration = 0;
+                    if (dyn.TryGetValue(durationId, out var durTv) && durTv != null && !durTv.IsNull)
+                        duration = TvToLongOrDyn(durTv) ?? 0;
+
+                    long explicitRem = 0;
+                    if (dyn.TryGetValue(remMatchesId, out var remTv) && remTv != null && !remTv.IsNull)
+                        explicitRem = TvToLongOrDyn(remTv) ?? 0;
+
+                    string durText = "";
+                    if (dyn.TryGetValue(durationStrId, out var durStrTv) && durStrTv != null && !durStrTv.IsNull)
+                        durText = TvToStrOrDyn(durStrTv) ?? "";
+
+                    string scopeKey = "";
+                    if (dyn.TryGetValue(scopeStrId, out var scopeStrTv) && scopeStrTv != null && !scopeStrTv.IsNull)
+                        scopeKey = TvToStrOrDyn(scopeStrTv) ?? "";
+                    if (string.IsNullOrWhiteSpace(scopeKey) && dyn.TryGetValue(scopeId, out var scopeNumTv) && scopeNumTv != null && !scopeNumTv.IsNull)
+                        scopeKey = TvToStrOrDyn(scopeNumTv) ?? "";
+
+                    entries.Add(new ActiveBanHelper.ActiveBanEntry
+                    {
+                        IsActive = true,
+                        Duration = duration,
+                        ExplicitRemaining = explicitRem,
+                        DurationText = durText,
+                        ScopeKey = scopeKey
+                    });
+                }
+                catch { }
+            };
+
+            try
+            {
+                var listTv = vals.GetValueOrDefault("BansOverview");
+                var list = listTv != null && !listTv.IsNull
+                    ? listTv.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>()
+                    : null;
+                if (list != null && list.Count > 0)
+                {
+                    int cap = Math.Min(list.Count, 16);
+                    for (int i = 0; i < cap; i++)
+                    {
+                        try
+                        {
+                            var dyn = list[i]?.Get()?.TryCast<DynamicReference>();
+                            if (dyn != null) collectDyn(dyn);
+                        }
+                        catch { }
+                    }
+                    return ActiveBanHelper.ComputeActiveBanMatches(entries);
+                }
+            }
+            catch { }
+
+            try
+            {
+                var defTv = vals.GetValueOrDefault("BanOverviewDefault");
+                var defDyn = defTv != null && !defTv.IsNull
+                    ? defTv.Get()?.TryCast<DynamicReference>()
+                    : null;
+                if (defDyn != null)
+                {
+                    collectDyn(defDyn);
+                    return ActiveBanHelper.ComputeActiveBanMatches(entries);
+                }
+            }
+            catch { }
+
+            return 0;
+        }
+
         private long? TvToAttrInt(TypedValue tv)
         {
             return DynamicValueHelper.SanitizeAttrNullable(TvToAttrIntRaw(tv));
@@ -2551,6 +2655,75 @@ namespace FM27StudioBridge
                     }
                 });
             }
+        }
+
+        private bool IsSameRefPointer(InteropReference a, InteropReference b)
+        {
+            if (a == null || b == null) return false;
+            if (ReferenceEquals(a, b)) return true;
+            try { return a.Pointer == b.Pointer && a.Pointer != IntPtr.Zero; } catch { return false; }
+        }
+
+        /// <summary>
+        /// Resilient Team.Players resolver immune to temporary ctx=1 SI.Bindable stalls right after heavy IGE Editor loads.
+        /// Proven live on FM27: when ctx=1 times out (1250ms -> null) immediately after EventFmxRefreshIgeProperties,
+        /// direct BindPathAsync("game.GameCurrentManager.Team.Players") returns all 28 players in ~46ms and ctx=0 in ~91ms!
+        /// </summary>
+        private void ResolveTeamPlayersListThen(
+            InteropReference teamRef,
+            InteropReference clubRef,
+            Action<Il2CppSystem.Collections.Generic.List<TypedValue>> onReady)
+        {
+            if (teamRef == null)
+            {
+                onReady?.Invoke(null);
+                return;
+            }
+
+            bool isManagedFirstTeam = IsSameRefPointer(teamRef, _cachedTeamRef);
+
+            Action tryWithContext = () =>
+            {
+                BindObjPropsWithContext(teamRef, new List<string> { "Players" }, 1400, false, _cachedMgrRef, teamRef, clubRef, (vals, _) =>
+                {
+                    Il2CppSystem.Collections.Generic.List<TypedValue> list = null;
+                    try { list = vals.GetValueOrDefault("Players")?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>(); } catch { }
+                    onReady?.Invoke(list);
+                });
+            };
+
+            Action tryDirectProp = () =>
+            {
+                BindObjProps(teamRef, new List<string> { "Players" }, 900, false, (vals, _) =>
+                {
+                    Il2CppSystem.Collections.Generic.List<TypedValue> list = null;
+                    try { list = vals.GetValueOrDefault("Players")?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>(); } catch { }
+                    if (list != null && list.Count > 0)
+                    {
+                        onReady?.Invoke(list);
+                        return;
+                    }
+                    tryWithContext();
+                });
+            };
+
+            if (isManagedFirstTeam)
+            {
+                BindPathAsync("game.GameCurrentManager.Team.Players", 700, false, (_, tv) =>
+                {
+                    Il2CppSystem.Collections.Generic.List<TypedValue> list = null;
+                    try { list = tv?.Get()?.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>(); } catch { }
+                    if (list != null && list.Count > 0)
+                    {
+                        onReady?.Invoke(list);
+                        return;
+                    }
+                    tryDirectProp();
+                });
+                return;
+            }
+
+            tryDirectProp();
         }
 
         // ==================== TeamReference Auto-Unwrap ====================

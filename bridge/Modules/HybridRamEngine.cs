@@ -346,13 +346,13 @@ namespace FM27StudioBridge
             Register(_personalitySpecs, new RamFieldSpec("loyalty", RamFieldTargetBase.PersonBase, 0x72, RamFieldEncoding.ByteDirect, 1, 20),
                 "lòng trung thành", "loyalty");
             Register(_personalitySpecs, new RamFieldSpec("pressure", RamFieldTargetBase.PersonBase, 0x73, RamFieldEncoding.ByteDirect, 1, 20),
-                "áp lực", "pressure");
+                "áp lực", "khả năng chịu áp lực", "chịu áp lực", "pressure");
             Register(_personalitySpecs, new RamFieldSpec("professionalism", RamFieldTargetBase.PersonBase, 0x74, RamFieldEncoding.ByteDirect, 1, 20),
-                "sự chuyên nghiệp", "professionalism");
+                "sự chuyên nghiệp", "chuyên nghiệp", "professionalism");
             Register(_personalitySpecs, new RamFieldSpec("sportsmanship", RamFieldTargetBase.PersonBase, 0x75, RamFieldEncoding.ByteDirect, 1, 20),
                 "tinh thần thể thao", "sportsmanship");
             Register(_personalitySpecs, new RamFieldSpec("temperament", RamFieldTargetBase.PersonBase, 0x76, RamFieldEncoding.ByteDirect, 1, 20),
-                "khí chất", "temperament");
+                "khí chất", "tính khí", "temperament");
             Register(_personalitySpecs, new RamFieldSpec("controversy", RamFieldTargetBase.PersonBase, 0x77, RamFieldEncoding.ByteDirect, 1, 20),
                 "gây tranh cãi", "controversy");
 

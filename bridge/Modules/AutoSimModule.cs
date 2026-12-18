@@ -388,7 +388,9 @@ namespace FM27StudioBridge
                     || (textLower.Contains("chấn thương") && (textLower.Contains("vật lý trị liệu") || textLower.Contains("tiêm thuốc") || textLower.Contains("chuyên gia") || textLower.Contains("căng cơ") || textLower.Contains("nghỉ")))
                     || (textLower.Contains("injur") && (textLower.Contains("physio") || textLower.Contains("specialist") || textLower.Contains("injection"))))
                     return "injury_treatment";
-                if (textLower.Contains("press conference") || textLower.Contains("họp báo") || textLower.Contains("tunnel interview") || textLower.Contains("phỏng vấn"))
+                if (textLower.Contains("press conference") || textLower.Contains("họp báo")
+                    || textLower.Contains("tunnel interview") || textLower.Contains("phỏng vấn")
+                    || textLower.Contains("cử trợ lý") || textLower.Contains("send assistant"))
                     return "press_conference";
                 if (textLower.Contains("squad number") || textLower.Contains("shirt number") || textLower.Contains("số áo"))
                     return "squad_numbers";
@@ -400,7 +402,9 @@ namespace FM27StudioBridge
                     return "cup_draw";
                 if (textLower.Contains("youth intake") || textLower.Contains("youth candidate") || textLower.Contains("lò đào tạo") || textLower.Contains("ứng viên trẻ"))
                     return "youth_intake";
-                if (textLower.Contains("transfer offer") || textLower.Contains("bid for") || textLower.Contains("đề nghị chuyển nhượng") || textLower.Contains("hỏi mua"))
+                if (textLower.Contains("transfer offer") || textLower.Contains("loan offer") || textLower.Contains("bid for")
+                    || textLower.Contains("đề nghị chuyển nhượng") || textLower.Contains("đề nghị cho mượn")
+                    || textLower.Contains("hỏi mua") || textLower.Contains("lời đề nghị"))
                     return "transfer_offer";
                 if (textLower.Contains("contract expir") || textLower.Contains("hết hạn hợp đồng") || textLower.Contains("sắp hết hợp đồng"))
                     return "contract_expiring";
@@ -636,6 +640,39 @@ namespace FM27StudioBridge
         }
 
         /// <summary>
+        /// Determines whether FM27 truly has a blocking Immediate User Required Task right now.
+        /// Proven live on FM27 (2026-11-27 Marcus Rashford injury): after EventFmxNewsResponseAction resolves a priority
+        /// news item, FM27 keeps HasTask (9RiR)=True on the last card while setting IsValid (6wOB)=False,
+        /// ContinueState="CanContinue", MustRespondGrouping=0, HumanPortalNextPriorityMessage=null, and Actions=[].
+        /// </summary>
+        public static bool ComputeEffectiveHasImmediateTask(
+            bool rawHasTask,
+            bool? taskIsValid,
+            string continueState,
+            int mustRespondGrouping,
+            bool hasPriorityMessage,
+            bool newsHasResponded,
+            int responseButtonCount)
+        {
+            if (!rawHasTask) return false;
+            if (taskIsValid.HasValue && !taskIsValid.Value) return false;
+
+            string st = (continueState ?? "").Trim();
+            bool isNeedAction = string.Equals(st, "NeedAction", StringComparison.OrdinalIgnoreCase);
+
+            if (newsHasResponded && responseButtonCount <= 0 && !isNeedAction)
+                return false;
+
+            if (string.Equals(st, "CanContinue", StringComparison.OrdinalIgnoreCase)
+                && mustRespondGrouping <= 0
+                && !hasPriorityMessage
+                && responseButtonCount <= 0)
+                return false;
+
+            return true;
+        }
+
+        /// <summary>
         /// Selects the best matching native FM27 Injury Treatment response button index according to policy
         /// ("physio" | "specialist" | "injection" | "pause"). Never selects an injection unless policy == "injection".
         /// </summary>
@@ -682,6 +719,171 @@ namespace FM27StudioBridge
                     if (specialistIdx >= 0) return specialistIdx;
                     return safeFallbackIdx;
             }
+        }
+
+        /// <summary>
+        /// Selects the matching native FM27 Priority News response button for Press Conference / Tunnel Interview invitations
+        /// (e.g. "Cử trợ lý" / "Send Assistant" / "Từ chối" / "Decline"). Never clicks "Tham dự" / "Attend".
+        /// </summary>
+        public static int SelectPressConferenceButtonIndex(IReadOnlyList<string> buttonTexts, string policy)
+        {
+            string pol = NormalizeChoice(policy, "assistant", "assistant", "no_comment", "early_exit", "pause");
+            if (pol == "pause" || buttonTexts == null || buttonTexts.Count == 0)
+                return -1;
+
+            int assistantIdx = -1;
+            int declineIdx = -1;
+
+            for (int i = 0; i < buttonTexts.Count; i++)
+            {
+                string t = (buttonTexts[i] ?? "").Trim().ToLowerInvariant();
+                if (string.IsNullOrEmpty(t)) continue;
+
+                bool isAssistant = t.Contains("cử trợ lý") || t.Contains("gửi trợ lý") || t.Contains("trợ lý")
+                    || t.Contains("send assistant") || t.Contains("assistant") || t.Contains("delegate")
+                    || t.Contains("ủy quyền") || t.Contains("uỷ quyền") || t.Contains("hand over");
+                bool isDecline = t.Contains("từ chối") || t.Contains("không tham dự") || t.Contains("bỏ qua")
+                    || t.Contains("decline") || t.Contains("refuse") || t.Contains("skip")
+                    || t.Contains("storm out") || t.Contains("rời sớm") || t.Contains("rời khỏi")
+                    || t.Contains("no comment") || t.Contains("miễn bình luận");
+                bool isAttend = (t.Contains("tham dự") && !t.Contains("không tham dự"))
+                    || (t.Contains("attend") && !t.Contains("assistant"))
+                    || t.Contains("take press") || t.Contains("tự trả lời");
+
+                if (isAssistant && !isAttend && assistantIdx < 0) assistantIdx = i;
+                if (isDecline && !isAttend && declineIdx < 0) declineIdx = i;
+            }
+
+            if (pol == "assistant")
+            {
+                if (assistantIdx >= 0) return assistantIdx;
+                return declineIdx;
+            }
+
+            // no_comment / early_exit on an invitation news item: prefer decline/skip, fallback to assistant so it never enters the room
+            if (declineIdx >= 0) return declineIdx;
+            return assistantIdx;
+        }
+
+        /// <summary>
+        /// Selects the matching Priority News response button for transfer / loan offers ("reject_all" | "delay_week").
+        /// Strictly excludes any accept/agree button.
+        /// </summary>
+        public static int SelectTransferOfferButtonIndex(IReadOnlyList<string> buttonTexts, string policy)
+        {
+            string pol = NormalizeChoice(policy, "pause", "pause", "delay_week", "reject_all");
+            if (pol == "pause" || buttonTexts == null || buttonTexts.Count == 0)
+                return -1;
+
+            int rejectIdx = -1;
+            int delayIdx = -1;
+
+            for (int i = 0; i < buttonTexts.Count; i++)
+            {
+                string t = (buttonTexts[i] ?? "").Trim().ToLowerInvariant();
+                if (string.IsNullOrEmpty(t)) continue;
+
+                bool isAccept = t.Contains("chấp nhận") || t.Contains("accept") || t.Contains("đồng ý") || t.Contains("agree");
+                if (isAccept) continue;
+
+                bool isDelay = t.Contains("hoãn") || t.Contains("delay") || t.Contains("trì hoãn")
+                    || t.Contains("1 tuần") || t.Contains("one week") || t.Contains("a week");
+                bool isReject = t.Contains("từ chối") || t.Contains("reject") || t.Contains("hủy") || t.Contains("cancel") || t.Contains("walk away");
+
+                if (isDelay && delayIdx < 0) delayIdx = i;
+                if (isReject && rejectIdx < 0) rejectIdx = i;
+            }
+
+            return pol == "delay_week" ? delayIdx : rejectIdx;
+        }
+
+        /// <summary>
+        /// Selects the matching Priority News response button for expiring contract reminders ("dof_negotiate" | "ignore").
+        /// </summary>
+        public static int SelectContractExpiringButtonIndex(IReadOnlyList<string> buttonTexts, string policy)
+        {
+            string pol = NormalizeChoice(policy, "ignore", "ignore", "dof_negotiate", "pause");
+            if (pol == "pause" || buttonTexts == null || buttonTexts.Count == 0)
+                return -1;
+
+            int dofIdx = -1;
+            int ignoreIdx = -1;
+
+            for (int i = 0; i < buttonTexts.Count; i++)
+            {
+                string t = (buttonTexts[i] ?? "").Trim().ToLowerInvariant();
+                if (string.IsNullOrEmpty(t)) continue;
+
+                bool isDof = t.Contains("giám đốc thể thao") || t.Contains("director of football")
+                    || t.Contains("dof") || t.Contains("technical director") || t.Contains("giao việc") || t.Contains("delegate");
+                bool isIgnore = t.Contains("bỏ qua") || t.Contains("ignore") || t.Contains("không làm gì")
+                    || t.Contains("để sau") || t.Contains("dismiss") || t.Contains("xác nhận") || t.Contains("acknowledge");
+
+                if (isDof && dofIdx < 0) dofIdx = i;
+                if (isIgnore && ignoreIdx < 0) ignoreIdx = i;
+            }
+
+            return pol == "dof_negotiate" ? dofIdx : ignoreIdx;
+        }
+
+        /// <summary>
+        /// Selects the matching Priority News response button for Backroom Advice items ("apply_all" | "acknowledge" | "ignore").
+        /// </summary>
+        public static int SelectAdviceButtonIndex(IReadOnlyList<string> buttonTexts, string policy)
+        {
+            string pol = NormalizeChoice(policy, "acknowledge", "apply_all", "acknowledge", "ignore");
+            if (buttonTexts == null || buttonTexts.Count == 0)
+                return -1;
+
+            int applyIdx = -1;
+            int ackIdx = -1;
+            int ignoreIdx = -1;
+
+            for (int i = 0; i < buttonTexts.Count; i++)
+            {
+                string t = (buttonTexts[i] ?? "").Trim().ToLowerInvariant();
+                if (string.IsNullOrEmpty(t)) continue;
+
+                bool isApply = t.Contains("áp dụng tất cả") || t.Contains("áp dụng hết") || t.Contains("apply all")
+                    || t.Contains("chấp nhận tất cả") || t.Contains("accept all");
+                bool isIgnore = t.Contains("bỏ qua") || t.Contains("ignore") || t.Contains("từ chối") || t.Contains("dismiss");
+                bool isAck = t.Contains("xác nhận") || t.Contains("acknowledge") || t.Contains("đã hiểu") || t.Contains("confirm");
+
+                if (isApply && applyIdx < 0) applyIdx = i;
+                if (isAck && ackIdx < 0) ackIdx = i;
+                if (isIgnore && ignoreIdx < 0) ignoreIdx = i;
+            }
+
+            if (pol == "apply_all") return applyIdx >= 0 ? applyIdx : ackIdx;
+            if (pol == "ignore") return ignoreIdx >= 0 ? ignoreIdx : ackIdx;
+            return ackIdx >= 0 ? ackIdx : ignoreIdx;
+        }
+
+        /// <summary>
+        /// Selects the matching Priority News response button for Captain / Vice-Captain selection ("quick_pick").
+        /// </summary>
+        public static int SelectCaptainButtonIndex(IReadOnlyList<string> buttonTexts, string policy)
+        {
+            string pol = NormalizeChoice(policy, "quick_pick", "quick_pick", "pause");
+            if (pol == "pause" || buttonTexts == null || buttonTexts.Count == 0)
+                return -1;
+
+            int quickIdx = -1;
+            int confirmIdx = -1;
+
+            for (int i = 0; i < buttonTexts.Count; i++)
+            {
+                string t = (buttonTexts[i] ?? "").Trim().ToLowerInvariant();
+                if (string.IsNullOrEmpty(t)) continue;
+
+                bool isQuick = t.Contains("chọn nhanh") || t.Contains("quick pick") || t.Contains("trợ lý") || t.Contains("assistant") || t.Contains("tự động");
+                bool isConfirm = t.Contains("xác nhận") || t.Contains("confirm");
+
+                if (isQuick && quickIdx < 0) quickIdx = i;
+                if (isConfirm && confirmIdx < 0) confirmIdx = i;
+            }
+
+            return quickIdx >= 0 ? quickIdx : confirmIdx;
         }
 
         public static string BuildConfigJson(AutoSimConfig c)
@@ -1235,20 +1437,38 @@ namespace FM27StudioBridge
                 InteropReference agendaNewsRef = null;
                 InteropReference priorityNewsRef = null;
                 InteropReference selectedNewsRef = null;
+                bool rawImmHasTask = false;
+                bool? immTaskIsValid = null;
+                bool immNewsHasResponded = false;
 
                 Action finishStage1 = () =>
                 {
                     if (Interlocked.Decrement(ref pending) != 0) return;
 
+                    snap.HasImmediateTask = AutoSimHelper.ComputeEffectiveHasImmediateTask(
+                        rawImmHasTask,
+                        immTaskIsValid,
+                        snap.ContinueState,
+                        snap.MustRespondGrouping,
+                        priorityNewsRef != null,
+                        false,
+                        0);
+
                     bool needActionNow = snap.HasImmediateTask
                         || string.Equals(snap.ContinueState, "NeedAction", StringComparison.OrdinalIgnoreCase)
                         || snap.MustRespondGrouping > 0;
-                    if (immNewsRef == null && needActionNow)
-                        immNewsRef = priorityNewsRef ?? agendaNewsRef ?? selectedNewsRef;
-                    if (!needActionNow && immNewsRef == null)
+                    if (!needActionNow)
                     {
+                        immNewsRef = null;
+                        snap.ImmediateTaskNewsId = 0;
+                        snap.ImmediateTaskTitle = "";
+                        snap.ImmediateTaskBody = "";
                         _lastMustRespondNewsRef = null;
                         _lastMustRespondNewsButtons = null;
+                    }
+                    else if (immNewsRef == null)
+                    {
+                        immNewsRef = priorityNewsRef ?? agendaNewsRef ?? selectedNewsRef;
                     }
 
                     bool isMatchdayState = snap.HasTeamSelectionTask
@@ -1266,16 +1486,39 @@ namespace FM27StudioBridge
 
                     Action finishStage2 = () =>
                     {
+                        // Re-evaluate HasImmediateTask now that NewsHasResponded and SpeakTo.Actions button count are known
+                        snap.HasImmediateTask = AutoSimHelper.ComputeEffectiveHasImmediateTask(
+                            rawImmHasTask,
+                            immTaskIsValid,
+                            snap.ContinueState,
+                            snap.MustRespondGrouping,
+                            priorityNewsRef != null,
+                            immNewsHasResponded,
+                            snap.ImmediateTaskButtons.Count);
+                        if (!snap.HasImmediateTask
+                            && !string.Equals(snap.ContinueState, "NeedAction", StringComparison.OrdinalIgnoreCase)
+                            && snap.MustRespondGrouping <= 0)
+                        {
+                            snap.ImmediateTaskTitle = "";
+                            snap.ImmediateTaskBody = "";
+                            snap.ImmediateTaskNewsId = 0;
+                            snap.ImmediateTaskButtons.Clear();
+                            _lastMustRespondNewsRef = null;
+                            _lastMustRespondNewsButtons = null;
+                        }
+
                         string combinedBtn = string.IsNullOrEmpty(snap.ContinueButtonText)
                             ? snap.ImmediateTaskButtonText
                             : (string.IsNullOrEmpty(snap.ImmediateTaskButtonText)
                                 ? snap.ContinueButtonText
                                 : (snap.ContinueButtonText + " " + snap.ImmediateTaskButtonText));
                         string combinedTitle = snap.ImmediateTaskTitle;
-                        if (snap.ImmediateTaskButtons.Count > 0)
+                        if (!string.IsNullOrEmpty(snap.ImmediateTaskBody) || snap.ImmediateTaskButtons.Count > 0)
                         {
-                            var bsb = new StringBuilder(combinedTitle.Length + 128);
+                            var bsb = new StringBuilder(combinedTitle.Length + snap.ImmediateTaskBody.Length + 128);
                             bsb.Append(combinedTitle);
+                            if (!string.IsNullOrEmpty(snap.ImmediateTaskBody))
+                                bsb.Append(' ').Append(snap.ImmediateTaskBody);
                             for (int bi = 0; bi < snap.ImmediateTaskButtons.Count; bi++)
                             {
                                 bsb.Append(' ').Append(snap.ImmediateTaskButtons[bi].Title);
@@ -1347,6 +1590,7 @@ namespace FM27StudioBridge
                                     snap.ImmediateTaskNewsId = TvToLong(nv.GetValueOrDefault("UniqueId")) ?? 0;
 
                                 bool hasResponded = TvToBool(nv.GetValueOrDefault("NewsHasResponded"));
+                                immNewsHasResponded = hasResponded;
                                 bool canRespond = TvToBool(nv.GetValueOrDefault("CanRespond"));
                                 speakToRef = AsLiveRef(nv.GetValueOrDefault("SpeakTo"));
                                 shouldReadButtons = speakToRef != null && (needActionNow || canRespond || !hasResponded);
@@ -1500,8 +1744,15 @@ namespace FM27StudioBridge
                         var immDyn = gv.GetValueOrDefault("ImmediateUserRequiredTask")?.Get()?.TryCast<DynamicReference>();
                         if (immDyn != null)
                         {
-                            snap.HasImmediateTask = TvToBool(ReadDynamicProp(immDyn, "HasTask", Cc("9RiR")));
+                            rawImmHasTask = TvToBool(ReadDynamicProp(immDyn, "HasTask", Cc("9RiR")));
+                            var isValidTv = ReadDynamicProp(immDyn, "IsValid", Cc("6wOB"));
+                            if (isValidTv != null && !isValidTv.IsNull)
+                                immTaskIsValid = TvToBool(isValidTv);
+                            snap.HasImmediateTask = rawImmHasTask && (!immTaskIsValid.HasValue || immTaskIsValid.Value);
                             snap.ImmediateTaskButtonText = MiniJson.CleanRichText(TvToStr(ReadDynamicProp(immDyn, "ContinueButtonMainString", Cc("5yYr"))));
+                            long? immGrp = TvToLong(ReadDynamicProp(immDyn, "ContinueButtonMustRespondGrouping", Cc("6Lep")));
+                            if (immGrp.HasValue && immGrp.Value > 0 && snap.MustRespondGrouping == 0)
+                                snap.MustRespondGrouping = (int)immGrp.Value;
                             snap.ImmediateTaskNewsId = TvToLong(ReadDynamicProp(immDyn, "NewsItemId", Cc("LiNI"))) ?? 0;
                             snap.ImmediateTaskNewsAction = TvToLong(ReadDynamicProp(immDyn, "NewsAction", Cc("7uRG"))) ?? 0;
                             var uiRec = AsLiveRef(ReadDynamicProp(immDyn, "UIRecordID", Cc("110 ")));
@@ -3464,6 +3715,57 @@ namespace FM27StudioBridge
             });
         }
 
+        private void EnsurePriorityNewsButtonsThen(Action<InteropReference, List<NewsResponseButton>> onReady)
+        {
+            if (_lastMustRespondNewsRef != null && _lastMustRespondNewsButtons != null && _lastMustRespondNewsButtons.Count > 0)
+            {
+                onReady(_lastMustRespondNewsRef, _lastMustRespondNewsButtons);
+                return;
+            }
+
+            ReadFreshPriorityNewsButtons((freshRef, freshBtns) =>
+            {
+                onReady(freshRef ?? _lastMustRespondNewsRef, freshBtns ?? _lastMustRespondNewsButtons);
+            });
+        }
+
+        /// <summary>
+        /// Attempts to resolve the active Must-Respond Priority News item by selecting and clicking one of its native
+        /// SpeakTo.Actions buttons via EventFmxNewsResponseAction (27). Calls onNotMatched if no matching button exists.
+        /// </summary>
+        private void TryRespondPriorityNewsBySelector(
+            Func<IReadOnlyList<string>, int> selector,
+            Action<string> onResponded,
+            Action<string> onFailed,
+            Action onNotMatched)
+        {
+            EnsurePriorityNewsButtonsThen((nRef, btns) =>
+            {
+                if (nRef == null || btns == null || btns.Count == 0)
+                {
+                    onNotMatched();
+                    return;
+                }
+
+                var texts = new List<string>(btns.Count);
+                for (int i = 0; i < btns.Count; i++)
+                    texts.Add((btns[i].Title ?? "") + " " + (btns[i].SubTitle ?? ""));
+
+                int chosen = selector(texts);
+                if (chosen < 0 || chosen >= btns.Count)
+                {
+                    onNotMatched();
+                    return;
+                }
+
+                ExecuteNewsResponseCore(nRef, btns[chosen], (ok, title, errMsg) =>
+                {
+                    if (ok) onResponded(title);
+                    else onFailed(errMsg ?? "Không gửi được phản hồi tin nhắn.");
+                });
+            });
+        }
+
         // ==================== POST /api/sim/resolve-task ====================
         private void ResolveSimTaskCore(string taskKind, string policyOverride, AutoSimConfig cfg, string continueState, Action<bool, string, string> onDone)
         {
@@ -3480,63 +3782,36 @@ namespace FM27StudioBridge
                     string pol = !string.IsNullOrEmpty(policyOverride) ? policyOverride : cfg.InjuryTreatmentPolicy;
                     if (pol == "pause") { onDone(false, "pause_requested", "Chính sách Xử lý chấn thương đang đặt Tạm dừng."); return; }
 
-                    Action<InteropReference, List<NewsResponseButton>> applyInjuryChoice = (nRef, btns) =>
-                    {
-                        if (nRef == null || btns == null || btns.Count == 0)
-                        {
-                            onDone(false, "no_injury_buttons", "Không tìm thấy nút xử lý chấn thương trong tin nhắn hiện tại.");
-                            return;
-                        }
-                        var texts = new List<string>(btns.Count);
-                        for (int i = 0; i < btns.Count; i++)
-                            texts.Add(btns[i].Title + " " + btns[i].SubTitle);
-                        int chosen = AutoSimHelper.SelectInjuryTreatmentButtonIndex(texts, pol);
-                        if (chosen < 0 || chosen >= btns.Count)
-                        {
-                            onDone(false, "no_matching_injury_option", $"Không tìm thấy phương án điều trị phù hợp ({pol}).");
-                            return;
-                        }
-                        ExecuteNewsResponseCore(nRef, btns[chosen], (ok, title, errMsg) =>
-                        {
-                            if (ok) onDone(true, $"Xử lý chấn thương ({pol}): {title}", null);
-                            else onDone(false, "injury_respond_failed", errMsg ?? "Không gửi được phản hồi chấn thương.");
-                        });
-                    };
-
-                    if (_lastMustRespondNewsRef != null && _lastMustRespondNewsButtons != null && _lastMustRespondNewsButtons.Count > 0)
-                    {
-                        applyInjuryChoice(_lastMustRespondNewsRef, _lastMustRespondNewsButtons);
-                    }
-                    else
-                    {
-                        CaptureLiveSimSnapshot(false, (snapNow, _) =>
-                        {
-                            var snapBtns = snapNow?.ImmediateTaskButtons;
-                            if (_lastMustRespondNewsRef != null && snapBtns != null && snapBtns.Count > 0)
-                            {
-                                applyInjuryChoice(_lastMustRespondNewsRef, snapBtns);
-                                return;
-                            }
-                            ReadFreshPriorityNewsButtons((freshRef, freshBtns) =>
-                            {
-                                applyInjuryChoice(freshRef ?? _lastMustRespondNewsRef, freshBtns ?? _lastMustRespondNewsButtons);
-                            });
-                        });
-                    }
+                    TryRespondPriorityNewsBySelector(
+                        texts => AutoSimHelper.SelectInjuryTreatmentButtonIndex(texts, pol),
+                        title => onDone(true, $"Xử lý chấn thương ({pol}): {title}", null),
+                        errMsg => onDone(false, "injury_respond_failed", errMsg),
+                        () => onDone(false, "no_matching_injury_option", $"Không tìm thấy phương án điều trị phù hợp ({pol})."));
                     return;
                 }
                 case "press_conference":
                 {
                     string pol = !string.IsNullOrEmpty(policyOverride) ? policyOverride : cfg.PressPolicy;
                     if (pol == "pause") { onDone(false, "pause_requested", "Chính sách Họp báo đang đặt Tạm dừng."); return; }
-                    var ev = pol == "no_comment" ? InteropEventIDs.EventFmxPressConferenceNoComment
-                        : pol == "early_exit" ? InteropEventIDs.EventFmxPressConferenceEarlyExit
-                        : InteropEventIDs.EventFmxPressConferenceSendAssistant;
-                    ResolveSubRefAndSendEvent(_cachedMgrRef ?? gameRef, new[] { "PressConferenceEditSession" }, ev, TypedValue.Null, "press_resolve", resp =>
-                    {
-                        if (ResponseJsonIsOk(resp)) onDone(true, $"Họp báo ({ev})", null);
-                        else onDone(false, "press_failed", "Không tìm thấy phiên họp báo đang mở.");
-                    }, true);
+
+                    // 1) Most FM27 pre/post-match press invitations arrive as a NeedAction Priority News item with
+                    //    native SpeakTo.Actions buttons (e.g. "Cử trợ lý" / "Send Assistant"). Click the real button first!
+                    TryRespondPriorityNewsBySelector(
+                        texts => AutoSimHelper.SelectPressConferenceButtonIndex(texts, pol),
+                        title => onDone(true, $"Họp báo ({pol}): {title}", null),
+                        errMsg => onDone(false, "press_respond_failed", errMsg),
+                        () =>
+                        {
+                            // 2) Fallback ONLY when already inside an active live PressConferenceEditSession (fallbackToRoot=false so we never fake a no-op!)
+                            var ev = pol == "no_comment" ? InteropEventIDs.EventFmxPressConferenceNoComment
+                                : pol == "early_exit" ? InteropEventIDs.EventFmxPressConferenceEarlyExit
+                                : InteropEventIDs.EventFmxPressConferenceSendAssistant;
+                            ResolveSubRefAndSendEvent(_cachedMgrRef ?? gameRef, new[] { "PressConferenceEditSession" }, ev, TypedValue.Null, "press_resolve", resp =>
+                            {
+                                if (ResponseJsonIsOk(resp)) onDone(true, $"Họp báo ({ev})", null);
+                                else onDone(false, "press_failed", "Không tìm thấy nút Cử trợ lý hoặc phiên họp báo đang mở.");
+                            }, false);
+                        });
                     return;
                 }
                 case "squad_numbers":
@@ -3639,32 +3914,46 @@ namespace FM27StudioBridge
                 case "advice":
                 {
                     string pol = !string.IsNullOrEmpty(policyOverride) ? policyOverride : cfg.AdvicePolicy;
-                    if (pol == "apply_all")
-                    {
-                        try { _interop.SendEvent((uint)InteropEventIDs.EventFmxApplyAllAdvice, _cachedClubRef ?? gameRef, TypedValue.Null); } catch { }
-                        onDone(true, "Áp dụng toàn bộ Cố vấn BHL", null);
-                    }
-                    else if (pol == "acknowledge")
-                    {
-                        try { _interop.SendEvent((uint)InteropEventIDs.EventFmxAcknowledgeAllAdvice, _cachedClubRef ?? gameRef, TypedValue.Null); } catch { }
-                        onDone(true, "Xác nhận toàn bộ Cố vấn BHL", null);
-                    }
-                    else
-                    {
-                        DispatchNativeContinueCore(false, false, out _, out _);
-                        onDone(true, "Bỏ qua Cố vấn BHL", null);
-                    }
+                    TryRespondPriorityNewsBySelector(
+                        texts => AutoSimHelper.SelectAdviceButtonIndex(texts, pol),
+                        title => onDone(true, $"Cố vấn BHL ({pol}): {title}", null),
+                        errMsg => onDone(false, "advice_respond_failed", errMsg),
+                        () =>
+                        {
+                            if (pol == "apply_all")
+                            {
+                                try { _interop.SendEvent((uint)InteropEventIDs.EventFmxApplyAllAdvice, _cachedClubRef ?? gameRef, TypedValue.Null); } catch { }
+                                onDone(true, "Áp dụng toàn bộ Cố vấn BHL", null);
+                            }
+                            else if (pol == "acknowledge")
+                            {
+                                try { _interop.SendEvent((uint)InteropEventIDs.EventFmxAcknowledgeAllAdvice, _cachedClubRef ?? gameRef, TypedValue.Null); } catch { }
+                                onDone(true, "Xác nhận toàn bộ Cố vấn BHL", null);
+                            }
+                            else
+                            {
+                                DispatchNativeContinueCore(false, false, out _, out _);
+                                onDone(true, "Bỏ qua Cố vấn BHL", null);
+                            }
+                        });
                     return;
                 }
                 case "captain_selection":
                 {
                     string pol = !string.IsNullOrEmpty(policyOverride) ? policyOverride : cfg.CaptainPolicy;
                     if (pol == "pause") { onDone(false, "pause_requested", "Chính sách Đội trưởng đang đặt Tạm dừng."); return; }
-                    ResolveSubRefAndSendEvent(_cachedTeamRef ?? gameRef, new[] { "SetPieces", "SetPiece" }, InteropEventIDs.EventFmxCaptainQuickPick, TypedValue.Null, "captain_pick", resp =>
-                    {
-                        if (ResponseJsonIsOk(resp)) onDone(true, "Tự chọn Đội trưởng / Đội phó (Quick Pick)", null);
-                        else onDone(false, "captain_failed", "Không thể tự chọn Đội trưởng lúc này.");
-                    }, true);
+                    TryRespondPriorityNewsBySelector(
+                        texts => AutoSimHelper.SelectCaptainButtonIndex(texts, pol),
+                        title => onDone(true, $"Chọn Đội trưởng / Đội phó: {title}", null),
+                        errMsg => onDone(false, "captain_respond_failed", errMsg),
+                        () =>
+                        {
+                            ResolveSubRefAndSendEvent(_cachedTeamRef ?? gameRef, new[] { "SetPieces", "SetPiece" }, InteropEventIDs.EventFmxCaptainQuickPick, TypedValue.Null, "captain_pick", resp =>
+                            {
+                                if (ResponseJsonIsOk(resp)) onDone(true, "Tự chọn Đội trưởng / Đội phó (Quick Pick)", null);
+                                else onDone(false, "captain_failed", "Không thể tự chọn Đội trưởng lúc này.");
+                            }, true);
+                        });
                     return;
                 }
                 case "win_bonus":
@@ -3691,33 +3980,47 @@ namespace FM27StudioBridge
                 {
                     string pol = !string.IsNullOrEmpty(policyOverride) ? policyOverride : cfg.TransferOfferPolicy;
                     if (pol == "pause") { onDone(false, "pause_requested", "Có đề nghị chuyển nhượng mới cần bạn quyết định."); return; }
-                    var ev = pol == "delay_week" ? InteropEventIDs.EventFmxDelayForOneWeek : InteropEventIDs.EventFmxTransferCentreResponseCancelReject;
-                    ResolveSubRefAndSendEvent(_cachedClubRef ?? gameRef, new[] { "TransferRoom", "TransferActivity" }, ev, TypedValue.Null, "transfer_resp", resp =>
-                    {
-                        if (ResponseJsonIsOk(resp))
-                            onDone(true, pol == "delay_week" ? "Hoãn đề nghị chuyển nhượng 1 tuần" : "Từ chối đề nghị chuyển nhượng", null);
-                        else
-                            onDone(false, "transfer_failed", "Không thể xử lý đề nghị chuyển nhượng từ xa.");
-                    }, true);
+                    TryRespondPriorityNewsBySelector(
+                        texts => AutoSimHelper.SelectTransferOfferButtonIndex(texts, pol),
+                        title => onDone(true, $"Đề nghị chuyển nhượng ({pol}): {title}", null),
+                        errMsg => onDone(false, "transfer_respond_failed", errMsg),
+                        () =>
+                        {
+                            var ev = pol == "delay_week" ? InteropEventIDs.EventFmxDelayForOneWeek : InteropEventIDs.EventFmxTransferCentreResponseCancelReject;
+                            ResolveSubRefAndSendEvent(_cachedClubRef ?? gameRef, new[] { "TransferRoom", "TransferActivity" }, ev, TypedValue.Null, "transfer_resp", resp =>
+                            {
+                                if (ResponseJsonIsOk(resp))
+                                    onDone(true, pol == "delay_week" ? "Hoãn đề nghị chuyển nhượng 1 tuần" : "Từ chối đề nghị chuyển nhượng", null);
+                                else
+                                    onDone(false, "transfer_failed", "Không thể xử lý đề nghị chuyển nhượng từ xa.");
+                            }, false);
+                        });
                     return;
                 }
                 case "contract_expiring":
                 {
                     string pol = !string.IsNullOrEmpty(policyOverride) ? policyOverride : cfg.ExpiringContractPolicy;
                     if (pol == "pause") { onDone(false, "pause_requested", "Có cầu thủ sắp hết hợp đồng cần xử lý."); return; }
-                    if (pol == "dof_negotiate")
-                    {
-                        ResolveSubRefAndSendEvent(_cachedClubRef ?? gameRef, new[] { "ContractExpiresSoon" }, InteropEventIDs.EventFmxSetDofToNegotiateContract, TypedValue.Null, "dof_contract", resp =>
+                    TryRespondPriorityNewsBySelector(
+                        texts => AutoSimHelper.SelectContractExpiringButtonIndex(texts, pol),
+                        title => onDone(true, $"Hợp đồng sắp hết hạn ({pol}): {title}", null),
+                        errMsg => onDone(false, "contract_respond_failed", errMsg),
+                        () =>
                         {
-                            if (ResponseJsonIsOk(resp)) onDone(true, "Giao Giám đốc thể thao (DoF) gia hạn HĐ", null);
-                            else onDone(false, "dof_failed", "Không thể giao DoF gia hạn lúc này.");
-                        }, true);
-                    }
-                    else
-                    {
-                        DispatchNativeContinueCore(false, false, out _, out _);
-                        onDone(true, "Bỏ qua nhắc nhở hết hạn HĐ", null);
-                    }
+                            if (pol == "dof_negotiate")
+                            {
+                                ResolveSubRefAndSendEvent(_cachedClubRef ?? gameRef, new[] { "ContractExpiresSoon" }, InteropEventIDs.EventFmxSetDofToNegotiateContract, TypedValue.Null, "dof_contract", resp =>
+                                {
+                                    if (ResponseJsonIsOk(resp)) onDone(true, "Giao Giám đốc thể thao (DoF) gia hạn HĐ", null);
+                                    else onDone(false, "dof_failed", "Không thể giao DoF gia hạn lúc này.");
+                                }, false);
+                            }
+                            else
+                            {
+                                DispatchNativeContinueCore(false, false, out _, out _);
+                                onDone(true, "Bỏ qua nhắc nhở hết hạn HĐ", null);
+                            }
+                        });
                     return;
                 }
                 case "holiday_1day":
