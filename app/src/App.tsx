@@ -84,6 +84,8 @@ import { DashboardView } from "./components/DashboardView";
 import { TitlebarQuickSearch } from "./components/TitlebarQuickSearch";
 import { LiveAlertCenter } from "./components/LiveAlertCenter";
 import { TitlebarMenu } from "./components/TitlebarMenu";
+import { AppUpdateNotice } from "./components/AppUpdateNotice";
+import { useAppUpdater } from "./hooks/useAppUpdater";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { EntityBrowserPanel } from "./components/entity/EntityBrowserPanel";
 import { GameAvatar, ClubCrest } from "./components/GameAvatar";
@@ -983,6 +985,7 @@ export default function App() {
 
   // Interactive Dismissible Toasts (managed by useToastQueue hook)
   const { toasts, pushToast, dismissToast } = useToastQueue();
+  const appUpdater = useAppUpdater(pushToast);
 
   // Hydration barrier (prevents early writes from clobbering persisted stores)
   const hydrationResolveRef = useRef<(() => void) | null>(null);
@@ -9707,6 +9710,15 @@ export default function App() {
 
   const toastStackEl = (
     <div className="fixed bottom-5 right-5 z-50 flex flex-col-reverse gap-2 pointer-events-none">
+      {appUpdater.notice && (
+        <AppUpdateNotice
+          notice={appUpdater.notice}
+          onCheck={() => void appUpdater.checkForUpdate()}
+          onInstall={() => void appUpdater.install()}
+          onOpenReleases={() => void appUpdater.openReleases()}
+          onDismiss={appUpdater.dismiss}
+        />
+      )}
       {toasts.map((t) => {
         const ToneIcon =
           t.tone === "success"
@@ -11037,6 +11049,17 @@ export default function App() {
                     (status?.ramTurbo?.quarantineCount ?? 0) > 0
                 )}
                 onOpenDiagnostics={() => setDiagnosticsOpen(true)}
+                appUpdate={appUpdater.supported ? {
+                  version: APP_VERSION,
+                  busyLabel:
+                    appUpdater.notice?.kind === "checking"
+                      ? "Đang kiểm tra cập nhật…"
+                      : appUpdater.notice?.kind === "downloading" ||
+                          appUpdater.notice?.kind === "installing"
+                        ? "Đang cập nhật ứng dụng…"
+                        : undefined,
+                  onCheck: () => void appUpdater.checkForUpdate(),
+                } : undefined}
                 onOpenAssets={() => setAssetSettingsOpen(true)}
                 onOpenShortcuts={() => setShortcutsModalOpen((o) => !o)}
                 dark={dark}

@@ -8,6 +8,7 @@
       3. npm test + npm run build in app/
       4. cargo test in app/src-tauri/
       5. Optional: npx tauri build (NSIS bundle) in app/ when -Bundle is passed, reporting artifact paths.
+      6. Optional: -Updater signs the installer and prepares the GitHub updater manifest.
 .EXAMPLE
     pwsh -File scripts/build-release.ps1
 .EXAMPLE
@@ -18,6 +19,7 @@ param(
     [switch]$SkipFrontend,
     [switch]$SkipRust,
     [switch]$Bundle,
+    [switch]$Updater,
     [switch]$DeployBridge,
     [string]$FmRoot = "B:\_AntiDenuvo\Football Manager 27"
 )
@@ -28,6 +30,37 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $appDir = Join-Path $repoRoot "app"
 $tauriDir = Join-Path $appDir "src-tauri"
 $bridgeDir = Join-Path $repoRoot "bridge"
+$releaseDir = Join-Path (Join-Path $tauriDir "target") "release"
+$bridgeDll = Join-Path (Join-Path $bridgeDir "bin") "FM27StudioBridge.dll"
+
+if ($Updater) {
+    if (-not $Bundle) {
+        throw "Use -Bundle with -Updater to create a signed NSIS bundle."
+    }
+
+    $tauriConfig = Get-Content -Raw -LiteralPath (Join-Path $tauriDir "tauri.conf.json") | ConvertFrom-Json
+    if ([string]::IsNullOrWhiteSpace($tauriConfig.plugins.updater.pubkey)) {
+        throw "Set the updater public key in app/src-tauri/tauri.conf.json before signing releases."
+    }
+    if ($SkipBridge -and -not (Test-Path -LiteralPath $bridgeDll -PathType Leaf)) {
+        throw "Build FM27StudioBridge.dll before packaging a signed release with -SkipBridge."
+    }
+
+    $localSigningPassword = $null
+    if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
+        $signingDir = Join-Path $env:LOCALAPPDATA "FM27 Studio\release-signing"
+        $localSigningKey = Join-Path $signingDir "fm27studio.key"
+        $localPasswordFile = Join-Path $signingDir "password.xml"
+        if (-not (Test-Path -LiteralPath $localSigningKey -PathType Leaf) -or
+            -not (Test-Path -LiteralPath $localPasswordFile -PathType Leaf)) {
+            throw "Set TAURI_SIGNING_PRIVATE_KEY and its password, or provide fm27studio.key and password.xml in $signingDir."
+        }
+        $localSigningPassword = Import-Clixml -LiteralPath $localPasswordFile
+        if ($localSigningPassword -isnot [System.Security.SecureString]) {
+            throw "The local signing password must be a SecureString exported by Export-Clixml."
+        }
+    }
+}
 
 $stepResults = New-Object System.Collections.Generic.List[object]
 $totalTimer = [System.Diagnostics.Stopwatch]::StartNew()
@@ -169,23 +202,42 @@ else {
 if ($Bundle) {
     Invoke-Step -Title "Tauri Desktop Bundle (npx tauri build --bundles nsis)" -Action {
         $tempCfg = Join-Path ([System.IO.Path]::GetTempPath()) ("fm27_tauri_bundle_" + [System.Guid]::NewGuid().ToString("N").Substring(0, 8) + ".json")
+        $bundleConfig = @{ bundle = @{ active = $true } }
+        if ($Updater) { $bundleConfig.bundle.createUpdaterArtifacts = $true }
+        $tauriArgs = @("tauri", "build", "--bundles", "nsis", "--config", $tempCfg)
+        if ($Updater) { $tauriArgs += "--ci" }
+        $useLocalSigningKey = $Updater -and $null -ne $localSigningPassword
+        if ($useLocalSigningKey) {
+            $previousSigningKey = $env:TAURI_SIGNING_PRIVATE_KEY
+            $previousSigningPassword = $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+        }
         Push-Location $appDir
         try {
-            [System.IO.File]::WriteAllText($tempCfg, '{"bundle":{"active":true}}', [System.Text.UTF8Encoding]::new($false))
+            if ($useLocalSigningKey) {
+                $env:TAURI_SIGNING_PRIVATE_KEY = $localSigningKey
+                $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = [System.Net.NetworkCredential]::new("", $localSigningPassword).Password
+            }
+            [System.IO.File]::WriteAllText($tempCfg, ($bundleConfig | ConvertTo-Json -Compress), [System.Text.UTF8Encoding]::new($false))
             Write-Host "> npx tauri build --bundles nsis --config $tempCfg" -ForegroundColor Gray
-            & npx tauri build --bundles nsis --config $tempCfg
+            & npx @tauriArgs
             if ($LASTEXITCODE -ne 0) {
                 throw "Tauri bundle build failed with exit code $LASTEXITCODE."
             }
         }
         finally {
+            if ($useLocalSigningKey) {
+                $env:TAURI_SIGNING_PRIVATE_KEY = $previousSigningKey
+                $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $previousSigningPassword
+            }
             Pop-Location
             if (Test-Path $tempCfg) {
                 Remove-Item -Path $tempCfg -Force -ErrorAction SilentlyContinue
             }
         }
 
-        $builtExe = Join-Path (Join-Path (Join-Path $tauriDir "target") "release") "fm27-studio.exe"
+        if ($Updater) { return }
+
+        $builtExe = Join-Path $releaseDir "fm27-studio.exe"
         $rootExe = Join-Path $repoRoot "FM27 Studio.exe"
         $rootBak = Join-Path $repoRoot "FM27 Studio.exe.prev.bak"
         if (Test-Path $builtExe) {
@@ -206,6 +258,39 @@ else {
     Add-SkippedStep -Title "Tauri Desktop Bundle" -Reason "pass -Bundle to build release installers"
 }
 
+if ($Updater) {
+    Invoke-Step -Title "Prepare GitHub Updater Assets" -Action {
+        $version = $tauriConfig.version
+        $nsisDir = Join-Path (Join-Path $releaseDir "bundle") "nsis"
+        $sourceInstaller = Join-Path $nsisDir ("{0}_{1}_x64-setup.exe" -f $tauriConfig.productName, $version)
+        $signature = (Get-Content -Raw -LiteralPath "$sourceInstaller.sig").Trim()
+        if ([string]::IsNullOrWhiteSpace($signature)) {
+            throw "The updater signature is empty."
+        }
+
+        $installerName = "FM27.Studio_${version}_x64-setup.exe"
+        $publishDir = Join-Path $releaseDir "github-v$version"
+        $manifest = @{
+            version = $version
+            platforms = @{
+                "windows-x86_64" = @{
+                    url = "https://github.com/nguyentung164/fm27-studio/releases/download/v$version/$installerName"
+                    signature = $signature
+                }
+            }
+        }
+        New-Item -ItemType Directory -Force -Path $publishDir | Out-Null
+        Copy-Item -LiteralPath $sourceInstaller -Destination (Join-Path $publishDir $installerName) -Force
+        Copy-Item -LiteralPath $bridgeDll -Destination $publishDir -Force
+        $manifestPath = Join-Path $publishDir "latest.json"
+        [System.IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 5), [System.Text.UTF8Encoding]::new($false))
+        Write-Host "Upload these files together to GitHub Release v${version}:" -ForegroundColor Cyan
+        foreach ($name in @($installerName, "FM27StudioBridge.dll", "latest.json")) {
+            Write-Host "  $(Join-Path $publishDir $name)"
+        }
+    }
+}
+
 $totalTimer.Stop()
 
 Write-Host ""
@@ -222,11 +307,10 @@ foreach ($r in $stepResults) {
     }
 }
 
-if ($Bundle) {
+if ($Bundle -and -not $Updater) {
     Write-Host ""
     Write-Host "Release Artifacts:" -ForegroundColor Cyan
 
-    $releaseDir = Join-Path (Join-Path $tauriDir "target") "release"
     $portableExe = Join-Path $releaseDir "fm27-studio.exe"
     if (Test-Path $portableExe) {
         $sizeMb = "{0:N2} MB" -f ((Get-Item $portableExe).Length / 1MB)
@@ -249,7 +333,6 @@ if ($Bundle) {
         }
     }
 
-    $bridgeDll = Join-Path (Join-Path $bridgeDir "bin") "FM27StudioBridge.dll"
     if (Test-Path $bridgeDll) {
         $sizeKb = "{0:N1} KB" -f ((Get-Item $bridgeDll).Length / 1KB)
         Write-Host "  [Bridge DLL]   $bridgeDll ($sizeKb)" -ForegroundColor White

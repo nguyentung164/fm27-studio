@@ -4,10 +4,12 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Download,
   Gamepad2,
   Image as ImageIcon,
   Keyboard,
   LayoutGrid,
+  Loader2,
   Moon,
   Palette,
   PictureInPicture2,
@@ -38,6 +40,11 @@ export interface TitlebarMenuProps {
   onTogglePin: () => void;
   diagnosticsWarning: boolean;
   onOpenDiagnostics: () => void;
+  appUpdate?: {
+    version: string;
+    busyLabel?: string;
+    onCheck: () => void;
+  };
   onOpenAssets: () => void;
   onOpenShortcuts: () => void;
   dark: boolean;
@@ -71,6 +78,7 @@ export const TitlebarMenu: React.FC<TitlebarMenuProps> = ({
   onTogglePin,
   diagnosticsWarning,
   onOpenDiagnostics,
+  appUpdate,
   onOpenAssets,
   onOpenShortcuts,
   dark,
@@ -101,14 +109,16 @@ export const TitlebarMenu: React.FC<TitlebarMenuProps> = ({
     icon: React.ReactNode,
     label: string,
     onClick: () => void,
-    extra?: React.ReactNode
+    extra?: React.ReactNode,
+    disabled = false
   ) => (
     <button
       key={key}
       type="button"
       role="menuitem"
+      disabled={disabled}
       onClick={onClick}
-      className="w-full h-8 px-2.5 rounded-lg flex items-center gap-2.5 text-left text-[12px] ink-primary btn-ghost cursor-pointer"
+      className="w-full h-8 px-2.5 rounded-lg flex items-center gap-2.5 text-left text-[12px] ink-primary btn-ghost cursor-pointer disabled:opacity-60 disabled:cursor-wait"
     >
       <span className="w-4 flex justify-center ink-secondary shrink-0">{icon}</span>
       <span className="flex-1 truncate">{label}</span>
@@ -198,13 +208,33 @@ export const TitlebarMenu: React.FC<TitlebarMenuProps> = ({
               {item("scout", <Radar className="w-3.5 h-3.5" />, "Scout Overlay nổi trên FM27", run(onToggleScoutOverlay), scoutOverlayOpen ? state(true) : hint(`${mod}O`))}
               {item("pin", <Pin className="w-3.5 h-3.5" />, "Ghim cửa sổ trên FM27", onTogglePin, state(alwaysOnTop))}
               <div className="my-1 border-t border-[var(--border-subtle,rgba(127,127,127,0.14))]" />
-              {item(
-                "diagnostics",
-                <Activity className="w-3.5 h-3.5" />,
-                "Chẩn đoán kết nối & Bridge",
-                run(onOpenDiagnostics),
-                diagnosticsWarning ? <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" /> : undefined
-              )}
+              <div className={appUpdate ? "surface-well rounded-xl p-1" : undefined}>
+                {appUpdate && (
+                  <>
+                    <div className="flex items-center justify-between gap-2 px-2.5 pt-1 pb-0.5 text-[10px] ink-muted">
+                      <span className="font-semibold uppercase tracking-wider">Hệ thống &amp; Chẩn đoán</span>
+                      <span className="font-mono-code">v{appUpdate.version}</span>
+                    </div>
+                    {item(
+                      "app-update",
+                      appUpdate.busyLabel
+                        ? <Loader2 className="w-3.5 h-3.5 text-accent animate-spin" />
+                        : <Download className="w-3.5 h-3.5 text-accent" />,
+                      appUpdate.busyLabel ?? "Kiểm tra cập nhật",
+                      run(appUpdate.onCheck),
+                      undefined,
+                      Boolean(appUpdate.busyLabel)
+                    )}
+                  </>
+                )}
+                {item(
+                  "diagnostics",
+                  <Activity className="w-3.5 h-3.5" />,
+                  "Chẩn đoán kết nối & Bridge",
+                  run(onOpenDiagnostics),
+                  diagnosticsWarning ? <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" /> : undefined
+                )}
+              </div>
               {item("assets", <ImageIcon className="w-3.5 h-3.5" />, "Kho ảnh FM27 & Facepack", run(onOpenAssets))}
               {item("shortcuts", <Keyboard className="w-3.5 h-3.5" />, "Phím tắt", run(onOpenShortcuts), hint(isMac ? "⌘/" : "Ctrl+/"))}
               <div className="my-1 border-t border-[var(--border-subtle,rgba(127,127,127,0.14))]" />

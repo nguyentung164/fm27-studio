@@ -1,6 +1,6 @@
 [package]
 name = "fm27-studio"
-version = "7.3.4"
+version = "7.3.5"
 description = "FM27 Studio - Real-Time Editor for Football Manager 27"
 authors = ["NQT"]
 edition = "2021"
@@ -20,3 +20,7 @@ lz4_flex = "0.11"
 texture2ddecoder = "0.1"
 png = "0.17"
 unicode-normalization = "0.1"
+
+[target."cfg(windows)".dependencies]
+tauri-plugin-opener = "2"
+tauri-plugin-updater = "2.14.1"

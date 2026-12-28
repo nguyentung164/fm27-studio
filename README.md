@@ -1,4 +1,4 @@
-# FM27 Studio `v7.3.4`
+# FM27 Studio `v7.3.5`
 
 **Trợ lý toàn diện, trình chỉnh sửa thời gian thực (In-Game Editor), Genie Scout quét 127,000+ nhân sự & Trung tâm Auto-Sim** dành riêng cho **Football Manager 27** trên Windows.
 
@@ -14,7 +14,7 @@
 
 ### Bước 1: Tải 2 file của bản mới nhất
 Vào trang **[GitHub Releases mới nhất](https://github.com/nguyentung164/fm27-studio/releases/latest)**, kéo xuống phần **Assets** và tải về **2 file**:
-1. **`FM27.Studio_7.3.4_x64-setup.exe`** — Bộ cài ứng dụng FM27 Studio.
+1. **`FM27.Studio_7.3.5_x64-setup.exe`** — Bộ cài ứng dụng FM27 Studio.
 2. **`FM27StudioBridge.dll`** — File "cầu nối" giúp ứng dụng đọc & sửa dữ liệu trong game.
 
 ---
@@ -43,15 +43,20 @@ Vào trang **[GitHub Releases mới nhất](https://github.com/nguyentung164/fm2
 ---
 
 ### Bước 4: Cài và mở FM27 Studio
-1. Nhấp đúp file **`FM27.Studio_7.3.4_x64-setup.exe`** → bấm **Next** cho tới khi cài xong.
+1. Nhấp đúp file **`FM27.Studio_7.3.5_x64-setup.exe`** → bấm **Next** cho tới khi cài xong.
    - *(Nếu Windows hiện bảng xanh "Windows protected your PC", bấm **More info / Thông tin thêm** → **Run anyway / Vẫn chạy** — ứng dụng hoàn toàn chạy cục bộ trên máy bạn, không gửi dữ liệu ra ngoài).*
 2. **Mở game Football Manager 27** và **nạp file save** của bạn.
 3. **Mở ứng dụng FM27 Studio** từ Desktop hoặc Start Menu.
-4. Nhìn lên thanh thông tin CLB thấy chấm xanh **`Live C++ v7.3.4 · Đọc nhanh`** là đã kết nối thành công — dùng được ngay!
+4. Nhìn lên thanh thông tin CLB thấy chấm xanh **`Live C++ v7.3.5 · Đọc nhanh`** là đã kết nối thành công — dùng được ngay!
 
 ---
 
 ### Cách cập nhật khi có phiên bản mới (30 giây)
+
+Nếu app đã hỗ trợ cập nhật trong app, mở **Menu tùy chọn → Hệ thống & Chẩn đoán → Kiểm tra cập nhật**, rồi bấm **Cập nhật ngay** khi có bản mới. Dùng **Mở GitHub Releases** để tải Bridge DLL cùng phiên bản.
+
+Với các bản cũ, cập nhật thủ công theo các bước sau.
+
 1. **Tắt game FM27** và **tắt FM27 Studio**.
 2. Tải 2 file mới nhất ở trang [Releases](https://github.com/nguyentung164/fm27-studio/releases/latest).
 3. Chép đè file **`FM27StudioBridge.dll`** vào lại thư mục `BepInEx\plugins\FM27StudioBridge\`.
@@ -136,8 +141,10 @@ Vào trang **[GitHub Releases mới nhất](https://github.com/nguyentung164/fm2
 
 ---
 
-## Điểm nổi bật trên dòng v7.3 (`v7.3.0` → `v7.3.4`)
+## Điểm nổi bật trên dòng v7.3 (`v7.3.0` → `v7.3.5`)
 
+- **Cập nhật trong app trên Windows (`v7.3.5`)**:
+  - Kiểm tra bản mới từ menu tùy chọn, theo dõi tiến độ tải và xác minh chữ ký bộ cài trước khi cập nhật. Bridge DLL tải riêng từ trang bản phát hành.
 - **Menu chuột phải cho cầu thủ và nhân sự (`v7.3.4`)**:
   - Mở hồ sơ và dùng các thao tác phù hợp như thêm vào Shortlist hoặc giao tuyển trạch ngay từ bảng. Các màn hình hỗ trợ chọn nhiều dòng có thể áp dụng thao tác cho cả nhóm.
 - **Tập luyện & Khen/Nhắc hàng loạt 1 chạm (`TrainingPro`)**:
@@ -165,7 +172,7 @@ Vào trang **[GitHub Releases mới nhất](https://github.com/nguyentung164/fm2
 ### Kiến trúc mã nguồn
 ```text
 fm27-studio/
-├── bridge/                      # BepInEx 6 IL2CPP C# Bridge (FM27StudioBridge v7.3.4)
+├── bridge/                      # BepInEx 6 IL2CPP C# Bridge (FM27StudioBridge v7.3.5)
 │   ├── Plugin.cs                # Core IL2CPP bindings, NativeReadConcurrencyGate, ActiveBan & HTTP API (:27027)
 │   ├── Modules/                 # HybridRamEngine, RamTurboScanner, AutoSim, TrainingPro, Tactics,
 │   │                            # Dynamics, Finances, Fixtures, AuditAndOpposition, Bargains, DataHub,
@@ -193,7 +200,7 @@ fm27-studio/
 
 ### Lệnh kiểm thử & đóng gói (Tổng cộng `3,213` bài test tự động)
 ```powershell
-# 1. Chạy toàn bộ pipeline kiểm định (Version Sync + 2,375 Bridge C# + 792 Vitest + 46 Rust)
+# 1. Chạy toàn bộ pipeline kiểm định (Version Sync + 2,375 Bridge C# + 797 Vitest + 46 Rust)
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
 
 # 2. Kiểm định + đóng gói bộ cài Windows NSIS (.exe)
@@ -207,5 +214,23 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1 -FmRoo
 ```
 
 > **Lưu ý khi build Desktop App:** Luôn build qua `scripts\build-release.ps1 -Bundle` hoặc `npx tauri build` (không dùng `cargo build --release` trực tiếp vì sẽ thiếu feature `custom-protocol` để nhúng `dist/`).
+
+### Đóng gói bản phát hành có cập nhật trong app
+
+Chạy pipeline trên Windows x64 với khóa ký Tauri khớp khóa công khai trong `app/src-tauri/tauri.conf.json`.
+
+```powershell
+pwsh -NoProfile -File .\scripts\build-release.ps1 -Bundle -Updater
+```
+
+Pipeline dùng `TAURI_SIGNING_PRIVATE_KEY` và `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` từ môi trường nếu đã cấu hình khóa. Trên máy phát hành, có thể lưu `fm27studio.key` và mật khẩu dạng `SecureString` xuất bằng `Export-Clixml` trong `%LOCALAPPDATA%\FM27 Studio\release-signing` với tên `password.xml`. Tệp mật khẩu chỉ giải mã được bằng tài khoản Windows đã tạo nó trên máy đó. Lưu khóa riêng bên ngoài repo.
+
+Tải cả ba tệp từ `app/src-tauri/target/release/github-v<version>/` vào GitHub Release có tag `v<version>` trước khi công bố.
+
+- `FM27.Studio_<version>_x64-setup.exe`
+- `FM27StudioBridge.dll`
+- `latest.json`
+
+App kiểm tra bản mới từ `latest.json` của bản phát hành mới nhất và xác minh chữ ký của bộ cài trước khi chạy. Người dùng bản cũ cài thủ công một lần để nhận tính năng này. Bridge DLL vẫn được cập nhật riêng trong thư mục game.
 
 </details>

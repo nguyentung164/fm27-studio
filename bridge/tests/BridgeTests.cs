@@ -187,7 +187,7 @@ namespace BridgeTests
 
         private static void TestPluginVersionAndCapabilities()
         {
-            Equal("7.3.4", Plugin.BridgeVersion, "Plugin.BridgeVersion is 7.3.4");
+            Equal("7.3.5", Plugin.BridgeVersion, "Plugin.BridgeVersion is 7.3.5");
             Check(Plugin.BridgeCapabilities.Contains("ram_injuries"), "Capabilities include ram_injuries");
             Check(Plugin.BridgeCapabilities.Contains("ram_club_finances"), "Capabilities include ram_club_finances");
             Check(Plugin.BridgeCapabilities.Contains("ram_person_intel"), "Capabilities include ram_person_intel");

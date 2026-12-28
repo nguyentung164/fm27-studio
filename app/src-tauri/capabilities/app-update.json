@@ -1,0 +1,18 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "app-update",
+  "description": "Check for and install signed FM27 Studio updates",
+  "windows": ["main"],
+  "platforms": ["windows"],
+  "permissions": [
+    "updater:allow-check",
+    "updater:allow-download-and-install",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        { "url": "https://github.com/nguyentung164/fm27-studio/releases/latest" },
+        { "url": "https://github.com/nguyentung164/fm27-studio/releases/tag/v*" }
+      ]
+    }
+  ]
+}
