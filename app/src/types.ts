@@ -2473,3 +2473,66 @@ export interface CloseGameResult {
   method: string;
   message: string;
 }
+
+export type BridgeSyncState =
+  | "synced"
+  | "ready_to_sync"
+  | "waiting_for_game_close"
+  | "needs_game_dir"
+  | "needs_bepinex"
+  | "ahead"
+  | "no_bundled_dll";
+
+export interface BridgeSyncStatus {
+  ok: boolean;
+  appVersion: string;
+  bundledAvailable: boolean;
+  bundledPath: string;
+  bundledVersion: string;
+  gameRoot: string;
+  gameSource: "custom" | "shortcut" | "assets" | "standard" | "none" | string;
+  bepinexInstalled: boolean;
+  targetDllPath: string;
+  installedExists: boolean;
+  installedVersion: string;
+  isUpToDate: boolean;
+  isAhead: boolean;
+  needsUpdate: boolean;
+  gameRunning: boolean;
+  canAutoSync: boolean;
+  state: BridgeSyncState | string;
+  message: string;
+}
+
+export interface BridgeSyncResult {
+  ok: boolean;
+  updated: boolean;
+  alreadyUpToDate: boolean;
+  waitingForGameClose: boolean;
+  needsGameDir: boolean;
+  needsBepinex: boolean;
+  closedGame: boolean;
+  targetDllPath: string;
+  installedVersion: string;
+  bundledVersion: string;
+  message: string;
+  status: BridgeSyncStatus;
+}
+
+export interface BepInExInstallProgress {
+  stage: "downloading" | "verifying" | "extracting" | "syncing_bridge" | "done" | string;
+  percent?: number | null;
+  downloadedBytes: number;
+  totalBytes?: number | null;
+  message: string;
+}
+
+export interface InstallBepInExResult {
+  ok: boolean;
+  bepinexVersion: string;
+  bridgeUpdated: boolean;
+  bridgeVersion: string;
+  gameRoot: string;
+  message: string;
+  status: BridgeSyncStatus;
+}

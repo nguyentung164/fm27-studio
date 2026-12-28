@@ -20,6 +20,8 @@ import {
   ChevronRight,
   ChevronUp,
   Crown,
+  Download,
+  FolderOpen,
   Gamepad2,
   HeartPulse,
   Info,
@@ -116,6 +118,14 @@ export interface DashboardViewProps {
   onLaunchGame?: () => void;
   loadingLastSave?: boolean;
   onLoadLastSave?: () => void;
+  bridgeSetup?: {
+    state: string;
+    busy: boolean;
+    progressLabel?: string;
+    onInstallBepInEx: () => void;
+    onPickGameFolder: () => void;
+    onSyncNow: () => void;
+  };
 }
 
 function getPositionBadgeClass(position?: string, isGk?: boolean, dark?: boolean): string {
@@ -768,6 +778,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onLaunchGame,
   loadingLastSave = false,
   onLoadLastSave,
+  bridgeSetup,
 }) => {
   const activeWagePeriod: WagePeriod = wagePeriod ?? "weekly";
   const wagePeriodLabel = getWagePeriodLabel(activeWagePeriod);
@@ -1625,13 +1636,56 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
+            <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-center">
+              {bridgeSetup?.state === "needs_bepinex" && (
+                <button
+                  type="button"
+                  disabled={bridgeSetup.busy}
+                  onClick={bridgeSetup.onInstallBepInEx}
+                  className="btn-primary inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[12px] font-bold cursor-pointer disabled:opacity-55 whitespace-nowrap"
+                >
+                  {bridgeSetup.busy ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {bridgeSetup.busy
+                      ? bridgeSetup.progressLabel || "Đang cài BepInEx 6..."
+                      : "Cài BepInEx 6 & Bridge"}
+                  </span>
+                </button>
+              )}
+              {bridgeSetup?.state === "needs_game_dir" && (
+                <button
+                  type="button"
+                  disabled={bridgeSetup.busy}
+                  onClick={bridgeSetup.onPickGameFolder}
+                  className="btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[12px] font-bold cursor-pointer disabled:opacity-55 whitespace-nowrap"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                  <span>Chọn thư mục FM27</span>
+                </button>
+              )}
+              {bridgeSetup?.state === "ready_to_sync" && (
+                <button
+                  type="button"
+                  disabled={bridgeSetup.busy}
+                  onClick={bridgeSetup.onSyncNow}
+                  className="btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[12px] font-bold cursor-pointer disabled:opacity-55 whitespace-nowrap"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${bridgeSetup.busy ? "animate-spin" : ""}`} />
+                  <span>{bridgeSetup.busy ? "Đang cập nhật Bridge..." : "Cập nhật Bridge ngay"}</span>
+                </button>
+              )}
               {onLaunchGame && (
                 <button
                   type="button"
                   disabled={launchingGame}
                   onClick={onLaunchGame}
-                  className="btn-primary inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[12px] font-bold cursor-pointer disabled:opacity-55 whitespace-nowrap"
+                  className={`${
+                    bridgeSetup?.state === "needs_bepinex" ? "btn-tonal" : "btn-primary"
+                  } inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[12px] font-bold cursor-pointer disabled:opacity-55 whitespace-nowrap`}
                 >
                   {launchingGame ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />

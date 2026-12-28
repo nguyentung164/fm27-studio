@@ -203,6 +203,15 @@ if ($Bundle) {
     Invoke-Step -Title "Tauri Desktop Bundle (npx tauri build --bundles nsis)" -Action {
         $tempCfg = Join-Path ([System.IO.Path]::GetTempPath()) ("fm27_tauri_bundle_" + [System.Guid]::NewGuid().ToString("N").Substring(0, 8) + ".json")
         $bundleConfig = @{ bundle = @{ active = $true } }
+        if (Test-Path -LiteralPath $bridgeDll -PathType Leaf) {
+            $bundleConfig.bundle.resources = @{
+                "../../bridge/bin/FM27StudioBridge.dll" = "FM27StudioBridge.dll"
+            }
+            Write-Host "Bundling FM27StudioBridge.dll inside installer resources for automatic Bridge sync." -ForegroundColor Cyan
+        }
+        elseif ($Updater) {
+            throw "FM27StudioBridge.dll is required at '$bridgeDll' when building a signed updater release."
+        }
         if ($Updater) { $bundleConfig.bundle.createUpdaterArtifacts = $true }
         $tauriArgs = @("tauri", "build", "--bundles", "nsis", "--config", $tempCfg)
         if ($Updater) { $tauriArgs += "--ci" }
@@ -217,7 +226,7 @@ if ($Bundle) {
                 $env:TAURI_SIGNING_PRIVATE_KEY = $localSigningKey
                 $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = [System.Net.NetworkCredential]::new("", $localSigningPassword).Password
             }
-            [System.IO.File]::WriteAllText($tempCfg, ($bundleConfig | ConvertTo-Json -Compress), [System.Text.UTF8Encoding]::new($false))
+            [System.IO.File]::WriteAllText($tempCfg, ($bundleConfig | ConvertTo-Json -Depth 5 -Compress), [System.Text.UTF8Encoding]::new($false))
             Write-Host "> npx tauri build --bundles nsis --config $tempCfg" -ForegroundColor Gray
             & npx @tauriArgs
             if ($LASTEXITCODE -ne 0) {

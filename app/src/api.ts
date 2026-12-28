@@ -93,6 +93,10 @@ import type {
   AutoSimStateResponse,
   CloseGameResult,
   GameLaunchStatus,
+  BepInExInstallProgress,
+  BridgeSyncResult,
+  BridgeSyncStatus,
+  InstallBepInExResult,
   LaunchGameResult,
   SimActionResult,
   WorldActionOp,
@@ -5245,5 +5249,76 @@ export const desktopApi = {
     }
     const { invoke } = await import("@tauri-apps/api/core");
     return await invoke<CloseGameResult>("close_fm27_game", { force });
+  },
+
+  // ---- Automatic FM27StudioBridge.dll Synchronization ----
+  async pickFolderDialog(
+    title?: string,
+    initialDir?: string
+  ): Promise<string | null> {
+    if (!isTauriEnv()) return null;
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const picked = await invoke<string | null>("pick_folder_dialog", {
+        title: title ?? null,
+        initialDir: initialDir?.trim() ? initialDir.trim() : null,
+      });
+      return typeof picked === "string" && picked.trim().length > 0
+        ? picked.trim()
+        : null;
+    } catch {
+      return null;
+    }
+  },
+
+  async getBridgeSyncStatus(): Promise<BridgeSyncStatus | null> {
+    if (!isTauriEnv()) return null;
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      return await invoke<BridgeSyncStatus>("get_bridge_sync_status");
+    } catch {
+      return null;
+    }
+  },
+
+  async syncBridgeDll(options?: {
+    closeGameFirst?: boolean;
+    forceClose?: boolean;
+    forceDowngrade?: boolean;
+  }): Promise<BridgeSyncResult> {
+    if (!isTauriEnv()) {
+      throw new Error("Chỉ hỗ trợ tự cập nhật FM27StudioBridge.dll trên bản Desktop.");
+    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    return await invoke<BridgeSyncResult>("sync_bridge_dll", {
+      closeGameFirst: Boolean(options?.closeGameFirst),
+      forceClose: Boolean(options?.forceClose),
+      forceDowngrade: Boolean(options?.forceDowngrade),
+    });
+  },
+
+  async installBepInExAndBridge(): Promise<InstallBepInExResult> {
+    if (!isTauriEnv()) {
+      throw new Error("Chỉ hỗ trợ cài đặt BepInEx 6 tự động trên bản Desktop.");
+    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    return await invoke<InstallBepInExResult>("install_bepinex_and_bridge");
+  },
+
+  async onBepInExInstallProgress(
+    cb: (progress: BepInExInstallProgress) => void
+  ): Promise<() => void> {
+    if (!isTauriEnv()) return () => {};
+    try {
+      const { listen } = await import("@tauri-apps/api/event");
+      return await listen<BepInExInstallProgress>(
+        "bepinex-install-progress",
+        (event) => {
+          if (event.payload) cb(event.payload);
+        }
+      );
+    } catch {
+      return () => {};
+    }
   },
 };

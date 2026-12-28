@@ -84,8 +84,9 @@ import { DashboardView } from "./components/DashboardView";
 import { TitlebarQuickSearch } from "./components/TitlebarQuickSearch";
 import { LiveAlertCenter } from "./components/LiveAlertCenter";
 import { TitlebarMenu } from "./components/TitlebarMenu";
-import { AppUpdateNotice } from "./components/AppUpdateNotice";
+import { AppUpdateNotice, BridgeSyncNotice } from "./components/AppUpdateNotice";
 import { useAppUpdater } from "./hooks/useAppUpdater";
+import { useBridgeSync } from "./hooks/useBridgeSync";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { EntityBrowserPanel } from "./components/entity/EntityBrowserPanel";
 import { GameAvatar, ClubCrest } from "./components/GameAvatar";
@@ -986,6 +987,7 @@ export default function App() {
   // Interactive Dismissible Toasts (managed by useToastQueue hook)
   const { toasts, pushToast, dismissToast } = useToastQueue();
   const appUpdater = useAppUpdater(pushToast);
+  const refreshFmProcessStateRef = useRef<() => Promise<void>>(async () => {});
 
   // Hydration barrier (prevents early writes from clobbering persisted stores)
   const hydrationResolveRef = useRef<(() => void) | null>(null);
@@ -2265,6 +2267,13 @@ export default function App() {
     extractCurrencySymbol(status?.club?.remainingWageText);
   const isConnected = Boolean(status?.connected);
   const isReady = Boolean(status?.connected && status?.ready);
+  const bridgeSync = useBridgeSync({
+    pushToast,
+    fmProcessRunning,
+    isConnected,
+    gameReady: isReady,
+    onRefreshGameLaunch: () => refreshFmProcessStateRef.current(),
+  });
 
   const dashboardSquad = useMemo(
     () => (firstTeamSquad.length > 0 ? firstTeamSquad : squad),
@@ -9713,10 +9722,27 @@ export default function App() {
       {appUpdater.notice && (
         <AppUpdateNotice
           notice={appUpdater.notice}
+          fmProcessRunning={fmProcessRunning}
           onCheck={() => void appUpdater.checkForUpdate()}
           onInstall={() => void appUpdater.install()}
           onOpenReleases={() => void appUpdater.openReleases()}
           onDismiss={appUpdater.dismiss}
+        />
+      )}
+      {!appUpdater.notice && bridgeSync.notice && (
+        <BridgeSyncNotice
+          notice={bridgeSync.notice}
+          canSaveAndQuit={isConnected && isReady}
+          onSaveAndCloseThenSync={() => void bridgeSync.saveAndCloseThenSync()}
+          onInstallBepInEx={() => void bridgeSync.installBepInExAndBridge()}
+          onRetrySync={() =>
+            void (bridgeSync.status?.state === "needs_bepinex"
+              ? bridgeSync.installBepInExAndBridge()
+              : bridgeSync.syncNow())
+          }
+          onPickGameFolder={() => void bridgeSync.pickGameFolderAndSync()}
+          onLaunchGame={() => void handleLaunchGame()}
+          onDismiss={bridgeSync.dismissNotice}
         />
       )}
       {toasts.map((t) => {
@@ -9783,6 +9809,7 @@ export default function App() {
       setFmProcessRunning(Boolean(info.isRunning));
     }
   }, []);
+  refreshFmProcessStateRef.current = refreshFmProcessState;
 
   useEffect(() => {
     if (isConnected) {
@@ -9839,12 +9866,13 @@ export default function App() {
     } finally {
       setQuickSimBusy(null);
     }
-  }, [pushToast, quickSimBusy, syncConnectionState]);
+  }, [bridgeSync, pushToast, quickSimBusy, syncConnectionState]);
 
   const handleLaunchGame = useCallback(async () => {
     if (quickSimBusy !== null) return;
     setQuickSimBusy("launch");
     try {
+      await bridgeSync.ensureSyncedBeforeLaunch();
       const res = await desktopApi.launchFm27Game();
       if (res.alreadyRunning) {
         setFmProcessRunning(true);
@@ -9882,7 +9910,7 @@ export default function App() {
     } finally {
       setQuickSimBusy(null);
     }
-  }, [pushToast, quickSimBusy, syncConnectionState]);
+  }, [bridgeSync, pushToast, quickSimBusy, syncConnectionState]);
 
   const handleConfirmSaveGame = useCallback(async () => {
     if (quickSimBusy !== null) return;
@@ -9916,7 +9944,7 @@ export default function App() {
     } finally {
       setQuickSimBusy(null);
     }
-  }, [pushToast, quickSimBusy, syncConnectionState]);
+  }, [bridgeSync, pushToast, quickSimBusy, syncConnectionState]);
 
   const handleConfirmQuitGame = useCallback(
     async (saveBeforeQuit: boolean) => {
@@ -11045,6 +11073,7 @@ export default function App() {
                   readOnlyMode ||
                     ramWritesDisabled ||
                     bridgeVersionDrift.isOutdated ||
+                    bridgeSync.status?.needsUpdate ||
                     status?.ramTurbo?.circuitOpen ||
                     (status?.ramTurbo?.quarantineCount ?? 0) > 0
                 )}
@@ -11144,33 +11173,74 @@ export default function App() {
                 }`}
               />
               <span className="min-w-0 font-medium">
-                {bridgeVersionDrift.message}
+                {bridgeSync.supported && bridgeSync.status?.bundledAvailable
+                  ? `FM27StudioBridge.dll đang chạy bản v${bridgeVersionDrift.bridgeVersion || "?"} (app đang ở v${bridgeVersionDrift.expectedVersion}). Đóng FM27 để app tự động cập nhật Bridge DLL.`
+                  : bridgeVersionDrift.message}
               </span>
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => void handleCopyBridgeDeployCommand()}
-                className={`h-7 px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
-                  dark
-                    ? "bg-amber-400/20 text-amber-100 hover:bg-amber-400/30"
-                    : "bg-amber-600/18 text-amber-950 hover:bg-amber-600/26"
-                }`}
-                title={bridgeVersionDrift.deployCommand}
-              >
-                {copiedDeployCmd ? (
-                  <>
-                    <Check className="w-3 h-3 shrink-0" />
-                    <span>Đã copy</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3 h-3 shrink-0" />
-                    <span>Copy lệnh Deploy</span>
-                  </>
-                )}
-              </button>
+              {bridgeSync.supported && bridgeSync.status?.bundledAvailable ? (
+                <button
+                  type="button"
+                  disabled={bridgeSync.busy}
+                  onClick={() => {
+                    const st = bridgeSync.status;
+                    if (st?.state === "needs_bepinex") {
+                      void bridgeSync.installBepInExAndBridge();
+                    } else if (st?.state === "needs_game_dir") {
+                      void bridgeSync.pickGameFolderAndSync();
+                    } else if (st?.gameRunning || isConnected) {
+                      void bridgeSync.saveAndCloseThenSync();
+                    } else {
+                      void bridgeSync.syncNow();
+                    }
+                  }}
+                  className={`h-7 px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap disabled:opacity-60 ${
+                    dark
+                      ? "bg-amber-400/20 text-amber-100 hover:bg-amber-400/30"
+                      : "bg-amber-600/18 text-amber-950 hover:bg-amber-600/26"
+                  }`}
+                >
+                  <RefreshCw className={`w-3 h-3 shrink-0 ${bridgeSync.busy ? "animate-spin" : ""}`} />
+                  <span>
+                    {bridgeSync.busy
+                      ? bridgeSync.bepinexProgress?.message || "Đang cập nhật…"
+                      : bridgeSync.status.state === "needs_bepinex"
+                      ? "Cài BepInEx 6 & Bridge"
+                      : bridgeSync.status.state === "needs_game_dir"
+                      ? "Chọn thư mục FM27"
+                      : isConnected && isReady
+                      ? "Lưu & thoát FM27 để cập nhật"
+                      : bridgeSync.status.gameRunning || isConnected
+                      ? "Đóng FM27 & cập nhật"
+                      : "Cập nhật Bridge ngay"}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void handleCopyBridgeDeployCommand()}
+                  className={`h-7 px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+                    dark
+                      ? "bg-amber-400/20 text-amber-100 hover:bg-amber-400/30"
+                      : "bg-amber-600/18 text-amber-950 hover:bg-amber-600/26"
+                  }`}
+                  title={bridgeVersionDrift.deployCommand}
+                >
+                  {copiedDeployCmd ? (
+                    <>
+                      <Check className="w-3 h-3 shrink-0" />
+                      <span>Đã copy</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3 shrink-0" />
+                      <span>Copy lệnh Deploy</span>
+                    </>
+                  )}
+                </button>
+              )}
 
               <button
                 type="button"
@@ -11303,6 +11373,18 @@ export default function App() {
                 onLaunchGame={() => void handleLaunchGame()}
                 loadingLastSave={quickSimBusy === "load_save"}
                 onLoadLastSave={!readOnlyMode ? () => void handleLoadLastSaveQuick() : undefined}
+                bridgeSetup={
+                  bridgeSync.supported && bridgeSync.status
+                    ? {
+                        state: bridgeSync.status.state,
+                        busy: bridgeSync.busy,
+                        progressLabel: bridgeSync.bepinexProgress?.message,
+                        onInstallBepInEx: () => void bridgeSync.installBepInExAndBridge(),
+                        onPickGameFolder: () => void bridgeSync.pickGameFolderAndSync(),
+                        onSyncNow: () => void bridgeSync.syncNow(),
+                      }
+                    : undefined
+                }
                 dark={dark}
               />
             )}
@@ -12078,6 +12160,23 @@ export default function App() {
             onToggleRamWritesDisabled={handleToggleRamWritesDisabled}
             onClose={() => setDiagnosticsOpen(false)}
             onToast={pushToast}
+            bridgeSync={
+              bridgeSync.supported
+                ? {
+                    supported: bridgeSync.supported,
+                    status: bridgeSync.status,
+                    busy: bridgeSync.busy,
+                    installingBepInEx: bridgeSync.installingBepInEx,
+                    bepinexProgressLabel: bridgeSync.bepinexProgress?.message,
+                    canSaveAndQuit: isConnected && isReady,
+                    onRefresh: () => void bridgeSync.refreshStatus(),
+                    onSyncNow: () => void bridgeSync.syncNow(),
+                    onInstallBepInEx: () => void bridgeSync.installBepInExAndBridge(),
+                    onSaveAndCloseThenSync: () => void bridgeSync.saveAndCloseThenSync(),
+                    onPickGameFolder: () => void bridgeSync.pickGameFolderAndSync(),
+                  }
+                : undefined
+            }
             onRefreshStatus={async () => {
               await syncConnectionState(false);
             }}

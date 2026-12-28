@@ -1,4 +1,5 @@
 mod bridge_http;
+mod bridge_sync;
 mod game_assets;
 mod game_launcher;
 mod storage;
@@ -751,6 +752,39 @@ async fn close_fm27_game(force: Option<bool>) -> Result<game_launcher::CloseGame
     .await
 }
 
+#[tauri::command]
+async fn get_bridge_sync_status(app: AppHandle) -> Result<bridge_sync::BridgeSyncStatus, String> {
+    run_blocking("Get bridge sync status", move || {
+        Ok(bridge_sync::get_bridge_sync_status(&app))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn sync_bridge_dll(
+    app: AppHandle,
+    close_game_first: Option<bool>,
+    force_close: Option<bool>,
+    force_downgrade: Option<bool>,
+) -> Result<bridge_sync::BridgeSyncResult, String> {
+    run_blocking("Sync bridge DLL", move || {
+        bridge_sync::sync_bridge_dll_sync(
+            &app,
+            close_game_first.unwrap_or(false),
+            force_close.unwrap_or(false),
+            force_downgrade.unwrap_or(false),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+async fn install_bepinex_and_bridge(
+    app: AppHandle,
+) -> Result<bridge_sync::InstallBepInExResult, String> {
+    bridge_sync::install_bepinex_and_bridge_async(app).await
+}
+
 pub fn run_headless_asset_server() {
     game_assets::serve_local_image_server_blocking();
 }
@@ -847,6 +881,9 @@ pub fn run() {
             set_game_launch_config,
             launch_fm27_game,
             close_fm27_game,
+            get_bridge_sync_status,
+            sync_bridge_dll,
+            install_bepinex_and_bridge,
             get_platform,
             set_window_theme,
             set_hud_window_mode,

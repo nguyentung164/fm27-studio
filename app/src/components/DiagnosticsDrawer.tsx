@@ -8,6 +8,7 @@ import {
   Cpu,
   Database,
   Download,
+  FolderOpen,
   HardDrive,
   Image as ImageIcon,
   Loader2,
@@ -35,6 +36,7 @@ import {
 } from "../utils/bridgeVersionCheck";
 import type {
   BridgeLogResponse,
+  BridgeSyncStatus,
   ClientBridgeTelemetryEntry,
   RamDiagnosticsResponse,
   RustBridgeTelemetryResponse,
@@ -60,6 +62,19 @@ export interface DiagnosticsDrawerProps {
   ramWritesDisabled?: boolean;
   onToggleReadOnly?: (next: boolean) => Promise<void> | void;
   onToggleRamWritesDisabled?: (next: boolean) => Promise<void> | void;
+  bridgeSync?: {
+    supported: boolean;
+    status: BridgeSyncStatus | null;
+    busy: boolean;
+    installingBepInEx?: boolean;
+    bepinexProgressLabel?: string;
+    canSaveAndQuit: boolean;
+    onRefresh: () => void;
+    onSyncNow: () => void;
+    onInstallBepInEx?: () => void;
+    onSaveAndCloseThenSync: () => void;
+    onPickGameFolder: () => void;
+  };
 }
 
 // Local structural interfaces so DiagnosticsDrawer compiles cleanly regardless
@@ -584,6 +599,7 @@ export const DiagnosticsDrawer: React.FC<DiagnosticsDrawerProps> = ({
   ramWritesDisabled,
   onToggleReadOnly,
   onToggleRamWritesDisabled,
+  bridgeSync,
 }) => {
   const [loading, setLoading] = useState(false);
   const [resettingCircuit, setResettingCircuit] = useState(false);
@@ -1258,6 +1274,126 @@ export const DiagnosticsDrawer: React.FC<DiagnosticsDrawerProps> = ({
                       {cap}
                     </span>
                   ))}
+                </div>
+              </div>
+            )}
+
+            {bridgeSync?.supported && bridgeSync.status && (
+              <div className="surface-well rounded-xl px-3 py-2.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-semibold ink-primary">
+                      Tự động đồng bộ FM27StudioBridge.dll
+                    </div>
+                    <p className="text-[10.5px] ink-secondary leading-snug mt-0.5">
+                      {bridgeSync.status.message}
+                    </p>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded-lg text-[10px] font-bold shrink-0 ${
+                      bridgeSync.status.state === "synced" ||
+                      bridgeSync.status.state === "ahead"
+                        ? positivePill
+                        : bridgeSync.status.state === "no_bundled_dll"
+                        ? neutralPill
+                        : warningPill
+                    }`}
+                  >
+                    {bridgeSync.status.state === "synced"
+                      ? `Đã khớp v${bridgeSync.status.bundledVersion}`
+                      : bridgeSync.status.state === "waiting_for_game_close"
+                      ? "Chờ đóng FM27"
+                      : bridgeSync.status.state === "ready_to_sync"
+                      ? "Sẵn sàng cập nhật"
+                      : bridgeSync.status.state === "needs_game_dir"
+                      ? "Thiếu thư mục FM27"
+                      : bridgeSync.status.state === "needs_bepinex"
+                      ? "Chưa cài BepInEx"
+                      : bridgeSync.status.state === "ahead"
+                      ? `Bản mới hơn (v${bridgeSync.status.installedVersion})`
+                      : "Không có DLL đi kèm"}
+                  </span>
+                </div>
+
+                {bridgeSync.status.targetDllPath && (
+                  <div className="font-mono-code text-[10px] ink-muted break-all">
+                    {bridgeSync.status.targetDllPath}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {bridgeSync.status.state === "ready_to_sync" && (
+                    <button
+                      type="button"
+                      disabled={bridgeSync.busy}
+                      onClick={bridgeSync.onSyncNow}
+                      className="btn-primary h-7.5 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                    >
+                      <RefreshCw className={`w-3 h-3 shrink-0 ${bridgeSync.busy ? "animate-spin" : ""}`} />
+                      <span>{bridgeSync.busy ? "Đang cập nhật…" : "Cập nhật Bridge ngay"}</span>
+                    </button>
+                  )}
+                  {bridgeSync.status.state === "waiting_for_game_close" && (
+                    <button
+                      type="button"
+                      disabled={bridgeSync.busy}
+                      onClick={bridgeSync.onSaveAndCloseThenSync}
+                      className="btn-primary h-7.5 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                    >
+                      <RefreshCw className={`w-3 h-3 shrink-0 ${bridgeSync.busy ? "animate-spin" : ""}`} />
+                      <span>
+                        {bridgeSync.busy
+                          ? "Đang cập nhật…"
+                          : bridgeSync.canSaveAndQuit
+                          ? "Lưu & thoát FM27 để cập nhật"
+                          : "Đóng FM27 & cập nhật"}
+                      </span>
+                    </button>
+                  )}
+                  {bridgeSync.status.state === "needs_bepinex" && bridgeSync.onInstallBepInEx && (
+                    <button
+                      type="button"
+                      disabled={bridgeSync.busy}
+                      onClick={bridgeSync.onInstallBepInEx}
+                      className="btn-primary h-7.5 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                    >
+                      {bridgeSync.installingBepInEx ? (
+                        <Loader2 className="w-3 h-3 shrink-0 animate-spin" />
+                      ) : (
+                        <Download className="w-3 h-3 shrink-0" />
+                      )}
+                      <span>
+                        {bridgeSync.installingBepInEx
+                          ? bridgeSync.bepinexProgressLabel || "Đang cài BepInEx 6…"
+                          : "Cài BepInEx 6 & Bridge (tự động)"}
+                      </span>
+                    </button>
+                  )}
+                  {(bridgeSync.status.state === "needs_game_dir" ||
+                    bridgeSync.status.state === "needs_bepinex") && (
+                    <button
+                      type="button"
+                      disabled={bridgeSync.busy}
+                      onClick={bridgeSync.onPickGameFolder}
+                      className={`${
+                        bridgeSync.status.state === "needs_game_dir"
+                          ? "btn-primary"
+                          : "btn-tonal"
+                      } h-7.5 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60`}
+                    >
+                      <FolderOpen className="w-3 h-3 shrink-0" />
+                      <span>Chọn thư mục FM27</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={bridgeSync.busy}
+                    onClick={bridgeSync.onRefresh}
+                    className="btn-tonal h-7.5 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    <RefreshCw className="w-3 h-3 shrink-0" />
+                    <span>Kiểm tra lại</span>
+                  </button>
                 </div>
               </div>
             )}

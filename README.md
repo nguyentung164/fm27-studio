@@ -1,4 +1,4 @@
-# FM27 Studio `v7.3.5`
+# FM27 Studio `v7.3.6`
 
 **Trợ lý toàn diện, trình chỉnh sửa thời gian thực (In-Game Editor), Genie Scout quét 127,000+ nhân sự & Trung tâm Auto-Sim** dành riêng cho **Football Manager 27** trên Windows.
 
@@ -8,59 +8,53 @@
 
 ---
 
-## Hướng dẫn cài đặt nhanh (Chỉ 4 bước — Không cần biết kỹ thuật!)
+## Hướng dẫn cài đặt nhanh (Chỉ 2 bước — Tự động 100%, không cần chép file!)
 
 > **Cần chuẩn bị:** Máy tính **Windows 10 / Windows 11 (64-bit)** đã cài sẵn game **Football Manager 27**.
 
-### Bước 1: Tải 2 file của bản mới nhất
-Vào trang **[GitHub Releases mới nhất](https://github.com/nguyentung164/fm27-studio/releases/latest)**, kéo xuống phần **Assets** và tải về **2 file**:
-1. **`FM27.Studio_7.3.5_x64-setup.exe`** — Bộ cài ứng dụng FM27 Studio.
-2. **`FM27StudioBridge.dll`** — File "cầu nối" giúp ứng dụng đọc & sửa dữ liệu trong game.
+### Bước 1: Tải và cài đặt FM27 Studio
+1. Vào trang **[GitHub Releases mới nhất](https://github.com/nguyentung164/fm27-studio/releases/latest)** và tải file **`FM27.Studio_7.3.6_x64-setup.exe`**.
+2. Nhấp đúp file bộ cài → bấm **Next** cho tới khi cài xong.
+   - *(Nếu Windows hiện bảng xanh "Windows protected your PC", bấm **More info / Thông tin thêm** → **Run anyway / Vẫn chạy** — ứng dụng hoàn toàn chạy cục bộ trên máy bạn).*
 
 ---
 
-### Bước 2: Cài BepInEx 6 vào thư mục game FM27 *(Chỉ làm 1 lần duy nhất)*
-*Nếu máy bạn đã cài sẵn **BepInEx 6 (`Unity.IL2CPP` x64)** rồi thì **bỏ qua Bước 2**, sang thẳng Bước 3!*
+### Bước 2: Mở FM27 Studio — Tự cài BepInEx 6 & Bridge DLL chỉ với 1 chạm!
+1. **Mở ứng dụng FM27 Studio** (đảm bảo game FM27 đang tắt).
+2. App tự động tìm thư mục game FM27:
+   - Nếu máy bạn **chưa cài BepInEx 6**: bấm nút **Cài BepInEx 6 & Bridge** ngay trên màn hình — app tự tải bản `BepInEx 6.0.0-be.791` chính thức, xác minh SHA-256, giải nén vào game và cài luôn **`FM27StudioBridge.dll`**.
+   - Nếu máy bạn **đã cài sẵn BepInEx 6**: app tự động cài / đồng bộ **`FM27StudioBridge.dll`** luôn không cần bấm gì.
+   - *(Nếu game cài ở ổ đĩa lạ, bấm **Chọn thư mục FM27** để trỏ tới thư mục chứa `fm.exe`).*
+3. Bấm **Mở game FM27** và **nạp file save** của bạn.
+   - *(Lần đầu mở game sau khi mới cài BepInEx 6 có thể mất khoảng 30–60 giây để BepInEx khởi tạo).*
+4. Nhìn lên thanh thông tin CLB thấy chấm xanh **`Live C++ v7.3.6 · Đọc nhanh`** là đã kết nối thành công — dùng được ngay!
 
-1. Mở thư mục cài game **Football Manager 27** (nơi có file **`fm.exe`**).
-2. Tải bản **BepInEx 6 (`BepInEx-Unity.IL2CPP-win-x64`)** và giải nén toàn bộ vào thẳng thư mục chứa `fm.exe`.
-3. **Mở game FM27 lên 1 lần** (chờ vào tới màn hình chính) rồi **tắt game đi**.
-   - Việc này giúp BepInEx tự động tạo sẵn thư mục **`BepInEx\plugins`** bên trong thư mục game.
+<details>
+<summary><b>Cài đặt thủ công BepInEx &amp; FM27StudioBridge.dll (nếu không muốn dùng nút tự động)</b></summary>
 
----
-
-### Bước 3: Chép file cầu nối `FM27StudioBridge.dll` vào game
-1. **Nhớ tắt hẳn game FM27 trước khi chép file** (nếu game đang mở Windows sẽ không cho chép đè).
-2. Vào thư mục game FM27 → mở thư mục **`BepInEx`** → mở tiếp **`plugins`**.
-3. Tạo một thư mục mới đặt tên đúng là: **`FM27StudioBridge`** *(nếu đã có rồi thì mở ra)*.
-4. Chép file **`FM27StudioBridge.dll`** vừa tải ở Bước 1 thả vào trong đó.
-
-Đường dẫn cuối cùng trông giống như sau:
+1. Tải **BepInEx 6 (`BepInEx-Unity.IL2CPP-win-x64`)** và giải nén vào thư mục chứa `fm.exe`.
+2. Tắt hẳn FM27, tải **`FM27StudioBridge.dll`** từ trang Releases và chép vào:
 ```text
 <Thư mục game Football Manager 27>\BepInEx\plugins\FM27StudioBridge\FM27StudioBridge.dll
 ```
+</details>
 
 ---
 
-### Bước 4: Cài và mở FM27 Studio
-1. Nhấp đúp file **`FM27.Studio_7.3.5_x64-setup.exe`** → bấm **Next** cho tới khi cài xong.
-   - *(Nếu Windows hiện bảng xanh "Windows protected your PC", bấm **More info / Thông tin thêm** → **Run anyway / Vẫn chạy** — ứng dụng hoàn toàn chạy cục bộ trên máy bạn, không gửi dữ liệu ra ngoài).*
-2. **Mở game Football Manager 27** và **nạp file save** của bạn.
-3. **Mở ứng dụng FM27 Studio** từ Desktop hoặc Start Menu.
-4. Nhìn lên thanh thông tin CLB thấy chấm xanh **`Live C++ v7.3.5 · Đọc nhanh`** là đã kết nối thành công — dùng được ngay!
+### Cách cập nhật khi có phiên bản mới (1 chạm — Tự động cả App & Bridge DLL!)
 
----
+Từ bản **v7.3.6** trở đi, bộ cài Windows đã đính kèm sẵn **`FM27StudioBridge.dll`** cùng phiên bản và được ký chung với ứng dụng:
 
-### Cách cập nhật khi có phiên bản mới (30 giây)
+1. Mở **Menu tùy chọn → Hệ thống & Chẩn đoán → Kiểm tra cập nhật**, rồi bấm **Cập nhật ngay** khi có bản mới.
+2. App tự tải, xác minh chữ ký, cài đặt và khởi động lại.
+3. Ngay khi mở lại, app **tự động chép đè `FM27StudioBridge.dll`** vào đúng thư mục game FM27 của bạn:
+   - Nếu **FM27 đang tắt**: cập nhật xong tự động 100%, không cần thao tác thêm.
+   - Nếu **FM27 đang mở**: app sẽ nhắc bạn lưu & thoát game (có sẵn nút **Lưu & thoát FM27**), và **tự động cập nhật Bridge DLL ngay lập tức** khi game đóng xong.
 
-Nếu app đã hỗ trợ cập nhật trong app, mở **Menu tùy chọn → Hệ thống & Chẩn đoán → Kiểm tra cập nhật**, rồi bấm **Cập nhật ngay** khi có bản mới. Dùng **Mở GitHub Releases** để tải Bridge DLL cùng phiên bản.
-
-Với các bản cũ, cập nhật thủ công theo các bước sau.
+Với các bản cũ hơn `v7.3.5`, cập nhật thủ công một lần theo các bước sau:
 
 1. **Tắt game FM27** và **tắt FM27 Studio**.
-2. Tải 2 file mới nhất ở trang [Releases](https://github.com/nguyentung164/fm27-studio/releases/latest).
-3. Chép đè file **`FM27StudioBridge.dll`** vào lại thư mục `BepInEx\plugins\FM27StudioBridge\`.
-4. Chạy file **`FM27.Studio_x.x.x_x64-setup.exe`** để cài đè bản mới.
+2. Tải file bộ cài **`FM27.Studio_x.x.x_x64-setup.exe`** mới nhất ở trang [Releases](https://github.com/nguyentung164/fm27-studio/releases/latest) và chạy cài đặt (app mới sẽ tự động cập nhật luôn `FM27StudioBridge.dll` khi mở lên; file `FM27StudioBridge.dll` rời vẫn được đính kèm trên Releases cho trường hợp cần chép thủ công).
    - *Toàn bộ Kho lưu gốc (Vault), danh sách Đóng băng (Freeze), Shortlist và cài đặt cá nhân của bạn đều được giữ nguyên.*
 
 ---
@@ -95,8 +89,8 @@ Với các bản cũ, cập nhật thủ công theo các bước sau.
 <details>
 <summary><b>3. Mở app lên nhưng báo "Chưa kết nối" hoặc "Sai phiên bản Bridge"?</b></summary>
 
-- **Báo "Chưa kết nối"**: Kiểm tra xem bạn đã **mở game FM27 và vào hẳn trong file save** chưa (ở ngoài menu chính của game app chưa đọc được save). Ngoài ra kiểm tra lại Bước 3 xem file `FM27StudioBridge.dll` đã nằm đúng trong `BepInEx\plugins\FM27StudioBridge\` chưa.
-- **Báo "Sai phiên bản Bridge"**: Bạn mới cài đè file `.exe` nhưng **quên chép đè file `FM27StudioBridge.dll`** mới vào thư mục game (hoặc chép lúc game đang mở nên game chưa nạp bản mới). Hãy tắt game, chép lại `FM27StudioBridge.dll` rồi mở game lại.
+- **Báo "Chưa kết nối"**: Kiểm tra xem bạn đã **mở game FM27 và vào hẳn trong file save** chưa (ở ngoài menu chính của game app chưa đọc được save). Nếu chưa từng cài BepInEx/Bridge, hãy đóng FM27 rồi bấm **Cài BepInEx 6 & Bridge** ngay trên màn hình Tổng quan hoặc trong **Menu tùy chọn → Chẩn đoán kết nối & Bridge**.
+- **Báo "Sai phiên bản Bridge"**: App đã có sẵn `FM27StudioBridge.dll` bản mới nhất đi kèm. Chỉ cần bấm nút **Lưu & thoát FM27 để cập nhật** (hoặc tự lưu & tắt FM27) — app sẽ tự chép đè Bridge DLL ngay khi game đóng xong, rồi bạn bấm **Mở lại FM27**.
 
 </details>
 
@@ -141,10 +135,13 @@ Với các bản cũ, cập nhật thủ công theo các bước sau.
 
 ---
 
-## Điểm nổi bật trên dòng v7.3 (`v7.3.0` → `v7.3.5`)
+## Điểm nổi bật trên dòng v7.3 (`v7.3.0` → `v7.3.6`)
 
-- **Cập nhật trong app trên Windows (`v7.3.5`)**:
-  - Kiểm tra bản mới từ menu tùy chọn, theo dõi tiến độ tải và xác minh chữ ký bộ cài trước khi cập nhật. Bridge DLL tải riêng từ trang bản phát hành.
+- **Tự cài BepInEx 6 & Tự cập nhật đồng bộ App + Bridge DLL 1 chạm (`v7.3.6`)**:
+  - Người dùng mới chỉ cần cài FM27 Studio rồi bấm **Cài BepInEx 6 & Bridge** — app tự tải gói `BepInEx 6.0.0-be.791` chính thức, xác minh SHA-256, chống zip-slip, giải nén vào game và cài luôn `FM27StudioBridge.dll`.
+  - Bộ cài Windows có chữ ký nhúng sẵn `FM27StudioBridge.dll` cùng phiên bản: mỗi lần cập nhật trong app, app tự động đồng bộ luôn Bridge DLL khi FM27 đang tắt (hoặc hiện nút **Lưu & thoát FM27** và tự cập nhật ngay khoảnh khắc game đóng, rồi hiện nút **Mở lại FM27**).
+- **Cập nhật có chữ ký ngay trong app (`v7.3.5`)**:
+  - Kiểm tra bản mới từ **Menu tùy chọn → Hệ thống & Chẩn đoán → Kiểm tra cập nhật**, theo dõi tiến độ tải và xác minh chữ ký bộ cài trước khi tự cài và khởi động lại.
 - **Menu chuột phải cho cầu thủ và nhân sự (`v7.3.4`)**:
   - Mở hồ sơ và dùng các thao tác phù hợp như thêm vào Shortlist hoặc giao tuyển trạch ngay từ bảng. Các màn hình hỗ trợ chọn nhiều dòng có thể áp dụng thao tác cho cả nhóm.
 - **Tập luyện & Khen/Nhắc hàng loạt 1 chạm (`TrainingPro`)**:
@@ -172,7 +169,7 @@ Với các bản cũ, cập nhật thủ công theo các bước sau.
 ### Kiến trúc mã nguồn
 ```text
 fm27-studio/
-├── bridge/                      # BepInEx 6 IL2CPP C# Bridge (FM27StudioBridge v7.3.5)
+├── bridge/                      # BepInEx 6 IL2CPP C# Bridge (FM27StudioBridge v7.3.6)
 │   ├── Plugin.cs                # Core IL2CPP bindings, NativeReadConcurrencyGate, ActiveBan & HTTP API (:27027)
 │   ├── Modules/                 # HybridRamEngine, RamTurboScanner, AutoSim, TrainingPro, Tactics,
 │   │                            # Dynamics, Finances, Fixtures, AuditAndOpposition, Bargains, DataHub,
@@ -181,9 +178,9 @@ fm27-studio/
 │   ├── build.ps1                # Compile & optional atomic -Deploy
 │   └── test.ps1                 # Compile & run BridgeTests in isolation
 ├── app/                         # Tauri v2 (Rust) + React 19 + TypeScript + Tailwind CSS v4
-│   ├── src/                     # Code-split views, hooks, analytics & 797 Vitest tests (68 suites)
+│   ├── src/                     # Code-split views, hooks, analytics & 808 Vitest tests (69 suites)
 │   └── src-tauri/               # Rust HTTP/1.1 Keep-Alive pool, UnityFS BC7/Crunch image decoder (fmimg://),
-│                                # Single Instance guard & 46 Rust unit tests
+│                                # BepInEx 6 & Bridge DLL auto-sync, Single Instance guard & 52 Rust unit tests
 ├── font-switcher/               # Optional BepInEx 6 In-Game Font & UI Customizer (v3.2.0)
 ├── scripts/
 │   ├── check-versions.ps1       # Verifies SemVer sync across 6 declarations
@@ -198,9 +195,9 @@ fm27-studio/
 - **.NET 6.0+ / 8.0 Runtime** (để chạy `BridgeTests`)
 - Bộ cài **Football Manager 27** đã cài BepInEx 6 (có `dotnet\`, `BepInEx\core\`, `BepInEx\interop\`).
 
-### Lệnh kiểm thử & đóng gói (Tổng cộng `3,213` bài test tự động)
+### Lệnh kiểm thử & đóng gói (Tổng cộng `3,235` bài test tự động)
 ```powershell
-# 1. Chạy toàn bộ pipeline kiểm định (Version Sync + 2,375 Bridge C# + 797 Vitest + 46 Rust)
+# 1. Chạy toàn bộ pipeline kiểm định (Version Sync + 2,375 Bridge C# + 808 Vitest + 52 Rust)
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
 
 # 2. Kiểm định + đóng gói bộ cài Windows NSIS (.exe)
@@ -231,6 +228,6 @@ Tải cả ba tệp từ `app/src-tauri/target/release/github-v<version>/` vào 
 - `FM27StudioBridge.dll`
 - `latest.json`
 
-App kiểm tra bản mới từ `latest.json` của bản phát hành mới nhất và xác minh chữ ký của bộ cài trước khi chạy. Người dùng bản cũ cài thủ công một lần để nhận tính năng này. Bridge DLL vẫn được cập nhật riêng trong thư mục game.
+App kiểm tra bản mới từ `latest.json` của bản phát hành mới nhất và xác minh chữ ký của bộ cài trước khi chạy. Bộ cài NSIS cũng nhúng sẵn `FM27StudioBridge.dll` cùng phiên bản vào thư mục tài nguyên để app tự đồng bộ sang `BepInEx\plugins\FM27StudioBridge\` khi khởi động hoặc ngay sau khi FM27 đóng. File `FM27StudioBridge.dll` rời vẫn được tải lên GitHub Release để hỗ trợ chép thủ công khi cần.
 
 </details>

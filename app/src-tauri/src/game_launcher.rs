@@ -656,6 +656,16 @@ fn find_running_fm_pids() -> Vec<u32> {
     }
 }
 
+pub fn is_fm_running() -> bool {
+    !find_running_fm_pids().is_empty()
+}
+
+pub fn resolve_game_root_and_source() -> Option<(PathBuf, String)> {
+    let target = resolve_launch_target()?;
+    let root = target.exe_path.parent()?.to_path_buf();
+    Some((root, target.source.to_string()))
+}
+
 pub fn get_game_launch_status() -> GameLaunchStatus {
     let cfg = get_launch_config();
     let pids = find_running_fm_pids();
