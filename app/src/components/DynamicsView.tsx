@@ -23,6 +23,7 @@ import {
   Wand2,
 } from "lucide-react";
 import { ClubCrest } from "./GameAvatar";
+import { usePersonContextMenu } from "./context/PersonContextMenu";
 import { ClubGovernancePanel } from "./ClubGovernancePanel";
 import { bridgeApi } from "../api";
 import { PersonalityScatterChart } from "./charts/PersonalityScatterChart";
@@ -267,6 +268,7 @@ export function DynamicsView({
   onToast,
   renderAvatar,
 }: DynamicsViewProps) {
+  const personMenu = usePersonContextMenu();
   const [activeTab, setActiveTab] = useState<SubTabId>(readStoredDynamicsTab);
   const selectTab = useCallback((tab: SubTabId) => {
     setActiveTab(tab);
@@ -939,6 +941,9 @@ export function DynamicsView({
                 return (
                   <div
                     key={w.player.refKey}
+                    onContextMenu={(e) =>
+                      personMenu.open(e, { refKey: w.player.refKey, name: w.player.name, uid: w.player.uid, isMine: true })
+                    }
                     className="surface-well rounded-xl p-4 flex flex-col gap-3"
                   >
                     <div className="flex items-start justify-between gap-3">
@@ -1191,6 +1196,9 @@ export function DynamicsView({
                         <tr
                           key={player.refKey}
                           onClick={() => onOpenEntity(player.refKey, player.name)}
+                          onContextMenu={(e) =>
+                            personMenu.open(e, { refKey: player.refKey, name: player.name, uid: player.uid, isMine: true })
+                          }
                           className="row-zebra row-interactive cursor-pointer"
                         >
                           <td className="px-3.5 py-2.5">

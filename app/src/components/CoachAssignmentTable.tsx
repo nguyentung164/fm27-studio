@@ -7,6 +7,7 @@ import {
   type CoachMatrix,
   type CoachTableCategoryId,
 } from "../utils/coachingCalc";
+import { usePersonContextMenu } from "./context/PersonContextMenu";
 
 type ActualCategory = NonNullable<CoachingAssignmentsResponse["categories"]>[number];
 
@@ -72,6 +73,7 @@ export const CoachAssignmentTable: React.FC<CoachAssignmentTableProps> = ({
   planned,
   onUpgrade,
 }) => {
+  const personMenu = usePersonContextMenu();
   const actualBySlot = useMemo(
     () => slots.map((slot) => actual.find(({ id }) => id === actualCategoryId(slot))),
     [slots, actual]
@@ -117,7 +119,13 @@ export const CoachAssignmentTable: React.FC<CoachAssignmentTableProps> = ({
           </thead>
           <tbody>
             {rows.map((coach) => (
-              <tr key={coachKey(coach)} className="border-t border-[var(--border-subtle,rgba(127,127,127,0.12))]">
+              <tr
+                key={coachKey(coach)}
+                onContextMenu={(e) =>
+                  personMenu.open(e, { refKey: coach.refKey, name: coach.name, uid: coach.uid, kind: "staff", isMine: true })
+                }
+                className="border-t border-[var(--border-subtle,rgba(127,127,127,0.12))]"
+              >
                 <td className="sticky left-0 z-10 surface-card px-3 py-1.5">
                   <div className="font-semibold ink-primary truncate max-w-[200px]">{coach.name}</div>
                   <div className="text-[10.5px] ink-muted truncate max-w-[200px]">

@@ -60,6 +60,7 @@ import {
 import { formatMoney, matchesQuery } from "../utils/text";
 import { ClubCrest, GameAvatar } from "./GameAvatar";
 import { AppSelect, type AppSelectOption } from "./ui/AppSelect";
+import { usePersonContextMenu } from "./context/PersonContextMenu";
 
 export interface TransferIntelSearchOption {
   refKey: string;
@@ -247,6 +248,7 @@ export const TransferIntelPanel: React.FC<TransferIntelPanelProps> = ({
   onOpenEntity,
   onToast,
 }) => {
+  const personMenu = usePersonContextMenu();
   const [activeTab, setActiveTab] = useState<MainTab>("clauses");
   const [data, setData] = useState<TransferIntelResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -1031,6 +1033,16 @@ export const TransferIntelPanel: React.FC<TransferIntelPanelProps> = ({
                         <tr
                           key={clause.clauseRefKey || `${clause.bucket}_${clause.id}_${idx}`}
                           className="row-zebra row-interactive"
+                          onContextMenu={
+                            clause.playerRefKey
+                              ? (e) =>
+                                  personMenu.open(e, {
+                                    refKey: clause.playerRefKey!,
+                                    name: clause.playerName,
+                                    uid: clause.playerUid,
+                                  })
+                              : undefined
+                          }
                         >
                           <td className="py-3 pl-4 pr-3">
                             <div className="flex items-center gap-2.5 min-w-[160px]">
@@ -1489,6 +1501,14 @@ export const TransferIntelPanel: React.FC<TransferIntelPanelProps> = ({
                         <tr
                           key={`${player.source}_${player.refKey}`}
                           className="row-zebra row-interactive"
+                          onContextMenu={(e) =>
+                            personMenu.open(e, {
+                              refKey: player.refKey,
+                              name: player.name,
+                              uid: player.uid,
+                              clubName: player.club,
+                            })
+                          }
                         >
                           <td className="py-3 pl-4 pr-3">
                             <div className="flex items-center gap-2.5 min-w-[200px]">
@@ -1797,6 +1817,13 @@ export const TransferIntelPanel: React.FC<TransferIntelPanelProps> = ({
                         type="button"
                         onClick={() =>
                           handleInspectPlayer(opt.refKey, opt.name)
+                        }
+                        onContextMenu={(e) =>
+                          personMenu.open(e, {
+                            refKey: opt.refKey,
+                            name: opt.name,
+                            uid: opt.uid,
+                          })
                         }
                         className="w-full flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs row-interactive"
                       >

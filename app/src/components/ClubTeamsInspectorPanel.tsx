@@ -32,6 +32,11 @@ import {
   MultiSortToggleButton,
   SortHeaderIndicator,
 } from "./MultiSortBar";
+import {
+  pickMenuTargets,
+  usePersonContextMenu,
+  type PersonMenuTarget,
+} from "./context/PersonContextMenu";
 
 export type ClubTeamQuickAction =
   | "inspire_all"
@@ -202,6 +207,7 @@ export const ClubTeamsInspectorPanel: React.FC<ClubTeamsInspectorPanelProps> = (
   onRunTeamAction,
   storageKeyPrefix = "fm27.clubTeamsInspector",
 }) => {
+  const personMenu = usePersonContextMenu();
   const [internalTeamId, setInternalTeamId] = useState<string>(
     () => activeTeamId ?? teams[0]?.id ?? ""
   );
@@ -232,6 +238,29 @@ export const ClubTeamsInspectorPanel: React.FC<ClubTeamsInspectorPanelProps> = (
       ? selectedRefKeys
       : new Set<string>(selectedRefKeys);
   }, [selectedRefKeys]);
+
+  const toMenuTarget = (p: ClubTeamPlayer): PersonMenuTarget => ({
+    refKey: p.refKey,
+    name: p.name,
+    uid: p.uid,
+    clubName,
+  });
+
+  const handlePlayerContextMenu = (
+    e: React.MouseEvent,
+    player: ClubTeamPlayer
+  ) => {
+    const seen = new Set<string>();
+    const selectedTargets: PersonMenuTarget[] = [];
+    for (const team of teams) {
+      for (const p of team.players) {
+        if (!selectedSet.has(p.refKey) || seen.has(p.refKey)) continue;
+        seen.add(p.refKey);
+        selectedTargets.push(toMenuTarget(p));
+      }
+    }
+    personMenu.open(e, pickMenuTargets(toMenuTarget(player), selectedTargets));
+  };
 
   const sort = usePersistedMultiSort<ClubTeamSortKey>({
     storageKey: `${storageKeyPrefix}.sort`,
@@ -763,6 +792,7 @@ export const ClubTeamsInspectorPanel: React.FC<ClubTeamsInspectorPanelProps> = (
                     <tr
                       key={player.refKey || String(player.uid)}
                       onClick={() => onOpenPlayer(player)}
+                      onContextMenu={(e) => handlePlayerContextMenu(e, player)}
                       className={`row-zebra row-interactive cursor-pointer text-[12px] ${
                         isSelected ? "bg-accent-soft" : ""
                       }`}

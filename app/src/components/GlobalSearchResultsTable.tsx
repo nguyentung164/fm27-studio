@@ -4,6 +4,7 @@ import { bridgeApi } from "../api";
 import type { GlobalSearchResult, ScanItem } from "../types";
 import { GameAvatar } from "./GameAvatar";
 import { SortHeaderIndicator } from "./MultiSortBar";
+import { usePersonContextMenu } from "./context/PersonContextMenu";
 import { effectivePotential, formatPotentialBadge } from "../utils/fieldMeta";
 import {
   getWomenBadgeClass,
@@ -94,6 +95,7 @@ export const GlobalSearchResultsTable: React.FC<GlobalSearchResultsTableProps> =
   onOpen,
   getKindBadge,
 }) => {
+  const personMenu = usePersonContextMenu();
   const [details, setDetails] = useState<Record<string, ScanItem | null>>({});
   const [pendingCount, setPendingCount] = useState(0);
   const [rules, setRules] = useState<SortRule<GlobalSearchSortKey>[]>([]);
@@ -291,6 +293,18 @@ export const GlobalSearchResultsTable: React.FC<GlobalSearchResultsTableProps> =
                     onClick={() => {
                       if (connected) onOpen(item);
                     }}
+                    onContextMenu={
+                      isPersonLike && item.refKey
+                        ? (e) =>
+                            personMenu.open(e, {
+                              refKey: item.refKey,
+                              name: item.name,
+                              uid: item.uid,
+                              clubName: club || undefined,
+                              kind: kind === "staff" ? "staff" : "player",
+                            })
+                        : undefined
+                    }
                     title={!connected ? "Chưa kết nối FM27" : `Mở ${item.name} trong Trình sửa`}
                     className={`row-zebra row-interactive text-[12px] group ${
                       connected ? "cursor-pointer" : "opacity-60 cursor-not-allowed"

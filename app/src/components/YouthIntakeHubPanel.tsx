@@ -9,6 +9,7 @@ import {
   Search,
   ShieldAlert,
   Sparkles,
+  Star,
   Users,
   X,
   Zap,
@@ -38,6 +39,13 @@ import {
   type SortRule,
 } from "../utils/tableSort";
 import { SortHeaderIndicator } from "./MultiSortBar";
+import {
+  PersonBulkBar,
+  pickMenuTargets,
+  usePersonContextMenu,
+  useRowSelection,
+  type PersonMenuTarget,
+} from "./context/PersonContextMenu";
 
 export interface YouthIntakeHubPanelProps {
   dark: boolean;
@@ -369,6 +377,33 @@ export const YouthIntakeHubPanel: React.FC<YouthIntakeHubPanelProps> = ({
   const visibleProspects = useMemo(
     () => rankedProspects.slice(0, MAX_RADAR_DISPLAY_ROWS),
     [rankedProspects]
+  );
+
+  // Right-click menu + multi-select (Shortlist / Scout / Transfer…)
+  const personMenu = usePersonContextMenu();
+  const radarSel = useRowSelection();
+  const toRadarTarget = useCallback(
+    (p: { refKey: string; name: string; uid?: number; clubName?: string }): PersonMenuTarget => ({
+      refKey: p.refKey,
+      name: p.name,
+      uid: p.uid,
+      clubName: p.clubName,
+      kind: "player",
+    }),
+    []
+  );
+  const selectedRadarTargets = useMemo(
+    () =>
+      rankedProspects
+        .filter((p) => radarSel.selected.has(p.refKey))
+        .map(toRadarTarget),
+    [rankedProspects, radarSel.selected, toRadarTarget]
+  );
+  const allRadarChecked =
+    visibleProspects.length > 0 &&
+    visibleProspects.every((p) => radarSel.selected.has(p.refKey));
+  const someRadarChecked = visibleProspects.some((p) =>
+    radarSel.selected.has(p.refKey)
   );
 
   const formattedGameDate = useMemo(() => {
@@ -1046,7 +1081,24 @@ export const YouthIntakeHubPanel: React.FC<YouthIntakeHubPanelProps> = ({
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="surface-elevated text-[10.5px] font-bold uppercase tracking-wider ink-muted">
-                    <th className="py-2 pl-3 pr-2">Tên</th>
+                    <th className="py-2 pl-3 pr-1 w-7">
+                      <input
+                        type="checkbox"
+                        aria-label="Chọn tất cả triển vọng đang hiển thị"
+                        className="accent-[var(--accent)] cursor-pointer align-middle"
+                        checked={allRadarChecked}
+                        ref={(el) => {
+                          if (el) el.indeterminate = someRadarChecked && !allRadarChecked;
+                        }}
+                        onChange={(e) =>
+                          radarSel.setAll(
+                            visibleProspects.map((p) => p.refKey),
+                            e.target.checked
+                          )
+                        }
+                      />
+                    </th>
+                    <th className="py-2 pl-1 pr-2">Tên</th>
                     <th className="py-2 px-2 text-center w-14">Tuổi</th>
                     <th className="py-2 px-2">Vị trí</th>
                     <th className="py-2 px-2">Quốc tịch</th>
@@ -1066,19 +1118,48 @@ export const YouthIntakeHubPanel: React.FC<YouthIntakeHubPanelProps> = ({
                     const effPa = effectivePotential(rawPa);
                     const paBadge = formatPotentialBadge(rawPa);
 
+                    const checked = radarSel.selected.has(p.refKey);
+                    const starred = personMenu.isShortlisted(p);
                     return (
                       <tr
                         key={`${p.refKey}_${p.uid}`}
                         onClick={() => onOpenRef(p.refKey, p.name, p.uid)}
-                        className="row-zebra row-interactive cursor-pointer text-[12px]"
+                        onContextMenu={(e) =>
+                          personMenu.open(
+                            e,
+                            pickMenuTargets(toRadarTarget(p), selectedRadarTargets),
+                            { hideOpen: false }
+                          )
+                        }
+                        className={`row-zebra row-interactive cursor-pointer text-[12px] ${
+                          checked ? "bg-accent-soft" : ""
+                        }`}
                       >
-                        <td className="py-2 pl-3 pr-2 font-semibold ink-primary max-w-[220px]">
+                        <td
+                          className="py-2 pl-3 pr-1 w-7"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <input
+                            type="checkbox"
+                            aria-label={`Chọn ${p.name}`}
+                            className="accent-[var(--accent)] cursor-pointer align-middle"
+                            checked={checked}
+                            onChange={() => radarSel.toggle(p.refKey)}
+                          />
+                        </td>
+                        <td className="py-2 pl-1 pr-2 font-semibold ink-primary max-w-[220px]">
                           <div className="flex items-center gap-1.5 min-w-0">
                             <span className="truncate">{p.name}</span>
                             {p.isNewgen && (
                               <span className="px-1.5 py-0.5 rounded bg-accent-soft text-accent text-[9.5px] font-bold shrink-0">
                                 NG
                               </span>
+                            )}
+                            {starred && (
+                              <Star
+                                className="w-3 h-3 text-amber-400 fill-amber-400 shrink-0"
+                                aria-label="Đã có trong Shortlist đang dùng"
+                              />
                             )}
                           </div>
                         </td>
@@ -1138,6 +1219,11 @@ export const YouthIntakeHubPanel: React.FC<YouthIntakeHubPanelProps> = ({
             )}
           </div>
         )}
+        <PersonBulkBar
+          targets={selectedRadarTargets}
+          onClear={radarSel.clear}
+          disabled={!connected || readOnlyMode}
+        />
       </section>
     </div>
   );

@@ -50,6 +50,7 @@ import {
 import { formatPotentialBadge } from "../utils/fieldMeta";
 import { matchesQuery } from "../utils/text";
 import { GameAvatar } from "./GameAvatar";
+import { usePersonContextMenu } from "./context/PersonContextMenu";
 
 import { AppSelect } from "./ui/AppSelect";
 export interface SquadPlannerPanelProps {
@@ -235,6 +236,7 @@ export const SquadPlannerPanel: React.FC<SquadPlannerPanelProps> = ({
   onOpenRef,
   onScoutForPosition,
 }) => {
+  const personMenu = usePersonContextMenu();
   const [seasonOffset, setSeasonOffset] = useState<0 | 1 | 2>(0);
   const [excludedRefKeys, setExcludedRefKeys] = useState<Set<string>>(
     () => new Set()
@@ -1026,6 +1028,20 @@ export const SquadPlannerPanel: React.FC<SquadPlannerPanelProps> = ({
                           return (
                             <div
                               key={`${entry.refKey}-${entry.isSimulated ? "sim" : "sq"}`}
+                              onContextMenu={
+                                entry.refKey
+                                  ? (e) =>
+                                      personMenu.open(e, {
+                                        refKey: entry.refKey,
+                                        name: entry.name,
+                                        uid: entry.uid,
+                                        kind: "player",
+                                        ...(entry.isSimulated
+                                          ? { clubName: entry.clubName }
+                                          : { isMine: true }),
+                                      })
+                                  : undefined
+                              }
                               className={`row-zebra row-interactive px-3 py-2 flex items-center justify-between gap-2 transition ${
                                 isInactive ? "opacity-55" : ""
                               } ${
@@ -1388,6 +1404,18 @@ export const SquadPlannerPanel: React.FC<SquadPlannerPanelProps> = ({
                   return (
                     <div
                       key={itemKey}
+                      onContextMenu={
+                        item.refKey
+                          ? (e) =>
+                              personMenu.open(e, {
+                                refKey: item.refKey,
+                                name: item.name,
+                                uid: item.uid,
+                                clubName: item.clubName,
+                                kind: item.kind === "staff" ? "staff" : "player",
+                              })
+                          : undefined
+                      }
                       className={`row-zebra row-interactive px-3 py-2.5 flex items-center gap-2.5 transition ${
                         isPicked ? "bg-accent-soft" : ""
                       }`}

@@ -212,6 +212,7 @@ import {
   EXPECTED_BRIDGE_VERSION,
 } from "./utils/bridgeVersionCheck";
 import { BUILT_IN_WEIGHT_PROFILES } from "./utils/metaScore";
+import { PersonContextMenuProvider } from "./components/context/PersonContextMenu";
 import {
   DEFAULT_AUTO_SIM_CONFIG,
   formatIsoDateVi,
@@ -2947,6 +2948,12 @@ export default function App() {
     },
     [loadEntityIntoEditor]
   );
+
+  // Universal right-click Person menu: refresh squad + status after a mutation
+  const personMenuAfterMutation = useCallback(() => {
+    void refreshStatus();
+    void refreshActiveSquadOrStaff();
+  }, [refreshStatus, refreshActiveSquadOrStaff]);
 
   const handleOpenRef = useCallback(
     (
@@ -10339,6 +10346,17 @@ export default function App() {
   }
 
   return (
+    <PersonContextMenuProvider
+      connected={Boolean(status?.ready)}
+      readOnlyMode={readOnlyMode}
+      myClubName={status?.club?.name}
+      pushToast={pushToast}
+      runExclusive={runExclusiveBridgeJob}
+      onOpenRef={(refKey, kind, name, uid) => {
+        void handleOpenRef(refKey, kind, name, uid);
+      }}
+      onAfterMutation={personMenuAfterMutation}
+    >
     <div
       data-accent={accent}
       className="h-screen w-screen overflow-hidden flex surface-canvas select-none"
@@ -12422,5 +12440,6 @@ export default function App() {
       {/* Interactive Dismissible Toast Stack (Bottom-Right — Zero Overlap with Radar/Theme Menu!) */}
       {toastStackEl}
     </div>
+    </PersonContextMenuProvider>
   );
 }

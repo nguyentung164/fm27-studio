@@ -37,6 +37,7 @@ import {
   type ScoredReleaseClauseHit,
 } from "../utils/releaseClauseScanner";
 import { formatMoney } from "../utils/text";
+import { usePersonContextMenu } from "./context/PersonContextMenu";
 
 import { AppSelect } from "./ui/AppSelect";
 export interface ReleaseClauseScannerPanelProps {
@@ -147,6 +148,7 @@ export const ReleaseClauseScannerPanel: React.FC<
   onToast,
   onClausesLoaded,
 }) => {
+  const personMenu = usePersonContextMenu();
   const [filter, setFilter] = useState<ReleaseClauseFilterState>({
     ...DEFAULT_RELEASE_CLAUSE_FILTER,
   });
@@ -876,6 +878,14 @@ export const ReleaseClauseScannerPanel: React.FC<
                     <tr
                       key={`${item.refKey}_${item.clauseTypeId}_${item.releaseFee}`}
                       className="row-zebra row-interactive text-xs"
+                      onContextMenu={(e) =>
+                        personMenu.open(e, {
+                          refKey: item.refKey,
+                          name: item.name,
+                          uid: item.uid,
+                          clubName: item.clubName,
+                        })
+                      }
                     >
                       {/* Cầu thủ */}
                       <td className="py-2 pl-4 pr-2.5">

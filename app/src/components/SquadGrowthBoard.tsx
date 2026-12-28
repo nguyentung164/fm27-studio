@@ -29,6 +29,7 @@ import {
 } from "../utils/fieldMeta";
 import { matchesQuery } from "../utils/text";
 import { GameAvatar } from "./GameAvatar";
+import { usePersonContextMenu } from "./context/PersonContextMenu";
 
 export interface SquadGrowthBoardProps {
   squad: SquadPlayer[];
@@ -106,6 +107,7 @@ export const SquadGrowthBoard: React.FC<SquadGrowthBoardProps> = ({
   capturing = false,
   onOpenPlayer,
 }) => {
+  const personMenu = usePersonContextMenu();
   const [search, setSearch] = useState("");
   const [trendFilter, setTrendFilter] = useState<TrendFilter>("all");
   const [sortKey, setSortKey] = useState<SortKey>("deltaCa");
@@ -598,6 +600,9 @@ export const SquadGrowthBoard: React.FC<SquadGrowthBoardProps> = ({
                     <tr
                       key={row.refKey || row.uid}
                       onClick={() => onOpenPlayer(row.player)}
+                      onContextMenu={(e) =>
+                        personMenu.open(e, { refKey: row.refKey, name: row.name, uid: row.uid, isMine: true })
+                      }
                       className="row-zebra row-interactive cursor-pointer"
                     >
                       {/* Player Identity */}

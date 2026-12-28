@@ -147,6 +147,11 @@ import {
   isLikelyNewgen,
 } from "../utils/advancedSearch";
 import { useVirtualRows } from "../hooks/useVirtualRows";
+import {
+  pickMenuTargets,
+  usePersonContextMenu,
+  type PersonMenuTarget,
+} from "./context/PersonContextMenu";
 export type DatabaseMassEditMode =
   | { type: "boost_ca_pa"; delta: number }
   | { type: "pa_190" }
@@ -434,6 +439,18 @@ function isSelectableScanItem(it: ScanItem): boolean {
     Boolean(it.refKey) &&
     (it.kind === "player" || it.kind === "staff" || it.kind === "club")
   );
+}
+
+function scanItemToMenuTarget(it: ScanItem): PersonMenuTarget {
+  const isStaff =
+    it.kind === "staff" || (Boolean(it.isNonPlayer) && !Boolean(it.isPlayer));
+  return {
+    refKey: it.refKey,
+    name: it.name,
+    uid: it.uid,
+    clubName: it.clubName,
+    kind: isStaff ? "staff" : "player",
+  };
 }
 
 function scanItemToMassTarget(it: ScanItem): MassEditTarget | null {
@@ -1198,6 +1215,7 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
   onClearPositionScoutIntent,
   onReturnToTactics,
 }) => {
+  const personMenu = usePersonContextMenu();
   const initialCached =
     persistedDbUiCache && persistedDbUiCache.saveGuid === saveGuid
       ? persistedDbUiCache
@@ -3665,6 +3683,19 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
     return out;
   }, [canMassEdit, selectedKeys, activeSourceItems]);
 
+  const selectedMenuTargets = useMemo<PersonMenuTarget[]>(() => {
+    if (!canMassEdit || selectedKeys.size === 0) return [];
+    const seen = new Set<string>();
+    const out: PersonMenuTarget[] = [];
+    for (const it of activeSourceItems) {
+      if (!selectedKeys.has(it.refKey) || seen.has(it.refKey)) continue;
+      if (!it.refKey || (it.kind !== "player" && it.kind !== "staff")) continue;
+      seen.add(it.refKey);
+      out.push(scanItemToMenuTarget(it));
+    }
+    return out;
+  }, [canMassEdit, selectedKeys, activeSourceItems]);
+
   const visibleSelectedCount = useMemo(
     () =>
       visibleSelectableItems.filter((it) => selectedKeys.has(it.refKey)).length,
@@ -4388,6 +4419,10 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                   );
                 };
 
+                const isPersonRow =
+                  Boolean(it.refKey) &&
+                  (it.kind === "player" || it.kind === "staff");
+
                 return (
                   <tr
                     key={`${keyPrefix}-${it.kind}-${it.index}-${it.uid}-${it.refKey}`}
@@ -4395,6 +4430,36 @@ export const DatabaseView: React.FC<DatabaseViewProps> = ({
                     aria-disabled={!connected || effectiveMassBusy}
                     title={!connected ? "Chưa kết nối FM27" : undefined}
                     onClick={openEntity}
+                    onContextMenu={
+                      isPersonRow
+                        ? (e) =>
+                            personMenu.open(
+                              e,
+                              pickMenuTargets(
+                                scanItemToMenuTarget(it),
+                                selectedMenuTargets
+                              ),
+                              effectiveMode === "shortlist"
+                                ? {
+                                    viewedShortlist: (() => {
+                                      const sl = shortlistList.find(
+                                        (x) => x.index === shortlistSelectedIndex
+                                      );
+                                      return sl
+                                        ? { index: sl.index, name: sl.name, kind: shortlistKind }
+                                        : undefined;
+                                    })(),
+                                    onShortlistChanged: () =>
+                                      void loadShortlist(
+                                        shortlistKind,
+                                        shortlistSelectedIndex,
+                                        true
+                                      ),
+                                  }
+                                : undefined
+                            )
+                        : undefined
+                    }
                     onKeyDown={(e) => {
                       if (!connected || effectiveMassBusy) return;
                       if (e.key === "Enter" || e.key === " ") {

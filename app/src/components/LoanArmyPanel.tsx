@@ -36,6 +36,7 @@ import { formatWageByPeriod } from "../utils/displayUnits";
 import { formatIsoDateDisplay, formatPotentialBadge } from "../utils/fieldMeta";
 import { matchesQuery } from "../utils/text";
 import { GameAvatar } from "./GameAvatar";
+import { usePersonContextMenu } from "./context/PersonContextMenu";
 
 export interface LoanArmyPanelProps {
   loanees: SquadPlayer[];
@@ -163,6 +164,7 @@ export const LoanArmyPanel: React.FC<LoanArmyPanelProps> = ({
   onOpenClub,
   onRefreshLoanees,
 }) => {
+  const personMenu = usePersonContextMenu();
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<LoanFilter>("all");
   const [intelByRefKey, setIntelByRefKey] = useState<
@@ -737,6 +739,17 @@ export const LoanArmyPanel: React.FC<LoanArmyPanelProps> = ({
                     <tr
                       key={p.refKey || p.uid}
                       onClick={() => onOpenPlayer(p)}
+                      onContextMenu={
+                        p.refKey
+                          ? (e) =>
+                              personMenu.open(e, {
+                                refKey: p.refKey,
+                                name: p.name,
+                                uid: p.uid,
+                                isMine: true,
+                              })
+                          : undefined
+                      }
                       className="row-zebra row-interactive cursor-pointer"
                     >
                       {/* Column 1: Player Identity (Age, Position, CA/PA) */}

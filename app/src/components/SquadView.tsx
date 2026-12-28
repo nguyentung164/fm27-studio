@@ -35,6 +35,11 @@ import {
 } from "lucide-react";
 import { GameAvatar } from "./GameAvatar";
 import {
+  pickMenuTargets,
+  usePersonContextMenu,
+  type PersonMenuTarget,
+} from "./context/PersonContextMenu";
+import {
   MultiSortChainBar,
   MultiSortToggleButton,
   SortHeaderIndicator,
@@ -1056,6 +1061,7 @@ export const SquadView: React.FC<SquadViewProps> = ({
     open: boolean;
     defaultScope: "selected" | "all";
   }>({ open: false, defaultScope: "selected" });
+  const personMenu = usePersonContextMenu();
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
   const [runningActions, setRunningActions] = useState<Record<string, boolean>>({});
   const [runningMass, setRunningMass] = useState(false);
@@ -2359,6 +2365,30 @@ export const SquadView: React.FC<SquadViewProps> = ({
   const selectedPlayers = useMemo(
     () => squad.filter((p) => selectedKeys.has(p.refKey)),
     [squad, selectedKeys]
+  );
+
+  const selectedPlayerMenuTargets = useMemo<PersonMenuTarget[]>(
+    () =>
+      selectedPlayers.map((p) => ({
+        refKey: p.refKey,
+        name: p.name,
+        uid: p.uid,
+        kind: "player",
+        isMine: true,
+      })),
+    [selectedPlayers]
+  );
+
+  const selectedStaffMenuTargets = useMemo<PersonMenuTarget[]>(
+    () =>
+      selectedStaff.map((m) => ({
+        refKey: m.refKey,
+        name: m.name,
+        uid: m.uid,
+        kind: "staff",
+        isMine: true,
+      })),
+    [selectedStaff]
   );
 
   const selectedLanguageTargets = useMemo(
@@ -3944,6 +3974,21 @@ export const SquadView: React.FC<SquadViewProps> = ({
                         onClick={() => {
                           if (!massBusy) onOpenStaff?.(m);
                         }}
+                        onContextMenu={(e) =>
+                          personMenu.open(
+                            e,
+                            pickMenuTargets(
+                              {
+                                refKey: m.refKey,
+                                name: m.name,
+                                uid: m.uid,
+                                kind: "staff",
+                                isMine: true,
+                              },
+                              selectedStaffMenuTargets
+                            )
+                          )
+                        }
                         className={`group ${
                           massBusy
                             ? "pointer-events-none opacity-60 cursor-wait"
@@ -5791,6 +5836,21 @@ export const SquadView: React.FC<SquadViewProps> = ({
                         onClick={() => {
                           if (!massBusy) onOpenPlayer(p);
                         }}
+                        onContextMenu={(e) =>
+                          personMenu.open(
+                            e,
+                            pickMenuTargets(
+                              {
+                                refKey: p.refKey,
+                                name: p.name,
+                                uid: p.uid,
+                                kind: "player",
+                                isMine: true,
+                              },
+                              selectedPlayerMenuTargets
+                            )
+                          )
+                        }
                         className={`group ${
                           massBusy
                             ? "pointer-events-none opacity-60 cursor-wait"

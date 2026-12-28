@@ -42,6 +42,7 @@ import {
   Zap,
 } from "lucide-react";
 import { ClubCrest, GameAvatar } from "./GameAvatar";
+import { usePersonContextMenu } from "./context/PersonContextMenu";
 import { AppSelect, type AppSelectOption } from "./ui/AppSelect";
 import {
   analyzeMentoringGroupHealth,
@@ -243,6 +244,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
   onOpenEntity,
   onToast,
 }) => {
+  const personMenu = usePersonContextMenu();
   const [activeTab, setActiveTab] = useState<SubTabId>("overview");
   const [data, setData] = useState<TrainingProResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
@@ -1439,6 +1441,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                             return (
                               <div
                                 key={p.refKey}
+                                onContextMenu={(e) => personMenu.open(e, { refKey: p.refKey, name: p.name, uid: p.uid, isMine: true })}
                                 title={
                                   fb?.text
                                     ? `${p.name}: ${fb.text}`
@@ -1721,6 +1724,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                             return (
                               <div
                                 key={p.refKey}
+                                onContextMenu={(e) => personMenu.open(e, { refKey: p.refKey, name: p.name, uid: p.uid, isMine: true })}
                                 title={
                                   fb?.text
                                     ? `${p.name}: ${fb.text}`
@@ -2062,7 +2066,11 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                     const headroom = Math.max(0, p.pa - p.ca);
 
                     return (
-                      <tr key={p.refKey} className="row-zebra row-interactive transition-colors">
+                      <tr
+                        key={p.refKey}
+                        onContextMenu={(e) => personMenu.open(e, { refKey: p.refKey, name: p.name, uid: p.uid, isMine: true })}
+                        className="row-zebra row-interactive transition-colors"
+                      >
                         {/* Player identity — crisp 2-line compact */}
                         <td className="py-2 pl-3.5 pr-2.5">
                           <div className="flex items-center gap-2 min-w-[175px]">
@@ -2546,6 +2554,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                   .map((alert) => (
                     <div
                       key={`${alert.refKey}_${alert.name}`}
+                      onContextMenu={(e) => personMenu.open(e, { refKey: alert.refKey, name: alert.name, uid: alert.uid, isMine: true })}
                       className={`rounded-xl p-2.5 flex items-center justify-between gap-2.5 ${
                         dark ? "bg-black/25" : "bg-white/75"
                       }`}
@@ -2705,6 +2714,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                           return (
                             <div
                               key={`${grp.refKey}_${m.refKey}`}
+                              onContextMenu={(e) => personMenu.open(e, { refKey: m.refKey, name: m.name, uid: m.uid, isMine: true })}
                               className="surface-elevated rounded-xl px-3 py-2 flex items-center justify-between gap-2.5"
                             >
                               <div className="flex items-center gap-2 min-w-0">
@@ -2882,6 +2892,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                             <button
                               key={m.refKey}
                               type="button"
+                              onContextMenu={(e) => personMenu.open(e, { refKey: m.refKey, name: m.name, uid: m.uid, isMine: true })}
                               onClick={() => onOpenEntity?.(m.refKey, m.name, m.uid)}
                               className={`px-2.5 py-1.5 rounded-xl inline-flex items-center gap-2 text-left cursor-pointer transition-all hover:brightness-105 ${
                                 dark ? "bg-emerald-500/16 text-emerald-200" : "bg-emerald-500/12 text-emerald-900"
@@ -2909,6 +2920,7 @@ export const TrainingProView: React.FC<TrainingProViewProps> = ({
                             <button
                               key={y.refKey}
                               type="button"
+                              onContextMenu={(e) => personMenu.open(e, { refKey: y.refKey, name: y.name, uid: y.uid, isMine: true })}
                               onClick={() => onOpenEntity?.(y.refKey, y.name, y.uid)}
                               className={`px-2.5 py-1.5 rounded-xl inline-flex items-center gap-2 text-left cursor-pointer transition-all hover:brightness-105 ${
                                 dark ? "bg-sky-500/16 text-sky-200" : "bg-sky-500/12 text-sky-900"

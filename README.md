@@ -1,4 +1,4 @@
-# FM27 Studio `v7.3.3`
+# FM27 Studio `v7.3.4`
 
 **Trợ lý toàn diện, trình chỉnh sửa thời gian thực (In-Game Editor), Genie Scout quét 127,000+ nhân sự & Trung tâm Auto-Sim** dành riêng cho **Football Manager 27** trên Windows.
 
@@ -14,7 +14,7 @@
 
 ### Bước 1: Tải 2 file của bản mới nhất
 Vào trang **[GitHub Releases mới nhất](https://github.com/nguyentung164/fm27-studio/releases/latest)**, kéo xuống phần **Assets** và tải về **2 file**:
-1. **`FM27.Studio_7.3.3_x64-setup.exe`** — Bộ cài ứng dụng FM27 Studio.
+1. **`FM27.Studio_7.3.4_x64-setup.exe`** — Bộ cài ứng dụng FM27 Studio.
 2. **`FM27StudioBridge.dll`** — File "cầu nối" giúp ứng dụng đọc & sửa dữ liệu trong game.
 
 ---
@@ -43,11 +43,11 @@ Vào trang **[GitHub Releases mới nhất](https://github.com/nguyentung164/fm2
 ---
 
 ### Bước 4: Cài và mở FM27 Studio
-1. Nhấp đúp file **`FM27.Studio_7.3.3_x64-setup.exe`** → bấm **Next** cho tới khi cài xong.
+1. Nhấp đúp file **`FM27.Studio_7.3.4_x64-setup.exe`** → bấm **Next** cho tới khi cài xong.
    - *(Nếu Windows hiện bảng xanh "Windows protected your PC", bấm **More info / Thông tin thêm** → **Run anyway / Vẫn chạy** — ứng dụng hoàn toàn chạy cục bộ trên máy bạn, không gửi dữ liệu ra ngoài).*
 2. **Mở game Football Manager 27** và **nạp file save** của bạn.
 3. **Mở ứng dụng FM27 Studio** từ Desktop hoặc Start Menu.
-4. Nhìn lên thanh thông tin CLB thấy chấm xanh **`Live C++ v7.3.3 · Đọc nhanh`** là đã kết nối thành công — dùng được ngay!
+4. Nhìn lên thanh thông tin CLB thấy chấm xanh **`Live C++ v7.3.4 · Đọc nhanh`** là đã kết nối thành công — dùng được ngay!
 
 ---
 
@@ -136,8 +136,10 @@ Vào trang **[GitHub Releases mới nhất](https://github.com/nguyentung164/fm2
 
 ---
 
-## Điểm nổi bật trên dòng v7.3 (`v7.3.0` → `v7.3.3`)
+## Điểm nổi bật trên dòng v7.3 (`v7.3.0` → `v7.3.4`)
 
+- **Menu chuột phải cho cầu thủ và nhân sự (`v7.3.4`)**:
+  - Mở hồ sơ và dùng các thao tác phù hợp như thêm vào Shortlist hoặc giao tuyển trạch ngay từ bảng. Các màn hình hỗ trợ chọn nhiều dòng có thể áp dụng thao tác cho cả nhóm.
 - **Tập luyện & Khen/Nhắc hàng loạt 1 chạm (`TrainingPro`)**:
   - Tự động mở phiên hội thoại gốc trong nhân C++ của FM27 để **Khen thưởng (`≥ 8.0`)** hoặc **Nhắc nhở (`≤ 6.5`)** hàng loạt mà không cần Alt+Tab vào game.
   - Bảo vệ nhiều lượt thông minh: khi nhắc nhở cầu thủ tuyệt đối né lựa chọn *"Đề xuất mục tiêu"* để không phát sinh lời hứa ngoài ý muốn; giao diện 2 thẻ Khen/Nhắc 3 vùng cân đối, hiện tiến độ trực tiếp và bỏ qua cầu thủ đang cooldown.
@@ -163,7 +165,7 @@ Vào trang **[GitHub Releases mới nhất](https://github.com/nguyentung164/fm2
 ### Kiến trúc mã nguồn
 ```text
 fm27-studio/
-├── bridge/                      # BepInEx 6 IL2CPP C# Bridge (FM27StudioBridge v7.3.3)
+├── bridge/                      # BepInEx 6 IL2CPP C# Bridge (FM27StudioBridge v7.3.4)
 │   ├── Plugin.cs                # Core IL2CPP bindings, NativeReadConcurrencyGate, ActiveBan & HTTP API (:27027)
 │   ├── Modules/                 # HybridRamEngine, RamTurboScanner, AutoSim, TrainingPro, Tactics,
 │   │                            # Dynamics, Finances, Fixtures, AuditAndOpposition, Bargains, DataHub,
@@ -172,7 +174,7 @@ fm27-studio/
 │   ├── build.ps1                # Compile & optional atomic -Deploy
 │   └── test.ps1                 # Compile & run BridgeTests in isolation
 ├── app/                         # Tauri v2 (Rust) + React 19 + TypeScript + Tailwind CSS v4
-│   ├── src/                     # Code-split views, hooks, analytics & 792 Vitest tests (67 suites)
+│   ├── src/                     # Code-split views, hooks, analytics & 797 Vitest tests (68 suites)
 │   └── src-tauri/               # Rust HTTP/1.1 Keep-Alive pool, UnityFS BC7/Crunch image decoder (fmimg://),
 │                                # Single Instance guard & 46 Rust unit tests
 ├── font-switcher/               # Optional BepInEx 6 In-Game Font & UI Customizer (v3.2.0)

@@ -92,6 +92,7 @@ import { BargainScatterChart } from "./charts/BargainScatterChart";
 import { ReleaseClauseScannerPanel } from "./ReleaseClauseScannerPanel";
 import { TransferIntelPanel } from "./TransferIntelPanel";
 import { bridgeApi } from "../api";
+import { usePersonContextMenu } from "./context/PersonContextMenu";
 
 import { AppSelect } from "./ui/AppSelect";
 export interface BargainHunterViewProps {
@@ -338,6 +339,7 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
   onGlobalSearchPlayers,
   renderAvatar,
 }) => {
+  const personMenu = usePersonContextMenu();
   const activeCurrency = currencySymbol || "£";
   const activeWagePeriod: WagePeriod = wagePeriod ?? "weekly";
   const [subView, setSubViewState] = useState<SubViewTab>(readStoredBargainSubView);
@@ -1647,6 +1649,17 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                         <tr
                           key={item.refKey || `bargain_${item.uid}`}
                           className="row-zebra row-interactive text-xs align-middle"
+                          onContextMenu={
+                            item.refKey
+                              ? (e) =>
+                                  personMenu.open(e, {
+                                    refKey: item.refKey,
+                                    name: item.name,
+                                    uid: item.uid,
+                                    clubName: item.club,
+                                  })
+                              : undefined
+                          }
                         >
                           {/* Player Name + Avatar + Tags */}
                           <td className="py-2.5 pl-4 pr-3">
@@ -2312,6 +2325,16 @@ export const BargainHunterView: React.FC<BargainHunterViewProps> = ({
                       <div
                         key={`${rec.refKey}_${rec.uid}`}
                         className="row-zebra row-interactive px-3.5 py-2.5 flex items-center justify-between gap-3"
+                        onContextMenu={
+                          entityKind === "person" && rec.refKey
+                            ? (e) =>
+                                personMenu.open(e, {
+                                  refKey: rec.refKey,
+                                  name: rec.name || rec.refKey,
+                                  uid: rec.uid,
+                                })
+                            : undefined
+                        }
                       >
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 min-w-0">

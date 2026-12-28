@@ -88,6 +88,7 @@ import { TacticsEditBar } from "./TacticsEditBar";
 import { SquadPlannerPanel } from "./SquadPlannerPanel";
 import { SetPieceLabPanel } from "./SetPieceLabPanel";
 import { TacticalSynergyPanel } from "./TacticalSynergyPanel";
+import { usePersonContextMenu } from "./context/PersonContextMenu";
 
 export interface TacticalFitViewProps {
   dark: boolean;
@@ -329,6 +330,7 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
   onToast,
   onScoutForPosition,
 }) => {
+  const personMenu = usePersonContextMenu();
   const [viewMode, setViewMode] = useState<TacticalViewMode>("tactics");
   const [liveData, setLiveData] = useState<TacticsResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -420,6 +422,17 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
     (t) => t.scope === teamSel.scope && t.index === teamSel.index
   );
   const squad = isDefaultTeam ? squadProp : teamSquad;
+  // Club teams (Đội 1 / U21 / U18) are ours; managed national teams mix clubs.
+  const openPlayerMenu = (
+    e: React.MouseEvent,
+    p: { refKey: string; name: string; uid?: number }
+  ) =>
+    personMenu.open(e, {
+      refKey: p.refKey,
+      name: p.name,
+      uid: p.uid,
+      isMine: teamSel.scope === "club" ? true : undefined,
+    });
 
   useEffect(() => {
     if (!connected) return;
@@ -2714,6 +2727,11 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
                           setSelectedPairKey(null);
                           setInspectorTab("slot");
                         }}
+                        onContextMenu={
+                          starter
+                            ? (e) => openPlayerMenu(e, starter.player)
+                            : undefined
+                        }
                         onDoubleClick={() => {
                           if (justDraggedRef.current) return;
                           if (starter) {
@@ -3587,6 +3605,9 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
                           return (
                             <div
                               key={cand.fit.player.refKey}
+                              onContextMenu={(e) =>
+                                openPlayerMenu(e, cand.fit.player)
+                              }
                               onPointerDown={(e) => {
                                 // Don't start drag when clicking explicit action buttons
                                 const target = e.target as HTMLElement | null;

@@ -36,6 +36,7 @@ import {
 } from "lucide-react";
 import { bridgeApi } from "../api";
 import { ClubCrest, GameAvatar } from "./GameAvatar";
+import { usePersonContextMenu } from "./context/PersonContextMenu";
 import { formatJobSecurityStatus } from "../utils/dynamicsOptimizer";
 import {
   classifyPromiseActionKind,
@@ -241,6 +242,7 @@ export const ClubGovernancePanel: React.FC<ClubGovernancePanelProps> = ({
   onNavigateTab,
   onToast,
 }) => {
+  const personMenu = usePersonContextMenu();
   const [activeSection, setActiveSection] = useState<SectionTabId>("promises");
   const [promiseFilter, setPromiseFilter] = useState<PromiseFilterKey>("all");
   const [data, setData] = useState<ClubGovernanceResponse | null>(null);
@@ -587,7 +589,20 @@ export const ClubGovernancePanel: React.FC<ClubGovernancePanelProps> = ({
     person: CaptainCandidateItem | null,
     isPrimary: boolean
   ) => (
-    <div className="surface-elevated rounded-2xl p-4 flex items-center gap-3.5">
+    <div
+      onContextMenu={
+        person?.refKey
+          ? (e) =>
+              personMenu.open(e, {
+                refKey: person.refKey,
+                name: person.name,
+                uid: person.uid || undefined,
+                isMine: true,
+              })
+          : undefined
+      }
+      className="surface-elevated rounded-2xl p-4 flex items-center gap-3.5"
+    >
       <div
         className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
           isPrimary
@@ -1905,6 +1920,17 @@ export const ClubGovernancePanel: React.FC<ClubGovernancePanelProps> = ({
                       return (
                         <tr
                           key={`${cand.refKey}_${cand.uid}`}
+                          onContextMenu={
+                            cand.refKey
+                              ? (e) =>
+                                  personMenu.open(e, {
+                                    refKey: cand.refKey,
+                                    name: cand.name,
+                                    uid: cand.uid || undefined,
+                                    isMine: true,
+                                  })
+                              : undefined
+                          }
                           className="row-zebra row-interactive"
                         >
                           <td className="py-2.5 px-3">

@@ -47,6 +47,7 @@ import {
 } from "lucide-react";
 import { AppSelect, type AppSelectOption } from "./ui/AppSelect";
 import { ClubCrest, GameAvatar } from "./GameAvatar";
+import { usePersonContextMenu } from "./context/PersonContextMenu";
 import { formatMoney } from "../utils/text";
 import {
   classifySugarDaddyTier,
@@ -690,6 +691,7 @@ export const SecretIntelRadarView: React.FC<SecretIntelRadarViewProps> = ({
   onOpenEntity,
   onToast,
 }) => {
+  const personMenu = usePersonContextMenu();
   const [subTab, setSubTab] = useState<RadarSubTab>("sugar");
 
   // Radar state
@@ -1968,6 +1970,17 @@ export const SecretIntelRadarView: React.FC<SecretIntelRadarViewProps> = ({
                   <div
                     key={player.refKey || `loan_${player.uid}`}
                     className="surface-elevated rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                    onContextMenu={
+                      player.refKey
+                        ? (e) =>
+                            personMenu.open(e, {
+                              refKey: player.refKey,
+                              name: player.name,
+                              uid: player.uid,
+                              isMine: true,
+                            })
+                        : undefined
+                    }
                   >
                     {/* Player Identity */}
                     <div className="flex items-start gap-3 min-w-0 flex-1">
@@ -2206,6 +2219,14 @@ export const SecretIntelRadarView: React.FC<SecretIntelRadarViewProps> = ({
                     key={cand.refKey}
                     type="button"
                     onClick={() => void evaluateWorkPermit(cand.refKey)}
+                    onContextMenu={(e) =>
+                      personMenu.open(e, {
+                        refKey: cand.refKey,
+                        name: cand.name,
+                        uid: cand.uid,
+                        clubName: cand.club,
+                      })
+                    }
                     className="w-full surface-elevated hover:bg-accent-soft rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-left transition-colors"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
