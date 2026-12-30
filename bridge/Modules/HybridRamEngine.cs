@@ -1619,6 +1619,7 @@ namespace FM27StudioBridge
     internal sealed class Win32RamAccessor : ILiveRamAccessor
     {
         public static readonly Win32RamAccessor Instance = new Win32RamAccessor();
+        internal static readonly bool Supported = OperatingSystem.IsWindows() && IntPtr.Size == 8;
 
         private const uint MEM_COMMIT = 0x1000;
         private const uint PAGE_NOACCESS = 0x01;
@@ -1654,6 +1655,7 @@ namespace FM27StudioBridge
         {
             regionStart = 0;
             regionEnd = 0;
+            if (!Supported) return false;
             long addr = address.ToInt64();
             if (addr < 0x10000L) return false;
             try
@@ -1697,6 +1699,7 @@ namespace FM27StudioBridge
 
         public static bool IsWritableRange(IntPtr address, int size)
         {
+            if (!Supported) return false;
             long addr = address.ToInt64();
             if (addr < 0x10000L || size <= 0) return false;
             try
@@ -2153,6 +2156,11 @@ namespace FM27StudioBridge
         internal HybridRamEngine(ILiveRamAccessor mem)
         {
             _mem = mem ?? Win32RamAccessor.Instance;
+            if (_mem is Win32RamAccessor && !Win32RamAccessor.Supported)
+            {
+                _layout = new ResolvedGamePluginLayout { IsValid = false, Error = "ram_requires_windows_x64" };
+                _initCompleted = true;
+            }
         }
 
         public bool IsFieldQuarantined(string canonicalKey)

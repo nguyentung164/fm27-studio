@@ -72,7 +72,7 @@ export interface DiagnosticsDrawerProps {
     onRefresh: () => void;
     onSyncNow: () => void;
     onInstallBepInEx?: () => void;
-    onSaveAndCloseThenSync: () => void;
+    onSaveAndCloseThenSync?: () => void;
     onPickGameFolder: () => void;
   };
 }
@@ -1333,7 +1333,7 @@ export const DiagnosticsDrawer: React.FC<DiagnosticsDrawerProps> = ({
                       <span>{bridgeSync.busy ? "Đang cập nhật…" : "Cập nhật Bridge ngay"}</span>
                     </button>
                   )}
-                  {bridgeSync.status.state === "waiting_for_game_close" && (
+                  {bridgeSync.status.state === "waiting_for_game_close" && bridgeSync.onSaveAndCloseThenSync && (
                     <button
                       type="button"
                       disabled={bridgeSync.busy}
@@ -1398,28 +1398,30 @@ export const DiagnosticsDrawer: React.FC<DiagnosticsDrawerProps> = ({
               </div>
             )}
 
-            <div className="surface-well rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2">
-              <code className="font-mono-code text-[10.5px] ink-secondary break-all min-w-0 flex-1">
-                {BRIDGE_DEPLOY_COMMAND}
-              </code>
-              <button
-                type="button"
-                onClick={() => void handleCopyDeployCommand()}
-                className="btn-tonal h-7.5 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
-              >
-                {copiedDeployCmd ? (
-                  <>
-                    <Check className="w-3 h-3 text-accent shrink-0" />
-                    <span className="text-accent">Đã copy</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3 h-3 ink-secondary shrink-0" />
-                    <span>Copy lệnh Deploy</span>
-                  </>
-                )}
-              </button>
-            </div>
+            {(!bridgeSync || bridgeSync.onInstallBepInEx) && (
+              <div className="surface-well rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                <code className="font-mono-code text-[10.5px] ink-secondary break-all min-w-0 flex-1">
+                  {BRIDGE_DEPLOY_COMMAND}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyDeployCommand()}
+                  className="btn-tonal h-7.5 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
+                >
+                  {copiedDeployCmd ? (
+                    <>
+                      <Check className="w-3 h-3 text-accent shrink-0" />
+                      <span className="text-accent">Đã copy</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3 ink-secondary shrink-0" />
+                      <span>Copy lệnh Deploy</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
           </section>
 
           {/* SECTION 0: Fortress Safety 1-Click Controls */}

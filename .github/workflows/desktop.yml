@@ -1,0 +1,145 @@
+name: Desktop builds
+
+on:
+  workflow_dispatch:
+    inputs:
+      local_sign:
+        description: Bundle the draft Bridge for local signing after download
+        type: boolean
+        default: false
+      signed:
+        description: Sign updates and upload to an existing draft release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-builds-${{ inputs.signed }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: ${{ matrix.target }}${{ matrix.os != 'windows-latest' && ' (Experimental)' || '' }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      # Signed jobs merge their platform entries into the same latest.json.
+      max-parallel: ${{ inputs.signed && 1 || 4 }}
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundles: nsis,msi
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            bundles: deb,appimage
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            bundles: app,dmg
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            bundles: app,dmg
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify versions
+        shell: pwsh
+        run: ./scripts/check-versions.ps1
+
+      - name: Prepare bundle configuration
+        id: bundle
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNED: ${{ inputs.signed || inputs.local_sign }}
+        run: |
+          $config = Get-Content -Raw app/src-tauri/tauri.conf.json | ConvertFrom-Json
+          $bundle = @{ active = $true }
+          if ($IsMacOS) { $bundle.icon = @("icons/icon.icns") }
+          if ($env:SIGNED -eq "true") {
+            $tag = "v$($config.version)"
+            $api = "repos/$env:GITHUB_REPOSITORY/releases"
+            $releases = gh api "$api`?per_page=100" | ConvertFrom-Json
+            $draft = $releases | Where-Object { $_.draft -and $_.tag_name -eq $tag }
+            $dll = @($draft.assets | Where-Object name -eq "FM27StudioBridge.dll")
+            if (!$draft -or $dll.Count -ne 1) { throw "Expected draft $tag with FM27StudioBridge.dll" }
+            if ($IsWindows -and $draft.body -notlike '*<!-- experimental-desktop -->*') {
+              $notice = '<!-- experimental-desktop --> **macOS và Linux (Proton) — Experimental**. Bridge chưa được kiểm thử trực tiếp với FM27 trên hai nền tảng này. macOS native không hỗ trợ RAM Turbo.'
+              @{ body = "$notice`n`n$($draft.body)" } | ConvertTo-Json -Compress |
+                gh api --method PATCH "$api/$($draft.id)" --input - --silent
+              if ($LASTEXITCODE) { throw "Could not label experimental builds in the draft" }
+            }
+            "release=$($draft.id)" >> $env:GITHUB_OUTPUT
+            "tag=$tag" >> $env:GITHUB_OUTPUT
+            $bundle.createUpdaterArtifacts = ${{ inputs.signed && '$true' || '$false' }}
+            New-Item -ItemType Directory -Force bridge/bin | Out-Null
+            gh api "$api/assets/$($dll[0].id)" -H "Accept: application/octet-stream" --output bridge/bin/FM27StudioBridge.dll
+            if ($LASTEXITCODE) { throw "Bridge download failed" }
+            $bundle.resources = @{ "../../bridge/bin/FM27StudioBridge.dll" = "FM27StudioBridge.dll" }
+          }
+          @{ bundle = $bundle } | ConvertTo-Json -Depth 5 | Set-Content app/desktop.json -Encoding utf8NoBOM
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - run: npm ci
+        working-directory: app
+      - name: Test Bridge deployment and game discovery on the host
+        if: matrix.target != 'x86_64-apple-darwin'
+        working-directory: app/src-tauri
+        run: cargo test --locked --lib -- bridge_sync::tests game_launcher::tests
+      - name: Build packages for offline signing
+        if: inputs.local_sign
+        working-directory: app
+        shell: bash
+        run: |
+          npm run tauri -- build --config desktop.json --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+          cd src-tauri/target/${{ matrix.target }}/release/bundle
+          mkdir -p packages
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            tar -C macos -czf "packages/FM27.Studio_${{ matrix.target }}.app.tar.gz" "FM27 Studio.app"
+          fi
+          for file in nsis/*.exe msi/*.msi dmg/*.dmg deb/*.deb appimage/*.AppImage; do
+            if [[ -f "$file" ]]; then
+              name=$(basename "$file")
+              cp "$file" "packages/${name// /.}"
+            fi
+          done
+          test "$(ls packages | wc -l)" -eq 2
+      - uses: actions/upload-artifact@v4
+        if: inputs.local_sign
+        with:
+          name: packages-${{ matrix.target }}
+          path: app/src-tauri/target/${{ matrix.target }}/release/bundle/packages/*
+          compression-level: 0
+          if-no-files-found: error
+      - uses: tauri-apps/tauri-action@v1
+        if: "!inputs.local_sign"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.signed && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ inputs.signed && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        with:
+          projectPath: app
+          args: --config desktop.json --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+          releaseId: ${{ steps.bundle.outputs.release }}
+          tagName: ${{ steps.bundle.outputs.tag }}
+          releaseDraft: true
+          uploadWorkflowArtifacts: ${{ !inputs.signed }}
+          uploadUpdaterJson: ${{ inputs.signed }}
+          uploadUpdaterSignatures: ${{ inputs.signed }}
+          updaterJsonPreferNsis: true

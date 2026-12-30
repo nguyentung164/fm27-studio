@@ -318,10 +318,19 @@ pub(crate) fn pick_folder_dialog_sync(
 
 #[cfg(not(target_os = "windows"))]
 pub(crate) fn pick_folder_dialog_sync(
-    _title: Option<String>,
-    _initial_dir: Option<String>,
+    title: Option<String>,
+    initial_dir: Option<String>,
 ) -> Result<Option<String>, String> {
-    Ok(None)
+    let mut dialog = rfd::FileDialog::new();
+    if let Some(title) = title {
+        dialog = dialog.set_title(title);
+    }
+    if let Some(dir) = initial_dir.filter(|path| std::path::Path::new(path).is_dir()) {
+        dialog = dialog.set_directory(dir);
+    }
+    Ok(dialog
+        .pick_folder()
+        .map(|path| path.to_string_lossy().into_owned()))
 }
 
 #[cfg(test)]

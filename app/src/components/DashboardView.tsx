@@ -122,7 +122,8 @@ export interface DashboardViewProps {
     state: string;
     busy: boolean;
     progressLabel?: string;
-    onInstallBepInEx: () => void;
+    message?: string;
+    onInstallBepInEx?: () => void;
     onPickGameFolder: () => void;
     onSyncNow: () => void;
   };
@@ -1632,7 +1633,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   Hướng dẫn kết nối Football Manager 27
                 </h2>
                 <p className="text-[11.5px] ink-secondary mt-0.5">
-                  FM27 Studio tự động dò cầu nối native mà không cần thao tác thủ công.
+                  {bridgeSetup?.state === "needs_bepinex" && !bridgeSetup.onInstallBepInEx
+                    ? bridgeSetup.message || "Cài BepInEx 6 thủ công rồi kiểm tra lại."
+                    : "FM27 Studio tự động dò kết nối với Bridge khi bạn mở game."}
                 </p>
               </div>
             </div>
@@ -1641,18 +1644,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <button
                   type="button"
                   disabled={bridgeSetup.busy}
-                  onClick={bridgeSetup.onInstallBepInEx}
+                  onClick={bridgeSetup.onInstallBepInEx ?? bridgeSetup.onSyncNow}
                   className="btn-primary inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[12px] font-bold cursor-pointer disabled:opacity-55 whitespace-nowrap"
                 >
                   {bridgeSetup.busy ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
+                  ) : bridgeSetup.onInstallBepInEx ? (
                     <Download className="w-3.5 h-3.5" />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5" />
                   )}
                   <span>
                     {bridgeSetup.busy
-                      ? bridgeSetup.progressLabel || "Đang cài BepInEx 6..."
-                      : "Cài BepInEx 6 & Bridge"}
+                      ? bridgeSetup.progressLabel || "Đang kiểm tra…"
+                      : bridgeSetup.onInstallBepInEx ? "Cài BepInEx 6 & Bridge" : "Kiểm tra lại"}
                   </span>
                 </button>
               )}

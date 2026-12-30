@@ -1,4 +1,4 @@
-# FM27 Studio `v7.3.6`
+# FM27 Studio `v7.3.7`
 
 **Trợ lý toàn diện, trình chỉnh sửa thời gian thực (In-Game Editor), Genie Scout quét 127,000+ nhân sự & Trung tâm Auto-Sim** dành riêng cho **Football Manager 27** trên Windows.
 
@@ -13,7 +13,7 @@
 > **Cần chuẩn bị:** Máy tính **Windows 10 / Windows 11 (64-bit)** đã cài sẵn game **Football Manager 27**.
 
 ### Bước 1: Tải và cài đặt FM27 Studio
-1. Vào trang **[GitHub Releases mới nhất](https://github.com/nguyentung164/fm27-studio/releases/latest)** và tải file **`FM27.Studio_7.3.6_x64-setup.exe`**.
+1. Vào trang **[GitHub Releases mới nhất](https://github.com/nguyentung164/fm27-studio/releases/latest)** và tải file **`FM27.Studio_7.3.7_x64-setup.exe`**.
 2. Nhấp đúp file bộ cài → bấm **Next** cho tới khi cài xong.
    - *(Nếu Windows hiện bảng xanh "Windows protected your PC", bấm **More info / Thông tin thêm** → **Run anyway / Vẫn chạy** — ứng dụng hoàn toàn chạy cục bộ trên máy bạn).*
 
@@ -27,7 +27,7 @@
    - *(Nếu game cài ở ổ đĩa lạ, bấm **Chọn thư mục FM27** để trỏ tới thư mục chứa `fm.exe`).*
 3. Bấm **Mở game FM27** và **nạp file save** của bạn.
    - *(Lần đầu mở game sau khi mới cài BepInEx 6 có thể mất khoảng 30–60 giây để BepInEx khởi tạo).*
-4. Nhìn lên thanh thông tin CLB thấy chấm xanh **`Live C++ v7.3.6 · Đọc nhanh`** là đã kết nối thành công — dùng được ngay!
+4. Nhìn lên thanh thông tin CLB thấy chấm xanh **`Live C++ v7.3.7 · Đọc nhanh`** là đã kết nối thành công — dùng được ngay!
 
 <details>
 <summary><b>Cài đặt thủ công BepInEx &amp; FM27StudioBridge.dll (nếu không muốn dùng nút tự động)</b></summary>
@@ -169,7 +169,7 @@ Với các bản cũ hơn `v7.3.5`, cập nhật thủ công một lần theo c�
 ### Kiến trúc mã nguồn
 ```text
 fm27-studio/
-├── bridge/                      # BepInEx 6 IL2CPP C# Bridge (FM27StudioBridge v7.3.6)
+├── bridge/                      # BepInEx 6 IL2CPP C# Bridge (FM27StudioBridge v7.3.7)
 │   ├── Plugin.cs                # Core IL2CPP bindings, NativeReadConcurrencyGate, ActiveBan & HTTP API (:27027)
 │   ├── Modules/                 # HybridRamEngine, RamTurboScanner, AutoSim, TrainingPro, Tactics,
 │   │                            # Dynamics, Finances, Fixtures, AuditAndOpposition, Bargains, DataHub,

@@ -23,11 +23,13 @@ using UnityEngine;
 
 namespace FM27StudioBridge
 {
-    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "7.3.6")]
+    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "7.3.7")]
     public class Plugin : BasePlugin
     {
-        internal const string BridgeVersion = "7.3.6";
-        internal static readonly string[] BridgeCapabilities = new[]
+        internal const string BridgeVersion = "7.3.7";
+        internal static readonly string[] BridgeCapabilities = GetCapabilities(Win32RamAccessor.Supported);
+
+        internal static string[] GetCapabilities(bool supportsRam) => new[]
         {
             "date", "color", "dynamic_ref", "batch_set", "reactive_readback",
             "nations", "teams", "staff", "search", "field_meta", "field_optional",
@@ -53,7 +55,8 @@ namespace FM27StudioBridge
             "match_maps_pro", "transfer_intel_pro", "training_pro",
             "secret_intel_radar", "club_governance_pro", "touchline_console",
             "portal_inbox_pro"
-        };
+        }.Where(name => supportsRam || (name != "hybrid_ram_turbo" &&
+            !name.StartsWith("ram_", StringComparison.Ordinal))).ToArray();
         private const long MaxLogFileBytes = 2L * 1024L * 1024L;
         internal static ManualLogSource Logger;
         internal static string LogFilePath;

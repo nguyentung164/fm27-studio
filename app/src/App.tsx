@@ -737,7 +737,7 @@ function HudLoadingFallback() {
 
 export default function App() {
   // Platform & Window Chrome State
-  const [platform, setPlatform] = useState<string>("windows");
+  const [platform, setPlatform] = useState<string>("");
   const [isMaximized, setIsMaximized] = useState<boolean>(false);
   const [alwaysOnTop, setAlwaysOnTop] = useState<boolean>(false);
   const [hudMode, setHudMode] = useState<boolean>(false);
@@ -1097,6 +1097,7 @@ export default function App() {
   scoutOverlayOpenRef.current = scoutOverlayOpen;
   alwaysOnTopRef.current = alwaysOnTop;
 
+  const isWindows = platform === "windows";
   const isMac = platform.includes("mac") || platform.includes("darwin");
 
   const {
@@ -2274,6 +2275,9 @@ export default function App() {
     gameReady: isReady,
     onRefreshGameLaunch: () => refreshFmProcessStateRef.current(),
   });
+
+  const installBepInEx = isWindows ? bridgeSync.installBepInExAndBridge : undefined;
+  const closeForBridgeSync = isWindows || isReady ? bridgeSync.saveAndCloseThenSync : undefined;
 
   const dashboardSquad = useMemo(
     () => (firstTeamSquad.length > 0 ? firstTeamSquad : squad),
@@ -9733,15 +9737,15 @@ export default function App() {
         <BridgeSyncNotice
           notice={bridgeSync.notice}
           canSaveAndQuit={isConnected && isReady}
-          onSaveAndCloseThenSync={() => void bridgeSync.saveAndCloseThenSync()}
-          onInstallBepInEx={() => void bridgeSync.installBepInExAndBridge()}
+          onSaveAndCloseThenSync={closeForBridgeSync}
+          onInstallBepInEx={installBepInEx}
           onRetrySync={() =>
-            void (bridgeSync.status?.state === "needs_bepinex"
-              ? bridgeSync.installBepInExAndBridge()
+            void (bridgeSync.status?.state === "needs_bepinex" && installBepInEx
+              ? installBepInEx()
               : bridgeSync.syncNow())
           }
           onPickGameFolder={() => void bridgeSync.pickGameFolderAndSync()}
-          onLaunchGame={() => void handleLaunchGame()}
+          onLaunchGame={isWindows ? () => void handleLaunchGame() : undefined}
           onDismiss={bridgeSync.dismissNotice}
         />
       )}
@@ -10725,7 +10729,7 @@ export default function App() {
               )}
 
               {/* 1-Click Launch FM27 when offline */}
-              {!isConnected && (
+              {isWindows && !isConnected && (
                 <div className="inline-flex items-center gap-1 mr-0.5">
                   <button
                     type="button"
@@ -11108,7 +11112,7 @@ export default function App() {
                 gameConnected={isConnected}
                 gameReady={isReady}
                 fmProcessRunning={fmProcessRunning}
-                onLaunchGame={() => void handleLaunchGame()}
+                onLaunchGame={isWindows ? handleLaunchGame : undefined}
                 onRequestSaveGame={() => setGameConfirmModal("save")}
                 onRequestQuitGame={() => setGameConfirmModal("quit")}
               />
@@ -11187,11 +11191,11 @@ export default function App() {
                   onClick={() => {
                     const st = bridgeSync.status;
                     if (st?.state === "needs_bepinex") {
-                      void bridgeSync.installBepInExAndBridge();
+                      void (installBepInEx ?? bridgeSync.syncNow)();
                     } else if (st?.state === "needs_game_dir") {
                       void bridgeSync.pickGameFolderAndSync();
                     } else if (st?.gameRunning || isConnected) {
-                      void bridgeSync.saveAndCloseThenSync();
+                      void (closeForBridgeSync ?? bridgeSync.refreshStatus)();
                     } else {
                       void bridgeSync.syncNow();
                     }
@@ -11207,17 +11211,17 @@ export default function App() {
                     {bridgeSync.busy
                       ? bridgeSync.bepinexProgress?.message || "Đang cập nhật…"
                       : bridgeSync.status.state === "needs_bepinex"
-                      ? "Cài BepInEx 6 & Bridge"
+                      ? installBepInEx ? "Cài BepInEx 6 & Bridge" : "Kiểm tra lại BepInEx"
                       : bridgeSync.status.state === "needs_game_dir"
                       ? "Chọn thư mục FM27"
                       : isConnected && isReady
                       ? "Lưu & thoát FM27 để cập nhật"
                       : bridgeSync.status.gameRunning || isConnected
-                      ? "Đóng FM27 & cập nhật"
+                      ? closeForBridgeSync ? "Đóng FM27 & cập nhật" : "Kiểm tra lại"
                       : "Cập nhật Bridge ngay"}
                   </span>
                 </button>
-              ) : (
+              ) : isWindows && (
                 <button
                   type="button"
                   onClick={() => void handleCopyBridgeDeployCommand()}
@@ -11370,16 +11374,17 @@ export default function App() {
                 onOpenInjuryDictionary={handleOpenInjuryDictionary}
                 fmProcessRunning={fmProcessRunning}
                 launchingGame={quickSimBusy === "launch"}
-                onLaunchGame={() => void handleLaunchGame()}
+                onLaunchGame={isWindows ? handleLaunchGame : undefined}
                 loadingLastSave={quickSimBusy === "load_save"}
                 onLoadLastSave={!readOnlyMode ? () => void handleLoadLastSaveQuick() : undefined}
                 bridgeSetup={
                   bridgeSync.supported && bridgeSync.status
                     ? {
                         state: bridgeSync.status.state,
+                        message: bridgeSync.status.message,
                         busy: bridgeSync.busy,
                         progressLabel: bridgeSync.bepinexProgress?.message,
-                        onInstallBepInEx: () => void bridgeSync.installBepInExAndBridge(),
+                        onInstallBepInEx: installBepInEx,
                         onPickGameFolder: () => void bridgeSync.pickGameFolderAndSync(),
                         onSyncNow: () => void bridgeSync.syncNow(),
                       }
@@ -12171,8 +12176,8 @@ export default function App() {
                     canSaveAndQuit: isConnected && isReady,
                     onRefresh: () => void bridgeSync.refreshStatus(),
                     onSyncNow: () => void bridgeSync.syncNow(),
-                    onInstallBepInEx: () => void bridgeSync.installBepInExAndBridge(),
-                    onSaveAndCloseThenSync: () => void bridgeSync.saveAndCloseThenSync(),
+                    onInstallBepInEx: installBepInEx,
+                    onSaveAndCloseThenSync: closeForBridgeSync,
                     onPickGameFolder: () => void bridgeSync.pickGameFolderAndSync(),
                   }
                 : undefined

@@ -187,7 +187,7 @@ namespace BridgeTests
 
         private static void TestPluginVersionAndCapabilities()
         {
-            Equal("7.3.6", Plugin.BridgeVersion, "Plugin.BridgeVersion is 7.3.6");
+            Equal("7.3.7", Plugin.BridgeVersion, "Plugin.BridgeVersion is 7.3.7");
             Check(Plugin.BridgeCapabilities.Contains("ram_injuries"), "Capabilities include ram_injuries");
             Check(Plugin.BridgeCapabilities.Contains("ram_club_finances"), "Capabilities include ram_club_finances");
             Check(Plugin.BridgeCapabilities.Contains("ram_person_intel"), "Capabilities include ram_person_intel");
@@ -2638,6 +2638,14 @@ namespace BridgeTests
             Check(!CorsHelper.ShouldBlockCrossOrigin("http://127.0.0.1:1420"), "127.0.0.1:1420 allowed");
             Check(!CorsHelper.ShouldBlockCrossOrigin("http://tauri.localhost"), "http://tauri.localhost allowed");
             Check(!CorsHelper.ShouldBlockCrossOrigin("https://tauri.localhost"), "https://tauri.localhost allowed");
+            Check(!CorsHelper.ShouldBlockCrossOrigin("tauri://localhost"), "Tauri WebKit origin allowed");
+            Check(CorsHelper.ShouldBlockCrossOrigin("tauri://localhost.example"), "Tauri origin suffix blocked");
+            Check(CorsHelper.ShouldBlockCrossOrigin("tauri://localhost:1420"), "Tauri port blocked");
+            Check(CorsHelper.ShouldBlockCrossOrigin("null"), "Opaque origin blocked");
+            var portable = Plugin.GetCapabilities(false);
+            Check(portable.Contains("batch_set"), "Portable Bridge retains managed batch updates");
+            Check(!portable.Contains("hybrid_ram_turbo") && !portable.Any(c => c.StartsWith("ram_", StringComparison.Ordinal)),
+                "Portable Bridge does not advertise Windows RAM features");
             Check(CorsHelper.ShouldBlockCrossOrigin("https://evil.example"), "https://evil.example blocked");
             Check(CorsHelper.ShouldBlockCrossOrigin("http://localhost.evil.com"), "http://localhost.evil.com blocked");
             Check(CorsHelper.ShouldBlockCrossOrigin("http://127.0.0.1.evil.com"), "http://127.0.0.1.evil.com blocked");
@@ -3444,16 +3452,21 @@ namespace BridgeTests
                 return;
             }
 
+            // RVAs are build-specific. Keep the original regression baseline for other builds.
+            string build = System.Diagnostics.FileVersionInfo.GetVersionInfo(gamePluginPath).ProductVersion;
+            bool is2721 = build == "27.2.1+2536568";
+            Console.WriteLine($"[PE Self-Resolve] game_plugin build={build}");
+
             using (var src = new FilePeImageSource(gamePluginPath))
             {
                 var layout = GamePluginPeResolver.Resolve(src);
                 Console.WriteLine($"[PE Self-Resolve] valid={layout.IsValid} ms={layout.ResolutionMs} db=0x{layout.DatabaseInstanceRva:X} personTbl=+0x{layout.PersonTableOffset:X} vec=+0x{layout.PersonTableVecOffset:X} personVt=0x{layout.PersonDbTableVtableRva:X} pdVt=0x{layout.PlayingDataVtableRva:X} err='{layout.Error}'");
                 Check(layout.IsValid, "Real game_plugin.dll PE+RTTI self-resolution succeeds", layout.Error);
-                Equal(0x587B7B8U, layout.DatabaseInstanceRva, "Dynamically resolved DATABASE RVA == 0x587B7B8");
+                Equal(is2721 ? 0x58D95C8U : 0x587B7B8U, layout.DatabaseInstanceRva, "Dynamically resolved DATABASE RVA");
                 Equal(0x68, layout.PersonTableOffset, "Dynamically resolved PersonTableOffset == 0x68");
                 Equal(0x80, layout.PersonTableVecOffset, "Dynamically resolved PersonTableVecOffset == 0x80");
-                Equal(0x4DE8D28U, layout.PersonDbTableVtableRva, "Dynamically resolved DATABASE_TABLE<PERSON> vtable == 0x4DE8D28");
-                Equal(0x4C9A2F8U, layout.PlayingDataVtableRva, "Dynamically resolved PLAYING_DATA vtable == 0x4C9A2F8");
+                Equal(is2721 ? 0x4E44118U : 0x4DE8D28U, layout.PersonDbTableVtableRva, "Dynamically resolved DATABASE_TABLE<PERSON> vtable");
+                Equal(is2721 ? 0x4CF4508U : 0x4C9A2F8U, layout.PlayingDataVtableRva, "Dynamically resolved PLAYING_DATA vtable");
                 Check(layout.ActualPlayerTypeDescRva > 0, "Resolved ACTUAL_PLAYER RTTI TD");
                 Check(layout.ActualNonPlayerTypeDescRva > 0, "Resolved ACTUAL_NON_PLAYER RTTI TD");
                 Check(layout.HumanNonPlayerTypeDescRva > 0, "Resolved HUMAN_NON_PLAYER RTTI TD");
@@ -3464,27 +3477,27 @@ namespace BridgeTests
                 Check(layout.HasClubTable, "Real PE resolved DATABASE_TABLE<CLUB>");
                 Equal(0x10, layout.ClubTableOffset, "ClubTableOffset == 0x10");
                 Equal(0x80, layout.ClubTableVecOffset, "ClubTableVecOffset == 0x80");
-                Equal(0x4DE88C8U, layout.ClubDbTableVtableRva, "ClubDbTableVtableRva == 0x4DE88C8");
+                Equal(is2721 ? 0x4E43CB8U : 0x4DE88C8U, layout.ClubDbTableVtableRva, "ClubDbTableVtableRva");
                 Check(layout.ClubTypeDescRva > 0, "Resolved CLUB RTTI TD");
                 Check(layout.ClubFinanceTypeDescRva > 0, "Resolved CLUB_FINANCE RTTI TD");
 
                 Check(layout.HasCompTable, "Real PE resolved DATABASE_TABLE<COMP>");
                 Equal(0x18, layout.CompTableOffset, "CompTableOffset == 0x18");
                 Equal(0x80, layout.CompTableVecOffset, "CompTableVecOffset == 0x80");
-                Equal(0x4DE8938U, layout.CompDbTableVtableRva, "CompDbTableVtableRva == 0x4DE8938");
+                Equal(is2721 ? 0x4E43D28U : 0x4DE8938U, layout.CompDbTableVtableRva, "CompDbTableVtableRva");
                 Check(layout.CompTypeDescRva > 0, "Resolved COMP RTTI TD");
 
                 Check(layout.HasNationTable, "Real PE resolved DATABASE_TABLE<NATION>");
                 Equal(0x28, layout.NationTableOffset, "NationTableOffset == 0x28");
                 Equal(0x80, layout.NationTableVecOffset, "NationTableVecOffset == 0x80");
-                Equal(0x4DE8A18U, layout.NationDbTableVtableRva, "NationDbTableVtableRva == 0x4DE8A18");
+                Equal(is2721 ? 0x4E43E08U : 0x4DE8A18U, layout.NationDbTableVtableRva, "NationDbTableVtableRva");
                 Check(layout.NationTypeDescRva > 0, "Resolved NATION RTTI TD");
                 Check(layout.NationalTeamContainerTypeDescRva > 0, "Resolved NATIONAL_TEAM_CONTAINER RTTI TD");
 
                 Check(layout.HasStadiumTable, "Real PE resolved DATABASE_TABLE<STADIUM>");
                 Equal(0x80, layout.StadiumTableOffset, "StadiumTableOffset == 0x80");
                 Equal(0x80, layout.StadiumTableVecOffset, "StadiumTableVecOffset == 0x80");
-                Equal(0x4DE8E78U, layout.StadiumDbTableVtableRva, "StadiumDbTableVtableRva == 0x4DE8E78");
+                Equal(is2721 ? 0x4E44268U : 0x4DE8E78U, layout.StadiumDbTableVtableRva, "StadiumDbTableVtableRva");
                 Check(layout.StadiumTypeDescRva > 0, "Resolved STADIUM RTTI TD");
 
                 Console.WriteLine($"[PE Language Table] lang=+0x{layout.LanguageTableOffset:X}(vt=0x{layout.LanguageDbTableVtableRva:X}, idxVec=+0x{layout.LanguageTableIndexVecOffset:X}, uidVec=+0x{layout.LanguageTableVecOffset:X}, td=0x{layout.LanguageTypeDescRva:X})");
@@ -3492,7 +3505,7 @@ namespace BridgeTests
                 Equal(0x50, layout.LanguageTableOffset, "LanguageTableOffset == 0x50");
                 Equal(0x60, layout.LanguageTableIndexVecOffset, "LanguageTableIndexVecOffset == 0x60");
                 Equal(0x80, layout.LanguageTableVecOffset, "LanguageTableVecOffset == 0x80");
-                Equal(0x4DE8BD8U, layout.LanguageDbTableVtableRva, "LanguageDbTableVtableRva == 0x4DE8BD8");
+                Equal(is2721 ? 0x4E43FC8U : 0x4DE8BD8U, layout.LanguageDbTableVtableRva, "LanguageDbTableVtableRva");
                 Check(layout.LanguageTypeDescRva > 0, "Resolved LANGUAGE RTTI TD");
 
                 Console.WriteLine($"[PE Phase 3 Injury Table] injury=+0x{layout.InjuryTableOffset:X}(vt=0x{layout.InjuryDbTableVtableRva:X}, idxVec=+0x{layout.InjuryTableIndexVecOffset:X}, uidVec=+0x{layout.InjuryTableVecOffset:X}, td=0x{layout.InjuryTypeDescRva:X})");
@@ -3500,7 +3513,7 @@ namespace BridgeTests
                 Equal(0x40, layout.InjuryTableOffset, "InjuryTableOffset == 0x40");
                 Equal(0x60, layout.InjuryTableIndexVecOffset, "InjuryTableIndexVecOffset == 0x60");
                 Equal(0x80, layout.InjuryTableVecOffset, "InjuryTableVecOffset == 0x80");
-                Equal(0x4DE8AF8U, layout.InjuryDbTableVtableRva, "InjuryDbTableVtableRva == 0x4DE8AF8");
+                Equal(is2721 ? 0x4E43EE8U : 0x4DE8AF8U, layout.InjuryDbTableVtableRva, "InjuryDbTableVtableRva");
                 Check(layout.InjuryTypeDescRva > 0, "Resolved INJURY RTTI TD");
                 Check(layout.ContractTypeDescRva > 0, "Resolved CONTRACT RTTI TD");
                 Check(layout.FullContractTypeDescRva > 0, "Resolved FULL_CONTRACT RTTI TD");

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, RwLock};
+#[cfg(target_os = "windows")]
 use std::time::{Duration, Instant};
 
 #[cfg(target_os = "windows")]
@@ -106,7 +107,7 @@ pub fn validate_and_normalize_launch_config(
         let p = Path::new(trimmed_exe);
         let resolved = resolve_exe_from_user_input(p).ok_or_else(|| {
             format!(
-                "Không tìm thấy file fm.exe hợp lệ tại: '{trimmed_exe}'. Hãy chọn file fm.exe hoặc thư mục cài đặt Football Manager 27."
+                "Không tìm thấy FM27 tại '{trimmed_exe}'. Hãy chọn thư mục cài đặt, fm.exe hoặc ứng dụng FM27 trên macOS."
             )
         })?;
         resolved.to_string_lossy().into_owned()
@@ -118,38 +119,67 @@ pub fn validate_and_normalize_launch_config(
     })
 }
 
-/// Resolves user-provided path (either `fm.exe` directly or game root folder containing `fm.exe`).
-pub fn resolve_exe_from_user_input(input: &Path) -> Option<PathBuf> {
-    if input.is_file() {
-        let is_exe = input
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.eq_ignore_ascii_case("exe"))
-            .unwrap_or(false);
-        return is_exe.then(|| input.to_path_buf());
-    }
-    if input.is_dir() {
-        let direct = input.join("fm.exe");
-        if direct.is_file() {
-            return Some(direct);
-        }
-    }
-    None
+const MAC_APP_NAMES: [&str; 3] = [
+    "fm.app",
+    "Football Manager 27.app",
+    "Football Manager 2027.app",
+];
+
+fn is_fm_app(bundle: &Path) -> bool {
+    let Some(name) = bundle.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    MAC_APP_NAMES
+        .iter()
+        .any(|app| name.eq_ignore_ascii_case(app))
+        && ["fm", "Football Manager 27", "Football Manager 2027"]
+            .iter()
+            .any(|binary| bundle.join("Contents/MacOS").join(binary).is_file())
 }
 
-/// Climbs from `AddrData` (`...\Football Manager 27\fm_Data\StreamingAssets\AddrData`) up to 4 levels
-/// to find `fm.exe` in the game install root.
-pub fn derive_exe_from_addr_data_root(addr_data_root: &Path) -> Option<PathBuf> {
-    let mut cur = Some(addr_data_root);
-    for _ in 0..5 {
-        let dir = cur?;
-        let cand = dir.join("fm.exe");
-        if cand.is_file() {
-            return Some(cand);
+fn macos_game_bundle(root: &Path) -> Option<PathBuf> {
+    MAC_APP_NAMES
+        .iter()
+        .map(|name| root.join(name))
+        .find(|app| is_fm_app(app))
+}
+
+pub(crate) fn is_macos_game_root(root: &Path) -> bool {
+    macos_game_bundle(root).is_some()
+}
+
+/// Keep the app bundle as the launch target so Bridge lives beside it.
+pub fn resolve_exe_from_user_input(input: &Path) -> Option<PathBuf> {
+    if cfg!(target_os = "macos") {
+        if is_fm_app(input) {
+            return Some(input.to_path_buf());
         }
-        cur = dir.parent();
+        if let Some(bundle) = macos_game_bundle(input) {
+            return Some(bundle);
+        }
     }
-    None
+    if input.is_file() {
+        #[cfg(target_os = "windows")]
+        if input
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+        {
+            return Some(input.to_path_buf());
+        }
+        let name = input.file_name()?.to_str()?;
+        return name
+            .eq_ignore_ascii_case("fm.exe")
+            .then(|| input.to_path_buf());
+    }
+    let direct = input.join("fm.exe");
+    direct.is_file().then_some(direct)
+}
+
+pub fn derive_exe_from_addr_data_root(addr_data_root: &Path) -> Option<PathBuf> {
+    addr_data_root
+        .ancestors()
+        .take(6)
+        .find_map(resolve_exe_from_user_input)
 }
 
 /// Infers `--user_data_location="..."` when a custom graphics pack lives outside the standard
@@ -505,48 +535,70 @@ fn get_cached_shortcut() -> Option<ShortcutTarget> {
     }
 }
 
-fn find_standard_fm_exe() -> Option<PathBuf> {
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(game_dir) = std::env::var("FM27_GAME_DIR") {
-        candidates.push(PathBuf::from(game_dir).join("fm.exe"));
+fn find_steam_game(steam: &Path) -> Option<PathBuf> {
+    let game =
+        |lib: &Path| resolve_exe_from_user_input(&lib.join("steamapps/common/Football Manager 27"));
+    if let Some(target) = game(steam) {
+        return Some(target);
     }
-    let roots = [
-        r"B:\_AntiDenuvo\Football Manager 27",
-        r"C:\Program Files (x86)\Steam\steamapps\common\Football Manager 27",
-        r"D:\SteamLibrary\steamapps\common\Football Manager 27",
-        r"E:\SteamLibrary\steamapps\common\Football Manager 27",
-        r"B:\SteamLibrary\steamapps\common\Football Manager 27",
-        r"G:\SteamLibrary\steamapps\common\Football Manager 27",
-        r"C:\Program Files\Epic Games\FootballManager27",
-        r"D:\Games\Football Manager 27",
-        r"E:\Games\Football Manager 27",
-    ];
-    for r in roots {
-        candidates.push(PathBuf::from(r).join("fm.exe"));
-    }
-
-    let vdf_path = PathBuf::from(r"C:\Program Files (x86)\Steam\steamapps\libraryfolders.vdf");
-    if let Ok(text) = fs::read_to_string(&vdf_path) {
-        for line in text.lines() {
-            if let Some(pos) = line.find("\"path\"") {
-                let rest = &line[pos + 6..];
-                let mut quotes = rest.split('"');
-                let _ = quotes.next();
-                if let Some(lib_raw) = quotes.next() {
-                    let lib = lib_raw.replace("\\\\", "\\");
-                    candidates.push(
-                        PathBuf::from(lib)
-                            .join("steamapps")
-                            .join("common")
-                            .join("Football Manager 27")
-                            .join("fm.exe"),
-                    );
-                }
-            }
+    let vdf = fs::read_to_string(steam.join("steamapps/libraryfolders.vdf")).ok()?;
+    vdf.lines().find_map(|line| {
+        let value = line
+            .trim()
+            .strip_prefix("\"path\"")?
+            .trim()
+            .strip_prefix('"')?
+            .split('"')
+            .next()?;
+        let lib = PathBuf::from(value.replace("\\\\", "\\"));
+        if !lib.is_absolute() {
+            return None;
         }
-    }
+        game(&lib)
+    })
+}
 
-    candidates.into_iter().find(|p| p.is_file())
+fn find_standard_fm_exe() -> Option<PathBuf> {
+    if let Some(target) = std::env::var_os("FM27_GAME_DIR")
+        .filter(|dir| !dir.is_empty())
+        .and_then(|dir| resolve_exe_from_user_input(Path::new(&dir)))
+    {
+        return Some(target);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        let roots: &[&str] = if cfg!(target_os = "macos") {
+            &["Library/Application Support/Steam"]
+        } else {
+            &[
+                ".local/share/Steam",
+                ".steam/steam",
+                ".var/app/com.valvesoftware.Steam/.local/share/Steam",
+            ]
+        };
+        roots
+            .iter()
+            .find_map(|dir| find_steam_game(&home.join(dir)))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let roots = [
+            r"B:\_AntiDenuvo\Football Manager 27",
+            r"C:\Program Files (x86)\Steam\steamapps\common\Football Manager 27",
+            r"D:\SteamLibrary\steamapps\common\Football Manager 27",
+            r"E:\SteamLibrary\steamapps\common\Football Manager 27",
+            r"B:\SteamLibrary\steamapps\common\Football Manager 27",
+            r"G:\SteamLibrary\steamapps\common\Football Manager 27",
+            r"C:\Program Files\Epic Games\FootballManager27",
+            r"D:\Games\Football Manager 27",
+            r"E:\Games\Football Manager 27",
+        ];
+        roots
+            .iter()
+            .find_map(|dir| resolve_exe_from_user_input(Path::new(dir)))
+            .or_else(|| find_steam_game(Path::new(r"C:\Program Files (x86)\Steam")))
+    }
 }
 
 fn resolve_launch_target() -> Option<ResolvedLaunchTarget> {
@@ -573,7 +625,7 @@ fn resolve_launch_target() -> Option<ResolvedLaunchTarget> {
         String::new()
     };
 
-    // Priority 1: User-configured custom fm.exe path
+    // Priority 1: User-configured game path
     if !cfg.custom_exe_path.trim().is_empty() {
         if let Some(exe) = resolve_exe_from_user_input(Path::new(cfg.custom_exe_path.trim())) {
             let working_dir = exe
@@ -612,7 +664,7 @@ fn resolve_launch_target() -> Option<ResolvedLaunchTarget> {
         }
     }
 
-    // Priority 3: Derive fm.exe from detected/configured AddrData folder
+    // Priority 3: Derive launch target from detected/configured AddrData folder
     if !asset_status.addr_data_root.trim().is_empty() {
         if let Some(exe) = derive_exe_from_addr_data_root(Path::new(&asset_status.addr_data_root)) {
             let working_dir = exe
@@ -645,19 +697,58 @@ fn resolve_launch_target() -> Option<ResolvedLaunchTarget> {
     None
 }
 
-fn find_running_fm_pids() -> Vec<u32> {
-    #[cfg(target_os = "windows")]
-    {
-        win_proc::find_running_fm_pids()
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        Vec::new()
+#[cfg(any(not(target_os = "windows"), test))]
+fn parse_fm_pid(line: &str) -> Option<u32> {
+    let (pid, command) = line.trim().split_once(char::is_whitespace)?;
+    let name = Path::new(command.trim()).file_name()?.to_str()?;
+    let matches = [
+        "fm.exe",
+        "fm",
+        "Football Manager 27",
+        "Football Manager 2027",
+    ]
+    .iter()
+    .any(|expected| name.eq_ignore_ascii_case(expected));
+    if matches {
+        pid.parse().ok()
+    } else {
+        None
     }
 }
 
+#[cfg(not(target_os = "windows"))]
+fn unix_fm_pids() -> Option<Vec<u32>> {
+    let output = std::process::Command::new("/bin/ps")
+        .args(["-ax", "-o", "pid=,comm="])
+        .output()
+        .ok()?;
+    if !output.status.success() || output.stdout.is_empty() {
+        return None;
+    }
+    Some(
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(parse_fm_pid)
+            .collect(),
+    )
+}
+
+#[cfg(target_os = "windows")]
+fn find_running_fm_pids() -> Vec<u32> {
+    win_proc::find_running_fm_pids()
+}
+
+#[cfg(not(target_os = "windows"))]
+fn find_running_fm_pids() -> Vec<u32> {
+    unix_fm_pids().unwrap_or_default()
+}
+
 pub fn is_fm_running() -> bool {
-    !find_running_fm_pids().is_empty()
+    #[cfg(target_os = "windows")]
+    return !find_running_fm_pids().is_empty();
+    // Block plugin replacement if we cannot confirm that FM has exited.
+    #[cfg(not(target_os = "windows"))]
+    return unix_fm_pids().is_none_or(|pids| !pids.is_empty());
 }
 
 pub fn resolve_game_root_and_source() -> Option<(PathBuf, String)> {
@@ -715,7 +806,7 @@ pub fn launch_fm27_game_sync() -> Result<LaunchGameResult, String> {
 
     let Some(target) = target else {
         return Err(
-            "Không tìm thấy file fm.exe của Football Manager 27. Hãy chọn thư mục cài đặt game trong Kho ảnh & Đường dẫn FM27."
+            "Không tìm thấy Football Manager 27. Hãy chọn thư mục cài đặt game trong Kho ảnh & Đường dẫn FM27."
                 .to_string(),
         );
     };
@@ -873,6 +964,60 @@ mod tests {
         assert_eq!(resolve_exe_from_user_input(&exe), Some(exe.clone()));
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn macos_bundle_requires_game_binary() {
+        let root = make_temp_dir("mac_bundle");
+        let bundle = root.join("Football Manager 27.app");
+        let binaries = bundle.join("Contents/MacOS");
+        fs::create_dir_all(&binaries).unwrap();
+        assert!(!is_macos_game_root(&root));
+        fs::write(binaries.join("fm"), b"stub").unwrap();
+        assert!(is_macos_game_root(&root));
+        assert_eq!(macos_game_bundle(&root), Some(bundle.clone()));
+        if cfg!(target_os = "macos") {
+            assert_eq!(resolve_exe_from_user_input(&bundle), Some(bundle.clone()));
+            assert_eq!(resolve_exe_from_user_input(&root), Some(bundle));
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn finds_proton_install_in_secondary_steam_library() {
+        let root = make_temp_dir("steam");
+        let library = root.join("Second Library");
+        let game = library.join("steamapps/common/Football Manager 27");
+        fs::create_dir_all(&game).unwrap();
+        fs::create_dir_all(root.join("steamapps")).unwrap();
+        fs::write(
+            root.join("steamapps/libraryfolders.vdf"),
+            format!(
+                "\t\"path\"\t\"{}\"",
+                library.to_string_lossy().replace('\\', "\\\\")
+            ),
+        )
+        .unwrap();
+        let other = game.join("other.exe");
+        fs::write(&other, b"stub").unwrap();
+        #[cfg(not(target_os = "windows"))]
+        assert!(resolve_exe_from_user_input(&other).is_none());
+        assert!(find_steam_game(&root).is_none());
+        let exe = game.join("fm.exe");
+        fs::write(&exe, b"stub").unwrap();
+        assert_eq!(find_steam_game(&root), Some(exe));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn matches_only_game_process_names() {
+        assert_eq!(parse_fm_pid("  345 fm.exe"), Some(345));
+        assert_eq!(
+            parse_fm_pid("12 /Game/Football Manager 27.app/Contents/MacOS/fm"),
+            Some(12)
+        );
+        assert_eq!(parse_fm_pid("12 /Game/FM27 Studio"), None);
+        assert_eq!(parse_fm_pid("12 fm.exe.old"), None);
     }
 
     #[test]

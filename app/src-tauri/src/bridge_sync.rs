@@ -91,14 +91,85 @@ pub struct InstallBepInExResult {
     pub status: BridgeSyncStatus,
 }
 
-pub fn is_bepinex_installed(game_root: &Path) -> bool {
+fn is_doorstop_config_enabled(config_path: &Path) -> bool {
+    let Ok(content) = fs::read_to_string(config_path) else {
+        return false;
+    };
+    let mut in_general = false;
+    for raw_line in content.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            in_general = line[1..line.len() - 1].trim().eq_ignore_ascii_case("General");
+            continue;
+        }
+        if in_general {
+            if let Some((key, val)) = line.split_once('=') {
+                if key.trim().eq_ignore_ascii_case("enabled") {
+                    let v = val.trim();
+                    return !(v.eq_ignore_ascii_case("false") || v == "0");
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Returns the list of missing or disabled BepInEx 6 IL2CPP components inside `game_root`.
+/// Proton uses the Windows loader. Native macOS uses the script next to the game bundle.
+pub fn missing_bepinex_components(game_root: &Path) -> Vec<&'static str> {
+    let mut missing = Vec::new();
     let core_dll = game_root
         .join("BepInEx")
         .join("core")
         .join("BepInEx.Unity.IL2CPP.dll");
-    let has_doorstop =
-        game_root.join("winhttp.dll").is_file() || game_root.join("doorstop_config.ini").is_file();
-    core_dll.is_file() && has_doorstop
+    if !core_dll.is_file() {
+        missing.push("BepInEx/core/BepInEx.Unity.IL2CPP.dll");
+    }
+    if game_launcher::is_macos_game_root(game_root) {
+        for file in ["libdoorstop.dylib", "dotnet/libcoreclr.dylib"] {
+            if !game_root.join(file).is_file() {
+                missing.push(file);
+            }
+        }
+        // Read the stock script's setting without executing user-controlled shell code.
+        match fs::read_to_string(game_root.join("run_bepinex.sh")) {
+            Err(_) => missing.push("run_bepinex.sh"),
+            Ok(script) => {
+                let enabled = script.lines().find_map(|line| {
+                    line.trim()
+                        .strip_prefix("enabled=")
+                        .map(|value| value.trim_end_matches(';').trim_matches(['"', '\'']))
+                });
+                if matches!(enabled, Some("0" | "false")) {
+                    missing.push("run_bepinex.sh (enabled=0)");
+                }
+            }
+        }
+        return missing;
+    }
+    let winhttp = game_root.join("winhttp.dll");
+    let doorstop_cfg = game_root.join("doorstop_config.ini");
+    let coreclr = game_root.join("dotnet").join("coreclr.dll");
+    if !winhttp.is_file() {
+        missing.push("winhttp.dll");
+    }
+    if !doorstop_cfg.is_file() {
+        missing.push("doorstop_config.ini");
+    } else if !is_doorstop_config_enabled(&doorstop_cfg) {
+        missing.push("doorstop_config.ini (enabled=false)");
+    }
+    if !coreclr.is_file() {
+        missing.push("dotnet/coreclr.dll");
+    }
+    missing
+}
+
+#[allow(dead_code)]
+pub fn is_bepinex_installed(game_root: &Path) -> bool {
+    missing_bepinex_components(game_root).is_empty()
 }
 
 /// Parses `MAJOR.MINOR.PATCH` from a SemVer string (with optional `v` prefix / prerelease suffix).
@@ -232,15 +303,20 @@ pub fn inspect_bridge_sync_status_with(
         .and_then(extract_bepin_plugin_version)
         .unwrap_or_else(|| app_version.to_string());
 
-    let (game_root_str, game_source, bepinex_installed, target_path) = match game_root {
-        Some((root, source)) if root.is_dir() => (
-            root.to_string_lossy().into_owned(),
-            source.to_string(),
-            is_bepinex_installed(root),
-            Some(target_dll_path_for_game_root(root)),
-        ),
-        _ => (String::new(), "none".to_string(), false, None),
-    };
+    let (game_root_str, game_source, bepinex_installed, missing_bepinex, target_path) =
+        match game_root {
+            Some((root, source)) if root.is_dir() => {
+                let missing = missing_bepinex_components(root);
+                (
+                    root.to_string_lossy().into_owned(),
+                    source.to_string(),
+                    missing.is_empty(),
+                    missing,
+                    Some(target_dll_path_for_game_root(root)),
+                )
+            }
+            _ => (String::new(), "none".to_string(), false, Vec::new(), None),
+        };
 
     let installed_bytes = target_path
         .as_deref()
@@ -276,11 +352,29 @@ pub fn inspect_bridge_sync_status_with(
             ),
         )
     } else if !bepinex_installed {
-        (
-            "needs_bepinex",
+        let has_partial_bepinex = game_root
+            .map(|(root, _)| root.join("BepInEx").is_dir())
+            .unwrap_or(false);
+        let msg = if game_root.is_some_and(|(root, _)| game_launcher::is_macos_game_root(root)) {
+            format!(
+                "Hãy cài BepInEx 6 Unity.IL2CPP macOS x64 cạnh gói .app của FM27 và cấu hình run_bepinex.sh. Tệp thiếu hoặc bị tắt: {}.",
+                missing_bepinex.join(", ")
+            )
+        } else if cfg!(target_os = "linux") {
+            format!(
+                "Với Proton, hãy cài BepInEx 6 Unity.IL2CPP Windows x64 cạnh fm.exe và cấu hình Proton dùng winhttp.dll của BepInEx. Tệp thiếu hoặc bị tắt: {}.",
+                missing_bepinex.join(", ")
+            )
+        } else if has_partial_bepinex && !missing_bepinex.is_empty() {
+            format!(
+                "BepInEx 6 trong thư mục FM27 bị thiếu tệp khởi chạy ({}) — thường xảy ra sau khi cập nhật game. Hãy bấm Cài BepInEx 6 & Bridge để khôi phục.",
+                missing_bepinex.join(", ")
+            )
+        } else {
             "Thư mục FM27 hiện tại chưa có BepInEx. Hãy cài BepInEx 6 IL2CPP hoặc chọn lại đúng thư mục game."
-                .to_string(),
-        )
+                .to_string()
+        };
+        ("needs_bepinex", msg)
     } else if is_up_to_date {
         (
             "synced",
@@ -488,6 +582,15 @@ pub fn deploy_bridge_dll_atomic(bundled_path: &Path, target_dll_path: &Path) -> 
             "Kiểm tra toàn vẹn FM27StudioBridge.dll sau khi chép không khớp — đã khôi phục bản cũ."
                 .to_string(),
         );
+    }
+
+    // Remove legacy duplicate `BepInEx\plugins\FM27StudioBridge.dll` if present alongside
+    // the canonical `BepInEx\plugins\FM27StudioBridge\FM27StudioBridge.dll` path.
+    if let Some(plugins_dir) = plugin_dir.parent() {
+        let legacy_root_dll = plugins_dir.join(BRIDGE_DLL_NAME);
+        if legacy_root_dll != target_dll_path && legacy_root_dll.is_file() {
+            let _ = fs::remove_file(&legacy_root_dll);
+        }
     }
 
     Ok(())
@@ -778,11 +881,12 @@ pub fn extract_bepinex_zip_safe(
         }
     }
 
-    if !is_bepinex_installed(game_root) {
-        return Err(
-            "Giải nén hoàn tất nhưng thiếu tệp lõi BepInEx (BepInEx.Unity.IL2CPP.dll hoặc winhttp.dll)."
-                .to_string(),
-        );
+    let missing_after = missing_bepinex_components(game_root);
+    if !missing_after.is_empty() {
+        return Err(format!(
+            "Giải nén hoàn tất nhưng thiếu tệp lõi BepInEx ({}).",
+            missing_after.join(", ")
+        ));
     }
 
     Ok(extracted_files)
@@ -1026,9 +1130,17 @@ mod tests {
 
     fn install_fake_bepinex(game_root: &Path) {
         let core_dir = game_root.join("BepInEx").join("core");
+        let dotnet_dir = game_root.join("dotnet");
         fs::create_dir_all(&core_dir).unwrap();
+        fs::create_dir_all(&dotnet_dir).unwrap();
         fs::write(core_dir.join("BepInEx.Unity.IL2CPP.dll"), b"MZcore").unwrap();
+        fs::write(dotnet_dir.join("coreclr.dll"), b"MZclr").unwrap();
         fs::write(game_root.join("winhttp.dll"), b"MZdoorstop").unwrap();
+        fs::write(
+            game_root.join("doorstop_config.ini"),
+            b"[General]\nenabled = true\ntarget_assembly = BepInEx\\core\\BepInEx.Unity.IL2CPP.dll\n",
+        )
+        .unwrap();
     }
 
     fn make_fake_bridge_dll(version: &str, payload_byte: u8) -> Vec<u8> {
@@ -1043,6 +1155,58 @@ mod tests {
         blob.push(0);
         buf.extend_from_slice(&blob);
         buf
+    }
+
+    #[test]
+    fn syncs_managed_plugin_beside_macos_bundle_or_proton_executable() {
+        for native_mac in [true, false] {
+            let dir = temp_sync_dir("platform");
+            let root = dir.join("Football Manager 27");
+            let bundled = dir.join(BRIDGE_DLL_NAME);
+            let bytes = make_fake_bridge_dll("7.3.6", 0x22);
+            fs::write(&bundled, &bytes).unwrap();
+            if native_mac {
+                for file in [
+                    "fm.app/Contents/MacOS/fm",
+                    "BepInEx/core/BepInEx.Unity.IL2CPP.dll",
+                    "dotnet/libcoreclr.dylib",
+                    "libdoorstop.dylib",
+                ] {
+                    let path = root.join(file);
+                    fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    fs::write(path, b"fixture").unwrap();
+                }
+                let script = root.join("run_bepinex.sh");
+                assert_eq!(missing_bepinex_components(&root), ["run_bepinex.sh"]);
+                fs::write(&script, "enabled=\"0\"\n").unwrap();
+                assert_eq!(
+                    missing_bepinex_components(&root),
+                    ["run_bepinex.sh (enabled=0)"]
+                );
+                fs::write(script, "enabled=\"1\"\n").unwrap();
+            } else {
+                install_fake_bepinex(&root);
+                fs::write(root.join("fm.exe"), b"MZ").unwrap();
+            }
+            let result = sync_bridge_dll_with_hooks(
+                Some(&bundled),
+                Some((&root, "standard")),
+                "7.3.6",
+                false,
+                false,
+                false,
+                |_| panic!("must not close the game"),
+                || false,
+            )
+            .unwrap();
+            assert!(result.updated);
+            assert_eq!(result.status.state, "synced");
+            let plugin = root
+                .join("BepInEx/plugins/FM27StudioBridge")
+                .join(BRIDGE_DLL_NAME);
+            assert_eq!(fs::read(plugin).unwrap(), bytes);
+            fs::remove_dir_all(dir).unwrap();
+        }
     }
 
     #[test]
@@ -1109,6 +1273,53 @@ mod tests {
         assert!(st_ready.can_auto_sync);
         assert!(!st_ready.installed_exists);
 
+        // 4b. Partial BepInEx after a game update wipes `winhttp.dll` (doorstop_config.ini & core still present)
+        fs::remove_file(game_root.join("winhttp.dll")).unwrap();
+        let st_missing_winhttp = inspect_bridge_sync_status_with(
+            Some(&bundled_path),
+            Some((&game_root, "standard")),
+            false,
+            "7.3.6",
+        );
+        assert_eq!(st_missing_winhttp.state, "needs_bepinex");
+        assert!(!st_missing_winhttp.bepinex_installed);
+        assert!(st_missing_winhttp.message.contains("winhttp.dll"));
+        fs::write(game_root.join("winhttp.dll"), b"MZdoorstop").unwrap();
+
+        // 4c. Disabled doorstop_config.ini (`enabled = false`) must also be flagged as needs_bepinex
+        fs::write(
+            game_root.join("doorstop_config.ini"),
+            b"[General]\nenabled = false\n",
+        )
+        .unwrap();
+        let st_disabled_doorstop = inspect_bridge_sync_status_with(
+            Some(&bundled_path),
+            Some((&game_root, "standard")),
+            false,
+            "7.3.6",
+        );
+        assert_eq!(st_disabled_doorstop.state, "needs_bepinex");
+        assert!(!st_disabled_doorstop.bepinex_installed);
+        assert!(st_disabled_doorstop.message.contains("enabled=false"));
+        fs::write(
+            game_root.join("doorstop_config.ini"),
+            b"[General]\nenabled = true\n",
+        )
+        .unwrap();
+
+        // 4d. Missing dotnet/coreclr.dll must also be flagged as needs_bepinex
+        fs::remove_file(game_root.join("dotnet").join("coreclr.dll")).unwrap();
+        let st_missing_clr = inspect_bridge_sync_status_with(
+            Some(&bundled_path),
+            Some((&game_root, "standard")),
+            false,
+            "7.3.6",
+        );
+        assert_eq!(st_missing_clr.state, "needs_bepinex");
+        assert!(!st_missing_clr.bepinex_installed);
+        assert!(st_missing_clr.message.contains("coreclr.dll"));
+        fs::write(game_root.join("dotnet").join("coreclr.dll"), b"MZclr").unwrap();
+
         // 5. Waiting for game close (outdated DLL while running)
         let target_dll = target_dll_path_for_game_root(&game_root);
         fs::create_dir_all(target_dll.parent().unwrap()).unwrap();
@@ -1163,9 +1374,17 @@ mod tests {
         install_fake_bepinex(&game_root);
         let target_dll = target_dll_path_for_game_root(&game_root);
 
-        // Fresh install creates plugins/FM27StudioBridge folder and deploys DLL.
+        // Fresh install creates plugins/FM27StudioBridge folder, deploys DLL, and removes legacy root duplicate.
+        let legacy_dup = game_root
+            .join("BepInEx")
+            .join("plugins")
+            .join(BRIDGE_DLL_NAME);
+        fs::create_dir_all(legacy_dup.parent().unwrap()).unwrap();
+        fs::write(&legacy_dup, make_fake_bridge_dll("7.3.2", 0x11)).unwrap();
+
         deploy_bridge_dll_atomic(&bundled_path, &target_dll).expect("fresh deploy should succeed");
         assert_eq!(fs::read(&target_dll).unwrap(), v736);
+        assert!(!legacy_dup.exists(), "legacy root duplicate DLL should be removed");
 
         // Overwrite with older version, then upgrade and verify backup + staging cleanup.
         let v735 = make_fake_bridge_dll("7.3.5", 0x33);
@@ -1284,6 +1503,7 @@ mod tests {
                 ("winhttp.dll", b"MZdoorstop"),
                 ("doorstop_config.ini", b"[General]\nenabled=true\n"),
                 ("BepInEx/core/BepInEx.Unity.IL2CPP.dll", b"MZil2cpp"),
+                ("dotnet/coreclr.dll", b"MZclr"),
             ],
         );
         let good_hash = compute_file_sha256_hex(&good_zip).unwrap();
@@ -1316,10 +1536,10 @@ mod tests {
         assert!(err_slip.contains("không an toàn"));
         assert!(!dir.join("escaped.dll").exists());
 
-        // 4. Succeeds on verified archive and installs BepInEx core + doorstop.
+        // 4. Succeeds on verified archive and installs BepInEx core + doorstop + coreclr.
         let count = extract_bepinex_zip_safe(&good_zip, &game_root, &good_hash)
             .expect("verified BepInEx archive should extract cleanly");
-        assert_eq!(count, 3);
+        assert_eq!(count, 4);
         assert!(is_bepinex_installed(&game_root));
 
         let _ = fs::remove_dir_all(&dir);

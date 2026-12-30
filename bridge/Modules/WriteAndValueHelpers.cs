@@ -699,6 +699,8 @@ namespace FM27StudioBridge
         public static bool IsAllowedOrigin(string origin)
         {
             if (string.IsNullOrEmpty(origin)) return false;
+            // WebKit on macOS and Linux uses Tauri's custom scheme.
+            if (string.Equals(origin, "tauri://localhost", StringComparison.OrdinalIgnoreCase)) return true;
             for (int i = 0; i < origin.Length; i++)
             {
                 char c = origin[i];

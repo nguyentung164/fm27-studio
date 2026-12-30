@@ -15,7 +15,7 @@ export type BridgeSyncNoticeState =
       installedVersion?: string;
       saving?: boolean;
     }
-  | { kind: "needs-bepinex"; version: string; gameRoot: string }
+  | { kind: "needs-bepinex"; version: string; gameRoot: string; message?: string }
   | {
       kind: "installing-bepinex";
       version: string;
@@ -53,8 +53,7 @@ export function useBridgeSync({
   const mountedRef = useRef(false);
   const noticedDismissedRef = useRef(false);
   const awaitingGameCloseRef = useRef(false);
-  const supported =
-    isTauri() && typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
+  const supported = isTauri();
 
   useEffect(() => {
     mountedRef.current = true;
@@ -133,6 +132,7 @@ export function useBridgeSync({
             kind: "needs-bepinex",
             version: ver,
             gameRoot: res.status.gameRoot,
+            message: res.status.message,
           });
         } else if (res.needsGameDir) {
           setNotice(null);
@@ -180,6 +180,7 @@ export function useBridgeSync({
             kind: "needs-bepinex",
             version: st.bundledVersion,
             gameRoot: st.gameRoot,
+            message: st.message,
           });
         }
       })();
@@ -192,7 +193,7 @@ export function useBridgeSync({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [supported]);
 
-  // Background watcher: while waiting for FM27 to close, automatically deploy the instant fm.exe exits!
+  // Wait for FM27 to close before replacing its Bridge DLL.
   const isWaitingForClose =
     status?.state === "waiting_for_game_close" || awaitingGameCloseRef.current;
 
@@ -363,7 +364,7 @@ export function useBridgeSync({
     if (!supported || busyRef.current) return;
     try {
       const picked = await desktopApi.pickFolderDialog(
-        "Chọn thư mục cài đặt Football Manager 27 (chứa fm.exe)",
+        "Chọn thư mục cài đặt Football Manager 27",
         status?.gameRoot || undefined
       );
       if (!picked) return;
@@ -378,6 +379,7 @@ export function useBridgeSync({
           kind: "needs-bepinex",
           version: refreshed.bundledVersion,
           gameRoot: refreshed.gameRoot,
+          message: refreshed.message,
         });
       } else if (refreshed?.state === "waiting_for_game_close") {
         awaitingGameCloseRef.current = true;
@@ -402,6 +404,33 @@ export function useBridgeSync({
     }
   }, [onRefreshGameLaunch, performSync, pushToast, refreshStatus, status?.gameRoot, supported]);
 
+  // Re-check BepInEx/Bridge integrity when FM27 is running without a live bridge connection
+  // (e.g., user updated FM27 while Studio was already open and the update wiped `winhttp.dll`).
+  useEffect(() => {
+    if (!supported || isConnected || busyRef.current) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        if (cancelled || busyRef.current) return;
+        const st = await desktopApi.getBridgeSyncStatus();
+        if (cancelled || !mountedRef.current || !st) return;
+        setStatus(st);
+        if (st.state === "needs_bepinex" && st.gameRoot && !noticedDismissedRef.current) {
+          setNotice({
+            kind: "needs-bepinex",
+            version: st.bundledVersion,
+            gameRoot: st.gameRoot,
+            message: st.message,
+          });
+        }
+      })();
+    }, fmProcessRunning ? 2500 : 1200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [fmProcessRunning, isConnected, supported]);
+
   const ensureSyncedBeforeLaunch = useCallback(async () => {
     if (!supported || busyRef.current) return;
     const st = await desktopApi.getBridgeSyncStatus();
@@ -409,6 +438,13 @@ export function useBridgeSync({
     if (mountedRef.current) setStatus(st);
     if (st.canAutoSync) {
       await performSync({ silentIfUpToDate: true, showLaunchPromptOnSuccess: false });
+    } else if (st.state === "needs_bepinex" && st.gameRoot) {
+      setNotice({
+        kind: "needs-bepinex",
+        version: st.bundledVersion,
+        gameRoot: st.gameRoot,
+        message: st.message,
+      });
     }
   }, [performSync, supported]);
 

@@ -102,11 +102,11 @@ export function AppUpdateNotice({
 interface BridgeSyncNoticeProps {
   notice: BridgeSyncNoticeState;
   canSaveAndQuit: boolean;
-  onSaveAndCloseThenSync: () => void;
+  onSaveAndCloseThenSync?: () => void;
   onInstallBepInEx?: () => void;
   onRetrySync: () => void;
   onPickGameFolder: () => void;
-  onLaunchGame: () => void;
+  onLaunchGame?: () => void;
   onDismiss: () => void;
 }
 
@@ -157,7 +157,9 @@ export function BridgeSyncNotice({
   const desc = installingBepInEx
     ? notice.message
     : needsBepInEx
-    ? "Bấm một chạm để tự tải & cài BepInEx 6 (33 MB) kèm FM27StudioBridge.dll vào thư mục FM27."
+    ? notice.message || (onInstallBepInEx
+      ? "Bấm một chạm để tự tải & cài BepInEx 6 (33 MB) kèm FM27StudioBridge.dll vào thư mục FM27."
+      : "Cài BepInEx 6 thủ công trong thư mục FM27, sau đó kiểm tra lại.")
     : bepinexInstalled
     ? "Sẵn sàng mở game FM27. Lần đầu khởi động sau khi cài BepInEx có thể mất 30–60 giây để khởi tạo."
     : waiting
@@ -199,7 +201,7 @@ export function BridgeSyncNotice({
           <div className="flex flex-wrap items-center gap-1.5 mt-2">
             {needsBepInEx && (
               <>
-                {onInstallBepInEx && (
+                {onInstallBepInEx ? (
                   <button
                     type="button"
                     className="btn-primary rounded-md px-2.5 py-1 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
@@ -207,6 +209,14 @@ export function BridgeSyncNotice({
                   >
                     <Download className="w-3 h-3" aria-hidden="true" />
                     <span>Cài BepInEx 6 &amp; Bridge</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn-primary rounded-md px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
+                    onClick={onRetrySync}
+                  >
+                    Kiểm tra lại
                   </button>
                 )}
                 <button
@@ -219,7 +229,7 @@ export function BridgeSyncNotice({
                 </button>
               </>
             )}
-            {waiting && (
+            {waiting && onSaveAndCloseThenSync && (
               <button
                 type="button"
                 disabled={saving}
@@ -233,7 +243,7 @@ export function BridgeSyncNotice({
                   : "Đóng FM27 & cập nhật"}
               </button>
             )}
-            {(readyLaunch || bepinexInstalled) && (
+            {(readyLaunch || bepinexInstalled) && onLaunchGame && (
               <button
                 type="button"
                 className="btn-primary rounded-md px-2.5 py-1 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"

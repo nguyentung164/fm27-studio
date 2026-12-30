@@ -152,6 +152,58 @@ describe("BridgeSyncNotice", () => {
     expect(html).toContain("Chọn thư mục khác");
   });
 
+  it("offers a recheck instead of the Windows installer after manual setup", () => {
+    const html = renderToStaticMarkup(
+      <BridgeSyncNotice
+        notice={{ kind: "needs-bepinex", version: "7.3.6", gameRoot: "/Games/FM27" }}
+        canSaveAndQuit={false}
+        onRetrySync={noop}
+        onPickGameFolder={noop}
+        onDismiss={noop}
+      />
+    );
+    expect(html).toContain("Cài BepInEx 6 thủ công");
+    expect(html).toContain("Kiểm tra lại");
+    expect(html).not.toContain("Cài BepInEx 6 &amp; Bridge");
+  });
+
+  it("does not offer automatic launch when only manual launch is supported", () => {
+    const html = renderToStaticMarkup(
+      <BridgeSyncNotice
+        notice={{ kind: "synced-ready-launch", version: "7.3.6" }}
+        canSaveAndQuit={false}
+        onRetrySync={noop}
+        onPickGameFolder={noop}
+        onDismiss={noop}
+      />
+    );
+    expect(html).toContain("Đã cập nhật Bridge DLL");
+    expect(html).not.toContain("Mở lại FM27");
+  });
+
+  it("shows missing Doorstop detail when a game update wiped winhttp.dll", () => {
+    const html = renderToStaticMarkup(
+      <BridgeSyncNotice
+        notice={{
+          kind: "needs-bepinex",
+          version: "7.3.6",
+          gameRoot: "B:\\_AntiDenuvo\\Football Manager 27",
+          message:
+            "BepInEx 6 trong thư mục FM27 bị thiếu tệp khởi chạy (winhttp.dll) — thường xảy ra sau khi cập nhật game. Hãy bấm Cài BepInEx 6 & Bridge để khôi phục.",
+        }}
+        canSaveAndQuit={false}
+        onSaveAndCloseThenSync={noop}
+        onInstallBepInEx={noop}
+        onRetrySync={noop}
+        onPickGameFolder={noop}
+        onLaunchGame={noop}
+        onDismiss={noop}
+      />
+    );
+    expect(html).toContain("winhttp.dll");
+    expect(html).toContain("Cài BepInEx 6 &amp; Bridge");
+  });
+
   it("shows download progress bar while installing BepInEx 6", () => {
     const html = renderToStaticMarkup(
       <BridgeSyncNotice

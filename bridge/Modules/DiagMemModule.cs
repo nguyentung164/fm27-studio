@@ -66,6 +66,7 @@ namespace FM27StudioBridge
         /// </summary>
         private void HandleDiagMem(string addrText, string lenText, Action<string> onDone)
         {
+            if (!Win32RamAccessor.Supported) { onDone("{\"ok\":false,\"error\":\"ram_requires_windows_x64\"}"); return; }
             IntPtr modBase = Win32RamAccessor.GetModuleHandleW("game_plugin.dll");
             string a = (addrText ?? "").Trim();
             long addr;
@@ -97,6 +98,7 @@ namespace FM27StudioBridge
         /// </summary>
         private void HandleDiagMemScan(string valueText, string sizeText, string maxText, string alignText, Action<string> onDone)
         {
+            if (!Win32RamAccessor.Supported) { onDone("{\"ok\":false,\"error\":\"ram_requires_windows_x64\"}"); return; }
             if (!TryParseAddr(valueText, out long value)) { onDone("{\"ok\":false,\"error\":\"bad value\"}"); return; }
             int size = int.TryParse(sizeText, out int sz) && (sz == 1 || sz == 2 || sz == 4 || sz == 8) ? sz : 8;
             int max = int.TryParse(maxText, out int mx) ? Math.Max(1, Math.Min(mx, 2000)) : 64;
