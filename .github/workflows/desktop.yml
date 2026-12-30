@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       local_sign:
-        description: Bundle the draft Bridge for local signing after download
+        description: Bundle the matching release Bridge for local signing after download
         type: boolean
         default: false
       signed:
@@ -57,6 +57,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SIGNED: ${{ inputs.signed || inputs.local_sign }}
+          LOCAL_SIGN: ${{ inputs.local_sign }}
         run: |
           $config = Get-Content -Raw app/src-tauri/tauri.conf.json | ConvertFrom-Json
           $bundle = @{ active = $true }
@@ -65,10 +66,10 @@ jobs:
             $tag = "v$($config.version)"
             $api = "repos/$env:GITHUB_REPOSITORY/releases"
             $releases = gh api "$api`?per_page=100" | ConvertFrom-Json
-            $draft = $releases | Where-Object { $_.draft -and $_.tag_name -eq $tag }
+            $draft = $releases | Where-Object { $_.tag_name -eq $tag -and ($_.draft -or $env:LOCAL_SIGN -eq "true") }
             $dll = @($draft.assets | Where-Object name -eq "FM27StudioBridge.dll")
-            if (!$draft -or $dll.Count -ne 1) { throw "Expected draft $tag with FM27StudioBridge.dll" }
-            if ($IsWindows -and $draft.body -notlike '*<!-- experimental-desktop -->*') {
+            if (!$draft -or $dll.Count -ne 1) { throw "Expected release $tag with FM27StudioBridge.dll" }
+            if ($draft.draft -and $IsWindows -and $draft.body -notlike '*<!-- experimental-desktop -->*') {
               $notice = '<!-- experimental-desktop --> **macOS và Linux (Proton) — Experimental**. Bridge chưa được kiểm thử trực tiếp với FM27 trên hai nền tảng này. macOS native không hỗ trợ RAM Turbo.'
               @{ body = "$notice`n`n$($draft.body)" } | ConvertTo-Json -Compress |
                 gh api --method PATCH "$api/$($draft.id)" --input - --silent
