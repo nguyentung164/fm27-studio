@@ -1,54 +1,59 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { AppUpdateNotice, BridgeSyncNotice } from "../AppUpdateNotice";
+import { AppUpdateDialog } from "../AppUpdateDialog";
 
 const noop = () => {};
 
 describe("AppUpdateNotice", () => {
-  it("explains automatic Bridge DLL sync when FM27 is closed", () => {
+  it("offers update details and explains installation on close", () => {
     const html = renderToStaticMarkup(
-      <AppUpdateNotice
-        notice={{ kind: "available", version: "7.3.6" }}
+      <AppUpdateNotice version="7.3.9" onOpenDetails={noop} onDismiss={noop} />
+    );
+    expect(html).toContain("Bản v7.3.9 đã sẵn sàng");
+    expect(html).toContain("Xem chi tiết cập nhật");
+    expect(html).toContain("cập nhật khi bạn đóng ứng dụng");
+  });
+});
+
+describe("AppUpdateDialog", () => {
+  const actions = {
+    onCheck: noop, onInstall: noop, onOpenReleases: noop, onDismiss: noop,
+  };
+  const release = {
+    version: "7.3.9", currentVersion: "7.3.8", date: "2026-12-31T00:00:00Z",
+    body: "## Mới\n- **Chào mừng** và `Bridge`\n<script>alert(1)</script>",
+  };
+
+  it("shows versions, date, formatted notes and install choices in the dialog", () => {
+    const html = renderToStaticMarkup(
+      <AppUpdateDialog notice={{ ...release, kind: "ready" }} fmProcessRunning={true} {...actions} />
+    );
+    expect(html).toContain("<dialog");
+    expect(html).toContain("v7.3.8");
+    expect(html).toContain("v7.3.9");
+    expect(html).toContain('dateTime="2026-12-31T00:00:00Z"');
+    expect(html).toContain("<ul");
+    expect(html).toContain("<strong>Chào mừng</strong>");
+    expect(html).toContain("&lt;script&gt;");
+    expect(html).toContain("Lưu game rồi đóng FM27");
+    expect(html).toContain("Khởi động lại &amp; cập nhật ngay");
+    expect(html).toContain("Cài ngầm khi đóng app");
+  });
+
+  it("shows download progress and directs users to GitHub when notes are absent", () => {
+    const html = renderToStaticMarkup(
+      <AppUpdateDialog
+        notice={{ kind: "downloading", version: "7.3.9", currentVersion: "7.3.8", percent: 64 }}
         fmProcessRunning={false}
-        onCheck={noop}
-        onInstall={noop}
-        onOpenReleases={noop}
-        onDismiss={noop}
+        {...actions}
       />
     );
-    expect(html).toContain("Có bản mới v7.3.6");
-    expect(html).toContain("tự động cập nhật luôn Bridge DLL");
-    expect(html).toContain("Cập nhật ngay");
-    expect(html).toContain("Mở GitHub Releases");
-  });
-
-  it("reminds user to save and close FM27 when game is running", () => {
-    const html = renderToStaticMarkup(
-      <AppUpdateNotice
-        notice={{ kind: "available", version: "7.3.6" }}
-        fmProcessRunning={true}
-        onCheck={noop}
-        onInstall={noop}
-        onOpenReleases={noop}
-        onDismiss={noop}
-      />
-    );
-    expect(html).toContain("Đóng FM27 (sau khi lưu game) để app tự cập nhật luôn Bridge DLL");
-  });
-
-  it("renders download progress without dismiss button while busy", () => {
-    const html = renderToStaticMarkup(
-      <AppUpdateNotice
-        notice={{ kind: "downloading", version: "7.3.6", percent: 64 }}
-        onCheck={noop}
-        onInstall={noop}
-        onOpenReleases={noop}
-        onDismiss={noop}
-      />
-    );
-    expect(html).toContain("Đang tải bản v7.3.6");
+    expect(html).toContain('value="64"');
     expect(html).toContain("64%");
-    expect(html).not.toContain("Đóng thông báo cập nhật");
+    expect(html).toContain("Xem ghi chú phát hành trên GitHub");
+    expect(html).toContain("Đóng dialog cập nhật");
+    expect(html).not.toContain("Khởi động lại &amp; cập nhật ngay");
   });
 });
 

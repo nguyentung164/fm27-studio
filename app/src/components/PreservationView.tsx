@@ -147,7 +147,6 @@ const CATEGORY_META: Record<
     icon: React.FC<{ className?: string }>;
     pillDark: string;
     pillLight: string;
-    barClass: string;
   }
 > = {
   player: {
@@ -156,7 +155,6 @@ const CATEGORY_META: Record<
     icon: User,
     pillDark: "bg-sky-500/14 text-sky-400",
     pillLight: "bg-sky-600/12 text-sky-700",
-    barClass: "bg-sky-400",
   },
   club: {
     label: "Câu lạc bộ",
@@ -164,7 +162,6 @@ const CATEGORY_META: Record<
     icon: Building2,
     pillDark: "bg-amber-500/14 text-amber-400",
     pillLight: "bg-amber-600/12 text-amber-700",
-    barClass: "bg-amber-400",
   },
   competition: {
     label: "Giải đấu",
@@ -172,7 +169,6 @@ const CATEGORY_META: Record<
     icon: Trophy,
     pillDark: "bg-violet-500/14 text-violet-400",
     pillLight: "bg-violet-600/12 text-violet-700",
-    barClass: "bg-violet-400",
   },
   staff: {
     label: "HLV / Nhân sự",
@@ -180,7 +176,6 @@ const CATEGORY_META: Record<
     icon: UserCog,
     pillDark: "bg-emerald-500/14 text-emerald-400",
     pillLight: "bg-emerald-600/12 text-emerald-700",
-    barClass: "bg-emerald-400",
   },
   nation: {
     label: "Quốc gia",
@@ -188,7 +183,6 @@ const CATEGORY_META: Record<
     icon: Flag,
     pillDark: "bg-rose-500/14 text-rose-400",
     pillLight: "bg-rose-600/12 text-rose-700",
-    barClass: "bg-rose-400",
   },
   other: {
     label: "Khác",
@@ -196,7 +190,6 @@ const CATEGORY_META: Record<
     icon: ShieldCheck,
     pillDark: "bg-slate-500/16 text-slate-300",
     pillLight: "bg-slate-600/12 text-slate-700",
-    barClass: "bg-slate-400",
   },
 };
 
@@ -1208,7 +1201,7 @@ export const PreservationView: React.FC<PreservationViewProps> = ({
               setView((v) => (v === "changed" ? "all" : "changed"));
             }}
             aria-pressed={isEntityTab && view === "changed"}
-            className={`relative overflow-hidden rounded-xl p-3 text-left transition-all cursor-pointer ${
+            className={`overflow-hidden rounded-xl p-3 text-left transition-all cursor-pointer ${
               isEntityTab && view === "changed"
                 ? dark
                   ? "bg-emerald-500/14 shadow-[inset_0_0_0_1px_rgba(52,211,153,0.34)]"
@@ -1216,8 +1209,7 @@ export const PreservationView: React.FC<PreservationViewProps> = ({
                 : "surface-card hover:surface-elevated"
             }`}
           >
-            <span className="absolute left-0 top-2.5 bottom-2.5 w-1 rounded-r-full bg-emerald-400" />
-            <div className="pl-2 flex items-start justify-between gap-2">
+            <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <div className="text-[10.5px] font-bold uppercase tracking-wider ink-muted">
                   Đang chỉnh sửa
@@ -1235,7 +1227,7 @@ export const PreservationView: React.FC<PreservationViewProps> = ({
                 {allGroups.length} hồ sơ
               </span>
             </div>
-            <div className="pl-2 mt-2 flex flex-wrap items-center gap-1.5 text-[10.5px] ink-muted">
+            <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10.5px] ink-muted">
               <span className="tabular-nums">{tabCounts.player} cầu thủ</span>
               <span>·</span>
               <span className="tabular-nums">{tabCounts.staff} HLV</span>
@@ -1252,7 +1244,7 @@ export const PreservationView: React.FC<PreservationViewProps> = ({
               setView((v) => (v === "frozen" ? "all" : "frozen"));
             }}
             aria-pressed={isEntityTab && view === "frozen"}
-            className={`relative overflow-hidden rounded-xl p-3 text-left transition-all cursor-pointer ${
+            className={`overflow-hidden rounded-xl p-3 text-left transition-all cursor-pointer ${
               isEntityTab && view === "frozen"
                 ? dark
                   ? "bg-cyan-500/14 shadow-[inset_0_0_0_1px_rgba(34,211,238,0.34)]"
@@ -1260,8 +1252,7 @@ export const PreservationView: React.FC<PreservationViewProps> = ({
                 : "surface-card hover:surface-elevated"
             }`}
           >
-            <span className="absolute left-0 top-2.5 bottom-2.5 w-1 rounded-r-full bg-cyan-400" />
-            <div className="pl-2 flex items-start justify-between gap-2">
+            <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <div className="text-[10.5px] font-bold uppercase tracking-wider ink-muted">
                   Đang đóng băng
@@ -1277,7 +1268,7 @@ export const PreservationView: React.FC<PreservationViewProps> = ({
               </div>
               <Snowflake className={`w-4 h-4 shrink-0 ${cyanText} opacity-80`} />
             </div>
-            <div className="pl-2 mt-2 flex flex-wrap items-center gap-2 text-[10.5px]">
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-[10.5px]">
               <span className={`font-semibold tabular-nums ${dark ? "text-emerald-300" : "text-emerald-700"}`}>
                 ↑ {floorRulesCount} chỉ chặn giảm
               </span>
@@ -1288,17 +1279,8 @@ export const PreservationView: React.FC<PreservationViewProps> = ({
           </button>
 
           {/* KPI 3: Auto-Keep Live Control Console */}
-          <div className="relative overflow-hidden surface-card rounded-xl p-3 flex flex-col justify-between gap-2">
-            <span
-              className={`absolute left-0 top-2.5 bottom-2.5 w-1 rounded-r-full ${
-                isAutoLive && !isSafetyPaused
-                  ? "bg-emerald-400"
-                  : isSafetyPaused
-                  ? "bg-amber-400"
-                  : "bg-slate-400/60"
-              }`}
-            />
-            <div className="pl-2 flex items-center justify-between gap-2">
+          <div className="overflow-hidden surface-card rounded-xl p-3 flex flex-col justify-between gap-2">
+            <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <Switch
                   checked={autoEnabled}
@@ -1352,7 +1334,7 @@ export const PreservationView: React.FC<PreservationViewProps> = ({
                 <span>Áp dụng</span>
               </button>
             </div>
-            <div className="pl-2 flex items-center justify-between gap-1.5">
+            <div className="flex items-center justify-between gap-1.5">
               <span className="inline-flex items-center gap-1 text-[10.5px] ink-muted">
                 <Timer className="w-3 h-3" />
                 Chu kỳ
@@ -1377,9 +1359,8 @@ export const PreservationView: React.FC<PreservationViewProps> = ({
           </div>
 
           {/* KPI 4: Restored & Action Log Quick Deck */}
-          <div className="relative overflow-hidden surface-card rounded-xl p-3 flex flex-col justify-between gap-2">
-            <span className="absolute left-0 top-2.5 bottom-2.5 w-1 rounded-r-full bg-violet-400" />
-            <div className="pl-2 flex items-start justify-between gap-2">
+          <div className="overflow-hidden surface-card rounded-xl p-3 flex flex-col justify-between gap-2">
+            <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <div className="text-[10.5px] font-bold uppercase tracking-wider ink-muted">
                   Đã khôi phục &amp; Nhật ký
@@ -1411,7 +1392,7 @@ export const PreservationView: React.FC<PreservationViewProps> = ({
                 <span>{showRestored ? "Đang hiện" : "Hiện"}</span>
               </button>
             </div>
-            <div className="pl-2 flex flex-wrap items-center justify-between gap-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
               <button
                 type="button"
                 onClick={() => selectTab("actions")}
@@ -1900,7 +1881,7 @@ export const PreservationView: React.FC<PreservationViewProps> = ({
               return (
                 <div
                   key={grp.key}
-                  className={`relative surface-card rounded-2xl overflow-hidden transition-all ${
+                  className={`surface-card rounded-2xl overflow-hidden transition-all ${
                     isOpen
                       ? dark
                         ? "shadow-[0_10px_28px_-14px_rgba(0,0,0,0.65),inset_0_0_0_1px_rgba(255,255,255,0.08)]"
@@ -1908,12 +1889,7 @@ export const PreservationView: React.FC<PreservationViewProps> = ({
                       : "hover:surface-elevated"
                   }`}
                 >
-                  <span
-                    className={`absolute left-0 top-0 bottom-0 w-1 ${meta.barClass} ${
-                      isOpen ? "opacity-95" : "opacity-65"
-                    }`}
-                  />
-                  <div className="pl-4 pr-3.5 py-3 flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="px-3.5 py-3 flex flex-wrap items-center justify-between gap-2.5">
                     <button
                       type="button"
                       onClick={() => setExpandedGroups((prev) => ({ ...prev, [grp.key]: !prev[grp.key] }))}

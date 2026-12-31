@@ -6,6 +6,8 @@
   "platforms": ["windows"],
   "permissions": [
     "updater:allow-check",
+    "updater:allow-download",
+    "updater:allow-install",
     "updater:allow-download-and-install",
     {
       "identifier": "opener:allow-open-url",

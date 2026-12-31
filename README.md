@@ -1,4 +1,4 @@
-# FM27 Studio `v7.3.8`
+# FM27 Studio `v7.3.9`
 
 [![Giấy phép sử dụng cá nhân](https://img.shields.io/badge/license-Personal%20Use%20Only-blue)](LICENSE.vi.md)
 
@@ -19,7 +19,7 @@ Xem [giấy phép tiếng Việt](LICENSE.vi.md) và [bản gốc tiếng Anh](L
 > **Cần chuẩn bị:** Máy tính **Windows 10 / Windows 11 (64-bit)** đã cài sẵn game **Football Manager 27**.
 
 ### Bước 1: Tải và cài đặt FM27 Studio
-1. Vào trang **[GitHub Releases mới nhất](https://github.com/nguyentung164/fm27-studio/releases/latest)** và tải file **`FM27.Studio_7.3.8_x64-setup.exe`**.
+1. Vào trang **[GitHub Releases mới nhất](https://github.com/nguyentung164/fm27-studio/releases/latest)** và tải file **`FM27.Studio_7.3.9_x64-setup.exe`**.
 2. Nhấp đúp file bộ cài → bấm **Next** cho tới khi cài xong.
    - *(Nếu Windows hiện bảng xanh "Windows protected your PC", bấm **More info / Thông tin thêm** → **Run anyway / Vẫn chạy** — ứng dụng hoàn toàn chạy cục bộ trên máy bạn).*
 
@@ -33,7 +33,7 @@ Xem [giấy phép tiếng Việt](LICENSE.vi.md) và [bản gốc tiếng Anh](L
    - *(Nếu game cài ở ổ đĩa lạ, bấm **Chọn thư mục FM27** để trỏ tới thư mục chứa `fm.exe`).*
 3. Bấm **Mở game FM27** và **nạp file save** của bạn.
    - *(Lần đầu mở game sau khi mới cài BepInEx 6 có thể mất khoảng 30–60 giây để BepInEx khởi tạo).*
-4. Nhìn lên thanh thông tin CLB thấy chấm xanh **`Live C++ v7.3.8 · Đọc nhanh`** là đã kết nối thành công — dùng được ngay!
+4. Nhìn lên thanh thông tin CLB thấy chấm xanh **`Live C++ v7.3.9 · Đọc nhanh`** là đã kết nối thành công — dùng được ngay!
 
 <details>
 <summary><b>Cài đặt thủ công BepInEx &amp; FM27StudioBridge.dll (nếu không muốn dùng nút tự động)</b></summary>
@@ -175,7 +175,7 @@ Với các bản cũ hơn `v7.3.5`, cập nhật thủ công một lần theo c�
 ### Kiến trúc mã nguồn
 ```text
 fm27-studio/
-├── bridge/                      # BepInEx 6 IL2CPP C# Bridge (FM27StudioBridge v7.3.8)
+├── bridge/                      # BepInEx 6 IL2CPP C# Bridge (FM27StudioBridge v7.3.9)
 │   ├── Plugin.cs                # Core IL2CPP bindings, NativeReadConcurrencyGate, ActiveBan & HTTP API (:27027)
 │   ├── Modules/                 # HybridRamEngine, RamTurboScanner, AutoSim, TrainingPro, Tactics,
 │   │                            # Dynamics, Finances, Fixtures, AuditAndOpposition, Bargains, DataHub,
@@ -225,6 +225,8 @@ Chạy pipeline trên Windows x64 với khóa ký Tauri khớp khóa công khai 
 ```powershell
 pwsh -NoProfile -File .\scripts\build-release.ps1 -Bundle -Updater
 ```
+
+Thêm `-ReleaseNotesFile` (tệp Markdown UTF-8) và `-ReleaseDate` (ngày giờ ISO 8601) để hiển thị ghi chú và ngày phát hành trong dialog cập nhật.
 
 Pipeline dùng `TAURI_SIGNING_PRIVATE_KEY` và `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` từ môi trường nếu đã cấu hình khóa. Trên máy phát hành, có thể lưu `fm27studio.key` và mật khẩu dạng `SecureString` xuất bằng `Export-Clixml` trong `%LOCALAPPDATA%\FM27 Studio\release-signing` với tên `password.xml`. Tệp mật khẩu chỉ giải mã được bằng tài khoản Windows đã tạo nó trên máy đó. Lưu khóa riêng bên ngoài repo.
 

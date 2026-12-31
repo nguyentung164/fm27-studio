@@ -23,10 +23,10 @@ using UnityEngine;
 
 namespace FM27StudioBridge
 {
-    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "7.3.8")]
+    [BepInPlugin("com.nqt.fm27.studiobridge", "FM27 Studio Bridge", "7.3.9")]
     public class Plugin : BasePlugin
     {
-        internal const string BridgeVersion = "7.3.8";
+        internal const string BridgeVersion = "7.3.9";
         internal static readonly string[] BridgeCapabilities = GetCapabilities(Win32RamAccessor.Supported);
 
         internal static string[] GetCapabilities(bool supportsRam) => new[]

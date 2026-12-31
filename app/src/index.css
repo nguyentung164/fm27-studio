@@ -213,6 +213,75 @@
   box-shadow: var(--shadow-float);
 }
 
+.app-update-hero {
+  background:
+    radial-gradient(ellipse at 95% 0%, rgba(var(--accent-rgb), 0.24), transparent 75%),
+    linear-gradient(115deg, var(--bg-card) 24%, var(--bg-elevated));
+}
+
+.app-update-status {
+  background-color: var(--bg-canvas);
+}
+
+.app-update-status-icon {
+  background-color: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.app-update-status[data-tone="ready"] .app-update-status-icon {
+  background-color: rgba(5, 150, 105, 0.13);
+  color: #047857;
+}
+
+.app-update-status[data-tone="error"] .app-update-status-icon {
+  background-color: rgba(225, 29, 72, 0.12);
+  color: #be123c;
+}
+
+html.dark .app-update-status[data-tone="ready"] .app-update-status-icon {
+  color: #6ee7b7;
+}
+
+html.dark .app-update-status[data-tone="error"] .app-update-status-icon {
+  color: #fda4af;
+}
+
+.app-update-progress {
+  appearance: none;
+  overflow: hidden;
+  border-radius: 9999px;
+  background-color: var(--bg-well);
+  color: var(--accent);
+}
+
+.app-update-progress::-webkit-progress-bar {
+  background-color: transparent;
+}
+
+.app-update-progress::-webkit-progress-value {
+  border-radius: inherit;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent), black 24%), var(--accent));
+}
+
+.app-update-progress:indeterminate::-webkit-progress-bar {
+  background: linear-gradient(90deg, transparent, var(--accent), transparent) center / 38% 100% no-repeat;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .app-update-dialog[open] {
+    animation: fadeUp 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .app-update-progress:indeterminate::-webkit-progress-bar {
+    animation: appUpdateProgress 1.4s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes appUpdateProgress {
+  from { background-position: 0 center; }
+  to { background-position: 100% center; }
+}
+
 .surface-dock {
   background-color: var(--bg-dock);
   backdrop-filter: blur(28px) saturate(160%);
@@ -287,6 +356,20 @@
 .btn-ghost:hover:not(:disabled) {
   background-color: var(--bg-row-hover);
   color: var(--ink-primary);
+}
+
+/* Game-dependent controls locked until FM27 is open with a save loaded */
+fieldset.game-lock {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+fieldset.game-lock:disabled button,
+fieldset.game-lock:disabled input {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 /* Row Alternating & Hover (Replaces divide-y Borders!) */

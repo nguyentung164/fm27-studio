@@ -1749,9 +1749,8 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
 
         {/* KPI Summary Strip */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-          <div className="relative overflow-hidden surface-well h-full rounded-xl p-3.5 flex items-center justify-between gap-2 transition hover:brightness-[1.03]">
-            <div className="absolute inset-y-2.5 left-0 w-1 rounded-r-full bg-accent opacity-80" />
-            <div className="pl-1.5">
+          <div className="overflow-hidden surface-well h-full rounded-xl p-3.5 flex items-center justify-between gap-2 transition hover:brightness-[1.03]">
+            <div>
               <div className="text-[10.5px] font-bold ink-muted uppercase tracking-wider">
                 {usingLiveLineup ? "Độ tương thích Đội hình FM27" : "Độ tương thích Best XI"}
               </div>
@@ -1774,9 +1773,8 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
             </div>
           </div>
 
-          <div className="relative overflow-hidden surface-well h-full rounded-xl p-3.5 flex items-center justify-between gap-2 transition hover:brightness-[1.03]">
-            <div className="absolute inset-y-2.5 left-0 w-1 rounded-r-full bg-sky-400 opacity-75" />
-            <div className="pl-1.5">
+          <div className="overflow-hidden surface-well h-full rounded-xl p-3.5 flex items-center justify-between gap-2 transition hover:brightness-[1.03]">
+            <div>
               <div className="text-[10.5px] font-bold ink-muted uppercase tracking-wider">
                 CA trung bình XI
               </div>
@@ -1800,9 +1798,8 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
             </div>
           </div>
 
-          <div className="relative overflow-hidden surface-well h-full rounded-xl p-3.5 flex items-center justify-between gap-2 transition hover:brightness-[1.03]">
-            <div className="absolute inset-y-2.5 left-0 w-1 rounded-r-full bg-emerald-400 opacity-75" />
-            <div className="pl-1.5">
+          <div className="overflow-hidden surface-well h-full rounded-xl p-3.5 flex items-center justify-between gap-2 transition hover:brightness-[1.03]">
+            <div>
               <div className="text-[10.5px] font-bold ink-muted uppercase tracking-wider">
                 Vị trí đủ chiều sâu
               </div>
@@ -1826,13 +1823,8 @@ export const TacticalFitView: React.FC<TacticalFitViewProps> = ({
             </div>
           </div>
 
-          <div className="relative overflow-hidden surface-well h-full rounded-xl p-3.5 flex items-center justify-between gap-2 transition hover:brightness-[1.03]">
-            <div
-              className={`absolute inset-y-2.5 left-0 w-1 rounded-r-full opacity-80 ${
-                bestXI.criticalCount > 0 ? "bg-rose-400" : "bg-amber-400"
-              }`}
-            />
-            <div className="pl-1.5">
+          <div className="overflow-hidden surface-well h-full rounded-xl p-3.5 flex items-center justify-between gap-2 transition hover:brightness-[1.03]">
+            <div>
               <div className="text-[10.5px] font-bold ink-muted uppercase tracking-wider">
                 Lỗ hổng cần bổ sung
               </div>

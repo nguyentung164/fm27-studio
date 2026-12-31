@@ -967,7 +967,7 @@ dependencies = [
 
 [[package]]
 name = "fm27-studio"
-version = "7.3.8"
+version = "7.3.9"
 dependencies = [
  "futures-util",
  "lz4_flex",

@@ -21,7 +21,9 @@ param(
     [switch]$Bundle,
     [switch]$Updater,
     [switch]$DeployBridge,
-    [string]$FmRoot = "B:\_AntiDenuvo\Football Manager 27"
+    [string]$FmRoot = "B:\_AntiDenuvo\Football Manager 27",
+    [string]$ReleaseNotesFile,
+    [Nullable[DateTimeOffset]]$ReleaseDate
 )
 
 $ErrorActionPreference = "Stop"
@@ -36,6 +38,10 @@ $bridgeDll = Join-Path (Join-Path $bridgeDir "bin") "FM27StudioBridge.dll"
 if ($Updater) {
     if (-not $Bundle) {
         throw "Use -Bundle with -Updater to create a signed NSIS bundle."
+    }
+
+    $releaseNotes = if ($ReleaseNotesFile) {
+        Get-Content -Raw -LiteralPath $ReleaseNotesFile -Encoding utf8
     }
 
     $tauriConfig = Get-Content -Raw -LiteralPath (Join-Path $tauriDir "tauri.conf.json") | ConvertFrom-Json
@@ -287,6 +293,12 @@ if ($Updater) {
                     signature = $signature
                 }
             }
+        }
+        if (-not [string]::IsNullOrWhiteSpace($releaseNotes)) {
+            $manifest.notes = $releaseNotes
+        }
+        if ($null -ne $ReleaseDate) {
+            $manifest.pub_date = $ReleaseDate.UtcDateTime.ToString("O")
         }
         New-Item -ItemType Directory -Force -Path $publishDir | Out-Null
         Copy-Item -LiteralPath $sourceInstaller -Destination (Join-Path $publishDir $installerName) -Force

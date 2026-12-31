@@ -17,6 +17,7 @@ import {
   Power,
   Radar,
   Radio,
+  RefreshCw,
   Ruler,
   Save,
   Sparkles,
@@ -44,6 +45,7 @@ export interface TitlebarMenuProps {
   onOpenOnboarding?: () => void;
   appUpdate?: {
     version: string;
+    readyVersion?: string;
     busyLabel?: string;
     onCheck: () => void;
   };
@@ -121,7 +123,7 @@ export const TitlebarMenu: React.FC<TitlebarMenuProps> = ({
       role="menuitem"
       disabled={disabled}
       onClick={onClick}
-      className="w-full h-8 px-2.5 rounded-lg flex items-center gap-2.5 text-left text-[12px] ink-primary btn-ghost cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+      className="w-full h-8 px-2.5 rounded-lg flex items-center gap-2.5 text-left text-[12px] ink-primary btn-ghost cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
     >
       <span className="w-4 flex justify-center ink-secondary shrink-0">{icon}</span>
       <span className="flex-1 truncate">{label}</span>
@@ -158,8 +160,12 @@ export const TitlebarMenu: React.FC<TitlebarMenuProps> = ({
         aria-expanded={open}
       >
         <LayoutGrid className="w-3.5 h-3.5" />
-        {diagnosticsWarning && !open && (
-          <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-amber-400" />
+        {(diagnosticsWarning || appUpdate?.readyVersion) && !open && (
+          <span
+            className={`absolute top-1 right-1 w-1.5 h-1.5 rounded-full ${
+              appUpdate?.readyVersion ? "bg-emerald-400" : "bg-amber-400"
+            }`}
+          />
         )}
       </button>
 
@@ -207,8 +213,8 @@ export const TitlebarMenu: React.FC<TitlebarMenuProps> = ({
                 state(instantMode, "Ghi tức thì", "Ghi hàng loạt")
               )}
               <div className="my-1 border-t border-[var(--border-subtle,rgba(127,127,127,0.14))]" />
-              {item("hud", <PictureInPicture2 className="w-3.5 h-3.5" />, "Matchday HUD", run(onToggleHud), hudMode ? state(true) : hint(`${mod}H`))}
-              {item("scout", <Radar className="w-3.5 h-3.5" />, "Scout Overlay nổi trên FM27", run(onToggleScoutOverlay), scoutOverlayOpen ? state(true) : hint(`${mod}O`))}
+              {item("hud", <PictureInPicture2 className="w-3.5 h-3.5" />, "Matchday HUD", run(onToggleHud), hudMode ? state(true) : hint(`${mod}H`), gameReady === false && !hudMode)}
+              {item("scout", <Radar className="w-3.5 h-3.5" />, "Scout Overlay nổi trên FM27", run(onToggleScoutOverlay), scoutOverlayOpen ? state(true) : hint(`${mod}O`), gameReady === false && !scoutOverlayOpen)}
               {item("pin", <Pin className="w-3.5 h-3.5" />, "Ghim cửa sổ trên FM27", onTogglePin, state(alwaysOnTop))}
               <div className="my-1 border-t border-[var(--border-subtle,rgba(127,127,127,0.14))]" />
               <div className={appUpdate ? "surface-well rounded-xl p-1" : undefined}>
@@ -222,10 +228,17 @@ export const TitlebarMenu: React.FC<TitlebarMenuProps> = ({
                       "app-update",
                       appUpdate.busyLabel
                         ? <Loader2 className="w-3.5 h-3.5 text-accent animate-spin" />
+                        : appUpdate.readyVersion
+                        ? <RefreshCw className="w-3.5 h-3.5 text-accent" />
                         : <Download className="w-3.5 h-3.5 text-accent" />,
-                      appUpdate.busyLabel ?? "Kiểm tra cập nhật",
+                      appUpdate.busyLabel ??
+                        (appUpdate.readyVersion
+                          ? `Xem bản cập nhật v${appUpdate.readyVersion}`
+                          : "Kiểm tra cập nhật"),
                       run(appUpdate.onCheck),
-                      undefined,
+                      appUpdate.readyVersion && !appUpdate.busyLabel
+                        ? <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                        : undefined,
                       Boolean(appUpdate.busyLabel)
                     )}
                   </>

@@ -86,6 +86,7 @@ import { LiveAlertCenter } from "./components/LiveAlertCenter";
 import { TitlebarMenu } from "./components/TitlebarMenu";
 import { OnboardingWizard } from "./components/OnboardingWizard";
 import { AppUpdateNotice, BridgeSyncNotice } from "./components/AppUpdateNotice";
+import { AppUpdateDialog } from "./components/AppUpdateDialog";
 import { useAppUpdater } from "./hooks/useAppUpdater";
 import { useBridgeSync } from "./hooks/useBridgeSync";
 import { ConfirmDialog } from "./components/ConfirmDialog";
@@ -515,6 +516,9 @@ function isNothingToClearResponse(
 }
 
 const NAV_COLLAPSED_STORAGE_KEY = "fm27studio.nav.collapsedGroups";
+// Screens that still make sense before FM27 is open / a save is loaded
+// (local history, vault records, landing dashboard). Everything else needs Live C++.
+const OFFLINE_NAV_TABS = new Set<string>(["dashboard", "chronicle", "vault"]);
 const SIDEBAR_COLLAPSED_STORAGE_KEY = "fm27studio.nav.sidebarCollapsed";
 
 function getCoachUpgradePreview(
@@ -2273,6 +2277,8 @@ export default function App() {
     extractCurrencySymbol(status?.club?.remainingWageText);
   const isConnected = Boolean(status?.connected);
   const isReady = Boolean(status?.connected && status?.ready);
+  // Lock game-dependent screens & header tools until FM27 is open with a save loaded
+  const gameLocked = !isReady;
   const bridgeSync = useBridgeSync({
     pushToast,
     fmProcessRunning,
@@ -9381,6 +9387,7 @@ export default function App() {
   // =========================================================================
 
   useGlobalShortcuts({
+    enabled: onboardingOpen || !appUpdater.dialogOpen,
     spotlightOpen,
     shortcutsModalOpen,
     changeConfirmOpen:
@@ -9847,20 +9854,31 @@ export default function App() {
   }) => {
     const Icon = item.icon;
     const active = tab === item.id;
+    const locked = gameLocked && !OFFLINE_NAV_TABS.has(item.id);
+    const tipLabel = locked
+      ? `${item.label} — cần mở FM27 & nạp Save`
+      : item.badge
+      ? `${item.label} (${item.badge})`
+      : item.label;
     return (
       <button
         key={item.id}
         type="button"
+        aria-disabled={locked || undefined}
         onClick={() => {
+          if (locked) return;
           setNavTip(null);
           handleNavigate(item.id);
         }}
         aria-label={sidebarCollapsed ? item.label : undefined}
-        {...navTipHandlers(item.badge ? `${item.label} (${item.badge})` : item.label)}
-        className={`relative w-full h-8 flex items-center justify-between px-2.5 rounded-lg text-[12.5px] font-medium whitespace-nowrap overflow-hidden transition-colors cursor-pointer ${
-          active
-            ? "surface-elevated ink-primary font-semibold"
-            : "ink-secondary hover:bg-[var(--bg-row-hover)] hover:text-[var(--ink-primary)]"
+        title={locked && !sidebarCollapsed ? "Cần mở FM27 và nạp Save để dùng mục này" : undefined}
+        {...navTipHandlers(tipLabel)}
+        className={`relative w-full h-8 flex items-center justify-between px-2.5 rounded-lg text-[12.5px] font-medium whitespace-nowrap overflow-hidden transition-colors ${
+          locked
+            ? "ink-muted opacity-45 cursor-not-allowed"
+            : active
+            ? "surface-elevated ink-primary font-semibold cursor-pointer"
+            : "ink-secondary hover:bg-[var(--bg-row-hover)] hover:text-[var(--ink-primary)] cursor-pointer"
         }`}
       >
         <span className="inline-flex items-center gap-2.5 min-w-0">
@@ -9893,8 +9911,15 @@ export default function App() {
 
   const toastStackEl = (
     <div className="fixed bottom-5 right-5 z-50 flex flex-col-reverse gap-2 pointer-events-none">
-      {appUpdater.notice && (
+      {!onboardingOpen && !appUpdater.dialogOpen && appUpdater.notice?.kind === "ready" && (
         <AppUpdateNotice
+          version={appUpdater.notice.version}
+          onOpenDetails={() => void appUpdater.checkForUpdate()}
+          onDismiss={appUpdater.dismiss}
+        />
+      )}
+      {!onboardingOpen && appUpdater.dialogOpen && appUpdater.notice && (
+        <AppUpdateDialog
           notice={appUpdater.notice}
           fmProcessRunning={fmProcessRunning}
           onCheck={() => void appUpdater.checkForUpdate()}
@@ -10614,10 +10639,15 @@ export default function App() {
         <div className="px-2.5 pb-2">
           <button
             type="button"
+            disabled={gameLocked}
             onClick={() => setSpotlightOpen(true)}
             aria-label={sidebarCollapsed ? "Tìm nhanh" : undefined}
-            {...navTipHandlers(`Tìm nhanh (${isMac ? "⌘K" : "Ctrl+K"})`)}
-            className="surface-well w-full h-8 flex items-center justify-between px-2.5 rounded-lg text-[12px] ink-secondary hover:text-[var(--ink-primary)] whitespace-nowrap overflow-hidden transition-colors cursor-pointer"
+            {...navTipHandlers(
+              gameLocked
+                ? "Tìm nhanh — cần mở FM27 & nạp Save"
+                : `Tìm nhanh (${isMac ? "⌘K" : "Ctrl+K"})`
+            )}
+            className="surface-well w-full h-8 flex items-center justify-between px-2.5 rounded-lg text-[12px] ink-secondary hover:text-[var(--ink-primary)] whitespace-nowrap overflow-hidden transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:text-[var(--ink-secondary)]"
           >
             <span className="inline-flex items-center gap-2 min-w-0">
               <Search className="w-3.5 h-3.5 opacity-75 shrink-0" />
@@ -10865,6 +10895,11 @@ export default function App() {
             data-tauri-drag-region
             className="flex-1 flex items-center justify-center min-w-0 px-2"
           >
+            <fieldset
+              disabled={gameLocked}
+              className="game-lock contents"
+              title={gameLocked ? "Cần mở FM27 và nạp Save để tìm kiếm" : undefined}
+            >
             <TitlebarQuickSearch
               connected={isReady}
               saveGuid={currentSaveGuid || undefined}
@@ -10876,6 +10911,7 @@ export default function App() {
               onOpenPlayer={handleOpenPlayer}
               onOpenEntity={handleOpenRef}
             />
+            </fieldset>
           </div>
 
           {/* Right Toolbar + Native Window Controls */}
@@ -11182,6 +11218,11 @@ export default function App() {
                 </div>
               )}
 
+              {/* Game-dependent header tools are locked until a save is live */}
+              <fieldset
+                disabled={gameLocked}
+                className="game-lock contents"
+              >
               {/* Global 1-Click Sync Viewed Screen */}
               <button
                 type="button"
@@ -11228,6 +11269,7 @@ export default function App() {
                 }}
                 onNavigate={handleNavigate}
               />
+              </fieldset>
 
               {/* Everything else: write mode, window, tools, units & theme */}
               <TitlebarMenu
@@ -11255,10 +11297,12 @@ export default function App() {
                 onOpenOnboarding={() => setOnboardingOpen(true)}
                 appUpdate={appUpdater.supported ? {
                   version: APP_VERSION,
+                  readyVersion: appUpdater.readyVersion,
                   busyLabel:
                     appUpdater.notice?.kind === "checking"
                       ? "Đang kiểm tra cập nhật…"
                       : appUpdater.notice?.kind === "downloading" ||
+                          appUpdater.notice?.kind === "verifying" ||
                           appUpdater.notice?.kind === "installing"
                         ? "Đang cập nhật ứng dụng…"
                         : undefined,
@@ -11435,7 +11479,67 @@ export default function App() {
         )}
 
         {/* Scrollable Workspace */}
-        <div className="flex-1 flex min-h-0">
+        <div className="relative flex-1 flex min-h-0">
+        {gameLocked && !OFFLINE_NAV_TABS.has(tab) && (
+          <div className="absolute inset-0 z-20 surface-canvas flex items-center justify-center p-6 animate-enter">
+            <div className="surface-card rounded-2xl px-7 py-6 max-w-[420px] w-full text-center">
+              <div className="mx-auto mb-3 w-11 h-11 rounded-xl bg-accent-soft text-accent flex items-center justify-center">
+                {isConnected ? <Play className="w-5 h-5" /> : <Gamepad2 className="w-5 h-5" />}
+              </div>
+              <div className="text-[14px] font-bold ink-primary">
+                {isConnected ? "Chờ nạp file Save trong FM27" : "Chưa kết nối FM27"}
+              </div>
+              <p className="mt-1.5 text-[12px] ink-secondary leading-relaxed">
+                <span className="font-semibold ink-primary">
+                  {allNav.find((n) => n.id === tab)?.label || "Mục này"}
+                </span>{" "}
+                đọc dữ liệu trực tiếp từ game. Hãy{" "}
+                {isConnected ? "nạp một file Save" : "mở FM27 và nạp Save"} để tiếp tục — mục
+                sẽ tự mở khi Live C++ sẵn sàng.
+              </p>
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                {isWindows && !isConnected && (
+                  <button
+                    type="button"
+                    disabled={quickSimBusy !== null}
+                    onClick={() => void handleLaunchGame()}
+                    className="btn-primary inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[12px] font-bold cursor-pointer disabled:opacity-45"
+                  >
+                    {quickSimBusy === "launch" ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Gamepad2 className="w-3.5 h-3.5" />
+                    )}
+                    {fmProcessRunning ? "Mở cửa sổ FM27" : "Mở game"}
+                  </button>
+                )}
+                {isConnected && !readOnlyMode && (
+                  <button
+                    type="button"
+                    disabled={quickSimBusy !== null}
+                    onClick={() => void handleLoadLastSaveQuick()}
+                    className="btn-primary inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[12px] font-bold cursor-pointer disabled:opacity-45"
+                  >
+                    {quickSimBusy === "load_save" ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Play className="w-3.5 h-3.5" />
+                    )}
+                    Nạp Save gần nhất
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleNavigate("dashboard")}
+                  className="btn-tonal inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[12px] font-semibold cursor-pointer"
+                >
+                  <LayoutDashboard className="w-3.5 h-3.5" />
+                  Về Tổng quan
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
         {(tab === "editor" || tab === "club" || tab === "manager") && (
           <EntityBrowserPanel
             connected={isReady}
