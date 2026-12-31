@@ -79,8 +79,10 @@ jobs:
             "tag=$tag" >> $env:GITHUB_OUTPUT
             $bundle.createUpdaterArtifacts = ${{ inputs.signed && '$true' || '$false' }}
             New-Item -ItemType Directory -Force bridge/bin | Out-Null
-            gh api "$api/assets/$($dll[0].id)" -H "Accept: application/octet-stream" --output bridge/bin/FM27StudioBridge.dll
+            gh release download $tag --pattern FM27StudioBridge.dll --dir bridge/bin
             if ($LASTEXITCODE) { throw "Bridge download failed" }
+            $hash = (Get-FileHash bridge/bin/FM27StudioBridge.dll -Algorithm SHA256).Hash
+            if ($dll[0].digest -ne "sha256:$hash") { throw "Bridge SHA-256 mismatch" }
             $bundle.resources = @{ "../../bridge/bin/FM27StudioBridge.dll" = "FM27StudioBridge.dll" }
           }
           @{ bundle = $bundle } | ConvertTo-Json -Depth 5 | Set-Content app/desktop.json -Encoding utf8NoBOM
