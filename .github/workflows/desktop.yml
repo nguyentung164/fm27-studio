@@ -69,11 +69,19 @@ jobs:
             $draft = $releases | Where-Object { $_.tag_name -eq $tag -and ($_.draft -or $env:LOCAL_SIGN -eq "true") }
             $dll = @($draft.assets | Where-Object name -eq "FM27StudioBridge.dll")
             if (!$draft -or $dll.Count -ne 1) { throw "Expected release $tag with FM27StudioBridge.dll" }
-            if ($draft.draft -and $IsWindows -and $draft.body -notlike '*<!-- experimental-desktop -->*') {
+            if ($draft.draft -and $IsWindows) {
+              $body = [string]$draft.body
               $notice = '<!-- experimental-desktop --> **macOS và Linux (Proton) — Experimental**. Bridge chưa được kiểm thử trực tiếp với FM27 trên hai nền tảng này. macOS native không hỗ trợ RAM Turbo.'
-              @{ body = "$notice`n`n$($draft.body)" } | ConvertTo-Json -Compress |
-                gh api --method PATCH "$api/$($draft.id)" --input - --silent
-              if ($LASTEXITCODE) { throw "Could not label experimental builds in the draft" }
+              if ($body -notlike '*<!-- experimental-desktop -->*') { $body = "$notice`n`n$body" }
+              if ($body -notlike '*<!-- personal-use -->*') {
+                $source = "https://github.com/$env:GITHUB_REPOSITORY/blob/$env:GITHUB_SHA"
+                $body += "`n`n<!-- personal-use --> © 2026 Tung Nguyen. Miễn phí cho mục đích cá nhân, phi thương mại. [Giấy phép]($source/LICENSE.vi.md) · [English]($source/LICENSE)"
+              }
+              if ($body -ne $draft.body) {
+                @{ body = $body } | ConvertTo-Json -Compress |
+                  gh api --method PATCH "$api/$($draft.id)" --input - --silent
+                if ($LASTEXITCODE) { throw "Could not update draft notices" }
+              }
             }
             "release=$($draft.id)" >> $env:GITHUB_OUTPUT
             "tag=$tag" >> $env:GITHUB_OUTPUT

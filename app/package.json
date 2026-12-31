@@ -1,6 +1,7 @@
 {
   "name": "fm27-studio",
   "private": true,
+  "license": "SEE LICENSE IN ../LICENSE",
   "version": "7.3.7",
   "type": "module",
   "scripts": {

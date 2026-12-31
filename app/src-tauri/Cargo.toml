@@ -3,6 +3,7 @@ name = "fm27-studio"
 version = "7.3.7"
 description = "FM27 Studio - Real-Time Editor for Football Manager 27"
 authors = ["NQT"]
+license-file = "../../LICENSE"
 edition = "2021"
 
 [lib]

@@ -1,5 +1,11 @@
 # FM27 Studio `v7.3.7`
 
+[![Giấy phép sử dụng cá nhân](https://img.shields.io/badge/license-Personal%20Use%20Only-blue)](LICENSE.vi.md)
+
+**© 2026 Tung Nguyen.** Bạn được dùng miễn phí cho mục đích cá nhân, phi thương mại, đọc mã để học tập và chia sẻ [liên kết tải chính thức](https://github.com/nguyentung164/fm27-studio/releases/latest). Cần được tác giả đồng ý trước bằng văn bản để chỉnh sửa, phân phối lại, thương mại hóa hoặc dùng mã nguồn làm công cụ khác, kể cả công cụ miễn phí.
+
+Xem [giấy phép tiếng Việt](LICENSE.vi.md) và [bản gốc tiếng Anh](LICENSE), bao gồm ngoại lệ theo luật, điều khoản GitHub và quyền của bên thứ ba.
+
 **Trợ lý toàn diện, trình chỉnh sửa thời gian thực (In-Game Editor), Genie Scout quét 127,000+ nhân sự & Trung tâm Auto-Sim** dành riêng cho **Football Manager 27** trên Windows.
 
 > **Giao diện 100% tiếng Việt** · **Tốc độ RAM Turbo (< 1 giây)** · **An toàn tuyệt đối cho file save** (có chế độ Chỉ Đọc, Kho lưu giá trị gốc để hoàn tác 1 chạm, và tự khóa ghi khi đổi save).

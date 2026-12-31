@@ -1,0 +1,52 @@
+FM27 Studio Personal Use License v1.0
+Copyright (c) 2026 Tung Nguyen. All rights reserved.
+
+1. Scope
+
+This license covers the original code, documentation and assets owned by
+Tung Nguyen in FM27 Studio, including the Bridge and RAM Engine, and their
+compiled forms (the Software). Ownership remains with the rights holder.
+
+2. Personal use
+
+You may install and run official copies free of charge on your own devices
+for personal, noncommercial use. You may download and build the unmodified
+source for that purpose, keep private backup copies and study the source
+for personal learning and research. You may share links to official releases,
+report bugs and suggest improvements. This permission is nonexclusive and
+does not allow you to transfer or sublicense the Software.
+
+3. Uses requiring prior written permission
+
+Unless section 4 applies, you must obtain prior written permission from
+Tung Nguyen before you do any of the following:
+
+- Modify, rebrand or create derivative works of the Software.
+- Copy or reuse any protected part of the source, including implementations
+  of algorithms, in another tool or product, even one offered for free.
+- Publish, mirror, redistribute or provide copies of the source, binaries,
+  installers or modified versions to others.
+- Sell, rent, sublicense or otherwise exploit the Software commercially.
+- Remove or alter copyright, attribution or license notices.
+
+For permission, contact the maintainer through the official repository at
+https://github.com/nguyentung164/fm27-studio. A request alone grants no rights.
+
+4. Limits and third-party rights
+
+This license does not restrict rights that applicable law makes mandatory
+or permissions granted under GitHub's Terms of Service, including viewing
+and forking a public repository on GitHub. It does not claim ownership of
+ideas, methods or independently written implementations. Third-party
+components, game content and trademarks remain subject to their own terms.
+This license grants no rights to Football Manager or its assets.
+
+5. End of permission and warranty
+
+If you violate these terms, the permissions granted here end. Stop using
+the Software and delete copies under your control, except where section 4
+allows otherwise. To the extent permitted by law, the Software is provided
+as is, without warranties, and the rights holder is not liable for damage
+arising from its use. Back up your saves before editing.
+
+The English text governs if translations differ, subject to mandatory law.

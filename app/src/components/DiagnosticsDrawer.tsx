@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import licenseEnglish from "../../../LICENSE?raw";
+import licenseVietnamese from "../../../LICENSE.vi.md?raw";
 import {
   Activity,
   AlertTriangle,
@@ -1250,6 +1252,24 @@ export const DiagnosticsDrawer: React.FC<DiagnosticsDrawerProps> = ({
                 </div>
               </div>
             </div>
+
+            <details className="surface-well rounded-xl px-3 py-2 text-[12px] ink-secondary">
+              <summary className="cursor-pointer font-semibold focus-visible:outline-2 focus-visible:outline-offset-2">
+                <span className="text-accent">Giấy phép sử dụng cá nhân</span>
+                <span className="inline-block ml-2">© 2026 Tung Nguyen</span>
+              </summary>
+              <p lang="vi" className="mt-3 whitespace-pre-wrap break-words select-text leading-relaxed">
+                {licenseVietnamese}
+              </p>
+              <details className="mt-3">
+                <summary lang="en" className="cursor-pointer text-accent font-semibold focus-visible:outline-2 focus-visible:outline-offset-2">
+                  Original license in English
+                </summary>
+                <p lang="en" className="mt-3 whitespace-pre-wrap break-words select-text leading-relaxed">
+                  {licenseEnglish}
+                </p>
+              </details>
+            </details>
 
             {versionDrift.isOutdated && (
               <div

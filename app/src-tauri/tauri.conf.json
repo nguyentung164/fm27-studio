@@ -44,6 +44,13 @@
   "bundle": {
     "active": false,
     "targets": ["nsis"],
+    "copyright": "Copyright (c) 2026 Tung Nguyen. All rights reserved.",
+    "license": "LicenseRef-FM27-Studio-Personal-Use-1.0",
+    "licenseFile": "../../LICENSE",
+    "resources": {
+      "../../LICENSE": "LICENSE",
+      "../../LICENSE.vi.md": "LICENSE.vi.md"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
